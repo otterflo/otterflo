@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countWord, documentTitle, greeting, greetingLine, kindLabel, listWords } from "../words";
+import { countWord, documentTitle, greeting, greetingLine, itemTitle, kindLabel, listWords } from "../words";
 
 describe("Home's greeting", () => {
   it("says the part of the day and the first name", () => {
@@ -54,5 +54,19 @@ describe("a card's kind", () => {
     expect(listWords(["HubSpot"])).toBe("HubSpot");
     expect(listWords(["HubSpot", "Gmail", "Google Analytics"])).toBe("HubSpot, Gmail and Google Analytics");
     expect(listWords(["A", "B", "C", "D", "E"])).toBe("A, B, C and 2 more");
+  });
+});
+
+describe("what Home calls a file", () => {
+  it("calls a project.md its project, by its front matter's name or its folder", () => {
+    const file = { name: "project.md", path: "/Fernway/Projects/Spring launch/project.md" };
+    expect(itemTitle(file, "---\nname: Spring launch\nstatus: in_progress\nicon: 🌲\n---\n\n**Goal:** a launch.\n\n## Goal\n")).toBe("Spring launch");
+    expect(itemTitle(file, "## Goal\n")).toBe("Spring launch");
+    expect(itemTitle(file)).toBe("Spring launch");
+  });
+
+  it("reads anything else as documentTitle does", () => {
+    expect(itemTitle({ name: "Launch plan.md", path: "/Fernway/docs/Launch plan.md" })).toBe("Launch plan");
+    expect(itemTitle({ name: "notes.md", path: "/Private/notes.md" }, "# Notes to self\n")).toBe("Notes to self");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pageLines, previewKind, sheetCorner } from "../previews";
+import { pageLines, previewKind, sheetCorner, withoutFrontMatter } from "../previews";
 
 describe("previewKind", () => {
   const file = (name: string, mediaType: string | null = null) => ({ name, mediaType, kind: "file" as const });
@@ -68,5 +68,21 @@ describe("sheetCorner", () => {
       ["Nov 2", "412", "", ""],
     ]);
     expect(sheetCorner([])).toEqual([]);
+  });
+});
+
+describe("front matter in a page's glance", () => {
+  it("leaves out a task's or a project's fields", () => {
+    const text = "---\nname: Spring launch\nstatus: in_progress\nicon: 🌲\n---\n\n# Spring launch\n\nThe app's public launch.\n";
+    expect(pageLines(text)).toEqual([
+      { kind: "heading", text: "Spring launch" },
+      { kind: "text", text: "The app's public launch." },
+    ]);
+  });
+
+  it("keeps text with no front matter, or one that never closes", () => {
+    expect(withoutFrontMatter("# Title\n---\nmore")).toBe("# Title\n---\nmore");
+    expect(withoutFrontMatter("---\nname: x\nno end")).toBe("---\nname: x\nno end");
+    expect(withoutFrontMatter("---\nid: SALE-1\n---")).toBe("");
   });
 });

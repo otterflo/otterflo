@@ -40,7 +40,7 @@ import { homeSuggestions } from "@/features/home/suggestions";
 import { teamProjects, teamspaceCards } from "@/features/home/teamspaces";
 import { TeamspacesSection } from "@/features/home/teamspaces-section";
 import { useWaiting, WaitingSection } from "@/features/home/waiting-section";
-import { documentTitle, greeting, greetingLine, kindLabel } from "@/features/home/words";
+import { greeting, greetingLine, itemTitle, kindLabel } from "@/features/home/words";
 import { fileTextQuery } from "../content";
 import { previewKind } from "./previews";
 
@@ -216,11 +216,11 @@ function HomeTop({
 
   const suggestions = useMemo(() => {
     const scopes = cards.map((card) => ({ teamId: card.team.id, name: card.team.name, rootId: card.team.rootId }));
-    const nameOf = (nodeId: string, name: string) => documentTitle(name, null) || name;
+    const nameOf = (file: { name: string; path: string }) => itemTitle(file) || file.name;
     return homeSuggestions({
       teams: scopes,
-      comments: (home?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: nameOf(comment.nodeId, comment.name), rootId: comment.rootId })),
-      documents: (home?.suggestions ?? []).filter((suggestion) => !isHiddenPath(suggestion.path)).map((suggestion) => ({ title: nameOf(suggestion.nodeId, suggestion.name), rootId: suggestion.rootId })),
+      comments: (home?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: nameOf(comment), rootId: comment.rootId })),
+      documents: (home?.suggestions ?? []).filter((suggestion) => !isHiddenPath(suggestion.path)).map((suggestion) => ({ title: nameOf(suggestion), rootId: suggestion.rootId })),
       projects: cards.flatMap((card) => (card.project ? [{ name: card.project.name, rootId: card.team.rootId }] : [])),
     });
   }, [cards, home, me]);
@@ -233,7 +233,7 @@ function HomeTop({
     if (!row || row.actor.kind !== "agent") return null;
     const first = row.files[0]!;
     const folder = commonFolder(row.files);
-    const what = row.files.length === 1 ? `the changes to ${documentTitle(first.name, null)}` : folder ? `the changes in ${folder}` : `changes to ${row.files.length} files`;
+    const what = row.files.length === 1 ? `the changes to ${itemTitle(first)}` : folder ? `the changes in ${folder}` : `changes to ${row.files.length} files`;
     return { agent: row.actor.agent.name, what };
   }, [home, state, me]);
 
@@ -442,7 +442,7 @@ function useCardTitle(card: HomeCard, source: PreviewSource): string {
     enabled: page,
     retry: false,
   });
-  return documentTitle(card.file.name, page ? (text.data?.text ?? null) : null);
+  return itemTitle(card.file, page ? (text.data?.text ?? null) : null);
 }
 
 function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since: string | null; now: Date; source: PreviewSource; onOpen: () => void }) {

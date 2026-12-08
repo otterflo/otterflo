@@ -25,7 +25,7 @@ import type { AskSearch } from "./ask";
 import { AskHero } from "./hero";
 import { teamSuggestions } from "./suggestions";
 import { progressLine, progressShare, teamProjects, type TeamProject } from "./teamspaces";
-import { documentTitle } from "./words";
+import { itemTitle } from "./words";
 
 /*
  * A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0), `/w/{ws}/teamspaces/{name}-{id}`:
@@ -78,8 +78,8 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
       teamSuggestions(
         { teamId: team.id, name: team.name, rootId: team.rootId },
         {
-          comments: (home.data?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: documentTitle(comment.name, null), rootId: comment.rootId })),
-          documents: (home.data?.suggestions ?? []).filter((each) => !isHiddenPath(each.path)).map((each) => ({ title: documentTitle(each.name, null), rootId: each.rootId })),
+          comments: (home.data?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: itemTitle(comment), rootId: comment.rootId })),
+          documents: (home.data?.suggestions ?? []).filter((each) => !isHiddenPath(each.path)).map((each) => ({ title: itemTitle(each), rootId: each.rootId })),
           projects: folders.map((folder) => ({ name: folder.name, rootId: folder.rootId })),
         },
       ),

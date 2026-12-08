@@ -90,6 +90,22 @@ export function documentTitle(name: string, text: string | null | undefined): st
   return stem;
 }
 
+/**
+ * What Home calls a file (Jump back in, suggestions, Since you were here): a project's project.md
+ * is its project, by the front matter's `name` or else its folder's name; anything else is
+ * `documentTitle`'s.
+ */
+export function itemTitle(file: { name: string; path: string }, text?: string | null): string {
+  if (file.name.toLowerCase() === "project.md") {
+    const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text ?? "");
+    const named = front ? /^name:\s*["']?(.+?)["']?\s*$/im.exec(front[1]!) : null;
+    if (named?.[1]) return named[1];
+    const segments = file.path.split("/").filter(Boolean);
+    if (segments.length >= 2) return segments[segments.length - 2]!;
+  }
+  return documentTitle(file.name, text);
+}
+
 /** "A and B", "A, B and C", "A, B, C and 2 more": names in a sentence. */
 export function listWords(names: readonly string[], max = 3): string {
   if (names.length === 0) return "";

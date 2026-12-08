@@ -36,12 +36,13 @@ export interface PageLine {
 
 /**
  * A page's first lines as a glance shows them: headings, and text without its Markdown marks
- * (list bullets, quotes, emphasis, links' addresses). Blank lines and code fences are skipped.
+ * (list bullets, quotes, emphasis, links' addresses). Blank lines and code fences are skipped, and
+ * so is front matter (a task's or a project's fields, an icon line): it isn't what the page says.
  */
 export function pageLines(text: string, max = 12): PageLine[] {
   const lines: PageLine[] = [];
   let fenced = false;
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of withoutFrontMatter(text).split(/\r?\n/)) {
     if (lines.length >= max) break;
     const line = raw.trim();
     if (/^(```|~~~)/.test(line)) {
@@ -62,6 +63,12 @@ export function pageLines(text: string, max = 12): PageLine[] {
     lines.push({ kind: heading ? "heading" : "text", text: plain });
   }
   return lines;
+}
+
+/** The text after a leading `---` front matter block; the text itself when it has none (or it never closes). */
+export function withoutFrontMatter(text: string): string {
+  const match = /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(text);
+  return match ? text.slice(match[0].length) : text;
 }
 
 /** A sheet's top-left corner: its first rows and columns, each row as long as the widest. */
