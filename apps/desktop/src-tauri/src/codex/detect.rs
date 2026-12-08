@@ -12,6 +12,14 @@ pub const CODEX_APP_CLI: &str = "/Applications/Codex.app/Contents/Resources/code
 
 /// Where Codex's installers put it, after whatever the login shell's `PATH` says.
 pub fn usual_places(home: &Path) -> Vec<PathBuf> {
+    if crate::platform::OS == crate::platform::Os::Windows {
+        let mut places = Vec::new();
+        if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+            places.push(appdata.join("npm").join("codex.cmd"));
+        }
+        places.extend([home.join(".bun").join("bin").join("codex.exe"), home.join(".volta").join("bin").join("codex.exe")]);
+        return places;
+    }
     vec![
         PathBuf::from("/opt/homebrew/bin/codex"),
         PathBuf::from("/usr/local/bin/codex"),
@@ -35,11 +43,12 @@ pub async fn detect(home: &Path, path_var: &str) -> (Option<PathBuf>, Option<Str
     (Some(found), version)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::claude_code::detect::parse_version;
 
+    #[cfg(unix)]
     #[test]
     fn finds_codex_on_the_path_then_where_its_installers_put_it() {
         let home = Path::new("/Users/alex");

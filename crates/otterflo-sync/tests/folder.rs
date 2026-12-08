@@ -321,6 +321,8 @@ async fn a_left_out_team_folder_stays_out_until_added() {
     assert!(storage.resolve("/Finance/local.md").await.is_some());
 }
 
+// It blocks a read with Unix modes.
+#[cfg(unix)]
 #[tokio::test]
 async fn leaving_a_team_folder_out_uploads_its_changes_first() {
     let account = account_or_skip!("folder-leaving");
@@ -395,6 +397,7 @@ async fn a_team_folder_added_back_before_it_finished_leaving_keeps_syncing() {
     assert_eq!(pass(&a).await.left_out, ["/Marketing"]);
 }
 
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();

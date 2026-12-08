@@ -61,7 +61,7 @@ const placeLabels: Record<SandboxKind, string> = {
   runner: "Runner",
   desktop: "Desktop app",
   hosted: "Otterflo cloud",
-  mac: "Their Mac",
+  mac: "Their computer",
 };
 
 /** What a run looks like now: its events when followed, else the run as the activity has it. */

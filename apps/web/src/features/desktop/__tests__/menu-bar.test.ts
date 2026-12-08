@@ -50,6 +50,15 @@ describe("the menu bar extra's first line (D12)", () => {
   });
 });
 
+describe("the tray's first line on Windows and Linux, where workspaces are folders", () => {
+  it("speaks of folders, never drives", () => {
+    expect(menuBarSummary([drive("d1", false)], [], false)).toMatchObject({ title: "No folders on this computer" });
+    expect(menuBarSummary([drive("d1"), drive("d2")], [status("d1", { conflicts: [conflict] }), status("d2", { conflicts: [conflict] })], false).detail).toBe(
+      "2 conflicts in 2 folders",
+    );
+  });
+});
+
 describe("the panel's update row", () => {
   it("reads where updates are again when the app says they moved, and nothing else", () => {
     expect(staleKeys({ what: "updates" })).toEqual([["desktop", "updates"]]);

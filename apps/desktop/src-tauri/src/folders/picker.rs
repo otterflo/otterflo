@@ -1,5 +1,6 @@
-//! D18a's "Choose…": the macOS folder picker (`NSOpenPanel`), on the main thread, starting at
-//! the folder shown or its nearest existing parent. It can make a new folder.
+//! D18a's "Choose…": the OS's folder picker (`NSOpenPanel` on a Mac, `IFileOpenDialog` on
+//! Windows, GTK's chooser on Linux), on the main thread, starting at the folder shown or its
+//! nearest existing parent. It can make a new folder.
 
 use std::path::{Path, PathBuf};
 
@@ -46,9 +47,16 @@ fn show(start: Option<PathBuf>) -> Option<PathBuf> {
     Some(PathBuf::from(path.to_string()))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn show(_start: Option<PathBuf>) -> Option<PathBuf> {
-    None
+/// File Explorer's folder picker (`IFileOpenDialog`).
+#[cfg(windows)]
+fn show(start: Option<PathBuf>) -> Option<PathBuf> {
+    crate::platform::windows::pick_folder(start.as_deref().and_then(start_at).as_deref())
+}
+
+/// GTK's folder chooser, the desktop's own through its portal when there is one.
+#[cfg(target_os = "linux")]
+fn show(start: Option<PathBuf>) -> Option<PathBuf> {
+    crate::platform::linux::pick_folder(start.as_deref().and_then(start_at).as_deref())
 }
 
 #[cfg(test)]

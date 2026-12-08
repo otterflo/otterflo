@@ -59,7 +59,7 @@ pub fn quit_message_for(device: &str, harness: Harness) -> String {
 
 /// What the app says when the run's Mac was turned off and the API couldn't be told.
 pub fn turned_off_message(device: &str) -> String {
-    format!("Run my tasks on this Mac was turned off on {device}, so this run ended.")
+    format!("Run my tasks on this computer was turned off on {device}, so this run ended.")
 }
 
 /// Claude Code's words when nobody is signed in (each agent's: `Harness::not_signed_in`).
@@ -271,9 +271,9 @@ pub struct AgentCommand {
 /// The adapter's process: in the run's folder, with the app's environment less `remove`, plus
 /// `env`, in its own process group (ended with it), and its stdio piped.
 pub fn adapter_command(agent: &AgentCommand, folder: &Path) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(&agent.program);
-    command.args(&agent.args);
-    command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).process_group(0);
+    let mut command = crate::platform::command(&agent.program);
+    crate::platform::own_group(&mut command).args(&agent.args);
+    command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     if let Some(parent) = &agent.inherit {
         command.env_clear().envs(parent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
     }
@@ -561,7 +561,7 @@ impl RunSpec {
 pub fn run_folder(root: &Path, folder: Option<&str>, device: &str) -> Result<(PathBuf, PathBuf), String> {
     let missing = |shown: &str| format!("The folder {shown} isn't on {device} yet. Wait for it to sync, then start the run again.");
     let real_root =
-        std::fs::canonicalize(root).map_err(|_| format!("The workspace's folder isn't on {device}. Turn it on there, then start the run again."))?;
+        crate::platform::canonical(root).map_err(|_| format!("The workspace's folder isn't on {device}. Turn it on there, then start the run again."))?;
     let Some(folder) = folder.filter(|folder| *folder != "/") else {
         return Ok((real_root.clone(), real_root));
     };
@@ -569,7 +569,7 @@ pub fn run_folder(root: &Path, folder: Option<&str>, device: &str) -> Result<(Pa
     if relative.components().any(|part| !matches!(part, Component::Normal(_))) {
         return Err(missing(folder));
     }
-    let real = std::fs::canonicalize(real_root.join(relative)).map_err(|_| missing(folder))?;
+    let real = crate::platform::canonical(real_root.join(relative)).map_err(|_| missing(folder))?;
     if !real.starts_with(&real_root) || !real.is_dir() {
         return Err(missing(folder));
     }
@@ -1894,7 +1894,7 @@ pub async fn execute(
     // A task run in a repo's folder starts in that folder of its worktree.
     let in_worktree = repos.as_ref().and_then(|repos| spec.folder.as_deref().and_then(|folder| repos.folder_in_worktree(folder)));
     let place = match (&root, in_worktree) {
-        (Some(root), Some(inner)) => std::fs::canonicalize(root)
+        (Some(root), Some(inner)) => crate::platform::canonical(root)
             .map(|real_root| (repo_work::resolve(&inner, &inner), real_root))
             .map_err(|_| format!("The workspace's folder isn't on {device}. Turn it on there, then start the run again.")),
         (Some(root), None) => run_folder(root, spec.folder.as_deref(), &device),
@@ -2207,26 +2207,7 @@ fn keep_stderr(mut stderr: impl AsyncRead + Unpin + Send + 'static, session: Opt
 /// Ends the adapter and everything it started (its process group): TERM, then KILL. Codex's
 /// account probe ends its app-server this way too (src/codex/account.rs).
 pub(crate) async fn end_process(child: &mut tokio::process::Child) {
-    let Some(pid) = child.id() else { return };
-    let group = format!("-{pid}");
-    let signal = |name: &'static str| {
-        let group = group.clone();
-        async move {
-            let _ = tokio::process::Command::new("/bin/kill")
-                .args([name, "--", &group])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-        }
-    };
-    signal("-TERM").await;
-    if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
-        signal("-KILL").await;
-        let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-    }
+    crate::platform::end_process(child).await;
 }
 
 // Small helpers ------------------------------------------------------------------------------------
@@ -2484,6 +2465,7 @@ pub mod tests {
             (new["params"].clone(), prompt)
         }
 
+        #[cfg(target_os = "macos")]
         async fn ask(&mut self, id: u64, call: Value) -> Value {
             let options = json!([
                 { "optionId": "remember-this", "name": "Allow Always (risky)", "kind": "allow_always" },
@@ -2500,6 +2482,7 @@ pub mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn runs_antigravity_on_the_persons_words_with_otterflos_lines_appended_and_never_always_allows() {
         let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({ "edit": "allowed" })));
@@ -2547,6 +2530,7 @@ pub mod tests {
         assert_eq!(running.await.unwrap(), Outcome::Finished("Antigravity finished.".into()));
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_denial_ends_antigravitys_turn_and_otterflo_never_writes_it_a_prompt() {
         let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
@@ -2621,6 +2605,7 @@ pub mod tests {
         assert_eq!(*h.io.signed_out.lock().unwrap(), 1);
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn starts_agy_in_the_accounts_profile_with_a_clean_environment_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
@@ -2721,7 +2706,7 @@ pub mod tests {
         let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
         assert_eq!(outcome, Outcome::Finished("Wrote the notes.".into()));
         assert_eq!(h.session.changed_files(), vec!["/Development/notes.md".to_string()]);
-        assert_eq!(*h.io.edits.lock().unwrap(), vec![std::fs::canonicalize(&file).unwrap()]);
+        assert_eq!(*h.io.edits.lock().unwrap(), vec![crate::platform::canonical(&file).unwrap()]);
         let (kind, data) = last_event(&outcome, &h.session);
         assert_eq!(kind, "run.finished");
         assert_eq!(data["usage"], json!({ "inputTokens": 120, "outputTokens": 30, "costCents": 0 }));
@@ -2759,7 +2744,7 @@ pub mod tests {
     #[tokio::test]
     async fn names_the_workspace_paths_a_step_acts_on_from_this_macs_folders_and_worktrees() {
         let (h, _fake, _read, _write) = harness(json!({}), 30.0);
-        let root = std::fs::canonicalize(h.root.path()).unwrap();
+        let root = crate::platform::canonical(h.root.path()).unwrap();
         std::fs::create_dir_all(root.join("Finance")).unwrap();
         let step = |server: &str, call: Value| Step {
             tool: ToolRef { rule_key: "edit".into(), name: "edit".into(), server: server.into() },
@@ -2791,7 +2776,7 @@ pub mod tests {
         // A conversation's worktree (in a workspace folder's `.otterflo/worktrees`) and the repo's
         // own folder: the repo's mount path and the file inside, in any letter case.
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         if let Some((repos, _git, own)) = repos_for_a_task(&dir).await {
             let worktree = repos.worktrees[0].path.clone();
             h.session.set_repos(repos);
@@ -2900,7 +2885,7 @@ pub mod tests {
     #[tokio::test]
     async fn keeps_a_repos_own_folder_out_of_reach_and_lets_the_conversations_push_go() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let (h, mut fake, read, write) = harness(json!({}), 30.0);
@@ -2951,7 +2936,9 @@ pub mod tests {
         fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
         let follow = fake.next().await;
         let text = follow["params"]["prompt"][0]["text"].as_str().unwrap();
-        assert!(text.contains(&format!("Work in {}: Otterflo keeps {} as you left it.", worktree.display(), own.display())), "{text}");
+        // The folder as the OS writes it (the test's own path is joined with `/`).
+        let own_shown = own.components().collect::<PathBuf>();
+        assert!(text.contains(&format!("Work in {}: Otterflo keeps {} as you left it.", worktree.display(), own_shown.display())), "{text}");
         assert!(text.contains("Push otterflo/DEV-12-fix-the-login-page only."), "{text}");
         fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
         let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
@@ -2962,7 +2949,7 @@ pub mod tests {
     #[tokio::test]
     async fn asks_before_a_push_when_the_rule_says_ask_and_refuses_it_when_off() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, _git, _own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         for (rule, card) in [("ask", true), ("off", false)] {
@@ -2998,7 +2985,7 @@ pub mod tests {
     #[tokio::test]
     async fn the_end_of_a_task_run_commits_its_leftovers_pushes_and_tells_the_api() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let mut spec = spec(json!({}), 30.0);
@@ -3041,7 +3028,7 @@ pub mod tests {
     #[tokio::test]
     async fn a_chats_first_edit_makes_its_branch_tells_the_api_once_and_the_agent_cant_branch() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let branch = "otterflo/DEV-12-fix-the-login-page";
@@ -3099,7 +3086,7 @@ pub mod tests {
     #[tokio::test]
     async fn an_edit_nobody_was_asked_about_makes_the_branch_too() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, _own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let (h, mut fake, read, write) = harness(json!({}), 30.0);
@@ -3121,7 +3108,7 @@ pub mod tests {
     #[tokio::test]
     async fn a_runs_end_makes_the_branch_only_where_the_worktree_holds_work() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let mut spec = spec(json!({}), 30.0);
@@ -3354,7 +3341,7 @@ pub mod tests {
         let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
         assert_eq!(outcome, Outcome::Finished("Wrote the notes.".into()));
         assert_eq!(h.session.changed_files(), vec!["/Development/notes.md".to_string()]);
-        assert_eq!(*h.io.edits.lock().unwrap(), vec![std::fs::canonicalize(&file).unwrap()]);
+        assert_eq!(*h.io.edits.lock().unwrap(), vec![crate::platform::canonical(&file).unwrap()]);
         assert_eq!(last_event(&outcome, &h.session).1["usage"], json!({ "inputTokens": 100, "outputTokens": 20, "costCents": 0 }));
         assert!(h.io.limits.lock().unwrap().is_empty());
         assert!(h.session.outbox.flush(Duration::from_secs(5)).await);
@@ -3444,13 +3431,14 @@ pub mod tests {
         assert_eq!(error_text(&AcpError::internal("gone.")), "gone.");
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_the_runs_folder_inside_the_workspace_only() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("Development/web")).unwrap();
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("Development/out")).unwrap();
-        let real = std::fs::canonicalize(root.path()).unwrap();
+        let real = crate::platform::canonical(root.path()).unwrap();
         assert_eq!(run_folder(root.path(), None, "Mac").unwrap(), (real.clone(), real.clone()));
         assert_eq!(run_folder(root.path(), Some("/"), "Mac").unwrap().0, real);
         assert_eq!(run_folder(root.path(), Some("/Development/web"), "Mac").unwrap().0, real.join("Development/web"));
@@ -3495,6 +3483,7 @@ pub mod tests {
         assert_eq!(handle.reason(), Some(StopReason::Quit));
     }
 
+    #[cfg(unix)]
     /// A scripted adapter as a real process: it writes what it was given, edits a file, and ends
     /// its turn, or, with `HANG`, waits until it is ended.
     const PROCESS_ADAPTER: &str = r#"#!/usr/bin/env node
@@ -3531,10 +3520,12 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 });
 "#;
 
+    #[cfg(unix)]
     fn node() -> bool {
         std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
     }
 
+    #[cfg(unix)]
     async fn process_run(hang: bool, end: Option<StopReason>, limit: Option<i64>) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
@@ -3542,8 +3533,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         std::fs::create_dir_all(root.join("Development")).unwrap();
         let program = dir.join("adapter");
         std::fs::write(&program, PROCESS_ADAPTER).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
         let saw = dir.join("saw.json");
         // The command a run really starts (mac_runs::AgentInfo::command), plus the script's own settings.
         let claude = crate::mac_runs::AgentInfo {
@@ -3587,6 +3577,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         (events(&recorded), saw, io, tmp)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn starts_the_adapter_in_the_runs_folder_with_the_persons_claude_and_nothing_else_added() {
         if !node() {
@@ -3594,7 +3585,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             return;
         }
         let (events, saw, io, tmp) = process_run(false, None, None).await;
-        let folder = std::fs::canonicalize(tmp.path().join("Code/acme/Development")).unwrap();
+        let folder = crate::platform::canonical(tmp.path().join("Code/acme/Development")).unwrap();
         assert_eq!(saw["cwd"], json!(folder));
         assert_eq!(saw["claude"], "/Users/alex/.local/bin/claude");
         // The app named as the entrypoint, and none of a parent Claude Code session's variables
@@ -3610,6 +3601,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(*io.edits.lock().unwrap(), vec![folder.join("made.md")]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_with_no_repos_stops_saying_nothing_was_pushed() {
         if !node() {
@@ -3622,6 +3614,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!((last["status"].as_str(), &last["pushed"], &last["unpushed"]), (Some("stopped"), &json!([]), &json!([])));
     }
 
+    #[cfg(unix)]
     /// A task run on `/Development` of a workspace folder whose `/Development/app` is the person's
     /// checkout of acme/app, through the scripted adapter, moved once the agent is working (after
     /// it leaves work uncommitted in its worktree). Its rules are `rules`.
@@ -3632,15 +3625,14 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             return None;
         }
         let tmp = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let dir = crate::platform::canonical(tmp.path()).unwrap();
         let git = crate::folders::git::tests_support::local_github(&dir)?;
         crate::folders::git::tests_support::origin_at(&dir, &dir.join("github/acme/app.git"));
         let root = dir.join("Code/acme");
         git.clone(&dir, "git@github.com:acme/app.git", &root.join("Development/app"), |_| {}).await.unwrap();
         let program = dir.join("adapter");
         std::fs::write(&program, PROCESS_ADAPTER).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
         let saw = dir.join("saw.json");
         let claude = crate::mac_runs::AgentInfo {
             cli: Some("/Users/alex/.local/bin/claude".into()),
@@ -3701,6 +3693,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         Some((events(&recorded), io, git, worktree, tmp))
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_commits_its_work_pushes_it_and_says_what_went() {
         let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), None).await else { return };
@@ -3716,6 +3709,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!((pushes[0]["after"].as_str(), pushes[0]["before"].as_str()), (Some(sha.as_str()), Some(repo_work::NO_COMMIT)));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_with_no_branch_yet_makes_it_for_its_work_and_pushes_it() {
         let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), Some(false)).await else { return };
@@ -3729,6 +3723,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(branches_told(&io, 1).await, vec![json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page" })]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_with_pushes_off_keeps_its_work_here_and_says_so() {
         let Some((events, io, git, worktree, _tmp)) = moved_run(json!({ "git_push": "off" }), None).await else { return };
@@ -3747,7 +3742,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     #[tokio::test]
     async fn a_moves_push_asks_when_the_rule_says_ask_and_stops_waiting_when_time_runs_out() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, _own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let mut ask = spec(json!({ "git_push": "ask" }), 30.0);
@@ -3803,6 +3798,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(StopReason::of_stop(&json!({ "reason": "workspace_suspended" })), StopReason::Stop);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_quitting_app_ends_the_run_saying_so_and_ends_the_adapter() {
         if !node() {
@@ -3818,6 +3814,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(events.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["run.started"]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_scripted_adapter_that_hits_the_plans_limit_fails_the_run_with_the_window_and_its_reset() {
         if !node() {
@@ -3835,6 +3832,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(io.limits.lock().unwrap().last().map(|l| l.resets_at), Some(Some(resets)));
     }
 
+    #[cfg(unix)]
     /// A scripted codex-acp as a real process: it writes what reached it, edits a file as Codex
     /// reports a file change, and ends its turn; or, with `LIMIT`, fails it at the plan's limit.
     const CODEX_PROCESS_ADAPTER: &str = r#"#!/usr/bin/env node
@@ -3870,10 +3868,12 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 });
 "#;
 
+    #[cfg(unix)]
     async fn codex_process_run(limit: bool) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
         codex_process_run_from(limit, None).await
     }
 
+    #[cfg(unix)]
     async fn codex_process_run_from(limit: bool, parent: Option<Vec<(String, String)>>) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
@@ -3881,8 +3881,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         std::fs::create_dir_all(root.join("Development")).unwrap();
         let program = dir.join("codex-acp");
         std::fs::write(&program, CODEX_PROCESS_ADAPTER).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
         let saw = dir.join("saw.json");
         let home = dir.join("codex-home");
         std::fs::create_dir_all(&home).unwrap();
@@ -3911,6 +3910,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         (events(&recorded), saw, io, tmp)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn starts_codexs_adapter_with_the_persons_codex_and_nothing_else_added() {
         if !node() {
@@ -3918,7 +3918,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             return;
         }
         let (events, saw, io, tmp) = codex_process_run(false).await;
-        let folder = std::fs::canonicalize(tmp.path().join("Code/acme/Development")).unwrap();
+        let folder = crate::platform::canonical(tmp.path().join("Code/acme/Development")).unwrap();
         assert_eq!(saw["cwd"], json!(folder));
         assert_eq!(saw["codex"], "/Users/alex/.npm-global/bin/codex");
         // Only CODEX_PATH and the test's own CODEX_HOME: no key, no parent Codex or Claude Code
@@ -3934,6 +3934,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(*io.edits.lock().unwrap(), vec![folder.join("made.md")]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn takes_a_parent_claude_code_or_codex_sessions_variables_and_keys_out_of_codexs_adapter() {
         if !node() {
@@ -3952,6 +3953,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(saw["parent"], json!([]));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_scripted_codex_adapter_that_hits_the_plans_limit_fails_the_run_saying_so() {
         if !node() {

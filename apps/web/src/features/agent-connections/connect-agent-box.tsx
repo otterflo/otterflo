@@ -37,11 +37,11 @@ export function ConnectAgentBox({ apiUrl, workspaceId, workspaceSlug }: { apiUrl
             <HugeiconsIcon icon={LaptopProgrammingIcon} strokeWidth={1.6} className="size-[18px]" />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-sm font-medium">On this Mac, turn agents on in the Agents card</span>
+            <span className="text-sm font-medium">On this computer, turn agents on in the Agents card</span>
             <span className="text-xs text-muted-foreground">The Otterflo app sets up Claude Code, Codex, Cursor and the others in your workspace folder. Each signs in once.</span>
           </div>
           <Link {...at.settings("this-mac")} className={cn(buttonVariants({ size: "sm" }))}>
-            Open This Mac
+            Open This computer
           </Link>
         </div>
       ) : null}

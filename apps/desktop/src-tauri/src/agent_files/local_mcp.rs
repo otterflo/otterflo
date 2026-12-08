@@ -27,7 +27,7 @@ pub struct ClaudeLocalMcp {
 impl ClaudeLocalMcp {
     async fn claude(&self) -> anyhow::Result<(PathBuf, String)> {
         let installed = crate::claude_code::detect::detect(&self.home).await;
-        let path = installed.path.filter(|_| installed.installed).ok_or_else(|| anyhow::anyhow!("Claude Code isn't installed on this Mac."))?;
+        let path = installed.path.filter(|_| installed.installed).ok_or_else(|| anyhow::anyhow!("Claude Code isn't installed on this computer."))?;
         Ok((PathBuf::from(path), crate::claude_code::detect::shell_path_or_default().await))
     }
 }

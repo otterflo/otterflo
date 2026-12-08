@@ -4,18 +4,21 @@
 //! The bridge itself (stdio to the workspace's Streamable HTTP address) is in `bridge`.
 
 pub mod bridge;
+pub mod local;
 pub mod sse;
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// The socket's folder, under the person's home: the hook's (`otterflo_hook::HOOK_DIR`), which the
-/// app makes 0700.
+/// The socket's folder on a Mac, under the person's home: the hook's (`otterflo_hook::HOOK_DIR`),
+/// which the app makes 0700. Every OS's is `otterflo_hook::helper_dir`.
 pub const DIR: &str = "Library/Application Support/Otterflo";
-/// The app listens here while it runs (mode 0600).
+/// The app listens here while it runs (mode 0600). On Windows, a named pipe (`local`).
 pub const SOCKET_NAME: &str = "mcp.sock";
-/// The app the helper opens when its socket isn't there (`open -g -b`).
+/// The endpoint's name in the helpers' folder (`mcp.sock`, or `mcp.pipe` naming the pipe).
+pub const ENDPOINT: &str = "mcp";
+/// The app the helper opens when its socket isn't there (`open -g -b`, on a Mac).
 pub const APP_BUNDLE_ID: &str = "com.otterflo.desktop";
 /// The request's version.
 pub const VERSION: u32 = 1;
@@ -29,13 +32,13 @@ pub const SIGNED_OUT: &str = "signed_out";
 pub const NOT_CONNECTED: &str = "not_connected";
 pub const FAILED: &str = "failed";
 
-pub const SIGNED_OUT_MESSAGE: &str = "Otterflo isn't signed in on this Mac. Open Otterflo and sign in.";
+pub const SIGNED_OUT_MESSAGE: &str = "Otterflo isn't signed in on this computer. Open Otterflo and sign in.";
 pub const NOT_RUNNING_MESSAGE: &str = "Otterflo isn't running and didn't start.";
 
-/// "Claude Code isn't connected to Acme in Otterflo. Turn it on in Settings › This Mac › Agents."
+/// "Claude Code isn't connected to Acme in Otterflo. Turn it on in Settings › This computer › Agents."
 pub fn not_connected_message(agent_name: &str, workspace_name: Option<&str>) -> String {
     let workspace = workspace_name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or("this workspace");
-    format!("{agent_name} isn't connected to {workspace} in Otterflo. Turn it on in Settings › This Mac › Agents.")
+    format!("{agent_name} isn't connected to {workspace} in Otterflo. Turn it on in Settings › This computer › Agents.")
 }
 
 /// The helper's arguments, as the pointer files give them.
@@ -214,7 +217,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<TokenAnswer>(&answer).unwrap().into_grant().unwrap(), grant);
 
         let refused = serde_json::to_string(&TokenAnswer::refused(SIGNED_OUT, SIGNED_OUT_MESSAGE)).unwrap();
-        assert_eq!(refused, r#"{"ok":false,"code":"signed_out","message":"Otterflo isn't signed in on this Mac. Open Otterflo and sign in."}"#);
+        assert_eq!(refused, r#"{"ok":false,"code":"signed_out","message":"Otterflo isn't signed in on this computer. Open Otterflo and sign in."}"#);
         assert_eq!(serde_json::from_str::<TokenAnswer>(&refused).unwrap().into_grant().unwrap_err(), SIGNED_OUT_MESSAGE);
         assert!(serde_json::from_str::<TokenAnswer>(r#"{"ok":true}"#).unwrap().into_grant().is_err());
     }
@@ -236,7 +239,7 @@ mod tests {
 
     #[test]
     fn says_which_agent_and_workspace() {
-        assert_eq!(not_connected_message("Claude Code", Some("Acme")), "Claude Code isn't connected to Acme in Otterflo. Turn it on in Settings › This Mac › Agents.");
-        assert_eq!(not_connected_message("Codex", None), "Codex isn't connected to this workspace in Otterflo. Turn it on in Settings › This Mac › Agents.");
+        assert_eq!(not_connected_message("Claude Code", Some("Acme")), "Claude Code isn't connected to Acme in Otterflo. Turn it on in Settings › This computer › Agents.");
+        assert_eq!(not_connected_message("Codex", None), "Codex isn't connected to this workspace in Otterflo. Turn it on in Settings › This computer › Agents.");
     }
 }

@@ -12,16 +12,15 @@
 //! - A message with an `id` that can't be sent is answered with a JSON-RPC error (`-32000`) and the
 //!   app's or the server's sentence. The input's end ends the bridge, with a `DELETE` of the session.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
+use crate::local::{self, Endpoint};
 use crate::sse::SseParser;
 use crate::{Args, Grant, MAX_LINE, NOT_RUNNING_MESSAGE, TokenAnswer, TokenRequest, VERSION, now_secs};
 
@@ -40,8 +39,8 @@ pub struct Options {
     pub args: Args,
     /// Where the agent started the helper (sent to the app, for its log).
     pub cwd: String,
-    /// `~/Library/Application Support/Otterflo/mcp.sock`.
-    pub socket: PathBuf,
+    /// The app's: `~/Library/Application Support/Otterflo/mcp.sock` on a Mac (`otterflo_hook::Endpoint`).
+    pub endpoint: Endpoint,
     /// The command that starts the app when its socket isn't there (`open -g -b <id>`), or none.
     pub launch: Option<Vec<String>>,
     /// How long to wait for the socket after starting the app.
@@ -171,10 +170,10 @@ impl Bridge {
 
     /// One line asked on the app's socket, one answered. The app started first when it isn't running.
     async fn ask_app(&self, refresh: bool) -> Result<Grant, String> {
-        let stream = match UnixStream::connect(&self.options.socket).await {
+        let stream = match local::connect(&self.options.endpoint).await {
             Ok(stream) => stream,
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => self.start_app().await?,
-            Err(error) => return Err(format!("Otterflo couldn't be reached on this Mac: {error}")),
+            Err(error) if local::app_missing(&error) => self.start_app().await?,
+            Err(error) => return Err(format!("Otterflo couldn't be reached on this computer: {error}")),
         };
         let request = TokenRequest {
             v: VERSION,
@@ -189,7 +188,7 @@ impl Bridge {
     }
 
     /// Opens the app in the background and waits for its socket.
-    async fn start_app(&self) -> Result<UnixStream, String> {
+    async fn start_app(&self) -> Result<local::Stream, String> {
         if let Some((program, args)) = self.options.launch.as_ref().and_then(|launch| launch.split_first()) {
             eprintln!("otterflo-mcp: starting Otterflo");
             let started = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).status().await;
@@ -199,7 +198,7 @@ impl Bridge {
         }
         let deadline = tokio::time::Instant::now() + self.options.wait_for_app;
         loop {
-            if let Ok(stream) = UnixStream::connect(&self.options.socket).await {
+            if let Ok(stream) = local::connect(&self.options.endpoint).await {
                 return Ok(stream);
             }
             if tokio::time::Instant::now() >= deadline {
@@ -333,12 +332,13 @@ impl Bridge {
     }
 }
 
-async fn exchange(mut stream: UnixStream, request: &TokenRequest) -> std::io::Result<TokenAnswer> {
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: S, request: &TokenRequest) -> std::io::Result<TokenAnswer> {
+    let (read, mut write) = tokio::io::split(stream);
     let mut line = serde_json::to_vec(request)?;
     line.push(b'\n');
-    stream.write_all(&line).await?;
+    write.write_all(&line).await?;
     let mut answer = String::new();
-    BufReader::new(stream.take(MAX_LINE as u64)).read_line(&mut answer).await?;
+    BufReader::new(read.take(MAX_LINE as u64)).read_line(&mut answer).await?;
     serde_json::from_str(answer.trim()).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 

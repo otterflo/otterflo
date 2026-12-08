@@ -105,19 +105,18 @@ fn failed(why: impl AsRef<str>) -> InstallError {
 
 /// Makes a folder writable again, so it can be removed (Install leaves its copies read-only).
 fn remove(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     if let Ok(entries) = std::fs::read_dir(dir) {
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        let _ = crate::platform::set_mode(dir, 0o700);
         for entry in entries.flatten() {
-            let _ = std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o700));
+            let _ = crate::platform::set_mode(entry.path(), 0o700);
         }
     }
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    let _ = crate::platform::set_mode(dir, 0o700);
     let _ = std::fs::remove_dir_all(dir);
 }
 
 async fn tar(args: &[&str], archive: &Path) -> Result<std::process::Output, InstallError> {
-    tokio::process::Command::new("/usr/bin/tar")
+    crate::platform::command("/usr/bin/tar")
         .args(args)
         .arg(archive)
         .stdin(std::process::Stdio::null())
@@ -158,7 +157,6 @@ async fn download(target: &Target, file: &Path, progress: &(dyn Fn(u8) + Send + 
 
 /// Installs the pinned `agy` into the app's folder and checks it. Returns its path.
 pub async fn install(data_dir: &Path, pin: &Pin, target: &Target, base: &Path, path_var: Option<&str>, progress: &(dyn Fn(u8) + Send + Sync)) -> Result<PathBuf, InstallError> {
-    use std::os::unix::fs::PermissionsExt;
     let versions = versions(data_dir);
     let staging = versions.join(format!("{}.installing", pin.version));
     remove(&staging);
@@ -173,7 +171,7 @@ pub async fn install(data_dir: &Path, pin: &Pin, target: &Target, base: &Path, p
         if !listed.status.success() || lines.len() != 1 || !lines[0].starts_with('-') || String::from_utf8_lossy(&names.stdout).trim() != ENTRY {
             return Err(failed("Google's archive isn't the one file Otterflo expects. Nothing was installed."));
         }
-        let extracted = tokio::process::Command::new("/usr/bin/tar")
+        let extracted = crate::platform::command("/usr/bin/tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")
@@ -189,7 +187,7 @@ pub async fn install(data_dir: &Path, pin: &Pin, target: &Target, base: &Path, p
         let _ = std::fs::remove_file(&archive);
         let bin = staging.join(BIN);
         std::fs::rename(&entry, &bin).map_err(|error| failed(error.to_string()))?;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).map_err(|error| failed(error.to_string()))?;
+        crate::platform::set_mode(&bin, 0o755).map_err(|error| failed(error.to_string()))?;
         check(&bin, &pin.version, &staging, base, path_var).await?;
         std::fs::write(staging.join(STAMP), pin.stamp(target)).map_err(|error| failed(error.to_string()))?;
         Ok(())
@@ -203,9 +201,9 @@ pub async fn install(data_dir: &Path, pin: &Pin, target: &Target, base: &Path, p
     remove(&dir);
     std::fs::rename(&staging, &dir).map_err(|error| failed(error.to_string()))?;
     // Read-only, so nothing (`agy`'s own updater included) replaces it in place.
-    let _ = std::fs::set_permissions(dir.join(BIN), std::fs::Permissions::from_mode(0o555));
-    let _ = std::fs::set_permissions(dir.join(STAMP), std::fs::Permissions::from_mode(0o444));
-    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555));
+    let _ = crate::platform::set_mode(dir.join(BIN), 0o555);
+    let _ = crate::platform::set_mode(dir.join(STAMP), 0o444);
+    let _ = crate::platform::set_mode(&dir, 0o555);
     // Other versions go.
     if let Ok(entries) = std::fs::read_dir(&versions) {
         for entry in entries.flatten().filter(|entry| entry.file_name().to_string_lossy() != pin.version) {
@@ -231,7 +229,7 @@ async fn check(bin: &Path, version: &str, staging: &Path, base: &Path, path_var:
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::sync::{Arc, Mutex};
 

@@ -8,7 +8,6 @@
 
 use std::io::{Read, Write};
 use otterflo_hook as hook_protocol;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -29,17 +28,37 @@ fn run() -> Option<()> {
     let value: serde_json::Value = serde_json::from_slice(&input).ok()?;
     let edit = hook_protocol::edit_from_hook_input(&value)?;
 
-    let data_dir = std::env::home_dir()?.join(hook_protocol::HOOK_DIR);
+    let data_dir = hook_protocol::helper_dir(&std::env::home_dir()?);
     let roots = hook_protocol::parse_roots(&std::fs::read_to_string(data_dir.join(hook_protocol::ROOTS_NAME)).ok()?);
     if !hook_protocol::inside_a_drive(&PathBuf::from(&edit.path), &roots) {
         return None;
     }
 
-    let mut stream = UnixStream::connect(data_dir.join(hook_protocol::SOCKET_NAME)).ok()?;
-    stream.set_write_timeout(Some(SEND_FOR)).ok()?;
     let mut line = serde_json::to_vec(&edit).ok()?;
     line.push(b'\n');
-    stream.write_all(&line).ok()
+    send(&hook_protocol::Endpoint::in_dir(&data_dir, hook_protocol::HOOK_ENDPOINT), &line)
+}
+
+/// The line, to the app's socket.
+#[cfg(unix)]
+fn send(endpoint: &hook_protocol::Endpoint, line: &[u8]) -> Option<()> {
+    let mut stream = std::os::unix::net::UnixStream::connect(&endpoint.path).ok()?;
+    stream.set_write_timeout(Some(SEND_FOR)).ok()?;
+    stream.write_all(line).ok()
+}
+
+/// The line, to the app's named pipe (Windows): opened as a file, written on a thread so a pipe
+/// that never reads can't hold Claude Code up.
+#[cfg(windows)]
+fn send(endpoint: &hook_protocol::Endpoint, line: &[u8]) -> Option<()> {
+    let name = endpoint.pipe_name().ok()?;
+    let line = line.to_vec();
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        let sent = std::fs::OpenOptions::new().write(true).open(&name).and_then(|mut pipe| pipe.write_all(&line));
+        let _ = done.send(sent.is_ok());
+    });
+    wait.recv_timeout(SEND_FOR).ok().filter(|sent| *sent).map(|_| ())
 }
 
 /// Stdin, read on a thread so a pipe that never closes can't hold Claude Code up.

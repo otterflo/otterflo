@@ -14,6 +14,7 @@ import {
   Settings01Icon,
   SidebarTopIcon,
 } from "@otterflo/ui/lib/icons";
+import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { accountInitials } from "./accounts";
 import { bridgeErrorMessage, desktopShell, type DesktopAccount, type DesktopDrive, type DriveSyncStatus } from "./bridge";
@@ -21,7 +22,7 @@ import { ClaudeCodeMark } from "./claude-code-actions";
 import { FinderFolder } from "./folder-glyphs";
 import { menuBarSummary } from "./menu-bar";
 import { addAccount as addAccountInBrowser } from "./sign-in";
-import { useBridge, useClaudeCode, useDesktopAccounts, useDesktopDrives, useDesktopUpdates, useSyncStatus } from "./queries";
+import { useBridge, useClaudeCode, useDesktopAccounts, useDesktopDrives, useDesktopPlatform, useDesktopUpdates, useSyncStatus } from "./queries";
 
 const TINTS = ["bg-tint text-primary", "bg-success/15 text-success", "bg-agent-tint text-agent-foreground", "bg-muted text-muted-foreground"];
 
@@ -39,6 +40,7 @@ export function MenuBarPage() {
   const sync = useSyncStatus();
   const claude = useClaudeCode();
   const updates = useDesktopUpdates(shell);
+  const platform = useDesktopPlatform();
   const panel = useRef<HTMLDivElement>(null);
 
   // The window is transparent: only the panel shows, and the window fits it.
@@ -54,7 +56,7 @@ export function MenuBarPage() {
     return () => observer.disconnect();
   }, [shell]);
 
-  const summary = menuBarSummary(drives.data ?? [], sync.data ?? []);
+  const summary = menuBarSummary(drives.data ?? [], sync.data ?? [], platform.drives);
   const paused = summary.paused;
 
   const run = (action: () => Promise<unknown>) => void action().catch((error) => toast.error(bridgeErrorMessage(error)));
@@ -63,11 +65,10 @@ export function MenuBarPage() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") void shell?.hideMenuBar();
-      if (!event.metaKey || event.altKey || event.ctrlKey) return;
-      const key = event.key.toLowerCase();
-      if (key === "o") open();
-      else if (key === ",") open("drives");
-      else if (key === "q") void shell?.quit();
+      // ⌘ on the Mac, Ctrl on Windows and Linux.
+      if (matchesShortcut(event, "mod+o")) open();
+      else if (matchesShortcut(event, "mod+,")) open("drives");
+      else if (matchesShortcut(event, "mod+q")) void shell?.quit();
       else return;
       event.preventDefault();
     };
@@ -111,7 +112,7 @@ export function MenuBarPage() {
       <Row icon={<HugeiconsIcon icon={paused ? PlayIcon : PauseIcon} strokeWidth={2} className="size-3.5" />} onClick={() => run(() => bridge.pauseSync(!paused))}>
         {paused ? "Resume syncing" : "Pause syncing"}
       </Row>
-      <Row icon={<HugeiconsIcon icon={SidebarTopIcon} strokeWidth={1.75} className="size-3.5" />} shortcut="⌘O" onClick={() => open()}>
+      <Row icon={<HugeiconsIcon icon={SidebarTopIcon} strokeWidth={1.75} className="size-3.5" />} shortcut={formatShortcut("mod+o")} onClick={() => open()}>
         Open Otterflo
       </Row>
       <Row
@@ -123,7 +124,7 @@ export function MenuBarPage() {
       >
         Add an account…
       </Row>
-      <Row icon={<HugeiconsIcon icon={Settings01Icon} strokeWidth={1.75} className="size-3.5" />} shortcut="⌘," onClick={() => open("drives")}>
+      <Row icon={<HugeiconsIcon icon={Settings01Icon} strokeWidth={1.75} className="size-3.5" />} shortcut={formatShortcut("mod+,")} onClick={() => open("drives")}>
         Drives and settings…
       </Row>
       {updates.data ? (
@@ -136,7 +137,7 @@ export function MenuBarPage() {
           {updates.data.label}
         </Row>
       ) : null}
-      <Row shortcut="⌘Q" onClick={() => void shell?.quit()}>
+      <Row shortcut={formatShortcut("mod+q")} onClick={() => void shell?.quit()}>
         Quit Otterflo
       </Row>
     </div>
@@ -234,12 +235,13 @@ function DriveRow({
   onReveal: () => void;
   onClaude: () => void;
 }) {
+  const platform = useDesktopPlatform();
   if (!drive.on) {
     return (
       <div className="flex h-[26px] shrink-0 items-center gap-2 px-2.5 text-border-focus">
         <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] border-[1.5px] border-dashed border-border-focus/70" />
         <span className="min-w-0 flex-1 truncate text-sm">{drive.name}</span>
-        <span className="shrink-0 text-xs">Not a drive</span>
+        <span className="shrink-0 text-xs">{platform.drives ? "Not a drive" : "Not synced"}</span>
       </div>
     );
   }

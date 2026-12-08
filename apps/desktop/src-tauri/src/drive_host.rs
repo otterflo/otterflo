@@ -251,9 +251,7 @@ impl DriveHost for StubDrives {
     }
 
     async fn reveal_in_finder(&self, path: &Path) -> anyhow::Result<()> {
-        let status = tokio::process::Command::new("/usr/bin/open").arg(path).status().await?;
-        anyhow::ensure!(status.success(), "Couldn't open {} in Finder.", path.display());
-        Ok(())
+        crate::platform::reveal(path).await
     }
 
     async fn sync_status(&self) -> anyhow::Result<Vec<DomainSync>> {

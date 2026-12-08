@@ -114,7 +114,7 @@ impl Pinned {
 
     /// Where its command is in an install folder.
     pub fn bin(&self, dir: &Path) -> PathBuf {
-        dir.join("node_modules/.bin").join(self.bin_name)
+        dir.join("node_modules").join(".bin").join(npm_bin_name(self.bin_name))
     }
 
     /// Its install folder in the app's data folder.
@@ -131,7 +131,12 @@ impl Pinned {
 
 /// Where the adapter's command is in an install folder.
 pub fn bin(dir: &Path) -> PathBuf {
-    dir.join("node_modules/.bin").join(ADAPTER)
+    dir.join("node_modules").join(".bin").join(npm_bin_name(ADAPTER))
+}
+
+/// npm's launcher for a package's command: `claude-agent-acp`, or `claude-agent-acp.cmd` on Windows.
+pub fn npm_bin_name(name: &str) -> String {
+    if cfg!(windows) { format!("{name}.cmd") } else { name.to_string() }
 }
 
 /// The install folder in the app's data folder.
@@ -184,7 +189,7 @@ pub async fn install(dir: &Path, pinned: &Pinned, path_var: &str, env: &[(String
         return Err(InstallError {
             code: "node_not_found",
             message: format!(
-                "{} needs Node.js {} or later; this Mac has {}. Update Node.js, then try again.",
+                "{} needs Node.js {} or later; this computer has {}. Update Node.js, then try again.",
                 pinned.label,
                 pinned.min_node,
                 version.map(|v| format!("Node.js {v}")).unwrap_or_else(|| "a Node.js that didn't say its version".into()),
@@ -276,7 +281,7 @@ async fn install_into(
 /// npm in `cwd`, with the login shell's `PATH` and none of the `npm_config_*` settings the app's
 /// own environment may hold (an app started from `pnpm tauri dev` inherits pnpm's).
 fn npm_command(npm: &Path, args: &[&str], path_var: &str, cwd: &Path) -> Command {
-    let mut command = Command::new(npm);
+    let mut command = crate::platform::command(npm);
     command.args(args).current_dir(cwd).env("PATH", path_var).stdin(Stdio::null()).kill_on_drop(true);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().to_ascii_lowercase().starts_with("npm_config_") {
@@ -288,7 +293,7 @@ fn npm_command(npm: &Path, args: &[&str], path_var: &str, cwd: &Path) -> Command
 
 /// A program's standard output, or why it failed.
 async fn output(program: &Path, args: &[&str], path_var: &str, cwd: Option<&Path>, limit: Duration) -> Result<String, String> {
-    let mut command = Command::new(program);
+    let mut command = crate::platform::command(program);
     command.args(args).env("PATH", path_var).stdin(Stdio::null()).kill_on_drop(true);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
@@ -302,12 +307,11 @@ async fn output(program: &Path, args: &[&str], path_var: &str, cwd: Option<&Path
 
 /// The first `name` on `PATH` that is an executable file.
 pub fn which_in(path_var: &str, name: &str) -> Option<PathBuf> {
-    path_var.split(':').filter(|dir| dir.starts_with('/')).map(|dir| Path::new(dir).join(name)).find(|candidate| executable(candidate))
+    crate::platform::find_program(Some(path_var), name, &[], executable)
 }
 
 fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    crate::platform::is_executable(path)
 }
 
 /// npm's last lines, without any address's user info (a token in a registry URL).
@@ -336,11 +340,10 @@ fn redact(text: &str) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::{Arc, Mutex};
 
     use base64::Engine as _;
@@ -365,6 +368,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn pins_codexs_adapter_without_a_codex_of_its_own() {
         let pinned = Pinned::codex();
@@ -418,7 +422,7 @@ mod tests {
             format!("#!/usr/bin/env node\nif (process.argv.includes(\"--version\")) console.log(\"{version}\");\n"),
         )
         .unwrap();
-        std::fs::set_permissions(package.join("index.js"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(package.join("index.js"), 0o755).unwrap();
         let tarball = dir.join(format!("pkg-{version}.tgz"));
         let made =
             std::process::Command::new("tar").arg("-czf").arg(&tarball).arg("-C").arg(package.parent().unwrap()).arg("package").status().unwrap();
@@ -503,6 +507,7 @@ mod tests {
         ]
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn installs_the_pinned_adapter_from_the_lockfile_and_replaces_an_older_one() {
         let Some(path) = tools() else {
@@ -547,6 +552,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn installs_codexs_adapter_from_its_lockfile_into_its_own_folder() {
         let Some(path) = tools() else {
@@ -560,7 +566,7 @@ mod tests {
         let manifest = json!({ "name": CODEX_PACKAGE, "version": "9.9.9", "license": "Apache-2.0", "bin": { "codex-acp": "index.js" } });
         std::fs::write(package.join("package.json"), manifest.to_string()).unwrap();
         std::fs::write(package.join("index.js"), format!("#!/usr/bin/env node\nif (process.argv.includes(\"--version\")) console.log(\"{CODEX_PACKAGE} 9.9.9\");\n")).unwrap();
-        std::fs::set_permissions(package.join("index.js"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(package.join("index.js"), 0o755).unwrap();
         let tarball_path = tmp.path().join("codex-pkg.tgz");
         let made = std::process::Command::new("tar").arg("-czf").arg(&tarball_path).arg("-C").arg(package.parent().unwrap()).arg("package").status().unwrap();
         assert!(made.success());
@@ -622,7 +628,7 @@ mod tests {
         assert_eq!(none.message, "Installing Claude Code's ACP adapter needs Node.js 18 or later, with npm. Install Node.js, then try again.");
         let old = install(&dir, &Pinned { min_node: 999, ..pinned.clone() }, &path, &env).await.unwrap_err();
         assert_eq!(old.code, "node_not_found");
-        assert!(old.message.starts_with("Claude Code's ACP adapter needs Node.js 999 or later; this Mac has Node.js "), "{}", old.message);
+        assert!(old.message.starts_with("Claude Code's ACP adapter needs Node.js 999 or later; this computer has Node.js "), "{}", old.message);
         assert_eq!(installed(&dir, &pinned), Some(bin(&dir)));
     }
 }

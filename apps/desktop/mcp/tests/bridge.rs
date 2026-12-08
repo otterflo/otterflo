@@ -3,7 +3,6 @@
 //! protocol version carried, a held call that doesn't hold the others, the app's refusals, the app
 //! started late, and tokens asked again before they end.
 
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +10,8 @@ use otterflo_mcp::bridge::{self, Options};
 use otterflo_mcp::{Args, Grant, NOT_RUNNING_MESSAGE, SIGNED_OUT, SIGNED_OUT_MESSAGE, TokenAnswer, TokenRequest, now_secs};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
-use tokio::net::{TcpListener, TcpStream, UnixListener};
+use otterflo_mcp::local::{Endpoint, Listener};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 // --- the fake app -------------------------------------------------------------------------------
@@ -22,14 +22,14 @@ struct FakeApp {
 }
 
 /// Answers each ask with the next of `answers` (the last one again once they run out).
-fn fake_app(socket: &Path, answers: Vec<TokenAnswer>) -> Arc<FakeApp> {
+fn fake_app(endpoint: &Endpoint, answers: Vec<TokenAnswer>) -> Arc<FakeApp> {
     let app = Arc::new(FakeApp::default());
-    let listener = UnixListener::bind(socket).unwrap();
+    let mut listener = Listener::bind(endpoint).unwrap();
     let me = app.clone();
     tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else { return };
-            let (read, mut write) = stream.into_split();
+            let Ok(stream) = listener.accept().await else { return };
+            let (read, mut write) = tokio::io::split(stream);
             let mut line = String::new();
             BufReader::new(read).read_line(&mut line).await.unwrap();
             let request: TokenRequest = serde_json::from_str(line.trim()).unwrap();
@@ -178,11 +178,11 @@ struct Agent {
 }
 
 impl Agent {
-    fn start(socket: PathBuf, wait_for_app: Duration) -> Self {
+    fn start(endpoint: Endpoint, wait_for_app: Duration) -> Self {
         let options = Options {
             args: Args { user: "u1".into(), workspace: "w1".into(), agent: "claude-code".into() },
             cwd: "/Users/alex/Code/acme".into(),
-            socket,
+            endpoint,
             launch: None,
             wait_for_app,
             user_agent: "otterflo-mcp-test".into(),
@@ -216,8 +216,8 @@ impl Agent {
     }
 }
 
-fn socket_in(dir: &tempfile::TempDir) -> PathBuf {
-    dir.path().join("mcp.sock")
+fn socket_in(dir: &tempfile::TempDir) -> Endpoint {
+    Endpoint::in_dir(dir.path(), otterflo_mcp::ENDPOINT)
 }
 
 async fn eventually(mut check: impl FnMut() -> bool) {

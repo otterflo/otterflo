@@ -9,7 +9,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use tokio::process::Command;
 
 /// What the Agents card says once the key connection is replaced.
 pub const UPGRADED: &str = "Claude Code now reaches Otterflo through this app: nothing to sign in to.";
@@ -54,7 +53,7 @@ pub fn says_exists(output: &str) -> bool {
 /// Runs `claude <args>` in `folder`, with the login shell's `PATH`, for at most 30 seconds: whether
 /// it succeeded, and what it printed.
 async fn run_claude(claude: &Path, folder: &Path, path_var: &str, args: Vec<String>) -> anyhow::Result<(bool, String)> {
-    let mut command = Command::new(claude);
+    let mut command = crate::platform::command(claude);
     command.args(args).current_dir(folder).env("PATH", path_var).stdin(std::process::Stdio::null()).kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await

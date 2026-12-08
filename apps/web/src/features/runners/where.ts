@@ -220,7 +220,7 @@ export function whereName(
   macs: readonly Pick<Runner, "id" | "name">[] = [],
 ): string {
   const mac = macIdOf(where);
-  if (mac) return macs.find((candidate) => candidate.id === mac)?.name ?? "your Mac";
+  if (mac) return macs.find((candidate) => candidate.id === mac)?.name ?? "your computer";
   const id = runnerIdOf(where);
   if (!id) return "Otterflo cloud";
   return runners.find((runner) => runner.id === id)?.name ?? "a runner";

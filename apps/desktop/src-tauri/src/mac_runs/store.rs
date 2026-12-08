@@ -114,6 +114,7 @@ impl Store {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn record(user: &str, ws: &str) -> MacRecord {
         MacRecord {
             user_id: user.into(),
@@ -126,6 +127,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn keeps_one_record_per_account_and_workspace_and_never_a_token() {
         let dir = tempfile::tempdir().unwrap();

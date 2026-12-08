@@ -2,7 +2,7 @@ import { createRoute, lazyRouteComponent, redirect, type AnyRoute } from "@tanst
 import { desktopBridge } from "./bridge";
 
 /**
- * The desktop-only pages. They load only in the Otterflo app: in a browser, Settings › This Mac
+ * The desktop-only pages. They load only in the Otterflo app: in a browser, Settings › This computer
  * goes back to Settings, and the app's own pages to `/`.
  */
 function requireDesktop(to: string) {
@@ -12,7 +12,7 @@ function requireDesktop(to: string) {
 }
 
 /**
- * Settings › This Mac: Overview (D16), Drives (D17), a workspace on this Mac as a drive or a
+ * Settings › This computer: Overview (D16), Drives (D17), a workspace on this computer as a drive or a
  * workspace folder (D18a, D18b) and Claude Code (D13), under `/w/{ws}/settings`.
  */
 export function desktopSettingsRoutes(settings: AnyRoute): AnyRoute[] {

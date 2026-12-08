@@ -99,7 +99,7 @@ export function HelpersSettingsView({ settings, manage, saving, onChange }: Help
             <SettingsRow
               label="Agents can use people's own plans"
               labelId="helpers-plans-label"
-              description="Only for runs a person started themselves, on the same Mac or cloud machine, after they say yes each time. Never for routines."
+              description="Only for runs a person started themselves, on the same computer or cloud machine, after they say yes each time. Never for routines."
               controlWidth="auto"
             >
               <Switch aria-labelledby="helpers-plans-label" checked={settings.plans === "allowed"} disabled={off} onCheckedChange={(checked) => onChange({ plans: checked ? "allowed" : "off" })} />

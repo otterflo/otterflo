@@ -72,7 +72,7 @@ describe("Settings › Models on Otterflo Cloud's models (W133)", () => {
     expect(html).toContain("Anthropic · Acme’s key");
     expect(html).toContain("Not used here");
     expect(html).toContain("Cloud model runs count in Acme’s budgets at Otterflo Cloud’s prices. Only people with a verified email can start them.");
-    expect(html).toContain("Runs on a Mac or a remote runner need a provider of Acme’s own.");
+    expect(html).toContain("Runs on a person’s own computer or a remote runner need a provider of Acme’s own.");
     expect(html).not.toContain("Keys are encrypted, and no one can see them again after saving.");
   });
 

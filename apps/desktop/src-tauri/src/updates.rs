@@ -6,6 +6,11 @@
 //! with an older build is refused. Then the menu bar extra's menu says "Restart to update to …";
 //! choosing it, or Quit Otterflo, puts the new app in place.
 //!
+//! On Windows (the NSIS installer) and in a Linux AppImage the update installs the same way. A
+//! `.deb` or `.rpm` belongs to the system's package manager, which needs an administrator: there
+//! the app only looks, and the menu says "A new version is ready: download it", which opens that
+//! package's download in the browser ([`Install`]).
+//!
 //! Without an update key (until the release key exists) release builds never look. Debug builds
 //! look only at a feed named in `OTTERFLO_UPDATE_FEED`, checked with `OTTERFLO_UPDATE_PUBKEY` or
 //! the configured key: never Otterflo's own feed, so a development build never replaces itself
@@ -73,6 +78,37 @@ pub async fn download(update: &Update) -> tauri_plugin_updater::Result<Vec<u8>> 
     update.download(|_, _| {}, || {}).await
 }
 
+/// Where every release's packages are, under their stable names (the cloud's release upload).
+pub const DOWNLOADS: &str = "https://releases.otterflo.com/desktop";
+
+/// How this app takes a release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Install {
+    /// Downloaded in the background and put in place on restart: the Mac app, the Windows
+    /// installer's app, an AppImage.
+    InPlace,
+    /// The package manager's (`.deb`, `.rpm`): the person downloads the new package from here.
+    Download(String),
+}
+
+/// How the app installed by `bundle` (`tauri::utils::platform::bundle_type`) on `arch` takes a
+/// release. A `.deb` and an `.rpm` get their own package's download.
+pub fn install_for(bundle: Option<&str>, arch: &str) -> Install {
+    let deb_arch = if arch == "aarch64" { "arm64" } else { "amd64" };
+    match bundle {
+        Some("deb") => Install::Download(format!("{DOWNLOADS}/Otterflo_{deb_arch}.deb")),
+        Some("rpm") => Install::Download(format!("{DOWNLOADS}/Otterflo_{arch}.rpm")),
+        Some("msi") => Install::Download("https://github.com/otterflo/otterflo/releases/latest".into()),
+        _ => Install::InPlace,
+    }
+}
+
+/// This app's.
+pub fn this_install() -> Install {
+    let bundle = tauri::utils::platform::bundle_type().map(|bundle| bundle.to_string());
+    install_for(bundle.as_deref(), std::env::consts::ARCH)
+}
+
 /// What the menu item says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
@@ -82,6 +118,8 @@ pub enum Phase {
     Downloading(String),
     Ready(String),
     Installing(String),
+    /// A newer release, for an app the package manager installed: choosing it opens the download.
+    Available(String),
     Failed,
 }
 
@@ -94,6 +132,7 @@ pub fn label(phase: &Phase) -> (String, bool) {
         Phase::Downloading(version) => (format!("Downloading Otterflo {version}…"), false),
         Phase::Ready(version) => (format!("Restart to update to {version}"), true),
         Phase::Installing(version) => (format!("Updating to {version}…"), false),
+        Phase::Available(_) => ("A new version is ready: download it".into(), true),
         Phase::Failed => ("Couldn't check for updates. Try again".into(), true),
     }
 }
@@ -175,7 +214,7 @@ impl Updates {
     fn begin(&self) -> bool {
         {
             let mut phase = self.phase.lock().unwrap();
-            if matches!(*phase, Phase::Checking | Phase::Downloading(_) | Phase::Ready(_) | Phase::Installing(_)) {
+            if matches!(*phase, Phase::Checking | Phase::Downloading(_) | Phase::Ready(_) | Phase::Installing(_) | Phase::Available(_)) {
                 return false;
             }
             *phase = Phase::Checking;
@@ -222,6 +261,10 @@ pub async fn check(app: &AppHandle) {
         }
     };
     let version = update.version.clone();
+    if let Install::Download(_) = this_install() {
+        tracing::info!(version = %version, "updates: a new version is out; this package is the package manager's to update");
+        return updates.set_phase(Phase::Available(version));
+    }
     updates.set_phase(Phase::Downloading(version.clone()));
     match download(&update).await {
         Ok(bytes) => {
@@ -238,6 +281,12 @@ pub async fn check(app: &AppHandle) {
 
 /// The menu item: installs a ready release and restarts, or looks now.
 pub fn chosen(app: &AppHandle) {
+    if let (Phase::Available(_), Install::Download(url)) = (app.state::<Updates>().phase(), this_install()) {
+        if let Err(error) = crate::platform::open_url(&url) {
+            tracing::warn!("updates: couldn't open the download: {error}");
+        }
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         match install(&app).await {
@@ -327,6 +376,18 @@ mod tests {
         assert_eq!(label(&Phase::Ready("0.3.0".into())), ("Restart to update to 0.3.0".into(), true));
         assert_eq!(label(&Phase::Installing("0.3.0".into())), ("Updating to 0.3.0…".into(), false));
         assert_eq!(label(&Phase::Failed), ("Couldn't check for updates. Try again".into(), true));
+        assert_eq!(label(&Phase::Available("0.30.0".into())), ("A new version is ready: download it".into(), true));
+    }
+
+    #[test]
+    fn packages_the_system_installed_are_downloaded_by_hand() {
+        assert_eq!(install_for(Some("deb"), "x86_64"), Install::Download("https://releases.otterflo.com/desktop/Otterflo_amd64.deb".into()));
+        assert_eq!(install_for(Some("deb"), "aarch64"), Install::Download("https://releases.otterflo.com/desktop/Otterflo_arm64.deb".into()));
+        assert_eq!(install_for(Some("rpm"), "x86_64"), Install::Download("https://releases.otterflo.com/desktop/Otterflo_x86_64.rpm".into()));
+        assert_eq!(install_for(Some("rpm"), "aarch64"), Install::Download("https://releases.otterflo.com/desktop/Otterflo_aarch64.rpm".into()));
+        for in_place in [Some("nsis"), Some("appimage"), Some("app"), None] {
+            assert_eq!(install_for(in_place, "x86_64"), Install::InPlace);
+        }
     }
 
     #[test]

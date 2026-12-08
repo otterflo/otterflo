@@ -2855,6 +2855,9 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "chrono",
+ "dbus",
+ "gtk",
+ "libloading",
  "objc2",
  "objc2-app-kit",
  "objc2-file-provider",
@@ -2878,6 +2881,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "windows",
+ "windows-registry",
 ]
 
 [[package]]
@@ -2892,11 +2897,13 @@ dependencies = [
 name = "otterflo-mcp"
 version = "0.0.1"
 dependencies = [
+ "otterflo-hook",
  "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

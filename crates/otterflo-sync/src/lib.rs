@@ -31,6 +31,7 @@ mod feed;
 mod ffi;
 pub mod folder_rules;
 mod labels;
+pub mod local_names;
 pub mod lock;
 pub mod marks;
 pub mod mirror;
@@ -49,6 +50,7 @@ pub use feed::{ChangeListener, FeedHandle, FeedStatus, start_feed};
 pub use ffi::DriveEngine;
 pub use folder_rules::{FolderRules, Skip};
 pub use labels::{LABEL_SECS, LABELS_FILE};
+pub use local_names::NameRules;
 pub use marks::{FolderMark, ItemLock};
 pub use mirror::{Mirror, MirrorListener, MirrorReport};
 pub use model::{
@@ -62,5 +64,11 @@ pub use token::{Credentials, CredentialsError, StorageToken, TokenRequest};
 /// Unit tests' scratch folders, in the workspace's `target/tmp`.
 #[cfg(test)]
 pub(crate) fn test_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/otterflo-sync-unit")
+    // Without `..`, so paths the mirror makes plain compare equal on Windows too.
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = manifest.ancestors().nth(2).unwrap_or(manifest);
+    workspace
+        .join("target")
+        .join("tmp")
+        .join("otterflo-sync-unit")
 }

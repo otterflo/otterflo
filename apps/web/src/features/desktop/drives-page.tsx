@@ -48,7 +48,8 @@ import { bridgeErrorMessage, desktopFolders, type DesktopAccount, type DesktopDr
 import { driveRepos, folderTarget, reposStay } from "./folder";
 import { useClaudeCodeActions } from "./claude-code-actions";
 import { drivesByAccount, formatBytes, spaceShares } from "./format";
-import { useBridge, useDesktopAccounts, useDesktopDrives, useSyncStatus } from "./queries";
+import { revealLabel, signOutLine } from "./platform";
+import { useBridge, useDesktopAccounts, useDesktopDrives, useDesktopPlatform, useSyncStatus } from "./queries";
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { StopSyncingDialog } from "./stop-syncing-dialog";
 import { markSwitching } from "./switching";
@@ -57,8 +58,10 @@ import { markSwitching } from "./switching";
 const SHARE_COLORS = ["bg-primary", "bg-[#0E7490]", "bg-muted-foreground", "bg-[#D81FB0]", "bg-[#FF7A30]", "bg-success"];
 
 /**
- * Settings › This Mac › Drives (D17): every signed-in account and its workspaces, each a drive in
- * Finder or not, how much of it is on this Mac, and its Claude Code connection.
+ * Settings › This computer › Drives (D17): every signed-in account and its workspaces, each a
+ * drive in Finder, a workspace folder or neither, how much of it is on this computer, and its
+ * Claude Code connection. Where a workspace can't be a drive (Windows, Linux) the page is
+ * Folders, and turning a workspace on picks its folder.
  */
 export function DrivesPage() {
   const bridge = useBridge();
@@ -73,6 +76,7 @@ export function DrivesPage() {
   const [signingOut, setSigningOut] = useState<DesktopAccount | null>(null);
   const navigate = useNavigate();
   const folders = desktopFolders(bridge);
+  const platform = useDesktopPlatform();
 
   async function act(id: string, action: () => Promise<void>) {
     setWorking(id);
@@ -91,9 +95,14 @@ export function DrivesPage() {
       setStopping(drive);
       return;
     }
+    // No drives here: turning a workspace on picks its folder (D18a).
+    if (on && !platform.drives) {
+      void navigate(folderTarget(drive.id));
+      return;
+    }
     const pending = sync.data?.find((status) => status.driveId === drive.id)?.pending ?? 0;
     const repos = driveRepos(sync.data, drive.id)?.length ?? 0;
-    // Turning a drive off removes its files from this Mac: ask when something hasn't uploaded, or repos' clones stay.
+    // Turning a drive off removes its files from this computer: ask when something hasn't uploaded, or repos' clones stay.
     if (!on && (pending > 0 || drive.claudeCode || repos > 0)) {
       setRemoving(drive);
       return;
@@ -111,8 +120,10 @@ export function DrivesPage() {
 
   return (
     <SettingsPage
-      title="Drives"
-      description="Each workspace can be a drive in Finder, from any account signed in here."
+      title={platform.drives ? "Drives" : "Folders"}
+      description={
+        platform.drives ? "Each workspace can be a drive in Finder, from any account signed in here." : "Each workspace can be a folder on this computer, from any account signed in here."
+      }
       action={
         <Button shortcut="shift+mod+a" onClick={addAccount}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
@@ -121,7 +132,7 @@ export function DrivesPage() {
       }
     >
       <div className="-mt-3 flex flex-col gap-5">
-        {drives.isPending ? <Skeleton className="h-[88px] rounded-lg" /> : <SpaceCard drives={list} />}
+        {drives.isPending ? <Skeleton className="h-[88px] rounded-lg" /> : <SpaceCard drives={list} online={platform.drives} />}
         {drives.isPending ? (
           <Skeleton className="h-[222px] rounded-lg" />
         ) : (
@@ -141,6 +152,8 @@ export function DrivesPage() {
                 onSetDrive={setDrive}
                 onKeep={(drive, keep) => drive.path && void act(drive.id, () => bridge.keepOnThisMac(drive.path!, keep))}
                 onReveal={(drive) => drive.path && void act(drive.id, () => bridge.revealInFinder(drive.path!))}
+                revealLabel={revealLabel(platform)}
+                canDrive={platform.drives}
                 onConnect={(drive) => claude.actions.connect(drive)}
                 onDisconnect={(drive) => void claude.actions.disconnect(drive)}
                 onFolder={folders ? (drive) => void navigate(folderTarget(drive.id)) : null}
@@ -151,8 +164,7 @@ export function DrivesPage() {
         )}
         <p className="flex items-start gap-2.5 pl-0.5 text-xs leading-[18px] text-muted-foreground">
           <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
-          Signing out removes only that account’s drives and Claude Code connections from this Mac. Changes not yet uploaded finish first. Other accounts stay
-          signed in.
+          {signOutLine(platform)} Changes not yet uploaded finish first. Other accounts stay signed in.
         </p>
       </div>
       {claude.dialog}
@@ -161,7 +173,7 @@ export function DrivesPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {removing?.name} from Finder?</AlertDialogTitle>
             <AlertDialogDescription>
-              Its files leave this Mac; nothing changes in Otterflo.
+              Its files leave this computer; nothing changes in Otterflo.
               {removing?.claudeCode ? " Claude Code loses its connection to it, and its key is deleted." : ""}
               {(sync.data?.find((status) => status.driveId === removing?.id)?.pending ?? 0) > 0
                 ? " Some changes haven’t uploaded yet: they upload first."
@@ -198,7 +210,7 @@ export function DrivesPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out of {signingOut?.email}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Its drives and Claude Code connections leave this Mac.{" "}
+              {signOutLine(platform, "its")}{" "}
               {signingOut && accounts.data ? (staysSignedIn(accounts.data, signingOut.userId) ?? "") : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -229,14 +241,14 @@ export function DrivesPage() {
   );
 }
 
-/** How much is on this Mac, each drive's share, and what stays online (D17's first card). */
-function SpaceCard({ drives }: { drives: readonly DesktopDrive[] }) {
+/** How much is on this computer, each drive's share, and what stays online (D17's first card). `online`: drives can be online-only. */
+function SpaceCard({ drives, online }: { drives: readonly DesktopDrive[]; online: boolean }) {
   const { onThisMac, total, parts } = spaceShares(drives);
   return (
     <div className="flex flex-col gap-2.5 rounded-lg border border-border px-4 py-3.5">
       <div className="flex items-baseline justify-between gap-4">
-        <span className="text-sm font-semibold">{onThisMac > 0 ? `${formatBytes(onThisMac)} on this Mac` : "Nothing on this Mac yet"}</span>
-        {total > 0 ? <span className="text-xs text-muted-foreground">of {formatBytes(total)} in your drives · the rest is online-only</span> : null}
+        <span className="text-sm font-semibold">{onThisMac > 0 ? `${formatBytes(onThisMac)} on this computer` : "Nothing on this computer yet"}</span>
+        {total > 0 && online ? <span className="text-xs text-muted-foreground">of {formatBytes(total)} in your drives · the rest is online-only</span> : null}
       </div>
       <div aria-hidden className="flex h-2 overflow-hidden rounded-full bg-muted">
         {parts.map((part, index) => (
@@ -254,7 +266,7 @@ function SpaceCard({ drives }: { drives: readonly DesktopDrive[] }) {
             {part.drive.name} {formatBytes(part.bytes)}
           </li>
         ))}
-        {parts.length === 0 ? <li>Files download when you open them.</li> : null}
+        {parts.length === 0 && online ? <li>Files download when you open them.</li> : null}
       </ul>
     </div>
   );
@@ -275,6 +287,8 @@ function AccountCard({
   onSetDrive,
   onKeep,
   onReveal,
+  revealLabel,
+  canDrive,
   onConnect,
   onDisconnect,
   onFolder,
@@ -291,9 +305,12 @@ function AccountCard({
   onSetDrive: (drive: DesktopDrive, on: boolean) => void;
   onKeep: (drive: DesktopDrive, keep: boolean) => void;
   onReveal: (drive: DesktopDrive) => void;
+  revealLabel: string;
+  /** A workspace can be a drive here (macOS); elsewhere only a folder. */
+  canDrive: boolean;
   onConnect: (drive: DesktopDrive) => void;
   onDisconnect: (drive: DesktopDrive) => void;
-  /** Opens the workspace's page on this Mac (D18a, D18b); null when this app has no workspace folders. */
+  /** Opens the workspace's page on this computer (D18a, D18b); null when this app has no workspace folders. */
   onFolder: ((drive: DesktopDrive) => void) | null;
 }) {
   const facts = [account?.name, `${drives.length} ${drives.length === 1 ? "workspace" : "workspaces"}`, current ? "this window’s account" : null].filter(Boolean);
@@ -327,7 +344,7 @@ function AccountCard({
             Files
           </span>
           <span role="columnheader" className="w-[84px] shrink-0">
-            On this Mac
+            On this computer
           </span>
           <span role="columnheader" className="w-[150px] shrink-0">
             Claude Code
@@ -343,6 +360,8 @@ function AccountCard({
             onSetDrive={(on) => onSetDrive(drive, on)}
             onKeep={(keep) => onKeep(drive, keep)}
             onReveal={() => onReveal(drive)}
+            revealLabel={revealLabel}
+            canDrive={canDrive}
             onConnect={() => onConnect(drive)}
             onDisconnect={() => onDisconnect(drive)}
             onFolder={onFolder ? () => onFolder(drive) : null}
@@ -361,6 +380,8 @@ function DriveRow({
   onSetDrive,
   onKeep,
   onReveal,
+  revealLabel,
+  canDrive,
   onConnect,
   onDisconnect,
   onFolder,
@@ -372,11 +393,13 @@ function DriveRow({
   onSetDrive: (on: boolean) => void;
   onKeep: (keep: boolean) => void;
   onReveal: () => void;
+  revealLabel: string;
+  canDrive: boolean;
   onConnect: () => void;
   onDisconnect: () => void;
   onFolder: (() => void) | null;
 }) {
-  const folder = drive.mode === "folder";
+  const folder = drive.mode === "folder" || !canDrive;
   const renamed = drive.on && !folder && drive.name !== drive.workspace.name;
   const busy = sync && (sync.state === "syncing" || sync.pending > 0);
   return (
@@ -414,7 +437,7 @@ function DriveRow({
         )}
       </span>
       <span role="cell" className="flex w-[196px] shrink-0">
-        {folder && onFolder ? (
+        {drive.mode === "folder" && onFolder ? (
           <Link {...folderTarget(drive.id)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "max-w-full font-normal")}>
             <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.75} className="size-[13px] text-muted-foreground" />
             <span className="truncate font-mono text-[11.5px]">{drive.displayPath}</span>
@@ -422,7 +445,7 @@ function DriveRow({
         ) : drive.on ? (
           <FilesMenu drive={drive} onKeep={onKeep} />
         ) : (
-          <span className="text-xs text-muted-foreground">Not on this Mac</span>
+          <span className="text-xs text-muted-foreground">Not on this computer</span>
         )}
       </span>
       <span role="cell" className={cn("w-[84px] shrink-0 text-xs", drive.on ? "text-foreground" : "text-muted-foreground")}>
@@ -437,7 +460,7 @@ function DriveRow({
             Connected
           </span>
         ) : (
-          <Button variant="outline" size="sm" disabled={connectDisabled} onClick={onConnect} title={connectDisabled ? "Claude Code isn’t installed on this Mac" : undefined}>
+          <Button variant="outline" size="sm" disabled={connectDisabled} onClick={onConnect} title={connectDisabled ? "Claude Code isn’t installed on this computer" : undefined}>
             Connect
           </Button>
         )}
@@ -450,13 +473,13 @@ function DriveRow({
               {onFolder ? (
                 <DropdownMenuItem onClick={onFolder}>
                   <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.5} />
-                  {folder ? "Workspace folder" : "Use a workspace folder…"}
+                  {drive.mode === "folder" ? "Workspace folder" : "Use a workspace folder…"}
                 </DropdownMenuItem>
               ) : null}
               {drive.on ? (
                 <DropdownMenuItem onClick={onReveal}>
                   <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
-                  Show in Finder
+                  {revealLabel}
                 </DropdownMenuItem>
               ) : null}
               {drive.claudeCode ? (

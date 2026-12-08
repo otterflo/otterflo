@@ -38,17 +38,20 @@ import { DRIVE_CLONES, folderName, folderSummary, keptBy, rowState, treeLines } 
 import { DashedRing, Done, FinderFolder } from "./folder-glyphs";
 import { formatBytes } from "./format";
 import { LeaveOutDialog, type TeamLook } from "./leave-out-dialog";
-import { useClaudeCode, useDesktopDrives, useDriveRepos, useFolderBridge, useFolderPlan, useFolderStatus } from "./queries";
+import { localPath, revealLabel, trashName } from "./platform";
+import { useClaudeCode, useDesktopDrives, useDesktopPlatform, useDriveRepos, useFolderBridge, useFolderPlan, useFolderStatus } from "./queries";
 import { AgentFilesProblem, CantSyncRows, ReadOnlyTag, useKeptAsideToasts } from "./agents-folder";
 
 /**
- * Settings › This Mac › Drives › a workspace: how it lives on this Mac. A drive in Finder or a
- * workspace folder (D18a, with D23b's footer and error line), and once it is a folder, the tree
- * on this Mac (D18b, with D24b's repo states and D26–D28's leaving a team folder out).
+ * Settings › This computer › Drives › a workspace: how it lives on this computer. A drive in
+ * Finder or a workspace folder (D18a, with D23b's footer and error line; only the folder where a
+ * workspace can't be a drive), and once it is a folder, the tree on this computer (D18b, with
+ * D24b's repo states and D26–D28's leaving a team folder out).
  */
 export function FolderPage() {
   const { drive: driveId } = useParams({ strict: false }) as { drive?: string };
   const drives = useDesktopDrives();
+  const platform = useDesktopPlatform();
   const drive = drives.data?.find((item) => item.id === driveId);
   if (drives.isPending) {
     return (
@@ -61,9 +64,9 @@ export function FolderPage() {
   if (!drive || !desktopFolders()) {
     return (
       <Column>
-        <Header title="Workspace folder" description={drive ? "Update the Otterflo app to keep a workspace in a folder." : "That workspace isn’t signed in on this Mac."} />
+        <Header title="Workspace folder" description={drive ? "Update the Otterflo app to keep a workspace in a folder." : "That workspace isn’t signed in on this computer."} />
         <Link {...at.drives()} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "self-start rounded-sm")}>
-          Back to Drives
+          {platform.drives ? "Back to Drives" : "Back to Folders"}
         </Link>
       </Column>
     );
@@ -95,11 +98,14 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
   const bridge = useFolderBridge();
   const navigate = useNavigate();
   const claude = useClaudeCode();
-  const [mode, setMode] = useState<"drive" | "folder">("folder");
+  const platform = useDesktopPlatform();
+  const [chosenMode, setMode] = useState<"drive" | "folder">("folder");
+  // Where a workspace can't be a drive (Windows, Linux), a folder is the only way.
+  const mode = platform.drives ? chosenMode : "folder";
   const [path, setPath] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const plan = useFolderPlan(drive, path);
-  const device = claude.data?.device ?? "this Mac";
+  const device = claude.data?.device ?? "this computer";
   const options = { userId: drive.userId };
 
   const run = async (action: () => Promise<void>) => {
@@ -134,25 +140,30 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
   const driveOn = drive.mode === "drive";
   return (
     <Column>
-      <Header title={`${drive.workspace.name} on this Mac`} description={`Pick how the drive lives on ${device}. You can switch later.`} />
-      <div role="radiogroup" aria-label="How it lives on this Mac" className="flex gap-3.5">
-        <ModeCard
-          selected={mode === "drive"}
-          onSelect={() => setMode("drive")}
-          icon={FolderCloudIcon}
-          title="A drive in Finder"
-          text="Files download when you open them. Best for most people."
-          chips={["Uses little space", "Repos cloned by git"]}
-        />
-        <ModeCard
-          selected={mode === "folder"}
-          onSelect={() => setMode("folder")}
-          icon={FolderCodeIcon}
-          title="A workspace folder"
-          text="A real folder with everything in it. Repos are cloned in place, so your editor and terminal just work."
-          chips={["For developers", ...(plan.data?.size ? [`About ${formatBytes(plan.data.size)}`] : [])]}
-        />
-      </div>
+      <Header
+        title={`${drive.workspace.name} on this computer`}
+        description={platform.drives ? `Pick how the drive lives on ${device}. You can switch later.` : `Pick the folder it lives in on ${device}. You can move it later.`}
+      />
+      {platform.drives ? (
+        <div role="radiogroup" aria-label="How it lives on this computer" className="flex gap-3.5">
+          <ModeCard
+            selected={mode === "drive"}
+            onSelect={() => setMode("drive")}
+            icon={FolderCloudIcon}
+            title="A drive in Finder"
+            text="Files download when you open them. Best for most people."
+            chips={["Uses little space", "Repos cloned by git"]}
+          />
+          <ModeCard
+            selected={mode === "folder"}
+            onSelect={() => setMode("folder")}
+            icon={FolderCodeIcon}
+            title="A workspace folder"
+            text="A real folder with everything in it. Repos are cloned in place, so your editor and terminal just work."
+            chips={["For developers", ...(plan.data?.size ? [`About ${formatBytes(plan.data.size)}`] : [])]}
+          />
+        </div>
+      ) : null}
       {mode === "drive" && driveOn ? (
         // D23b: the drive is on, and picking it changes nothing.
         <div className="flex items-center gap-2.5 rounded-xl border border-border bg-background px-4 py-3">
@@ -280,6 +291,7 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
  */
 function DriveReposCard({ drive }: { drive: DesktopDrive }) {
   const bridge = useFolderBridge();
+  const platform = useDesktopPlatform();
   const { repos } = useDriveRepos(drive);
   const [working, setWorking] = useState<string | null>(null);
   if (!repos || repos.length === 0) return null;
@@ -302,6 +314,7 @@ function DriveReposCard({ drive }: { drive: DesktopDrive }) {
       onPull={(row) => void act(row.path, () => bridge.pullRepo(drive.workspace.id, row.path, options))}
       onRetry={(row) => void act(row.path, () => bridge.cloneRepo(drive.workspace.id, row.path, options))}
       onReveal={(row) => row.localPath && void act(row.path, () => bridge.revealInFinder(row.localPath!))}
+      revealLabel={revealLabel(platform)}
     />
   );
 }
@@ -314,6 +327,7 @@ export function DriveRepoRows({
   onPull,
   onRetry,
   onReveal,
+  revealLabel = "Show in Finder",
 }: {
   rows: readonly FolderRow[];
   displayPath: string;
@@ -321,6 +335,8 @@ export function DriveRepoRows({
   onPull: (row: FolderRow) => void;
   onRetry: (row: FolderRow) => void;
   onReveal: (row: FolderRow) => void;
+  /** "Show in Finder": drives are the Mac's. */
+  revealLabel?: string;
 }) {
   return (
     <section className="flex flex-col gap-2.5">
@@ -333,7 +349,7 @@ export function DriveRepoRows({
             Kept by
           </span>
           <span role="columnheader" className="w-[236px] shrink-0">
-            On this Mac
+            On this computer
           </span>
         </div>
         {rows.map((row) => {
@@ -364,6 +380,7 @@ export function DriveRepoRows({
                   onPull={() => onPull(row)}
                   onRetry={() => onRetry(row)}
                   onReveal={reveal}
+                  revealLabel={revealLabel}
                   onAdd={() => undefined}
                   onCancelLeaving={() => undefined}
                 />
@@ -376,7 +393,7 @@ export function DriveRepoRows({
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            aria-label={`Show ${row.name} in Finder`}
+                            aria-label={revealLabel.replace("Show in", `Show ${row.name} in`)}
                             className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
                             onClick={reveal}
                           />
@@ -384,7 +401,7 @@ export function DriveRepoRows({
                       >
                         <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} className="size-[15px]" />
                       </TooltipTrigger>
-                      <TooltipContent>Show in Finder</TooltipContent>
+                      <TooltipContent>{revealLabel}</TooltipContent>
                     </Tooltip>
                   </>
                 ) : null}
@@ -496,6 +513,8 @@ const LEFT_OUT_TOAST_MS = 8000;
 
 function FolderTree({ drive }: { drive: DesktopDrive }) {
   const bridge = useFolderBridge();
+  const platform = useDesktopPlatform();
+  const reveal = revealLabel(platform);
   const status = useFolderStatus(drive);
   const teams = useQuery({ ...teamsQuery(drive.workspace.id), retry: false });
   const [working, setWorking] = useState<string | null>(null);
@@ -525,7 +544,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
     const team = teamOf(row);
     return { color: team?.color, icon: teamIconFor(team) };
   };
-  const local = (row: FolderRow) => (root ? `${root}${row.path}` : null);
+  const local = (row: FolderRow) => (root ? localPath(root, row.path) : null);
   const addBack = (row: FolderRow) => {
     leaving.current.delete(row.path);
     return act(row.path, () => bridge.setLeftOut(drive.workspace.id, row.path, false, options));
@@ -535,7 +554,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
     leaving.current.delete(row.path);
     return act(row.path, async () => {
       await bridge.setLeftOut(drive.workspace.id, row.path, false, options);
-      toast(`${row.name} stays on this Mac`, { description: "It keeps syncing here, as before." });
+      toast(`${row.name} stays on this computer`, { description: "It keeps syncing here, as before." });
     });
   };
 
@@ -552,7 +571,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
       leaving.current.delete(row.path);
       setJustLeftOut(row.path);
       const look = teamLook(row);
-      toast(`${row.name} is left out on this Mac`, {
+      toast(`${row.name} is left out on this computer`, {
         icon: <TeamSquare color={look.color} icon={look.icon} size={16} className="opacity-50" />,
         ...(asked.pending > 0 ? { description: `${asked.pending} ${asked.pending === 1 ? "change" : "changes"} uploaded first` } : {}),
         duration: LEFT_OUT_TOAST_MS,
@@ -578,7 +597,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
 
   return (
     <Column>
-      <Header title="Workspace folder" description={`${drive.workspace.name} lives in a real folder on this Mac.`} />
+      <Header title="Workspace folder" description={`${drive.workspace.name} lives in a real folder on this computer.`} />
       <div className="flex items-center gap-3 rounded-xl border border-border bg-background px-4 py-3.5">
         <FinderFolder size={30} />
         <div className="flex min-w-0 grow flex-col gap-0.5">
@@ -605,7 +624,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
           onClick={() => drive.path && void act("finder", () => bridge.revealInFinder(drive.path!))}
         >
           <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-          Show in Finder
+          {reveal}
         </Button>
         <Button
           variant="outline"
@@ -627,7 +646,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
             Kept by
           </span>
           <span role="columnheader" className="w-[236px] shrink-0">
-            On this Mac
+            On this computer
           </span>
         </div>
         {status.isPending ? (
@@ -689,6 +708,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                       onPull={() => void act(row.path, () => bridge.pullRepo(drive.workspace.id, row.path, options))}
                       onRetry={() => void act(row.path, () => bridge.cloneRepo(drive.workspace.id, row.path, options))}
                       onReveal={path ? () => void act(row.path, () => bridge.revealInFinder(path)) : null}
+                      revealLabel={reveal}
                       onAdd={() => void addBack(row)}
                       onCancelLeaving={() => void cancelLeaving(row)}
                     />
@@ -711,7 +731,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                           <DropdownMenuContent align="end" className="w-[252px]">
                             <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.revealInFinder(path))}>
                               <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
-                              Show in Finder
+                              {reveal}
                             </DropdownMenuItem>
                             <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.openTerminal(path))}>
                               <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.5} />
@@ -722,7 +742,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                               <>
                                 <DropdownMenuItem onClick={() => void cancelLeaving(row)}>
                                   <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.5} />
-                                  Keep it on this Mac
+                                  Keep it on this computer
                                 </DropdownMenuItem>
                                 <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It keeps syncing here, as before.</p>
                               </>
@@ -730,7 +750,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                               <>
                                 <DropdownMenuItem onClick={() => setLeavingOut(row)}>
                                   <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.5} />
-                                  Leave out on this Mac…
+                                  Leave out on this computer…
                                 </DropdownMenuItem>
                                 <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It stays in Otterflo. Add it back anytime.</p>
                               </>
@@ -741,7 +761,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                     ) : null}
                   </span>
                 </div>
-                <CantSyncRows row={row} root={root} onReveal={(path) => void act(path, () => bridge.revealInFinder(path))} />
+                <CantSyncRows row={row} root={root} revealLabel={reveal} onReveal={(path) => void act(path, () => bridge.revealInFinder(path))} />
               </Fragment>
             );
           })
@@ -762,6 +782,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
         rows={data?.rows ?? []}
         displayPath={data?.displayPath ?? drive.displayPath ?? ""}
         teamLook={teamLook}
+        trash={trashName(platform)}
         onCancel={() => setLeavingOut(null)}
         onLeave={leaveOut}
       />
@@ -793,6 +814,7 @@ export function RowStatus({
   onPull,
   onRetry,
   onReveal,
+  revealLabel = "Show in Finder",
   onAdd,
   onCancelLeaving,
 }: {
@@ -801,6 +823,8 @@ export function RowStatus({
   onPull: () => void;
   onRetry: () => void;
   onReveal: (() => void) | null;
+  /** "Show in Finder", "Show in File Explorer", "Show in Files". */
+  revealLabel?: string;
   onAdd: () => void;
   /** A team folder being left out stays: its Cancel. */
   onCancelLeaving: () => void;
@@ -826,7 +850,7 @@ export function RowStatus({
             type="button"
             disabled={busy}
             onClick={onCancelLeaving}
-            aria-label={`Keep ${row.name} on this Mac`}
+            aria-label={`Keep ${row.name} on this computer`}
             title="Stop leaving it out: it keeps syncing here"
             className="shrink-0 text-xs font-medium text-muted-foreground hover:text-foreground hover:underline disabled:opacity-50"
           >
@@ -901,12 +925,12 @@ export function RowStatus({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button variant="outline" size="sm" aria-label="Show in Finder" className="h-[22px] w-6 shrink-0 rounded-[5px] bg-background px-0" onClick={onReveal} />
+                  <Button variant="outline" size="sm" aria-label={revealLabel} className="h-[22px] w-6 shrink-0 rounded-[5px] bg-background px-0" onClick={onReveal} />
                 }
               >
                 <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} className="size-3" />
               </TooltipTrigger>
-              <TooltipContent>Show in Finder</TooltipContent>
+              <TooltipContent>{revealLabel}</TooltipContent>
             </Tooltip>
           ) : null}
           <SmallButton busy={busy} onClick={onRetry}>

@@ -955,7 +955,7 @@ mod tests {
 
         state.replace_all(&[]).unwrap();
         assert_eq!(state.item_count().unwrap(), 0);
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -972,7 +972,7 @@ mod tests {
         assert_eq!(state.cursor().unwrap().as_deref(), Some("10"));
         state.set_cursor("3").unwrap();
         assert_eq!(state.cursor().unwrap().as_deref(), Some("3"));
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -994,7 +994,7 @@ mod tests {
         assert_eq!(state.chunk_bytes().unwrap(), 60);
         state.chunk_remove("b").unwrap();
         assert_eq!(state.chunk_bytes().unwrap(), 40);
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1029,7 +1029,7 @@ mod tests {
         state.use_label("/m/old.md", now - 700).unwrap();
         state.use_label("/m/b.md", now).unwrap();
         assert!(!state.label_used("/m/old.md", now - 700).unwrap());
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1109,6 +1109,6 @@ mod tests {
         assert_eq!(state.mirrored().unwrap(), vec![held]);
         state.forget_held("a").unwrap();
         assert!(state.held("a").unwrap().is_none());
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

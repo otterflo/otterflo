@@ -19,7 +19,7 @@ import { desktopKeys } from "./queries";
  * D21: "Stop syncing ~/Code/acme?" for a workspace folder, from D17's switch or its menu. A cut
  * link between the folder (it stays here) and Otterflo (unchanged), then one line per thing that
  * stays or goes: every file stays, Claude Code's connection ends (when there is one), Run my tasks
- * on this Mac turns off (while it's on), and the generated CLAUDE.md and AGENTS.md go
+ * on this computer turns off (while it's on), and the generated CLAUDE.md and AGENTS.md go
  * (contracts/desktop.md, "Workspace folder").
  */
 export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopDrive | null; onCancel: () => void; onStop: (drive: DesktopDrive) => void }) {
@@ -62,7 +62,7 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
             </div>
           </div>
           <ul className="flex flex-col gap-2.5">
-            <Fact icon={<Done className="size-[18px]" />} title="Every file stays on this Mac">
+            <Fact icon={<Done className="size-[18px]" />} title="Every file stays on this computer">
               Repos and unpushed work too. Changes here stop uploading.
             </Fact>
             {drive?.claudeCode ? (
@@ -71,7 +71,7 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
               </Fact>
             ) : null}
             {runsHere ? (
-              <Fact icon={<HugeiconsIcon icon={LaptopProgrammingIcon} strokeWidth={1.75} className="size-[18px] text-agent" />} title="Run my tasks on this Mac turns off">
+              <Fact icon={<HugeiconsIcon icon={LaptopProgrammingIcon} strokeWidth={1.75} className="size-[18px] text-agent" />} title="Run my tasks on this computer turns off">
                 A run going here ends.
               </Fact>
             ) : null}

@@ -90,8 +90,8 @@ describe("the Agents card", () => {
 
   it("says whether each agent is on this Mac", () => {
     expect(agentFoundLine(agent({}))).toBe("Found · 2.1.331");
-    expect(agentFoundLine(agent({ version: null }))).toBe("Found on this Mac");
-    expect(agentFoundLine(agent({ found: false }))).toBe("Not found on this Mac");
+    expect(agentFoundLine(agent({ version: null }))).toBe("Found on this computer");
+    expect(agentFoundLine(agent({ found: false }))).toBe("Not found on this computer");
     expect(agentLogoName("grok-build")).toBe("grok");
     expect(agentLogoName("codex")).toBe("codex");
   });

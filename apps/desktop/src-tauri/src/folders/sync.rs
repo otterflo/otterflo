@@ -382,7 +382,7 @@ impl FolderSync {
 
     /// `git pull --ff-only` in a repo folder, then its state again.
     pub async fn pull(&self, mount_id: &str) -> Result<(), String> {
-        let git = self.shared.git().await.ok_or_else(|| "Git isn't installed on this Mac.".to_string())?;
+        let git = self.shared.git().await.ok_or_else(|| crate::folders::git::missing_message().to_string())?;
         let shared = self.shared.clone();
         self.repos.pull(&git, &self.layout, mount_id, &move || shared.changed()).await
     }

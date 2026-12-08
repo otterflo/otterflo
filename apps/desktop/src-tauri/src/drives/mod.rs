@@ -459,7 +459,7 @@ impl DriveHost for FileProviderDrives {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};

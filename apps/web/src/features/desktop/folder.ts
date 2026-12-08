@@ -1,10 +1,11 @@
 /**
  * Words for the workspace folder pages (D18a, D18b, and D22b–D28 on "Desktop · Extras"): the
- * preview tree, the folder's summary line, each row's state, This Mac's strip of team folders
+ * preview tree, the folder's summary line, each row's state, This computer's strip of team folders
  * and repos, and leaving a team folder out. Framework-free.
  */
 import type { DriveSyncStatus, FolderPlanRow, FolderRow, FolderStatus } from "./bridge";
 import { formatBytes } from "./format";
+import { pathName } from "./platform";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -51,10 +52,9 @@ export function treeLines(rows: readonly FolderPlanRow[]): TreeLine[] {
   });
 }
 
-/** `acme`, the folder's own name, from its path. */
+/** `acme`, the folder's own name, from its path (`~/Code/acme`, `C:\Users\alex\Otterflo\acme`). */
 export function folderName(path: string): string {
-  const parts = path.split("/").filter(Boolean);
-  return parts[parts.length - 1] ?? path;
+  return pathName(path);
 }
 
 /** D18b's line under the folder: "Documents up to date · 2.4 GB · 1 repo still copying". */
@@ -86,21 +86,21 @@ export function isCheckout(row: Pick<FolderRow, "kind" | "state" | "message">): 
   return row.kind !== "repo" && (row.state === "checkout" || (row.state === "leftOut" && row.message !== null));
 }
 
-/** What a row's "On this Mac" says, and the one action it offers. */
+/** What a row's "On this computer" says, and the one action it offers. */
 export interface RowState {
   kind: "ok" | "syncing" | "leaving" | "pull" | "push" | "changes" | "cloning" | "waiting" | "problem" | "leftOut" | "checkout";
   text: string;
   action: "pull" | "retry" | "add" | null;
   /** The whole story behind a short state (a blocked clone's sentence), for its tooltip. */
   detail?: string;
-  /** Offer Show in Finder beside the action (a blocked clone: what's in the way is there). */
+  /** Offer Show in Finder (or the file manager) beside the action (a blocked clone: what's in the way is there). */
   reveal?: boolean;
 }
 
 export function rowState(row: FolderRow): RowState {
   if (row.kind !== "repo") {
     if (isCheckout(row)) return { kind: "checkout", text: "Not synced: git keeps it", action: null };
-    if (row.state === "leftOut") return { kind: "leftOut", text: "Left out on this Mac", action: "add" };
+    if (row.state === "leftOut") return { kind: "leftOut", text: "Left out on this computer", action: "add" };
     // Leaving it out (D27): its changes upload first, then it is left out.
     if (row.state === "leaving") return { kind: "leaving", text: row.pending > 0 ? uploadFirst(row.pending) : "Syncing", action: null };
     if (row.state === "syncing") return { kind: "syncing", text: `Syncing ${plural(row.pending, "file", "files")}`, action: null };
@@ -131,7 +131,7 @@ export function uploadFirst(pending: number): string {
   return `${plural(pending, "change", "changes")} upload first`;
 }
 
-/** This Mac's strip under the folder card (D22b): the team folders and repos, in two short facts. */
+/** This computer's strip under the folder card (D22b): the team folders and repos, in two short facts. */
 export interface FolderStrip {
   teams: FolderRow[];
   /** "3 team folders · 1 left out". */
@@ -192,7 +192,7 @@ export function reposStay(count: number): string | null {
   return `${plural(count, "repo stays", "repos stay")} in ${DRIVE_CLONES}: ${count === 1 ? "it" : "they"} may hold work that isn’t pushed.`;
 }
 
-/** The settings page of a drive's or folder's workspace on this Mac (D18a, D18b). */
+/** The settings page of a drive's or folder's workspace on this computer (D18a, D18b). */
 export function folderTarget(driveId: string): { to: string; params: Record<string, string> } {
   return { to: "/w/$workspace/settings/this-mac/drives/$drive", params: { drive: driveId } };
 }

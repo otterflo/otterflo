@@ -72,7 +72,7 @@ export function RunnersPage() {
   return (
     <SettingsPage
       title="Runners"
-      description={`Your own Macs and servers that run ${workspace.name}’s agents and serve its databases.`}
+      description={`Your own computers and servers that run ${workspace.name}’s agents and serve its databases.`}
       action={action}
     >
       {!allowed ? (
@@ -202,7 +202,7 @@ function EmptyRunners({ onAdd }: { onAdd: () => void }) {
       <div className="flex max-w-md flex-col gap-1.5">
         <h2 className="text-base font-semibold">No runners yet</h2>
         <p className="text-sm text-muted-foreground">
-          Run agents on your own Mac or server, with its own model keys, and keep database passwords on that machine.
+          Run agents on your own computer or server, with its own model keys, and keep database passwords on that machine.
         </p>
       </div>
       <div className="flex items-center gap-2">

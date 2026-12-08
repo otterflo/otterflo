@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": ""
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "externalBin": [
+      "target/helpers/otterflo-hook",
+      "target/helpers/otterflo-mcp"
+    ],
+    "publisher": "The Otterflo Authors",
+    "homepage": "https://otterflo.com",
+    "longDescription": "Your Otterflo workspaces as folders on this computer, kept in sync, with your own Claude Code and Codex working in them.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Otterflo"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "recommends": [
+          "libayatana-appindicator3-1",
+          "gnome-keyring | kwalletmanager",
+          "git"
+        ]
+      },
+      "rpm": {
+        "recommends": [
+          "libayatana-appindicator-gtk3",
+          "git"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

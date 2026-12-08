@@ -1,11 +1,12 @@
 /**
- * The Agents card on Settings › This Mac (contracts/agents-anywhere.md, "Connect, per agent"):
- * the bridge's agents for one workspace on this Mac, and the card's words. Each agent the app
+ * The Agents card on Settings › This computer (contracts/agents-anywhere.md, "Connect, per agent"):
+ * the bridge's agents for one workspace on this computer, and the card's words. Each agent the app
  * writes a pointer file for starts the app's own helper, which gets the agent's tokens from the
- * app ("Through the Otterflo app on this Mac"): nothing to sign in to. The switch writes or
+ * app ("Through the Otterflo app on this computer"): nothing to sign in to. The switch writes or
  * removes that file.
  */
 import { desktopBridge, type AccountOption, type OtterfloDesktop } from "./bridge";
+import { localPath, pathName } from "./platform";
 
 /** `off`; `waiting`: the pointer file is written, the agent hasn't used it yet; `signedIn`: it has; `failed`: why is in `message`. */
 export type AgentConnectState = "off" | "waiting" | "signedIn" | "failed";
@@ -18,7 +19,7 @@ export interface DesktopAgent {
   name: string;
   /** Its pointer file at the root: `.mcp.json`, `.codex/config.toml`. */
   file: string;
-  /** Its CLI or app was found on this Mac. */
+  /** Its CLI or app was found on this computer. */
   found: boolean;
   version: string | null;
   installUrl: string;
@@ -46,7 +47,7 @@ export interface MovedAgentFile {
   instructions: boolean;
 }
 
-/** The Agents card for one workspace on this Mac. */
+/** The Agents card for one workspace on this computer. */
 export interface AgentsView {
   workspaceId: string;
   /** Where its files are: the workspace folder, or the drive. Null while it is neither. */
@@ -56,7 +57,7 @@ export interface AgentsView {
   /** The workspace's MCP address, for agents without a pointer file. */
   serverUrl: string;
   agents: DesktopAgent[];
-  /** "Something keeps changing AGENTS.md on this Mac.", or why the files couldn't be read. */
+  /** "Something keeps changing AGENTS.md on this computer.", or why the files couldn't be read. */
   problem: string | null;
   moved: MovedAgentFile[];
   /** "Claude Code now reaches Otterflo through this app: nothing to sign in to." after the key connection's upgrade. */
@@ -135,14 +136,14 @@ export function agentStateLine(agent: DesktopAgent, now: Date = new Date()): { t
   }
 }
 
-/** "Found · 2.1.331", or "Not found on this Mac". */
+/** "Found · 2.1.331", or "Not found on this computer". */
 export function agentFoundLine(agent: DesktopAgent): string {
-  if (!agent.found) return "Not found on this Mac";
-  return agent.version ? `Found · ${agent.version}` : "Found on this Mac";
+  if (!agent.found) return "Not found on this computer";
+  return agent.version ? `Found · ${agent.version}` : "Found on this computer";
 }
 
 /**
- * The rows the card shows at once (switched on, or found on this Mac, in the app's order) and
+ * The rows the card shows at once (switched on, or found on this computer, in the app's order) and
  * the ones it keeps behind "More agents" (neither).
  */
 export function agentRows(agents: readonly DesktopAgent[]): { shown: DesktopAgent[]; more: DesktopAgent[] } {
@@ -171,10 +172,10 @@ export function agentsDescription(view: AgentsView | null | undefined, displayRo
   return `Your own agents reach Otterflo through this app with your account and work in ${where}, with the same tools, rules and approvals as on the web.`;
 }
 
-/** `/Users/alex/Code/acme` + `.otterflo/your-files/AGENTS.md`. */
+/** `/Users/alex/Code/acme` + `.otterflo/your-files/AGENTS.md`, with the root's own separator. */
 export function movedFilePath(root: string | null, to: string): string | null {
   if (!root) return null;
-  return `${root.replace(/\/+$/, "")}/${to.replace(/^\/+/, "")}`;
+  return localPath(root, to);
 }
 
 /** What a refused switch says, in the card's words. */
@@ -188,7 +189,7 @@ export function agentSwitchProblem(error: unknown, agent: DesktopAgent | undefin
 
 // D18b: read-only team folders in a workspace folder ("Read only on the computer") -------------
 
-/** One "Can't sync" row: what stays on this Mac because its team folder is read only for the person. */
+/** One "Can't sync" row: what stays on this computer because its team folder is read only for the person. */
 export interface CantSyncRow {
   /** `/Finance/q3.md`, or a changed file kept beside Otterflo's: `/Finance/budget (changed on Alex’s Mac).xlsx`. */
   path: string;
@@ -223,14 +224,14 @@ export function isKeptAside(row: CantSyncRow): boolean {
  * file, "Your change to budget.xlsx, kept here: Finance is read only for you".
  */
 export function cantSyncLine(row: CantSyncRow): string {
-  const kept = /^(.+?) is read only for you, so your change to (.+?) stayed on this Mac/.exec(row.message);
+  const kept = /^(.+?) is read only for you, so your change to (.+?) stayed on this (?:Mac|computer)/.exec(row.message);
   if (kept) return `Your change to ${kept[2]}, kept here: ${kept[1]} is read only for you`;
   return `Can’t sync: ${row.message}`;
 }
 
 /** The name at the end of a path. */
 export function baseName(path: string): string {
-  return path.replace(/\/+$/, "").split("/").pop() ?? path;
+  return pathName(path);
 }
 
 /** The kept files not told yet, once each (the app's notification, contracts/agents-anywhere.md). */

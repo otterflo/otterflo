@@ -38,11 +38,18 @@ fn is_dataless(_: &std::fs::Metadata) -> bool {
 
 /// Bytes on disk, not the file's length: a sparse or partly downloaded file counts what it uses.
 fn allocated(meta: &std::fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    meta.blocks() * 512
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.blocks() * 512
+    }
+    #[cfg(not(unix))]
+    {
+        meta.len()
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

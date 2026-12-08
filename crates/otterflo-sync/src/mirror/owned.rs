@@ -304,6 +304,6 @@ mod tests {
             "not a file the mirror locks"
         );
         lock::unlock(&design.join("notes.md")).unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

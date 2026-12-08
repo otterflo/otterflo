@@ -1,11 +1,10 @@
-//! Where the app points and what it calls this Mac.
+//! Where the app points and what it calls this computer.
 //!
 //! `OTTERFLO_WEB_URL` and `OTTERFLO_API_URL` choose the Otterflo the app signs in to, at run time
 //! or, failing that, when it is built. Debug builds default to the dev stack, release builds to
 //! production. The API's address defaults to the web address with `app.` changed to `api.`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use url::Url;
 
@@ -21,10 +20,10 @@ pub struct Config {
     pub web_url: Url,
     /// The product API (dev: `http://api.otterflo.localhost:4300`).
     pub api_url: Url,
-    /// The Mac's name, as people know it: "Alex's MacBook Pro".
+    /// The computer's name, as people know it: "Alex's MacBook Pro".
     pub device_name: String,
-    /// `~/Library/Application Support/com.otterflo.desktop`: accounts (without tokens), drives,
-    /// Claude Code connections and the hook's socket.
+    /// `~/Library/Application Support/com.otterflo.desktop` on a Mac (`platform::data_dir` on
+    /// every OS): accounts (without tokens), drives, Claude Code connections.
     pub data_dir: PathBuf,
     /// The person's home folder.
     pub home: PathBuf,
@@ -47,14 +46,14 @@ impl Config {
             None => api_url_for(&web_url)?,
         };
         let home = std::env::home_dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        let data_dir = home.join("Library/Application Support").join(BUNDLE_ID);
+        let data_dir = crate::platform::data_dir(&home, BUNDLE_ID);
         let team_id = pick_optional(std::env::var("OTTERFLO_TEAM_ID").ok(), option_env!("OTTERFLO_TEAM_ID"));
         Ok(Self {
             app_group: team_id.as_ref().map(|team| format!("{team}.{BUNDLE_ID}")),
             team_id,
             web_url,
             api_url,
-            device_name: device_name(),
+            device_name: crate::platform::device_name(),
             data_dir,
             home,
         })
@@ -70,18 +69,16 @@ impl Config {
         self.web_url.join(path).unwrap_or_else(|_| self.web_url.clone())
     }
 
-    /// `~` for paths shown to people: `/Users/alex/Otterflo/Acme` → `~/Otterflo/Acme`.
+    /// `~` for paths shown to people: `/Users/alex/Otterflo/Acme` → `~/Otterflo/Acme`; the whole
+    /// path on Windows (`platform::display_path`).
     pub fn tilde(&self, path: &Path) -> String {
-        match path.strip_prefix(&self.home) {
-            Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-            Ok(rest) => format!("~/{}", rest.display()),
-            Err(_) => path.display().to_string(),
-        }
+        crate::platform::display_path(&self.home, path)
     }
 
-    /// `Otterflo/<version> (macOS; <device>)`, on every request the app makes itself.
+    /// `Otterflo/<version> (macOS; <device>)` (or `Windows`, `Linux`), on every request the app
+    /// makes itself.
     pub fn user_agent(&self) -> String {
-        format!("Otterflo/{} (macOS; {})", env!("CARGO_PKG_VERSION"), self.device_name)
+        format!("Otterflo/{} ({}; {})", env!("CARGO_PKG_VERSION"), crate::platform::OS.name(), self.device_name)
     }
 }
 
@@ -113,21 +110,6 @@ pub fn api_url_for(web: &Url) -> anyhow::Result<Url> {
     Ok(api)
 }
 
-/// The Mac's name from System Settings › General › Sharing, else its host name.
-fn device_name() -> String {
-    let from = |program: &str, args: &[&str]| {
-        Command::new(program)
-            .args(args)
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-            .filter(|name| !name.is_empty())
-    };
-    let name = from("/usr/sbin/scutil", &["--get", "ComputerName"]).or_else(|| from("/bin/hostname", &["-s"]));
-    clean_device_name(name.as_deref().unwrap_or(""))
-}
-
 /// A device name the API takes (contracts/desktop.md, "Signing in"): no control characters and
 /// nothing that reorders text, trimmed, 1 to 64 characters.
 pub fn clean_device_name(name: &str) -> String {
@@ -135,7 +117,7 @@ pub fn clean_device_name(name: &str) -> String {
     let kept: String = name.chars().filter(|&c| !reorders(c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     let trimmed: String = kept.trim().chars().take(64).collect();
     let trimmed = trimmed.trim_end().to_string();
-    if trimmed.is_empty() { "this Mac".to_string() } else { trimmed }
+    if trimmed.is_empty() { crate::platform::THIS_COMPUTER.to_string() } else { trimmed }
 }
 
 #[cfg(test)]
@@ -156,7 +138,7 @@ mod tests {
     fn device_names_fit_the_api() {
         assert_eq!(clean_device_name("Alex's MacBook Pro"), "Alex's MacBook Pro");
         assert_eq!(clean_device_name(" Alex\u{202E}'s\nMac "), "Alex's Mac");
-        assert_eq!(clean_device_name(""), "this Mac");
+        assert_eq!(clean_device_name(""), "this computer");
         assert_eq!(clean_device_name(&"x".repeat(80)).chars().count(), 64);
     }
 
