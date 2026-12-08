@@ -1,4 +1,5 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { personKey } from "@/lib/person-storage";
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { api } from "@/lib/api";
@@ -58,7 +59,7 @@ export function sidePanelFrom(document: unknown): SidePanelSettings | null {
 }
 
 const isSidePanel = (value: unknown): value is SidePanelSettings => sidePanelFrom({ sidePanel: value }) !== null;
-const storageKey = (workspaceId: string) => `otterflo.sidePanel.${workspaceId}`;
+const storageKey = (workspaceId: string) => personKey(`otterflo.sidePanel.${workspaceId}`);
 
 /** How long a burst of changes (a drag, quick collapses) waits before its one PATCH. */
 export const SAVE_DELAY_MS = 400;

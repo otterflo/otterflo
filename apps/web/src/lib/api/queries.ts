@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { forgetPerson, storagePerson } from "@/lib/person-storage";
 import { authClient, authErrorMessage } from "@/lib/auth/auth-client";
 import { isApiError } from "@/lib/http/errors";
 import { api } from "./index";
@@ -113,7 +114,11 @@ export function useSignOut() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => unwrap(authClient.signOut()),
-    onSettled: () => queryClient.clear(),
+    onSettled: () => {
+      queryClient.clear();
+      // What this device kept for them (open tabs and the like) goes with them.
+      forgetPerson(storagePerson());
+    },
   });
 }
 

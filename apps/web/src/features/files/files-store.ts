@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { personKey, storagePerson } from "@/lib/person-storage";
 import { isBoolean, isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { keepVersion, keepVersions, parseKept, type KeptVersions } from "./review";
 import { HOME_ID } from "./home/home-tab";
@@ -65,11 +66,12 @@ export class FilesStore {
 
   constructor(workspaceId: string) {
     const prefix = `otterflo.files.${workspaceId}`;
+    // Per person too: tabs and folders name their items (lib/person-storage.ts).
     this.#keys = {
-      tabs: `${prefix}.tabs`,
-      expanded: `${prefix}.expanded`,
-      kept: `${prefix}.kept`,
-      history: `${prefix}.history`,
+      tabs: personKey(`${prefix}.tabs`),
+      expanded: personKey(`${prefix}.expanded`),
+      kept: personKey(`${prefix}.kept`),
+      history: personKey(`${prefix}.history`),
     };
     const tabs = parseTabs(readStored<unknown>(this.#keys.tabs, emptyTabs, (value): value is unknown => true));
     this.#state = {
@@ -241,12 +243,13 @@ export class FilesStore {
 
 const stores = new Map<string, FilesStore>();
 
-/** The files store of a workspace; one per workspace for the life of the page. */
+/** The files store of a workspace for the signed-in person; one each for the life of the page. */
 export function filesStore(workspaceId: string): FilesStore {
-  let store = stores.get(workspaceId);
+  const key = `${storagePerson() ?? ""}:${workspaceId}`;
+  let store = stores.get(key);
   if (!store) {
     store = new FilesStore(workspaceId);
-    stores.set(workspaceId, store);
+    stores.set(key, store);
   }
   return store;
 }

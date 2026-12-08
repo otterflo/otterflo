@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { personKey } from "@/lib/person-storage";
 import { queryKeys } from "@/lib/api/queries";
 import type { Chat, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
@@ -90,7 +91,7 @@ const queues = new Map<string, MessageQueue>();
 export function messageQueue(workspaceId: string): MessageQueue {
   let queue = queues.get(workspaceId);
   if (!queue) {
-    const key = `otterflo.chats.queue.${workspaceId}`;
+    const key = personKey(`otterflo.chats.queue.${workspaceId}`);
     queue = new MessageQueue({
       load: () => {
         try {

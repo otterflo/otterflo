@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { personKey } from "@/lib/person-storage";
 import { useNavigate } from "@tanstack/react-router";
 import {
   useCallback,
@@ -136,7 +137,7 @@ export function ChatPanel({
   const agents = useMemo(() => chatAgents(agentList.data), [agentList.data]);
   const [picked, setPicked] = useState<{ chatId: string | null; agentId: string } | null>(null);
   const [lastAgent, setLastAgent] = useStoredState<string | null>(
-    `otterflo.chats.agent.${workspaceId}`,
+    personKey(`otterflo.chats.agent.${workspaceId}`),
     null,
     (value): value is string | null => value === null || isString(value),
   );
@@ -144,10 +145,10 @@ export function ChatPanel({
   const agent = pickAgent(agents, [pickedHere, chat.data?.agentId, chatId ? null : lastAgent, settings.data?.defaultAgent], canStart);
   const agentName = agent ? agentDisplayName(agent) : "the agent";
   const models = useMemo(() => modelChoices(agent, providers.data, settings.data?.defaultModel), [agent, providers.data, settings.data]);
-  const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(`otterflo.chats.models.${workspaceId}`, {}, isModelMemory);
+  const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(personKey(`otterflo.chats.models.${workspaceId}`), {}, isModelMemory);
   const model = (agent && models.find((choice) => choice.key === modelMemory[agent.id])) || models[0] || null;
   // Where the message's run goes (W102): the place picked last, while it can take this agent and model.
-  const [wantedWhere, setWantedWhere] = useStoredState<string>(`otterflo.chats.where.${workspaceId}`, "cloud", isString);
+  const [wantedWhere, setWantedWhere] = useStoredState<string>(personKey(`otterflo.chats.where.${workspaceId}`), "cloud", isString);
   const whereChoices = useMemo(
     () => whereOptions(runners, { agent, model: model?.model, providers: providers.data, kind: "chat" }, macs),
     [runners, agent, model, providers.data, macs],
@@ -157,7 +158,7 @@ export function ChatPanel({
   // person's run order replace those: Automatic by default once the order holds more than Otterflo
   // cloud, and the chat keeps the last pick, as it keeps its agent.
   const [wantedPlace, setWantedPlace] = useStoredState<string | null>(
-    `otterflo.chats.place.${workspaceId}`,
+    personKey(`otterflo.chats.place.${workspaceId}`),
     null,
     (value): value is string | null => value === null || isString(value),
   );
@@ -772,7 +773,7 @@ function QueuedMessage({
 
 /** The chats of a workspace with "Use My files" on, on this device. */
 function useMyFilesChats(workspaceId: string) {
-  const key = `otterflo.chats.myFiles.${workspaceId}`;
+  const key = personKey(`otterflo.chats.myFiles.${workspaceId}`);
   const [ids, setIds] = useState<string[]>(() => readStored(key, [], isStringArray));
   useEffect(() => setIds(readStored(key, [], isStringArray)), [key]);
   return useMemo(

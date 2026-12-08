@@ -1,4 +1,5 @@
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { setStoragePerson } from "@/lib/person-storage";
 import { Navigate, Outlet, useMatches, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
@@ -85,6 +86,8 @@ function useWorkspaceInUrl(me: Me, workspace: WorkspaceSummary): void {
 }
 
 function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary }) {
+  // Before any screen reads what this device kept: it's kept per person (lib/person-storage.ts).
+  setStoragePerson(me.user.id);
   // One choice of workspace per render, shared by the storage session and every screen.
   const active = useMemo<ActiveWorkspace>(() => ({ me, workspace }), [me, workspace]);
   useWorkspaceInUrl(me, workspace);
