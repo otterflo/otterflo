@@ -1531,6 +1531,38 @@ pub async fn refresh(
     let workdir = snapshot.workdir.trim_end_matches('/').to_string();
     let absolute = |relative: &str| format!("{workdir}/{relative}");
     let path_of = |relative: &str| workspace::join(&folder, relative);
+    // Folders the workspace renamed only in letter case since the session last synced (`tasks`
+    // to `Tasks`, contracts/tasks-api.md, "Capitalized folders"): moved in the sandbox with what
+    // is in them, unsaved edits included, so the copy never holds both spellings side by side.
+    for (old, new) in case_renamed_folders(&snapshot.folders, &folders, &git_paths) {
+        let moved = sandbox
+            .exec(
+                &command(&["mv", "-T", "--", &absolute(&old), &absolute(&new)]),
+                ExecOptions {
+                    cwd: Some("/".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| e.message)?;
+        if moved.exit_code == 0 {
+            rebase_snapshot(snapshot, &old, &new);
+        }
+    }
+    // What the snapshot knew by another case of a name storage has now (a lower-case `tasks`
+    // the agent made, saved into `Tasks`): removed from the sandbox below once it is empty.
+    let aliases: Vec<String> = snapshot
+        .folders
+        .keys()
+        .filter(|relative| {
+            !relative.is_empty()
+                && !folders.contains_key(*relative)
+                && folders
+                    .keys()
+                    .any(|now| now.to_lowercase() == relative.to_lowercase())
+        })
+        .cloned()
+        .collect();
     let new_folders: Vec<String> = folders
         .keys()
         .filter(|relative| {
@@ -1684,9 +1716,101 @@ pub async fn refresh(
         report.updated.push(path_of(&relative));
         snapshot.files.insert(relative, file);
     }
+    if !aliases.is_empty() {
+        // Deepest first; a folder with something still in it stays.
+        let mut aliases = aliases;
+        aliases.sort_by_key(|relative| std::cmp::Reverse(relative.matches('/').count()));
+        let mut rmdir = command(&["rmdir", "--ignore-fail-on-non-empty", "--"]);
+        rmdir.extend(aliases.iter().map(|relative| absolute(relative)));
+        sandbox
+            .exec(
+                &rmdir,
+                ExecOptions {
+                    cwd: Some("/".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| e.message)?;
+    }
     report.updated.sort();
     report.kept.sort();
     Ok(report)
+}
+
+/// The folders whose path changed only in letter case between what a session last synced
+/// (`known`) and what storage has now (`now`), both by relative path to their node ids: each as
+/// `(old, new)`, shallowest first, each `old` as it reads after the moves before it. Folders in
+/// a repo checkout the session keeps are left out.
+pub(crate) fn case_renamed_folders(
+    known: &HashMap<String, String>,
+    now: &HashMap<String, String>,
+    git_paths: &[String],
+) -> Vec<(String, String)> {
+    let mut by_id: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (relative, id) in known {
+        by_id
+            .entry(id.as_str())
+            .or_default()
+            .push(relative.as_str());
+    }
+    let mut targets: Vec<(&String, &String)> = now
+        .iter()
+        .filter(|(relative, _)| !relative.is_empty() && !in_git_path(relative, git_paths))
+        .collect();
+    targets.sort_by_key(|(relative, _)| (relative.matches('/').count(), relative.to_string()));
+    let mut moves: Vec<(String, String)> = Vec::new();
+    let after_moves = |path: &str, moves: &[(String, String)]| {
+        moves.iter().fold(path.to_string(), |path, (old, new)| {
+            rebased(&path, old, new).unwrap_or(path)
+        })
+    };
+    for (new, id) in targets {
+        let Some(olds) = by_id.get(id.as_str()) else {
+            continue;
+        };
+        let olds: Vec<String> = olds.iter().map(|old| after_moves(old, &moves)).collect();
+        if olds.iter().any(|old| old == new) {
+            continue;
+        }
+        if let Some(old) = olds
+            .into_iter()
+            .find(|old| old.to_lowercase() == new.to_lowercase())
+        {
+            moves.push((old, new.clone()));
+        }
+    }
+    moves
+}
+
+/// `path` with the folder `old` (or the path itself) read as `new`; None when it isn't at or in `old`.
+fn rebased(path: &str, old: &str, new: &str) -> Option<String> {
+    if path == old {
+        return Some(new.to_string());
+    }
+    path.strip_prefix(old)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .map(|rest| format!("{new}/{rest}"))
+}
+
+/// The snapshot after the folder `old` moved to `new` in the sandbox: its files, folders and the
+/// files the runner made, by their new paths.
+fn rebase_snapshot(snapshot: &mut Snapshot, old: &str, new: &str) {
+    fn rekey<V>(map: &mut HashMap<String, V>, old: &str, new: &str) {
+        let moved: Vec<String> = map
+            .keys()
+            .filter(|path| rebased(path, old, new).is_some())
+            .cloned()
+            .collect();
+        for path in moved {
+            if let (Some(value), Some(to)) = (map.remove(&path), rebased(&path, old, new)) {
+                map.insert(to, value);
+            }
+        }
+    }
+    rekey(&mut snapshot.files, old, new);
+    rekey(&mut snapshot.folders, old, new);
+    rekey(&mut snapshot.generated, old, new);
 }
 
 #[cfg(test)]
@@ -2194,6 +2318,170 @@ pub mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_folder_renamed_only_in_case_moves_in_the_copy_and_never_doubles() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file("/Engineering/api/tasks/DEV-1 Plan.md", "Plan");
+            s.add_file("/Engineering/api/projects/Billing/project.md", "Billing");
+            s.add_file(
+                "/Engineering/api/projects/Billing/tasks/DEV-2 Invoice.md",
+                "Invoice",
+            );
+        });
+        let sandbox = FakeSandbox::new("/workspace");
+        let client = StorageClient::new(&storage.serve().await, tokens(&["t"]));
+        let mut snapshot = synced(&storage, &sandbox).await;
+        // The agent left an unsaved edit in the old folder.
+        sandbox.put("/workspace/tasks/DEV-1 Plan.md", "Plan, edited");
+        // Between runs, the one-time rename capitalizes the folders (contracts/tasks-api.md).
+        storage.with(|s| {
+            for path in [
+                "/Engineering/api/projects/Billing/tasks",
+                "/Engineering/api/projects",
+                "/Engineering/api/tasks",
+            ] {
+                let index = s.resolve(path).unwrap();
+                let name = s.nodes[index].name.clone();
+                s.nodes[index].name = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+            }
+        });
+        let refreshed = refresh(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            workspace::DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        // Nothing was read again or removed: the folders moved, files and edit with them.
+        assert_eq!(refreshed, Refreshed::default());
+        assert!(sandbox.has_folder("/workspace/Tasks"));
+        assert!(sandbox.has_folder("/workspace/Projects/Billing/Tasks"));
+        for gone in [
+            "/workspace/tasks",
+            "/workspace/projects",
+            "/workspace/Projects/Billing/tasks",
+        ] {
+            assert!(!sandbox.has_folder(gone), "{gone}");
+        }
+        assert_eq!(
+            sandbox.text("Tasks/DEV-1 Plan.md").as_deref(),
+            Some("Plan, edited")
+        );
+        assert_eq!(
+            sandbox
+                .text("Projects/Billing/Tasks/DEV-2 Invoice.md")
+                .as_deref(),
+            Some("Invoice")
+        );
+        assert!(
+            snapshot
+                .files
+                .contains_key("Projects/Billing/Tasks/DEV-2 Invoice.md")
+        );
+        assert!(snapshot.folders.contains_key("Tasks") && !snapshot.folders.contains_key("tasks"));
+
+        // The edit saves as the file's next version, in the capitalized folder.
+        let saved = workspace::save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            workspace::DEFAULT_LIMITS,
+            workspace::DEFAULT_RETRY,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.saved, ["/Engineering/api/Tasks/DEV-1 Plan.md"]);
+        assert!(saved.created.is_empty() && saved.conflicts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_lower_case_tasks_folder_the_agent_makes_saves_into_tasks_and_leaves_the_copy() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file("/Engineering/api/Tasks/DEV-1 Plan.md", "Plan");
+        });
+        let sandbox = FakeSandbox::new("/workspace");
+        let client = StorageClient::new(&storage.serve().await, tokens(&["t"]));
+        let mut snapshot = synced(&storage, &sandbox).await;
+        // A stale agent writes where tasks used to be.
+        sandbox.put("/workspace/tasks/DEV-3 New.md", "New");
+        let saved = workspace::save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            workspace::DEFAULT_LIMITS,
+            workspace::DEFAULT_RETRY,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.created, ["/Engineering/api/tasks/DEV-3 New.md"]);
+        storage.with(|s| {
+            // One folder, as it was: the file is in it.
+            assert_eq!(
+                s.path(s.resolve("/Engineering/api/tasks/DEV-3 New.md").unwrap()),
+                "/Engineering/api/Tasks/DEV-3 New.md"
+            );
+            let folders = s
+                .nodes
+                .iter()
+                .filter(|n| !n.deleted && n.name.eq_ignore_ascii_case("tasks"))
+                .count();
+            assert_eq!(folders, 1);
+        });
+        // The next run's refresh puts it where storage has it, and the empty old folder goes.
+        refresh(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            workspace::DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sandbox.text("Tasks/DEV-3 New.md").as_deref(), Some("New"));
+        assert_eq!(sandbox.text("tasks/DEV-3 New.md"), None);
+        assert!(!sandbox.has_folder("/workspace/tasks"));
+    }
+
+    #[test]
+    fn case_renamed_folders_are_found_shallowest_first() {
+        let map = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(path, id)| (path.to_string(), id.to_string()))
+                .collect()
+        };
+        let known = map(&[
+            ("", "root"),
+            ("projects", "p"),
+            ("projects/A/tasks", "t"),
+            ("projects/A", "a"),
+            ("notes", "n"),
+        ]);
+        let now = map(&[
+            ("", "root"),
+            ("Projects", "p"),
+            ("Projects/A/Tasks", "t"),
+            ("Projects/A", "a"),
+            ("Notes 2", "n"),
+        ]);
+        assert_eq!(
+            case_renamed_folders(&known, &now, &[]),
+            [
+                ("projects".to_string(), "Projects".to_string()),
+                (
+                    "Projects/A/tasks".to_string(),
+                    "Projects/A/Tasks".to_string()
+                )
+            ]
+        );
+        // A repo checkout's folders are git's.
+        assert!(
+            case_renamed_folders(&known, &now, &["projects".into(), "Projects".into()]).is_empty()
+        );
     }
 
     #[tokio::test]

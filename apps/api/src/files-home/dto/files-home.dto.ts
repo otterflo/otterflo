@@ -49,7 +49,7 @@ export class HomeSuggestionDto {
 
   @ApiProperty({
     enum: SUGGESTION_REASONS,
-    description: '`agent_changed`: an agent changed it for you and it waits for your Keep. `commented`: someone else commented. `shared`: someone moved it from their My files into your view. `edited`: you changed it yourself.',
+    description: '`agent_changed`: an agent changed it for you and it waits for your Keep. `commented`: someone else commented. `shared`: someone moved it from their Private folder into your view. `edited`: you changed it yourself.',
   })
   reason: SuggestionReason;
 

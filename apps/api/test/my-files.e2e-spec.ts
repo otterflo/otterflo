@@ -100,12 +100,14 @@ describe('My files and From chats (e2e)', () => {
     expect(Object.keys(claimsOf(keyed.body.token).roots)).toEqual(['*']);
   });
 
-  it('keeps "Private", "My files" and "From chats" from team names', async () => {
-    for (const name of ['Private', 'PRIVATE', 'My files', 'my FILES', 'From chats']) {
-      await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color: 'indigo' }).expect(400);
+  it('keeps "Private", "My files", "From chats", "Favorites" and "Shared with you" from team names', async () => {
+    for (const name of ['Private', 'PRIVATE', 'My files', 'my FILES', 'From chats', 'Favorites', 'favorites', 'Shared with you']) {
+      const refused = await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color: 'indigo' }).expect(400);
+      expect(refused.body.error.message).toBe("That name is kept for Otterflo's own folders: Private, Favorites, Shared with you and From chats.");
     }
     const team = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Design', color: 'indigo' }).expect(201)).body as Json;
     await alex.agent.patch(`/v1/workspaces/${ws}/teams/${team.id}`).send({ name: 'From Chats' }).expect(400);
+    await alex.agent.patch(`/v1/workspaces/${ws}/teams/${team.id}`).send({ name: 'Shared With You' }).expect(400);
   });
 
   it('renames a person root from before, "My files", to "Private" at their next session token, once', async () => {

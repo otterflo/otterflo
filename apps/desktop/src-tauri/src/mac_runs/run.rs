@@ -565,7 +565,8 @@ pub fn run_folder(root: &Path, folder: Option<&str>, device: &str) -> Result<(Pa
     let Some(folder) = folder.filter(|folder| *folder != "/") else {
         return Ok((real_root.clone(), real_root));
     };
-    let relative = Path::new(folder.trim_start_matches('/'));
+    let local = otterflo_sync::names::local_top_path(folder);
+    let relative = Path::new(local.trim_start_matches('/'));
     if relative.components().any(|part| !matches!(part, Component::Normal(_))) {
         return Err(missing(folder));
     }
@@ -582,7 +583,11 @@ pub fn workspace_path(path: &Path, roots: &[PathBuf]) -> Option<String> {
     roots.iter().find_map(|root| {
         let rest = path.strip_prefix(root).ok()?;
         let parts: Vec<String> = rest.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
-        (!parts.is_empty()).then(|| format!("/{}", parts.join("/")))
+        if parts.is_empty() {
+            return None;
+        }
+        // A team folder named like Otterflo's own folders shows as `<name> (team)` on the Mac.
+        otterflo_sync::names::storage_top_path(&format!("/{}", parts.join("/")))
     })
 }
 
@@ -3463,6 +3468,11 @@ pub mod tests {
         assert_eq!(workspace_path(&real.join("Development/web/a.md"), &roots).as_deref(), Some("/Development/web/a.md"));
         assert_eq!(workspace_path(&real, &roots), None);
         assert_eq!(workspace_path(Path::new("/etc/hosts"), &roots), None);
+        // A team named "Favorites" is "Favorites (team)" on the Mac; "Favorites" is Otterflo's own.
+        std::fs::create_dir_all(root.path().join("Favorites (team)/notes")).unwrap();
+        assert_eq!(run_folder(root.path(), Some("/Favorites/notes"), "Mac").unwrap().0, real.join("Favorites (team)/notes"));
+        assert_eq!(workspace_path(&real.join("Favorites (team)/notes/a.md"), &roots).as_deref(), Some("/Favorites/notes/a.md"));
+        assert_eq!(workspace_path(&real.join("Favorites/a.md"), &roots), None);
     }
 
     #[test]

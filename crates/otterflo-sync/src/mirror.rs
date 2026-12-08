@@ -248,8 +248,11 @@ impl Mirror {
         &self.engine
     }
 
+    /// Where a storage path is in this folder: its team folder by the name the Mac shows
+    /// ([`crate::names::local_top_path`]: `Favorites (team)` for a team named `Favorites`).
     fn local(&self, path: &str) -> PathBuf {
-        self.root.join(path.trim_start_matches('/'))
+        self.root
+            .join(crate::names::local_top_path(path).trim_start_matches('/'))
     }
 
     fn stat(&self, path: &str) -> Option<Local> {
@@ -1477,7 +1480,10 @@ fn storage_path(root: &Path, path: &Path) -> Option<String> {
         .components()
         .map(|part| part.as_os_str().to_str())
         .collect::<Option<_>>()?;
-    (!parts.is_empty()).then(|| format!("/{}", parts.join("/")))
+    if parts.is_empty() {
+        return None;
+    }
+    crate::names::storage_top_path(&format!("/{}", parts.join("/")))
 }
 
 fn folder_row(id: &str, path: &str) -> Held {
@@ -1588,7 +1594,16 @@ fn scan_with(
             if prefix.is_empty() && name == WORK_DIR {
                 continue;
             }
-            let path = format!("{prefix}/{name}");
+            // At the top, a team folder by its storage name (`Favorites (team)` is the team
+            // `Favorites`); Otterflo's own folders there (`Favorites`) are never synced.
+            let path = if prefix.is_empty() {
+                match crate::names::storage_top_name(&name) {
+                    Some(top) => format!("/{top}"),
+                    None => continue,
+                }
+            } else {
+                format!("{prefix}/{name}")
+            };
             if is_never_synced_name(&name) || is_never_synced(&path) {
                 continue;
             }
@@ -1611,6 +1626,40 @@ fn scan_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_team_named_like_otterflos_own_folders_is_its_suffixed_folder_here() {
+        let root = crate::test_dir().join(format!(
+            "otterflo-sync-kept-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        // The team "Favorites" shows as "Favorites (team)"; "Favorites" itself is Otterflo's
+        // links folder, which never syncs.
+        for dir in ["Favorites (team)/notes", "Favorites", "Marketing"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("Favorites (team)/notes/plan.md"), b"x").unwrap();
+        std::fs::write(root.join("Favorites/link.md"), b"x").unwrap();
+        let mut skipped = Vec::new();
+        let found = scan(&root, &mut skipped).unwrap();
+        let mut paths: Vec<&str> = found.keys().map(String::as_str).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "/Favorites",
+                "/Favorites/notes",
+                "/Favorites/notes/plan.md",
+                "/Marketing"
+            ]
+        );
+        assert_eq!(
+            storage_path(&root, &root.join("Favorites (team)/notes/plan.md")).as_deref(),
+            Some("/Favorites/notes/plan.md")
+        );
+        assert_eq!(storage_path(&root, &root.join("Favorites/link.md")), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_rename_only_in_letter_case_takes_on_any_disk() {

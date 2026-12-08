@@ -17,13 +17,24 @@ export const OLD_MY_FILES = 'My files';
 /** The view inside Private of the chats' files a person can read. */
 export const FROM_CHATS = 'From chats';
 
-/** Names a team folder can't take (any case): they are everyone's own. */
-export const RESERVED_ROOT_NAMES = [MY_FILES, OLD_MY_FILES, FROM_CHATS] as const;
+/** The side panel's Favorites, and Shared with you: Otterflo's own folders at the top of a drive or a workspace folder. */
+export const FAVORITES = 'Favorites';
+export const SHARED_WITH_YOU = 'Shared with you';
+
+/**
+ * Names a team folder can't take (any case): they are Otterflo's own folders. A team that took
+ * one before it was kept keeps it: for "Private" its workspace's own roots stay "My files"
+ * (`personRootName`); "Favorites" and "Shared with you" show on the Mac as "<name> (team)".
+ */
+export const RESERVED_ROOT_NAMES = [MY_FILES, OLD_MY_FILES, FROM_CHATS, FAVORITES, SHARED_WITH_YOU] as const;
+
+/** Why a team can't take one of them. */
+export const RESERVED_ROOT_NAME_MESSAGE = "That name is kept for Otterflo's own folders: Private, Favorites, Shared with you and From chats.";
 
 /** A person root's name in a workspace: "Private", or "My files" where a team folder took "Private" before it was kept. */
 export const personRootName = (teamTookPrivate: boolean): string => (teamTookPrivate ? OLD_MY_FILES : MY_FILES);
 
-/** Whether a team name is kept for everyone's own files. */
+/** Whether a team name is kept for Otterflo's own folders. */
 export const isReservedRootName = (name: string): boolean =>
   RESERVED_ROOT_NAMES.some((kept) => kept.normalize('NFC').toLowerCase() === name.trim().normalize('NFC').toLowerCase());
 

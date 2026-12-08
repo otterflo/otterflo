@@ -89,7 +89,9 @@ pub fn state_of(status: &Status) -> RepoState {
 
 /// Where a mount's folder is inside the workspace folder, or none for a path that could leave it.
 pub fn local_path(root: &Path, mount_path: &str) -> Option<PathBuf> {
-    let relative = Path::new(mount_path.trim_start_matches('/'));
+    // Its team folder by the name the Mac shows (`Favorites (team)`: otterflo_sync::names).
+    let local = otterflo_sync::names::local_top_path(mount_path);
+    let relative = Path::new(local.trim_start_matches('/'));
     let mut parts = relative.components().peekable();
     parts.peek()?;
     if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
@@ -413,6 +415,7 @@ mod tests {
     fn a_mount_path_never_leaves_the_folder() {
         let root = Path::new("/Users/alex/Code/acme");
         assert_eq!(local_path(root, "/Development/web"), Some(root.join("Development/web")));
+        assert_eq!(local_path(root, "/Favorites/web"), Some(root.join("Favorites (team)/web")));
         assert_eq!(local_path(root, "/Development/../../etc"), None);
         assert_eq!(local_path(root, "/"), None);
         assert_eq!(local_path(root, ""), None);

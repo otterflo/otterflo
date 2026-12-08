@@ -746,11 +746,11 @@ function privateAlias(name: string): string | null {
   return key === 'my files' ? 'Private' : key === 'private' ? 'My files' : null;
 }
 
-/** A share root's name: a team folder can't take "Private", "My files" or "From chats", as the storage service's names.rs. */
+/** A share root's name: a team folder can't take "Private", "My files", "From chats", "Favorites" or "Shared with you", as the storage service's names.rs. */
 function checkRootName(value: unknown, isPrivate: boolean): string {
   const name = checkName(value);
-  if (!isPrivate && ['private', 'my files', 'from chats'].includes(name.toLowerCase())) {
-    throw new HttpError(400, 'invalid', "That name is kept for everyone's own files.");
+  if (!isPrivate && ['private', 'my files', 'from chats', 'favorites', 'shared with you'].includes(name.toLowerCase())) {
+    throw new HttpError(400, 'invalid', "That name is kept for Otterflo's own folders: Private, Favorites, Shared with you and From chats.");
   }
   return name;
 }

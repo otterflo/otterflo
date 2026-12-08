@@ -113,7 +113,7 @@ pub(super) enum Want {
 /// a folder), which keeps its modes.
 pub(super) fn apply(root: &Path, teams: &[(String, Want)], skip: &dyn Fn(&str, bool) -> bool) {
     for (team, want) in teams {
-        let dir = root.join(team.trim_start_matches('/'));
+        let dir = root.join(crate::names::local_top_path(team).trim_start_matches('/'));
         let Ok(meta) = dir.symlink_metadata() else {
             continue;
         };
