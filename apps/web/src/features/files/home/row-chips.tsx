@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { ItemIcon } from "@/features/icons";
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
@@ -20,7 +21,7 @@ function ChipBody({ file }: { file: HomeFile }) {
   return (
     <>
       <span className="flex size-3 shrink-0 items-center justify-center [&>svg]:size-3">
-        {file.kind === "design" ? <DesignIcon /> : <FileIcon name={file.name} mediaType={file.mediaType} />}
+        <ItemIcon nodeId={file.nodeId} size="xs" className="size-3 text-[10px] leading-3" fallback={file.kind === "design" ? <DesignIcon /> : <FileIcon name={file.name} mediaType={file.mediaType} />} />
       </span>
       <span className={cn("max-w-40 min-w-0 truncate", file.gone && "text-muted-foreground line-through")}>{file.name}</span>
     </>

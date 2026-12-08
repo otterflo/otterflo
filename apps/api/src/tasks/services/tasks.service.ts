@@ -217,6 +217,7 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver, reach?: RootReach
     labels: row.labels ?? [],
     due: row.due,
     design: row.design ?? null,
+    icon: row.icon ?? null,
     parent: parentOf(row.parent, { title: row.parent_title ?? null, rootId: row.parent_root_id ?? null }, row.root_id, reach),
     helperOf: helperOfRow(row),
     rank: row.rank,
@@ -860,6 +861,7 @@ export class TasksService {
       labels: view.labels,
       due: view.due,
       design: view.design,
+      icon: parsed.icon,
       parent: parentOf(view.parent, parentRow, read.node.rootId, reach),
       helperOf: helperOfRow(row),
       rank: view.rank,
@@ -978,7 +980,7 @@ export class TasksService {
    * token's own workspace, or a person's only workspace; never the session's active workspace
    * (lib/task-workspace.ts).
    */
-  private async workspaceOf(actor: Actor, workspaceId?: string): Promise<string> {
+  async workspaceOf(actor: Actor, workspaceId?: string): Promise<string> {
     return namedTaskWorkspace(actor, workspaceId) ?? onlyWorkspace(await this.workspaces.workspaceIdsOf(actor.userId, 2));
   }
 

@@ -19,6 +19,9 @@ import type { Team } from "@/lib/api/types";
 import { extensionOf } from "@/lib/files/media-types";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { fileKind } from "./file-kinds";
+import { ICONS } from "@/features/icons/icon-set";
+import { parseIcon } from "@/features/icons/icon-value";
+import { IconGlyph } from "@/features/icons/item-icon";
 
 const CODE = new Set([
   "js", "mjs", "cjs", "jsx", "ts", "tsx", "py", "rb", "go", "rs", "java", "kt", "swift", "c", "h", "cpp", "cs", "php",
@@ -111,16 +114,40 @@ export function FolderIcon({ className, strokeWidth = 1.5 }: { className?: strin
   return <HugeiconsIcon icon={Folder01Icon} strokeWidth={strokeWidth} aria-hidden className={cn(className, FOLDER_COLOR)} />;
 }
 
-/** A team folder's square: its color as a gradient with its icon. */
+/**
+ * A team folder's square (contracts/icons-and-design-links.md, "Teamspaces"). With the team's own
+ * icon (`customIcon`): an emoji or an uploaded image fills it, a curated icon draws white on the
+ * team's color. Without one, the default: the team's color with its first letter. A team known
+ * only by its color (no name) keeps its mark. Reads nothing: the team carries its icon.
+ */
 export function TeamFolderSquare({
   team,
   size = 16,
+  plain = false,
   className,
 }: {
-  /** The team as the API has it: its `icon` picks the mark (lib/teams), never its name. */
-  team: { icon?: string | null; isGeneral?: boolean; color: Team["color"] } | null | undefined;
+  /** The team as the API has it: `customIcon` first, then its `name`'s initial, then its `icon` mark (lib/teams). */
+  team: { icon?: string | null; customIcon?: string | null; name?: string | null; isGeneral?: boolean; color: Team["color"] } | null | undefined;
   size?: TeamSquareSize;
+  /** Without its own icon, only the color (the 12 px dots of filters and result rows). */
+  plain?: boolean;
   className?: string;
 }) {
+  const own = parseIcon(team?.customIcon);
+  if (own?.kind === "icon") return <TeamSquare color={team?.color} icon={ICONS[own.name]} size={size} className={className} />;
+  if (own) {
+    return (
+      <span
+        aria-hidden
+        className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden", className)}
+        style={{ width: size, height: size, borderRadius: Math.round(size / 4), fontSize: Math.round(size * 0.8), lineHeight: 1 }}
+      >
+        {own.kind === "emoji" ? own.emoji : <IconGlyph value={own} size="sm" className="size-full rounded-none" />}
+      </span>
+    );
+  }
+  if (plain) return <TeamSquare color={team?.color} size={size} className={className} />;
+  const initial = team?.name?.trim().charAt(0);
+  if (initial) return <TeamSquare color={team?.color} initial={initial} size={size} className={className} />;
   return <TeamSquare color={team?.color} icon={teamIconFor(team)} size={size} className={className} />;
 }

@@ -53,6 +53,7 @@ import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { NodeIcon } from "../node-icon";
+import { ChangeIconButton, ItemIcon, iconNodeId } from "@/features/icons";
 import { recordFileReviews, refreshReviews } from "../file-reviews";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
@@ -184,12 +185,17 @@ export function EditorPanel({
                 repos.mountOf(tab) ? (
                   <RepoFolderIcon />
                 ) : (
-                  <NodeIcon
-                    name={tab.name}
-                    mediaType={tab.mediaType}
-                    role={role}
-                    status={role === "task" ? taskFiles.taskOf(tab)?.status : null}
-                    strokeWidth={1.5}
+                  <ItemIcon
+                    nodeId={iconNodeId(tab, role)}
+                    fallback={
+                      <NodeIcon
+                        name={tab.name}
+                        mediaType={tab.mediaType}
+                        role={role}
+                        status={role === "task" ? taskFiles.taskOf(tab)?.status : null}
+                        strokeWidth={1.5}
+                      />
+                    }
                   />
                 )
               }
@@ -648,6 +654,7 @@ function FileEditor({
         className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
         trailing={
           <>
+            {editable ? <ChangeIconButton nodeId={node.id} /> : null}
             {/* Who's here, and the follow chip (the live view). */}
             <DocPresence nodeId={node.id} room={live?.room ?? null} />
             {editable ? (

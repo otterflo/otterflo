@@ -2,6 +2,7 @@
 //
 //   ---
 //   name: Spring launch
+//   icon: 🌱
 //   status: in_progress
 //   lead: user:<id>
 //   target_date: 2026-12-15
@@ -10,6 +11,7 @@
 // The project's name is its folder's name. `name` in the file is kept in step by the API, for
 // people and agents reading the file. Framework-free.
 // It is read as forgivingly as a task file (front-matter.ts): no last good read is kept for it.
+import { readIcon } from '../../item-icons/lib/icon-value.js';
 import { holdsKey, isIsoDate, parseRef, Problems, quoteLine, readText, readWord } from './fields.js';
 import { buildFrontMatterFile, type ReadOptions, readFrontMatter, setFrontMatter } from './front-matter.js';
 
@@ -23,9 +25,9 @@ export const DEFAULT_PROJECT_STATUS: ProjectStatus = 'planned';
 const STATUS_ALIASES: Record<string, ProjectStatus> = { cancelled: 'canceled', done: 'completed', active: 'in_progress' }; // spelling: allow, people write the British spelling too
 const STATUS_NAMES = 'Backlog, Planned, In progress, Paused, Completed or Canceled';
 
-/** The keys in the order project.md lists them. */
-const PROJECT_KEYS = ['name', 'status', 'lead', 'target_date'] as const;
-const EXAMPLE: Record<(typeof PROJECT_KEYS)[number], string> = {
+/** The keys in the order project.md lists them; `icon` (contracts/icons-and-design-links.md) after `name`. */
+const PROJECT_KEYS = ['name', 'icon', 'status', 'lead', 'target_date'] as const;
+const EXAMPLE: Record<Exclude<(typeof PROJECT_KEYS)[number], 'icon'>, string> = {
   name: 'name: Spring launch',
   status: 'status: planned',
   lead: 'lead: user:<id>',
@@ -33,7 +35,7 @@ const EXAMPLE: Record<(typeof PROJECT_KEYS)[number], string> = {
 };
 
 /** Lines at the top of a project.md without an opening "---" are its front matter with two of its keys. */
-const READ: ReadOptions = { unopened: (keys) => PROJECT_KEYS.filter((key) => keys.has(key)).length >= 2 };
+const READ: ReadOptions = { unopened: (keys) => PROJECT_KEYS.filter((key) => key !== 'icon' && keys.has(key)).length >= 2 };
 
 export interface ProjectFields {
   status: ProjectStatus | null;
@@ -46,6 +48,8 @@ export interface ProjectFields {
 export interface ParsedProjectFile extends ProjectFields {
   /** `name` in the file, if any. */
   name: string | null;
+  /** The project's icon, or null (a value that isn't one reads as none, never as an error). */
+  icon: string | null;
   /** Why the file can't be read, in plain words, or null. */
   error: string | null;
 }
@@ -55,13 +59,13 @@ const shown = (value: unknown) => quoteLine(typeof value === 'string' ? value : 
 /** Reads project.md, forgivingly. Never throws: problems are reported in `error`. */
 export function parseProjectFile(text: string): ParsedProjectFile {
   const { parts, data, strays } = readFrontMatter(text, READ);
-  const empty: ParsedProjectFile = { name: null, status: DEFAULT_PROJECT_STATUS, lead: null, targetDate: null, error: null };
+  const empty: ParsedProjectFile = { name: null, icon: null, status: DEFAULT_PROJECT_STATUS, lead: null, targetDate: null, error: null };
   if (parts.yaml === null) return empty;
 
   const problems = new Problems();
   const has = (key: string) => data[key] !== undefined && data[key] !== null && data[key] !== '';
   /** A line that isn't "key: value" but holds the key, when no other line gives it. */
-  const stray = (key: (typeof PROJECT_KEYS)[number]): boolean => {
+  const stray = (key: keyof typeof EXAMPLE): boolean => {
     const line = has(key) ? undefined : strays.find((s) => holdsKey(s, key));
     if (line) problems.add(`Otterflo can't read the line "${quoteLine(line)}". Put a colon after ${key}, as in "${EXAMPLE[key]}".`);
     return !!line;
@@ -93,7 +97,7 @@ export function parseProjectFile(text: string): ParsedProjectFile {
   }
 
   // `name` isn't read for the project (its folder's name is), so a line for it that can't be read isn't a problem.
-  return { name: readText(data.name), status, lead, targetDate, error: problems.message };
+  return { name: readText(data.name), icon: readIcon(data.icon), status, lead, targetDate, error: problems.message };
 }
 
 export function renderProjectFile(name: string, fields: ProjectFields): string {
@@ -114,6 +118,8 @@ export interface ProjectChanges {
   status?: ProjectStatus;
   lead?: string | null;
   targetDate?: string | null;
+  /** People only; null removes the line. */
+  icon?: string | null;
 }
 
 /**
@@ -125,6 +131,7 @@ export function updateProjectFile(text: string, changes: ProjectChanges): string
     text,
     {
       name: changes.name,
+      icon: changes.icon,
       status: changes.status,
       lead: changes.lead,
       target_date: changes.targetDate,

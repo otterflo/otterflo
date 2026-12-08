@@ -66,6 +66,12 @@ export interface Team {
    * The API gives every team one; lib/teams draws it.
    */
   icon: string;
+  /**
+   * The teamspace's own icon (contracts/icons-and-design-links.md, "Teamspaces"): an emoji,
+   * `icon:<name>:<color>` or `upload:<id>`; null for the default, its color square with its
+   * first letter. Older servers leave it out.
+   */
+  customIcon?: string | null;
   /** The team's folder: its share root in the storage service. */
   rootId: string;
   /** General is the team every member belongs to. */
@@ -83,6 +89,8 @@ export interface CreateTeamInput {
 export interface UpdateTeamInput {
   name?: string;
   color?: TeamColor;
+  /** The teamspace's own icon, or null for the default (anyone who can open the teamspace). */
+  customIcon?: string | null;
 }
 
 /** `POST /v1/workspaces/:id/storage-token` (contracts/access-token.md). */

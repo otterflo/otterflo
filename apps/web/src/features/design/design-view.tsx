@@ -1,4 +1,5 @@
 import type { DesignOp } from "@otterflo/design";
+import { ChangeIconButton } from "@/features/icons";
 import { Button } from "@otterflo/ui/components/button";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import {
@@ -20,6 +21,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
+import { DesignTaskLinks } from "./links/design-task-links";
 import { AgentBanner } from "./activity/agent-banner";
 import { useDesignActivity } from "./activity/use-activity";
 import { useDesignPresence } from "@/features/live/design-presence";
@@ -505,6 +507,7 @@ export function DesignView({
         className={cn("border-b border-border pr-2", leading ? "pl-2" : "pl-4")}
         trailing={
           <>
+            {!readOnly ? <ChangeIconButton nodeId={node.id} /> : null}
             {/* Who's here, and the follow chip (the live view). */}
             <DocPresence nodeId={node.id} />
             {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
@@ -551,6 +554,8 @@ export function DesignView({
           </>
         }
       />
+      {/* Which tasks it is for (board 3RXY-0). */}
+      <DesignTaskLinks node={node} readOnly={readOnly} />
       <DesignToolbar
         compact={narrow}
         tool={tool}

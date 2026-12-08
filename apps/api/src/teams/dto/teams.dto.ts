@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsIn, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { TEAM_COLORS, type TeamColor } from '../lib/team-colors.js';
 import { TEAM_ICONS, type TeamIcon } from '../lib/team-icons.js';
@@ -63,6 +63,18 @@ export class UpdateTeamDto {
   icon?: TeamIcon;
 
   @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: '🎄',
+    description:
+      "The teamspace's icon: an emoji, `icon:<name>:<color>` or `upload:<id>`; null for the default. Anyone who can open the teamspace may set it alone; people only (contracts/icons-and-design-links.md).",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  customIcon?: string | null;
+
+  @ApiPropertyOptional({
     example: 'GRO',
     pattern: TEAM_KEY_PATTERN,
     description: 'New tasks use the new key. Existing tasks keep their IDs.',
@@ -95,6 +107,14 @@ export class TeamDto {
 
   @ApiProperty({ enum: TEAM_ICONS, example: 'megaphone', description: 'What its square shows.' })
   icon: TeamIcon;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '🎄',
+    description: "The teamspace's own icon (emoji, `icon:<name>:<color>` or `upload:<id>`), drawn in place of its square's mark; null for the default.",
+  })
+  customIcon: string | null;
 
   @ApiProperty({ format: 'uuid', description: "The team's folder (share root) in the storage service." })
   rootId: string;

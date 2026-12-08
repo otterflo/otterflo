@@ -1,8 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -18,7 +18,6 @@ import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { at } from "@/lib/links";
 import { chatsListQuery } from "@/features/chats/api";
 import { settingsTeamsQuery, workspaceAgentsQuery, type SettingsTeam } from "@/features/settings/api";
@@ -333,7 +332,7 @@ function TeamsSection({ rows, teams, own, manager }: { rows: TeamRow[]; teams: r
             <div key={row.key} className="flex h-11 shrink-0 items-center gap-4 border-b border-border px-3.5 last:border-b-0">
               <span className="flex w-45 min-w-0 shrink-0 items-center gap-2.5">
                 {row.team ? (
-                  <TeamSquare color={team?.color} icon={teamIconFor(team)} size={20} />
+                  <TeamFolderSquare team={team} size={20} />
                 ) : (
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] border border-border bg-muted">
                     <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} aria-hidden className="size-3" />
@@ -644,7 +643,7 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
               <span role="cell" className="flex w-32.5 min-w-0 shrink-0 items-center gap-1.5 text-xs max-md:hidden">
                 {run.team ? (
                   <>
-                    <TeamSquare color={team?.color} size={12} />
+                    <TeamFolderSquare team={team} size={12} plain />
                     <span className="truncate">{run.team.name}</span>
                   </>
                 ) : (

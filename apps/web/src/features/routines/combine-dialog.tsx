@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
@@ -6,11 +7,9 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from "@otterflo/ui/components/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { GitMergeIcon, HugeiconsIcon, LockKeyIcon, PauseCircleIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { useTaskTeams } from "@/features/tasks/task-bits";
 import { combinableQuery, errorText, useCombineRoutines } from "./api";
 import { copyGroupLine, homeFolderFor } from "./lanes";
@@ -97,7 +96,7 @@ function CombineDialog({ group, onDone }: { group: CopyGroup; onDone: () => void
                 {(key: string | null) =>
                   key ? (
                     <span className="flex min-w-0 items-center gap-2">
-                      <TeamSquare color={home?.color} icon={home ? teamIconFor(home) : undefined} size={16} />
+                      <TeamFolderSquare team={home} size={16} />
                       <span className="truncate">{items[key]}</span>
                     </span>
                   ) : (
@@ -111,7 +110,7 @@ function CombineDialog({ group, onDone }: { group: CopyGroup; onDone: () => void
                 <SelectLabel>Team folders</SelectLabel>
                 {teams.map((team) => (
                   <SelectItem key={team.id} value={team.id}>
-                    <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} />
+                    <TeamFolderSquare team={team} size={16} />
                     {team.name}
                   </SelectItem>
                 ))}
@@ -127,7 +126,7 @@ function CombineDialog({ group, onDone }: { group: CopyGroup; onDone: () => void
               const team = byId.get(lane.folder.teamId);
               return (
                 <li key={lane.routineId} className="flex h-8.5 items-center gap-2 border-b border-border px-2.5 text-sm last:border-b-0">
-                  <TeamSquare color={team?.color} icon={team ? teamIconFor(team) : undefined} size={16} />
+                  <TeamFolderSquare team={team} size={16} />
                   <span className="truncate text-foreground">{lane.name}</span>
                   <span className="flex items-center gap-1 text-xs text-muted-foreground">
                     <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3" />

@@ -1,17 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Clock01Icon, FileAddIcon, FolderOpenIcon, HugeiconsIcon, LockIcon, MessageEdit01Icon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { at } from "@/lib/links";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { timeAgo } from "@/features/chats/format";
 import { filesStore } from "@/features/files/files-store";
 import { useCanWrite } from "@/features/files/use-teams";
@@ -90,7 +89,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
   return (
     <div className="flex flex-col gap-2 border-b border-border px-3.5 py-3 last:border-b-0">
       <div className="flex items-center gap-2.5">
-        <TeamSquare color={team.color} icon={teamIconFor(team)} size={20} />
+        <TeamFolderSquare team={team} size={20} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex items-center gap-2 text-sm font-medium">
             {team.name}

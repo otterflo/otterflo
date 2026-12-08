@@ -159,7 +159,7 @@ export function registerDesignTools(server: McpServer, open: () => Promise<Desig
       description:
         "Start here. A design's artboards (id, name, preset, position, size, element count, version), its brand kit (colors, fonts and radii, " +
         'each with the CSS variable to style with, logos, and whether brand.md holds its voice: read it with read_file before you write copy), ' +
-        'its live data bindings (never their values) and its assets.',
+        'its live data bindings (never their values), its assets, and the tasks it is linked to (`tasks`).',
       inputSchema: { path },
       annotations: reads,
     },

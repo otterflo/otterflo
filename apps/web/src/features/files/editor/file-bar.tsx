@@ -1,11 +1,12 @@
 import { Fragment, type ReactNode } from "react";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { Button } from "@otterflo/ui/components/button";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { ArrowRight01Icon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, type TreeNode } from "@/lib/tree/tree-state";
-import { displayName } from "../display-name";
+import { displayName, fileRole } from "../display-name";
 import { TeamFolderSquare } from "../file-icon";
 import { useTeamsByRoot } from "../use-teams";
 
@@ -45,6 +46,7 @@ export function SaveStatus({ status, onRetry }: { status: "saved" | "saving" | "
 /**
  * Where the file is: its team folder, its folders, its name. `leading` goes before it (Design's
  * back button); with `onAncestor`, the folders are links (Design's way to a folder in Files).
+ * Folders are named as Files names them: a team's `projects` folder reads "Projects".
  */
 export function Breadcrumb({
   node,
@@ -68,22 +70,23 @@ export function Breadcrumb({
       <nav aria-label="File location" className="flex min-w-0 flex-1 items-center gap-1.5">
         {chain.map((ancestor, index) => (
           <Fragment key={ancestor.id}>
-            {index === 0 ? <TeamFolderSquare team={byRoot.get(ancestor.id) ?? { color: "indigo" }} size={14} /> : null}
+            {index === 0 ? <TeamFolderSquare team={byRoot.get(ancestor.id) ?? { color: "indigo" }} size={14} /> : <ItemIcon nodeId={ancestor.id} size="xs" fallback={null} />}
             {onAncestor ? (
               <button
                 type="button"
-                title={`Show ${ancestor.name} in Files`}
+                title={`Show ${displayName(ancestor, state)} in Files`}
                 onClick={() => onAncestor(ancestor)}
                 className="truncate rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4"
               >
-                {ancestor.name}
+                {displayName(ancestor, state)}
               </button>
             ) : (
-              <span className="truncate text-xs text-muted-foreground">{ancestor.name}</span>
+              <span className="truncate text-xs text-muted-foreground">{displayName(ancestor, state)}</span>
             )}
             <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           </Fragment>
         ))}
+        <ItemIcon nodeId={iconNodeId(node, fileRole(node, state))} size="xs" fallback={null} />
         <span className="truncate text-xs font-medium text-foreground">{displayName(node, state)}</span>
       </nav>
       <div className="flex shrink-0 items-center gap-2">{trailing}</div>

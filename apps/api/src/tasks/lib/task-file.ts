@@ -3,6 +3,7 @@
 //   ---
 //   id: MKT-12
 //   title: Draft launch emails
+//   icon: 📣
 //   status: in_progress
 //   priority: high
 //   assignee: agent:claude-code
@@ -24,6 +25,7 @@
 // words, for a person who may not be technical: never "YAML" or "front matter".
 //
 // Framework-free.
+import { readIcon } from '../../item-icons/lib/icon-value.js';
 import { readDesignPath } from './design-path.js';
 import { holdsKey, isIsoDate, parseRef, Problems, quoteLine, readText, readWord } from './fields.js';
 import { buildFrontMatterFile, joinFrontMatter, readFrontMatter, rebuildFrontMatter, setFrontMatter, splitFrontMatter } from './front-matter.js';
@@ -96,8 +98,12 @@ const KEY: Record<TaskField, string> = {
   parent: 'parent',
   rank: 'rank',
 };
-/** The keys in the order a task file lists them. */
-export const TASK_KEYS: readonly string[] = TASK_FIELDS.map((field) => KEY[field]);
+/**
+ * The keys in the order a task file lists them. `icon` (contracts/icons-and-design-links.md) comes
+ * after `title`: it isn't a TaskField, since a value that isn't an icon reads as none and is
+ * never an error.
+ */
+export const TASK_KEYS: readonly string[] = TASK_FIELDS.flatMap((field) => (field === 'title' ? [KEY[field], 'icon'] : [KEY[field]]));
 
 /** How a field's line looks, for messages. */
 const EXAMPLE: Record<TaskField, string> = {
@@ -194,9 +200,13 @@ export interface TaskFields {
    */
   parent: string | null;
   rank: string | null;
+  /** The item's icon (contracts/icons-and-design-links.md), as written; set only by people. */
+  icon?: string | null;
 }
 
 export interface ParsedTaskFile extends TaskFields {
+  /** The icon, or null when the file has none (or a value that isn't one). */
+  icon: string | null;
   /** The Markdown after the front matter. */
   description: string;
   /** Why the file is not a valid task, in plain words, or null. The other fields hold what could be read. */
@@ -243,6 +253,7 @@ export function unreadableTask(fileName: string, error: string, description = ''
     design: null,
     parent: null,
     rank: null,
+    icon: null,
     description,
     error,
     recovered: false,
@@ -426,10 +437,14 @@ function readTask(text: string, fileName: string): TaskRead {
     stray('rank');
   }
 
+  // Never an error: a value that isn't an icon reads as none.
+  const icon = readIcon(data.icon);
+
   return {
     parsed: {
       id,
       title,
+      icon,
       status,
       priority,
       assignee,
@@ -467,6 +482,7 @@ export function renderTaskFile(fields: TaskFields & { id: string }, description 
     [
       ['id', fields.id],
       ['title', fields.title],
+      ['icon', fields.icon ?? null],
       ['status', fields.status ?? DEFAULT_TASK_STATUS],
       ['priority', fields.priority ?? DEFAULT_TASK_PRIORITY],
       ['assignee', fields.assignee],
@@ -495,6 +511,8 @@ export interface TaskChanges {
   design?: string | null;
   parent?: string | null;
   rank?: string | null;
+  /** People only (contracts/icons-and-design-links.md); null removes the line. */
+  icon?: string | null;
   description?: string;
 }
 
@@ -510,7 +528,8 @@ function changesAnything(parsed: ParsedTaskFile, changes: TaskChanges): boolean 
     if (value === undefined) return false;
     return parsed.unreadable.includes(field) || JSON.stringify(parsed[field] ?? null) !== JSON.stringify(value ?? null);
   });
-  return fieldChanges || (changes.description !== undefined && parsed.description !== changes.description.trimEnd());
+  const iconChange = changes.icon !== undefined && (parsed.icon ?? null) !== (changes.icon ?? null);
+  return fieldChanges || iconChange || (changes.description !== undefined && parsed.description !== changes.description.trimEnd());
 }
 
 /**
@@ -526,6 +545,7 @@ export function updateTaskFile(text: string, changes: TaskChanges, fileName = ''
   if (parsed.recovered && !changesAnything(parsed, changes)) return text;
   const values: Record<string, unknown> = {
     title: changes.title,
+    icon: changes.icon,
     status: changes.status,
     priority: changes.priority,
     assignee: changes.assignee,
