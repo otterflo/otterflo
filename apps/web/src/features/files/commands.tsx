@@ -80,7 +80,12 @@ export const fileCommands: CommandSource = {
           />
         ),
         meta: folderLabel(item, state),
-        run: (event) => open(item.node.id, event.altKey),
+        run: (event) => {
+          // A task's file is the task: Tasks shows its page there, Files its file (shell/open-item.ts).
+          const task = role === "task" && !event.altKey ? taskFiles.taskOf(item.node) : undefined;
+          if (task?.id) opener.open({ kind: "task", id: task.id, title: task.title, file: { id: item.node.id, name: item.node.name } });
+          else open(item.node.id, event.altKey);
+        },
       };
     };
 
