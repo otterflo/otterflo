@@ -198,9 +198,11 @@ describe('included models (e2e)', () => {
     expect(((await granted.json()) as Json).grantedCents).toBe(90);
     const refused = await borrow(blank.firstResult.runId, { spentCents: 0, minCents: 5, wantCents: 100 });
     expect(refused.status).toBe(403);
+    // Not spent: the run holds the day's 90 left itself, and asks for more than that (contracts/spend.md, "Sizing holds").
     expect(((await refused.json()) as Json).error).toMatchObject({
       code: 'included_spent',
-      message: "Today's included AI is used up. Add your own key in Settings, or try again tomorrow.",
+      message: "This run's next call needs about $0.95 and today's included AI has $0.90 left. Add your own model key in Settings › Models, or wait until tomorrow.",
+      summary: "Today's included AI has $0.90 left, less than the run's next call needs.",
       limit: 'day',
       limitCents: 150,
     });

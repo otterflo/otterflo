@@ -188,6 +188,32 @@ function includedWaiting(limit: 'month' | 'day', limitCents: number, spentCents:
 const includedWords = (limit: 'month' | 'day', limitCents: number, spentCents: number, waiting: boolean) =>
   waiting ? includedWaiting(limit, limitCents, spentCents) : INCLUDED_MESSAGES[limit];
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** When an included cap starts again: the next month's first day ("Jan 1"), or tomorrow. */
+function includedResets(limit: 'month' | 'day', month: string): string {
+  if (limit === 'day') return 'tomorrow';
+  const next = (Number(month.slice(5, 7)) % 12) + 1;
+  return `${SHORT_MONTHS[next - 1]} 1`;
+}
+
+/**
+ * An included cap with money left, but less than what asks for it needs (contracts/spend.md,
+ * "Sizing holds"): it says how much each is, never "used up", which is for a cap that is spent.
+ */
+export function includedShort(
+  limit: 'month' | 'day',
+  month: string,
+  input: { needCents: number; leftCents: number; who?: 'run' | 'answer' },
+): { message: string; summary: string } {
+  const which = limit === 'month' ? "this month's" : "today's";
+  const who = input.who === 'answer' ? 'This answer' : "This run's next call";
+  return {
+    summary: `${which[0]!.toUpperCase()}${which.slice(1)} included AI has ${dollars(input.leftCents)} left, less than ${input.who === 'answer' ? 'this answer' : "the run's next call"} needs.`,
+    message: `${who} needs about ${dollars(input.needCents)} and ${which} included AI has ${dollars(input.leftCents)} left. Add your own model key in Settings › Models, or wait until ${includedResets(limit, month)}.`,
+  };
+}
+
 /** The day a run counts in for the daily cap, UTC: `YYYY-MM-DD`. */
 export const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 
@@ -460,7 +486,11 @@ export class LedgerService {
       if (spent + held >= limitCents || (needCents && limitCents - spent - held < needCents)) {
         // Short only of what runs going hold: a lane waits for them (contracts/spend.md, "Sizing holds"), and the words say so.
         const retryable = needCents > 0 ? limitCents - spent >= floorCents : limitCents - spent >= 1;
-        const words = includedWords(limit, limitCents, spent, retryable);
+        // Money left, but less than a model call: say how much, not "used up".
+        const words =
+          !retryable && limitCents - spent >= 1
+            ? includedShort(limit, charge.month, { needCents: floorCents, leftCents: limitCents - spent - held })
+            : includedWords(limit, limitCents, spent, retryable);
         throw spendError('included_spent', words.message, 403, { limit, limitCents, spentCents: spent, heldCents: held, ...(needCents || retryable ? { retryable } : {}) });
       }
     }
@@ -626,7 +656,12 @@ export class LedgerService {
     if (refused && refused !== 'run' && isIncludedCap(refused.budgetId)) {
       const limit = refused.budgetId === INCLUDED_MONTH ? 'month' : 'day';
       const state = outcome.after.find((budget) => budget.budgetId === refused.budgetId) ?? refused;
-      const words = includedWords(limit, state.limitCents, state.spentCents, retryable);
+      // What is left for this run: what isn't spent, nor held by other runs (what it holds itself is its own).
+      const leftForRun = cents(state.limitCents - state.spentCents - Math.max(0, state.heldCents - outcome.held));
+      const words =
+        !retryable && leftForRun >= 1
+          ? includedShort(limit, month, { needCents: cents(input.minCents + outcome.held), leftCents: leftForRun })
+          : includedWords(limit, state.limitCents, state.spentCents, retryable);
       throw spendError('included_spent', words.message, 403, {
         limit,
         limitCents: state.limitCents,
@@ -923,7 +958,11 @@ export class LedgerService {
     if (refused?.kind === 'included') {
       const { limit, limitCents, spent, held } = refused;
       // Held by runs going now, not spent: it says so.
-      const words = includedWords(limit, limitCents, spent, held > 0 && limitCents - spent >= Math.max(1, worst));
+      const waiting = held > 0 && limitCents - spent >= Math.max(1, worst);
+      const words =
+        !waiting && limitCents - spent - held >= 1
+          ? includedShort(limit, hold.month, { needCents: worst, leftCents: limitCents - spent - held, who: 'answer' })
+          : includedWords(limit, limitCents, spent, waiting);
       throw spendError('included_spent', words.summary, 403, { limit, limitCents, spentCents: spent, heldCents: held });
     }
     if (refused) {
