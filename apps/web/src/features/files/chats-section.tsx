@@ -243,7 +243,7 @@ export function FilesChatsSection() {
               ))}
               {chats.length > shownCount && filter !== "archived" ? (
                 <li>
-                  <Link {...at.chats()} className="flex h-[26px] items-center gap-1 rounded-sm pl-[30px] text-xs text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent">
+                  <Link {...at.chats()} className="flex h-[30px] items-center gap-1 rounded-sm pl-[30px] text-xs text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent">
                     Show all {chats.length} in Chats
                     <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
                   </Link>
@@ -284,7 +284,7 @@ export function ChatRow({
         onClick={onOpen}
         aria-current={selected ? "true" : undefined}
         className={cn(
-          "flex h-[26px] w-full min-w-0 items-center gap-2 rounded-sm pr-1.5 pl-1.5 text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          "flex h-[30px] w-full min-w-0 items-center gap-2 rounded-sm pr-1.5 pl-1.5 text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           selected && "bg-tint font-medium text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
         )}
       >

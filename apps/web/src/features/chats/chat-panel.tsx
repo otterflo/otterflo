@@ -668,7 +668,7 @@ function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: s
   const attachments = message.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string; chatFile?: ChatFile }>;
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[440px] rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-[18px] break-words whitespace-pre-wrap text-foreground">
+      <div className="max-w-[440px] rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
         {message.content}
       </div>
       {attachments.length > 0 ? (
@@ -724,7 +724,7 @@ function QueuedMessage({
 }) {
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-[18px] break-words whitespace-pre-wrap text-muted-foreground">
+      <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-muted-foreground">
         {content}
       </div>
       <div className="flex items-center gap-1.5 text-xs">

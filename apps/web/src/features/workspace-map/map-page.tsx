@@ -239,7 +239,7 @@ function TeamFolderRow({
       >
         <TeamFolderSquare team={team ?? { color: "indigo" }} size={28} />
         <span className="flex min-w-0 grow flex-col gap-px">
-          <span className="truncate text-[14px] leading-5 font-semibold text-foreground">{folder.name}</span>
+          <span className="truncate text-[15px] leading-[22px] font-semibold text-foreground">{folder.name}</span>
           <span className="truncate text-sm text-muted-foreground">{folderLine(folder)}</span>
         </span>
         <span className="w-[70px] shrink-0 text-right text-xs text-muted-foreground">{countLabel(folder)}</span>

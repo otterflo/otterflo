@@ -15,7 +15,7 @@ import {
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 
 /*
- * File tree rows (Paper board 05, File tree rows; W04): 26 high, radius 6, 16px per level.
+ * File tree rows (Paper board 05, File tree rows; W04): 30 high, radius 6, 16px per level.
  * Fixed slots: chevron, icon, name, one trailing signal. Team folders are medium, files regular.
  * The selected row is the blue tint with blue text and icon, at the weight it has unselected
  * (docs/design.md, "Type"); hover fills gray.
@@ -91,7 +91,7 @@ function TreeRow({
         "aria-expanded": expanded,
         "aria-selected": selected,
         className: cn(
-          "group/tree-row flex h-[26px] min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          "group/tree-row flex h-[30px] min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           strong && "font-medium",
           selected &&
             "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover [--folder-fill:var(--tint-hover)] [&_[data-slot=tree-icon]>svg]:text-tint-foreground",

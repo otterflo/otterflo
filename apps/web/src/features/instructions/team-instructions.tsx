@@ -143,7 +143,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
         text.isPending ? (
           <Skeleton className="ml-[30px] h-10" />
         ) : preview ? (
-          <pre className="ml-[30px] rounded-md bg-sidebar px-2.5 py-2 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-muted-foreground">{preview}</pre>
+          <pre className="ml-[30px] rounded-md bg-sidebar px-2.5 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">{preview}</pre>
         ) : null
       ) : null}
     </div>
@@ -159,7 +159,7 @@ export function TeamInstructionsLine({ workspaceId, team }: { workspaceId: strin
   return (
     <div className="flex items-center gap-2 rounded-lg border border-border bg-sidebar px-3 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[13px] font-medium">Team instructions</span>
+        <span className="text-sm font-medium">Team instructions</span>
         <code className="truncate font-mono text-[11.5px] text-muted-foreground">{file ? teamFilePath(team.name) : `No ${teamFilePath(team.name)} yet`}</code>
       </div>
       {file ? (

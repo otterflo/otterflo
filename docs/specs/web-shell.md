@@ -7,7 +7,7 @@ How a screen joins the web app (`apps/web`). The shell draws the frame from the 
 ```
 ┌ Title bar: workspace switcher · ⌘K search · user menu ─────────────────────┐
 │ Activity │ Side panel │ Main view                                          │
-│ bar      │ (260)      │                                                    │
+│ bar      │ (280)      │                                                    │
 │ (44)     │            │                                                    │
 ├ Status bar: sync · runner                          agent at work · presence ┤
 ```
@@ -60,7 +60,7 @@ An item opens in the activity the person is in when that activity can show it, o
 
 ### Side panels
 
-The side panel is a 260px column on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
+The side panel is a 280px column (by default; people resize it) on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
 
 ```tsx
 <SidebarHeader>

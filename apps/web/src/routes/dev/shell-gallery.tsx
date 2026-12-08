@@ -46,7 +46,7 @@ const TREE: { depth: number; name: string; icon: ReactNode; expanded?: boolean; 
 
 function SidePanel() {
   return (
-    <aside className="flex w-[260px] shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground">
+    <aside className="flex w-[280px] shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground">
       <div className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3 text-sm font-semibold">
         Home
         <Button variant="ghost" size="icon-sm" aria-label="New">
@@ -140,7 +140,7 @@ function Settings() {
   return (
     <div className="flex min-h-0 flex-1">
       <nav className="flex w-60 shrink-0 flex-col gap-px border-r border-border bg-sidebar px-2 pt-2.5 pb-4 text-sidebar-foreground">
-        <span className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground">
+        <span className="flex h-[30px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground">
           <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
           <span className="truncate">Back to Acme</span>
         </span>

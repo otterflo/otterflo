@@ -120,7 +120,7 @@ function RingCard({ title, line, spinning, children }: { title: string; line: st
         </svg>
       </span>
       <span className="flex flex-col items-center gap-1 text-center">
-        <span className="text-[15px] leading-5 font-semibold text-foreground">{title}</span>
+        <span className="text-md font-semibold text-foreground">{title}</span>
         <span className="text-xs text-muted-foreground">{line}</span>
       </span>
       {children ? <span className="flex gap-2">{children}</span> : null}

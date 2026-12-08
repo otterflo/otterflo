@@ -52,7 +52,7 @@ export function LinkDoneView({ page }: { page: ReturnType<typeof linkDonePage> }
         </span>
       </div>
       <div className="flex flex-col items-center gap-1">
-        <h1 className="text-[15px] leading-5 font-semibold text-foreground">{page.title}</h1>
+        <h1 className="text-md font-semibold text-foreground">{page.title}</h1>
         <p className="text-xs text-muted-foreground">{page.line}</p>
       </div>
       <div className="flex items-center gap-2">

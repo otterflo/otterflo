@@ -27,7 +27,7 @@ type Pending = "turnOn" | "install" | "signIn" | "code" | "cancel";
 function Words({ title, mark, children }: { title: string; mark: boolean; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
+      <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
         {mark ? <AgentLogo agent={{ id: ANTIGRAVITY_ID, logo: ANTIGRAVITY_ID }} size={14} /> : null}
         {title}
       </span>

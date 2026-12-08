@@ -16,7 +16,7 @@ export function Page({ dark = false, framed = true }: { dark?: boolean; framed?:
   return (
     <div className={cn(framed && (dark ? "dark" : "light"), framed && "rounded-lg border border-border", "bg-background text-foreground")}>
       <div className="otterflo-page">
-        <div className="relative mx-auto flex w-full max-w-[816px] flex-col pt-9 pr-16 pb-12 pl-18">
+        <div className="relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-16 pb-12 pl-18">
           <div className="page-prose">
             <h1>Holiday drop brief</h1>
             <p>

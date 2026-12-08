@@ -232,7 +232,7 @@ function EmailPlate({ preview, editing, edits, onEdit }: { preview: EmailPreview
         {editing ? (
           <Textarea aria-label="Text" value={edits.body ?? preview.body} onChange={(event) => onEdit({ body: event.target.value })} className="min-h-28 rounded-md bg-background leading-[19px]" />
         ) : (
-          <p className="text-sm leading-[19px] whitespace-pre-wrap text-foreground">{preview.body}</p>
+          <p className="text-sm leading-5 whitespace-pre-wrap text-foreground">{preview.body}</p>
         )}
         {preview.attachments.length ? (
           <span className="text-xs text-muted-foreground">
@@ -271,7 +271,7 @@ function PostPlate({
       {editing ? (
         <Textarea aria-label="Post" value={edits.text ?? preview.text} onChange={(event) => onEdit({ text: event.target.value })} className="min-h-24 rounded-md bg-background leading-[19px]" />
       ) : (
-        <p className="text-sm leading-[19px] whitespace-pre-wrap text-foreground">{preview.text}</p>
+        <p className="text-sm leading-5 whitespace-pre-wrap text-foreground">{preview.text}</p>
       )}
       {preview.media.map((item, index) => (
         <MediaItem key={`${item.name}:${index}`} approvalId={approvalId} item={item} />
@@ -320,7 +320,7 @@ function MessagePlate({ preview, editing, edits, onEdit }: { preview: MessagePre
         {editing ? (
           <Textarea aria-label="Message" value={edits.text ?? preview.text} onChange={(event) => onEdit({ text: event.target.value })} className="min-h-20 rounded-md bg-background" />
         ) : (
-          <p className="text-sm leading-[19px] whitespace-pre-wrap text-foreground">{preview.text}</p>
+          <p className="text-sm leading-5 whitespace-pre-wrap text-foreground">{preview.text}</p>
         )}
       </div>
     </div>

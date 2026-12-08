@@ -153,7 +153,7 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
  * The shell (W04): the activity bar, the open activity's side panel, its main view and the
  * status bar. ⌘B, or clicking the open activity again, hides and shows the side panel. Its right
  * edge drags to resize it (one width for every activity, kept on this device); a double-click
- * puts it back to 260px.
+ * puts it back to 280px (wide enough for file names at 14px).
  */
 export function ShellLayout() {
   const matches = useMatches();

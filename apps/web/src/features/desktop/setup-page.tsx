@@ -144,7 +144,7 @@ function Step({
         {done ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} className="size-[13px]" /> : number}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-0.5">
-        <h2 className="text-[14px] leading-5 font-semibold">{title}</h2>
+        <h2 className="text-[15px] leading-[22px] font-semibold">{title}</h2>
         {children}
       </div>
     </section>
@@ -194,7 +194,7 @@ function SignInStep({ waiting, onSignIn }: { waiting: boolean; onSignIn: () => v
     <ShortcutScope page className="flex w-full max-w-[520px] flex-col gap-6">
       <div className="flex flex-col gap-1.5">
         <h2 className="text-2xl leading-[30px] font-semibold tracking-[-0.015em]">Sign in to Otterflo</h2>
-        <p className="text-[14px] leading-5 text-muted-foreground">
+        <p className="text-[15px] leading-[22px] text-muted-foreground">
           Your browser opens to sign in, then brings you back here. Each workspace then becomes a drive in Finder.
         </p>
       </div>
@@ -250,7 +250,7 @@ function KeepStep({ account, chosen, onBack }: { account: DesktopAccount; chosen
     return (
       <div className="flex w-full max-w-[520px] flex-col gap-4">
         <h2 className="text-2xl leading-[30px] font-semibold tracking-[-0.015em]">No workspace yet</h2>
-        <p className="text-[14px] leading-5 text-muted-foreground">Make one in Otterflo. It becomes a drive on this Mac.</p>
+        <p className="text-[15px] leading-[22px] text-muted-foreground">Make one in Otterflo. It becomes a drive on this Mac.</p>
         <div>
           <Button size="lg" onClick={() => window.location.assign("/onboarding")}>
             Make a workspace
@@ -264,7 +264,7 @@ function KeepStep({ account, chosen, onBack }: { account: DesktopAccount; chosen
     <ShortcutScope page className="flex w-full max-w-[680px] flex-col gap-6">
       <div className="flex flex-col gap-1.5">
         <h2 className="text-2xl leading-[30px] font-semibold tracking-[-0.015em]">Your workspaces are now drives</h2>
-        <p className="text-[14px] leading-5 text-muted-foreground">Each one shows in Finder under Locations. Files match Otterflo, both ways.</p>
+        <p className="text-[15px] leading-[22px] text-muted-foreground">Each one shows in Finder under Locations. Files match Otterflo, both ways.</p>
       </div>
       <div role="radiogroup" aria-label="Keep files on this Mac?" className="flex gap-2.5">
         <Choice

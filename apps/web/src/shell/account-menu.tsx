@@ -143,7 +143,7 @@ export function AccountMenu() {
           Invite people
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <div className="flex h-[26px] items-center gap-2 pr-2 pl-1.5 text-sm">
+        <div className="flex h-[30px] items-center gap-2 pr-2 pl-1.5 text-sm">
           <Avatar size="2xs">
             {me.user.image ? <AvatarImage src={me.user.image} alt="" /> : null}
             <AvatarFallback>{initials(name)}</AvatarFallback>

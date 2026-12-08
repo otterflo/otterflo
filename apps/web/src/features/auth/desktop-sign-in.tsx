@@ -144,7 +144,7 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
     >
       <section aria-labelledby="desktop-sign-in-title" className={cn(CARD, "gap-5 px-7 pt-7 pb-6")}>
         <div aria-hidden className="flex items-center justify-center gap-3.5">
-          <PersonAvatar user={user} className="size-11" textClassName="text-[15px] leading-5" />
+          <PersonAvatar user={user} className="size-11" textClassName="text-md" />
           <svg width="64" height="12" viewBox="0 0 64 12" className="shrink-0 text-border-focus">
             <path
               d="M2 6H58M53 1.5L58 6L53 10.5"

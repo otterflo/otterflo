@@ -369,7 +369,7 @@ export function LabelsMenu({
         {known.map((label) => (
           <label
             key={label}
-            className="flex h-[26px] cursor-default items-center gap-2 rounded-sm px-1.5 text-sm hover:bg-accent"
+            className="flex h-[30px] cursor-default items-center gap-2 rounded-sm px-1.5 text-sm hover:bg-accent"
           >
             <Checkbox checked={task.labels.includes(label)} onCheckedChange={() => toggle(label)} />
             <span className="truncate">{label}</span>
@@ -435,7 +435,7 @@ export function DueMenu({
           <button
             key={label}
             type="button"
-            className="flex h-[26px] items-center justify-between rounded-sm px-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent"
+            className="flex h-[30px] items-center justify-between rounded-sm px-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent"
             onClick={() => pick(day!)}
           >
             {label}

@@ -246,7 +246,7 @@ export function SheetGrid({
             onChange={(event) => editing.onChange(event.target.value)}
             onKeyDown={editing.onKeyDown}
             onBlur={editing.onBlur}
-            className="absolute inset-0 z-[1] resize-none overflow-hidden bg-background px-2.5 py-[4px] text-sm leading-[18px] whitespace-pre text-foreground caret-tint-foreground shadow-[0_4px_12px_#0e0f121f] outline-2 -outline-offset-2 outline-primary dark:bg-card dark:shadow-[0_4px_12px_#00000080]"
+            className="absolute inset-0 z-[1] resize-none overflow-hidden bg-background px-2.5 py-[4px] text-sm leading-5 whitespace-pre text-foreground caret-tint-foreground shadow-[0_4px_12px_#0e0f121f] outline-2 -outline-offset-2 outline-primary dark:bg-card dark:shadow-[0_4px_12px_#00000080]"
           />
         ) : null}
         <span

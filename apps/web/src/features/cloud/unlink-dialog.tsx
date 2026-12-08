@@ -114,7 +114,7 @@ function MoveFirst({ link, onClose }: { link: CloudLink; onClose: () => void }) 
           <HugeiconsIcon icon={DatabaseIcon} strokeWidth={1.7} className="size-4.5" />
         </span>
         <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="font-sans text-[15px] leading-5 tracking-normal">Move your files out first</DialogTitle>
+          <DialogTitle className="font-sans text-md tracking-normal">Move your files out first</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             Otterflo Cloud holds this server’s {bytes ? `${bytesLabel(bytes)} of ` : ""}files. Unlink waits until they’re in a bucket of your own.
           </DialogDescription>

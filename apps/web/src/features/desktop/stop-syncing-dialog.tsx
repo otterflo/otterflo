@@ -37,7 +37,7 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
             <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.75} aria-hidden className="size-4" />
           </span>
-          <AlertDialogTitle className="text-[16px] leading-[22px] tracking-normal">Stop syncing {drive?.displayPath}?</AlertDialogTitle>
+          <AlertDialogTitle className="text-md tracking-normal">Stop syncing {drive?.displayPath}?</AlertDialogTitle>
         </div>
         <div className="flex flex-col gap-3.5 px-5 pt-3 pb-[18px]">
           <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">

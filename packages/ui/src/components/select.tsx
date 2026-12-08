@@ -120,7 +120,7 @@ function SelectLabel({
   )
 }
 
-/** One option: 26 high, radius 6, a check at the right when chosen. */
+/** One option: 30 high, radius 6, a check at the right when chosen. */
 function SelectItem({
   className,
   children,
@@ -130,7 +130,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex h-[26px] w-full cursor-default items-center gap-2 rounded-sm pr-8 pl-1.5 text-sm text-foreground outline-hidden select-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-highlighted:[&_svg]:text-foreground *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "relative flex h-[30px] w-full cursor-default items-center gap-2 rounded-sm pr-8 pl-1.5 text-sm text-foreground outline-hidden select-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-highlighted:[&_svg]:text-foreground *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className
       )}
       {...props}

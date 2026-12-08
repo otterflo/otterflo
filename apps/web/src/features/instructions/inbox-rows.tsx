@@ -159,7 +159,7 @@ function Reason({ item }: { item: InstructionsRequest }) {
 export function DiffView({ diff, className }: { diff: string; className?: string }) {
   const rows = diffRows(diff);
   return (
-    <div role="group" aria-label="The change" className={cn("max-h-[260px] overflow-auto rounded-md border border-border bg-background py-1 font-mono text-[12px] leading-[18px]", className)}>
+    <div role="group" aria-label="The change" className={cn("max-h-[260px] overflow-auto rounded-md border border-border bg-background py-1 font-mono text-xs", className)}>
       {rows.map((row, index) =>
         row.kind === "skipped" ? (
           <div key={index} className="px-3 text-muted-foreground">

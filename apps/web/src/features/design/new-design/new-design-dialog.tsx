@@ -289,7 +289,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   return (
     <DialogContent showCloseButton={false} className="w-[620px] gap-0 p-0 sm:max-w-[620px]" initialFocus={nameInput}>
       <div className="flex items-center gap-2 px-4 pt-3.5 pb-2.5">
-        <DialogTitle className="text-[14px] leading-5">New design</DialogTitle>
+        <DialogTitle className="text-[15px] leading-[22px]">New design</DialogTitle>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">in {folderTrail(folderPath)}</span>
         <KitChip kit={kit.kit} loading={kit.loading} />
       </div>

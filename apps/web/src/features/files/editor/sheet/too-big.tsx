@@ -64,7 +64,7 @@ export function RawText({ text }: { text: string }) {
   const gutter = String(lines.length).length + 3;
 
   return (
-    <div ref={ref} tabIndex={0} aria-label="File text" className="min-h-0 flex-1 overflow-auto pt-2 font-mono text-[13px] leading-5 outline-none">
+    <div ref={ref} tabIndex={0} aria-label="File text" className="min-h-0 flex-1 overflow-auto pt-2 font-mono text-sm leading-5 outline-none">
       <div className="relative min-w-fit" style={{ height: lines.length * LINE_HEIGHT + 96 }}>
         {Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => {
           const number = first + index;

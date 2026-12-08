@@ -429,7 +429,7 @@ function CommentComposer({ workspaceId, taskId }: { workspaceId: string; taskId:
           event.stopPropagation();
           send();
         }}
-        className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-[18px] text-foreground outline-none placeholder:text-muted-foreground"
+        className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
       />
       <Kbd aria-hidden variant="quiet" size="sm" className={cn("mb-2.5", add.isPending && "opacity-50")}>
         ↵

@@ -10,7 +10,7 @@ import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
 
 /*
  * Dropdown and context menus (Paper board 03): radius 10 with a 4px inset, so items are
- * radius 6. Items are 26 high at 13px, icons muted, shortcuts at the right in plain 12px gray,
+ * radius 6. Items are 30 high at 14px, icons muted, shortcuts at the right in plain 13px gray,
  * destructive items last.
  */
 
@@ -86,7 +86,7 @@ function DropdownMenuLabel({
 }
 
 const menuItemClassName =
-  "relative flex h-[26px] cursor-default items-center gap-2 rounded-sm pr-2 pl-1.5 text-sm text-foreground outline-hidden select-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50 data-inset:pl-7.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-highlighted:[&_svg:not([class*='text-'])]:text-foreground"
+  "relative flex h-[30px] cursor-default items-center gap-2 rounded-sm pr-2 pl-1.5 text-sm text-foreground outline-hidden select-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50 data-inset:pl-7.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-highlighted:[&_svg:not([class*='text-'])]:text-foreground"
 
 function DropdownMenuItem({
   className,
@@ -243,7 +243,7 @@ function DropdownMenuSeparator({
   )
 }
 
-/** A shortcut at the right of an item, in plain 12px gray (no chip). */
+/** A shortcut at the right of an item, in plain 13px gray (no chip). */
 function DropdownMenuShortcut({
   className,
   ...props

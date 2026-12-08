@@ -145,7 +145,7 @@ export function AddRunnerPage() {
               <div className="flex items-center gap-2">
                 <div className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg border border-border bg-background px-3">
                   <HugeiconsIcon icon={Key01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                  <code className="min-w-0 flex-1 truncate font-mono text-[13px] text-foreground select-all">{created.token}</code>
+                  <code className="min-w-0 flex-1 truncate font-mono text-sm text-foreground select-all">{created.token}</code>
                 </div>
                 <Button size="lg" className="h-10" shortcut="shift+mod+c" onClick={() => copyText(created.token, "Token")}>
                   <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />

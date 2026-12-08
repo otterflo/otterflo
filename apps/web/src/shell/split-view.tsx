@@ -3,7 +3,7 @@ import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { isNumber, useStoredState } from "@/lib/local-storage";
 
 /** The side panel's width (W04): 260px by default, dragged between 200 and 480, kept on this device. */
-export const SIDE_PANEL_WIDTH = { default: 260, min: 200, max: 480 } as const;
+export const SIDE_PANEL_WIDTH = { default: 280, min: 200, max: 480 } as const;
 
 export function clampSidePanelWidth(width: number): number {
   return Math.round(Math.min(Math.max(width, SIDE_PANEL_WIDTH.min), SIDE_PANEL_WIDTH.max));

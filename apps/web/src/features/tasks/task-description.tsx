@@ -136,7 +136,7 @@ export function TaskDescription({ text, version, onSave, readOnly = false }: Des
             }
           }}
           placeholder="What should be done? Markdown works: - [ ] makes a checklist."
-          className="field-sizing-content min-h-[140px] w-full resize-none rounded-lg border border-input bg-field px-3 py-2.5 font-mono text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-border-focus"
+          className="field-sizing-content min-h-[140px] w-full resize-none rounded-lg border border-input bg-field px-3 py-2.5 font-mono text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-border-focus"
         />
         {conflict ? (
           <p role="alert" className="flex items-start gap-1.5 text-xs text-warning">
