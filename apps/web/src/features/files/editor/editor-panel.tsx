@@ -673,7 +673,8 @@ function FileEditor({
         className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
         trailing={
           <>
-            {editable ? <ChangeIconButton nodeId={node.id} /> : null}
+            {/* A project.md's icon is its project's, on the project's folder (as the tree and the breadcrumb show it). */}
+            {editable ? <ChangeIconButton nodeId={iconNodeId(node, fileRole(node, tree))} /> : null}
             {/* Who's here, and the follow chip (the live view). */}
             <DocPresence nodeId={node.id} room={live?.room ?? null} />
             {editable ? (
