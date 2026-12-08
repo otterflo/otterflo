@@ -126,7 +126,7 @@ export function PluginsHomePage() {
                 .filter((nudge) => !isSnoozed(workspace.id, nudge))
                 .map((nudge) => {
                   const entry = entries.find((candidate) => candidate.provider === nudge.provider);
-                  return entry ? <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => start(entry, { owner: "me" })} /> : null;
+                  return entry ? <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => start(entry, { owner: "me", only: "me" })} /> : null;
                 })}
           {category ? null : (
             <ConnectedSection

@@ -26,6 +26,8 @@ import type { CatalogEntry, OwnerChoice, UsedByEntry } from "./types";
 export interface ConnectPreset {
   owner?: OwnerChoice;
   usedBy?: UsedByEntry[];
+  /** The only choice offered ("me" for a teamspace's each-person plugin). */
+  only?: OwnerChoice;
 }
 
 /**
@@ -41,7 +43,7 @@ export function useConnecting(): { start: (entry: CatalogEntry, preset?: Connect
   const catalog = useQuery(catalogQuery(workspace.id));
   const refresh = useRefreshAfterConnect(workspace.id);
   const [connecting, setConnecting] = useState<ConnectStart | null>(null);
-  const [imap, setImap] = useState(false);
+  const [imap, setImap] = useState<ConnectPreset | null>(null);
 
   const start = (entry: CatalogEntry, preset: ConnectPreset = {}) => {
     if (isLockedEntry(entry)) {
@@ -54,7 +56,7 @@ export function useConnecting(): { start: (entry: CatalogEntry, preset?: Connect
         setConnecting({ kind: "connect", entry, ...preset });
         break;
       case "imap":
-        setImap(true);
+        setImap(preset);
         break;
       case "postgres":
         void navigate(at.connectPostgres());
@@ -71,8 +73,10 @@ export function useConnecting(): { start: (entry: CatalogEntry, preset?: Connect
     <>
       <ConnectDialog start={connecting} onClose={() => setConnecting(null)} onConnected={(accountId) => refresh(accountId)} />
       <ImapDialog
-        open={imap}
-        onClose={() => setImap(false)}
+        open={imap !== null}
+        owner={imap?.owner}
+        only={imap?.only}
+        onClose={() => setImap(null)}
         onConnected={(accountId) => refresh(accountId)}
         connectInstead={(provider) => {
           // W123's lookup: a mailbox whose provider has its own sign-in connects with it, where the catalog offers it.

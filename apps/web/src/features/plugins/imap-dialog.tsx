@@ -65,26 +65,44 @@ export function ImapDialog({
   onClose,
   onConnected,
   connectInstead,
+  owner,
+  only,
 }: {
   open: boolean;
   onClose: () => void;
   onConnected?: (accountId: string) => void;
   connectInstead?: ConnectInstead;
+  /** Whose it is, picked ahead. */
+  owner?: OwnerChoice;
+  /** The only choice offered: "me" for a teamspace's each-person plugin. */
+  only?: OwnerChoice;
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      {open ? <ImapContent onClose={onClose} onConnected={onConnected} connectInstead={connectInstead} /> : null}
+      {open ? <ImapContent onClose={onClose} onConnected={onConnected} connectInstead={connectInstead} owner={only ?? owner} only={only} /> : null}
     </Dialog>
   );
 }
 
 type Lookup = { state: "idle" } | { state: "looking"; domain: string } | { state: "done"; lookup: MailLookup } | { state: "failed"; message: string };
 
-function ImapContent({ onClose, onConnected, connectInstead }: { onClose: () => void; onConnected?: (accountId: string) => void; connectInstead?: ConnectInstead }) {
+function ImapContent({
+  onClose,
+  onConnected,
+  connectInstead,
+  owner,
+  only,
+}: {
+  onClose: () => void;
+  onConnected?: (accountId: string) => void;
+  connectInstead?: ConnectInstead;
+  owner?: OwnerChoice;
+  only?: OwnerChoice;
+}) {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const admin = workspace.role !== "member";
-  const [draft, setDraft] = useState<ImapDraft>(() => emptyImapDraft(admin ? "workspace" : "me"));
+  const [draft, setDraft] = useState<ImapDraft>(() => emptyImapDraft(owner ?? (admin ? "workspace" : "me")));
   const [shown, setShown] = useState<Partial<Record<string, string>>>({});
   const [revealed, setRevealed] = useState(false);
   const [editingSmtp, setEditingSmtp] = useState(false);
@@ -209,7 +227,11 @@ function ImapContent({ onClose, onConnected, connectInstead }: { onClose: () => 
       >
         <div className="flex flex-wrap items-center gap-3 px-5 pt-4">
           <span className="w-30 shrink-0 text-sm font-medium text-foreground">Whose account</span>
-          <OwnerSegments value={draft.owner} admin={admin} workspace={workspace} onChange={(owner) => change({ owner })} />
+          {only === "me" ? (
+            <span className="text-sm text-muted-foreground">Yours: each person here connects their own</span>
+          ) : (
+            <OwnerSegments value={draft.owner} admin={admin} workspace={workspace} onChange={(next) => change({ owner: next })} />
+          )}
           <span className="flex-1" />
           {draft.owner === "workspace" ? (
             <UsedByInline draft={draft} workspaceId={workspace.id} invalid={Boolean(shown.usedBy)} onChange={(usedBy) => change({ usedBy })} />

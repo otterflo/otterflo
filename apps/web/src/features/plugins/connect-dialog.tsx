@@ -50,6 +50,8 @@ export type ConnectStart =
       owner?: OwnerChoice;
       /** Who can use a workspace account, picked ahead: a team's Plugins. */
       usedBy?: UsedByEntry[];
+      /** The only choice there is: "me" for a teamspace's each-person plugin, where nobody connects one for the team. */
+      only?: OwnerChoice;
     }
   | { kind: "reconnect"; account: Account; tab: Window | null };
 
@@ -217,7 +219,7 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   return (
     <Choose
       entry={start.entry}
-      preset={{ owner: start.owner, usedBy: start.usedBy }}
+      preset={{ owner: start.owner, usedBy: start.usedBy, only: start.only }}
       workspace={workspace}
       me={me.user}
       busy={busy}
@@ -265,7 +267,7 @@ function Choose({
   onConnectKey,
 }: {
   entry: CatalogEntry;
-  preset?: { owner?: OwnerChoice; usedBy?: UsedByEntry[] };
+  preset?: { owner?: OwnerChoice; usedBy?: UsedByEntry[]; only?: OwnerChoice };
   workspace: ReturnType<typeof useActiveWorkspace>["workspace"];
   me: { id: string; name: string };
   busy: boolean;
@@ -275,7 +277,8 @@ function Choose({
   onConnectKey: (owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string) => Promise<{ field: "apiKey" | null; message: string } | null>;
 }) {
   const admin = workspace.role !== "member";
-  const [owner, setOwner] = useState<OwnerChoice>(preset?.owner ?? (admin ? "workspace" : "me"));
+  const only = preset?.only;
+  const [owner, setOwner] = useState<OwnerChoice>(only ?? preset?.owner ?? (admin ? "workspace" : "me"));
   const [usedBy, setUsedBy] = useState<UsedByEntry[]>(preset?.usedBy ?? []);
   const [missing, setMissing] = useState(false);
   const keyed = isKeyProvider(entry);
@@ -304,7 +307,11 @@ function Choose({
         <div className="flex min-w-0 flex-col gap-1">
           <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Connect {entry.name}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            {keyed ? `Whose account is it? ${entry.name} connects with ${keyCopy(entry.name).kind}.` : "Whose account is it? You can change who may use it later."}
+            {only === "me"
+              ? `Connect your own ${copy.yoursKind}. Each person here uses their own, so agents work as you.`
+              : keyed
+                ? `Whose account is it? ${entry.name} connects with ${keyCopy(entry.name).kind}.`
+                : "Whose account is it? You can change who may use it later."}
           </DialogDescription>
         </div>
       </div>
@@ -333,25 +340,27 @@ function Choose({
             </>
           }
         />
-        <OwnerCard
-          checked={owner === "workspace"}
-          disabled={!admin}
-          onCheck={() => setOwner("workspace")}
-          mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={32} className="size-9 rounded-lg" />}
-          title={`${workspace.name}’s`}
-          line={copy.shared}
-          points={[
-            { icon: "check", text: "Teams and folders you pick use it" },
-            { icon: "shield", text: "Owners and admins only" },
-          ]}
-          sample={
-            <>
-              <ProviderTile provider={entry.provider} name={entry.name} size={22} />
-              <span className="text-xs font-medium text-foreground">{workspace.name}</span>
-              <span className="text-xs text-muted-foreground">{copy.sharedKind}</span>
-            </>
-          }
-        />
+        {only === "me" ? null : (
+          <OwnerCard
+            checked={owner === "workspace"}
+            disabled={!admin}
+            onCheck={() => setOwner("workspace")}
+            mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={32} className="size-9 rounded-lg" />}
+            title={`${workspace.name}’s`}
+            line={copy.shared}
+            points={[
+              { icon: "check", text: "Teams and folders you pick use it" },
+              { icon: "shield", text: "Owners and admins only" },
+            ]}
+            sample={
+              <>
+                <ProviderTile provider={entry.provider} name={entry.name} size={22} />
+                <span className="text-xs font-medium text-foreground">{workspace.name}</span>
+                <span className="text-xs text-muted-foreground">{copy.sharedKind}</span>
+              </>
+            }
+          />
+        )}
       </div>
       {owner === "workspace" ? (
         <div className="flex flex-col gap-2 px-5 pt-5">

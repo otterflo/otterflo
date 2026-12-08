@@ -49,7 +49,8 @@ export function TeamspacePlugins({ teamId, teamName }: { teamId: string; teamNam
 
   const connectOwn = (provider: string) => {
     const entry = entryOf(provider);
-    if (entry) start(entry, { owner: "me" });
+    // Each person connects their own here: never an account the team shares.
+    if (entry) start(entry, { owner: "me", only: "me" });
   };
   const connectShared = (provider: string) => {
     const entry = entryOf(provider);
