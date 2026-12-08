@@ -1,3 +1,4 @@
+import { ItemIcon } from "@/features/icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
@@ -134,7 +135,7 @@ export function TasksSidePanel() {
                       className="font-medium"
                       render={<Link {...at.project(project)} />}
                     >
-                      <ProjectIcon />
+                      <ItemIcon nodeId={project.nodeId} icon={project.icon} fallback={<ProjectIcon />} />
                       <span>{project.name}</span>
                     </SidebarMenuButton>
                     <SidebarMenuBadge>

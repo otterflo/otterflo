@@ -29,6 +29,7 @@ import { displayName, displayNameAt, fileRole, fileRoleAt, pageStem } from "@/fe
 import { fromChatsStorage } from "@/features/files/from-chats";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
 import { NodeIcon } from "@/features/files/node-icon";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
@@ -406,12 +407,18 @@ export function Composer({
         key={nodeId}
         className="flex h-[22px] max-w-60 items-center gap-1.5 rounded-sm border border-border bg-muted pr-1 pl-1.5 text-sm text-foreground"
       >
-        <NodeIcon
-          name={node?.name ?? name}
-          mediaType={node?.mediaType}
-          role={node ? fileRole(node, tree) : "page"}
-          strokeWidth={1.75}
-          className="size-3.5 shrink-0"
+        <ItemIcon
+          nodeId={node ? iconNodeId(node, fileRole(node, tree)) : nodeId}
+          size="xs"
+          fallback={
+            <NodeIcon
+              name={node?.name ?? name}
+              mediaType={node?.mediaType}
+              role={node ? fileRole(node, tree) : "page"}
+              strokeWidth={1.75}
+              className="size-3.5 shrink-0"
+            />
+          }
         />
         <span className="truncate">{riding?.nodeId === nodeId && riding.detail ? `${name} › ${riding.detail}` : name}</span>
         <button
