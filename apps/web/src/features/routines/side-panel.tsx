@@ -20,6 +20,7 @@ import { routineCounts } from "./display";
 import { parseRoutinesPath } from "./paths";
 import { useRoutines } from "./use-routines";
 import { SidePanelHeader } from "@/shell/side-panel-header";
+import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 
 /**
  * The Routines side panel (W48): the person's own across teams and every paused one, then each
@@ -44,7 +45,7 @@ export function RoutinesSidePanel() {
 
   return (
     <>
-      <SidePanelHeader>
+      <SidePanelHeader menu={<RefreshMenuItem />}>
         Routines
         <Tooltip>
           <TooltipTrigger

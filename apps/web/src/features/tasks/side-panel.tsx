@@ -33,6 +33,8 @@ import { parseTasksPath, type TasksLocation } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 import type { Project } from "./types";
 import { SidePanelHeader } from "@/shell/side-panel-header";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
+import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 
 const OPEN = new Set<string>(OPEN_STATUSES);
 
@@ -79,7 +81,18 @@ export function TasksSidePanel() {
 
   return (
     <>
-      <SidePanelHeader>
+      <SidePanelHeader
+        menu={
+          <>
+            <DropdownMenuItem onClick={() => setExpanded(teams.map((team) => team.id))}>Expand all teams</DropdownMenuItem>
+            <DropdownMenuItem disabled={expanded.length === 0} onClick={() => setExpanded([])}>
+              Collapse all teams
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <RefreshMenuItem />
+          </>
+        }
+      >
         Tasks
         <Tooltip>
           <TooltipTrigger

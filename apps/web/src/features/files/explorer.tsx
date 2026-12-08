@@ -72,7 +72,7 @@ import { RepoTreeRows } from "@/features/github/repo-view";
 import { NodeFaces } from "@/features/live/node-faces";
 import { openNewDesign } from "@/features/design/new-design/store";
 import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
-import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
+import { explorerRows, isHiddenName, orderedRoots, type ExplorerRow } from "./explorer-rows";
 import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { compactId, readableSlug } from "@/lib/links";
 import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
@@ -94,6 +94,7 @@ import { TreeShared } from "./shared-with-you";
 import { peopleLosingShare, sharedByMeQuery, sharedPeopleByNode } from "./shares";
 import { copyToFiles } from "@/features/chats/chat-files";
 import { usePreviewTabs } from "./preview-tabs";
+import { useShowHiddenFiles } from "./hidden-files";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
 
@@ -150,13 +151,16 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
 
   const allRoots = useMemo(() => orderedRoots(state, order), [state, order]);
   const roots = useMemo(() => allRoots.filter((root) => isMyFilesRoot(root) === (scope === "private")), [allRoots, scope]);
+  // The side panel's ··· › Show hidden files: dot-named files and folders show, dimmed.
+  const showHidden = useShowHiddenFiles();
   const rows = useMemo(
     () =>
       explorerRows(state, roots, files.expanded, files.edit, {
         flatten: scope === "private",
         pluginsFor: (root) => byRoot.has(root.id),
+        showHidden,
       }),
-    [state, roots, files.expanded, files.edit, scope, byRoot],
+    [state, roots, files.expanded, files.edit, scope, byRoot, showHidden],
   );
   const general = allRoots.find((root) => byRoot.get(root.id)?.isGeneral) ?? allRoots.find((root) => !isMyFilesRoot(root)) ?? null;
   /** Where a new item or a drop with no folder goes: General for teamspaces, Private itself for Private. */
@@ -867,6 +871,8 @@ function ExplorerNodeRow({
     <TreeRow
       data-node-id={node.id}
       data-row-key={node.id}
+      // A hidden file (a dot name), shown from the side panel's ···: dimmed.
+      className={isHiddenName(node.name) ? "opacity-60" : undefined}
       tabIndex={focusable ? 0 : -1}
       depth={depth}
       expanded={expanded}

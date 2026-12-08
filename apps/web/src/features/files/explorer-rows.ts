@@ -17,6 +17,8 @@ export interface ExplorerRowOptions {
   flatten?: boolean;
   /** Roots that end, when open, with their teamspace's Plugins row. */
   pluginsFor?: (root: TreeNode) => boolean;
+  /** Show hidden files and folders (a dot name) too: the side panel's ··› Show hidden files. */
+  showHidden?: boolean;
 }
 
 /**
@@ -54,7 +56,7 @@ export function explorerRows(
       rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth });
     }
     // Hidden files (a dot name, like the demo's .otterflo-demo marker) stay out of the tree, as in Finder.
-    for (const child of childrenOf(state, node.id)) if (!isHiddenName(child.name)) visit(child, depth);
+    for (const child of childrenOf(state, node.id)) if (options.showHidden || !isHiddenName(child.name)) visit(child, depth);
   };
   const visit = (node: TreeNode, depth: number) => {
     rows.push({ type: "node", node, depth });
@@ -76,4 +78,46 @@ export const isHiddenName = (name: string): boolean => name.startsWith(".");
 /** The row to focus after pressing ← on `id`: its folder, unless it is an open folder (then it closes). */
 export function parentRowId(state: TreeState, id: string): string | null {
   return state.nodes.get(id)?.parentId ?? null;
+}
+
+/** How far Expand all folders goes, so a huge workspace stays responsive. */
+export const EXPAND_ALL_LIMITS = { folders: 300, depth: 4 } as const;
+
+/**
+ * The folders Expand all folders opens, breadth first from the roots: every folder the tree
+ * shows (not a design's insides, not hidden ones unless they show), down to `depth` levels and at
+ * most `folders` of them. `capped` says it stopped before the end.
+ */
+export function foldersToExpand(
+  state: TreeState,
+  roots: readonly TreeNode[],
+  options: { folders?: number; depth?: number; showHidden?: boolean } = {},
+): { ids: string[]; capped: boolean } {
+  const maxFolders = options.folders ?? EXPAND_ALL_LIMITS.folders;
+  const maxDepth = options.depth ?? EXPAND_ALL_LIMITS.depth;
+  const ids: string[] = [];
+  let capped = false;
+  let level: TreeNode[] = roots.filter((root) => root.kind === "folder");
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth >= maxDepth) {
+      capped = true;
+      break;
+    }
+    const next: TreeNode[] = [];
+    for (const folder of level) {
+      if (ids.length >= maxFolders) {
+        capped = true;
+        break;
+      }
+      ids.push(folder.id);
+      for (const child of childrenOf(state, folder.id)) {
+        if (child.kind !== "folder" || isDesignNode(child, state)) continue;
+        if (!options.showHidden && isHiddenName(child.name)) continue;
+        next.push(child);
+      }
+    }
+    if (capped) break;
+    level = next;
+  }
+  return { ids, capped };
 }

@@ -39,6 +39,7 @@ import { ChatMenuItems, ChatRowMenu, useChatActions } from "./chat-menu";
 import { ChatPanel } from "./chat-panel";
 import { shortTimeAgo } from "./format";
 import { SidePanelHeader } from "@/shell/side-panel-header";
+import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 
 /*
  * Chats (W04's chat on a page of its own): the person's chats in the side panel, pinned ones
@@ -71,7 +72,7 @@ function ChatsSidePanel() {
   const creatorName = (chat: Chat) => members.data?.find((member) => member.userId === chat.createdBy)?.name ?? "";
   return (
     <>
-      <SidePanelHeader>
+      <SidePanelHeader menu={<RefreshMenuItem />}>
         {archivedView ? "Archived chats" : "Chats"}
         <span className="flex items-center">
           <Tooltip>

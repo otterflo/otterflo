@@ -2,9 +2,19 @@
 
 The side panel beside **Home** holds everything in your workspace that you open often. Its top row says **Home**, then has the search button (it opens search across files, chats and people, as ⌘K does). The panel button at the top of the bar on the left hides and shows the side panel (⌘B). It stays in that place on every screen: where there's no side panel (Search, Design) it's grayed out.
 
+**···** beside the search button holds the panel's view actions:
+
+- **Show the open file** opens the folders above the file you're reading and selects it.
+- **Expand all folders** opens every folder, a level at a time; in a very big workspace it stops after 300 folders or 4 levels and says so. **Collapse all folders** closes them.
+- **Expand all sections** and **Collapse all sections** open or fold Favorites, Teamspaces, Shared with you, Private and Chats.
+- **Show hidden files** shows files and folders whose name starts with a dot (like `.otterflo-demo`), dimmed. It's off unless you turn it on, and it's kept for you on this device.
+- **Refresh files** and **New teamspace…**.
+
+Other places' side panels have their own: Tasks can expand or collapse every team, and Tasks, Chats, Inbox and Routines have **Refresh**.
+
 The bottom row, across the bar on the left and the side panel, has your workspace and help:
 
-- **Your workspace's square and name** (with ⌄) open the workspace menu: switch workspace, **New workspace**, **Workspace settings**, **Invite people**, **Refresh files**, **Close all folders**, **Layout** (while a file is open: the chat and the file side by side, either one alone, swapped, or back to how they started), your account, **Settings**, light or dark, and **Sign out**.
+- **Your workspace's square and name** (with ⌄) open the workspace menu: switch workspace, **New workspace**, **Workspace settings**, **Invite people**, **Layout** (while a file is open: the chat and the file side by side, either one alone, swapped, or back to how they started), your account, **Settings**, light or dark, and **Sign out**.
 - **?** opens help: keyboard shortcuts, the docs, what's new, feedback.
 - Between them, small icons show up only when there's something to know: files syncing, files that didn't sync (click to try again), Otterflo offline, a conflict or Claude Code's changes in the Mac app, and the faces of whoever else is in the workspace now. When every file is synced, there's nothing there.
 

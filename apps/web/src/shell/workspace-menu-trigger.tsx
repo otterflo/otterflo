@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import { DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { ArrowDown01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { WorkspaceSummary } from "@/lib/api/types";
@@ -54,14 +54,8 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
   );
 }
 
-/** The workspace's own items a feature adds to the menu (`slots.workspaceMenuItems`), after a separator; nothing without one. */
+/** The workspace's own items a feature adds to the menu (`slots.workspaceMenuItems`, with their own separator); nothing without one. */
 export function WorkspaceMenuItems() {
   const Items = useContext(ShellSlotsContext)?.workspaceMenuItems;
-  if (!Items) return null;
-  return (
-    <>
-      <DropdownMenuSeparator />
-      <Items />
-    </>
-  );
+  return Items ? <Items /> : null;
 }

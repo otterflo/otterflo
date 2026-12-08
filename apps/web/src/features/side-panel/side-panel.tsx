@@ -21,6 +21,7 @@ import { DropLine, SECTION_DRAG_TYPE, SectionFrame } from "./section-frame";
 import { dropBefore, moveBefore, moveBy, resolveOrder, setCollapsed, type SectionId } from "./sections";
 import { useSidePanelSettings } from "./ui-settings";
 import { SidePanelHeader } from "@/shell/side-panel-header";
+import { HomeViewMenuItems } from "./home-view-menu";
 
 /**
  * The Home side panel (Paper "Home · For everyone", "Side panel · section states";
@@ -81,7 +82,9 @@ export function HomeSidePanel() {
     <>
       <NewTeamspaceHost />
       {/* The activity's name; the workspace's name and menu are in the footer (shell/side-panel-footer.tsx). */}
-      <SidePanelHeader>
+      <SidePanelHeader
+        menu={<HomeViewMenuItems onSections={(open) => change({ collapsed: open ? [] : [...new Set([...known, ...settings.collapsed])] })} />}
+      >
         <span className="truncate">Home</span>
       </SidePanelHeader>
       <SidebarContent className="pb-3">

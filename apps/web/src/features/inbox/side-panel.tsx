@@ -14,6 +14,7 @@ import type { InboxFilter, InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 import { InFlightMenu, isInFlightPath } from "@/features/swarms/in-flight-link";
 import { SidePanelHeader } from "@/shell/side-panel-header";
+import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 
 /*
  * The Inbox's side panel (W24): Mark all done, the filters with their counts, and the agents
@@ -76,7 +77,7 @@ export function InboxSidePanel() {
 
   return (
     <>
-      <SidePanelHeader>
+      <SidePanelHeader menu={<RefreshMenuItem />}>
         Inbox
         {inbox.reviewsAvailable ? (
           <Tooltip>
