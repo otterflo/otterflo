@@ -17,7 +17,7 @@ import { canUseLine } from "@/features/plugins/teamspace";
 import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
 import { projectsQuery } from "@/features/tasks/queries";
 import { tasksUi } from "@/features/tasks/tasks-ui";
-import { PAGE_HEADER_GROUP, TeamIconPicker } from "@/features/icons";
+import { ItemIcon, PAGE_HEADER_GROUP, TeamIconPicker } from "@/features/icons";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Button } from "@otterflo/ui/components/button";
 import { Placeholder } from "@/routes/placeholder";
@@ -192,7 +192,7 @@ function ProjectCard({ folder, onOpen }: { folder: TeamProject; onOpen: () => vo
     <li className="min-w-0">
       <button type="button" onClick={onOpen} className="flex w-full min-w-0 flex-col gap-2.5 rounded-xl bg-sidebar p-4 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
         <span className="flex min-w-0 items-center gap-2">
-          <HugeiconsIcon icon={FolderLibraryIcon} strokeWidth={1.6} aria-hidden className="size-4 shrink-0 text-primary" />
+          <ItemIcon nodeId={folder.nodeId} fallback={<HugeiconsIcon icon={FolderLibraryIcon} strokeWidth={1.6} aria-hidden className="size-4 shrink-0 text-primary" />} />
           <span className="truncate text-[15px] leading-5 font-semibold text-foreground">{folder.name}</span>
         </span>
         <span className="text-[13px] leading-[19px] text-muted-foreground">{progressLine(folder.progress)}</span>
