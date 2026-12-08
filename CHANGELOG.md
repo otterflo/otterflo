@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.3](https://github.com/otterflo/otterflo/compare/v0.21.2...v0.21.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **spend:** a lead's call goes lowered with what it holds; "used up" only when the allowance is spent ([#110](https://github.com/otterflo/otterflo/issues/110)) ([fd41261](https://github.com/otterflo/otterflo/commit/fd412612612f0a973f23f6dd560835a6ecbe81c6))
+
 ## [0.21.2](https://github.com/otterflo/otterflo/compare/v0.21.1...v0.21.2) (2026-12-07)
 
 
