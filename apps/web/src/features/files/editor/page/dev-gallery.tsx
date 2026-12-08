@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { KeepRewindPill } from "./agent-change-pill";
+import { PAGE_SURFACE } from "./page-editor";
 import "./page.css";
 
 /*
@@ -15,8 +16,8 @@ const noop = () => {};
 export function Page({ dark = false, framed = true }: { dark?: boolean; framed?: boolean }) {
   return (
     <div className={cn(framed && (dark ? "dark" : "light"), framed && "rounded-lg border border-border", "bg-background text-foreground")}>
-      <div className="otterflo-page">
-        <div className="relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-16 pb-12 pl-18">
+      <div className="otterflo-page @container/page">
+        <div className={cn(PAGE_SURFACE, "pb-12")}>
           <div className="page-prose">
             <h1>Holiday drop brief</h1>
             <p>

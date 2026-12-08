@@ -41,6 +41,14 @@ import "./page.css";
 
 /** One parser and serializer for every page: they hold no state of their own. */
 let sharedKit: ReturnType<typeof createPageKit> | null = null;
+
+/**
+ * The page's column: 720 of text with room for the block handle and the agent sparkle in the left
+ * margin. A pane narrower than 720 (the 500 file panel beside a chat) keeps 32 at the left and 24
+ * at the right, so the text has the room; the handle shows only its ⋮⋮ there (block-handle.tsx).
+ * The scroll area is the container (`@container/page`).
+ */
+export const PAGE_SURFACE = "relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-6 pl-8 @min-[720px]/page:pr-16 @min-[720px]/page:pl-18";
 const pageKit = () => (sharedKit ??= createPageKit());
 
 export interface PageEditorProps extends FileBodyProps {
@@ -261,10 +269,10 @@ function PageEditorView({
 
   return (
     <PageContext value={context}>
-      <div ref={scroller} className="otterflo-page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
+      <div ref={scroller} className="otterflo-page @container/page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div
           ref={surface}
-          className={cn("relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
+          className={cn(PAGE_SURFACE, followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
           onMouseDown={(event) => {
             // A click below the last block puts the caret at the end, as in a page.
             if (event.target === event.currentTarget && editor && canEdit) {
