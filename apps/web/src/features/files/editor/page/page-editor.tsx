@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { HugeiconsIcon, PropertyViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { childrenOf, listFiles, nodeAtPath, pathOf } from "@/lib/tree/tree-state";
+import { childrenOf, listFiles, nodeAtPath, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useOpenItem } from "@/shell/use-open-item";
@@ -109,6 +109,26 @@ function PageEditorView({
           .filter((child) => child.kind === "file" && fileKind(child.name, child.mediaType) === "image")
           .map((child) => ({ node: child, path: pathOf(state, child.id) ?? child.path }));
       },
+      // An image picked from the computer goes beside the page, then into it.
+      upload: () =>
+        new Promise((resolve) => {
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = "image/*";
+          input.onchange = () => {
+            const file = input.files?.[0];
+            const { node: page, actions: files } = latest.current;
+            if (!file || !page.parentId) return resolve(null);
+            void files.upload(page.parentId, [file]).then(
+              (created) => {
+                const made = created[0];
+                resolve(made ? { node: made as unknown as TreeNode, path: made.path } : null);
+              },
+              () => resolve(null),
+            );
+          };
+          input.click();
+        }),
     });
     const mention = new MentionMenu({
       files: () => listFiles(latest.current.tree),

@@ -2,7 +2,7 @@ import { Extension, type Editor, type Range } from "@tiptap/core";
 import { PluginKey } from "@tiptap/pm/state";
 import { Suggestion } from "@tiptap/suggestion";
 import { Fragment, useEffect } from "react";
-import { HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, Search01Icon, Upload01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { matchText, rankByMatch } from "@/shell/commands";
 import type { TreeNode } from "@/lib/tree/tree-state";
@@ -21,6 +21,8 @@ import { encodePath, relativePath } from "./paths";
 export type SlashItem =
   | { kind: "block"; block: BlockKind }
   | { kind: "image"; node: TreeNode; path: string }
+  /** Upload an image into the page's folder and insert it. */
+  | { kind: "upload" }
   | { kind: "empty"; label: string };
 
 export interface SlashSource {
@@ -28,6 +30,8 @@ export interface SlashSource {
   images: () => Array<{ node: TreeNode; path: string }>;
   /** The page's own path, for relative image paths. */
   filePath: () => string;
+  /** Asks for an image file and uploads it beside the page; null when none was picked or it failed. */
+  upload?: () => Promise<{ node: TreeNode; path: string } | null>;
 }
 
 export const slashKey = new PluginKey("pageSlash");
@@ -47,8 +51,9 @@ export class SlashMenu extends MenuStore<SlashItem> {
       const images = this.source.images();
       query = query.slice(this.#imagesFrom);
       const matched = query.trim() ? rankByMatch(images, query, (image) => image.node.name).map(({ item }) => item) : images;
-      if (matched.length) return matched.map((image) => ({ kind: "image", ...image }));
-      return [{ kind: "empty", label: images.length ? `No images match “${query}”` : "No images in this folder" }];
+      const upload: SlashItem[] = this.source.upload ? [{ kind: "upload" }] : [];
+      if (matched.length) return [...upload, ...matched.map((image): SlashItem => ({ kind: "image", ...image }))];
+      return [...upload, { kind: "empty", label: images.length ? `No images match “${query}”` : "No images in this folder" }];
     }
     const blocks = filterBlocks(query);
     return blocks.length ? blocks.map((block) => ({ kind: "block", block })) : [{ kind: "empty", label: `No blocks match “${query}”` }];
@@ -59,8 +64,12 @@ export class SlashMenu extends MenuStore<SlashItem> {
     if (!item || item.kind === "empty") return;
     if (item.kind === "block" && item.block.id === "image") {
       this.imagesMode = true;
-      this.#imagesFrom = this.getSnapshot().query.length;
-      this.replaceItems(this.items(this.getSnapshot().query));
+      // The typed "Image" goes: what's typed next filters the images; the "/" stays as the trigger.
+      const trigger = this.trigger;
+      const typed = trigger ? trigger.range.to - trigger.range.from - 1 : 0;
+      this.#imagesFrom = trigger && typed > 0 ? 0 : this.getSnapshot().query.length;
+      this.replaceItems(this.items(trigger && typed > 0 ? "" : this.getSnapshot().query));
+      if (trigger && typed > 0) trigger.editor.chain().deleteRange({ from: trigger.range.from + 1, to: trigger.range.to }).run();
       return;
     }
     super.pick(item);
@@ -79,6 +88,14 @@ export class SlashMenu extends MenuStore<SlashItem> {
   run(editor: Editor, range: Range, item: SlashItem) {
     if (item.kind === "block") {
       insertBlock(editor, range, item.block.id);
+    } else if (item.kind === "upload") {
+      editor.chain().focus().deleteRange(range).run();
+      void this.source.upload?.().then((uploaded) => {
+        if (!uploaded || editor.isDestroyed) return;
+        const alt = uploaded.node.name.replace(/\.[^.]+$/, "");
+        const src = encodePath(relativePath(this.source.filePath(), uploaded.path));
+        editor.chain().focus().insertContent({ type: "image", attrs: { src, alt } }).run();
+      });
     } else if (item.kind === "image") {
       const alt = item.node.name.replace(/\.[^.]+$/, "");
       const src = encodePath(relativePath(this.source.filePath(), item.path));
@@ -128,7 +145,7 @@ export function SlashMenuList({ menu }: { menu: SlashMenu }) {
         const previous = state.items[index - 1];
         const divider = item.kind === "block" && previous?.kind === "block" && previous.block.group !== item.block.group;
         return (
-          <Fragment key={item.kind === "block" ? item.block.id : item.kind === "image" ? item.node.id : "empty"}>
+          <Fragment key={item.kind === "block" ? item.block.id : item.kind === "image" ? item.node.id : item.kind}>
             {divider ? <div role="separator" className="-mx-1 my-1 h-px shrink-0 bg-border" /> : null}
             {item.kind === "empty" ? (
               <div className="px-2 py-1.5 text-sm text-muted-foreground">{item.label}</div>
@@ -169,6 +186,13 @@ export function SlashMenuList({ menu }: { menu: SlashMenu }) {
                         {item.block.chip}
                       </kbd>
                     ) : null}
+                  </>
+                ) : item.kind === "upload" ? (
+                  <>
+                    <span className={cn("flex size-5.5 shrink-0 items-center justify-center rounded-[5px] border border-border", active && "bg-background")}>
+                      <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} className="size-3.5 text-foreground" aria-hidden />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">Upload an image…</span>
                   </>
                 ) : (
                   <>
