@@ -823,6 +823,8 @@ function ExplorerNodeRow({
       dropTarget={dropTarget}
       icon={icon}
       trailing={trailing}
+      // The ··· lies over the trailing signal on hover, taking no room.
+      actions={renaming ? null : <RowMoreButton />}
       presence={presence}
       title={isRoot && isMyFilesRoot(node) ? `${label} · only you` : label}
       draggable={!isRoot && !renaming}
@@ -868,7 +870,6 @@ function ExplorerNodeRow({
         <>
           <span className="truncate">{label}</span>
           {repo ? <RepoBadge branch={repoBranch ? (taskIdFromBranch(repoBranch) ?? repoBranch) : (repo.defaultBranch ?? null)} pulls={repo.openPullRequests} /> : null}
-          <RowMoreButton />
         </>
       )}
     </TreeRow>
@@ -882,7 +883,7 @@ function RowMoreButton() {
       type="button"
       tabIndex={-1}
       aria-label="More"
-      className="ml-auto hidden size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none group-hover/tree-row:flex hover:bg-sidebar-border hover:text-foreground"
+      className="flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-sidebar-border hover:text-foreground"
       onClick={(event) => {
         event.stopPropagation();
         openRowMenu(event.currentTarget);

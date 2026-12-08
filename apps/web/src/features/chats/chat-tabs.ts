@@ -1,0 +1,163 @@
+import { useSyncExternalStore } from "react";
+import { readStored, writeStored } from "@/lib/local-storage";
+import { activateTab, closeOtherTabs, closeTab, moveTab, openTab, parseTabs, type TabsState } from "@/features/files/tabs";
+
+/*
+ * Chat tabs in the chat column beside the files (2026-12-08): one tab per open chat, like the file
+ * tabs. A tab is a chat's id, or `NEW_CHAT` for a chat not started yet (at most one). Opening a
+ * chat focuses its tab, or opens one after the active tab; it takes the place of the active tab
+ * only when that is an untouched New chat. There's always a tab: closing the last leaves a New chat.
+ *
+ * Remembered on this device per person and workspace, with when each chat was last seen in its
+ * tab, so a tab shows a dot when the chat changed since.
+ */
+
+/** The tab of a chat not started yet. */
+export const NEW_CHAT = "new";
+
+export interface ChatTabsState {
+  tabs: TabsState;
+  /** Per chat: its `updatedAt` when it was last on screen in its tab. */
+  seen: Readonly<Record<string, string>>;
+}
+
+const START: TabsState = { tabs: [NEW_CHAT], active: NEW_CHAT };
+
+/** Never no tab: an empty strip shows a New chat. */
+function atLeastNew(tabs: TabsState): TabsState {
+  return tabs.tabs.length === 0 ? START : tabs;
+}
+
+/**
+ * Opens a chat: focuses its tab when it's open; else replaces the active tab when that's an
+ * untouched New chat, or opens a tab after the active one. `background` keeps the active tab.
+ */
+export function openChatTab(state: TabsState, chatId: string, options: { background?: boolean } = {}): TabsState {
+  if (state.tabs.includes(chatId)) return options.background ? state : activateTab(state, chatId);
+  if (!options.background && state.active === NEW_CHAT) {
+    return { tabs: state.tabs.map((tab) => (tab === NEW_CHAT ? chatId : tab)), active: chatId };
+  }
+  return openTab(state, chatId, options);
+}
+
+/** Opens the New chat tab: focuses it when there is one, else adds it after the active tab. */
+export function openNewChatTab(state: TabsState): TabsState {
+  return state.tabs.includes(NEW_CHAT) ? activateTab(state, NEW_CHAT) : openTab(state, NEW_CHAT);
+}
+
+/** Closes tabs; the neighbor takes over, and the last one closed leaves a New chat. */
+export function closeChatTabs(state: TabsState, ids: readonly string[]): TabsState {
+  let next = state;
+  for (const id of ids) next = closeTab(next, id);
+  return atLeastNew(next);
+}
+
+/** Moves the active tab by one, wrapping (⌃Tab, ⌃⇧Tab). */
+export function cycleTab(state: TabsState, step: 1 | -1): TabsState {
+  if (state.tabs.length < 2 || state.active === null) return state;
+  const index = state.tabs.indexOf(state.active);
+  const next = state.tabs[(index + step + state.tabs.length) % state.tabs.length]!;
+  return activateTab(state, next);
+}
+
+/** Whether a chat changed since it was last on screen in its tab. Never for the tab in view. */
+export function isUnread(state: ChatTabsState, chatId: string, updatedAt: string | null | undefined): boolean {
+  if (chatId === NEW_CHAT || state.tabs.active === chatId || !updatedAt) return false;
+  const seen = state.seen[chatId];
+  return seen !== undefined && updatedAt > seen;
+}
+
+/** The storage key: per person and workspace, so two people on one device keep their own tabs. */
+export function chatTabsKey(userId: string, workspaceId: string): string {
+  return `otterflo.chat-tabs.${userId}.${workspaceId}`;
+}
+
+const isRecord = (value: unknown): value is Record<string, string> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value) && Object.values(value as object).every((each) => typeof each === "string");
+
+/** Reads stored chat tabs back, dropping anything malformed. */
+export function parseChatTabs(value: unknown): ChatTabsState {
+  const raw = (value && typeof value === "object" ? value : {}) as { tabs?: unknown; seen?: unknown };
+  const tabs = atLeastNew(parseTabs(raw.tabs));
+  return { tabs, seen: isRecord(raw.seen) ? raw.seen : {} };
+}
+
+export class ChatTabsStore {
+  readonly #key: string;
+  readonly #listeners = new Set<() => void>();
+  #state: ChatTabsState;
+
+  constructor(userId: string, workspaceId: string) {
+    this.#key = chatTabsKey(userId, workspaceId);
+    this.#state = parseChatTabs(readStored<unknown>(this.#key, null, (value): value is unknown => true));
+  }
+
+  getSnapshot = (): ChatTabsState => this.#state;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  #set(patch: Partial<ChatTabsState>): void {
+    const next = { ...this.#state, ...patch };
+    if (next.tabs === this.#state.tabs && next.seen === this.#state.seen) return;
+    this.#state = next;
+    // Seen marks of closed chats go with them.
+    const seen = Object.fromEntries(Object.entries(next.seen).filter(([id]) => next.tabs.tabs.includes(id)));
+    writeStored(this.#key, { tabs: next.tabs, seen });
+    for (const listener of this.#listeners) listener();
+  }
+
+  open(chatId: string, options: { background?: boolean } = {}): void {
+    this.#set({ tabs: openChatTab(this.#state.tabs, chatId, options) });
+  }
+
+  openNew(): void {
+    this.#set({ tabs: openNewChatTab(this.#state.tabs) });
+  }
+
+  activate(id: string): void {
+    this.#set({ tabs: activateTab(this.#state.tabs, id) });
+  }
+
+  close(ids: readonly string[]): void {
+    this.#set({ tabs: closeChatTabs(this.#state.tabs, ids) });
+  }
+
+  closeOthers(id: string): void {
+    this.#set({ tabs: atLeastNew(closeOtherTabs(this.#state.tabs, id)) });
+  }
+
+  move(id: string, toIndex: number): void {
+    this.#set({ tabs: moveTab(this.#state.tabs, id, toIndex) });
+  }
+
+  cycle(step: 1 | -1): void {
+    this.#set({ tabs: cycleTab(this.#state.tabs, step) });
+  }
+
+  /** The chat in view was seen as of `updatedAt`. */
+  markSeen(chatId: string, updatedAt: string): void {
+    if (this.#state.seen[chatId] === updatedAt) return;
+    this.#set({ seen: { ...this.#state.seen, [chatId]: updatedAt } });
+  }
+}
+
+const stores = new Map<string, ChatTabsStore>();
+
+/** The chat tabs of one person in one workspace (one store per key, shared by the page). */
+export function chatTabsStore(userId: string, workspaceId: string): ChatTabsStore {
+  const key = chatTabsKey(userId, workspaceId);
+  let store = stores.get(key);
+  if (!store) {
+    store = new ChatTabsStore(userId, workspaceId);
+    stores.set(key, store);
+  }
+  return store;
+}
+
+export function useChatTabs(userId: string, workspaceId: string): ChatTabsState {
+  const store = chatTabsStore(userId, workspaceId);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}

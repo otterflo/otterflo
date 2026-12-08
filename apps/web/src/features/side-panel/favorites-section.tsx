@@ -227,21 +227,24 @@ export function FavoritesRows() {
                   )
                 }
                 onClick={() => open(item)}
+                // Where it lives, at the row's right edge, as a chat's time is in Chats; the ··· lies over it on hover.
+                trailing={place ? <span className="max-w-28 truncate pl-2 text-xs text-muted-foreground">{place}</span> : null}
+                actions={
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="More"
+                    className="flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-sidebar-border hover:text-foreground"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openRowMenu(event.currentTarget);
+                    }}
+                  >
+                    <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-3.5" aria-hidden />
+                  </button>
+                }
               >
                 <span className="truncate">{node ? displayName(node, state) : item.name}</span>
-                {place ? <span className="ml-auto shrink-0 truncate pl-2 text-xs text-muted-foreground group-hover/tree-row:hidden">{place}</span> : null}
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label="More"
-                  className="ml-auto hidden size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none group-hover/tree-row:flex hover:bg-sidebar-border hover:text-foreground"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openRowMenu(event.currentTarget);
-                  }}
-                >
-                  <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-3.5" aria-hidden />
-                </button>
               </TreeRow>
             </div>
           );
