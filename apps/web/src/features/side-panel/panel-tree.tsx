@@ -30,18 +30,28 @@ export interface PanelNode {
   children?: PanelNode[];
   /** Shown, gray, inside an open row with no children: "Nothing yet". */
   empty?: string;
+  /**
+   * A small gray label with a hairline to the row's end ("Projects", "Not in a project") over the
+   * rows after it: not a row, so it can't be clicked or focused.
+   */
+  heading?: boolean;
   title?: string;
 }
 
 /** A visible line of the tree: a row at its depth, or an open row's gray "Nothing yet". */
 export type PanelLine =
   | { type: "node"; node: PanelNode; depth: number; parent: string | null }
-  | { type: "empty"; key: string; text: string; depth: number };
+  | { type: "empty"; key: string; text: string; depth: number }
+  | { type: "heading"; key: string; text: string; depth: number };
 
 /** The lines on screen: rows depth first, inside open rows only. */
 export function visibleLines(nodes: readonly PanelNode[], open: ReadonlySet<string>): PanelLine[] {
   const lines: PanelLine[] = [];
   const visit = (node: PanelNode, depth: number, parent: string | null) => {
+    if (node.heading) {
+      lines.push({ type: "heading", key: node.key, text: node.label, depth });
+      return;
+    }
     lines.push({ type: "node", node, depth, parent });
     if (!node.children || !open.has(node.key)) return;
     if (node.children.length === 0) {
@@ -201,7 +211,17 @@ export function PanelTree({
   return (
     <Tree ref={treeRef} aria-label={label} className="px-2" onKeyDown={onKeyDown}>
       {lines.map((line) =>
-        line.type === "empty" ? (
+        line.type === "heading" ? (
+          <div
+            key={line.key}
+            role="presentation"
+            className="flex h-6 shrink-0 items-center gap-2 pr-1.5 text-sm text-muted-foreground select-none"
+            style={{ paddingLeft: 6 + line.depth * 16 }}
+          >
+            <span className="shrink-0">{line.text}</span>
+            <span aria-hidden className="h-px min-w-0 flex-1 bg-border" />
+          </div>
+        ) : line.type === "empty" ? (
           <TreeRow key={line.key} depth={line.depth} aria-disabled className="pointer-events-none text-muted-foreground/60">
             {line.text}
           </TreeRow>
