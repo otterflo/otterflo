@@ -35,7 +35,7 @@ import { WindowDragRow } from "@/shell/window-chrome";
  * The Guide (Paper "Guide to Acme Studio", 3R5Y-0): what Otterflo reads before every task, in the
  * words people wrote it. Suggestions waiting for the person's OK, How we work (the workspace's
  * instructions), each teamspace's notes (its folder's AGENTS.md) and Just for you (the person's
- * own), each edited in place. "What agents read" shows the same text raw, with the workspace map
+ * own), each edited in place. "For Agents" shows the same text raw, with the workspace map
  * agents get. It replaced the workspace map page (W116), whose address comes here. The rules are
  * contracts/agents-anywhere.md, "Instructions", and contracts/workspace-map.md.
  */
@@ -68,8 +68,8 @@ export function GuidePage() {
             </div>
             <Tabs value={view} onValueChange={(value) => isView(value) && setView(value)}>
               <TabsList aria-label="Show">
-                <TabsTrigger value="guide">Guide</TabsTrigger>
-                <TabsTrigger value="raw">What agents read</TabsTrigger>
+                <TabsTrigger value="guide">For Humans</TabsTrigger>
+                <TabsTrigger value="raw">For Agents</TabsTrigger>
               </TabsList>
             </Tabs>
           </header>
@@ -454,7 +454,7 @@ function JustForYou({ workspaceId, layer }: { workspaceId: string; layer: Instru
   );
 }
 
-// What agents read ------------------------------------------------------------------------------
+// For Agents ------------------------------------------------------------------------------------
 
 /** One part as agents get it: where it comes from, and its text as it is. */
 function RawPart({ title, source, text, loading, action }: { title: string; source: string; text: string | null; loading?: boolean; action?: ReactNode }) {

@@ -11,8 +11,8 @@ The Guide is what Otterflo reads before every task, written in plain words, and 
 
 While you edit, ⌘↵ saves and Esc puts the text back as it was. If someone saved while you were editing, Otterflo says so and keeps your text.
 
-## What agents read
+## For Agents
 
-**What agents read**, at the top right, shows the same parts as the text itself, the way agents get it: How we work, each teamspace's `AGENTS.md`, what's just for you, and **The folders of** your workspace (what's in each folder). Its copy button copies that part.
+The Guide has two views at the top right. **For Humans** is the page above, in plain words. **For Agents** shows the same parts as the text itself, the way agents get it: How we work, each teamspace's `AGENTS.md`, what's just for you, and **The folders of** your workspace (what's in each folder). Its copy button copies that part.
 
 Each agent sees only the folders it may open, so the folders part an agent reads leaves out what its person can't open. Settings › Agent instructions has the same parts with their full version history.
