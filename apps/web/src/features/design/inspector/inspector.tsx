@@ -1,4 +1,5 @@
-import { AgentSparkleIcon, HugeiconsIcon, ShapesIcon } from "@otterflo/ui/lib/icons";
+import { AgentSparkleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { DesignIcon } from "@/features/files/file-icon";
 import type { DesignApi, InspectorSection } from "../extensions";
 import { LayerIcon } from "../layers/layer-icon";
 import { kindLine } from "../layers/layer-tree";
@@ -32,7 +33,7 @@ export function Inspector({ api, sections, agent }: { api: DesignApi; sections: 
           </>
         ) : (
           <>
-            <HugeiconsIcon icon={ShapesIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <DesignIcon className="size-4 shrink-0" />
             <span className="truncate text-sm font-semibold text-foreground">{api.design.name}</span>
             <span className="shrink-0 text-xs text-muted-foreground">
               {api.design.artboards.length === 1 ? "1 artboard" : `${api.design.artboards.length} artboards`}

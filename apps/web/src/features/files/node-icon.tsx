@@ -7,7 +7,7 @@ import { DesignIcon, FOLDER_MARK_COLOR, FileIcon, FolderIcon } from "./file-icon
 
 /*
  * A file's mark by what it is (W74): a task shows its status, a project.md the project's folder
- * with a tick, a page the page icon, a design its shapes, other files the icon for their kind.
+ * with a tick, a page the page icon, a design its palette, other files the icon for their kind.
  * Work's folders look as they do in Work: a `tasks` folder its board, a project's folder its project mark,
  * in the folder blue (docs/design.md, "File icons").
  */

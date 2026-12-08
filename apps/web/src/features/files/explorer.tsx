@@ -33,7 +33,7 @@ import {
   TreeRowInput,
   TreeSyncing,
 } from "@otterflo/ui/components/tree";
-import { Add01Icon, ArrowReloadHorizontalIcon, Delete02Icon, Download04Icon, FileAddIcon, File02Icon, FolderAddIcon, HistoryIcon, HugeiconsIcon, Link01Icon, MoreHorizontalIcon, StarIcon, SmileIcon, StarOffIcon, PencilEdit02Icon, Upload01Icon, UserMultipleIcon, ArrowUpRight01Icon, PaintBoardIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowReloadHorizontalIcon, Delete02Icon, Download04Icon, FileAddIcon, File02Icon, FolderAddIcon, HistoryIcon, HugeiconsIcon, Link01Icon, MoreHorizontalIcon, StarIcon, SmileIcon, StarOffIcon, PencilEdit02Icon, Upload01Icon, UserMultipleIcon, ArrowUpRight01Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -60,7 +60,7 @@ import { compactId, readableSlug } from "@/lib/links";
 import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
 import { openRowMenu } from "@/features/side-panel/row-menu";
 import { favoriteTarget } from "@/features/side-panel/favorite-target";
-import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
+import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
 import { FolderIconDialog, ItemIcon, iconNodeId } from "@/features/icons";
@@ -1058,7 +1058,7 @@ function ExplorerMenu({
         </DropdownMenuItem>
         {design ? (
           <DropdownMenuItem onClick={() => onOpenInDesign(node)}>
-            <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.5} />
+            <DesignIcon tone="plain" />
             Open in Design
             <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
           </DropdownMenuItem>

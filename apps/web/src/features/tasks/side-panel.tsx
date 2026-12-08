@@ -34,8 +34,9 @@ const OPEN = new Set<string>(OPEN_STATUSES);
 /**
  * Tasks' side panel (W13; 2026-12-08 the frame every activity has): My tasks, All tasks and All
  * projects pinned with their counts, then Your projects (those the person leads), Favorites (starred
- * projects and tasks) and Teamspaces: each teamspace's Projects, each opening its board, then its
- * own Tasks board. Rows are boards and projects, never single tasks.
+ * projects and tasks) and Teamspaces: each teamspace's projects under a "Projects" label, each
+ * opening its board, then under "Not in a project" its own Tasks board. Rows are boards and
+ * projects, never single tasks.
  */
 export function TasksSidePanel() {
   const { workspace } = useActiveWorkspace();
@@ -166,10 +167,6 @@ function useTeamspaceNodes(location: TasksLocation, viewedTeamId: string | null)
         {
           item: () => ({ key: "", label: "", icon: null }),
           project: ({ project }) => projectRow(project, location, () => void navigate(at.project(project))),
-          projectsOpen: (team) => ({
-            onOpen: () => void navigate(at.teamProjects(team)),
-            selected: location.view === "team-projects" && location.teamId === team.id,
-          }),
           teamMeta: (group) => (tasks.data ? <MetaCount value={group.count} /> : null),
           hasAny: (group) => group.count > 0 || group.projects.length > 0,
           extra: (group) => [

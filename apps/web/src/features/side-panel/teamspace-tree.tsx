@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { Team } from "@/lib/api/types";
 import { TeamFolderSquare } from "@/features/files/file-icon";
-import { ProjectIcon } from "@/features/tasks/work-icons";
 import { MetaCount } from "./activity-side-panel";
 import type { PanelNode } from "./panel-tree";
 import type { ProjectGroup, TeamspaceGroup } from "./teamspace-groups";
@@ -11,15 +10,19 @@ export const NOTHING_YET = "Nothing yet";
 
 export type TeamLike = Pick<Team, "id" | "name" | "color" | "icon"> & Partial<Pick<Team, "customIcon" | "isGeneral">>;
 
-/** A row's key for a teamspace, its Projects group and a project, the same on every activity. */
+/** The labels over a teamspace's projects and over the rest. */
+export const PROJECTS_LABEL = "Projects";
+export const NOT_IN_A_PROJECT = "Not in a project";
+
+/** A row's key for a teamspace and a project, the same on every activity. */
 export const teamKey = (teamId: string) => `team:${teamId}`;
-export const projectsKey = (teamId: string) => `projects:${teamId}`;
 export const projectKey = (projectId: string) => `project:${projectId}`;
 
 /**
  * The Teamspaces section's rows (2026-12-08): each teamspace (its square, medium; gray with a 0 and
- * "Nothing yet" inside when it holds nothing of the activity's kind), then its Projects with each
- * project, then its items in no project, then the activity's own rows (`extra`: Tasks' board).
+ * "Nothing yet" inside when it holds nothing of the activity's kind), then, under a "Projects"
+ * label, each project with its items, then, under "Not in a project", its other items and the
+ * activity's own rows (`extra`: Tasks' board). A label shows only over something.
  */
 export function teamspaceNodes<T extends TeamLike, P, I>(
   groups: readonly TeamspaceGroup<T, P, I>[],
@@ -33,30 +36,23 @@ export function teamspaceNodes<T extends TeamLike, P, I>(
     teamSelected?: (team: T) => boolean;
     /** Rows after the teamspace's items (Tasks: its board). */
     extra?: (group: TeamspaceGroup<T, P, I>) => PanelNode[];
-    /** What a click on Projects opens (Tasks: the teamspace's projects page); left out, it opens and closes. */
-    projectsOpen?: (team: T) => { onOpen: () => void; selected: boolean } | undefined;
-    /** The Projects group's meta: how many projects, by default. */
-    projectsMeta?: (group: TeamspaceGroup<T, P, I>) => ReactNode;
     /** Whether the teamspace holds something of the kind, for the gray; its count by default. */
     hasAny?: (group: TeamspaceGroup<T, P, I>) => boolean;
   },
 ): PanelNode[] {
   return groups.map((group) => {
     const { team } = group;
+    // "Projects" and "Not in a project" are labels over the rows, not a folder (Home's tree keeps the real one).
     const children: PanelNode[] = [];
     if (group.projects.length > 0) {
-      const projectsPage = render.projectsOpen?.(team);
-      children.push({
-        onOpen: projectsPage?.onOpen,
-        selected: projectsPage?.selected,
-        key: projectsKey(team.id),
-        label: "Projects",
-        icon: <ProjectIcon />,
-        meta: render.projectsMeta ? render.projectsMeta(group) : <MetaCount value={group.projects.length} />,
-        children: group.projects.map((project) => render.project(project, team)),
-      });
+      children.push({ key: `heading:projects:${team.id}`, label: PROJECTS_LABEL, icon: null, heading: true });
+      children.push(...group.projects.map((project) => render.project(project, team)));
     }
-    children.push(...group.items.map(render.item), ...(render.extra?.(group) ?? []));
+    const rest = [...group.items.map(render.item), ...(render.extra?.(group) ?? [])];
+    if (rest.length > 0) {
+      children.push({ key: `heading:rest:${team.id}`, label: NOT_IN_A_PROJECT, icon: null, heading: true });
+      children.push(...rest);
+    }
     const any = render.hasAny ? render.hasAny(group) : group.count > 0 || group.projects.length > 0;
     return {
       key: teamKey(team.id),
@@ -73,17 +69,13 @@ export function teamspaceNodes<T extends TeamLike, P, I>(
   });
 }
 
-/** Which rows start open: the teamspaces holding something, their Projects, and each project. */
+/** Which rows start open: the teamspaces holding something, and each project with something inside. */
 export function defaultOpenKeys(nodes: readonly PanelNode[]): string[] {
   const keys: string[] = [];
   for (const node of nodes) {
     if (node.muted || !node.children) continue;
     keys.push(node.key);
-    for (const child of node.children) {
-      if (!child.key.startsWith("projects:")) continue;
-      keys.push(child.key);
-      for (const project of child.children ?? []) if (project.children?.length) keys.push(project.key);
-    }
+    for (const child of node.children) if (child.key.startsWith("project:") && child.children?.length) keys.push(child.key);
   }
   return keys;
 }

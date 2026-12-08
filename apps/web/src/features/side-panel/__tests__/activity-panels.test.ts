@@ -13,6 +13,7 @@ import {
 } from "../sections";
 import { expandableKeys, visibleLines, type PanelNode } from "../panel-tree";
 import { groupByTeamspace, projectOfPath } from "../teamspace-groups";
+import { defaultOpenKeys, teamspaceNodes } from "../teamspace-tree";
 
 /* Every activity's side panel keeps its own section order and collapsed sections in the one UI settings document. */
 
@@ -97,6 +98,55 @@ describe("the Teamspaces grouping", () => {
     expect(projectOfPath("/Marketing/projects/Spring launch/hero", folders)?.id).toBe("p1");
     expect(projectOfPath("/marketing/projects/spring/x", folders)?.id).toBe("p2");
     expect(projectOfPath("/Marketing/notes.md", folders)).toBeNull();
+  });
+});
+
+describe("the Teamspaces rows", () => {
+  const team = (id: string, name: string) => ({ id, name, color: "indigo", icon: "home" }) as Parameters<typeof teamspaceNodes>[0][number]["team"];
+  const render = {
+    item: (item: { id: string }) => ({ key: `item:${item.id}`, label: item.id, icon: null }),
+    project: ({ project, items }: { project: { id: string; name: string }; items: { id: string }[] }) => ({
+      key: `project:${project.id}`,
+      label: project.name,
+      icon: null,
+      children: items.map((item) => ({ key: `item:${item.id}`, label: item.id, icon: null })),
+    }),
+  };
+
+  it("labels the projects and what's in no project, and leaves out a label over nothing", () => {
+    const grouped = groupByTeamspace(
+      [team("a", "Marketing"), team("b", "Sales"), team("c", "Ops")],
+      [{ id: "p1", teamId: "a", name: "Spring launch" }, { id: "p2", teamId: "b", name: "Q4" }],
+      [
+        { id: "d1", teamId: "a", projectId: "p1" },
+        { id: "d2", teamId: "a", projectId: null },
+        { id: "d3", teamId: "b", projectId: "p2" },
+      ],
+      (item) => ({ teamId: item.teamId, projectId: item.projectId }),
+    );
+    const nodes = teamspaceNodes(grouped.teams, render);
+    const open = new Set(defaultOpenKeys(nodes));
+    const text = visibleLines(nodes, new Set([...open, "team:c"])).map((line) =>
+      line.type === "node" ? `${line.depth}:${line.node.label}` : `${line.depth}:${line.type === "heading" ? "—" : ""}${line.text}`,
+    );
+    expect(text).toEqual([
+      "0:Marketing",
+      "1:—Projects",
+      "1:Spring launch",
+      "2:d1",
+      "1:—Not in a project",
+      "1:d2",
+      "0:Sales",
+      "1:—Projects",
+      "1:Q4",
+      "2:d3",
+      "0:Ops",
+      "1:Nothing yet",
+    ]);
+    // Labels aren't rows: a project's parent is its teamspace.
+    const q4 = visibleLines(nodes, open).find((line) => line.type === "node" && line.node.label === "Q4");
+    expect(q4).toMatchObject({ parent: "team:b" });
+    expect(open.has("project:p1")).toBe(true);
   });
 });
 
