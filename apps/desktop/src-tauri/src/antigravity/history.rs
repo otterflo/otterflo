@@ -151,7 +151,7 @@ pub fn error_message(device: &str, said: &str) -> String {
     format!("Antigravity on {device} stopped this turn because of an error: {}", crate::mac_runs::rules::clip(said, 300))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use chrono::FixedOffset;
 

@@ -238,7 +238,7 @@ pub fn own_agy(path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 

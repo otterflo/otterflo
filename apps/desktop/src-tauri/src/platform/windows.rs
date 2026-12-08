@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::accounts::keychain::SecretStore;
@@ -210,8 +210,11 @@ impl Power for ExecutionState {
         std::thread::Builder::new()
             .name("otterflo-keep-awake".into())
             .spawn(move || {
-                let previous = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
-                let _ = started.send(previous.0 != 0);
+                // It answers the state before, which a new thread may not have: set it twice, and the
+                // second answer is the first's state, or 0 when Windows refused.
+                unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+                let now = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+                let _ = started.send(now.0 != 0);
                 // Released, the app gone, or the backstop passed.
                 let _ = released.recv_timeout(timeout);
                 unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
@@ -352,10 +355,6 @@ impl crate::platform::login::StartAtLogin for RunKey {
         Ok(())
     }
 }
-
-/// Unused handle type kept for symmetry with the other OSes' modules.
-#[allow(dead_code)]
-type Unused = HANDLE;
 
 #[cfg(test)]
 mod tests {

@@ -106,7 +106,7 @@ pub fn google_url(text: &str) -> bool {
         && url::Url::parse(text).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("accounts.google.com") && url.path().starts_with("/o/oauth2/"))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 

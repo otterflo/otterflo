@@ -400,7 +400,10 @@ impl AppState {
         let path = crate::hook_protocol::normalize(Path::new(path));
         self.place_of(&path).await?;
         let folder = if path.is_dir() { path.clone() } else { path.parent().map(Path::to_path_buf).unwrap_or(path.clone()) };
-        let status = tokio::process::Command::new("/usr/bin/open")
+        if crate::platform::OS != crate::platform::Os::Macos {
+            return crate::platform::open_terminal(&folder, None).map_err(|error| BridgeError::new("failed", error.to_string()));
+        }
+        let status = crate::platform::command("/usr/bin/open")
             .args(["-a", "Terminal", "--"])
             .arg(&folder)
             .stdin(std::process::Stdio::null())

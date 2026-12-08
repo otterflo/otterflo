@@ -2602,7 +2602,7 @@ pub mod tests {
         assert_eq!(*h.io.signed_out.lock().unwrap(), 1);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn starts_agy_in_the_accounts_profile_with_a_clean_environment_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();

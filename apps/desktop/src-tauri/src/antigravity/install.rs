@@ -229,7 +229,7 @@ async fn check(bin: &Path, version: &str, staging: &Path, base: &Path, path_var:
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::sync::{Arc, Mutex};
 

@@ -335,6 +335,74 @@ pub async fn reveal(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Opens a terminal window in `folder` (Windows and Linux), running `program` there when given
+/// (`claude`, for Open in Claude Code), else the person's shell. The folder is the new window's
+/// working folder, never part of a command line. Windows: PowerShell in a console of its own
+/// (Windows Terminal when it is the default terminal). Linux: the desktop's terminal, the first of
+/// the usual ones found on `PATH`.
+pub fn open_terminal(folder: &Path, program: Option<&str>) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let powershell = system32("WindowsPowerShell").join("v1.0").join("powershell.exe");
+        let mut terminal = std::process::Command::new(powershell);
+        terminal.arg("-NoExit");
+        if let Some(program) = program {
+            terminal.args(["-Command", program]);
+        }
+        terminal.current_dir(folder).creation_flags(CREATE_NEW_CONSOLE).spawn()?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let path = std::env::var("PATH").ok();
+        // Each terminal and how it is told the program to run.
+        let terminals: [(&str, &[&str]); 10] = [
+            ("x-terminal-emulator", &["-e"]),
+            ("gnome-terminal", &["--"]),
+            ("ptyxis", &["--"]),
+            ("kgx", &["--"]),
+            ("konsole", &["-e"]),
+            ("xfce4-terminal", &["-x"]),
+            ("tilix", &["-e"]),
+            ("alacritty", &["-e"]),
+            ("kitty", &[]),
+            ("xterm", &["-e"]),
+        ];
+        for (name, run) in terminals {
+            let Some(found) = find_program(path.as_deref(), name, &[], is_executable) else { continue };
+            let mut terminal = std::process::Command::new(found);
+            if let Some(program) = program {
+                terminal.args(run).arg(program);
+            }
+            terminal.current_dir(folder).stdin(std::process::Stdio::null()).spawn()?;
+            return Ok(());
+        }
+        anyhow::bail!("No terminal was found. Install one, such as GNOME Terminal or Konsole.")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (folder, program);
+        anyhow::bail!("the Mac opens Terminal through claude_code::open")
+    }
+}
+
+/// Opens `folder` in an editor's own command (`code`, `cursor`) found on `PATH` (Windows and
+/// Linux; also VS Code's own install folder on Windows). The folder is one argument.
+pub fn open_editor(command_name: &str, label: &str, folder: &Path) -> anyhow::Result<()> {
+    let mut places = Vec::new();
+    if OS == Os::Windows
+        && let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|dir| dir.is_absolute())
+    {
+        places.push(local.join("Programs").join("Microsoft VS Code").join("bin").join(format!("{command_name}.cmd")));
+        places.push(local.join("Programs").join("cursor").join("resources").join("app").join("bin").join(format!("{command_name}.cmd")));
+    }
+    let editor = find_program(std::env::var("PATH").ok().as_deref(), command_name, &places, is_executable)
+        .ok_or_else(|| anyhow::anyhow!("Couldn't find {label}'s `{command_name}` command. Install {label}, or add its command to your PATH."))?;
+    std_command(editor).arg(folder).stdin(std::process::Stdio::null()).spawn()?;
+    Ok(())
+}
+
 /// The computer's name, as people know it: the Mac's from System Settings › Sharing; Windows'
 /// (`COMPUTERNAME`); on Linux the pretty host name when set, else the host name.
 pub fn device_name() -> String {

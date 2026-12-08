@@ -533,7 +533,7 @@ impl MacRuns {
             (Some(_), _, _) => "connecting",
         };
         let user = user_of(key);
-        let agents: Vec<AgentView> = Harness::ALL.into_iter().map(|harness| self.agent_view(harness, user)).collect();
+        let agents: Vec<AgentView> = Harness::ALL.into_iter().filter(|harness| harness.on_this_os()).map(|harness| self.agent_view(harness, user)).collect();
         let claude = &agents[0];
         let claude_code = ClaudeView {
             installed: claude.installed,

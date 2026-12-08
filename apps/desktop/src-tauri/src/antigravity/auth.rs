@@ -313,7 +313,7 @@ pub async fn sign_out(launch: &Launch) -> Result<(), AuthError> {
     result.map(|_| ()).map_err(|error| AuthError::new("sign_in_failed", format!("Antigravity didn't sign out: {}", crate::mac_runs::rules::clip(&error.message, 300))))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "macos"))]
 pub mod tests {
     use std::path::Path;
 

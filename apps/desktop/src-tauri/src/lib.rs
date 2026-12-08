@@ -203,11 +203,10 @@ pub fn run() {
                 if let (Some(login), Some(app_path)) = (platform::login::for_this_os(&config.home), platform::login::app_path()) {
                     platform::login::settle(login.as_ref(), &config.data_dir, &app_path);
                 }
-                // `otterflo://` links: the installers register them; an AppImage (and a build run
-                // from a folder) registers itself, for this user.
-                if (std::env::var_os("APPIMAGE").is_some() || cfg!(debug_assertions) || cfg!(windows))
-                    && let Err(error) = app.deep_link().register_all()
-                {
+                // `otterflo://` links, for this user, pointing at this app: the installers register
+                // them too, but an AppImage (or a build run from a folder) has no installer, and the
+                // browser's sign-in comes back through them.
+                if let Err(error) = app.deep_link().register_all() {
                     tracing::warn!("otterflo:// links: {error}");
                 }
                 if let Some(listener) = instance {

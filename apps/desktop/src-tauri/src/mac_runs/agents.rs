@@ -142,6 +142,12 @@ impl Harness {
     /// Every agent a Mac runs, in D19's order.
     pub const ALL: [Harness; 3] = [Harness::ClaudeCode, Harness::Codex, Harness::Antigravity];
 
+    /// Whether this computer's app offers it: Antigravity is the Mac's only, for now (its pinned
+    /// `agy` and its sign-in are the Mac's).
+    pub fn on_this_os(self) -> bool {
+        self != Harness::Antigravity || cfg!(target_os = "macos")
+    }
+
     /// The harness id, as the API and the heartbeat name it.
     pub fn id(self) -> &'static str {
         match self {

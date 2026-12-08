@@ -316,8 +316,11 @@ jobs:
       - name: Check the packages
         if: runner.os == 'Linux'
         run: |
-          dpkg-deb --contents "$RUNNER_TEMP"/installers/*.deb | grep -E '/usr/bin/(otterflo-desktop|otterflo-hook|otterflo-mcp)$'
-          dpkg-deb --field "$RUNNER_TEMP"/installers/*.deb Package Version Depends
+          dpkg-deb --contents "$RUNNER_TEMP"/installers/*.deb | tee "$RUNNER_TEMP/deb-contents"
+          for helper in otterflo-hook otterflo-mcp; do
+            grep -qE "usr/bin/$helper\$" "$RUNNER_TEMP/deb-contents" || { echo "::error::the .deb has no usr/bin/$helper"; exit 1; }
+          done
+          dpkg-deb --field "$RUNNER_TEMP"/installers/*.deb Package Version Depends Recommends
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
