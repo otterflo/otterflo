@@ -19,7 +19,7 @@ import { tasksUi } from "@/features/tasks/tasks-ui";
 const link =
   "rounded-sm text-[13px] leading-[18px] font-medium text-foreground outline-none hover:text-primary focus-visible:text-primary disabled:pointer-events-none disabled:text-muted-foreground";
 
-export function StartLinks({ lead, folderId, teamId }: { lead: string; folderId: string | null; teamId?: string | null }) {
+export function StartLinks({ lead, folderId, teamId, className }: { lead: string; folderId: string | null; teamId?: string | null; className?: string }) {
   const state = useTreeState();
   const actions = useFileActions();
   const canWrite = useCanWrite();
@@ -36,7 +36,7 @@ export function StartLinks({ lead, folderId, teamId }: { lead: string; folderId:
   };
 
   return (
-    <nav aria-label="Start something" className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2">
+    <nav aria-label="Start something" className={cn("flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2", className)}>
       <span className="text-[13px] leading-[18px] text-muted-foreground">{lead}</span>
       <button type="button" className={link} disabled={!folder} onClick={guard((parentId) => void actions.create(parentId, freeName(state, parentId, NEW_PAGE_NAME), "file"))}>
         Doc
