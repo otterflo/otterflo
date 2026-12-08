@@ -11,7 +11,10 @@ use std::sync::{Arc, Mutex};
 
 use otterflo_desktop::folders::git::Git;
 use otterflo_desktop::mac_runs::client::Client;
-use otterflo_desktop::mac_runs::repos::{self, CaughtUp, GitOnly, PullRequest, PullRequests, RepoHome, RepoSetup, RunRepo, Verdict, WorktreeRecord, WorktreeStore};
+use otterflo_desktop::mac_runs::repos::{self, CaughtUp, GitOnly, PullRequest, PullRequests, RepoHome, RepoSetup, RunRepo, WorktreeRecord, WorktreeStore};
+#[cfg(unix)]
+use otterflo_desktop::mac_runs::repos::Verdict;
+#[cfg(unix)]
 use otterflo_desktop::mac_runs::rules::tool_ref;
 use serde_json::{Value, json};
 
@@ -191,6 +194,7 @@ fn edit(path: &Path) -> Value {
     json!({ "toolCallId": "e1", "kind": "edit", "locations": [{ "path": path }] })
 }
 
+#[cfg(unix)]
 fn command(command: &str, cwd: Option<&Path>) -> Value {
     match cwd {
         Some(cwd) => json!({ "toolCallId": "c1", "kind": "execute", "rawInput": { "command": command, "cwd": cwd } }),
@@ -582,6 +586,7 @@ async fn a_chat_starts_with_no_branch_and_makes_it_at_its_first_edit_telling_the
     assert_eq!(place.run(&link, &["status", "--porcelain"]), "");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_command_that_would_commit_or_push_makes_the_branch_first() {
     let Some(place) = place() else { return };
@@ -636,6 +641,7 @@ async fn a_command_that_would_commit_or_push_makes_the_branch_first() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_agent_cant_make_or_switch_branches_in_a_worktree() {
     let Some(place) = place() else { return };
