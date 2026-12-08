@@ -29,7 +29,7 @@ import { filesStore, useFilesState } from "./files-store";
 import { FirstRun } from "./first-run";
 import { validateAskSearch, type AskSearch } from "@/features/home/ask";
 import { FilesHome } from "./home/home-page";
-import { workbenchView } from "./home/home-tab";
+import { isHome, workbenchView } from "./home/home-tab";
 import { useFileActions } from "./use-file-actions";
 import { useTeamsByRoot } from "./use-teams";
 
@@ -130,11 +130,13 @@ export type Panes = readonly ["chat"] | readonly ["file"] | readonly ["chat", "f
 
 /**
  * What the workbench shows (3T06-0, 3TJ2-0): with no file open, the chat alone; the file alone
- * while the chat is closed; the chat alone while the file panel is; else both, the chat in the
- * center with the file at the right, or swapped (`chatSide: "right"`).
+ * while the chat is closed, or no chat tab is open (`hasChat: false`); the chat alone while the
+ * file panel is; else both, the chat in the center with the file at the right, or swapped
+ * (`chatSide: "right"`). With neither open the workbench shows Home (./home/home-tab.ts).
  */
-export function panesOf(layout: Pick<Layout, "maximized" | "fileHidden">, chatSide: ChatSide, hasFile: boolean): Panes {
+export function panesOf(layout: Pick<Layout, "maximized" | "fileHidden">, chatSide: ChatSide, hasFile: boolean, hasChat = true): Panes {
   if (!hasFile) return ["chat"];
+  if (!hasChat) return ["file"];
   if (layout.maximized) return ["file"];
   if (layout.fileHidden) return ["chat"];
   return swappedOf(chatSide) ? ["file", "chat"] : ["chat", "file"];
@@ -304,6 +306,18 @@ export function FilesWorkbench() {
     } else if (urlChat !== chatTabs.tabs.active) chatTabStore.open(urlChat);
   }, [urlChat]);
   const activeChat = chatTabs.tabs.active === NEW_CHAT ? null : chatTabs.tabs.active;
+  // No chat tab open (all closed): no chat column. The address can still name one, which opens it.
+  const hasChat = Boolean(urlChat) || chatTabs.tabs.tabs.length > 0;
+  // The last file closed while chats are open: the chat takes the whole width, not Home. Home
+  // itself (+ New, the workspace's address) takes the tab out of view on purpose and selects Home.
+  const hadFile = useRef(files.tabs.active !== null);
+  useEffect(() => {
+    const had = hadFile.current;
+    hadFile.current = files.tabs.active !== null;
+    if (!had || files.tabs.active !== null || urlChat || isHome(files.selectedId)) return;
+    const tab = chatTabStore.getSnapshot().tabs.active;
+    if (tab) showChatTab(tab);
+  }, [files.tabs.active]);
   const shownChat = urlChat === NEW_CHAT ? null : urlChat && urlChat !== chatTabs.tabs.active ? urlChat : activeChat;
   /** Puts the tab in view (a chat, or `NEW_CHAT`) in the address. */
   const showChatTab = (id: string | null) =>
@@ -367,6 +381,8 @@ export function FilesWorkbench() {
         else chatTabStore.openNew();
         showChatTab(chatId ?? NEW_CHAT);
       }}
+      // A deleted chat (or one gone from reach) closes its tab rather than leaving a New chat.
+      onChatGone={(chatId) => chatTabActions.onClose([chatId])}
       tabs={<ChatTabStrip {...chatTabActions} />}
     />
   );
@@ -382,7 +398,7 @@ export function FilesWorkbench() {
 
   // The chat's ✕ beside a file closes it: the file takes the whole width (3T06-0).
   const closableChat = editor ? <ChatCloseContext.Provider value={() => setLayout(closeChat)}>{chat}</ChatCloseContext.Provider> : chat;
-  const panes = panesOf(layout, chatSide, editor !== null);
+  const panes = panesOf(layout, chatSide, editor !== null, hasChat);
   let content: ReactNode;
   if (panes.length === 1 && panes[0] === "file") {
     // The chat column isn't mounted here, so this keeps ⌘. stopping the chat's run.

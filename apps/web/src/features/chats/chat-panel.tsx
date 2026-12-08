@@ -93,6 +93,7 @@ export function ChatPanel({
   setChatId,
   where = "files",
   tabs,
+  onChatGone,
 }: ChatPanelProps & {
   /** Beside the files (the workbench's column) or on the Chats page, wider and with a page scope. */
   where?: "files" | "chats";
@@ -429,7 +430,7 @@ export function ChatPanel({
           runActivity={`${latest ?? ""}:${running ? "on" : "off"}`}
           working={running}
           chat={chat.data ?? null}
-          onDeleted={() => setChatId(null)}
+          onDeleted={() => (onChatGone && chatId ? onChatGone(chatId) : setChatId(null))}
           tabs={where === "files" ? tabs : undefined}
         />
       )}
