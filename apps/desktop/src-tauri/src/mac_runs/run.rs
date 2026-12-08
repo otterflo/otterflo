@@ -2882,6 +2882,7 @@ pub mod tests {
         Some((Arc::new(repos), git, own))
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn keeps_a_repos_own_folder_out_of_reach_and_lets_the_conversations_push_go() {
         let dir = tempfile::tempdir().unwrap();
@@ -3023,6 +3024,7 @@ pub mod tests {
         .unwrap()
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_chats_first_edit_makes_its_branch_tells_the_api_once_and_the_agent_cant_branch() {
         let dir = tempfile::tempdir().unwrap();

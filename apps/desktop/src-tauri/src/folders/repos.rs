@@ -490,6 +490,7 @@ mod tests {
         assert!(!root.join("Development/mobile").exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_set_clones_checks_and_waits_for_try_again() {
         let dir = tempfile::tempdir().unwrap();
