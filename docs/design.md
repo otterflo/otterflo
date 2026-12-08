@@ -16,7 +16,7 @@ One blue runs the product: buttons, links, selection and agents. Navy ink on whi
 | Muted text | `--muted-foreground` | `#5B6478` | Secondary text and metadata (5.9:1 on white) |
 | Primary | `--primary` | `#1559E8` | Buttons, links (`--link`), the selected tab, selection outlines, agents. White text on it is 5.8:1 |
 | Primary hover | `--primary-hover` | `#0F4BCB` | Hover and keyboard focus on filled controls |
-| Tint | `--tint` | `#EAF1FE` with `--tint-foreground` `#1559E8` | Selected rows and the open activity |
+| Tint | `--tint` | `#EAF1FE` with `--tint-foreground` `#1559E8` (`--selected-foreground` on selected rows) | Selected rows and the open activity |
 | Electric blue | `--otterflo-blue` | `#1F6BFF` | Brand moments only, never a control |
 
 Status colors stay as they were: destructive `#C10007`, success `#15803D`, warning `#A16207` (always with a warning-triangle icon) and the Important violet `--important` `#6D28D9`.
@@ -44,7 +44,7 @@ Dark mode is a navy ground with the same roles:
 | Primary | `#1F6BFF` with white text | Filled buttons and controls |
 | Primary hover and focus | `#3D80FF` | One shade lighter |
 | Link | `#7FA6FF` | Links, blue text, and the halftone sea's dots |
-| Tint | `#15306A` with `#A9C4FF` text | Selected rows |
+| Tint | `#15306A` with the foreground `#F2F4F8` on it (`--selected-foreground`; no blue text in dark) | Selected and current rows, the open activity, the side panel's New |
 | Important | `#C4B5FD` | The Important callout's label and icon |
 | Destructive | `#FA695C` | Warm red for text and icons |
 
@@ -172,7 +172,7 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 
 Labels are sentence case in Inter. No uppercase, letter-spaced or monospace labels.
 
-Selection never changes weight. A selected row, tab, menu item or activity shows it with color and its background (blue text on the tint, or a check); its text keeps the weight it has when not selected, so nothing shifts when the selection moves.
+Selection never changes weight. A selected row, tab, menu item or activity shows it with color and its background (blue text on the tint in light, the foreground on the tint in dark, or a check); its text keeps the weight it has when not selected, so nothing shifts when the selection moves.
 
 ## Sizes and density
 

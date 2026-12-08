@@ -498,7 +498,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button group/menu-button flex w-full items-center gap-1.5 overflow-hidden rounded-sm text-left text-sidebar-foreground outline-hidden transition-[width,height,padding,background-color] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-has-data-[sidebar=menu-badge]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-[7px]! group-data-[collapsible=icon]:[&>svg]:size-4.5 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-tint-foreground data-active:hover:bg-tint [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-tint-foreground [&>span:last-child]:truncate",
+  "peer/menu-button group/menu-button flex w-full items-center gap-1.5 overflow-hidden rounded-sm text-left text-sidebar-foreground outline-hidden transition-[width,height,padding,background-color] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-has-data-[sidebar=menu-badge]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-[7px]! group-data-[collapsible=icon]:[&>svg]:size-4.5 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-selected-foreground data-active:hover:bg-tint [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-selected-foreground [&>span:last-child]:truncate",
   {
     variants: {
       variant: {
@@ -615,7 +615,7 @@ function SidebarMenuBadge({
       data-slot="sidebar-menu-badge"
       data-sidebar="menu-badge"
       className={cn(
-        "pointer-events-none absolute top-[5px] right-2 flex h-4 min-w-4 items-center justify-end text-xs text-muted-foreground tabular-nums select-none group-data-[collapsible=icon]:hidden peer-data-[size=sm]/menu-button:top-1 peer-data-[size=lg]/menu-button:top-2 peer-data-active/menu-button:text-tint-foreground",
+        "pointer-events-none absolute top-[5px] right-2 flex h-4 min-w-4 items-center justify-end text-xs text-muted-foreground tabular-nums select-none group-data-[collapsible=icon]:hidden peer-data-[size=sm]/menu-button:top-1 peer-data-[size=lg]/menu-button:top-2 peer-data-active/menu-button:text-selected-foreground",
         className
       )}
       {...props}
@@ -706,7 +706,7 @@ function SidebarMenuSubButton({
     props: mergeProps<"a">(
       {
         className: cn(
-          "peer/menu-button flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm pr-2 pl-1.5 text-sidebar-foreground outline-hidden transition-colors group-data-[collapsible=icon]:hidden group-has-data-[sidebar=menu-badge]/menu-sub-item:pr-8 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:h-[26px] data-[size=md]:text-sm data-[size=sm]:h-6 data-[size=sm]:text-xs data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-tint-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-tint-foreground",
+          "peer/menu-button flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm pr-2 pl-1.5 text-sidebar-foreground outline-hidden transition-colors group-data-[collapsible=icon]:hidden group-has-data-[sidebar=menu-badge]/menu-sub-item:pr-8 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:h-[26px] data-[size=md]:text-sm data-[size=sm]:h-6 data-[size=sm]:text-xs data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-selected-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-selected-foreground",
           className
         ),
       },

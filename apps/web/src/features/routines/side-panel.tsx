@@ -39,7 +39,7 @@ export function RoutinesSidePanel() {
 
   const count = (value: number, warn = false) =>
     loaded ? (
-      <span className={cn("shrink-0 text-xs tabular-nums", warn && value > 0 ? "text-warning" : "text-muted-foreground group-data-active/menu-button:text-tint-foreground")}>{value}</span>
+      <span className={cn("shrink-0 text-xs tabular-nums", warn && value > 0 ? "text-warning" : "text-muted-foreground group-data-active/menu-button:text-selected-foreground")}>{value}</span>
     ) : null;
 
   return (

@@ -223,7 +223,7 @@ function BrowseRow({ label, icon, count, active, category }: { label: string; ic
       <SidebarMenuButton isActive={active} render={<Link {...at.plugins()} search={{ category }} />}>
         <HugeiconsIcon icon={icon} strokeWidth={1.5} />
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-active/menu-button:text-tint-foreground">{count}</span>
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-active/menu-button:text-selected-foreground">{count}</span>
       </SidebarMenuButton>
     </SidebarMenuItem>
   );

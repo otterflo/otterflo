@@ -13,7 +13,7 @@ import { hasTrafficLights, windowDragRegion } from "./window-chrome";
  * The activity bar (W04; Paper "Left bar icons · first pass"): 60 wide on the sidebar gray. Each
  * item is its 24px icon over its name (10px), 52 wide, 4px apart. The icons are Otterflo's own
  * (lib/activity-icons.ts), Regular weight. The open activity is a tinted tile; its icon takes the
- * blue and fills with a light tint of it, its name the blue at the same weight. Clicking the open activity again hides or shows its side panel. At the bottom,
+ * blue (the foreground in dark) and fills with a light tint of it, its name the same color at the same weight. Clicking the open activity again hides or shows its side panel. At the bottom,
  * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
  * whose menu holds Settings, so bottom activities don't get a button of their own.
  *
@@ -89,7 +89,7 @@ function NoSidePanel() {
 /** An activity bar item: icon over name, 52 wide, tinted while open (`data-active`). Other items in the bar use it too. */
 export const activityItemClass = cn(
   "flex w-[52px] flex-col items-center gap-1 rounded-lg px-0.5 pt-2 pb-1.5 text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
-  "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
+  "data-active:bg-tint data-active:text-selected-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
 );
 
 function ActivityBarItem({

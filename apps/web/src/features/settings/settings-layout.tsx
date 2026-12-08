@@ -184,18 +184,18 @@ function NavLink({ item, count }: { item: NavItem; count?: number }) {
     <Link
       {...at.settings(item.page)}
       activeOptions={item.exact ? { exact: true } : undefined}
-      className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover"
+      className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-selected-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover"
     >
       {item.logo ?? (
         <HugeiconsIcon
           icon={item.icon}
           strokeWidth={1.5}
           aria-hidden
-          className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-tint-foreground"
+          className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-selected-foreground"
         />
       )}
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
-      {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-tint-foreground">{count}</span> : null}
+      {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-selected-foreground">{count}</span> : null}
     </Link>
   );
 }

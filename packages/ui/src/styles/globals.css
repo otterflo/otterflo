@@ -60,6 +60,8 @@
   /* Selected rows (file tree, lists). */
   --color-tint: var(--tint);
   --color-tint-foreground: var(--tint-foreground);
+  /* Text and icons on a selected or current row: the tint's blue in light, plain foreground in dark (no blue text there). */
+  --color-selected-foreground: var(--selected-foreground);
   /* A selected row with keyboard focus: one shade from the tint. */
   --color-tint-hover: var(--tint-hover);
   /* The halftone sea while an agent works: the primary, like every agent mark. */
@@ -187,6 +189,7 @@
 
   --tint: #eaf1fe;
   --tint-foreground: #1559e8;
+  --selected-foreground: var(--tint-foreground);
   --tint-hover: #dce7fd;
   /*
    * Agents are the primary blue (docs/design.md, "Agents"): the sparkle, the dot and spinner, the
@@ -298,6 +301,7 @@
 
   --tint: #15306a;
   --tint-foreground: #a9c4ff;
+  --selected-foreground: var(--foreground);
   --tint-hover: #1b3a7d;
   --agent: var(--primary);
   --agent-tint: var(--tint);
