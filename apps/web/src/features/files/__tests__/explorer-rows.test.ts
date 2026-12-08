@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { childrenOf, emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
-import { explorerRows, type ExplorerRow } from "../explorer-rows";
+import { dropFolderOf, explorerRows, type ExplorerRow } from "../explorer-rows";
 
 /*
  * The side panel's trees show the folders as they are on disk (contracts/side-panel.md): in a
@@ -34,7 +34,18 @@ const tree = loadTree(
   ]),
 );
 
-const ids = (rows: ExplorerRow[]) => rows.map((row) => (row.type === "node" ? row.node.id : row.type === "plugins" ? `plugins:${row.root.id}` : `create:${row.parentId}`));
+const ids = (rows: ExplorerRow[]) =>
+  rows.map((row) =>
+    row.type === "node"
+      ? row.node.id
+      : row.type === "plugins"
+        ? `plugins:${row.root.id}`
+        : row.type === "sources"
+          ? `sources:${row.root.id}`
+          : row.type === "heading"
+            ? `— ${row.heading}`
+            : `create:${row.parentId}`,
+  );
 
 describe("the side panel's trees", () => {
   it("puts a teamspace's Projects and Tasks folders first, then the rest as on disk", () => {
@@ -74,5 +85,69 @@ describe("Add to Favorites in the tree", () => {
     expect(favoriteTarget(tree.nodes.get("q1-md"), tree)?.id).toBe("q1");
     expect(favoriteTarget(tree.nodes.get("s"), tree)).toBeNull();
     expect(favoriteTarget(null, tree)).toBeNull();
+  });
+});
+
+describe("a teamspace's Projects and Not in a project labels in Home's tree", () => {
+  const labeled = { pluginsFor: () => true, sourcesFor: () => true, projectLabelsFor: () => true };
+  const teams = loadTree(
+    emptyTree,
+    fullTree([
+      // Marketing: a project, the Tasks folder, a folder and a page.
+      node({ id: "m", name: "Marketing", kind: "folder" }),
+      node({ id: "m-projects", name: "Projects", kind: "folder", parentId: "m", rootId: "m" }),
+      node({ id: "spring", name: "Spring launch", kind: "folder", parentId: "m-projects", rootId: "m" }),
+      node({ id: "spring-md", name: "project.md", parentId: "spring", rootId: "m" }),
+      node({ id: "m-tasks", name: "tasks", kind: "folder", parentId: "m", rootId: "m" }),
+      node({ id: "m-brand", name: "Brand", kind: "folder", parentId: "m", rootId: "m" }),
+      node({ id: "m-plan", name: "plan.md", parentId: "m", rootId: "m" }),
+      // Ops: no Projects folder at all.
+      node({ id: "o", name: "Ops", kind: "folder" }),
+      node({ id: "o-notes", name: "notes.md", parentId: "o", rootId: "o" }),
+      // Studio: an empty Projects folder.
+      node({ id: "st", name: "Studio", kind: "folder" }),
+      node({ id: "st-projects", name: "projects", kind: "folder", parentId: "st", rootId: "st" }),
+      node({ id: "st-brief", name: "brief.md", parentId: "st", rootId: "st" }),
+    ]),
+  );
+  const root = (id: string) => teams.nodes.get(id)!;
+
+  it("draws the Projects folder as the label with its projects one level in, then Not in a project over the rest, Plugins last", () => {
+    const rows = explorerRows(teams, [root("m")], new Set(["m"]), null, labeled);
+    expect(ids(rows)).toEqual(["m", "— projects", "spring", "— rest", "sources:m", "m-tasks", "m-brand", "m-plan", "plugins:m"]);
+    // Projects sit at the teamspace's child depth, as the labels do; a project's own folders stay rows.
+    expect(rows.filter((row) => row.type !== "node" || row.node.id !== "m").every((row) => row.depth === 1)).toBe(true);
+    const open = explorerRows(teams, [root("m")], new Set(["m", "spring"]), null, labeled);
+    expect(ids(open)).toContain("spring-md");
+    expect(open.find((row) => row.type === "node" && row.node.id === "spring-md")).toMatchObject({ depth: 2 });
+  });
+
+  it("lists a teamspace without projects directly, with no labels", () => {
+    expect(ids(explorerRows(teams, [root("o")], new Set(["o"]), null, labeled))).toEqual(["o", "sources:o", "o-notes", "plugins:o"]);
+  });
+
+  it("keeps an empty Projects folder as its plain folder row, with no labels", () => {
+    expect(ids(explorerRows(teams, [root("st")], new Set(["st"]), null, labeled))).toEqual(["st", "sources:st", "st-projects", "st-brief", "plugins:st"]);
+  });
+
+  it("puts a project being named under the Projects label", () => {
+    const rows = explorerRows(teams, [root("m")], new Set(["m"]), { mode: "create", parentId: "m-projects", kind: "folder" }, labeled);
+    expect(ids(rows).slice(0, 4)).toEqual(["m", "— projects", "create:m-projects", "spring"]);
+  });
+
+  it("moves what's dropped on the Projects label into the real Projects folder", () => {
+    const rows = explorerRows(teams, [root("m")], new Set(["m"]), null, labeled);
+    const label = rows.find((row) => row.type === "heading" && row.heading === "projects")!;
+    const rest = rows.find((row) => row.type === "heading" && row.heading === "rest")!;
+    expect(dropFolderOf(teams, label)).toBe("m-projects");
+    expect(dropFolderOf(teams, rest)).toBeNull();
+    // A row drops as before: a folder itself, a file into its folder.
+    expect(dropFolderOf(teams, rows.find((row) => row.type === "node" && row.node.id === "m-brand")!)).toBe("m-brand");
+    expect(dropFolderOf(teams, rows.find((row) => row.type === "node" && row.node.id === "m-plan")!)).toBe("m");
+  });
+
+  it("leaves Private as it is", () => {
+    const rows = explorerRows(tree, [tree.nodes.get(PRIVATE_ROOT)!], new Set(), null, { flatten: true, projectLabelsFor: () => true });
+    expect(rows.some((row) => row.type === "heading")).toBe(false);
   });
 });

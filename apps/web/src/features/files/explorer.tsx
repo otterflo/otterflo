@@ -53,7 +53,11 @@ import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
 import { RepoTreeRows } from "@/features/github/repo-view";
 import { NodeFaces } from "@/features/live/node-faces";
 import { openNewDesign } from "@/features/design/new-design/store";
-import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
+import { currentPath, displayName, fileRole, isDesignNode, isProjectsFolderPath, NEW_PAGE_NAME, PROJECTS_FOLDER_LABEL, renamedName, renameParts } from "./display-name";
+import { TreeHeading } from "@/features/side-panel/panel-tree";
+import { NOT_IN_A_PROJECT } from "@/features/side-panel/teamspace-tree";
+import { tasksUi } from "@/features/tasks/tasks-ui";
+import { ProjectIcon } from "@/features/tasks/work-icons";
 import { explorerRows, isHiddenName, orderedRoots, type ExplorerRow } from "./explorer-rows";
 import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { compactId, readableSlug } from "@/lib/links";
@@ -100,8 +104,9 @@ export type FilesTreeScope = "teams" | "private";
 /**
  * A file tree in the Home side panel (W04; contracts/side-panel.md): the team folders, for the
  * Teamspaces section, or the person's Private files, for Private. The rows are the folders and
- * files as they are on disk; in a teamspace and a project, its Projects and Tasks folders come
- * first, and each open teamspace ends with its Plugins row. Click a file or a design to open it
+ * files as they are on disk; a teamspace draws its Projects folder as the "Projects" label (its
+ * projects right under it, drops and ··· its folder's), then "Not in a project" over the rest, its
+ * Tasks folder first, and ends with its Plugins row. A project's Tasks folder comes first in it. Click a file or a design to open it
  * (⌘↵ on a design opens it full width in Design), a folder to open or close it. Drag to move,
  * drop files from the computer to upload, drag a file out of the browser to save a copy on the
  * computer (Chromium, ./drag-out), right-click or ··· for more. Keys: arrows move, Enter opens,
@@ -140,6 +145,9 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       explorerRows(state, roots, files.expanded, files.edit, {
         flatten: scope === "private",
         pluginsFor: (root) => byRoot.has(root.id),
+        sourcesFor: (root) => !isMyFilesRoot(root),
+        // A teamspace draws its Projects folder as the "Projects" label, as every activity's panel does.
+        projectLabelsFor: (root) => scope === "teams" && !isMyFilesRoot(root),
         showHidden,
       }),
     [state, roots, files.expanded, files.edit, scope, byRoot, showHidden],
@@ -273,7 +281,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   }
 
   // Keyboard: a roving focus over the visible rows, the Plugins rows included (keyed `plugins:<root>`).
-  const keyedRows = rows.flatMap((row): Array<{ key: string; row: Exclude<ExplorerRow, { type: "create" }> }> =>
+  const keyedRows = rows.flatMap((row): Array<{ key: string; row: Extract<ExplorerRow, { type: "node" | "plugins" }> }> =>
     row.type === "node" ? [{ key: row.node.id, row }] : row.type === "plugins" ? [{ key: pluginsRowKey(row.root.id), row }] : [],
   );
   // Home (W139) isn't a row: with it selected, Tab reaches the tree at its first row.
@@ -291,6 +299,12 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     requestAnimationFrame(() => {
       treeRef.current?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(id)}"]`)?.focus();
     });
+  }
+
+  /** The row ← goes to: the nearest folder above that has a row (a project's is its teamspace's, past the Projects label). */
+  function nearestRowAbove(node: TreeNode): string | null {
+    for (let id = node.parentId; id; id = getNode(state, id)?.parentId ?? null) if (keyedRows.some((entry) => entry.key === id)) return id;
+    return null;
   }
 
   /** Teamspace plugins (contracts/side-panel.md): the teamspace's page, at its plugins. */
@@ -354,13 +368,14 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
         if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
         else {
           const next = keyedRows[index + 1]?.row;
-          if (next?.type === "node" && next.node.parentId === node.id) focusRow(next.node.id);
+          // Its first row inside (a teamspace's first project sits under the Projects label).
+          if (next?.type === "node" && next.depth > entry.row.depth) focusRow(next.node.id);
         }
         return;
       case "ArrowLeft":
         event.preventDefault();
         if (node.kind === "folder" && files.expanded.has(node.id)) store.setExpanded(node.id, false);
-        else focusRow(node.parentId);
+        else focusRow(nearestRowAbove(node));
         return;
       case "Enter":
       case " ":
@@ -585,6 +600,29 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                       onCancel={() => store.startEdit(null)}
                     />
                   </TreeRow>
+                ) : row.type === "sources" ? (
+                  // Databases mounted in an open team folder come first in it (W39, features/sources).
+                  <TeamSourceRows key={`sources-${row.root.id}`} rootId={row.root.id} depth={row.depth} />
+                ) : row.type === "heading" ? (
+                  row.heading === "projects" ? (
+                    // The teamspace's real Projects folder, drawn as a label: drops land in it, and its ··· has its actions.
+                    <TreeHeading
+                      key={`heading-projects-${row.root.id}`}
+                      depth={row.depth}
+                      data-node-id={row.folder.id}
+                      dropTarget={dropTargetId === row.folder.id}
+                      onDragOver={(event) => onRowDragOver(event, row.folder)}
+                      onDrop={(event) => onRowDrop(event, row.folder)}
+                      onDragEnd={endDrag}
+                      actions={<LabelMoreButton label="Projects" />}
+                    >
+                      {PROJECTS_FOLDER_LABEL}
+                    </TreeHeading>
+                  ) : (
+                    <TreeHeading key={`heading-rest-${row.root.id}`} depth={row.depth}>
+                      {NOT_IN_A_PROJECT}
+                    </TreeHeading>
+                  )
                 ) : row.type === "plugins" ? (
                   <PluginsRow
                     key={pluginsRowKey(row.root.id)}
@@ -655,7 +693,6 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                       <RepoTreeRows mount={repos.mountOf(row.node)!} depth={row.depth + 1} refName={viewedRef(files.tabs.active, repos.mountOf(row.node)!)} />
                     ) : null}
                     {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
-                    {row.node.parentId === null && !isMyFilesRoot(row.node) && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
                   </Fragment>
                 ),
               )}
@@ -685,6 +722,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                 }}
                 onDelete={(node) => setConfirmDelete(node)}
                 onChangeIcon={(node) => setIconFolder({ id: node.id, name: displayName(node, state) })}
+                onNewProject={(node) => tasksUi.openCreateProject({ teamId: byRoot.get(node.rootId)?.id })}
                 onShare={myFilesRootId ? (node) => (node.rootId === myFilesRootId && node.id !== myFilesRootId ? () => setSharing(node) : null) : undefined}
               />
             </ContextMenuContent>
@@ -938,6 +976,27 @@ function RowMoreButton() {
 }
 
 /**
+ * The Projects label's ···: the Projects folder's menu (the one a right click on the label opens).
+ * Tab reaches it, though arrow keys pass the label by.
+ */
+function LabelMoreButton({ label }: { label: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={`${label} options`}
+      className="flex size-5 shrink-0 items-center justify-center rounded-[4px] bg-sidebar text-muted-foreground outline-none hover:bg-sidebar-border hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
+      onClick={(event) => {
+        event.stopPropagation();
+        openRowMenu(event.currentTarget);
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
+/**
  * Naming in place: Enter or leaving the field saves, Esc cancels. The name before the extension
  * starts selected. A page's field holds its name without ".md", shown small and gray after it
  * (W74): the extension stays on commit.
@@ -1024,6 +1083,7 @@ function ExplorerMenu({
   onDelete,
   onShare,
   onChangeIcon,
+  onNewProject,
 }: {
   node: TreeNode | null;
   writable: boolean;
@@ -1044,6 +1104,8 @@ function ExplorerMenu({
   onDelete: (node: TreeNode) => void;
   /** A plain folder's icon (files, designs and projects change theirs in their header). */
   onChangeIcon?: (node: TreeNode) => void;
+  /** New project, in a teamspace's Projects folder (its label's ··· and its row). */
+  onNewProject?: (node: TreeNode) => void;
 }) {
   // A design opens like a file, here, or full width in Design; its files are downloaded and dated one by one, inside it.
   const state = useTreeState();
@@ -1097,8 +1159,19 @@ function ExplorerMenu({
     );
   }
   const isRoot = node?.parentId === null;
+  // A teamspace's Projects folder: New project first; it isn't renamed, deleted or given an icon.
+  const projectsFolder = node && node.kind === "folder" && isProjectsFolderPath(currentPath(node, state)) ? node : null;
   return (
     <>
+      {projectsFolder && onNewProject ? (
+        <>
+          <DropdownMenuItem disabled={!writable} onClick={() => onNewProject(projectsFolder)}>
+            <ProjectIcon />
+            New project
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      ) : null}
       <DropdownMenuItem disabled={!writable} onClick={() => onNewPage(node)}>
         <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />
         New page
@@ -1115,7 +1188,7 @@ function ExplorerMenu({
         <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} />
         Upload files
       </DropdownMenuItem>
-      {node && !isRoot ? (
+      {node && !isRoot && !projectsFolder ? (
         <>
           <ShareMenuItem share={onShare?.(node) ?? null} />
           <DropdownMenuSeparator />

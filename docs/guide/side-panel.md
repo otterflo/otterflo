@@ -43,7 +43,14 @@ Below them are the sections. Each is yours to arrange: the order you choose and 
 
 ## In a teamspace
 
-A teamspace shows its folders and files exactly as they are, the same as in Finder. Its **Projects** folder comes first, then its **Tasks** folder, then everything else. A project shows its **Tasks** folder first too. Designs show with a palette.
+A teamspace shows its folders and files as they are, the same as in Finder. In Finder (and on disk) a teamspace has a real **Projects** folder with a folder for each project; Home draws that folder as a small **Projects** label with a line beside it, and lists the projects right under it. Then a **Not in a project** label stands over everything else in the teamspace: its **Tasks** folder first, then its other folders and files. A project shows its own **Tasks** folder and files as plain rows. Designs show with a palette.
+
+A teamspace without projects (no Projects folder, or an empty one) lists everything directly, without labels.
+
+The **Projects** label still stands for the folder:
+
+- Drop files or folders on it to move them into the Projects folder.
+- Point at it for its **···** (or right-click it): **New project**, **New page**, **New file**, **New folder** and **Upload files**, all in the Projects folder. The arrow keys pass the labels by; Tab reaches the **···**.
 
 At the end of an open teamspace, **Plugins** opens the teamspace's page at its plugins: the tools and accounts its people and agents can use there.
 
@@ -60,7 +67,7 @@ On the Mac, your favorites also show in Finder ([The Mac app and drive](mac-app.
 
 Design, Tasks, Routines, Inbox and Plugins have the same side panel as Home: the place's name and its **···** at the top, a few rows pinned under it, then sections you fold, move and drag exactly as on Home. Each place keeps its own order and folded sections, and they follow you to every computer too.
 
-Their **Teamspaces** section has the same shape everywhere: each teamspace, then under a small **Projects** label its projects, each with what's in it, then under **Not in a project** what the teamspace has outside its projects, only of that place's kind. A label shows only when there's something under it. (Home's tree shows the real **Projects** folder instead, as it is on disk.) A teamspace with nothing of that kind still shows, grayed out, with a 0, and **Nothing yet** inside when you open it, so every place looks the same. Favorites, Shared with you and Private show only what's of that kind, and only when there's something.
+Their **Teamspaces** section has the same shape everywhere: each teamspace, then under a small **Projects** label its projects, each with what's in it, then under **Not in a project** what the teamspace has outside its projects, only of that place's kind. A label shows only when there's something under it, and **Not in a project** only beside projects. Home's tree has the same labels, drawn over its real folders ([In a teamspace](#in-a-teamspace)). A teamspace with nothing of that kind still shows, grayed out, with a 0, and **Nothing yet** inside when you open it, so every place looks the same. Favorites, Shared with you and Private show only what's of that kind, and only when there's something.
 
 | Place | Pinned at the top | Sections |
 |---|---|---|

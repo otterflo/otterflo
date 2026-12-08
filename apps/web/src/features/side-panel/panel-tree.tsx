@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
 import { Tree, TreeRow } from "@otterflo/ui/components/tree";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -212,15 +212,9 @@ export function PanelTree({
     <Tree ref={treeRef} aria-label={label} className="px-2" onKeyDown={onKeyDown}>
       {lines.map((line) =>
         line.type === "heading" ? (
-          <div
-            key={line.key}
-            role="presentation"
-            className="flex h-6 shrink-0 items-center gap-2 pr-1.5 text-sm text-muted-foreground select-none"
-            style={{ paddingLeft: 6 + line.depth * 16 }}
-          >
-            <span className="shrink-0">{line.text}</span>
-            <span aria-hidden className="h-px min-w-0 flex-1 bg-border" />
-          </div>
+          <TreeHeading key={line.key} depth={line.depth}>
+            {line.text}
+          </TreeHeading>
         ) : line.type === "empty" ? (
           <TreeRow key={line.key} depth={line.depth} aria-disabled className="pointer-events-none text-muted-foreground/60">
             {line.text}
@@ -247,5 +241,42 @@ export function PanelTree({
         ),
       )}
     </Tree>
+  );
+}
+
+/**
+ * A label over rows ("Projects", "Not in a project"; 2026-12-08): 24 high, small and gray at the
+ * rows' depth, a hairline to the row's end. Not a row: it takes no focus and opens nothing. Home's
+ * tree gives its "Projects" label the real folder's drops and ··· (`actions`, laid over the
+ * hairline's end on hover or keyboard focus); `dropTarget` tints it while something is over it.
+ */
+export function TreeHeading({
+  depth,
+  children,
+  actions,
+  dropTarget = false,
+  className,
+  ...props
+}: Omit<ComponentProps<"div">, "children"> & { depth: number; children: ReactNode; actions?: ReactNode; dropTarget?: boolean }) {
+  return (
+    <div
+      role="presentation"
+      data-slot="tree-heading"
+      className={cn(
+        "group/tree-heading relative flex h-6 shrink-0 items-center gap-2 rounded-sm pr-1.5 text-sm text-muted-foreground select-none",
+        dropTarget && "bg-tint text-selected-foreground",
+        className,
+      )}
+      style={{ paddingLeft: 6 + depth * 16 }}
+      {...props}
+    >
+      <span className="shrink-0">{children}</span>
+      <span aria-hidden className="h-px min-w-0 flex-1 bg-border" />
+      {actions ? (
+        <span className="absolute inset-y-0 right-0 flex items-center pl-1 opacity-0 group-hover/tree-heading:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+          {actions}
+        </span>
+      ) : null}
+    </div>
   );
 }

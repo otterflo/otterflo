@@ -3,13 +3,19 @@ import { isDesignNode } from "./display-name";
 import type { EditIntent } from "./files-store";
 
 /**
- * One line of the explorer: a node, the field for naming a new one, or a teamspace's Plugins row
- * (contracts/side-panel.md), the one row that is no file: a link to the teamspace's plugins.
+ * One line of the explorer: a node, the field for naming a new one, a teamspace's Plugins row
+ * (contracts/side-panel.md), the one row that is no file: a link to the teamspace's plugins; the
+ * databases mounted in a teamspace (`sources`); or one of a teamspace's two labels (2026-12-08,
+ * as in every activity's side panel): "Projects", which stands for its real Projects folder, and
+ * "Not in a project" over the rest. Labels aren't rows: keys and clicks pass them by.
  */
 export type ExplorerRow =
   | { type: "node"; node: TreeNode; depth: number }
   | { type: "create"; parentId: string; kind: "file" | "folder"; depth: number }
-  | { type: "plugins"; root: TreeNode; depth: number };
+  | { type: "plugins"; root: TreeNode; depth: number }
+  | { type: "sources"; root: TreeNode; depth: number }
+  | { type: "heading"; heading: "projects"; root: TreeNode; folder: TreeNode; depth: number }
+  | { type: "heading"; heading: "rest"; root: TreeNode; depth: number };
 
 /** What the explorer shows besides the folders' own contents. */
 export interface ExplorerRowOptions {
@@ -17,6 +23,13 @@ export interface ExplorerRowOptions {
   flatten?: boolean;
   /** Roots that end, when open, with their teamspace's Plugins row. */
   pluginsFor?: (root: TreeNode) => boolean;
+  /** Roots that start, when open, with the databases mounted in them (a `sources` line). */
+  sourcesFor?: (root: TreeNode) => boolean;
+  /**
+   * Roots whose Projects folder shows as the "Projects" label, its projects right under it, then
+   * "Not in a project" over the rest (the teamspaces; Private stays as it is).
+   */
+  projectLabelsFor?: (root: TreeNode) => boolean;
   /** Show hidden files and folders (a dot name) too: the side panel's ··› Show hidden files. */
   showHidden?: boolean;
 }
@@ -51,16 +64,46 @@ export function explorerRows(
   const rows: ExplorerRow[] = [];
   const creating = edit?.mode === "create" ? edit : null;
 
+  const shown = (node: TreeNode) => childrenOf(state, node.id).filter((child) => options.showHidden || !isHiddenName(child.name));
+  const creatingIn = (node: TreeNode, depth: number) => {
+    if (creating && creating.parentId === node.id) rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth });
+  };
   const contents = (node: TreeNode, depth: number) => {
-    if (creating && creating.parentId === node.id) {
-      rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth });
-    }
+    creatingIn(node, depth);
     // Hidden files (a dot name, like the demo's .otterflo-demo marker) stay out of the tree, as in Finder.
-    for (const child of childrenOf(state, node.id)) if (options.showHidden || !isHiddenName(child.name)) visit(child, depth);
+    for (const child of shown(node)) visit(child, depth);
+  };
+  /** An open teamspace: "Projects" over its projects (when its Projects folder holds any), "Not in a project" over the rest. */
+  const teamContents = (root: TreeNode, depth: number) => {
+    const all = shown(root);
+    const folder = projectsFolderIn(state, root, all);
+    const projects = folder ? shown(folder) : [];
+    const plugins = Boolean(options.pluginsFor?.(root));
+    const sources = Boolean(options.sourcesFor?.(root));
+    if (!folder || (projects.length === 0 && creating?.parentId !== folder.id)) {
+      if (sources) rows.push({ type: "sources", root, depth });
+      contents(root, depth);
+      if (plugins) rows.push({ type: "plugins", root, depth });
+      return;
+    }
+    rows.push({ type: "heading", heading: "projects", root, folder, depth });
+    creatingIn(folder, depth);
+    for (const project of projects) visit(project, depth);
+    const rest = all.filter((child) => child.id !== folder.id);
+    if (rest.length > 0 || plugins || sources || creating?.parentId === root.id) rows.push({ type: "heading", heading: "rest", root, depth });
+    if (sources) rows.push({ type: "sources", root, depth });
+    creatingIn(root, depth);
+    for (const child of rest) visit(child, depth);
+    if (plugins) rows.push({ type: "plugins", root, depth });
   };
   const visit = (node: TreeNode, depth: number) => {
     rows.push({ type: "node", node, depth });
     if (node.kind !== "folder" || isDesignNode(node, state) || !expanded.has(node.id)) return;
+    if (node.parentId === null && options.projectLabelsFor?.(node)) {
+      teamContents(node, depth + 1);
+      return;
+    }
+    if (node.parentId === null && options.sourcesFor?.(node)) rows.push({ type: "sources", root: node, depth: depth + 1 });
     contents(node, depth + 1);
     if (node.parentId === null && options.pluginsFor?.(node)) rows.push({ type: "plugins", root: node, depth: depth + 1 });
   };
@@ -70,6 +113,21 @@ export function explorerRows(
     else visit(root, 0);
   }
   return rows;
+}
+
+/** A teamspace's Projects folder (`projects` right in its folder, any case; contracts/tasks-api.md), if it has one. */
+export function projectsFolderIn(state: TreeState, root: TreeNode, children: readonly TreeNode[] = childrenOf(state, root.id)): TreeNode | undefined {
+  return children.find((child) => child.kind === "folder" && child.name.toLowerCase() === "projects" && !isDesignNode(child, state));
+}
+
+/**
+ * The folder a drop on a line lands in: a folder row's own folder (a design counts as a file, so
+ * its folder), the "Projects" label's real Projects folder; nothing for the other lines.
+ */
+export function dropFolderOf(state: TreeState, row: ExplorerRow): string | null {
+  if (row.type === "heading") return row.heading === "projects" ? row.folder.id : null;
+  if (row.type !== "node") return null;
+  return row.node.kind === "folder" && !isDesignNode(row.node, state) ? row.node.id : row.node.parentId;
 }
 
 /** A hidden file or folder's name: one starting with a dot. */
