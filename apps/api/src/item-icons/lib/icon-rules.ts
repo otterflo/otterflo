@@ -2,6 +2,8 @@
 // (contracts/icons-and-design-links.md). Framework-free: callers pass their own query function.
 import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden, invalid } from '../../common/lib/errors.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
+import type { ItemGrant, RootGrants } from '../../tokens/lib/access-token.js';
 import { checkIcon, parseIcon } from './icon-value.js';
 
 export const PEOPLE_ONLY = 'Icons are set by people, in Otterflo.';
@@ -27,4 +29,27 @@ export async function iconToSave(query: Query, workspaceId: string, value: strin
     if (!rows.length) throw invalid("That upload isn't one of this workspace's.");
   }
   return checked.icon;
+}
+
+/**
+ * Whether the person may change the icon of `node` with their session's grants: a root they hold
+ * with `write` (`*` reaches every team folder, never someone's private root), or an item of a
+ * private root shared with them to edit, or something inside it. `itemPaths` are the shared items'
+ * current paths, by node id, for the "inside it" check.
+ */
+export function mayChangeIcon(
+  roots: RootGrants,
+  items: readonly ItemGrant[],
+  node: { id: string; rootId: string; path: string },
+  itemPaths: ReadonlyMap<string, string> = new Map(),
+): boolean {
+  const own = roots[node.rootId];
+  if (own) return own.includes('write');
+  if (!isPrivateRootId(node.rootId)) return (roots['*'] ?? []).includes('write');
+  return items.some((item) => {
+    if (item.root !== node.rootId || !item.actions.includes('write')) return false;
+    if (item.node === node.id) return true;
+    const path = itemPaths.get(item.node);
+    return path !== undefined && node.path.startsWith(`${path.replace(/\/+$/, '')}/`);
+  });
 }

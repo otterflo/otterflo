@@ -18,12 +18,12 @@ import { isTaskPath, MAX_TASK_FILE_BYTES } from '../../tasks/lib/task-paths.js';
 import { fileRefOf, TaskIndexService } from '../../tasks/services/task-index.service.js';
 import { storageProblem } from '../../tasks/services/task-storage.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
-import type { RootGrants } from '../../tokens/lib/access-token.js';
+import type { ItemGrant, RootGrants } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { IconUploadDto, ItemIconDto, SetIconResultDto } from '../dto/item-icons.dto.js';
 import { saveIconRow } from '../lib/icon-rows.js';
-import { iconToSave, requirePerson } from '../lib/icon-rules.js';
+import { iconToSave, mayChangeIcon, requirePerson } from '../lib/icon-rules.js';
 import { imageTypeOf, MAX_UPLOAD_BYTES, MAX_UPLOADS } from '../lib/uploads.js';
 
 /** Saves retried when someone else saves the same file at that moment. */
@@ -34,6 +34,7 @@ const LISTED_UPLOADS = 48;
 interface Session {
   files: StorageSession;
   roots: RootGrants;
+  items: ItemGrant[];
 }
 
 /**
@@ -100,7 +101,7 @@ export class ItemIconsService {
       const saved = await this.teams.setCustomIcon(actor, workspaceId, team.id, icon);
       return { nodeId: node.id, icon: saved.customIcon, savedIn: 'team' };
     }
-    if (!this.canWrite(session.roots, node.rootId)) throw forbidden("You can't change this item.");
+    if (!(await this.canWrite(session, node))) throw forbidden("You can't change this item.");
 
     if (node.kind === 'file' && isTaskPath(node.path)) {
       await this.saveTaskIcon(session.files, workspaceId, node, icon);
@@ -184,12 +185,19 @@ export class ItemIconsService {
   // --- where an icon is saved -------------------------------------------------------------------
 
   private async session(actor: Actor, workspaceId: string): Promise<Session> {
-    const { token, roots } = await this.storageAccess.issue(actor, workspaceId, undefined, { myFiles: 'write' });
-    return { files: this.storage.withToken(token), roots };
+    const { token, roots, items } = await this.storageAccess.issue(actor, workspaceId, undefined, { myFiles: 'write' });
+    return { files: this.storage.withToken(token), roots, items: items ?? [] };
   }
 
-  private canWrite(roots: RootGrants, rootId: string): boolean {
-    return (roots[rootId] ?? roots['*'] ?? []).includes('write');
+  /** Write on the item's root, or an item shared with the person to edit that holds it (./lib/icon-rules.ts). */
+  private async canWrite(session: Session, node: StorageNode): Promise<boolean> {
+    const shared = session.items.filter((item) => item.root === node.rootId && item.node !== node.id);
+    const itemPaths = new Map<string, string>();
+    for (const item of shared) {
+      const found = await session.files.node(item.node).catch(() => null);
+      if (found) itemPaths.set(item.node, found.path);
+    }
+    return mayChangeIcon(session.roots, session.items, node, itemPaths);
   }
 
   /** Edits a front matter file's `icon` line as the person, on the version it read. */
