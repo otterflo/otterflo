@@ -1,3 +1,4 @@
+import { NewTeamspaceHost } from "./new-teamspace-dialog";
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { SidebarContent } from "@otterflo/ui/components/sidebar";
@@ -78,6 +79,7 @@ export function HomeSidePanel() {
 
   return (
     <>
+      <NewTeamspaceHost />
       {/* The activity's name; the workspace's name and menu are in the footer (shell/side-panel-footer.tsx). */}
       <SidePanelHeader>
         <span className="truncate">Home</span>

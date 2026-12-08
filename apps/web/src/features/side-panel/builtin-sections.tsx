@@ -1,10 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { File02Icon, HugeiconsIcon, Message01Icon, SquareLock02Icon, UserGroupIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import type { TreeState } from "@/lib/tree/tree-state";
 import { chatsListQuery } from "@/features/chats/api";
@@ -18,6 +16,7 @@ import { useFileActions } from "@/features/files/use-file-actions";
 import { ChatsSectionRows, useOpenChat } from "./chats-section";
 import { FavoritesRows } from "./favorites-section";
 import { useFavorites } from "./favorites";
+import { openNewTeamspace } from "./new-teamspace-dialog";
 import { registerSidePanelSection } from "./registry";
 
 /*
@@ -64,12 +63,11 @@ registerSidePanelSection({
   useLatest: () => useNewestIn(false),
   useNewItem: () => {
     const { workspace } = useActiveWorkspace();
-    const navigate = useNavigate();
     if (workspace.role !== "owner" && workspace.role !== "admin") return null;
     return {
       label: "New teamspace",
       icon: <HugeiconsIcon icon={UserGroupIcon} strokeWidth={1.5} />,
-      onSelect: () => void navigate(at.settings("teams")),
+      onSelect: openNewTeamspace,
     };
   },
 });
