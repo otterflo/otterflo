@@ -41,10 +41,24 @@ describe("opening a chat in a tab", () => {
 });
 
 describe("closing chat tabs", () => {
-  it("hands over to the neighbor, and leaves a New chat when the last one goes", () => {
+  it("hands over to the neighbor, and closes the last one too: no tab, no chat column", () => {
     expect(closeChatTabs({ tabs: ["c-1", "c-2", "c-3"], active: "c-2" }, ["c-2"])).toEqual({ tabs: ["c-1", "c-3"], active: "c-3" });
-    expect(closeChatTabs({ tabs: ["c-1"], active: "c-1" }, ["c-1"])).toEqual(start);
-    expect(closeChatTabs(emptyTabs, [])).toEqual(start);
+    expect(closeChatTabs({ tabs: ["c-1"], active: "c-1" }, ["c-1"])).toEqual(emptyTabs);
+    expect(closeChatTabs(start, [NEW_CHAT])).toEqual(emptyTabs);
+  });
+
+  it("Close all leaves none, and nothing comes back on reload", () => {
+    const store = new ChatTabsStore("u-alex", "ws-1");
+    store.open("c-1");
+    store.open("c-2");
+    store.close([...store.getSnapshot().tabs.tabs]);
+    expect(store.getSnapshot().tabs).toEqual(emptyTabs);
+    expect(new ChatTabsStore("u-alex", "ws-1").getSnapshot().tabs).toEqual(emptyTabs);
+  });
+
+  it("opens a chat into an empty strip", () => {
+    expect(openChatTab(emptyTabs, "c-1")).toEqual({ tabs: ["c-1"], active: "c-1" });
+    expect(openNewChatTab(emptyTabs)).toEqual(start);
   });
 });
 
@@ -54,14 +68,15 @@ describe("the chat tabs store", () => {
     alex.open("c-1");
     alex.open("c-2", { background: true });
     expect(new ChatTabsStore("u-alex", "ws-1").getSnapshot().tabs).toEqual({ tabs: ["c-1", "c-2"], active: "c-1" });
-    // Sam on the same device, and Alex in another workspace, start fresh.
-    expect(new ChatTabsStore("u-sam", "ws-1").getSnapshot().tabs).toEqual(start);
-    expect(new ChatTabsStore("u-alex", "ws-2").getSnapshot().tabs).toEqual(start);
+    // Sam on the same device, and Alex in another workspace, start with none.
+    expect(new ChatTabsStore("u-sam", "ws-1").getSnapshot().tabs).toEqual(emptyTabs);
+    expect(new ChatTabsStore("u-alex", "ws-2").getSnapshot().tabs).toEqual(emptyTabs);
     expect(memory.has(chatTabsKey("u-alex", "ws-1"))).toBe(true);
   });
 
   it("marks a chat with news while its tab is in the background, until it's opened", () => {
     const store = new ChatTabsStore("u-alex", "ws-1");
+    store.openNew();
     store.open("c-1");
     store.open("c-2", { background: true });
     store.markUnread("c-1");
@@ -88,6 +103,6 @@ describe("the chat tabs store", () => {
       seen: {},
       unread: ["c-1"],
     });
-    expect(parseChatTabs(null)).toEqual({ tabs: start, seen: {}, unread: [] });
+    expect(parseChatTabs(null)).toEqual({ tabs: emptyTabs, seen: {}, unread: [] });
   });
 });

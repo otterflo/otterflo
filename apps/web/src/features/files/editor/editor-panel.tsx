@@ -181,7 +181,13 @@ export function EditorPanel({
   }, [store]);
 
   return (
-    <section aria-label="Editor" data-pane="file" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <section
+      aria-label="Editor"
+      data-pane="file"
+      // The first edit makes a preview tab stick (live pages too, whose edits go to their room).
+      onInputCapture={() => (activeId && files.tabs.preview === activeId ? store.keepTab(activeId) : undefined)}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+    >
       <FileTabs
         {...windowDragRegion()}
         leadingInset={inset}
@@ -220,10 +226,11 @@ export function EditorPanel({
           );
           // A database table opened from the tree (W39).
           if (isTableTab(id)) {
-            return wrap(<TableFileTab id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
+            return wrap(<TableFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           }
           // A repo's file at a branch (W114b, features/github).
-          if (isCodeTab(id)) return wrap(<CodeFileTab id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
+          if (isCodeTab(id))
+            return wrap(<CodeFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           const tab = getNode(state, id);
           if (!tab) return null;
           const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
@@ -244,6 +251,9 @@ export function EditorPanel({
           return wrap(
             <FileTab
               active={id === activeId}
+              // A single click in the tree opens the preview tab (italic); a double click on it keeps it.
+              preview={files.tabs.preview === id}
+              onDoubleClick={() => store.keepTab(id)}
               icon={
                 repos.mountOf(tab) ? (
                   <RepoFolderIcon />

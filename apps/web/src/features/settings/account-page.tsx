@@ -28,6 +28,7 @@ import { GetMacAppButton, useMacAppOffer } from "@/features/desktop/get-mac-app"
 import { ColorThemeRow } from "./color-theme-picker";
 import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
+import { usePreviewTabs } from "@/features/files/preview-tabs";
 
 const accountKeys = {
   accounts: ["account", "accounts"] as const,
@@ -114,6 +115,7 @@ export function AccountPage() {
         <SettingsCard>
           <ColorThemeRow />
           <ModeRow />
+          <PreviewTabsRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -222,6 +224,22 @@ function GoogleRow({ email, accountId }: { email: string; accountId: string | nu
 }
 
 /** Light, dark or system: the same per-device choice as the user menu's Mode. Each theme has both. */
+/** "Open files in preview tabs" (on this device): a single click in a tree opens the one preview tab. */
+function PreviewTabsRow() {
+  const [on, setOn] = usePreviewTabs();
+  return (
+    <SettingsRow
+      label="Open files in preview tabs"
+      description="A single click in the side panel opens a file in one italic tab that the next click replaces. Double-click or edit it to keep it."
+      labelId="preview-tabs-label"
+      height={52}
+      controlWidth="auto"
+    >
+      <Switch aria-labelledby="preview-tabs-label" checked={on} onCheckedChange={(checked) => setOn(checked)} />
+    </SettingsRow>
+  );
+}
+
 function ModeRow() {
   const { theme = "system", setTheme } = useTheme();
   return (

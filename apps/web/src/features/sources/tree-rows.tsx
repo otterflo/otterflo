@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
+import { usePreviewTabs } from "@/features/files/preview-tabs";
 import { sourcesQuery } from "./api";
 import { SourceRows } from "./side-panel";
 import { parseTableTab, tableTabId } from "./table-tab";
@@ -16,6 +17,8 @@ export function TeamSourceRows({ rootId, depth }: { rootId: string; depth: numbe
   const sources = useQuery(sourcesQuery(workspace.id));
   const files = useFilesState(workspace.id);
   const [expanded, setExpanded] = useStoredState<string[]>(`otterflo.${workspace.id}.files.sources-open`, [], isStringArray);
+  // A single click opens a table in the preview tab (features/files/tabs.ts).
+  const [previewTabs] = usePreviewTabs();
   const here = (sources.data ?? []).filter((source) => source.folder.rootId === rootId);
   if (here.length === 0) return null;
   const open = parseTableTab(files.tabs.active);
@@ -34,7 +37,7 @@ export function TeamSourceRows({ rootId, depth }: { rootId: string; depth: numbe
           onToggle={() =>
             setExpanded((previous) => (previous.includes(source.id) ? previous.filter((id) => id !== source.id) : [...previous, source.id]))
           }
-          onOpenTable={(table) => filesStore(workspace.id).openFile(tableTabId(source.id, table))}
+          onOpenTable={(table) => filesStore(workspace.id).openFile(tableTabId(source.id, table), { preview: previewTabs })}
         />
       ))}
     </>

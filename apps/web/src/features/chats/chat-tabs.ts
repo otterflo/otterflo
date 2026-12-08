@@ -6,7 +6,8 @@ import { activateTab, closeOtherTabs, closeTab, cycleTab, moveTab, openTab, pars
  * Chat tabs in the chat column beside the files (2026-12-08): one tab per open chat, like the file
  * tabs. A tab is a chat's id, or `NEW_CHAT` for a chat not started yet (at most one). Opening a
  * chat focuses its tab, or opens one after the active tab; it takes the place of the active tab
- * only when that is an untouched New chat. There's always a tab: closing the last leaves a New chat.
+ * only when that is an untouched New chat. Every tab can close: with none left the chat column
+ * closes, and with no file open either Home shows its New screen (features/files/workbench.tsx).
  *
  * Remembered on this device per person and workspace, with when each chat was last seen in its
  * tab and which have news since (an agent's run ended there while another tab was in view), so a
@@ -22,13 +23,6 @@ export interface ChatTabsState {
   seen: Readonly<Record<string, string>>;
   /** Chats with news not seen yet: an agent's run ended there while its tab was in the background. */
   unread: readonly string[];
-}
-
-const START: TabsState = { tabs: [NEW_CHAT], active: NEW_CHAT };
-
-/** Never no tab: an empty strip shows a New chat. */
-function atLeastNew(tabs: TabsState): TabsState {
-  return tabs.tabs.length === 0 ? START : tabs;
 }
 
 /**
@@ -48,11 +42,11 @@ export function openNewChatTab(state: TabsState): TabsState {
   return state.tabs.includes(NEW_CHAT) ? activateTab(state, NEW_CHAT) : openTab(state, NEW_CHAT);
 }
 
-/** Closes tabs; the neighbor takes over, and the last one closed leaves a New chat. */
+/** Closes tabs; the neighbor takes over. The last one can close too: no tab, no chat column. */
 export function closeChatTabs(state: TabsState, ids: readonly string[]): TabsState {
   let next = state;
   for (const id of ids) next = closeTab(next, id);
-  return atLeastNew(next);
+  return next;
 }
 
 /** Whether a chat changed since it was last on screen in its tab. Never for the tab in view. */
@@ -74,7 +68,7 @@ const isRecord = (value: unknown): value is Record<string, string> =>
 /** Reads stored chat tabs back, dropping anything malformed. */
 export function parseChatTabs(value: unknown): ChatTabsState {
   const raw = (value && typeof value === "object" ? value : {}) as { tabs?: unknown; seen?: unknown; unread?: unknown };
-  const tabs = atLeastNew(parseTabs(raw.tabs));
+  const tabs = parseTabs(raw.tabs);
   const unread = Array.isArray(raw.unread) ? raw.unread.filter((id): id is string => typeof id === "string" && tabs.tabs.includes(id)) : [];
   return { tabs, seen: isRecord(raw.seen) ? raw.seen : {}, unread };
 }
@@ -124,7 +118,7 @@ export class ChatTabsStore {
   }
 
   closeOthers(id: string): void {
-    this.#set({ tabs: atLeastNew(closeOtherTabs(this.#state.tabs, id)) });
+    this.#set({ tabs: closeOtherTabs(this.#state.tabs, id) });
   }
 
   move(id: string, toIndex: number): void {

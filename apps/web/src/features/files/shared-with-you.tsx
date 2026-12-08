@@ -15,6 +15,9 @@ import { displayName, fileRole } from "./display-name";
 import { NodeIcon } from "./node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { sharedByText, sharedWithMeQuery, sharedWithText, type SharedWithMe, type SharePerson, useShareChanges, useSharedWithMeSync } from "./shares";
+import { usePreviewTabs } from "./preview-tabs";
+import { filesStore } from "./files-store";
+import { useFileActions } from "./use-file-actions";
 
 /*
  * Shared with you (contracts/person-shares.md, "In the web app"; the side panel's `shared` section in
@@ -65,6 +68,10 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const opener = useOpenItem();
+  const actions = useFileActions();
+  // A single click opens a file in the preview tab; a double click keeps it (./tabs.ts).
+  const [previewTabs] = usePreviewTabs();
+  const keep = (id: string) => filesStore(workspace.id).keepTab(id);
   const changes = useShareChanges(workspace.id);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) => setExpanded((previous) => (previous.has(id) ? new Set([...previous].filter((one) => one !== id)) : new Set([...previous, id])));
@@ -78,7 +85,8 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
           icon={<ItemIcon nodeId={iconNodeId(child, fileRole(child, state))} fallback={<NodeIcon name={child.name} mediaType={child.mediaType} role={fileRole(child, state)} />} />}
           expanded={child.kind === "folder" && fileRole(child, state) !== "design" ? expanded.has(child.id) : undefined}
           onToggle={() => toggle(child.id)}
-          onClick={() => (child.kind === "folder" && fileRole(child, state) !== "design" ? toggle(child.id) : opener.openNode(child.id, { name: child.name }))}
+          onClick={() => (child.kind === "folder" && fileRole(child, state) !== "design" ? toggle(child.id) : actions.open(child.id, { preview: previewTabs }))}
+          onDoubleClick={() => keep(child.id)}
         >
           <span className="min-w-0 flex-1 truncate">{displayName(child, state)}</span>
         </TreeRow>
@@ -99,7 +107,8 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
               icon={<ItemIcon nodeId={item.nodeId} fallback={<NodeIcon name={item.as} mediaType={item.mediaType} role={role} />} />}
               expanded={folder ? expanded.has(item.nodeId) : undefined}
               onToggle={() => toggle(item.nodeId)}
-              onClick={() => (folder ? toggle(item.nodeId) : opener.openNode(item.nodeId, { name: item.name }))}
+              onClick={() => (folder ? toggle(item.nodeId) : node ? actions.open(item.nodeId, { preview: previewTabs }) : opener.openNode(item.nodeId, { name: item.name }))}
+              onDoubleClick={() => (folder ? undefined : keep(item.nodeId))}
               trailing={<SharerAvatar item={item} />}
               actions={
                 // The ··· and its menu (portaled, but a React child here) don't open the row too.

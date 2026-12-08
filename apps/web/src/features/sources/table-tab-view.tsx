@@ -19,7 +19,23 @@ import { TablesTab } from "./tables-tab";
  */
 
 /** The tab on the editor's bar: the database mark, the table's name and a lock. */
-export function TableFileTab({ id, active, onSelect, onClose }: { id: string; active: boolean; onSelect: () => void; onClose: () => void }) {
+export function TableFileTab({
+  id,
+  active,
+  preview = false,
+  onKeep,
+  onSelect,
+  onClose,
+}: {
+  id: string;
+  active: boolean;
+  /** The preview tab (italic, the next single click in a tree replaces it). */
+  preview?: boolean;
+  /** Double-click: the tab sticks. */
+  onKeep?: () => void;
+  onSelect: () => void;
+  onClose: () => void;
+}) {
   const { workspace } = useActiveWorkspace();
   const sources = useQuery(sourcesQuery(workspace.id));
   const tab = parseTableTab(id);
@@ -29,6 +45,8 @@ export function TableFileTab({ id, active, onSelect, onClose }: { id: string; ac
   return (
     <FileTab
       active={active}
+      preview={preview}
+      onDoubleClick={onKeep}
       icon={<DatabaseTile size={16} className="size-3.5 rounded-[4px]" />}
       label={name}
       title={source ? `${source.folder.name} › ${source.name} › ${name}` : name}

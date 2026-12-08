@@ -9,6 +9,7 @@ import {
   closeTab,
   deactivateTabs,
   emptyTabs,
+  keepTab,
   moveTab,
   openTab,
   parseTabs,
@@ -106,9 +107,12 @@ export class FilesStore {
     for (const listener of this.#listeners) listener();
   }
 
-  /** Opens a file in a tab and selects it; `reveal` opens the folders above it. */
-  openFile(id: string, options: { background?: boolean; reveal?: readonly string[] } = {}): void {
-    const tabs = openTab(this.#state.tabs, id, { background: options.background });
+  /**
+   * Opens a file in a tab and selects it; `reveal` opens the folders above it. `preview`: in the
+   * preview tab (a single click in the tree, ./tabs.ts); without it the tab sticks.
+   */
+  openFile(id: string, options: { background?: boolean; reveal?: readonly string[]; preview?: boolean } = {}): void {
+    const tabs = openTab(this.#state.tabs, id, { background: options.background, preview: options.preview });
     const expanded = options.reveal?.length ? this.#expand(options.reveal) : this.#state.expanded;
     this.#set({ tabs, expanded, selectedId: options.background ? this.#state.selectedId : id });
   }
@@ -132,6 +136,12 @@ export class FilesStore {
       viewing: keep(this.#state.viewing) as FilesState["viewing"],
       drafts: keep(this.#state.drafts) as FilesState["drafts"],
     });
+  }
+
+  /** Makes a preview tab stick (double-click, Keep open, the first edit). */
+  keepTab(id: string): void {
+    const tabs = keepTab(this.#state.tabs, id);
+    if (tabs !== this.#state.tabs) this.#set({ tabs });
   }
 
   activate(id: string): void {
@@ -226,7 +236,8 @@ export class FilesStore {
 
   setDraft(id: string, draft: Draft | null): void {
     if (draft === null) this.#set({ drafts: without(this.#state.drafts, id) });
-    else this.#set({ drafts: { ...this.#state.drafts, [id]: draft } });
+    // The first change to a file in the preview tab makes it stick.
+    else this.#set({ drafts: { ...this.#state.drafts, [id]: draft }, tabs: keepTab(this.#state.tabs, id) });
   }
 
   keep(id: string, version: number): void {

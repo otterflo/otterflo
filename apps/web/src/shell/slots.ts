@@ -27,6 +27,8 @@ export interface ChatPanelProps {
   setChatId: (chatId: string | null) => void;
   /** The open chats' tabs, in place of the chat's title in its header (features/chats/chat-tab-strip.tsx). */
   tabs?: ReactNode;
+  /** The chat was deleted: close it (its tab), instead of showing a New chat. */
+  onChatGone?: (chatId: string) => void;
 }
 
 /** Parts of a screen that another feature fills in. The registry (`shell/registry.ts`) sets them. */

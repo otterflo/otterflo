@@ -13,6 +13,14 @@ When you open a file, Otterflo shows it next to your chat, so you can ask an age
 - **A file from a chat** (a file an agent mentions, an attachment, a changed file) opens in the file panel, beside the chat. If you'd hidden the file panel, it shows again.
 - **A chat from a file** (a chat that used the file) opens beside the file, on the other side.
 
+## Preview tabs
+
+A single click on a file in the side panel (Teamspaces, Private, Shared with you, a repo's files, a database's tables) opens it in a **preview tab**, its name in *italic*. The next single click replaces it, so browsing doesn't pile up tabs. There's one preview tab at a time.
+
+The preview tab stays (its name goes upright) when you double-click the tab or the file, start editing it, or choose **Keep open** from the tab's right-click menu. A file opened any other way stays from the start: from search or ⌘K, Favorites, Home, a link in a document or a chat, a chip in a chat, **New**, an upload or Version history. A file already open in a tab that stays just comes forward.
+
+Turn this off in **Settings › Account › Appearance › Open files in preview tabs**; then every file you open stays. The setting is for this device.
+
 ## Chat tabs
 
 The chat beside your files has tabs, like the files do. Each open chat is a tab; **+** after the last one starts a new chat.
@@ -20,7 +28,7 @@ The chat beside your files has tabs, like the files do. Each open chat is a tab;
 - **A chat opens in a tab** from the side panel's Chats, **All chats**, search or a link. If it's open already, its tab comes forward. A new chat you haven't written in yet is the only tab a chat takes the place of.
 - **⌘-click** a chat in the side panel (or middle-click it) to open it in a tab behind the one you're reading.
 - **A tab with the moving dots** has an agent at work. **A blue dot** means something happened there since you last looked, such as an agent finishing.
-- **Closing a tab** doesn't stop an agent working in that chat; the chat stays in Chats.
+- **Closing a tab** doesn't stop an agent working in that chat; the chat stays in Chats. Close the last chat tab and the chat closes; with no file open either, Home shows its New screen (the greeting and the ask box), also after a reload.
 - **Right-click a tab** for **Close**, **Close others**, **Close to the right**, **Close all**, **Add to Favorites**, **Copy link**, **Rename**, and **Pin**, **Archive** or **Delete**.
 - **⌘W** closes the tab in view of the chat or the file panel, whichever you're in, and **⌃Tab** and **⌃⇧Tab** move between its tabs. In a browser, the browser may keep these keys for its own tabs; in the Mac app they always work.
 - Your open chats come back when you return, on this device.

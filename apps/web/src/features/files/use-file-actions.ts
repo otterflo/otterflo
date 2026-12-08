@@ -64,7 +64,7 @@ export function useFileActions() {
     }
 
     /** Shows a node in Files as itself: a tab in the editor (a design's editor, a task's page), and its row in the tree. */
-    function show(nodeId: string, options: { background?: boolean } = {}) {
+    function show(nodeId: string, options: { background?: boolean; preview?: boolean } = {}) {
       store.openFile(nodeId, { ...options, reveal: reveal(nodeId) });
     }
 
@@ -73,7 +73,7 @@ export function useFileActions() {
      * Files: a tab here (a design's opens its editor, a file inside a design its design), a folder
      * in the tree. Elsewhere: its own activity (a design in Design, anything else in Files).
      */
-    function open(nodeId: string, options: { background?: boolean } = {}) {
+    function open(nodeId: string, options: { background?: boolean; preview?: boolean } = {}) {
       const state = tree();
       const opening = opener.opening({ kind: "node", node: (state ? getNode(state, nodeId) : undefined) ?? { id: nodeId } });
       // A tab in Files, from Files' workbench: the address follows the tab. From the Guide or a

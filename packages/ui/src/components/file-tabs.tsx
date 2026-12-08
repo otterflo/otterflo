@@ -77,6 +77,7 @@ function FileTab({
   active = false,
   icon,
   label,
+  preview = false,
   signal,
   onSelect,
   onClose,
@@ -88,6 +89,12 @@ function FileTab({
   /** The file's 14px icon. */
   icon?: React.ReactNode
   label: React.ReactNode
+  /**
+   * The preview tab (opened by a single click in a tree; the next one replaces it): its name in
+   * italic. The name's room is the wider of its upright and italic widths, so the tab's box is the
+   * same either way.
+   */
+  preview?: boolean
   /** A 6px dot or the 12px-high halftone sea after the name (agent changed it, unsaved, agent writing). */
   signal?: React.ReactNode
   onSelect?: () => void
@@ -156,7 +163,13 @@ function FileTab({
           {icon}
         </span>
       ) : null}
-      <span className="min-w-0 truncate">{label}</span>
+      {/* Both styles laid in one cell, the unused one hidden: the cell is as wide as the wider. */}
+      <span data-slot="file-tab-label" data-preview={preview ? "" : undefined} className="grid min-w-0">
+        <span className={cn("col-start-1 row-start-1 min-w-0 truncate", preview && "italic")}>{label}</span>
+        <span aria-hidden className={cn("invisible col-start-1 row-start-1 min-w-0 truncate", !preview && "italic")}>
+          {label}
+        </span>
+      </span>
       {signal ? (
         <span data-slot="file-tab-signal" className="flex shrink-0 items-center">
           {signal}
