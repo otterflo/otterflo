@@ -36,8 +36,10 @@ export interface PageLine {
 
 /**
  * A page's first lines as a glance shows them: headings, and text without its Markdown marks
- * (list bullets, quotes, emphasis, links' addresses). Blank lines and code fences are skipped, and
- * so is front matter (a task's or a project's fields, an icon line): it isn't what the page says.
+ * (list bullets, quotes, emphasis, links' addresses, a callout's [!NOTE]) or HTML tags (a `<br>`
+ * is a space); a table's rows are their cells, "a · b". Blank lines, code fences and a table's
+ * delimiter row are skipped, and so is front matter (a task's or a project's fields, an icon
+ * line): it isn't what the page says.
  */
 export function pageLines(text: string, max = 12): PageLine[] {
   const lines: PageLine[] = [];
@@ -51,18 +53,37 @@ export function pageLines(text: string, max = 12): PageLine[] {
     }
     // Rules, and lines that are only a Markdown comment, show nothing at a glance.
     if (!line || fenced || /^(-{3,}|\*{3,}|_{3,})$/.test(line) || (line.startsWith("<!--") && line.endsWith("-->"))) continue;
+    if (TABLE_DELIMITER.test(line)) continue;
     const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    const plain = (heading ? heading[1]! : line)
+    const plain = tableCells(heading ? heading[1]! : line)
+      .replace(/<br\s*\/?>/gi, " ")
+      .replace(/<\/?[a-z][^>]*>/gi, "")
       .replace(/^>\s?/, "")
+      .replace(/^\[![a-z]+\]\s*/i, "")
       .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/(\*\*|__|`|~~)/g, "")
       .replace(/(^|\W)[*_]([^*_]+)[*_](?=\W|$)/g, "$1$2")
+      .replace(/\s+/g, " ")
       .trim();
     if (!plain) continue;
     lines.push({ kind: heading ? "heading" : "text", text: plain });
   }
   return lines;
+}
+
+/** A table's delimiter row: `| --- | :-: |`. */
+const TABLE_DELIMITER = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
+
+/** A table row's cells, "a · b"; any other line as it is. */
+function tableCells(line: string): string {
+  if (!line.startsWith("|")) return line;
+  return line
+    .replace(/^\||(?<!\\)\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim())
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** The text after a leading `---` front matter block; the text itself when it has none (or it never closes). */

@@ -86,3 +86,14 @@ describe("front matter in a page's glance", () => {
     expect(withoutFrontMatter("---\nid: SALE-1\n---")).toBe("");
   });
 });
+
+describe("pageLines on tables and HTML", () => {
+  it("reads a table's rows as their cells, skips its delimiter row, and turns <br> into spaces", () => {
+    const text = "| Goal | Owner |\n| --- | :-: |\n| <br/>Callout<br>- bullet one | Sam |\n\n> [!NOTE]\n> Useful <b>bold</b> note.\n";
+    expect(pageLines(text)).toEqual([
+      { kind: "text", text: "Goal · Owner" },
+      { kind: "text", text: "Callout - bullet one · Sam" },
+      { kind: "text", text: "Useful bold note." },
+    ]);
+  });
+});
