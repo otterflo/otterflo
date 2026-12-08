@@ -23,7 +23,6 @@ import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   ArrowDataTransferHorizontalIcon,
-  ArrowExpand01Icon,
   ArrowShrink02Icon,
   Cancel01Icon,
   HistoryIcon,
@@ -38,8 +37,6 @@ import { descendantIds, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
-import { isMapTab } from "@/features/workspace-map/map-tab";
-import { MapFileTab, MapTabView } from "@/features/workspace-map/map-page";
 import { isCodeTab } from "@/features/github/format";
 import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
@@ -96,10 +93,13 @@ function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
 export function EditorPanel({
   maximized,
   onToggleMaximize,
+  swapped = false,
   onSwap,
 }: {
   maximized: boolean;
   onToggleMaximize: () => void;
+  /** The file sits at the left and the chat at the right (3TJ2-0): ⇄ shows pressed. */
+  swapped?: boolean;
   onSwap: () => void;
 }) {
   const { workspace } = useActiveWorkspace();
@@ -143,12 +143,12 @@ export function EditorPanel({
               pressed={files.historyOpen}
               onClick={() => store.setHistoryOpen(!files.historyOpen)}
             />
-            <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} onClick={onSwap} />
-            <PanelButton
-              label={maximized ? "Show the chat" : "Expand"}
-              icon={maximized ? ArrowShrink02Icon : ArrowExpand01Icon}
-              onClick={onToggleMaximize}
-            />
+            {/* ⇄ moves the chat to the other side of the file (3T06-0, 3TJ2-0); the chat's own ✕ gives the file the whole width. */}
+            {maximized ? (
+              <PanelButton label="Show the chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
+            ) : (
+              <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} pressed={swapped} onClick={onSwap} />
+            )}
             <PanelButton label="Close files" icon={Cancel01Icon} onClick={() => requestClose([...files.tabs.tabs])} />
           </>
         }
@@ -158,8 +158,6 @@ export function EditorPanel({
           if (isTableTab(id)) {
             return <TableFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
           }
-          // The workspace map (W116).
-          if (isMapTab(id)) return <MapFileTab key={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
           // A repo's file at a branch (W114b, features/github).
           if (isCodeTab(id)) return <CodeFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
           const tab = getNode(state, id);
@@ -223,8 +221,6 @@ export function EditorPanel({
         <div className="relative flex min-w-0 flex-1 flex-col">
           {activeId && isTableTab(activeId) ? (
             <TableTabView key={activeId} id={activeId} />
-          ) : activeId && isMapTab(activeId) ? (
-            <MapTabView />
           ) : activeId && isCodeTab(activeId) ? (
             <RepoCodeView key={activeId} id={activeId} />
           ) : node && session && repoMount ? (

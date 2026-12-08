@@ -21,7 +21,8 @@ describe("the workbench's address", () => {
   it("is a design's file address while its editor is in view: Files shows it, never Design", () => {
     expect(pathIn("acme", tabTarget(ID, { file: () => "Social posts", source: names.source }))).toBe(`/w/acme/files/social-posts-${HEX}`);
     expect(tabTarget(null, names)).toEqual(at.home());
-    expect(tabTarget(MAP_TAB_ID, names)).toEqual(at.map());
+    // A map tab kept from before the map became the Guide has no address: the workspace's home.
+    expect(tabTarget(MAP_TAB_ID, names)).toEqual(at.home());
   });
 
   it("knows when the address already shows the tab, so it isn't replaced again", () => {
@@ -37,7 +38,6 @@ describe("the workbench's address", () => {
   it("reads which tab a link opens from its address, the old preview address too", () => {
     expect(linkedTab({ file: `social-posts-${HEX}` })).toBe(ID);
     expect(linkedTab({ file: `social-posts-${HEX}`, preview: true })).toBe(ID);
-    expect(linkedTab({ map: true })).toBe(MAP_TAB_ID);
     expect(linkedTab({})).toBeUndefined();
   });
 });

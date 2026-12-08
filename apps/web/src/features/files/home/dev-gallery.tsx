@@ -9,6 +9,7 @@ import { BoardPair, Specimen, ThemePanel, type GalleryTheme } from "@/routes/dev
 import type { FilesHome, HomeChange, HomeComment, HomeRun, HomeSuggestion } from "./api";
 import type { HomeWho } from "./group";
 import { FilesHomeView, type FilesHomeViewProps } from "./home-page";
+import { HomeTopSample, TeamspacePluginsSample } from "@/features/home/dev-samples";
 
 /*
  * Development only (`/dev/files-home`, registered only in dev builds): Files Home (W139) with
@@ -175,6 +176,7 @@ function Board({
   error = false,
   who = "everyone",
   width,
+  top = false,
   height = 860,
 }: {
   home?: FilesHome | null;
@@ -184,10 +186,13 @@ function Board({
   who?: HomeWho;
   /** A fixed width, for a narrow Home; else the board's. */
   width?: number;
+  /** Home's top half (the ask box, Waiting on you, Your teamspaces). */
+  top?: boolean;
   height?: number;
 }) {
   const [current, setWho] = useState<HomeWho>(who);
   const props: FilesHomeViewProps = {
+    top: top ? <HomeTopSample /> : undefined,
     workspaceName: "Acme",
     me: ALEX.userId,
     state,
@@ -201,7 +206,6 @@ function Board({
     now: NOW,
     who: current,
     onWho: setWho,
-    onNewChat: () => undefined,
     onSeen: () => undefined,
     onOpen: () => undefined,
     onReview: () => undefined,
@@ -231,6 +235,7 @@ function NarrowPanel({ theme }: { theme: GalleryTheme }) {
 }
 
 const Loaded = () => <Board />;
+const WithTop = () => <Board top height={1900} />;
 const People = () => <Board who="people" />;
 const Agents = () => <Board who="agents" />;
 const NothingNew = () => <Board home={{ ...HOME, changes: [], runs: [], comments: [] }} />;
@@ -247,6 +252,12 @@ export function FilesHomeGallery() {
           <div className="min-h-svh bg-muted/40 px-8 py-8">
             <div className="mx-auto flex max-w-[2400px] flex-col gap-10">
               <h1 className="text-lg font-semibold">Files Home: every state</h1>
+              <div data-shot="home">
+                <BoardPair id="home" number="00" title="Home: the ask box, Waiting on you, Your teamspaces" board={WithTop} />
+              </div>
+              <div data-shot="teamspace-plugins">
+                <BoardPair id="teamspace-plugins" number="00b" title="A teamspace's plugins" board={TeamspacePluginsSample} />
+              </div>
               <div data-shot="loaded">
                 <BoardPair id="loaded" number="01" title="Jump back in and Since you were here" board={Loaded} />
               </div>

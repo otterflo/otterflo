@@ -95,7 +95,10 @@ export function rowAction(row: Pick<HomeRow, "verb" | "files" | "run" | "others"
   const count = row.files.length;
   const files = (noun: string, plural: string) => `${count} ${count === 1 ? noun : plural}`;
   if (row.verb === "changed") {
-    const what = count === 1 ? "" : ` ${files("file", "files")}`;
+    // Several files in one folder say where: "changed 6 files in Holiday drop".
+    const parents = new Set(row.files.map((file) => file.path.slice(0, file.path.lastIndexOf("/"))));
+    const folder = parents.size === 1 ? [...parents][0]!.split("/").filter(Boolean).pop() : undefined;
+    const what = count === 1 ? "" : ` ${files("file", "files")}${folder && parents.size === 1 && [...parents][0]!.split("/").filter(Boolean).length > 1 ? ` in ${folder}` : ""}`;
     return row.run?.state === "working" || row.run?.state === "waiting" ? `is changing${what}` : `changed${what}`;
   }
   if (row.verb === "commented") return row.comment && row.comment.count > 1 ? `left ${row.comment.count} comments on` : "commented on";
@@ -137,7 +140,7 @@ export function runStateView(
 ): RunStateView | null {
   if (!run?.state) return null;
   const mine = run.person.userId === me;
-  if (run.state === "open" && mine && waits?.(run.id) === false) return { kind: "done", text: "Reviewed by you" };
+  if (run.state === "open" && mine && waits?.(run.id) === false) return { kind: "done", text: "You reviewed" };
   const whom = mine ? "you" : firstName(run.person.name) || "its person";
   switch (run.state) {
     case "working":
@@ -146,12 +149,13 @@ export function runStateView(
       return { kind: "waiting", text: `Waiting for ${whom}`, working: true };
     case "open":
       return mine ? { kind: "review" } : { kind: "waiting", text: `Waiting for ${whom}`, working: false };
+    // The reader's own say it in their voice ("You kept"), as on the board; others' say who.
     case "kept":
-      return { kind: "done", text: `Kept by ${whom}` };
+      return { kind: "done", text: mine ? "You kept" : `Kept by ${whom}` };
     case "rewound":
-      return { kind: "done", text: `Rewound by ${whom}` };
+      return { kind: "done", text: mine ? "You rewound" : `Rewound by ${whom}` };
     case "reviewed":
-      return { kind: "done", text: `Reviewed by ${whom}` };
+      return { kind: "done", text: mine ? "You reviewed" : `Reviewed by ${whom}` };
   }
 }
 

@@ -55,7 +55,7 @@ import { NoAccess, NoAccessHeader } from "./no-access";
 import { shownRefusal } from "./no-access-view";
 import { PeopleDialog } from "./people-dialog";
 import { Composer, type ComposerSubmit } from "./composer";
-import { takeNewChatText } from "./new-chat-text";
+import { takeNewChatSend, takeNewChatText, type NewChatSend } from "./new-chat-text";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
 import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
@@ -189,6 +189,13 @@ export function ChatPanel({
     const text = takeNewChatText();
     if (text) setRestore({ key: Date.now(), text });
   }, [chatId]);
+  // A message Home's or a teamspace's ask box sent (features/home): taken once, sent as soon as an agent is picked.
+  // Taken in an effect, not the state's initializer: a strict-mode double call would drop it.
+  const [askedSend, setAskedSend] = useState<NewChatSend | null>(null);
+  useEffect(() => {
+    const message = takeNewChatSend(chatId);
+    if (message) setAskedSend(message);
+  }, [chatId]);
   // A refused message asked about (W44) leaves the composer and waits above it until it is sent.
   const [release, setRelease] = useState<{ key: number; content: string } | null>(null);
   const asks = useChatAsks(workspaceId, chatId);
@@ -236,6 +243,20 @@ export function ChatPanel({
     };
     await sendInput(input);
   };
+
+  // The ask box's message goes out once the agent and its places are known; if it can't, it waits in the composer.
+  useEffect(() => {
+    if (!askedSend || askedSend.chatId !== chatId) return;
+    if (!agentList.isFetched || !settings.isFetched || !runnersLoaded || !macsLoaded) return;
+    const message = askedSend;
+    setAskedSend(null);
+    if (!agent) {
+      setRestore({ key: Date.now(), text: message.text });
+      return;
+    }
+    void send({ content: message.text, attachments: message.attachments }).catch(() => setRestore({ key: Date.now(), text: message.text }));
+    // `send` reads the current agent, model and place.
+  }, [askedSend, chatId, agentList.isFetched, settings.isFetched, runnersLoaded, macsLoaded, agent]);
 
   // A file pasted or dropped into a new chat's composer needs the chat to hold it (its own files,
   // contracts/product-api.md, "Pasting and dropping files into a message"): the chat is made then,

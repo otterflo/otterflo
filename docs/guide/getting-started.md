@@ -80,10 +80,13 @@ A picture in a document shows its Markdown title as a caption under it: write `!
 
 ## Home
 
-Home shows whenever no file is open. It is also the first row of the Home side panel, and **New chat** is in its header.
+Your workspace opens to **Home** whenever no file is open. **+ New** at the top of the side panel brings you back to it with the ask box ready to type in. [Home and teamspaces](home-and-teamspaces.md) has the details.
 
-- **Jump back in:** the files you most likely want next, each with a preview and why it's there: "You edited 2h ago", "Sam Taylor commented", "Claude Code changed it while you were away", "Shared with you".
-- **Since you were here:** what changed since your last visit, by people and by agents. **Everyone**, **People** and **Agents** filter it. An agent's changes are one row per run, and **Review** on a run of yours opens its changes to keep or rewind.
+- **The ask box:** say what you want done and press Enter. Otterflo starts a chat about it right there in Home, and it's listed in Chats too. The chip under the box says where it works: **All of Acme** by default, or one of your teamspaces. Three suggestions below it come from your recent work; picking one puts it in the box for you to send or change. **Or start a** makes a new Doc, Design, Task or Folder in your Private folder, or uploads files there.
+- **Waiting on you:** what needs you from the Inbox, with its buttons: **Approve** or **Look first** on something an agent asks, **Review** on an agent's changes, **Add** or **Not now** on a suggested change to the Guide.
+- **Your teamspaces:** each teamspace you're in, with its current project and how it stands, such as "4 updates today" or "Waiting on your OK". A card opens the teamspace's page.
+- **Jump back in:** the documents you most likely want next, by their title, each with a preview and why it's there: "Doc · You edited 2h ago", "Design · Sam Taylor commented", "Claude Code changed it while you were away", "Shared with you". Hidden files and folders, whose names start with a dot, never show.
+- **Since you were here:** what changed since your last visit, by people and by agents, in plain sentences: "Otterflo changed 6 files in Holiday drop · You kept". **Everyone**, **People** and **Agents** filter it. **Review** on a run of yours opens its changes to keep or rewind.
 
 A workspace with no files yet shows **Welcome to Acme** and three ways in:
 
@@ -97,6 +100,7 @@ Under them, in a browser, a fourth: **Your workspace as a drive in Finder**, wit
 
 ## Next
 
+- [Home and teamspaces](home-and-teamspaces.md): the ask box, what's waiting on you, and each teamspace's page with its plugins and projects.
 - [Connect Claude Code](connect-claude-code.md): Claude Code and other agents in your workspace, as you.
 - [The Mac app and drive](mac-app.md): your workspaces in Finder.
 - [The runner](runner.md): a database on a private network.
