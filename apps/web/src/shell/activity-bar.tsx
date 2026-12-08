@@ -1,9 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
+import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
+import { PanelToggle } from "./layout-controls";
+import type { PanelControl } from "./layout-store";
+import { hasTrafficLights, windowDragRegion } from "./window-chrome";
 
 /**
  * The activity bar (W04; Paper "Left bar icons · first pass"): 60 wide on the sidebar gray. Each
@@ -12,18 +16,26 @@ import { activityBarOrder, type ActivityDefinition } from "./activity";
  * blue and fills with a light tint of it, its name the blue at the same weight. Clicking the open activity again hides or shows its side panel. At the bottom,
  * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
  * whose menu holds Settings, so bottom activities don't get a button of their own.
+ *
+ * At the top, a 32 row level with the panes' headers (there's no title bar): the otter, centered,
+ * or in the Mac app the traffic lights, which take its place (the row moves the window there).
+ * While the side panel is hidden, `showSidePanel` is its button (⌘B), under that row.
  */
 export function ActivityBar({
   activities,
   activeId,
   onToggleSidePanel,
+  showSidePanel = null,
   footer,
 }: {
   activities: readonly ActivityDefinition[];
   activeId: string | null;
   onToggleSidePanel: () => void;
+  /** The hidden side panel's button; null while it shows, or for an activity without one. */
+  showSidePanel?: PanelControl | null;
   footer?: ReactNode;
 }) {
+  const lights = hasTrafficLights();
   const { top } = activityBarOrder(activities);
   const item = (activity: ActivityDefinition) => (
     <ActivityBarItem
@@ -36,9 +48,19 @@ export function ActivityBar({
   return (
     <nav
       aria-label="Activities"
-      className="flex w-[60px] shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
+      className="flex w-[60px] shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pb-2"
     >
-      <div className="flex flex-col items-center gap-1">{top.map(item)}</div>
+      <div className="flex w-full flex-col items-center">
+        <div {...windowDragRegion()} className={cn("flex h-8 w-full shrink-0 items-center justify-center", lights && "select-none")}>
+          {lights ? null : <OtterMark size={20} title="Otterflo" />}
+        </div>
+        {showSidePanel ? (
+          <div className="flex h-8 shrink-0 items-center justify-center">
+            <PanelToggle control={showSidePanel} className="size-7" />
+          </div>
+        ) : null}
+        <div className="flex flex-col items-center gap-1 pt-0.5">{top.map(item)}</div>
+      </div>
       <div className="flex flex-col items-center gap-2">{footer}</div>
     </nav>
   );

@@ -47,6 +47,7 @@ import {
 import { TeamStack, useSearchTeams } from "./teams";
 import { useAnswer } from "./use-answer";
 import { useSearchResults } from "./use-search";
+import { windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * Search (W45, W140): files, tasks and chats the person may open, best match first, with
@@ -217,7 +218,7 @@ export function SearchPage() {
 
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header className="flex shrink-0 flex-col gap-2.5 border-b border-border px-6 pt-3.5 pb-3">
+      <header {...windowDragRegion()} className="flex shrink-0 flex-col gap-2.5 border-b border-border px-6 pt-3.5 pb-3">
         <div className="flex h-10 shrink-0 items-center gap-2.5 rounded-lg border border-border bg-background pr-2 pl-3 transition-colors focus-within:border-border-focus">
           <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} aria-hidden className="size-4.5 shrink-0 text-foreground" />
           <input

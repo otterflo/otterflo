@@ -43,6 +43,7 @@ import { useWaiting, WaitingSection } from "@/features/home/waiting-section";
 import { greeting, greetingLine, itemTitle, kindLabel } from "@/features/home/words";
 import { fileTextQuery } from "../content";
 import { previewKind } from "./previews";
+import { WindowDragRow } from "@/shell/window-chrome";
 
 /*
  * Home (Paper "Home · For everyone", 3QSS-0; W139; contracts/product-api.md, "Files Home"): what
@@ -51,7 +52,7 @@ import { previewKind } from "./previews";
  * and the ways to start something; Waiting on you, the Inbox's items that need them, answered in
  * place; Your teamspaces, each with its current project and a status line; Jump back in, the
  * documents they most likely want next, by title, with a preview and its reason; then Since you
- * were here, what changed since their last visit, by people and by agents. No title bar. A browse
+ * were here, what changed since their last visit, by people and by agents. No header. A browse
  * page: it fills the width. `?ask=1` focuses the ask box (the side panel's "+ New").
  */
 
@@ -310,6 +311,7 @@ export function FilesHomeView(props: FilesHomeViewProps) {
   if (state.loaded && general && !hasFiles(state)) {
     return (
       <section aria-label="Home" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background">
+        <WindowDragRow />
         {props.top ? <div className="flex flex-col gap-11 px-8 pt-10">{props.top}</div> : null}
         <FirstRun folder={general} team={props.byRoot.get(general.id)} title={`Welcome to ${props.workspaceName}`} macApp />
       </section>
@@ -318,6 +320,8 @@ export function FilesHomeView(props: FilesHomeViewProps) {
 
   return (
     <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {/* The window's top in the Otterflo app: it moves the window. */}
+      <WindowDragRow />
       <div className="@container flex min-h-0 flex-1 flex-col gap-11 overflow-y-auto px-8 pt-10 pb-6">
         {props.top}
         {props.loading ? (

@@ -1,11 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 /*
- * The title bar's layout buttons (Paper "Web app · Title bar and layout", W78–W79). The title bar
- * sits above every page, so the shell and the open page register what they can show or hide here,
- * and the title bar draws them: the side panel (every activity with one), the chat and the file
- * panel on Files, the session panel on Chats. A page that registers nothing gets only the side
- * panel's button, or none.
+ * The layout's buttons (Paper "Web app · Title bar and layout", W78–W79; there's no title bar since
+ * 2026-12-08). The shell and the open page register what they can show or hide here, and the
+ * panes' headers draw the buttons (./layout-controls.tsx): the side panel (every activity with
+ * one), the chat and the file panel on Files, the session panel on Chats. The layouts are the
+ * Layout submenu of the workspace's ··· menu.
  */
 
 /** Which part of the window a panel takes, for its icon: the side panel, the middle, the right. */
@@ -53,12 +53,12 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-/** What the title bar shows. */
+/** What the panes' headers show. */
 export function useLayoutState(): LayoutState {
   return useSyncExternalStore(subscribe, () => state, () => EMPTY);
 }
 
-/** What the title bar shows now, for an action that needs it once (shell/use-open-item.ts shows a hidden panel). */
+/** What they show now, for an action that needs it once (shell/use-open-item.ts shows a hidden panel). */
 export function currentLayout(): LayoutState {
   return state;
 }
@@ -72,7 +72,7 @@ export function useRegisterSidePanel(control: PanelControl | null) {
 }
 
 /**
- * The open page's panels and layouts, while it's on screen. `enabled: false` leaves the title bar
+ * The open page's panels and layouts, while it's on screen. `enabled: false` leaves the buttons
  * alone, for a component that registers only in some places (the chat beside the files doesn't).
  */
 export function useRegisterLayout(panels: readonly PanelControl[], presets: readonly LayoutPreset[] = [], enabled = true) {

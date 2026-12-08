@@ -49,7 +49,7 @@ export function SessionSplit({
   layoutButton = false,
   children,
 }: {
-  /** On the Chats page: the title bar's session button (W78c). Not beside the files. */
+  /** On the Chats page: the session's button in the chat header (W78c). Not beside the files. */
   layoutButton?: boolean;
   chatId: string | null;
   /** The chat's newest run, which ⌘⇧S opens. */
@@ -85,7 +85,7 @@ export function SessionSplit({
     [runId, chatId],
   );
 
-  // The title bar's session button opens the newest run's session, as ⌘⇧S does.
+  // The chat header's session button opens the newest run's session, as ⌘⇧S does.
   useRegisterLayout(
     latestRunId || runId
       ? [

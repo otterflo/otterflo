@@ -11,6 +11,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * Small pieces the task screens share: the page header and its breadcrumb, people's marks, the
@@ -48,12 +49,13 @@ export function TaskTeamSquare({
   return <TeamFolderSquare team={team} size={size} className={className} />;
 }
 
-/** The page header (W13–W20): 44 high, breadcrumb or title at the left, actions at the right. */
+/** The page header (W13–W20): 44 high, breadcrumb or title at the left, actions at the right. It moves the window in the Otterflo app. */
 export function PageHeader({ children, actions, className }: { children: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <header className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4", className)}>
+    <header {...windowDragRegion()} className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4", className)}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
       {actions}
+      <WindowControlsSlot />
     </header>
   );
 }

@@ -29,6 +29,7 @@ import {
 import type { ChatAccess } from "./api";
 import { clockTime, isToday } from "./format";
 import { noAccessView } from "./no-access-view";
+import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * A chat the person can't open (W35), and asking for access to it (W46): whose chat it is, a
@@ -39,10 +40,13 @@ import { noAccessView } from "./no-access-view";
 
 /** The header over a chat the person can't open. */
 export function NoAccessHeader({ notFound }: { notFound: boolean }) {
+  const inset = useLeadingInset();
   return (
-    <header className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4">
+    <header {...windowDragRegion()} className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
       <HugeiconsIcon icon={notFound ? MessageMultiple01Icon : LockKeyIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <h2 className="truncate text-sm font-medium text-muted-foreground">{notFound ? "A chat that isn't here" : "A chat you can't open"}</h2>
+      <span className="flex-1" />
+      <WindowControlsSlot />
     </header>
   );
 }

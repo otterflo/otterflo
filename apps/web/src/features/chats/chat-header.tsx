@@ -38,11 +38,17 @@ import { byActivity } from "./chat-actions";
 import { ChatMenuItems, useChatActions } from "./chat-menu";
 import { firstName, timeAgo } from "./format";
 import { copyChatLink } from "./share-dialog";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
+import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * The chat header (W04 to W07, W28 to W36): the chat's title with its menu (Rename, for its
  * creator; Pin, Archive, and Delete for whoever may), who shared it, the people in it, Share, the
- * chat history and a new chat. 32 high, like the editor's tab bar beside it.
+ * chat history and a new chat. 32 high, like the editor's tab bar beside it. With no title bar
+ * (2026-12-08) it is the window's top: it holds the layout's buttons for the chat (✕ beside a
+ * file, ⌘J; Show the file panel while that's hidden, ⌥⌘B; the session on Chats, ⌘⇧S), and in the
+ * Otterflo app it moves the window.
  */
 
 /**
@@ -103,9 +109,15 @@ export function ChatHeader({
   const [startingFresh, setStartingFresh] = useState(false);
   const actions = useChatActions(workspaceId, { onDeleted: () => onDeleted?.() });
   const close = useContext(ChatCloseContext);
+  // The file panel's button while it's hidden beside this chat, and the session's on Chats.
+  const filePanel = usePanelControl("file");
+  const sessionPanel = usePanelControl("session:");
+  const panelToggle = where === "files" ? (filePanel && !filePanel.open ? filePanel : null) : sessionPanel;
+  const inset = useLeadingInset();
+  const drag = windowDragRegion();
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
-      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5">
+      <header {...drag} className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5" style={inset ? { paddingLeft: inset } : undefined}>
         <RenameField
           initial={rename.saving ?? storedTitle ?? ""}
           saving={rename.saving !== null}
@@ -119,11 +131,12 @@ export function ChatHeader({
         <span className="truncate text-xs text-muted-foreground">Clear it to go back to New chat</span>
         <span className="flex-1" />
         <ChatMembersStack chatId={chatId} onOpen={onPeople} />
+        <WindowControlsSlot />
       </header>
     );
   }
   return (
-    <header className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4">
+    <header {...drag} className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
       {chatId ? (
         <DropdownMenu>
           <DropdownMenuTrigger className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none focus-visible:bg-accent">
@@ -199,9 +212,14 @@ export function ChatHeader({
           <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Close the chat" onClick={close} />}>
             <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
           </TooltipTrigger>
-          <TooltipContent>Close the chat</TooltipContent>
+          <TooltipContent className="flex items-center gap-2">
+            Close the chat
+            <Kbd keys="mod+j" size="xs" variant="quiet" />
+          </TooltipContent>
         </Tooltip>
       ) : null}
+      {panelToggle ? <PanelToggle control={panelToggle} /> : null}
+      <WindowControlsSlot />
       {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
       {actions.dialog}
     </header>

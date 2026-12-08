@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { SidebarContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTitle } from "@otterflo/ui/components/sidebar";
+import { SidebarContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@otterflo/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { CheckmarkCircle02Icon, FileValidationIcon, HugeiconsIcon, InboxIcon, SecurityCheckIcon, TickDouble02Icon } from "@otterflo/ui/lib/icons";
 import { AgentLogo } from "@/lib/agents";
@@ -13,6 +13,7 @@ import { useRegisteredRows, type RegisteredRow } from "./row-registry";
 import type { InboxFilter, InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 import { InFlightMenu, isInFlightPath } from "@/features/swarms/in-flight-link";
+import { SidePanelHeader } from "@/shell/side-panel-header";
 
 /*
  * The Inbox's side panel (W24): Mark all done, the filters with their counts, and the agents
@@ -75,29 +76,27 @@ export function InboxSidePanel() {
 
   return (
     <>
-      <SidebarHeader>
-        <SidebarTitle>
-          Inbox
-          {inbox.reviewsAvailable ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Mark all done"
-                    disabled={inbox.openReviewCount === 0 || marking}
-                    onClick={markAll}
-                  />
-                }
-              >
-                <HugeiconsIcon icon={TickDouble02Icon} strokeWidth={1.5} />
-              </TooltipTrigger>
-              <TooltipContent>Mark all done</TooltipContent>
-            </Tooltip>
-          ) : null}
-        </SidebarTitle>
-      </SidebarHeader>
+      <SidePanelHeader>
+        Inbox
+        {inbox.reviewsAvailable ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Mark all done"
+                  disabled={inbox.openReviewCount === 0 || marking}
+                  onClick={markAll}
+                />
+              }
+            >
+              <HugeiconsIcon icon={TickDouble02Icon} strokeWidth={1.5} />
+            </TooltipTrigger>
+            <TooltipContent>Mark all done</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </SidePanelHeader>
       <SidebarContent className="px-2 pb-2">
         <SidebarMenu aria-label="Show">
           {row("all", "All", InboxIcon, inbox.loaded ? inbox.needsYou.length + registered : null)}

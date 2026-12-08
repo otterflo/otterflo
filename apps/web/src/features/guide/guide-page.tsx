@@ -29,6 +29,7 @@ import { canManageWorkspace } from "@/features/settings/permissions";
 import { mapKeys, workspaceMapMarkdown, workspaceMapQuery, type MapFolder } from "@/features/workspace-map/api";
 import { countLabel } from "@/features/workspace-map/map-lines";
 import { editedLine, guideSuggestions, guideTeams, newTeamNotes, savedTeamNotes, suggestionQuote, suggestionTitle, teamNotesBody } from "./model";
+import { WindowDragRow } from "@/shell/window-chrome";
 
 /*
  * The Guide (Paper "Guide to Acme Studio", 3R5Y-0): what Otterflo reads before every task, in the
@@ -55,53 +56,57 @@ export function GuidePage() {
   const folders = new Map((map.data?.folder.children ?? []).flatMap((folder) => (folder.team ? [[folder.team.id, folder] as const] : [])));
 
   return (
-    <ShortcutScope page className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background">
-      <div className="mx-auto flex w-full max-w-[864px] flex-col gap-11 px-8 pt-16 pb-12">
-        <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-          <div className="flex min-w-0 flex-col gap-2">
-            <h1 className="text-[36px] leading-11 font-bold tracking-[-0.02em] text-foreground">Guide to {workspace.name}</h1>
-            <p className="text-[15px] leading-[22px] text-muted-foreground">Otterflo reads this before every task. Anyone on the team can edit it.</p>
-          </div>
-          <Tabs value={view} onValueChange={(value) => isView(value) && setView(value)}>
-            <TabsList aria-label="Show">
-              <TabsTrigger value="guide">Guide</TabsTrigger>
-              <TabsTrigger value="raw">What agents read</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </header>
+    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {/* The window's top in the Otterflo app: it moves the window. */}
+      <WindowDragRow />
+      <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[864px] flex-col gap-11 px-8 pt-16 pb-12">
+          <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+            <div className="flex min-w-0 flex-col gap-2">
+              <h1 className="text-[36px] leading-11 font-bold tracking-[-0.02em] text-foreground">Guide to {workspace.name}</h1>
+              <p className="text-[15px] leading-[22px] text-muted-foreground">Otterflo reads this before every task. Anyone on the team can edit it.</p>
+            </div>
+            <Tabs value={view} onValueChange={(value) => isView(value) && setView(value)}>
+              <TabsList aria-label="Show">
+                <TabsTrigger value="guide">Guide</TabsTrigger>
+                <TabsTrigger value="raw">What agents read</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </header>
 
-        {layers.isError ? (
-          <div className="flex items-center gap-3 text-sm text-muted-foreground">
-            Can't load the Guide.
-            <Button variant="outline" onClick={() => void layers.refetch()}>
-              Try again
-            </Button>
-          </div>
-        ) : view === "guide" ? (
-          <>
-            <Suggestions workspaceId={workspace.id} />
-            <HowWeWork workspaceId={workspace.id} layer={layers.data?.workspace} canEdit={canManageWorkspace(workspace.role)} />
-            <Section title="Teamspaces" aside="Each teamspace's own notes. You see the ones you're in.">
-              {teams.isPending ? (
-                <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
-                  <Skeleton className="h-[148px] rounded-xl" />
-                  <Skeleton className="h-[148px] rounded-xl" />
-                </div>
-              ) : mine.length === 0 ? (
-                <p className="text-sm text-muted-foreground">You aren't in a teamspace yet.</p>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
-                  {mine.map((team) => (
-                    <TeamCard key={team.id} workspaceId={workspace.id} team={team} folder={folders.get(team.id)} />
-                  ))}
-                </div>
-              )}
-            </Section>
-            <JustForYou workspaceId={workspace.id} layer={layers.data?.personal} />
-          </>
-        ) : (
-          <WhatAgentsRead workspaceId={workspace.id} workspaceName={workspace.name} layers={layers.data ?? null} teams={mine} />
-        )}
+          {layers.isError ? (
+            <div className="flex items-center gap-3 text-sm text-muted-foreground">
+              Can't load the Guide.
+              <Button variant="outline" onClick={() => void layers.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : view === "guide" ? (
+            <>
+              <Suggestions workspaceId={workspace.id} />
+              <HowWeWork workspaceId={workspace.id} layer={layers.data?.workspace} canEdit={canManageWorkspace(workspace.role)} />
+              <Section title="Teamspaces" aside="Each teamspace's own notes. You see the ones you're in.">
+                {teams.isPending ? (
+                  <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
+                    <Skeleton className="h-[148px] rounded-xl" />
+                    <Skeleton className="h-[148px] rounded-xl" />
+                  </div>
+                ) : mine.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">You aren't in a teamspace yet.</p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
+                    {mine.map((team) => (
+                      <TeamCard key={team.id} workspaceId={workspace.id} team={team} folder={folders.get(team.id)} />
+                    ))}
+                  </div>
+                )}
+              </Section>
+              <JustForYou workspaceId={workspace.id} layer={layers.data?.personal} />
+            </>
+          ) : (
+            <WhatAgentsRead workspaceId={workspace.id} workspaceName={workspace.name} layers={layers.data ?? null} teams={mine} />
+          )}
+        </div>
       </div>
     </ShortcutScope>
   );

@@ -6,13 +6,11 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupLabel,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
-  SidebarTitle,
 } from "@otterflo/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -33,6 +31,7 @@ import { ProjectIcon, TasksIcon } from "./work-icons";
 import { parseTasksPath, type TasksLocation } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 import type { Project } from "./types";
+import { SidePanelHeader } from "@/shell/side-panel-header";
 
 const OPEN = new Set<string>(OPEN_STATUSES);
 
@@ -79,26 +78,24 @@ export function TasksSidePanel() {
 
   return (
     <>
-      <SidebarHeader>
-        <SidebarTitle>
-          Tasks
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="New task"
-                  onClick={() => tasksUi.openQuickCreate({ teamId: currentTeamId ?? undefined })}
-                />
-              }
-            >
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-            </TooltipTrigger>
-            <TooltipContent>New task · C</TooltipContent>
-          </Tooltip>
-        </SidebarTitle>
-      </SidebarHeader>
+      <SidePanelHeader>
+        Tasks
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="New task"
+                onClick={() => tasksUi.openQuickCreate({ teamId: currentTeamId ?? undefined })}
+              />
+            }
+          >
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
+          </TooltipTrigger>
+          <TooltipContent>New task · C</TooltipContent>
+        </Tooltip>
+      </SidePanelHeader>
 
       <SidebarContent>
         <SidebarGroup>

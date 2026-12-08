@@ -21,13 +21,17 @@ function FileTabs({
   className,
   children,
   actions,
+  leadingInset = 0,
   ...props
 }: React.ComponentProps<"div"> & {
   /** Ghost icon buttons at the right end (history, swap, expand, close). */
   actions?: React.ReactNode
+  /** Empty room before the first tab, over the hairline (the Mac app's traffic lights). */
+  leadingInset?: number
 }) {
   return (
     <div data-slot="file-tabs" className={cn("flex h-8 shrink-0 bg-sidebar", className)} {...props}>
+      {leadingInset > 0 ? <div aria-hidden className="shrink-0 border-b border-border" style={{ width: leadingInset }} /> : null}
       {/* Tabs scroll sideways when they don't fit; the actions never shrink. */}
       <div
         role="tablist"

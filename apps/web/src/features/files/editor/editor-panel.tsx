@@ -76,6 +76,8 @@ import { useReviewActions, useToReview } from "@/features/runs/use-review";
 import { retryDelay } from "./autosave";
 import { Breadcrumb, SaveStatus } from "./file-bar";
 import { ViewingVersion } from "./viewing-version";
+import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
+import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 // Autosave's timing lives in ./autosave, which the design canvas shares.
 export { retryDelay } from "./autosave";
@@ -87,7 +89,8 @@ function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
 }
 
 /**
- * The editor panel (W04, W05): file tabs on a 32px bar, the file's place in its team folder,
+ * The editor panel (W04, W05): file tabs on a 32px bar (the window's top, which moves the window
+ * in the Otterflo app, with the panel's show and hide buttons), the file's place in its team folder,
  * then the file itself. History opens as a drawer at the right. While an agent's changes wait
  * for review, the Keep / Rewind bar floats over the bottom; its keys work anywhere in the panel.
  */
@@ -112,6 +115,11 @@ export function EditorPanel({
   const taskFiles = useTaskFiles();
   const navigate = useNavigate();
   const [closing, setClosing] = useState<string[] | null>(null);
+  // The layout's buttons for the chat and this panel (W78), from the workbench (../workbench.tsx).
+  const chatPanel = usePanelControl("chat");
+  const filePanel = usePanelControl("file");
+  // The tab bar is the window's top: clear of the Mac's traffic lights when it's beside the activity bar.
+  const inset = useLeadingInset();
 
   const activeId = files.tabs.active;
   const node = activeId ? getNode(state, activeId) : undefined;
@@ -136,6 +144,8 @@ export function EditorPanel({
   return (
     <section aria-label="Editor" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <FileTabs
+        {...windowDragRegion()}
+        leadingInset={inset}
         actions={
           <>
             <PanelButton
@@ -146,11 +156,18 @@ export function EditorPanel({
             />
             {/* ⇄ moves the chat to the other side of the file (3T06-0, 3TJ2-0); the chat's own ✕ gives the file the whole width. */}
             {maximized ? (
-              <PanelButton label="Show the chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
+              chatPanel ? (
+                <PanelToggle control={chatPanel} />
+              ) : (
+                <PanelButton label="Show the chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
+              )
             ) : (
               <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} pressed={swapped} onClick={onSwap} />
             )}
+            {/* Hides the file panel, its tabs kept, for the chat alone (⌥⌘B); the chat header brings it back. */}
+            {!maximized && filePanel?.open ? <PanelToggle control={filePanel} /> : null}
             <PanelButton label="Close files" icon={Cancel01Icon} onClick={() => requestClose([...files.tabs.tabs])} />
+            <WindowControlsSlot />
           </>
         }
       >

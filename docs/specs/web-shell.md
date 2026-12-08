@@ -1,25 +1,28 @@
 # Web shell
 
-How a screen joins the web app (`apps/web`). The shell draws the frame from the Paper boards (W03 to W05): the title bar, the activity bar, a side panel, the main view and the status bar. Screens plug into it through one registry list, `apps/web/src/shell/registry.ts`, and never edit the shell's own files.
+How a screen joins the web app (`apps/web`). The shell draws the frame from the Paper boards (W03 to W05): the activity bar, a side panel, the main view and the status bar. There's no title bar: each pane's own header is the window's top row (`shell/window-chrome.tsx`). Screens plug into it through one registry list, `apps/web/src/shell/registry.ts`, and never edit the shell's own files.
 
 ## The frame
 
 ```
-┌ Title bar: workspace switcher · ⌘K search · user menu ─────────────────────┐
-│ Activity │ Side panel │ Main view                                          │
-│ bar      │ (260)      │                                                    │
-│ (44)     │            │                                                    │
+┌──────────┬─ Side panel header ─┬─ Pane headers (chat, tab bar, page) ──────┐
+│ Otter    │ Title · ··· 🔍 ▯    │                                           │
+│ Activity │ Side panel          │ Main view                                 │
+│ bar (60) │ (260)               │                                           │
 ├ Status bar: sync · runner                          agent at work · presence ┤
 ```
 
 | Part | Where it comes from |
 |---|---|
-| Title bar, ⌘K palette, workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
+| ⌘K palette, workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
+| A side panel's header: its title and actions, then search (⌘K) and hide (⌘B) | `shell/side-panel-header.tsx` (`SidePanelHeader`): every side panel uses it |
+| Show and hide buttons for panels, the Layout submenu | `shell/layout-controls.tsx`, from what pages register in `shell/layout-store.ts` |
+| Window chrome in the Otterflo app: drag regions, room for the Mac's traffic lights, Windows and Linux window buttons (`slots.windowControls`) | `shell/window-chrome.tsx` |
 | Activity bar, side panel, status bar | `shell/app-frame.tsx` (`ShellLayout`): activities with `placement: "shell"` |
 | Side panel | The open activity's `sidePanel` component |
 | Main view | The open activity's routes |
 
-Activities with `placement: "page"` (Settings, W09) fill the window under the title bar, with no activity bar, side panel or status bar. They still get an activity bar item.
+Activities with `placement: "page"` (Settings, W09) fill the window, with no activity bar, side panel or status bar. They still get an activity bar item.
 
 ## Adding an activity
 

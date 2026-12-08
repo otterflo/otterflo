@@ -1,10 +1,11 @@
+import { Button } from "@otterflo/ui/components/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
-  DropdownMenuTrigger,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -14,13 +15,13 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useLayoutState, type LayoutPreset, type PanelControl, type PanelPlace } from "./layout-store";
 
 /*
- * The title bar's right side (W78): the layout menu, then one button per panel the page can show
- * or hide. A panel's part of the icon is filled while it's showing. Buttons for panels the page
- * doesn't have are left out, not grayed.
+ * The layout's buttons (W78), now that there is no title bar (2026-12-08): each panel's show and
+ * hide button sits in a pane's own header (the side panel's at the right of its header, or at the
+ * top of the activity bar while it's hidden; the chat's and the file panel's in the chat header
+ * and the tab bar; the session's in the chat header on Chats), and the layout menu is the Layout
+ * submenu of the workspace's ··· menu in Home's side panel. A panel's part of the icon is filled
+ * while it's showing.
  */
-
-const button =
-  "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground aria-expanded:bg-sidebar-accent aria-expanded:text-foreground";
 
 /** A window of three columns, with one filled while its panel shows (16px, on a 20 grid). */
 export function PanelGlyph({ place, on }: { place: PanelPlace; on: boolean }) {
@@ -73,46 +74,63 @@ function PanesDiagram({ panes }: { panes: LayoutPreset["panes"] }) {
   );
 }
 
-function PanelButton({ control }: { control: PanelControl }) {
+/** What a panel's button says: "Hide the chat", "Show the file panel". */
+export function panelToggleLabel(control: Pick<PanelControl, "label" | "open">): string {
+  return `${control.open ? "Hide" : "Show"} the ${control.label.toLowerCase()}`;
+}
+
+/** A panel's show and hide button, in a pane's header: its glyph, and its name and key in the tooltip. The name says which it does (Hide or Show), so it isn't drawn pressed. */
+export function PanelToggle({ control, className }: { control: PanelControl; className?: string }) {
   const platform = useKbdPlatform();
-  const verb = control.open ? "Hide" : "Show";
+  const label = panelToggleLabel(control);
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <button
-            type="button"
-            aria-label={`${verb} the ${control.label.toLowerCase()}`}
-            aria-pressed={control.open}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
             aria-keyshortcuts={control.shortcut ? formatShortcut(control.shortcut, platform) : undefined}
             onClick={control.toggle}
-            className={button}
+            className={cn("text-muted-foreground hover:text-foreground", className)}
           />
         }
       >
         <PanelGlyph place={control.place} on={control.open} />
       </TooltipTrigger>
       <TooltipContent className="flex items-center gap-2">
-        {verb} {control.label.toLowerCase()}
+        {label}
         {control.shortcut ? <Kbd keys={control.shortcut} size="xs" variant="quiet" /> : null}
       </TooltipContent>
     </Tooltip>
   );
 }
 
-function LayoutMenu({ presets, sidePanel }: { presets: readonly LayoutPreset[]; sidePanel: PanelControl | null }) {
+/** The panel the open page registered under `id` (`session:` matches the Chats page's session, whichever run). */
+export function usePanelControl(id: string): PanelControl | null {
+  const { panels } = useLayoutState();
+  return panels.find((panel) => panel.id === id || (id.endsWith(":") && panel.id.startsWith(id))) ?? null;
+}
+
+/**
+ * The layout menu (W79) as a submenu, for the workspace's ··· menu: the layouts the open page
+ * offers (Chat and file, File only, Chat only, Swap sides), showing the side panel (⌘B), and
+ * Reset layout. Nothing while the page offers none (no file open).
+ */
+export function LayoutSubmenu() {
+  const { presets, sidePanel } = useLayoutState();
   const platform = useKbdPlatform();
+  if (presets.length === 0) return null;
   const layouts = presets.filter((preset) => preset.id !== "reset");
   const reset = presets.find((preset) => preset.id === "reset");
   return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger render={<DropdownMenuTrigger aria-label="Layout" className={button} />}>
-          <LayoutGlyph />
-        </TooltipTrigger>
-        <TooltipContent>Layout</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end" className="w-64">
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <LayoutGlyph />
+        Layout
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-64">
         {layouts.map((preset) => (
           <DropdownMenuItem key={preset.id} onClick={preset.select}>
             <PanesDiagram panes={preset.panes} />
@@ -140,22 +158,7 @@ function LayoutMenu({ presets, sidePanel }: { presets: readonly LayoutPreset[]; 
             </DropdownMenuItem>
           </>
         ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** The title bar's layout buttons for the page on screen. */
-export function LayoutControls({ className }: { className?: string }) {
-  const { sidePanel, panels, presets } = useLayoutState();
-  if (!sidePanel && panels.length === 0) return null;
-  return (
-    <div className={cn("flex items-center gap-0.5", className)}>
-      {presets.length > 0 ? <LayoutMenu presets={presets} sidePanel={sidePanel} /> : null}
-      {sidePanel ? <PanelButton control={sidePanel} /> : null}
-      {panels.map((control) => (
-        <PanelButton key={control.id} control={control} />
-      ))}
-    </div>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }

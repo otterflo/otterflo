@@ -41,6 +41,12 @@ export interface ShellSlots {
    * say, such as onboarding's first result (W61). Each renders null otherwise.
    */
   asides?: readonly ComponentType[];
+  /**
+   * The window's own buttons (minimize, maximize, close) in the Otterflo app on Windows and Linux,
+   * once it draws them itself: the shell puts them at the right end of the rightmost pane's top
+   * row (./window-chrome.tsx, `WindowControlsSlot`). Left out, the system's title bar has them.
+   */
+  windowControls?: ComponentType;
 }
 
 export const ShellSlotsContext = createContext<ShellSlots | null>(null);

@@ -1,6 +1,8 @@
 # The side panel
 
-The side panel beside **Home** holds everything in your workspace that you open often. At the top are your workspace's name and two rows that always stay put:
+The side panel beside **Home** holds everything in your workspace that you open often. At the top are your workspace's name with its **···** menu, the search button (it opens search across files, chats and people, as ⌘K does) and the button that hides the side panel (⌘B). While the side panel is hidden, the same button sits at the top of the bar on the left. The **···** menu has **Refresh files**, **Close all folders**, **Layout** (while a file is open: the chat and the file side by side, either one alone, swapped, or back to how they started) and **Workspace settings**.
+
+Under the name are two rows that always stay put:
 
 - **+ New** goes to Home with the ask box ready to type in.
 - **Guide** opens your workspace's guide.
