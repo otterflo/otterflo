@@ -176,7 +176,9 @@ function DropdownMenuCheckboxItem({
     <MenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       data-inset={inset}
-      className={cn(menuItemClassName, "pr-8", className)}
+      // Its ✓ is at the trailing edge, so its leading slot is free: without an icon of its own the
+      // label still starts where the other items' labels do, after their 16px icon.
+      className={cn(menuItemClassName, "pr-8 not-has-[>svg]:pl-7.5", className)}
       checked={checked}
       {...props}
     >

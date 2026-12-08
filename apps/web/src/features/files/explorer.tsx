@@ -33,25 +33,7 @@ import {
   TreeRowInput,
   TreeSyncing,
 } from "@otterflo/ui/components/tree";
-import {
-  Add01Icon,
-  ArrowReloadHorizontalIcon,
-  Delete02Icon,
-  Download04Icon,
-  FileAddIcon,
-  File02Icon,
-  FolderAddIcon,
-  HistoryIcon,
-  HugeiconsIcon,
-  Link01Icon,
-  MoreHorizontalIcon,
-  StarIcon,
-  SmileIcon,
-  StarOffIcon,
-  PencilEdit02Icon,
-  Upload01Icon,
-  UserMultipleIcon,
-} from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowReloadHorizontalIcon, Delete02Icon, Download04Icon, FileAddIcon, File02Icon, FolderAddIcon, HistoryIcon, HugeiconsIcon, Link01Icon, MoreHorizontalIcon, StarIcon, SmileIcon, StarOffIcon, PencilEdit02Icon, Upload01Icon, UserMultipleIcon, ArrowUpRight01Icon, PaintBoardIcon } from "@otterflo/ui/lib/icons";
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -1069,12 +1051,14 @@ function ExplorerMenu({
   if (node && (node.kind === "file" || design)) {
     return (
       <>
-        <DropdownMenuItem inset onClick={() => onOpen(node)}>
+        <DropdownMenuItem onClick={() => onOpen(node)}>
+          <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} />
           Open
           <DropdownMenuShortcut>↵</DropdownMenuShortcut>
         </DropdownMenuItem>
         {design ? (
-          <DropdownMenuItem inset onClick={() => onOpenInDesign(node)}>
+          <DropdownMenuItem onClick={() => onOpenInDesign(node)}>
+            <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.5} />
             Open in Design
             <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
           </DropdownMenuItem>

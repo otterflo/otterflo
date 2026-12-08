@@ -14,13 +14,7 @@ import {
   SidebarMenuSkeleton,
 } from "@otterflo/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import {
-  Add01Icon,
-  ArrowDown01Icon,
-  ArrowRight01Icon,
-  CheckmarkSquare02Icon,
-  HugeiconsIcon,
-} from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, CheckmarkSquare02Icon, HugeiconsIcon, UnfoldLessIcon, UnfoldMoreIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { at } from "@/lib/links";
@@ -84,8 +78,12 @@ export function TasksSidePanel() {
       <SidePanelHeader
         menu={
           <>
-            <DropdownMenuItem onClick={() => setExpanded(teams.map((team) => team.id))}>Expand all teams</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setExpanded(teams.map((team) => team.id))}>
+              <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.5} />
+              Expand all teams
+            </DropdownMenuItem>
             <DropdownMenuItem disabled={expanded.length === 0} onClick={() => setExpanded([])}>
+              <HugeiconsIcon icon={UnfoldLessIcon} strokeWidth={1.5} />
               Collapse all teams
             </DropdownMenuItem>
             <DropdownMenuSeparator />

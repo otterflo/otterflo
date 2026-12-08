@@ -1,6 +1,17 @@
 import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Add01Icon, ArrowReloadHorizontalIcon, HugeiconsIcon, Location01Icon } from "@otterflo/ui/lib/icons";
+import {
+  Add01Icon,
+  ArrowReloadHorizontalIcon,
+  Folder01Icon,
+  FolderOpenIcon,
+  HugeiconsIcon,
+  Location01Icon,
+  UnfoldLessIcon,
+  UnfoldMoreIcon,
+  ViewIcon,
+  ViewOffIcon,
+} from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, childrenOf, getNode } from "@/lib/tree/tree-state";
@@ -53,20 +64,26 @@ export function HomeViewMenuItems({ onSections }: { onSections: (open: boolean) 
         Show the open file
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem inset onClick={expandAll}>
+      <DropdownMenuItem onClick={expandAll}>
+        <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
         Expand all folders
       </DropdownMenuItem>
-      <DropdownMenuItem inset disabled={files.expanded.size === 0} onClick={collapseAll}>
+      <DropdownMenuItem disabled={files.expanded.size === 0} onClick={collapseAll}>
+        <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
         Collapse all folders
       </DropdownMenuItem>
-      <DropdownMenuItem inset onClick={() => onSections(true)}>
+      <DropdownMenuItem onClick={() => onSections(true)}>
+        <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.5} />
         Expand all sections
       </DropdownMenuItem>
-      <DropdownMenuItem inset onClick={() => onSections(false)}>
+      <DropdownMenuItem onClick={() => onSections(false)}>
+        <HugeiconsIcon icon={UnfoldLessIcon} strokeWidth={1.5} />
         Collapse all sections
       </DropdownMenuItem>
       <DropdownMenuSeparator />
+      {/* The eye in the leading slot like the other icons; on, its ✓ at the trailing edge. */}
       <DropdownMenuCheckboxItem checked={showHidden} onCheckedChange={(checked) => setShowHiddenFiles(Boolean(checked))}>
+        <HugeiconsIcon icon={showHidden ? ViewIcon : ViewOffIcon} strokeWidth={1.5} />
         Show hidden files
       </DropdownMenuCheckboxItem>
       <DropdownMenuItem onClick={() => void session?.sync.refresh().catch(() => {})}>

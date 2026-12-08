@@ -3,7 +3,7 @@ import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
 import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut } from "@otterflo/ui/components/dropdown-menu";
 import { Tree, TreeRow } from "@otterflo/ui/components/tree";
-import { HugeiconsIcon, Message01Icon, MoreHorizontalIcon, RepeatIcon, StarOffIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, Message01Icon, MoreHorizontalIcon, RepeatIcon, StarOffIcon, ArrowUpRight01Icon, ArrowUp01Icon, ArrowDown01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
@@ -255,15 +255,18 @@ export function FavoritesRows() {
         {menuItem ? (
           <>
             <DropdownMenuItem onClick={() => open(menuItem)}>
+              <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} />
               Open
               <DropdownMenuShortcut>↵</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem disabled={menuIndex <= 0} onClick={() => moveBy(menuItem, -1)}>
+              <HugeiconsIcon icon={ArrowUp01Icon} strokeWidth={1.5} />
               Move up
               <DropdownMenuShortcut>⌥↑</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem disabled={menuIndex >= shown.length - 1} onClick={() => moveBy(menuItem, 1)}>
+              <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.5} />
               Move down
               <DropdownMenuShortcut>⌥↓</DropdownMenuShortcut>
             </DropdownMenuItem>

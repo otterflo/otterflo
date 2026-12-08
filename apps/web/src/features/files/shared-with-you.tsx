@@ -6,7 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { toast } from "@otterflo/ui/components/sonner";
 import { TreeRow } from "@otterflo/ui/components/tree";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { HugeiconsIcon, MoreHorizontalIcon, UserMultipleIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, MoreHorizontalIcon, UserMultipleIcon, ArrowUpRight01Icon, Remove01Icon } from "@otterflo/ui/lib/icons";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
@@ -120,11 +120,15 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
                         <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => opener.openNode(item.nodeId, { name: item.name })}>Open</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => opener.openNode(item.nodeId, { name: item.name })}>
+                          <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} />
+                          Open
+                        </DropdownMenuItem>
                         <DropdownMenuItem
                           variant="destructive"
                           onClick={() => changes.remove.mutate(item.shareId, { onError: () => toast.error("Couldn't remove it. Try again.") })}
                         >
+                          <HugeiconsIcon icon={Remove01Icon} strokeWidth={1.5} />
                           Remove from Shared with you
                         </DropdownMenuItem>
                       </DropdownMenuContent>

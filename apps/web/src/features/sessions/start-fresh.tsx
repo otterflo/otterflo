@@ -34,9 +34,10 @@ export function StartFreshLabel({ kind }: { kind: "chat" | "task" }) {
   const copy = startFreshCopy(kind);
   return (
     <>
-      <HugeiconsIcon icon={StartFreshIcon} strokeWidth={1.6} className="size-[15px] text-foreground" />
+      {/* The 16px icon and the title on the menu's own grid, level with one-line items; the note under the title. */}
+      <HugeiconsIcon icon={StartFreshIcon} strokeWidth={1.5} className="mt-0.5 size-4 self-start" />
       <span className="flex min-w-0 flex-col gap-px">
-        <span className="text-sm leading-5 font-medium text-foreground">{copy.item}</span>
+        <span className="text-sm leading-5 text-foreground">{copy.item}</span>
         <span className="text-xs leading-4 whitespace-nowrap text-muted-foreground">{copy.itemNote}</span>
       </span>
     </>
@@ -46,7 +47,7 @@ export function StartFreshLabel({ kind }: { kind: "chat" | "task" }) {
 /** Start fresh in a dropdown menu, after a separator: it opens the confirmation. */
 export function StartFreshMenuItem({ kind, onSelect }: { kind: "chat" | "task"; onSelect: () => void }) {
   return (
-    <DropdownMenuItem onClick={onSelect} className="h-auto gap-2.25 px-2 py-1.5">
+    <DropdownMenuItem onClick={onSelect} className="h-auto py-1">
       <StartFreshLabel kind={kind} />
     </DropdownMenuItem>
   );

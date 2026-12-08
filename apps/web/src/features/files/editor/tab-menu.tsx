@@ -2,18 +2,7 @@ import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode }
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
-import {
-  AiChat02Icon,
-  Cancel01Icon,
-  Copy01Icon,
-  HistoryIcon,
-  HugeiconsIcon,
-  PinIcon,
-  Link01Icon,
-  SidebarLeftIcon,
-  StarIcon,
-  StarOffIcon,
-} from "@otterflo/ui/lib/icons";
+import { AiChat02Icon, Cancel01Icon, Copy01Icon, HistoryIcon, HugeiconsIcon, PinIcon, Link01Icon, SidebarLeftIcon, StarIcon, StarOffIcon, CancelSquareIcon, ArrowRightDoubleIcon, CancelCircleIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
@@ -137,9 +126,20 @@ function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: Ta
         <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
         Close
       </DropdownMenuItem>
-      {others.length ? <DropdownMenuItem inset onClick={() => onClose(others)}>Close others</DropdownMenuItem> : null}
-      {right.length ? <DropdownMenuItem inset onClick={() => onClose(right)}>Close to the right</DropdownMenuItem> : null}
-      <DropdownMenuItem inset onClick={() => onClose([...tabs.tabs])}>
+      {others.length ? (
+        <DropdownMenuItem onClick={() => onClose(others)}>
+          <HugeiconsIcon icon={CancelSquareIcon} strokeWidth={1.5} />
+          Close others
+        </DropdownMenuItem>
+      ) : null}
+      {right.length ? (
+        <DropdownMenuItem onClick={() => onClose(right)}>
+          <HugeiconsIcon icon={ArrowRightDoubleIcon} strokeWidth={1.5} />
+          Close to the right
+        </DropdownMenuItem>
+      ) : null}
+      <DropdownMenuItem onClick={() => onClose([...tabs.tabs])}>
+        <HugeiconsIcon icon={CancelCircleIcon} strokeWidth={1.5} />
         Close all
       </DropdownMenuItem>
       {node ? (

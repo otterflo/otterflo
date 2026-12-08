@@ -6,7 +6,7 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components
 import { FileTab, FileTabDot } from "@otterflo/ui/components/file-tabs";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, Cancel01Icon, Edit02Icon, HugeiconsIcon, Link01Icon, Message01Icon, PinIcon, StarIcon, StarOffIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, Cancel01Icon, Edit02Icon, HugeiconsIcon, Link01Icon, Message01Icon, PinIcon, StarIcon, StarOffIcon, CancelSquareIcon, ArrowRightDoubleIcon, CancelCircleIcon } from "@otterflo/ui/lib/icons";
 import type { Chat } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
@@ -215,16 +215,19 @@ function ChatTabMenuItems({
         Close
       </DropdownMenuItem>
       {others.length ? (
-        <DropdownMenuItem inset onClick={() => onClose(others)}>
+        <DropdownMenuItem onClick={() => onClose(others)}>
+          <HugeiconsIcon icon={CancelSquareIcon} strokeWidth={1.5} />
           Close others
         </DropdownMenuItem>
       ) : null}
       {right.length ? (
-        <DropdownMenuItem inset onClick={() => onClose(right)}>
+        <DropdownMenuItem onClick={() => onClose(right)}>
+          <HugeiconsIcon icon={ArrowRightDoubleIcon} strokeWidth={1.5} />
           Close to the right
         </DropdownMenuItem>
       ) : null}
-      <DropdownMenuItem inset onClick={() => onClose([...state.tabs.tabs])}>
+      <DropdownMenuItem onClick={() => onClose([...state.tabs.tabs])}>
+        <HugeiconsIcon icon={CancelCircleIcon} strokeWidth={1.5} />
         Close all
       </DropdownMenuItem>
       {isNew ? null : (
