@@ -7,18 +7,10 @@ import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Tick02Icon } fro
 import { cn } from "@otterflo/ui/lib/utils";
 
 /*
- * The ask box (3QSS-0, 3SGX-0): three quarters of the page wide (`HERO_WIDTH`), what the person wants done, in a scope: the whole
+ * The ask box (3QSS-0, 3SGX-0): 840 wide, what the person wants done, in a scope: the whole
  * workspace ("All of Acme Studio") or a teamspace (its square and name, and what its agents can
  * use). ↵ sends, ⇧↵ makes a new line; + attaches files. Sending starts a chat (./use-ask.ts).
  */
-
-/**
- * The hero's width (the founder, 2026-12-08: "This search should take 3/4 of the screen"): 75% of
- * the page's pane, at most 1280; in a pane under 720, the whole width inside the page's padding.
- * It measures the hero (./hero.tsx), a container as wide as the pane. The ask box, its suggestions
- * and "Or start a" share it.
- */
-export const HERO_WIDTH = "w-[calc(100cqw-4rem)] max-w-[1280px] @min-[720px]:w-[75cqw]";
 
 /** A thing the ask box can ask in, for its chip and its menu. */
 export interface AskScopeOption {
@@ -94,8 +86,7 @@ export function AskBox({
   return (
     <div
       className={cn(
-        HERO_WIDTH,
-        "flex flex-col gap-6 rounded-[20px] border bg-background pt-5 pr-4 pb-4 pl-6 shadow-[0_1px_2px_rgb(11_27_63/0.04),0_4px_16px_rgb(11_27_63/0.05)] transition-colors",
+        "flex w-full max-w-[840px] flex-col gap-6 rounded-[20px] border bg-background pt-5 pr-4 pb-4 pl-6 shadow-[0_1px_2px_rgb(11_27_63/0.04),0_4px_16px_rgb(11_27_63/0.05)] transition-colors",
         focused ? "border-border-focus" : "border-border",
       )}
     >

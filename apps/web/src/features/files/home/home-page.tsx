@@ -239,8 +239,7 @@ function HomeTop({
   return (
     <>
       <AskHero
-        // As wide as the pane, out of the page's padding: the hero measures three quarters of the pane.
-        className="-mx-8 w-[calc(100%+4rem)] pt-[88px] pb-[72px]"
+        className="pt-[88px] pb-[72px]"
         title={greeting(now, myName)}
         line={waiting.loaded ? greetingLine({ waiting: waiting.total, finished }) : "\u00a0"}
         placeholder={(team) => (team ? `What should ${team.name} get done?` : "What do you want to get done?")}

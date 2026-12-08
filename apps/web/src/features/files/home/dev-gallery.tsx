@@ -236,7 +236,6 @@ function NarrowPanel({ theme }: { theme: GalleryTheme }) {
 
 const Loaded = () => <Board />;
 const WithTop = () => <Board top height={1900} />;
-const WithTopSolo = () => <Board top height={1150} width={undefined} />;
 const People = () => <Board who="people" />;
 const Agents = () => <Board who="agents" />;
 const NothingNew = () => <Board home={{ ...HOME, changes: [], runs: [], comments: [] }} />;
@@ -253,13 +252,6 @@ export function FilesHomeGallery() {
           <div className="min-h-svh bg-muted/40 px-8 py-8">
             <div className="mx-auto flex max-w-[2400px] flex-col gap-10">
               <h1 className="text-lg font-semibold">Files Home: every state</h1>
-              {/* Home as the window shows it: a 320 stand-in for the activity bar and side panel, then the pane. */}
-              <div data-shot="home-solo" className="-mx-8 flex w-screen bg-background light">
-                <div aria-hidden className="w-[320px] shrink-0 border-r border-border bg-sidebar" />
-                <div className="min-w-0 flex-1">
-                  <WithTopSolo />
-                </div>
-              </div>
               <div data-shot="home">
                 <BoardPair id="home" number="00" title="Home: the ask box, Waiting on you, Your teamspaces" board={WithTop} />
               </div>

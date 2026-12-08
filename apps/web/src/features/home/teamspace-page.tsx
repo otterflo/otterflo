@@ -98,8 +98,7 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
 
   return (
     <section aria-label={team.name} className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background">
-      {/* The header and the sections below keep a 1120 column; the ask box takes three quarters of the pane, as on Home. */}
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col px-10 pt-12">
+      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-11 px-10 pt-12 pb-16">
         <header className="flex items-center gap-4">
           <TeamSquare color={team.color} icon={teamIconFor(team)} size={32} label={team.name} className="size-13 rounded-xl [&_svg]:size-7" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -119,11 +118,9 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
             </AvatarGroup>
           ) : null}
         </header>
-      </div>
 
-      <div className="flex w-full flex-col">
         <AskHero
-          className="pt-[92px] pb-[108px]"
+          className="pt-12 pb-16"
           placeholder={`What should ${team.name} get done?`}
           workspaceName={workspaceName}
           fixedTeam={team}
@@ -133,9 +130,7 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
           uploadFolderId={team.rootId}
           focusKey={ask ? "ask" : null}
         />
-      </div>
 
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-11 px-10 pb-16">
         {plugins?.nudges.length ? <PluginNudges workspaceId={workspaceId} nudges={plugins.nudges} teamName={team.name} /> : null}
 
         <PluginCards workspaceId={workspaceId} teamId={team.id} teamName={team.name} data={plugins} teamMembers={memberCount} loading={teamPlugins.isPending} />
@@ -200,7 +195,7 @@ function TeamspaceSkeleton() {
           <Skeleton className="h-3 w-56" />
         </div>
       </div>
-      <Skeleton className="mx-auto mt-12 h-[150px] w-3/4 max-w-[1280px] rounded-[20px]" />
+      <Skeleton className="mx-auto mt-12 h-[150px] w-full max-w-[840px] rounded-[20px]" />
     </div>
   );
 }

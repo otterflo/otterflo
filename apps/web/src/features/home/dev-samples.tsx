@@ -64,7 +64,7 @@ export function HomeTopSample() {
   return (
     <>
       <AskHero
-        className="-mx-8 w-[calc(100%+4rem)] pt-[88px] pb-[72px]"
+        className="pt-[88px] pb-[72px]"
         title={greeting(now, "Alex Morgan")}
         line={greetingLine({ waiting: total, finished: { agent: "Otterflo", what: "the changes in Holiday drop" } })}
         placeholder="What do you want to get done?"
