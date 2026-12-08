@@ -205,7 +205,7 @@ The product UI is dense, like a code editor, so the space goes to content. Marke
 | Table and list row | 34–36px | 13px | |
 | Top row (side panel header, chat header; no title bar) | 32px | | |
 | Tab bar | 32px | | |
-| Side panel footer (workspace menu, statuses, help; no status bar) | 44px | 13px | |
+| Footer row across the activity bar and side panel (workspace menu, statuses, help; no status bar) | 44px | 13px | |
 | Activity bar | 60px wide, 52px items, 24px icons over 10px names | | 10px |
 
 ### Mobile (iOS)

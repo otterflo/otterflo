@@ -8,7 +8,7 @@ import { panels } from "./panels";
 import { useDesktopDrives, useSyncStatus } from "./queries";
 
 /**
- * The Otterflo app's statuses (D11), beside sync in the side panel's footer: a conflict to resolve
+ * The Otterflo app's statuses (D11), beside sync in the footer row: a conflict to resolve
  * (D15), and what Claude Code changed here today (D14). Nothing while there's neither, in a
  * browser, or for a workspace that isn't a drive. The drive's folder is in Drives on this Mac.
  */

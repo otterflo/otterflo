@@ -5,7 +5,7 @@ When you open a file, Otterflo shows it next to your chat, so you can ask an age
 ## Where things sit
 
 - **The chat sits in the center** and the file opens in a panel on the right, about 500 pixels wide.
-- **Swap sides** with the ⇄ button in the file panel's tab bar: the file moves to the left and the chat to the right. Press it again to put them back. **Swap sides** is also in the workspace menu (your workspace's name at the bottom of the side panel), under **Layout**, with **Chat and file**, **File only**, **Chat only** and **Reset layout**.
+- **Swap sides** with the ⇄ button in the file panel's tab bar: the file moves to the left and the chat to the right. Press it again to put them back. **Swap sides** is also in the workspace menu (your workspace's name at the bottom left), under **Layout**, with **Chat and file**, **File only**, **Chat only** and **Reset layout**.
 - Otterflo remembers which side you picked for you, on every device you sign in on.
 
 ## Opening things

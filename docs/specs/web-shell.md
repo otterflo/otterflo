@@ -1,6 +1,6 @@
 # Web shell
 
-How a screen joins the web app (`apps/web`). The shell draws the frame from the Paper boards (W03 to W05): the activity bar, a side panel with its footer, and the main view. There's no title bar or status bar: each pane's own header is the window's top row (`shell/window-chrome.tsx`), and the side panel's footer holds the workspace menu, the statuses and help. Screens plug into it through one registry list, `apps/web/src/shell/registry.ts`, and never edit the shell's own files.
+How a screen joins the web app (`apps/web`). The shell draws the frame from the Paper boards (W03 to W05): the activity bar and a side panel over one footer row, and the main view. There's no title bar or status bar: each pane's own header is the window's top row (`shell/window-chrome.tsx`), and the footer row across the activity bar and the side panel holds the workspace menu, the statuses and help. Screens plug into it through one registry list, `apps/web/src/shell/registry.ts`, and never edit the shell's own files.
 
 ## The frame
 
@@ -9,8 +9,10 @@ How a screen joins the web app (`apps/web`). The shell draws the frame from the 
 │ Otter    │ Title · ··· 🔍 ▯    │                                           │
 │ Activity │ Side panel          │ Main view                                 │
 │ bar (60) │ (260)               │                                           │
-│ Running  │ ⓐ Workspace ⌄  ⟳ ? │                                           │
-└──────────┴─ Side panel footer ──┴───────────────────────────────────────────┘
+│ Running  │                     │                                           │
+├──────────┴─────────────────────┤                                           │
+│  ⓐ  Workspace ⌄          ⟳  ? │                                           │
+└─ Footer row (60 + side panel) ─┴───────────────────────────────────────────┘
 ```
 
 | Part | Where it comes from |
@@ -19,7 +21,7 @@ How a screen joins the web app (`apps/web`). The shell draws the frame from the 
 | A side panel's header: its title and actions, then search (⌘K) and hide (⌘B) | `shell/side-panel-header.tsx` (`SidePanelHeader`): every side panel uses it |
 | Show and hide buttons for panels, the Layout submenu | `shell/layout-controls.tsx`, from what pages register in `shell/layout-store.ts` |
 | Window chrome in the Otterflo app: drag regions, room for the Mac's traffic lights, Windows and Linux window buttons (`slots.windowControls`) | `shell/window-chrome.tsx` |
-| Activity bar, side panel and its footer | `shell/app-frame.tsx` (`ShellLayout`), `shell/side-panel-footer.tsx`: activities with `placement: "shell"` |
+| Activity bar, side panel and the footer row under both | `shell/app-frame.tsx` (`ShellLayout`), `shell/side-panel-footer.tsx` (`ShellFooter`): activities with `placement: "shell"` |
 | Side panel | The open activity's `sidePanel` component |
 | Main view | The open activity's routes |
 
@@ -99,9 +101,9 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 ## Statuses and the workspace menu
 
-There's no status bar. `statusItems` in the registry lists the statuses in the side panel's footer, left of help (at the bottom of the activity bar while the side panel is hidden). Each is a small icon with its words in the tooltip (`StatusIcon`, `shell/status-icon.tsx`), or nothing when it has nothing to say: sync shows nothing while every file is synced. The presence item shows everyone else in the workspace from the live view (`features/live`, `contracts/live.md`) as tiny faces and opens who's here; it renders nothing while you're alone or live is off. Agents at work are the activity bar's Running item.
+There's no status bar. `statusItems` in the registry lists the statuses in the footer row, left of help (at the bottom of the activity bar while the side panel is hidden, when the footer row is only the workspace's square). Each is a small icon with its words in the tooltip (`StatusIcon`, `shell/status-icon.tsx`), or nothing when it has nothing to say: sync shows nothing while every file is synced. The presence item shows everyone else in the workspace from the live view (`features/live`, `contracts/live.md`) as tiny faces and opens who's here; it renders nothing while you're alone or live is off. Agents at work are the activity bar's Running item.
 
-`slots.workspaceMenuItems` adds a feature's own items to the workspace menu (the footer's workspace name, or the activity bar's square): Refresh files, Close all folders, Layout.
+`slots.workspaceMenuItems` adds a feature's own items to the workspace menu (the footer row's workspace button): Refresh files, Close all folders, Layout.
 
 ## What the shell provides
 

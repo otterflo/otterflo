@@ -7,7 +7,7 @@ import { workspaceMenuPosition } from "../workspace-menu-trigger";
 const quiet = { failed: [], running: 0 };
 const ready = { status: "ready", feed: "live" };
 
-describe("the sync status in the side panel's footer", () => {
+describe("the sync status in the footer row", () => {
   it("says nothing while every file is synced", () => {
     expect(syncState(ready, quiet)).toBeNull();
     expect(renderToStaticMarkup(createElement(SyncStatusView, { state: null }))).toBe("");
@@ -33,7 +33,7 @@ describe("the sync status in the side panel's footer", () => {
 });
 
 describe("the workspace menu", () => {
-  it("opens upward from the side panel's footer, and to the right of the activity bar's square", () => {
+  it("opens upward from the footer row, and to the right of the activity bar's square", () => {
     expect(workspaceMenuPosition("footer")).toMatchObject({ side: "top", align: "start" });
     expect(workspaceMenuPosition("bar")).toMatchObject({ side: "right", align: "end" });
   });

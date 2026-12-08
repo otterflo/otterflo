@@ -48,7 +48,7 @@ export interface ShellSlots {
    */
   windowControls?: ComponentType;
   /**
-   * The workspace's own items in the workspace menu (the side panel's footer, or the activity
+   * The workspace's own items in the workspace menu (the footer row, or the activity
    * bar's square), after its settings: Refresh files, Close all folders, Layout.
    */
   workspaceMenuItems?: ComponentType;

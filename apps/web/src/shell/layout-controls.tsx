@@ -19,7 +19,7 @@ import { useLayoutState, type LayoutPreset, type PanelControl, type PanelPlace }
  * hide button sits in a pane's own header (the side panel's at the right of its header, or at the
  * top of the activity bar while it's hidden; the chat's and the file panel's in the chat header
  * and the tab bar; the session's in the chat header on Chats), and the layout menu is the Layout
- * submenu of the workspace menu (the side panel's footer). A panel's part of the icon is filled
+ * submenu of the workspace menu (the footer row). A panel's part of the icon is filled
  * while it's showing.
  */
 

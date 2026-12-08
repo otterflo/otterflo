@@ -5,7 +5,7 @@
  * - `slots`: parts of other screens a feature fills in (the chat column of the workbench), and
  *   overlays every signed-in screen keeps (the task composer and its C key).
  * - `commandSources`: what ⌘K searches, in `order`.
- * - `statusItems`: the statuses in the side panel's footer.
+ * - `statusItems`: the statuses in the footer row.
  */
 import { chatsActivity } from "@/features/chats/activity";
 import { designActivity } from "@/features/design/designs/activity";
@@ -66,7 +66,7 @@ export const slots: ShellSlots = {
 export const commandSources: readonly CommandSource[] = [fileCommands, chatCommands, taskCommands, searchCommands, sourceCommands, navigationCommands(activities), accountCommands];
 
 /**
- * The statuses in the side panel's footer, left of help (at the bottom of the activity bar while
+ * The statuses in the footer row, left of help (at the bottom of the activity bar while
  * the side panel is hidden). Each is a small icon that renders nothing when there's nothing to
  * say. DesktopStatus: conflicts and Claude Code's changes, in the Otterflo app only. Agents at
  * work are the activity bar's Running item.
