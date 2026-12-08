@@ -271,6 +271,20 @@ pub fn find_program(path_var: Option<&str>, name: &str, places: &[PathBuf], runs
     on_path.chain(elsewhere).find(|candidate| runs(candidate))
 }
 
+/// `canonicalize`, as other programs read paths: on Windows without the `\\?\` it adds (git and
+/// people's tools don't take those), unless the path needs it (longer than Windows' old limit).
+pub fn canonical(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    {
+        let plain = windows::plain(&real);
+        if plain.as_os_str().len() < 260 {
+            return Ok(plain);
+        }
+    }
+    Ok(real)
+}
+
 /// A link at `link` to the folder `target`: a symbolic link on macOS and Linux; a directory junction
 /// on Windows, which needs no Developer Mode (symbolic links there do).
 pub fn link_folder(target: &Path, link: &Path) -> std::io::Result<()> {

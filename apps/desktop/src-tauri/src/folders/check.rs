@@ -121,7 +121,7 @@ pub fn check(path: &Path, cx: &Context) -> Result<Fit, Refusal> {
     }
     // Symbolic links resolved: `~/Otterflo/Acme` is a drive's folder in CloudStorage.
     let real = resolve(path);
-    let home = std::fs::canonicalize(cx.home).unwrap_or_else(|_| cx.home.to_path_buf());
+    let home = crate::platform::canonical(cx.home).unwrap_or_else(|_| cx.home.to_path_buf());
 
     if let Some((message, clash)) = synced_by(&real, &home, cx.icloud_desktop_documents) {
         return Err(Refusal { clash, ..Refusal::new("folder_synced", message) });
@@ -202,7 +202,7 @@ fn resolve(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut at = path;
     loop {
-        if let Ok(real) = std::fs::canonicalize(at) {
+        if let Ok(real) = crate::platform::canonical(at) {
             return missing.iter().rev().fold(real, |acc, part| acc.join(part));
         }
         match (at.file_name(), at.parent()) {
@@ -286,7 +286,7 @@ fn synced_folder_by_name(real: &Path, home: &Path) -> Option<String> {
         .iter()
         .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
         .filter(|dir| dir.is_absolute())
-        .filter_map(|dir| std::fs::canonicalize(&dir).ok().or(Some(dir)))
+        .filter_map(|dir| crate::platform::canonical(&dir).ok().or(Some(dir)))
         .any(|dir| real.starts_with(&dir));
     if onedrive {
         return Some("OneDrive".into());
@@ -345,7 +345,7 @@ mod tests {
     impl Setup {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let home = std::fs::canonicalize(dir.path()).unwrap().join("alex");
+            let home = crate::platform::canonical(dir.path()).unwrap().join("alex");
             std::fs::create_dir_all(&home).unwrap();
             Self { _dir: dir, home, teams: vec!["General".into(), "Development".into()], others: vec![], icloud: false }
         }
@@ -382,6 +382,7 @@ mod tests {
         assert_eq!(s.check(&empty), Ok(Fit::Empty));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_with_other_files_is_refused() {
         let s = Setup::new();
@@ -475,6 +476,7 @@ mod tests {
         assert_eq!(clash(&s.at("Code/site/acme"), &s), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn other_workspaces_folders_never_overlap() {
         let mut s = Setup::new();
@@ -484,6 +486,7 @@ mod tests {
         assert_eq!(s.check(&s.at("Code/acme")), Ok(Fit::Missing));
     }
 
+    #[cfg(unix)]
     #[test]
     fn git_repos_are_refused_inside_and_as_the_folder() {
         let s = Setup::new();

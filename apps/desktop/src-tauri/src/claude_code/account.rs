@@ -123,6 +123,7 @@ mod tests {
         assert_eq!(plan_name(&"x".repeat(50)), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_the_adapter_on_the_path_then_beside_claude() {
         let has = |found: &'static [&'static str]| move |path: &Path| found.iter().any(|f| Path::new(f) == path);

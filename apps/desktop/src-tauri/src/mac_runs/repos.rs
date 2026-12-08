@@ -192,7 +192,7 @@ pub fn resolve(path: &Path, base: &Path) -> PathBuf {
     let mut existing = lexical.clone();
     let mut below = Vec::new();
     loop {
-        if let Ok(real) = std::fs::canonicalize(&existing) {
+        if let Ok(real) = crate::platform::canonical(&existing) {
             let mut out = real;
             for part in below.iter().rev() {
                 out.push(part);
@@ -1297,7 +1297,7 @@ mod tests {
     #[test]
     fn resolves_paths_through_links_as_far_as_they_go() {
         let dir = tempfile::tempdir().unwrap();
-        let real = std::fs::canonicalize(dir.path()).unwrap();
+        let real = crate::platform::canonical(dir.path()).unwrap();
         std::fs::create_dir_all(real.join("clone/src")).unwrap();
         std::os::unix::fs::symlink(real.join("clone"), real.join("link")).unwrap();
         assert_eq!(resolve(Path::new("link/src/new/file.ts"), &real), real.join("clone/src/new/file.ts"));

@@ -94,8 +94,9 @@ pub fn local_path(root: &Path, mount_path: &str) -> Option<PathBuf> {
     if mount_path.split('/').any(|part| part == ".." || part == ".") {
         return None;
     }
-    let local = otterflo_sync::NameRules::for_this_os().local_relative(mount_path);
-    let relative = Path::new(&local);
+    // Name by name, so the path has the OS's own separators.
+    let relative: PathBuf = otterflo_sync::NameRules::for_this_os().local_relative(mount_path).split('/').filter(|part| !part.is_empty()).collect();
+    let relative = relative.as_path();
     let mut parts = relative.components().peekable();
     parts.peek()?;
     if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
@@ -106,11 +107,7 @@ pub fn local_path(root: &Path, mount_path: &str) -> Option<PathBuf> {
 
 /// `~/Code/acme`: a path as the person knows it, under their home folder.
 pub fn tilde(home: &Path, path: &Path) -> String {
-    match path.strip_prefix(home) {
-        Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
+    crate::platform::display_path(home, path)
 }
 
 /// Where a set of repo mounts is checked out on this Mac.
@@ -434,6 +431,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&RepoState::UpToDate).unwrap(), "\"upToDate\"");
     }
 
+    #[cfg(unix)]
     #[test]
     fn layouts_name_paths_as_the_person_knows_them() {
         let home = Path::new("/Users/alex");

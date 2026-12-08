@@ -43,11 +43,12 @@ pub async fn detect(home: &Path, path_var: &str) -> (Option<PathBuf>, Option<Str
     (Some(found), version)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::claude_code::detect::parse_version;
 
+    #[cfg(unix)]
     #[test]
     fn finds_codex_on_the_path_then_where_its_installers_put_it() {
         let home = Path::new("/Users/alex");

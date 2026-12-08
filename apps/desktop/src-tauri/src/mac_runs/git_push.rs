@@ -421,6 +421,7 @@ fn loose_split(command: &str) -> Vec<Vec<String>> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn push(dir: Option<&str>, remote: Option<&str>, refspecs: &[&str], beyond: bool) -> Option<PushCommand> {
         Some(PushCommand {
             dir: dir.map(PathBuf::from),
@@ -430,6 +431,7 @@ mod tests {
         })
     }
 
+    #[cfg(unix)]
     #[test]
     fn reads_plain_pushes_and_where_they_run() {
         let cwd = Some(Path::new("/w/app"));
@@ -493,10 +495,12 @@ mod tests {
         assert_eq!(branches_of("x:", current), None);
     }
 
+    #[cfg(unix)]
     fn call(dir: Option<&str>, subcommand: &str, args: &[&str]) -> GitCall {
         GitCall { dir: dir.map(PathBuf::from), subcommand: subcommand.into(), args: args.iter().map(|arg| arg.to_string()).collect() }
     }
 
+    #[cfg(unix)]
     #[test]
     fn reads_every_git_command_in_a_command_line_loosely() {
         let cwd = Some(Path::new("/w/app"));

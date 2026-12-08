@@ -340,7 +340,7 @@ fn redact(text: &str) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -368,6 +368,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn pins_codexs_adapter_without_a_codex_of_its_own() {
         let pinned = Pinned::codex();
@@ -506,6 +507,7 @@ mod tests {
         ]
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn installs_the_pinned_adapter_from_the_lockfile_and_replaces_an_older_one() {
         let Some(path) = tools() else {
@@ -550,6 +552,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn installs_codexs_adapter_from_its_lockfile_into_its_own_folder() {
         let Some(path) = tools() else {

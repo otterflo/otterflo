@@ -153,6 +153,7 @@ mod tests {
         assert_eq!(path_from_shell_output(&twice).as_deref(), Some("/bin"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn path_folders_come_before_the_usual_places() {
         let usual = usual_places(Path::new("/Users/alex"));

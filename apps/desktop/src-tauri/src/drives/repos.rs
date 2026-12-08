@@ -560,7 +560,7 @@ impl DriveRepos {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::folders::git::tests_support::{local_github, origin_at};

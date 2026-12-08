@@ -1779,6 +1779,7 @@ mod tests {
         assert!(!macs.set("w1", false, None).await.unwrap().on);
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn lists_antigravity_only_for_an_account_that_turned_it_on_and_signed_in() {
         let dir = tempfile::tempdir().unwrap();
@@ -1813,6 +1814,7 @@ mod tests {
         assert_eq!((refused.code, refused.message.as_str()), ("adapter_not_found", "Antigravity isn't signed in yet. Sign in, then turn this on."));
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn reports_each_agent_in_the_heartbeat_only_with_its_adapter() {
         let dir = tempfile::tempdir().unwrap();

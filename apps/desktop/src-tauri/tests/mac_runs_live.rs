@@ -447,13 +447,13 @@ async fn a_task_run_on_this_mac_runs_with_the_persons_claude_code_against_the_de
     assert!(!macs.view(&ws, None).unwrap().keeping_awake);
 
     // The file is on this Mac, recorded as Claude Code's edit for the sync's label.
-    let written = std::fs::canonicalize(root.join("Marketing/notes.md")).unwrap();
+    let written = otterflo_desktop::platform::canonical(root.join("Marketing/notes.md")).unwrap();
     assert_eq!(*host.edits.lock().unwrap(), vec![written]);
     // The adapter worked in the task's folder, was given the person's claude and the app as the
     // entrypoint, none of a parent Claude Code session's variables, and reached Otterflo's MCP
     // server with the run's token and lease.
     let saw: Value = serde_json::from_slice(&std::fs::read(&results).unwrap()).unwrap();
-    assert_eq!(saw["cwd"], json!(std::fs::canonicalize(root.join("Marketing")).unwrap()));
+    assert_eq!(saw["cwd"], json!(otterflo_desktop::platform::canonical(root.join("Marketing")).unwrap()));
     assert_eq!(saw["claude"], json!(claude));
     assert_eq!((saw["entrypoint"].as_str(), saw["parentSession"].as_bool()), (Some("otterflo"), Some(false)));
     assert_eq!(saw["mcpServers"][0]["headers"], json!(["Authorization", "Otterflo-Run-Lease"]));
@@ -503,7 +503,7 @@ async fn a_task_run_on_this_mac_runs_with_the_persons_claude_code_against_the_de
         // person's codex, the test's empty CODEX_HOME and nothing else of Codex's or OpenAI's,
         // spoke as Otterflo, and reached Otterflo's MCP server.
         let saw: Value = serde_json::from_slice(&std::fs::read(bin.join("codex-saw.json")).unwrap()).unwrap();
-        assert_eq!(saw["cwd"], json!(std::fs::canonicalize(root.join("Marketing")).unwrap()));
+        assert_eq!(saw["cwd"], json!(otterflo_desktop::platform::canonical(root.join("Marketing")).unwrap()));
         assert_eq!(saw["codex"], json!(codex));
         assert_eq!(saw["vars"], json!(["CODEX_HOME", "CODEX_PATH"]));
         assert_eq!((saw["client"]["name"].as_str(), saw["mode"].as_str()), (Some("otterflo-desktop"), Some("read-only")));

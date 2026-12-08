@@ -29,7 +29,7 @@ struct Place {
 
 fn place() -> Option<Place> {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = otterflo_desktop::platform::canonical(dir.path()).unwrap();
     let github = root.join("github");
     std::fs::create_dir_all(&github).unwrap();
     let config = root.join("gitconfig");

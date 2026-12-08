@@ -74,6 +74,16 @@ pub fn unlock(path: &Path) -> std::io::Result<()> {
             )?;
         }
     }
+    // Windows: the read-only attribute off again.
+    #[cfg(not(unix))]
+    {
+        let mut permissions = path.symlink_metadata()?.permissions();
+        if path.is_file() && permissions.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            std::fs::set_permissions(path, permissions)?;
+        }
+    }
     Ok(())
 }
 
@@ -145,6 +155,28 @@ mod tests {
         std::fs::write(&file, "y").unwrap();
         std::fs::remove_file(&file).unwrap();
         // Unlocking what isn't there is fine.
+        unlock(&file).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn locks_and_unlocks_a_file_with_the_read_only_attribute() {
+        let dir = crate::test_dir().join(format!("lock-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("AGENTS.md");
+        std::fs::write(&file, "x").unwrap();
+        lock(&file).unwrap();
+        assert!(is_locked(&file));
+        assert!(std::fs::write(&file, "y").is_err());
+        unlock(&file).unwrap();
+        assert!(!is_locked(&file));
+        std::fs::write(&file, "y").unwrap();
+        std::fs::remove_file(&file).unwrap();
         unlock(&file).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -49,7 +49,7 @@ fn allocated(meta: &std::fs::Metadata) -> u64 {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

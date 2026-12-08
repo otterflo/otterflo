@@ -223,7 +223,7 @@ pub fn helper_path() -> anyhow::Result<PathBuf> {
         .iter()
         .find(|path| path.is_file())
         .ok_or_else(|| anyhow::anyhow!("The hook helper isn't in this build of Otterflo."))?;
-    let real = std::fs::canonicalize(found)?;
+    let real = crate::platform::canonical(found)?;
     #[cfg(windows)]
     let real = crate::platform::windows::plain(&real);
     Ok(real)
@@ -802,7 +802,7 @@ impl AppState {
         let mut roots = Vec::new();
         for (id, path) in places {
             roots.push((id.clone(), path.clone()));
-            if let Ok(real) = std::fs::canonicalize(&path)
+            if let Ok(real) = crate::platform::canonical(&path)
                 && real != path
             {
                 roots.push((id, real));
@@ -983,11 +983,11 @@ impl AppState {
         let id = drive_host::domain_id(user_id, workspace_id);
         // A workspace folder opens at its root.
         let Ok(Some(place)) = self.place(&id).await else { return false };
-        let Ok(root) = std::fs::canonicalize(&place) else { return false };
+        let Ok(root) = crate::platform::canonical(&place) else { return false };
         let mut folder = root.clone();
         if let Some(node) = node
             && let Ok(Some(item)) = self.drives.item_path(&id, node).await
-            && let Ok(item) = std::fs::canonicalize(&item)
+            && let Ok(item) = crate::platform::canonical(&item)
         {
             let holder = if item.is_dir() { item } else { item.parent().map(Path::to_path_buf).unwrap_or_default() };
             if holder.starts_with(&root) {

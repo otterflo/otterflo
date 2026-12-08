@@ -561,7 +561,7 @@ impl RunSpec {
 pub fn run_folder(root: &Path, folder: Option<&str>, device: &str) -> Result<(PathBuf, PathBuf), String> {
     let missing = |shown: &str| format!("The folder {shown} isn't on {device} yet. Wait for it to sync, then start the run again.");
     let real_root =
-        std::fs::canonicalize(root).map_err(|_| format!("The workspace's folder isn't on {device}. Turn it on there, then start the run again."))?;
+        crate::platform::canonical(root).map_err(|_| format!("The workspace's folder isn't on {device}. Turn it on there, then start the run again."))?;
     let Some(folder) = folder.filter(|folder| *folder != "/") else {
         return Ok((real_root.clone(), real_root));
     };
@@ -569,7 +569,7 @@ pub fn run_folder(root: &Path, folder: Option<&str>, device: &str) -> Result<(Pa
     if relative.components().any(|part| !matches!(part, Component::Normal(_))) {
         return Err(missing(folder));
     }
-    let real = std::fs::canonicalize(real_root.join(relative)).map_err(|_| missing(folder))?;
+    let real = crate::platform::canonical(real_root.join(relative)).map_err(|_| missing(folder))?;
     if !real.starts_with(&real_root) || !real.is_dir() {
         return Err(missing(folder));
     }
@@ -1894,7 +1894,7 @@ pub async fn execute(
     // A task run in a repo's folder starts in that folder of its worktree.
     let in_worktree = repos.as_ref().and_then(|repos| spec.folder.as_deref().and_then(|folder| repos.folder_in_worktree(folder)));
     let place = match (&root, in_worktree) {
-        (Some(root), Some(inner)) => std::fs::canonicalize(root)
+        (Some(root), Some(inner)) => crate::platform::canonical(root)
             .map(|real_root| (repo_work::resolve(&inner, &inner), real_root))
             .map_err(|_| format!("The workspace's folder isn't on {device}. Turn it on there, then start the run again.")),
         (Some(root), None) => run_folder(root, spec.folder.as_deref(), &device),
@@ -2528,6 +2528,7 @@ pub mod tests {
         assert_eq!(running.await.unwrap(), Outcome::Finished("Antigravity finished.".into()));
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_denial_ends_antigravitys_turn_and_otterflo_never_writes_it_a_prompt() {
         let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
@@ -2703,7 +2704,7 @@ pub mod tests {
         let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
         assert_eq!(outcome, Outcome::Finished("Wrote the notes.".into()));
         assert_eq!(h.session.changed_files(), vec!["/Development/notes.md".to_string()]);
-        assert_eq!(*h.io.edits.lock().unwrap(), vec![std::fs::canonicalize(&file).unwrap()]);
+        assert_eq!(*h.io.edits.lock().unwrap(), vec![crate::platform::canonical(&file).unwrap()]);
         let (kind, data) = last_event(&outcome, &h.session);
         assert_eq!(kind, "run.finished");
         assert_eq!(data["usage"], json!({ "inputTokens": 120, "outputTokens": 30, "costCents": 0 }));
@@ -2741,7 +2742,7 @@ pub mod tests {
     #[tokio::test]
     async fn names_the_workspace_paths_a_step_acts_on_from_this_macs_folders_and_worktrees() {
         let (h, _fake, _read, _write) = harness(json!({}), 30.0);
-        let root = std::fs::canonicalize(h.root.path()).unwrap();
+        let root = crate::platform::canonical(h.root.path()).unwrap();
         std::fs::create_dir_all(root.join("Finance")).unwrap();
         let step = |server: &str, call: Value| Step {
             tool: ToolRef { rule_key: "edit".into(), name: "edit".into(), server: server.into() },
@@ -2773,7 +2774,7 @@ pub mod tests {
         // A conversation's worktree (in a workspace folder's `.otterflo/worktrees`) and the repo's
         // own folder: the repo's mount path and the file inside, in any letter case.
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         if let Some((repos, _git, own)) = repos_for_a_task(&dir).await {
             let worktree = repos.worktrees[0].path.clone();
             h.session.set_repos(repos);
@@ -2882,7 +2883,7 @@ pub mod tests {
     #[tokio::test]
     async fn keeps_a_repos_own_folder_out_of_reach_and_lets_the_conversations_push_go() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let (h, mut fake, read, write) = harness(json!({}), 30.0);
@@ -2944,7 +2945,7 @@ pub mod tests {
     #[tokio::test]
     async fn asks_before_a_push_when_the_rule_says_ask_and_refuses_it_when_off() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, _git, _own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         for (rule, card) in [("ask", true), ("off", false)] {
@@ -2980,7 +2981,7 @@ pub mod tests {
     #[tokio::test]
     async fn the_end_of_a_task_run_commits_its_leftovers_pushes_and_tells_the_api() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let mut spec = spec(json!({}), 30.0);
@@ -3023,7 +3024,7 @@ pub mod tests {
     #[tokio::test]
     async fn a_chats_first_edit_makes_its_branch_tells_the_api_once_and_the_agent_cant_branch() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let branch = "otterflo/DEV-12-fix-the-login-page";
@@ -3081,7 +3082,7 @@ pub mod tests {
     #[tokio::test]
     async fn an_edit_nobody_was_asked_about_makes_the_branch_too() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, _own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let (h, mut fake, read, write) = harness(json!({}), 30.0);
@@ -3103,7 +3104,7 @@ pub mod tests {
     #[tokio::test]
     async fn a_runs_end_makes_the_branch_only_where_the_worktree_holds_work() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let mut spec = spec(json!({}), 30.0);
@@ -3336,7 +3337,7 @@ pub mod tests {
         let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
         assert_eq!(outcome, Outcome::Finished("Wrote the notes.".into()));
         assert_eq!(h.session.changed_files(), vec!["/Development/notes.md".to_string()]);
-        assert_eq!(*h.io.edits.lock().unwrap(), vec![std::fs::canonicalize(&file).unwrap()]);
+        assert_eq!(*h.io.edits.lock().unwrap(), vec![crate::platform::canonical(&file).unwrap()]);
         assert_eq!(last_event(&outcome, &h.session).1["usage"], json!({ "inputTokens": 100, "outputTokens": 20, "costCents": 0 }));
         assert!(h.io.limits.lock().unwrap().is_empty());
         assert!(h.session.outbox.flush(Duration::from_secs(5)).await);
@@ -3433,7 +3434,7 @@ pub mod tests {
         std::fs::create_dir_all(root.path().join("Development/web")).unwrap();
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("Development/out")).unwrap();
-        let real = std::fs::canonicalize(root.path()).unwrap();
+        let real = crate::platform::canonical(root.path()).unwrap();
         assert_eq!(run_folder(root.path(), None, "Mac").unwrap(), (real.clone(), real.clone()));
         assert_eq!(run_folder(root.path(), Some("/"), "Mac").unwrap().0, real);
         assert_eq!(run_folder(root.path(), Some("/Development/web"), "Mac").unwrap().0, real.join("Development/web"));
@@ -3580,7 +3581,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             return;
         }
         let (events, saw, io, tmp) = process_run(false, None, None).await;
-        let folder = std::fs::canonicalize(tmp.path().join("Code/acme/Development")).unwrap();
+        let folder = crate::platform::canonical(tmp.path().join("Code/acme/Development")).unwrap();
         assert_eq!(saw["cwd"], json!(folder));
         assert_eq!(saw["claude"], "/Users/alex/.local/bin/claude");
         // The app named as the entrypoint, and none of a parent Claude Code session's variables
@@ -3620,7 +3621,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             return None;
         }
         let tmp = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let dir = crate::platform::canonical(tmp.path()).unwrap();
         let git = crate::folders::git::tests_support::local_github(&dir)?;
         crate::folders::git::tests_support::origin_at(&dir, &dir.join("github/acme/app.git"));
         let root = dir.join("Code/acme");
@@ -3737,7 +3738,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     #[tokio::test]
     async fn a_moves_push_asks_when_the_rule_says_ask_and_stops_waiting_when_time_runs_out() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, _own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let mut ask = spec(json!({ "git_push": "ask" }), 30.0);
@@ -3913,7 +3914,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             return;
         }
         let (events, saw, io, tmp) = codex_process_run(false).await;
-        let folder = std::fs::canonicalize(tmp.path().join("Code/acme/Development")).unwrap();
+        let folder = crate::platform::canonical(tmp.path().join("Code/acme/Development")).unwrap();
         assert_eq!(saw["cwd"], json!(folder));
         assert_eq!(saw["codex"], "/Users/alex/.npm-global/bin/codex");
         // Only CODEX_PATH and the test's own CODEX_HOME: no key, no parent Codex or Claude Code
