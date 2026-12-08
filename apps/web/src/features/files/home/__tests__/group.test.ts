@@ -253,6 +253,15 @@ describe("homeCards", () => {
     expect(cards[0]).toMatchObject({ version: 2, size: 100, file: { name: "plan.md", path: "/Marketing/plan.md" } });
   });
 
+  it("gives a project.md its folder's icon, and other files their own", () => {
+    const withProject = loadTree(tree, { full: false, cursor: "41", removed: [], nodes: [file("n-project", "f-launch", "project.md", "r-mkt")] });
+    const cards = homeCards([suggestion("n-project", "edited", at(9)), suggestion("n-plan", "edited", at(8))], withProject, { me: ALEX.userId, minimum: 0 });
+    expect(cards.map((card) => [card.file.nodeId, card.file.iconId ?? null])).toEqual([
+      ["n-project", "f-launch"],
+      ["n-plan", null],
+    ]);
+  });
+
   it("leaves out files the tree doesn't have", () => {
     expect(homeCards([suggestion("n-elsewhere", "shared", at(9))], tree, { me: ALEX.userId, minimum: 0 })).toEqual([]);
   });

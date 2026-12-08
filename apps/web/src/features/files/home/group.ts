@@ -22,6 +22,8 @@ export interface HomeFile {
   kind: "file" | "design";
   /** Deleted since. */
   gone: boolean;
+  /** The node its icon is kept on, when not its own: a project.md's folder (features/icons). */
+  iconId?: string;
 }
 
 export type HomeActor =
@@ -119,6 +121,7 @@ function fileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<string>): H
       mediaType: node.mediaType ?? null,
       kind: "file",
       gone: false,
+      ...(node.name.toLowerCase() === "project.md" && node.parentId ? { iconId: node.parentId } : {}),
     };
   }
   const design = designAtPath(state, ref.path);
