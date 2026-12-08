@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { AgentSparkleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
-import { teamIconFor } from "@/lib/teams/team-icons";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { AskBox, type AskScopeOption } from "./ask-box";
 import { StartLinks } from "./start-links";
 import type { AskSuggestion } from "./suggestions";
@@ -17,9 +16,8 @@ import { useAsk } from "./use-ask";
 
 export const WORKSPACE_SCOPE = "workspace";
 
-const teamMark = (team: Pick<Team, "color" | "icon" | "isGeneral" | "name">) => (
-  <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} label={team.name} />
-);
+/** A teamspace's square in the scope chip and its menu: its own icon (`customIcon`), else its initial. */
+const teamMark = (team: Pick<Team, "color" | "icon" | "customIcon" | "isGeneral" | "name">) => <TeamFolderSquare team={team} size={16} />;
 
 export function AskHero({
   title,

@@ -3,7 +3,6 @@ import { useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@otterflo/ui/components/avatar";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { FolderLibraryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { membersQuery, teamsQuery } from "@/lib/api/queries";
 import type { Member, Team } from "@/lib/api/types";
@@ -18,7 +17,9 @@ import { canUseLine } from "@/features/plugins/teamspace";
 import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
 import { projectsQuery } from "@/features/tasks/queries";
 import { tasksUi } from "@/features/tasks/tasks-ui";
-import { teamIconFor } from "@/lib/teams/team-icons";
+import { PAGE_HEADER_GROUP, TeamIconPicker } from "@/features/icons";
+import { TeamFolderSquare } from "@/features/files/file-icon";
+import { Button } from "@otterflo/ui/components/button";
 import { Placeholder } from "@/routes/placeholder";
 import type { AskSearch } from "./ask";
 import { AskHero } from "./hero";
@@ -97,8 +98,29 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
   return (
     <section aria-label={team.name} className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background">
       <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-11 px-10 pt-12 pb-16">
-        <header className="flex items-center gap-4">
-          <TeamSquare color={team.color} icon={teamIconFor(team)} size={32} label={team.name} className="size-13 rounded-xl [&_svg]:size-7" />
+        <header className={`${PAGE_HEADER_GROUP} relative flex items-center gap-4`}>
+          {/* The team's square, its own icon when set (features/icons). Clicking it, or "Change icon"
+              above it on hover, opens the picker; the title keeps its place. */}
+          <TeamIconPicker
+            team={team}
+            trigger={
+              <button type="button" aria-label="Change icon" className="shrink-0 rounded-[10px] outline-none hover:opacity-90">
+                <TeamFolderSquare team={team} size={48} />
+              </button>
+            }
+          />
+          <TeamIconPicker
+            team={team}
+            trigger={
+              <Button
+                variant="ghost"
+                size="sm"
+                className="absolute -top-8 left-0 text-muted-foreground opacity-0 transition-opacity group-hover/page-header:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+              >
+                Change icon
+              </Button>
+            }
+          />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <h1 className="truncate text-[28px] leading-[34px] font-bold tracking-[-0.015em] text-foreground">{team.name}</h1>
             <p className="truncate text-[15px] leading-[22px] text-muted-foreground">

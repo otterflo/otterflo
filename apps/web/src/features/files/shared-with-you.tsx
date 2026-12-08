@@ -13,6 +13,7 @@ import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useOpenItem } from "@/shell/use-open-item";
 import { displayName, fileRole } from "./display-name";
 import { NodeIcon } from "./node-icon";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { sharedByText, sharedWithMeQuery, sharedWithText, type SharedWithMe, type SharePerson, useShareChanges, useSharedWithMeSync } from "./shares";
 
 /*
@@ -74,7 +75,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
         <TreeRow
           depth={depth}
           data-node-id={child.id}
-          icon={<NodeIcon name={child.name} mediaType={child.mediaType} role={fileRole(child, state)} />}
+          icon={<ItemIcon nodeId={iconNodeId(child, fileRole(child, state))} fallback={<NodeIcon name={child.name} mediaType={child.mediaType} role={fileRole(child, state)} />} />}
           expanded={child.kind === "folder" && fileRole(child, state) !== "design" ? expanded.has(child.id) : undefined}
           onToggle={() => toggle(child.id)}
           onClick={() => (child.kind === "folder" && fileRole(child, state) !== "design" ? toggle(child.id) : opener.openNode(child.id, { name: child.name }))}
@@ -95,7 +96,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
           <div key={item.shareId} role="none">
             <TreeRow
               data-node-id={item.nodeId}
-              icon={<NodeIcon name={item.as} mediaType={item.mediaType} role={role} />}
+              icon={<ItemIcon nodeId={item.nodeId} fallback={<NodeIcon name={item.as} mediaType={item.mediaType} role={role} />} />}
               expanded={folder ? expanded.has(item.nodeId) : undefined}
               onToggle={() => toggle(item.nodeId)}
               onClick={() => (folder ? toggle(item.nodeId) : opener.openNode(item.nodeId, { name: item.name }))}

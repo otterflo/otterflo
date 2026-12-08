@@ -1,8 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { at } from "@/lib/links";
-import { teamIconFor } from "@/lib/teams/team-icons";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import type { TeamspaceCard } from "./teamspaces";
 
 /*
@@ -37,7 +36,7 @@ export function TeamspacesSection({ cards }: { cards: readonly TeamspaceCard[] }
               className="flex min-w-0 flex-col gap-3.5 rounded-xl bg-sidebar p-4 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="flex min-w-0 items-center gap-2.5">
-                <TeamSquare color={card.team.color} icon={teamIconFor(card.team)} size={28} label={card.team.name} />
+                <TeamFolderSquare team={card.team} size={28} />
                 <span className="truncate text-[15px] leading-5 font-semibold text-foreground">{card.team.name}</span>
               </span>
               <span className="flex min-w-0 flex-col gap-0.5">
