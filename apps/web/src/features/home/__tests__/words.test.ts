@@ -65,6 +65,11 @@ describe("what Home calls a file", () => {
     expect(itemTitle(file)).toBe("Spring launch");
   });
 
+  it("calls a folder's AGENTS.md its notes, as the Guide does", () => {
+    expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" }, "# Sales\n\nShort emails.\n")).toBe("Sales's notes");
+    expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" })).toBe("Sales's notes");
+  });
+
   it("reads anything else as documentTitle does", () => {
     expect(itemTitle({ name: "Launch plan.md", path: "/Fernway/docs/Launch plan.md" })).toBe("Launch plan");
     expect(itemTitle({ name: "notes.md", path: "/Private/notes.md" }, "# Notes to self\n")).toBe("Notes to self");
