@@ -46,6 +46,9 @@ const isView = (value: unknown): value is GuideView => value === "guide" || valu
 /** Prose as the Guide shows it: the document's 15/24. */
 const PROSE = "text-[15px] leading-6 text-foreground";
 
+/** A part with nothing in it yet: grayed out, so written notes stand out from empty ones. */
+const EMPTY = "text-sm text-muted-foreground/60";
+
 export function GuidePage() {
   const { workspace } = useActiveWorkspace();
   const [view, setView] = useStoredState<GuideView>("otterflo.guide.view", "guide", isView);
@@ -92,7 +95,7 @@ export function GuidePage() {
                     <Skeleton className="h-[148px] rounded-xl" />
                   </div>
                 ) : mine.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">You aren't in a teamspace yet.</p>
+                  <p className={EMPTY}>You aren't in a teamspace yet.</p>
                 ) : (
                   <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
                     {mine.map((team) => (
@@ -309,7 +312,7 @@ function HowWeWork({ workspaceId, layer, canEdit }: { workspaceId: string; layer
       ) : layer.content.trim() ? (
         <Markdown text={layer.content} className={PROSE} />
       ) : (
-        <p className="text-sm text-muted-foreground">
+        <p className={EMPTY}>
           Nothing yet. Say who you are, who you work for and how you like things done: every agent reads it before every task.
         </p>
       )}
@@ -404,7 +407,7 @@ function TeamCard({ workspaceId, team, folder }: { workspaceId: string; team: Te
       ) : body ? (
         <Markdown text={body} className="max-h-[264px] overflow-hidden text-[14px] leading-[22px] text-foreground" />
       ) : (
-        <p className="text-sm text-muted-foreground">
+        <p className={EMPTY}>
           {canWrite ? `No notes yet. Agents working in ${team.name} read only How we work and each person's own.` : `No notes yet. Agents working in ${team.name} read only How we work.`}
         </p>
       )}
@@ -448,7 +451,7 @@ function JustForYou({ workspaceId, layer }: { workspaceId: string; layer: Instru
       ) : layer.content.trim() ? (
         <Markdown text={layer.content} className={PROSE} />
       ) : (
-        <p className="text-sm text-muted-foreground">Nothing yet. Tell your own agents what to call you and how you like answers.</p>
+        <p className={EMPTY}>Nothing yet. Tell your own agents what to call you and how you like answers.</p>
       )}
     </Section>
   );
@@ -473,7 +476,7 @@ function RawPart({ title, source, text, loading, action }: { title: string; sour
       ) : text?.trim() ? (
         <pre className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-foreground">{text}</pre>
       ) : (
-        <p className="px-3.5 py-3 text-sm text-muted-foreground">Nothing here yet.</p>
+        <p className={cn("px-3.5 py-3", EMPTY)}>Nothing here yet.</p>
       )}
     </section>
   );
