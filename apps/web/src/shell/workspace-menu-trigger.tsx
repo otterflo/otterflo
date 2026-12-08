@@ -26,8 +26,9 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
     return (
       <DropdownMenuTrigger
         aria-label={label}
-        // The row is 8 in: 10 more puts the 24px square's center 30 in, under the activity bar's icons.
-        className="flex h-8 min-w-0 items-center gap-2.5 rounded-md pr-1.5 pl-2.5 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+        // 6 around the 24px square (top, bottom and left) and 10 after ⌄; the row is 12 in, so the
+        // square's center is 30 in, under the activity bar's icons.
+        className="flex h-9 min-w-0 items-center gap-2.5 rounded-lg pr-2.5 pl-1.5 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
       >
         <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
         <span className="min-w-0 truncate">{workspace.name}</span>
@@ -41,11 +42,11 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
         render={
           <DropdownMenuTrigger
             aria-label={label}
-            className="flex size-8 items-center justify-center rounded-md transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+            // 6 around the 24px square on every side.
+            className="flex size-9 items-center justify-center rounded-lg transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
           />
         }
       >
-        {/* 24px in the bar's 32px slot, beside its 22px icons, with the same gray on hover. */}
         <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
       </TooltipTrigger>
       <TooltipContent side="right">{workspace.name}</TooltipContent>

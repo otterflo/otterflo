@@ -22,7 +22,7 @@ import { HelpMenu } from "./help-menu";
 export function ShellFooter({ expanded, statusItems }: { expanded: boolean; statusItems: readonly ComponentType[] }) {
   const place = expanded ? "footer" : "bar";
   return (
-    <div className={cn("flex h-11 shrink-0 items-center border-t border-border bg-sidebar", expanded ? "gap-0.5 pr-2 pl-2" : "w-[60px] justify-center border-r")}>
+    <div className={cn("flex h-11 shrink-0 items-center border-t border-border bg-sidebar", expanded ? "gap-0.5 pr-2 pl-3" : "w-[60px] justify-center border-r")}>
       <div className={cn("flex min-w-0", expanded && "flex-1")}>{isDesktop() ? <DesktopAccountMenu place={place} /> : <AccountMenu place={place} />}</div>
       {expanded ? (
         <>
