@@ -11,7 +11,6 @@ import { at, pathIn, workspaceRelativePath } from "@/lib/links";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { isCodeTab } from "@/features/github/format";
 import { isTableTab } from "@/features/sources/table-tab";
-import { isMapTab } from "@/features/workspace-map/map-tab";
 import { NewDesignHost } from "@/features/design/new-design/new-design-dialog";
 import { RepoDropHost } from "@/features/github/repo-drop-dialog";
 import { filesStore, useFilesState } from "@/features/files/files-store";
@@ -46,10 +45,11 @@ export function HomeSidePanel() {
   const visible = order.filter((id) => !hidden.has(id));
 
   // Files that were deleted or moved out of reach leave their tabs and selection, whichever
-  // sections are open. A database table's tab (W39), the map's (W116) and Home (W139) aren't nodes: they stay.
+  // sections are open. A database table's tab (W39) and Home (W139) aren't nodes: they stay. The
+  // map's old tab (W116) goes: the Guide replaced it.
   const tree = useTreeState();
   useEffect(() => {
-    if (tree.loaded) store.prune((id) => tree.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id) || isHome(id));
+    if (tree.loaded) store.prune((id) => tree.nodes.has(id) || isTableTab(id) || isCodeTab(id) || isHome(id));
   }, [tree, store]);
   const collapsed = new Set(settings.collapsed);
 
@@ -220,7 +220,7 @@ const noNewItem = () => null;
 
 /**
  * + New and Guide, pinned above the sections. + New opens Home with its ask box focused
- * (`?ask=1`, read by Home); Guide opens the workspace's guide (the map's address goes there).
+ * (`?ask=1`, read by Home); Guide opens the Guide page (`/guide`, 3R5Y-0).
  */
 function PinnedRows() {
   const navigate = useNavigate();
@@ -236,7 +236,7 @@ function PinnedRows() {
     filesStore(workspace.id).goHome();
     void navigate({ href: `${pathIn(workspace.slug, at.home())}?ask=1` });
   };
-  const goGuide = () => void navigate(at.map());
+  const goGuide = () => void navigate(at.guide());
   return (
     <div role="list" aria-label="Pinned" className="flex flex-col gap-px px-2 pt-0.5">
       <PinnedRow label="New" icon={Add01Icon} selected={onHome} onOpen={goHome} strong />
