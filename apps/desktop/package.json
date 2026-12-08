@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "license": "AGPL-3.0-only",
   "private": true,
-  "description": "Otterflo for macOS (Tauri 2). Builds on the host Mac only: docs/development.md, \"The desktop app\".",
+  "description": "Otterflo for macOS, Windows and Linux (Tauri 2). Each builds on its own OS: docs/development.md, \"The desktop app\", and README.md, \"Windows and Linux\".",
   "scripts": {
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
