@@ -2936,7 +2936,9 @@ pub mod tests {
         fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
         let follow = fake.next().await;
         let text = follow["params"]["prompt"][0]["text"].as_str().unwrap();
-        assert!(text.contains(&format!("Work in {}: Otterflo keeps {} as you left it.", worktree.display(), own.display())), "{text}");
+        // The folder as the OS writes it (the test's own path is joined with `/`).
+        let own_shown = own.components().collect::<PathBuf>();
+        assert!(text.contains(&format!("Work in {}: Otterflo keeps {} as you left it.", worktree.display(), own_shown.display())), "{text}");
         assert!(text.contains("Push otterflo/DEV-12-fix-the-login-page only."), "{text}");
         fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
         let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
