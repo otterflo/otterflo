@@ -16,6 +16,14 @@ import { useAsk } from "./use-ask";
 
 export const WORKSPACE_SCOPE = "workspace";
 
+/**
+ * The hero's height (the founder, 2026-12-08: "3/4 for height"): at least three quarters of the
+ * page's scroll area, which must be its parent (a flex column with a set height), with its content
+ * centered, so the section after it peeks into the bottom quarter. A pane too short for that gets
+ * the content's height and the padding; nothing is clipped.
+ */
+export const HERO_HEIGHT = "min-h-[75%] shrink-0 justify-center py-10";
+
 const teamMark = (team: Pick<Team, "color" | "icon" | "isGeneral" | "name">) => (
   <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} label={team.name} />
 );

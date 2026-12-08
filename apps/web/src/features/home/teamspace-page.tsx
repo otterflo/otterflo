@@ -3,6 +3,7 @@ import { useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@otterflo/ui/components/avatar";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
+import { cn } from "@otterflo/ui/lib/utils";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { FolderLibraryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { membersQuery, teamsQuery } from "@/lib/api/queries";
@@ -19,7 +20,7 @@ import { tasksUi } from "@/features/tasks/tasks-ui";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { Placeholder } from "@/routes/placeholder";
 import type { AskSearch } from "./ask";
-import { AskHero } from "./hero";
+import { AskHero, HERO_HEIGHT } from "./hero";
 import { PluginCards, PluginNudges } from "./plugin-cards";
 import { teamSuggestions } from "./suggestions";
 import { canUseLine, derivedTeamPlugins, teamPluginsQuery } from "./team-plugins";
@@ -98,7 +99,8 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
 
   return (
     <section aria-label={team.name} className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background">
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-11 px-10 pt-12 pb-16">
+      {/* The header, then the ask box in three quarters of the pane's height (as on Home), then the sections, in a 1120 column. */}
+      <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col px-10 pt-12">
         <header className="flex items-center gap-4">
           <TeamSquare color={team.color} icon={teamIconFor(team)} size={32} label={team.name} className="size-13 rounded-xl [&_svg]:size-7" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -118,9 +120,10 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
             </AvatarGroup>
           ) : null}
         </header>
+      </div>
 
+      <div className={cn("mx-auto flex w-full max-w-[1120px] flex-col px-10", HERO_HEIGHT)}>
         <AskHero
-          className="pt-12 pb-16"
           placeholder={`What should ${team.name} get done?`}
           workspaceName={workspaceName}
           fixedTeam={team}
@@ -130,7 +133,9 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
           uploadFolderId={team.rootId}
           focusKey={ask ? "ask" : null}
         />
+      </div>
 
+      <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col gap-11 px-10 pb-16">
         {plugins?.nudges.length ? <PluginNudges workspaceId={workspaceId} nudges={plugins.nudges} teamName={team.name} /> : null}
 
         <PluginCards workspaceId={workspaceId} teamId={team.id} teamName={team.name} data={plugins} teamMembers={memberCount} loading={teamPlugins.isPending} />

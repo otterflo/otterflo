@@ -1,6 +1,6 @@
 import type { Team } from "@/lib/api/types";
 import type { InboxItem } from "@/features/inbox/use-inbox";
-import { AskHero } from "./hero";
+import { AskHero, HERO_HEIGHT } from "./hero";
 import { PluginCards, PluginNudges } from "./plugin-cards";
 import { parseTeamPlugins } from "./team-plugins";
 import { TeamspacesSection } from "./teamspaces-section";
@@ -64,7 +64,7 @@ export function HomeTopSample() {
   return (
     <>
       <AskHero
-        className="pt-[88px] pb-[72px]"
+        className={HERO_HEIGHT}
         title={greeting(now, "Alex Morgan")}
         line={greetingLine({ waiting: total, finished: { agent: "Otterflo", what: "the changes in Holiday drop" } })}
         placeholder="What do you want to get done?"

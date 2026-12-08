@@ -34,7 +34,7 @@ import { CommentChip, RowChips } from "./row-chips";
 import { startSeenTimer } from "./seen";
 import { useRunLeads } from "@/features/swarms/run-leads";
 import { projectsQuery } from "@/features/tasks/queries";
-import { AskHero } from "@/features/home/hero";
+import { AskHero, HERO_HEIGHT } from "@/features/home/hero";
 import { homeSuggestions } from "@/features/home/suggestions";
 import { teamProjects, teamspaceCards } from "@/features/home/teamspaces";
 import { TeamspacesSection } from "@/features/home/teamspaces-section";
@@ -239,7 +239,9 @@ function HomeTop({
   return (
     <>
       <AskHero
-        className="pt-[88px] pb-[72px]"
+        // Three quarters of the scroll area's height, its content centered, so the next section peeks
+        // into the bottom quarter (the founder, 2026-12-08); a short pane gets the content's height.
+        className={HERO_HEIGHT}
         title={greeting(now, myName)}
         line={waiting.loaded ? greetingLine({ waiting: waiting.total, finished }) : "\u00a0"}
         placeholder={(team) => (team ? `What should ${team.name} get done?` : "What do you want to get done?")}
