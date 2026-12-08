@@ -191,7 +191,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const folderFor = (nodeId: string | null) => targetFolderId(state, nodeId) ?? home?.id ?? null;
   const writable = (nodeId: string | null) => {
     const node = nodeId ? getNode(state, nodeId) : null;
-    return node ? canWrite(node.rootId) : true;
+    return node ? canWrite(node.rootId, node.id) : true;
   };
 
   function startCreate(kind: "file" | "folder", nodeId: string | null = files.selectedId) {

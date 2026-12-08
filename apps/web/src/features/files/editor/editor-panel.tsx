@@ -368,7 +368,7 @@ function FileEditor({
   const reviewing = Boolean(review) && !draft;
   const tooLarge = (node.size ?? 0) > maxEditableBytes(kind);
   const canWrite = useCanWrite();
-  const editable = isTextKind(kind) && viewing === null && !tooLarge && canWrite(node.rootId);
+  const editable = isTextKind(kind) && viewing === null && !tooLarge && canWrite(node.rootId, node.id);
   const mode = editable ? (files.modes[node.id] ?? defaultMode(kind, Boolean(review))) : "preview";
   const editing = mode === "edit";
   const bodyMode: BodyMode = editing ? "source" : "rich";
