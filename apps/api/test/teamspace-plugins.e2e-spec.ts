@@ -249,6 +249,44 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
     expect((await riley.agent.get(`/v1/workspaces/${ws}/plugins/nudges`).expect(200)).body).toEqual({ nudges: [] });
   });
 
+  it('never falls back to a shared account still on the team once it uses the provider each person’s way', async () => {
+    // Sales has the workspace's Sample App account (acme) from the start. It goes each person.
+    await alex.agent.put(`${plugins(alex)}/sample-app`).send({ mode: 'each_person' }).expect(200);
+    const missing = (name: string) =>
+      `The Sales team uses each person's own Sample App, and ${name} hasn't connected theirs yet. Ask them to connect it in Plugins: one click, and only they see what you read.`;
+
+    // Riley has no Sample App of his own: his task run gets the connect words, never acme.
+    const rileys = await taskRun(riley, 'Count the Acme items');
+    expect((await kept(rileys.runId)).plugin_accounts).not.toContain(acme.id);
+    expect(await names(rileys.client)).not.toContain(acme.handle);
+    expect(await refusal(rileys.client, 'run_plugin_api', { api: 'sample-app.items', input: {} })).toBe(missing('Riley Hayes'));
+    expect(await refusal(rileys.client, 'run_plugin_api', { api: 'sample-app.items', plugin: acme.handle, input: {} })).toContain(`No account ${acme.handle}`);
+    const found = (await tool(rileys.client, 'find_plugin_apis', { query: 'items' })).body!;
+    expect((found.notConnected as Json[]).find((entry) => entry.provider === 'sample-app')).toMatchObject({ reason: 'not_connected', message: missing('Riley Hayes') });
+    // Nor from a chat of his, over his key.
+    const key = new Client({ name: 'claude-code', version: '1' });
+    await key.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${riley.key}` } } }));
+    clients.push(key);
+    expect(((await tool(key, 'list_plugins', { kind: 'account' })).body!.plugins as Json[]).map((plugin) => plugin.name)).not.toContain(acme.handle);
+    expect(await refusal(key, 'run_plugin_api', { api: 'sample-app.items', input: {} })).toBe(missing('Riley Hayes'));
+    // And he is nudged to connect his own.
+    expect(((await riley.agent.get(`/v1/workspaces/${ws}/plugins/nudges`).expect(200)).body.nudges as Json[]).map((nudge) => nudge.provider)).toContain('sample-app');
+
+    // Sam connects his own: his run uses it, and still not acme.
+    const own = (
+      await sam.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'sample-app', owner: 'me', apiKey: 'sample-key-sam-own-0001' }).expect(201)
+    ).body as Json;
+    const sams = await taskRun(sam, 'Count my items');
+    expect((await kept(sams.runId)).plugin_accounts).toContain(own.id);
+    expect((await kept(sams.runId)).plugin_accounts).not.toContain(acme.id);
+    expect((await tool(sams.client, 'run_plugin_api', { api: 'sample-app.items', input: {} })).body).toMatchObject({ status: 'done', note: expect.stringContaining(`through ${own.handle}`) });
+
+    // Back to shared: acme reaches Sales again, its entry never having gone.
+    await alex.agent.put(`${plugins(alex)}/sample-app`).send({ mode: 'shared' }).expect(200);
+    const back = await taskRun(riley, 'Count again');
+    expect(await names(back.client)).toContain(acme.handle);
+  });
+
   it("turns a provider off for the team: its setting and the team's entries on workspace accounts of it", async () => {
     await alex.agent.put(`${plugins(alex)}/sample-app`).send({ mode: 'shared' }).expect(200);
     await sam.agent.delete(`${plugins(sam)}/sample-app`).expect(403);

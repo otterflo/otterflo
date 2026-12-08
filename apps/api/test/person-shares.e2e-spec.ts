@@ -166,6 +166,32 @@ describe('Sharing a private item with people (e2e)', () => {
     expect((await save(viewToken, sheet.id, 2, 'v3')).status).toBe(403);
   });
 
+  it('refuses a file moved out of a shared folder at the very next read, with the same live token; a rename inside keeps it', async () => {
+    const mine = await sessionToken(alex);
+    const shared = await folder(mine.token, mine.myFilesRootId, 'Board pack');
+    const minutes = await upload(mine.token, shared.id, 'minutes.md', 'v1');
+    await shareIt(alex, shared.id, sam, 'edit').expect(200);
+    const live = (await sessionToken(sam)).token as string;
+    expect(await (await read(live, minutes.id)).text()).toBe('v1');
+
+    // Renamed, still inside: the same token still reads it, at its new path.
+    const renamed = await store(mine.token, `/v1/nodes/${minutes.id}`, { method: 'PATCH', body: JSON.stringify({ name: 'minutes final.md' }), headers: { 'content-type': 'application/json' } });
+    expect(renamed.status).toBe(200);
+    expect(await (await read(live, minutes.id)).text()).toBe('v1');
+    expect(((await (await store(live, `/v1/nodes/${minutes.id}`)).json()) as Json).path).toBe('/Shared with you/Board pack/minutes final.md');
+
+    // Moved out to elsewhere in Alex's Private: refused at once, with that same token.
+    const moved = await store(mine.token, `/v1/nodes/${minutes.id}`, { method: 'PATCH', body: JSON.stringify({ parentId: mine.myFilesRootId }), headers: { 'content-type': 'application/json' } });
+    expect(moved.status).toBe(200);
+    expect((await read(live, minutes.id)).status).toBe(404);
+    expect((await store(live, `/v1/nodes/${minutes.id}`)).status).toBe(404);
+    expect((await save(live, minutes.id, 1, 'v2')).status).toBe(404);
+    const resolved = await store(live, `/v1/resolve?path=${encodeURIComponent('/Shared with you/Board pack/minutes final.md')}`);
+    expect(resolved.status).toBe(404);
+    // The folder itself is still shared.
+    expect((await store(live, `/v1/nodes/${shared.id}`)).status).toBe(200);
+  });
+
   it('names a clash with the sharer, and leaves out an item inside another shared with the same person', async () => {
     const alexMine = await sessionToken(alex);
     const danaMine = await sessionToken(dana);

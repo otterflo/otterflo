@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eachPersonAllows, eachPersonEndedText, eachPersonHint, eachPersonMissingText } from '../team-plugins.js';
+import { eachPersonAllows, eachPersonEndedText, eachPersonHint, eachPersonKey, eachPersonMissingText, liveEntries } from '../team-plugins.js';
 
 describe('teamspace plugins (contracts/plugins.md, "Teamspace plugins")', () => {
   const rule = { personId: 'sam', providers: new Set(['gmail']) };
@@ -19,5 +19,12 @@ describe('teamspace plugins (contracts/plugins.md, "Teamspace plugins")', () => 
     expect(eachPersonEndedText('Sales', 'Gmail', 'sam@acme.example')).toContain("Sales no longer uses each person's own Gmail, so this run can't use sam@acme.example.");
     expect(eachPersonHint('Sales', 'Gmail')).toBe(" An owner or admin can set Sales to use each person's own Gmail on the Sales page.");
     expect(eachPersonHint(null, 'Gmail')).toBe('');
+  });
+
+  it("drops a shared account's entry for a team that uses its provider each person's way, and only that one", () => {
+    const entries = [{ teamId: 'sales' }, { teamId: 'support' }];
+    expect(liveEntries(entries, 'gmail', new Set([eachPersonKey('sales', 'gmail')]))).toEqual([{ teamId: 'support' }]);
+    expect(liveEntries(entries, 'notion', new Set([eachPersonKey('sales', 'gmail')]))).toEqual(entries);
+    expect(liveEntries(entries, 'gmail', new Set())).toEqual(entries);
   });
 });

@@ -38,6 +38,17 @@ pub struct DownloadTicket {
     pub version: i32,
     /// `exp`, in seconds since the epoch.
     pub expires_at: u64,
+    /// For a link made through items shared with the person (`contracts/person-shares.md`): the
+    /// root and the items' nodes it was reached through. The file must still be inside one of them
+    /// when it is fetched, so moving it out ends the link at once.
+    pub through: Option<Through>,
+}
+
+/// The items a download link was made through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Through {
+    pub root: Uuid,
+    pub items: Vec<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -48,6 +59,8 @@ struct MintClaims<'a> {
     ws: Uuid,
     node: Uuid,
     ver: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    via: Option<&'a Through>,
     iat: u64,
     exp: u64,
     jti: Uuid,
@@ -60,6 +73,8 @@ struct Claims {
     ws: Uuid,
     node: Uuid,
     ver: i32,
+    #[serde(default)]
+    via: Option<Through>,
     exp: u64,
 }
 
@@ -111,6 +126,7 @@ impl DownloadLinks {
         workspace_id: Uuid,
         node_id: Uuid,
         version: i32,
+        through: Option<&Through>,
     ) -> anyhow::Result<(String, u64)> {
         let now = jsonwebtoken::get_current_timestamp();
         let exp = now + LINK_TTL_SECS;
@@ -121,6 +137,7 @@ impl DownloadLinks {
             ws: workspace_id,
             node: node_id,
             ver: version,
+            via: through,
             iat: now,
             exp,
             jti: Uuid::new_v4(),
@@ -157,6 +174,7 @@ impl DownloadLinks {
             node_id: claims.node,
             version: claims.ver,
             expires_at: claims.exp,
+            through: claims.via,
         })
     }
 }
@@ -207,7 +225,7 @@ mod tests {
     fn tickets_round_trip() {
         let links = DownloadLinks::new("test-service-token");
         let (ws, node) = (Uuid::new_v4(), Uuid::new_v4());
-        let (ticket, exp) = links.mint("u_acme", ws, node, 3).unwrap();
+        let (ticket, exp) = links.mint("u_acme", ws, node, 3, None).unwrap();
         let read = links.verify(&ticket).unwrap();
         assert_eq!(
             read,
@@ -217,8 +235,16 @@ mod tests {
                 node_id: node,
                 version: 3,
                 expires_at: exp,
+                through: None,
             }
         );
+        // Made through shared items: they come back with it.
+        let through = Through {
+            root: Uuid::new_v4(),
+            items: vec![Uuid::new_v4()],
+        };
+        let (ticket, _) = links.mint("u_acme", ws, node, 3, Some(&through)).unwrap();
+        assert_eq!(links.verify(&ticket).unwrap().through, Some(through));
         // Another service token, another key.
         assert_eq!(
             DownloadLinks::new("another-token").verify(&ticket),

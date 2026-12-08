@@ -23,7 +23,7 @@ import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
 import { canceledReason, type CanceledCode, notConnectedText, outsideTaskText, teamOfFolder } from '../lib/task-accounts.js';
-import { eachPersonEndedText, eachPersonHint, eachPersonMissingText } from '../lib/team-plugins.js';
+import { eachPersonEndedText, eachPersonHint, eachPersonKey, eachPersonMissingText, liveEntries } from '../lib/team-plugins.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService } from './mail-client.service.js';
 import { type AccessEntry, type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from './plugin-accounts.service.js';
@@ -176,8 +176,10 @@ export class PluginCallsService implements OnModuleInit {
     const { reach, ctx } = await this.reachOf(caller);
     const rows = await this.accounts.rows(caller.workspaceId, `a."status" <> 'disconnected'`);
     const entries = await this.accounts.entries(rows.map((row) => row.id));
+    // A team that uses a provider each person's way never falls back to a shared account of it.
+    const each = await this.eachPersonKeys(caller.workspaceId);
     const reachable = rows
-      .map((account) => ({ account, entries: entries.get(account.id) ?? [] }))
+      .map((account) => ({ account, entries: liveEntries(entries.get(account.id) ?? [], account.provider, each) }))
       .filter((item) => accountReaches(item.account, item.entries, reach));
     const eachPerson = await this.eachPersonTeams(ctx, reach);
     if (ctx.run?.kind !== 'task') return { list: reachable, outside: [], task: null, reach, ctx, eachPerson, ended: new Set() };
@@ -224,6 +226,15 @@ export class PluginCallsService implements OnModuleInit {
     const teams: EachPersonTeams = new Map();
     for (const row of rows) if (!teams.has(row.provider)) teams.set(row.provider, row.name);
     return teams;
+  }
+
+  /** Every team's `each_person` provider in the workspace, as `eachPersonKey`s. */
+  private async eachPersonKeys(workspaceId: string): Promise<Set<string>> {
+    const rows: Array<{ team_id: string; provider: string }> = await this.db.query(
+      `SELECT "team_id", "provider" FROM "team_plugins" WHERE "workspace_id" = $1 AND "mode" = 'each_person'`,
+      [workspaceId],
+    );
+    return new Set(rows.map((row) => eachPersonKey(row.team_id, row.provider)));
   }
 
   /** What an agent hears when its run has no account of a provider: its team's each-person words, or the usual ones. */

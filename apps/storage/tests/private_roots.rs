@@ -329,7 +329,13 @@ async fn a_team_folder_cant_take_a_name_kept_for_everyones_own_files() {
     let app = TestApp::new().await;
     my_files(&app).await;
     let uri = format!("/internal/v1/workspaces/{}/roots", app.workspace_id);
-    for name in ["My files", "my FILES", "From chats"] {
+    for name in [
+        "My files",
+        "my FILES",
+        "From chats",
+        "Shared with you",
+        "shared WITH you",
+    ] {
         let made = app
             .internal(Method::POST, &uri, json!({ "name": name }))
             .await;

@@ -542,3 +542,108 @@ async fn chunks_of_shared_files_are_readable_and_others_are_not() {
     let refused = app.get(&format!("/v1/chunks/{private_hash}"), &token).await;
     assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.text());
 }
+
+#[tokio::test]
+async fn a_file_moved_out_of_a_shared_folder_is_refused_at_once_with_the_same_token() {
+    let w = world().await;
+    let app = &w.app;
+    let token = dana(app, &[], vec![item(w.pitch, w.mine, ALL, "Pitch")]);
+    let content = format!("/v1/nodes/{}/content", w.notes);
+    let read = app.get(&content, &token).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text());
+    let link = app
+        .send(
+            Method::POST,
+            &format!("/v1/nodes/{}/download-link", w.notes),
+            Some(&token),
+            None,
+            Vec::<u8>::new(),
+        )
+        .await;
+    assert_eq!(link.status, StatusCode::OK, "{}", link.text());
+    let link = link.json()["path"].as_str().unwrap().to_string();
+    let fetched = app
+        .send(Method::GET, &link, None, None, Vec::<u8>::new())
+        .await;
+    assert_eq!(fetched.status, StatusCode::OK, "{}", fetched.text());
+
+    // A rename that keeps it inside Pitch: still Dana's to read, at its new name.
+    let renamed = app
+        .json(
+            Method::PATCH,
+            &format!("/v1/nodes/{}", w.notes),
+            &w.owner,
+            json!({ "name": "notes v2.md" }),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+    let node = app.get(&format!("/v1/nodes/{}", w.notes), &token).await;
+    assert_eq!(node.status, StatusCode::OK, "{}", node.text());
+    assert_eq!(node.json()["path"], "/Shared with you/Pitch/notes v2.md");
+    assert_eq!(app.get(&content, &token).await.status, StatusCode::OK);
+
+    // The owner moves it out of Pitch, to elsewhere in the same My files: the very next read with
+    // the same token is refused, and so is the link made before.
+    let moved = app.move_node(&w.owner, w.notes, w.mine, None).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    for uri in [
+        format!("/v1/nodes/{}", w.notes),
+        content.clone(),
+        format!("/v1/nodes/{}/versions", w.notes),
+        format!("/v1/nodes/{}/manifest", w.notes),
+        format!(
+            "/v1/resolve?path={}",
+            encode("/Shared with you/Pitch/notes v2.md")
+        ),
+    ] {
+        assert_eq!(
+            app.get(&uri, &token).await.status,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+    let again = app
+        .send(
+            Method::POST,
+            &format!("/v1/nodes/{}/download-link", w.notes),
+            Some(&token),
+            None,
+            Vec::<u8>::new(),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    let stale = app
+        .send(Method::GET, &link, None, None, Vec::<u8>::new())
+        .await;
+    assert_eq!(stale.status, StatusCode::NOT_FOUND);
+    let write = app
+        .send(
+            Method::PUT,
+            &format!("{content}?baseVersion=1"),
+            Some(&token),
+            Some("text/markdown"),
+            b"changed".to_vec(),
+        )
+        .await;
+    assert_eq!(write.status, StatusCode::NOT_FOUND);
+
+    // A folder moved out takes what is in it: the deck in Drafts.
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{}", w.deck), &token)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let drafts = id(&app
+        .get(&format!("/v1/nodes/{}", w.deck), &w.owner)
+        .await
+        .json()["parentId"]);
+    let out = app.move_node(&w.owner, drafts, w.mine, None).await;
+    assert_eq!(out.status, StatusCode::OK, "{}", out.text());
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{}", w.deck), &token)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}

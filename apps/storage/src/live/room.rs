@@ -607,6 +607,13 @@ impl Room {
     }
 
     async fn refresh_node(&mut self) -> Result<bool, sqlx::Error> {
+        self.refresh_node_checking(false).await
+    }
+
+    /// `refresh_node`, checking every member's access again when `always`: after a move or a
+    /// delete, which can take the file out of an item shared with a member while it stays in the
+    /// same root (`contracts/person-shares.md`).
+    async fn refresh_node_checking(&mut self, always: bool) -> Result<bool, sqlx::Error> {
         let found = {
             let mut conn = self.state.db.acquire().await?;
             match db::live_node(&mut conn, self.workspace_id, self.node).await? {
@@ -626,7 +633,7 @@ impl Room {
         if let Some(version) = version {
             self.known_version = Some(self.known_version.map_or(version, |k| k.max(version)));
         }
-        let moved = self.looked_up && (root != self.root || in_repo != self.in_repo);
+        let moved = self.looked_up && (always || root != self.root || in_repo != self.in_repo);
         self.root = root;
         self.in_repo = in_repo;
         self.looked_up = true;
@@ -1876,7 +1883,7 @@ impl Room {
 
     /// The node may have moved, into another root or a repo folder, or gone with a folder.
     async fn recheck(&mut self) {
-        match self.refresh_node().await {
+        match self.refresh_node_checking(true).await {
             Ok(true) => {}
             Ok(false) => self.deleted().await,
             Err(err) => {

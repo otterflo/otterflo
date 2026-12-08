@@ -2393,4 +2393,45 @@ async fn shared_items_join_at_their_level() {
         .send(json!({ "t": "join", "node": secret, "kind": "page", "body": "whole" }))
         .await;
     assert_eq!(viewer.error().await["code"], "not_found");
+
+    // The owner moves the file out of Pitch, still in the same root: both leave the room at once,
+    // with the tokens they already hold.
+    let moved = app.move_node(&owner, notes, mine, None).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    assert_eq!(viewer.json_for("left", notes).await["reason"], "forbidden");
+    assert_eq!(editor.json_for("left", notes).await["reason"], "forbidden");
+}
+
+#[tokio::test]
+async fn a_folder_moved_out_of_a_shared_item_takes_its_files_rooms_with_it() {
+    let (app, addr) = start(fast()).await;
+    let mine = uuid::Builder::from_custom_bytes(*Uuid::new_v4().as_bytes()).into_uuid();
+    let made = app
+        .internal(
+            Method::POST,
+            &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
+            json!({ "rootId": mine, "name": "My files", "private": true }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
+    let owner = app.token_for(mine, ALL);
+    let pitch = id(&app.folder(&owner, mine, "Pitch").await["id"]);
+    let drafts = id(&app.folder(&owner, pitch, "Drafts").await["id"]);
+    let deck = id(&app
+        .upload(&owner, drafts, "Deck.md", Some("text/markdown"), b"Deck")
+        .await["node"]["id"]);
+    let mut spec = app.spec();
+    spec.user_id = "u_dana".into();
+    spec.name = "Dana Brooks".into();
+    spec.roots = Default::default();
+    spec.items = Some(json!([{ "node": pitch, "root": mine, "actions": ALL, "as": "Pitch" }]));
+    let token = app.signer.mint(&spec).unwrap();
+    let mut dana = Client::connect(addr, &token, "tab-dana-1", view(None)).await;
+    assert_eq!(dana.join(deck, "page").await["readOnly"], false);
+
+    // Drafts leaves Pitch for elsewhere in the same root: the file's own room hears no event of its
+    // own, and still Dana leaves it.
+    let moved = app.move_node(&owner, drafts, mine, None).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    assert_eq!(dana.json_for("left", deck).await["reason"], "forbidden");
 }

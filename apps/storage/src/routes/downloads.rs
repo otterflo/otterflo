@@ -15,9 +15,10 @@ use uuid::Uuid;
 
 use super::files::{VersionQuery, node_version, send_version};
 use super::{ApiPath, ApiQuery, OCTET_STREAM};
-use crate::auth::{Access, Action};
-use crate::downloads::{LinkError, PATH_PREFIX, content_disposition};
+use crate::auth::{Access, Action, Actions, Grants, ItemGrant};
+use crate::downloads::{LinkError, PATH_PREFIX, Through, content_disposition};
 use crate::error::{ApiError, ApiResult};
+use crate::items;
 use crate::model::DownloadLink;
 use crate::ops::{self, Caller};
 use crate::{AppState, db};
@@ -34,7 +35,13 @@ pub async fn create(
 ) -> ApiResult<Json<DownloadLink>> {
     let asked = query.checked()?;
     let mut conn = state.db.acquire().await?;
-    let node = ops::node_for(&mut conn, &Caller::token(&access), node_id, Action::Read).await?;
+    let (node, reached) =
+        ops::node_reached(&mut conn, &Caller::token(&access), node_id, Action::Read).await?;
+    // Through items shared with the person: the link holds only while the file stays inside them.
+    let through = reached.item().map(|item| Through {
+        root: node.root_id,
+        items: item.items.clone(),
+    });
     if !node.is_file() {
         return Err(ApiError::not_found("That is a folder, not a file"));
     }
@@ -47,6 +54,7 @@ pub async fn create(
             access.workspace_id,
             node.id,
             row.version,
+            through.as_ref(),
         )
         .map_err(|err| {
             tracing::error!(error = %err, "could not sign a download link");
@@ -97,6 +105,32 @@ async fn serve(state: &AppState, ticket: &str, headers: &HeaderMap) -> ApiResult
         .await?
         .filter(|node| node.is_file())
         .ok_or_else(|| ApiError::not_found("The file was deleted"))?;
+    // A link made through shared items ends as soon as the file leaves them (moved out, the item
+    // moved out of its root, or deleted): checked now, at each fetch.
+    if let Some(through) = &link.through {
+        let grants = Grants {
+            items: through
+                .items
+                .iter()
+                .map(|item| ItemGrant {
+                    node: *item,
+                    root: through.root,
+                    actions: Actions {
+                        list: true,
+                        read: true,
+                        write: false,
+                    },
+                    name: "item".into(),
+                })
+                .collect(),
+            ..Grants::default()
+        };
+        let inside = node.root_id == through.root
+            && items::reach(&mut conn, &grants, &node).await?.is_some();
+        if !inside {
+            return Err(ApiError::not_found("The file is no longer shared with you"));
+        }
+    }
     let row = db::version(&mut conn, node.id, link.version)
         .await?
         .ok_or_else(|| ApiError::not_found("Version not found"))?;

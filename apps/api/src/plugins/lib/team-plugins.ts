@@ -42,5 +42,18 @@ export function eachPersonHint(team: string | null, providerName: string): strin
   return team ? ` An owner or admin can set ${team} to use each person's own ${providerName} on the ${team} page.` : '';
 }
 
+/** A team's `each_person` provider, as a key: `<teamId>:<provider>`. */
+export const eachPersonKey = (teamId: string, provider: string): string => `${teamId}:${provider}`;
+
+/**
+ * A workspace account's entries that still reach anyone: an entry for a team that uses the
+ * account's provider `each_person` doesn't. Its members connect their own account, and one who
+ * hasn't never falls back to the shared one (contracts/plugins.md, "Teamspace plugins"). The entry
+ * stays, and works again if the team goes back to `shared`.
+ */
+export function liveEntries<T extends { teamId: string }>(entries: readonly T[], provider: string, eachPerson: ReadonlySet<string>): T[] {
+  return eachPerson.size ? entries.filter((entry) => !eachPerson.has(eachPersonKey(entry.teamId, provider))) : [...entries];
+}
+
 /** How long "Not now" hides a nudge on a device (the web app's; contracts/plugins.md, "On screen"). */
 export const NUDGE_SNOOZE_DAYS = 7;

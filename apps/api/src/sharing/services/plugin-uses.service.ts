@@ -18,6 +18,12 @@ import {
   usableAccounts,
 } from '../lib/plugin-uses.js';
 
+/**
+ * An entry (`x`, of account `a`) that still reaches anyone: not one for a team that uses the
+ * account's provider `each_person` (contracts/plugins.md, "Teamspace plugins").
+ */
+const LIVE_ENTRY = `NOT EXISTS (SELECT 1 FROM "team_plugins" tp WHERE tp."team_id" = x."team_id" AND tp."provider" = a."provider" AND tp."mode" = 'each_person')`;
+
 /** The accounts a plugin call's step used, as the API records them when it stores the event. */
 export interface StepAccounts {
   accounts: string[];
@@ -39,9 +45,11 @@ export class PluginUsesService {
     if (!isUuid(workspaceId)) return [];
     const rows: Array<{ id: string; handle: string; owner_kind: string; owner_user_id: string | null; team_ids: string[] | null; general: boolean }> =
       await this.dataSource.query(
+        // An entry for a team that uses the account's provider each person's way reaches no one
+        // (contracts/plugins.md, "Teamspace plugins").
         `SELECT a."id", a."handle", a."owner_kind", a."owner_user_id",
-           (SELECT array_agg(x."team_id") FROM "plugin_account_access" x WHERE x."account_id" = a."id" AND x."subpath" IS NULL) AS "team_ids",
-           EXISTS (SELECT 1 FROM "plugin_account_access" x JOIN "teams" t ON t."id" = x."team_id" WHERE x."account_id" = a."id" AND x."subpath" IS NULL AND t."is_general") AS "general"
+           (SELECT array_agg(x."team_id") FROM "plugin_account_access" x WHERE x."account_id" = a."id" AND x."subpath" IS NULL AND ${LIVE_ENTRY}) AS "team_ids",
+           EXISTS (SELECT 1 FROM "plugin_account_access" x JOIN "teams" t ON t."id" = x."team_id" WHERE x."account_id" = a."id" AND x."subpath" IS NULL AND t."is_general" AND ${LIVE_ENTRY}) AS "general"
          FROM "plugin_accounts" a WHERE a."workspace_id" = $1 ORDER BY lower(a."handle"), a."id"`,
         [workspaceId],
       );
@@ -96,7 +104,7 @@ export class PluginUsesService {
       await this.dataSource.query(
         `SELECT a."id", a."owner_kind", a."owner_user_id", a."provider",
            (SELECT json_agg(json_build_object('rootId', t."root_id", 'team', t."name", 'subpath', x."subpath"))
-              FROM "plugin_account_access" x JOIN "teams" t ON t."id" = x."team_id" WHERE x."account_id" = a."id") AS "entries"
+              FROM "plugin_account_access" x JOIN "teams" t ON t."id" = x."team_id" WHERE x."account_id" = a."id" AND ${LIVE_ENTRY}) AS "entries"
          FROM "plugin_accounts" a WHERE a."workspace_id" = $1 ORDER BY lower(a."handle"), a."id"`,
         [workspaceId],
       );
