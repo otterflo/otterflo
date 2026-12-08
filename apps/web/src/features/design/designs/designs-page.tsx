@@ -5,7 +5,9 @@ import { Input } from "@otterflo/ui/components/input";
 import { Add01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
 import { DesignIcon } from "@/features/files/file-icon";
 import { at } from "@/lib/links";
-import { useTreeState } from "@/lib/storage/workspace-storage";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { DesignCover } from "@/features/files/home/home-previews";
 import { childrenOf } from "@/lib/tree/tree-state";
 import { isMyFilesRoot } from "@/features/files/my-files";
 import { EmptyState, PageHeader } from "@/features/tasks/task-bits";
@@ -16,7 +18,8 @@ import { filterDesigns, listDesigns, type DesignEntry } from "./list";
 
 /**
  * Design: every design the person can open, newest change first, as cards that fill the width.
- * A card opens the design full width (./design-page.tsx); New design makes one in My files.
+ * A card shows the design's first artboard and opens it in Design (./design-page.tsx); New design
+ * makes one in Private.
  */
 export function DesignsPage() {
   const state = useTreeState();
@@ -73,13 +76,22 @@ export function DesignsPage() {
 }
 
 function DesignCard({ design }: { design: DesignEntry }) {
+  const { workspace } = useActiveWorkspace();
+  const session = useWorkspaceStorage();
+  const state = useTreeState();
+  const placeholder = (
+    <span className="m-auto flex items-center justify-center">
+      <DesignIcon tone="plain" strokeScale={1} className="size-9" />
+    </span>
+  );
   return (
     <Link
       {...at.design(design.node)}
       className="group flex flex-col overflow-hidden rounded-lg border border-border bg-card outline-none transition-colors hover:border-ring/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
     >
-      <span className="flex aspect-[16/10] items-center justify-center bg-tint/60 text-tint-foreground transition-colors group-hover:bg-tint">
-        <DesignIcon tone="plain" strokeScale={1} className="size-9" />
+      {/* Its first artboard, drawn as Home's cards and a task's Designs draw it; the palette while it loads or has none. */}
+      <span className="flex aspect-[16/10] overflow-hidden bg-tint/60 text-tint-foreground transition-colors group-hover:bg-tint">
+        {session ? <DesignCover storage={session.storage} workspaceId={workspace.id} state={state} folderId={design.node.id} fallback={placeholder} /> : placeholder}
       </span>
       <span className="flex flex-col gap-0.5 px-3 py-2.5">
         <span className="truncate text-sm font-medium text-foreground">{design.stem}</span>
