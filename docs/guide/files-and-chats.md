@@ -12,6 +12,7 @@ When you open a file, Otterflo shows it next to your chat, so you can ask an age
 
 - **A file from a chat** (a file an agent mentions, an attachment, a changed file) opens in the file panel, beside the chat. If you'd hidden the file panel, it shows again.
 - **A chat from a file** (a chat that used the file) opens beside the file, on the other side.
+- **A new chat about the file you're reading:** with no chat beside it, the chat button at the left of the file's buttons (the chat bubble with a +), or ⌘J, opens a New chat with the file already in your message. With chats open but hidden, the same button (or ⌘J) shows them again.
 
 ## Preview tabs
 

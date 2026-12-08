@@ -23,7 +23,7 @@ import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   ArrowDataTransferHorizontalIcon,
-  ArrowShrink02Icon,
+  Add01Icon,
   Cancel01Icon,
   HistoryIcon,
   HugeiconsIcon,
@@ -80,6 +80,9 @@ import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
 import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cycleTab } from "../tabs";
+import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 
 // Autosave's timing lives in ./autosave, which the design canvas shares.
 export { retryDelay } from "./autosave";
@@ -97,11 +100,17 @@ function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
  * for review, the Keep / Rewind bar floats over the bottom; its keys work anywhere in the panel.
  */
 export function EditorPanel({
+  chatButton = null,
   maximized,
   onToggleMaximize,
   swapped = false,
   onSwap,
 }: {
+  /**
+   * While no chat shows beside the file: the tab bar's first button, a New chat about this file
+   * (none open), or Show chat (hidden). ⌘J does the same.
+   */
+  chatButton?: { kind: "new" | "show"; onClick: () => void } | null;
   maximized: boolean;
   onToggleMaximize: () => void;
   /** The file sits at the left and the chat at the right (3TJ2-0): ⇄ shows pressed. */
@@ -118,7 +127,6 @@ export function EditorPanel({
   const navigate = useNavigate();
   const [closing, setClosing] = useState<string[] | null>(null);
   // The layout's buttons for the chat and this panel (W78), from the workbench (../workbench.tsx).
-  const chatPanel = usePanelControl("chat");
   const filePanel = usePanelControl("file");
   // The tab bar is the window's top: clear of the Mac's traffic lights when it's beside the activity bar.
   const inset = useLeadingInset();
@@ -180,6 +188,7 @@ export function EditorPanel({
         leadingInset={inset}
         actions={
           <>
+            {chatButton ? <ChatButton kind={chatButton.kind} onClick={chatButton.onClick} /> : null}
             <PanelButton
               label="History"
               icon={HistoryIcon}
@@ -187,23 +196,15 @@ export function EditorPanel({
               onClick={() => store.setHistoryOpen(!files.historyOpen)}
             />
             {/* ⇄ moves the chat to the other side of the file (3T06-0, 3TJ2-0); the chat's own ✕ gives the file the whole width. */}
-            {maximized ? (
-              chatPanel ? (
-                <PanelToggle control={chatPanel} />
-              ) : (
-                <PanelButton label="Show chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
-              )
-            ) : (
-              <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} pressed={swapped} onClick={onSwap} />
-            )}
+            {chatButton ? null : <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} pressed={swapped} onClick={onSwap} />}
             {/* Hides the file panel, its tabs kept, for the chat alone (⌥⌘B); the chat header brings it back. */}
-            {!maximized && filePanel?.open ? <PanelToggle control={filePanel} /> : null}
+            {!chatButton && filePanel?.open ? <PanelToggle control={filePanel} /> : null}
             <PanelButton label="Close files" icon={Cancel01Icon} onClick={() => requestClose([...files.tabs.tabs])} />
             <WindowControlsSlot />
           </>
         }
       >
-        <FileTabsMenu tabs={files.tabs} onClose={requestClose} onAddToChat={() => (maximized ? onToggleMaximize() : undefined)}>
+        <FileTabsMenu tabs={files.tabs} onClose={requestClose} onAddToChat={() => (chatButton ? chatButton.onClick() : maximized ? onToggleMaximize() : undefined)}>
         {files.tabs.tabs.map((id) => {
           // Each tab in a span the tab menu finds it by (./tab-menu.tsx).
           const wrap = (tab: ReactNode) => (
@@ -316,6 +317,29 @@ export function EditorPanel({
         }}
       />
     </section>
+  );
+}
+
+/** The chat's button in the tab bar: the Chats icon, with a + for a New chat about this file. */
+function ChatButton({ kind, onClick }: { kind: "new" | "show"; onClick: () => void }) {
+  const label = kind === "new" ? "New chat about this file" : "Show chat";
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label={label} aria-keyshortcuts="Meta+J" onClick={onClick} className="text-foreground" />}>
+        <span className="relative flex size-4">
+          <ActivityIcon icon={ChatsActivityIcon} size={16} aria-hidden />
+          {kind === "new" ? (
+            <span aria-hidden className="absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-sidebar">
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={3} className="size-2" />
+            </span>
+          ) : null}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="flex items-center gap-2">
+        {label}
+        <Kbd keys="mod+j" size="xs" variant="quiet" />
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
