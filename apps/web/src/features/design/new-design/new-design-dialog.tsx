@@ -34,7 +34,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useOpenItem } from "@/shell/use-open-item";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { childrenOf, getNode, pathOf, type TreeState } from "@/lib/tree/tree-state";
+import { childrenOf, getNode, nodeAtPath, pathOf, type TreeState } from "@/lib/tree/tree-state";
 import { chatAgents } from "@/features/chats/picker";
 import { postChatMessage } from "@/features/chats/send";
 import { useRunsStore } from "@/features/chats/use-runs";
@@ -46,7 +46,7 @@ import { useCanWrite, useTeamsByRoot } from "@/features/files/use-teams";
 import { errorMessage, tasksApi } from "@/features/tasks/api";
 import { budgetChoices, budgetKey, initialPickerState, pickerAgents, startRunInput, type PickerContext } from "@/features/tasks/picker-state";
 import { pickerQueries, useCreateTask } from "@/features/tasks/queries";
-import { DEFAULT_KIT_PATH } from "../brand-kit/kit-folder";
+import { nearestKitPath, TOKENS_FILE } from "../brand-kit/kit-folder";
 import { useBrandKit } from "../brand-kit/kit-data";
 import { KitMark } from "../brand-kit/kit-mark";
 import { createDesign } from "./api";
@@ -121,7 +121,8 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   const folderPath = pathOf(state, folderId) ?? folder.path;
   const team = byRoot.get(folder.rootId) ?? null;
   const writable = canWrite(folder.rootId);
-  const kit = useBrandKit(DEFAULT_KIT_PATH);
+  // The kit the API gives the design: its project's or teamspace's, else the workspace's.
+  const kit = useBrandKit(nearestKitPath(folderPath, (kitPath) => nodeAtPath(state, `${kitPath}/${TOKENS_FILE}`)?.kind === "file"));
 
   const taken = useMemo(() => new Set(childrenOf(state, folderId).map((node) => node.name.normalize("NFC").toLowerCase())), [state, folderId]);
   const isTaken = (name: string) => taken.has(name.normalize("NFC").toLowerCase());

@@ -19,6 +19,22 @@ export function isBrandKitFolder(path: string, childNames: readonly string[]): b
   return childNames.some((name) => name.toLowerCase() === TOKENS_FILE);
 }
 
+/**
+ * The kit a new design made in `folderPath` takes, as the API picks it (apps/api design
+ * brand-kit-place.ts): the nearest `brand` folder holding tokens.json from there up to its team
+ * folder (a project's own, else its teamspace's), else the workspace's own. `hasTokens` says
+ * whether a folder path holds tokens.json.
+ */
+export function nearestKitPath(folderPath: string, hasTokens: (kitPath: string) => boolean): string {
+  const segments = folderPath.split("/").filter(Boolean);
+  for (let depth = segments.length; depth >= 1; depth--) {
+    if (segments[depth - 1]!.toLowerCase() === "brand") continue;
+    const candidate = `/${segments.slice(0, depth).join("/")}/brand`;
+    if (hasTokens(candidate)) return candidate;
+  }
+  return DEFAULT_KIT_PATH;
+}
+
 /** The kit folder a design's manifest points at. */
 export function kitPathOf(manifest: { brandKit?: string | null } | null | undefined): string {
   const named = manifest?.brandKit?.trim();
