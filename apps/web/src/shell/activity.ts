@@ -12,7 +12,7 @@ export interface ActivityDefinition {
   id: string;
   /** Sentence case. The activity bar tooltip and the command palette use it. */
   label: string;
-  /** An 18px Hugeicons icon. */
+  /** The left-bar icon: one of our own (`@otterflo/ui/lib/activity-icons`), in Hugeicons' shape, so the palette can draw it too. */
   icon: IconSvgElement;
   /** Where the activity bar item goes, such as `/chats`. */
   path: string;

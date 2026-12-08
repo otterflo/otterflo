@@ -5,7 +5,7 @@ import { cn } from "cn"
 
 /*
  * Table (Paper board 02): 36 rows under a 32 header, hairlines between. Hover fills gray,
- * selection tints indigo. Right-align numbers with `text-right tabular-nums`.
+ * selection tints blue. Right-align numbers with `text-right tabular-nums`.
  */
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
@@ -56,7 +56,7 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   )
 }
 
-/** A row. `data-state="selected"` or `aria-selected` tints it indigo. */
+/** A row. `data-state="selected"` or `aria-selected` tints it blue. */
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
     <tr

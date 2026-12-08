@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { HugeiconsIcon, MagicWand01Icon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, AgentSparkleIcon, Search01Icon } from "@otterflo/ui/lib/icons";
 import type { CommandSource } from "@/shell/commands";
 import { at } from "@/lib/links";
 import { isSearchable } from "./api";
@@ -24,7 +24,7 @@ export const searchCommands: CommandSource = {
           {
             id: "search:ask",
             label: `Ask about “${q}”, with sources`,
-            icon: <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} />,
+            icon: <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.5} />,
             meta: "Otterflo",
             shortcut: "mod+enter",
             run: () => void navigate({ ...at.search(), search: { q, ask: true } }),

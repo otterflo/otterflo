@@ -14,7 +14,7 @@ import type { RunStatus } from "@otterflo/ui/lib/tasks"
 /*
  * Run rows (Paper board 07, "Agent run"): one agent on one task, named with whose access it
  * works, in activity and My tasks. 36 high with hairlines between. The halftone sea while the
- * agent works, with indigo words, or waits for a person, with amber words; a green check when it
+ * agent works, with blue words, or waits for a person, with amber words; a green check when it
  * finished, gray when someone stopped it.
  */
 
@@ -122,7 +122,7 @@ function RunRow({
             <span
               className={cn(
                 "min-w-0 flex-1 truncate",
-                status === "running" && "text-tint-foreground",
+                status === "running" && "text-foreground",
                 status === "waiting_approval" && "font-medium text-warning",
                 status === "finished" && "text-foreground",
                 status === "failed" && "text-destructive",

@@ -10,7 +10,7 @@ import { Button } from "@otterflo/ui/components/button"
 import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
 
 /*
- * Dialog (Paper board 04): radius 12 on a 10% scrim, 440 wide. Title 15 semibold, one indigo
+ * Dialog (Paper board 04): radius 12 on a 10% scrim, 440 wide. Title 15 semibold, one blue
  * action at the bottom right, Esc to cancel. The dialog owns the shortcuts of its buttons
  * while it is open.
  */

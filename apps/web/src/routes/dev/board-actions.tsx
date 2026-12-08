@@ -390,7 +390,7 @@ function Fields() {
 export function ActionsBoard() {
   return (
     <BoardBody>
-      <Group title="Buttons" note="One indigo button per surface. 28 is the default, 24 in dense rows, 32 only on sign-in and onboarding.">
+      <Group title="Buttons" note="One blue button per surface. 28 is the default, 24 in dense rows, 32 only on sign-in and onboarding.">
         <ButtonMatrix />
       </Group>
       <Group title="Shortcut scopes" note="Shortcuts act on whatever has focus: an open dialog first, then the focused card, bar or form.">

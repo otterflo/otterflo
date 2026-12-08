@@ -5,7 +5,8 @@ import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { Popover, PopoverContent, PopoverFooter, PopoverTitle, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { toast } from "@otterflo/ui/components/sonner";
-import { ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, GitPullRequestIcon, HugeiconsIcon, RoboticIcon } from "@otterflo/ui/lib/icons";
+import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, GitPullRequestIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { taskBranchesQuery } from "@/features/github/api";
@@ -122,9 +123,7 @@ export function RunGroupCard({
           className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left outline-none focus-visible:bg-accent"
         >
           <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-agent-tint text-agent-foreground">
-            <HugeiconsIcon icon={RoboticIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-          </span>
+          <AgentTile size="sm" />
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{groupLine(loaded, group.entries.length)}</span>
           <span className="shrink-0 text-xs text-muted-foreground">{progressText(loaded)}</span>
         </button>

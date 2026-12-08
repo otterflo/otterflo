@@ -2,7 +2,7 @@ import { ACTIVE_FOR_MS, type DesignActivityEvent } from "./activity-state";
 
 /*
  * The halftone build (W106, the founder's "Halftone" build style): the layers an agent writes
- * while the person watches arrive as an indigo dot screen, then resolve into the finished design
+ * while the person watches arrive as a blue dot screen, then resolve into the finished design
  * through a growing dot mask. This is which layer is in which phase, from the design's activity
  * stream: a `started` call's layers are "writing" (the dot screen); its `done`, or the next render
  * of the artboard that carries them, makes them "settling" (the mask grows over SETTLE_MS); then

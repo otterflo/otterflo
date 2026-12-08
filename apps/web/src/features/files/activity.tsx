@@ -1,5 +1,5 @@
 import { createRoute, redirect, type AnyRoute } from "@tanstack/react-router";
-import { Files01Icon } from "@otterflo/ui/lib/icons";
+import { HomeActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { FilesSidePanel } from "./explorer";
@@ -14,8 +14,8 @@ import { FilesWorkbench, validateFilesSearch } from "./workbench";
  */
 export const filesActivity = defineActivity({
   id: "files",
-  label: "Files",
-  icon: Files01Icon,
+  label: "Home",
+  icon: HomeActivityIcon,
   path: "/",
   sidePanel: FilesSidePanel,
   routes: (parent: AnyRoute) => {

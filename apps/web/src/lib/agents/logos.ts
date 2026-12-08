@@ -84,7 +84,7 @@ const LOGOS = new Map<string, AgentLogoSource>([
   ["zed", tile(zedTile)],
 ]);
 
-/** The logo the agents list names (`logo`), or null for none: the caller draws the wand. */
+/** The logo the agents list names (`logo`), or null for none: the caller draws the sparkle. */
 export function agentLogo(name: string | null | undefined): AgentLogoSource | null {
   return (name && LOGOS.get(name)) || null;
 }

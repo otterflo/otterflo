@@ -13,7 +13,7 @@ import { ancestorOids, elementChildren, findNode, layerRows, parentMap } from ".
 /*
  * The left panel (W105, W106): the design's artboards with their sizes and a +, then the layers
  * of the artboard in hand as a tree. Layers rename in place (double-click) and reorder by
- * dragging. While an agent sets a layer, its row carries the agent's name in orange.
+ * dragging. While an agent sets a layer, its icon turns the agent blue and its row carries the agent's name in gray (no fill: a tint would read as selected).
  */
 
 const LAYER_DRAG = "application/x-otterflo-layer";
@@ -348,11 +348,11 @@ function LayersSection({
               data-layer={node.oid}
               depth={row.depth}
               expanded={row.expandable && !root ? row.expanded : root && row.expandable ? true : undefined}
-              selected={isSelected && !agent}
+              selected={isSelected}
               dropTarget={zone === "inside"}
               strong={root}
-              icon={<LayerIcon node={node} className={agent ? "text-agent-foreground" : undefined} />}
-              className={cn("relative", agent && "bg-agent-tint text-agent-foreground hover:bg-agent-tint")}
+              icon={<LayerIcon node={node} className={agent && !isSelected ? "text-agent" : undefined} />}
+              className="relative"
               draggable={!readOnly && !root && renaming !== node.oid}
               onDragStart={(event: DragEvent<HTMLDivElement>) => {
                 event.dataTransfer.setData(LAYER_DRAG, node.oid);
@@ -391,7 +391,7 @@ function LayersSection({
               ) : (
                 <>
                   <span className={cn("truncate", agent && "shrink-0 basis-auto max-w-[62%]")}>{node.label}</span>
-                  {agent ? <span className="ml-auto min-w-0 truncate pl-2 text-xs text-agent-foreground">{agent}</span> : null}
+                  {agent ? <span className="ml-auto min-w-0 truncate pl-2 text-xs text-muted-foreground">{agent}</span> : null}
                 </>
               )}
               {zone === "before" || zone === "after" ? (

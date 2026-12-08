@@ -240,12 +240,12 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
           const input = startRunInput(initialPickerState(pickerContext, { agentId: agent.id }), pickerContext);
           if (input) {
             await tasksApi.startRun(workspace.id, task.id, input).catch((error: unknown) => {
-              toast.error(`${agent.name} couldn't start`, { description: `The design request ${task.id} is in ${team.name} Work. ${errorMessage(error, "")}`.trim() });
+              toast.error(`${agent.name} couldn't start`, { description: `The design request ${task.id} is in ${team.name} tasks. ${errorMessage(error, "")}`.trim() });
             });
           }
         }
       } catch (error) {
-        toast.error("The design is made, but the design request isn't", { description: errorMessage(error, "Try again from Work.") });
+        toast.error("The design is made, but the design request isn't", { description: errorMessage(error, "Try again from Tasks.") });
       }
     } else if (filling && agent.kind === "runner") {
       try {
@@ -362,7 +362,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
             <label htmlFor="new-design-track" className="cursor-pointer text-sm text-foreground select-none">
               Track as a design request
             </label>
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{team.name} Work</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{team.name} tasks</span>
             {track ? <ReviewerPicker reviewer={reviewer} members={members.data ?? []} onPick={setReviewerId} /> : null}
           </div>
         ) : null}
@@ -404,7 +404,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
         {track && team ? (
           <>
             <HugeiconsIcon icon={KanbanIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 text-xs text-muted-foreground">Also in Work</span>
+            <span className="shrink-0 text-xs text-muted-foreground">Also in Tasks</span>
             <Trail parts={[team.name, taskStatusLabels[status], requestTitle(designName(typed) || templateId)]} />
           </>
         ) : filling ? (

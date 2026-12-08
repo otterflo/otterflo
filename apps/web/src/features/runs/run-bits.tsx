@@ -6,7 +6,7 @@ import {
   CheckmarkSquare02Icon,
   HugeiconsIcon,
   LinkSquare02Icon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   MessageCircleIcon,
   RepeatIcon,
   Tick02Icon,
@@ -28,13 +28,13 @@ import type { ReviewFile } from "./to-review";
 const KIND_ICONS: Record<ActiveRunKind, IconSvgElement> = {
   chat: MessageCircleIcon,
   task: CheckmarkSquare02Icon,
-  fix: MagicWand01Icon,
+  fix: AgentSparkleIcon,
   routine: RepeatIcon,
 };
 
 const KIND_LABELS: Record<ActiveRunKind, string> = { chat: "Chat", task: "Task", fix: "Fix", routine: "Routine" };
 
-/** A run's mark by kind: a chat, a task, a fix (the wand) or a routine, on a 24px tile. */
+/** A run's mark by kind: a chat, a task, a fix (the sparkle) or a routine, on a 24px tile. */
 export function RunKindIcon({ kind, ended = false, className }: { kind: ActiveRunKind; ended?: boolean; className?: string }) {
   return (
     <span

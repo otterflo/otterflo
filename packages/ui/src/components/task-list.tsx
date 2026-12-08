@@ -103,9 +103,9 @@ type TaskListRowProps = useRender.ComponentProps<"div"> & {
   project?: TaskListRowProject | null
   assignee?: TaskAssignee | null
   avatarUrl?: string
-  /** An agent working on it: an indigo chip after the title, with the halftone sea. */
+  /** An agent working on it: a blue chip after the title, with the halftone sea. */
   running?: TaskListRowRun | null
-  /** Waiting for review: an indigo chip after the title, such as "Alex to review · 3 files". */
+  /** Waiting for review: a blue chip after the title, such as "Alex to review · 3 files". */
   review?: { label: string } | null
   selected?: boolean
 }
@@ -158,7 +158,7 @@ function TaskListRow({
                   data-waiting={running.waiting ? "" : undefined}
                   className={cn(
                     "flex h-[18px] shrink-0 items-center gap-[5px] rounded-sm pr-1.5 pl-1 text-2xs font-medium whitespace-nowrap",
-                    running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground"
+                    running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-foreground"
                   )}
                 >
                   {/* Waiting for a person keeps the sea; the words turn amber. */}

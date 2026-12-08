@@ -352,7 +352,7 @@ function AskLine({ request }: { request: SpendRequest }) {
         <span className="text-muted-foreground">{request.run.stoppedRunId ? "wants to carry on with" : "wants to run"}</span>
       </span>
       <span className="flex h-6 shrink-0 items-center gap-1.5 rounded-sm border border-border pr-2 pl-1">
-        <AgentLogo agent={{ id: request.run.agent.id }} size={16} builtInMark="wand" />
+        <AgentLogo agent={{ id: request.run.agent.id }} size={16} builtInMark="sparkle" />
         <span className="text-xs font-medium text-foreground">{request.run.agent.name}</span>
       </span>
       {title ? <span className="min-w-0 truncate text-sm text-foreground">“{request.run.taskId ? `${request.run.taskId} ${title}` : title}”</span> : <span className="text-sm text-muted-foreground">in a chat</span>}

@@ -113,7 +113,7 @@ function QuietBoard() {
 }
 
 function WorkingBoard() {
-  // The agent writes the story: its headline and line build as a dot screen, outlined in orange.
+  // The agent writes the story: its headline and line build as a dot screen, outlined in the agent blue.
   const writing = useMemo(() => new Map<string, BuildPhase>([["head02", "writing"], ["body02", "writing"]]), []);
   const build = useMemo<DesignBuild>(() => ({ phasesOf: (id) => (id === STORY.id ? writing : NOTHING), drawn: () => undefined }), [writing]);
   const loaders = useMemo(() => new Map<string, FrameLoaderPhase>([[STORY.id, "working"]]), []);

@@ -6,7 +6,7 @@ import { templateSizes, thumbnailLayout, type ThumbnailRect } from "./thumbnails
 
 /*
  * A template card (W111): a drawing of the template's artboards at their presets' proportions,
- * in the kit's colors, then its name and what it holds. The selected card has the indigo ring
+ * in the kit's colors, then its name and what it holds. The selected card has the blue ring
  * and a check.
  */
 

@@ -44,9 +44,9 @@ describe("where people are", () => {
 
   it("names the file only when the server sent it, else the activity", () => {
     expect(whereLabel(presence([session({ view: { activity: "files", node: PRICING, title: "Pricing.md" } })]), titleOf)).toBe("Viewing Pricing");
-    expect(whereLabel(presence([session({ view: { activity: "files" } })]), titleOf)).toBe("In Files");
+    expect(whereLabel(presence([session({ view: { activity: "files" } })]), titleOf)).toBe("On Home");
     expect(whereLabel(presence([session({ view: { activity: "chats" } })]), titleOf)).toBe("In Chats");
-    expect(whereLabel(presence([session({ view: { activity: "tasks" } })], "away"), titleOf)).toBe("In Work · away");
+    expect(whereLabel(presence([session({ view: { activity: "tasks" } })], "away"), titleOf)).toBe("In Tasks · away");
     expect(whereLabel(presence([session({})], "reconnecting"), titleOf)).toBe("Reconnecting…");
   });
 

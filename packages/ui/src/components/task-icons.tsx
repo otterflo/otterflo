@@ -20,7 +20,7 @@ function a11y(label: string | boolean | undefined, fallback: string) {
 
 /*
  * Task status (Paper board 07): rounded squares that fill up, like the team squares. Gray
- * before work starts, indigo while it moves, green when done. 16 by default; 14 in rows and
+ * before work starts, blue while it moves, green when done. 16 by default; 14 in rows and
  * column headers, 12 in card strips.
  */
 function TaskStatusIcon({ status, label, className, ...props }: IconProps & { status: TaskStatus }) {

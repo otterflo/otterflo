@@ -1,7 +1,7 @@
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 
 /*
- * "<Agent> is designing" (W106): an indigo strip over the top of the canvas while an agent's run
+ * "<Agent> is designing" (W106): a blue strip over the top of the canvas while an agent's run
  * works in the design, with the halftone sea and Stop. Esc stops it too, once nothing is selected
  * (the design view reads the key, since Esc first clears a selection).
  */

@@ -30,7 +30,6 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
@@ -63,14 +62,23 @@
   --color-tint-foreground: var(--tint-foreground);
   /* A selected row with keyboard focus: one shade from the tint. */
   --color-tint-hover: var(--tint-hover);
-  /* The halftone sea while an agent works: the brand indigo in every color theme, never a theme's accent. */
+  /* The halftone sea while an agent works: the primary, like every agent mark. */
   --color-sea: var(--sea);
-  /* Agent activity only: the dot and spinner, content an agent changed, text about agents. */
+  /* Agent activity only: the sparkle, the dot and spinner, content an agent changed. Aliases of the primary. */
   --color-agent: var(--agent);
   --color-agent-tint: var(--agent-tint);
   --color-agent-foreground: var(--agent-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  /* The Important callout's violet, and the callouts' tints. */
+  --color-important: var(--important);
+  --color-callout-note: var(--callout-note);
+  --color-callout-tip: var(--callout-tip);
+  --color-callout-important: var(--callout-important);
+  --color-callout-warning: var(--callout-warning);
+  --color-callout-caution: var(--callout-caution);
+  /* Electric blue, for brand moments only. */
+  --color-otterflo-blue: var(--otterflo-blue);
   /* Key chips on outline, secondary, ghost and soft destructive buttons. */
   --color-kbd: var(--kbd);
   --color-kbd-foreground: var(--kbd-foreground);
@@ -134,65 +142,76 @@
 
   --radius: 0.625rem;
 
+  /* Navy ink on white; one blue for buttons, links, selection and agents (docs/design.md, "Color"). */
   --background: #ffffff;
-  --foreground: #0e0f12;
+  --foreground: #0b1b3f;
   --card: #ffffff;
-  --card-foreground: #0e0f12;
+  --card-foreground: #0b1b3f;
   --popover: #ffffff;
-  --popover-foreground: #0e0f12;
-  --primary: #4a12e0;
+  --popover-foreground: #0b1b3f;
+  --primary: #1559e8;
   --primary-foreground: #ffffff;
   /* One shade darker: hover and keyboard focus. No rings or glows anywhere. */
-  --primary-hover: #3f00cb;
-  --link: #4a12e0;
-  --secondary: #f5f5f7;
-  --secondary-foreground: #0e0f12;
-  --secondary-hover: #ebebee;
-  --muted: #f5f5f7;
-  --muted-foreground: #6b6b74;
-  --accent: #f0f0f3;
-  --accent-foreground: #0e0f12;
+  --primary-hover: #0f4bcb;
+  --link: #1559e8;
+  --secondary: #ededf0;
+  --secondary-foreground: #0b1b3f;
+  --secondary-hover: #e2e3e8;
+  /* Mist: the one gray for muted surfaces, hover fills and code. */
+  --muted: #ededf0;
+  --muted-foreground: #5b6478;
+  --accent: #ededf0;
+  --accent-foreground: #0b1b3f;
   --destructive: #c10007;
-  --border: #e8e8ec;
-  --border-focus: #8e8e96;
-  --input: #e8e8ec;
+  --border: #e2e3e8;
+  --border-focus: #8a93a6;
+  --input: #e2e3e8;
   --field: #ffffff;
-  /* Kept for the indigo outline on selected sheet cells. Controls never draw a ring. */
-  --ring: #4a12e0;
-  --chart-1: #4a12e0;
+  /* Kept for the blue outline on selected sheet cells. Controls never draw a ring. */
+  --ring: #1559e8;
+  --chart-1: #1559e8;
   --chart-2: #ff2e8a;
   --chart-3: #ff4a2a;
   --chart-4: #ffd24d;
-  --chart-5: #8a24e6;
-  --sidebar: #fafafa;
-  --sidebar-foreground: #0e0f12;
-  --sidebar-primary: #4a12e0;
+  --sidebar: #f6f6f8;
+  --sidebar-foreground: #0b1b3f;
+  --sidebar-primary: #1559e8;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f0f0f3;
-  --sidebar-accent-foreground: #0e0f12;
-  --sidebar-border: #e8e8ec;
-  --sidebar-ring: #4a12e0;
+  --sidebar-accent: #ededf0;
+  --sidebar-accent-foreground: #0b1b3f;
+  --sidebar-border: #e2e3e8;
+  --sidebar-ring: #1559e8;
+  /* Electric blue: brand moments only (never a control). */
+  --otterflo-blue: #1f6bff;
 
-  --tint: #f0ecfe;
-  --tint-foreground: #4a12e0;
-  --tint-hover: #e4dcfd;
+  --tint: #eaf1fe;
+  --tint-foreground: #1559e8;
+  --tint-hover: #dce7fd;
   /*
-   * "An agent is working": the halftone sea's dots, and the dot screen on layers an agent writes on
-   * a design (the halftone build). Otterflo's indigo in every color theme (themes.css never sets
-   * them), so the signal looks the same everywhere.
+   * Agents are the primary blue (docs/design.md, "Agents"): the sparkle, the dot and spinner, the
+   * dotted underline on changes waiting for Keep or Rewind, and the halftone sea ("an agent is
+   * working": its dots, and the dot screen on layers an agent writes on a design). They alias the
+   * primary, so a color theme moves them with its accent. Agents' names stay in the text color.
    */
-  --sea: #4a12e0;
-  --sea-build: #4a12e0;
-  /* Agent activity is orange: dots and spinners, the tint on changed content, and its text. */
-  --agent: #ea580c;
-  --agent-tint: #fff3ea;
-  --agent-foreground: #c2410c;
+  --agent: var(--primary);
+  --agent-tint: var(--tint);
+  --agent-foreground: var(--link);
+  --sea: var(--primary);
+  --sea-build: var(--primary);
   --success: #15803d;
-  /* Yellow, always with a warning-triangle icon, so it never reads as agent orange. */
+  /* Yellow, always with a warning-triangle icon. */
   --warning: #a16207;
-  --kbd: #f0f0f3;
-  --kbd-foreground: #6b6b74;
-  --scrim: rgb(14 15 18 / 10%);
+  /* The Important callout's violet. */
+  --important: #6d28d9;
+  /* Callout fills: a light tint of each callout's own color. */
+  --callout-note: var(--tint);
+  --callout-tip: #eaf6ee;
+  --callout-important: #f3eefe;
+  --callout-warning: #fcf4df;
+  --callout-caution: #fdecec;
+  --kbd: #ededf0;
+  --kbd-foreground: #5b6478;
+  --scrim: rgb(11 27 63 / 10%);
 
   --folder: #2f7fd8;
   --folder-fill: #d9e9fb;
@@ -202,12 +221,12 @@
   --file-code: #0d9488;
   --file-design: #7c3aed;
 
-  --popover-shadow: 0 8px 24px #0e0f1214, 0 1px 2px #0e0f120f;
-  --floating-shadow: 0 12px 32px #0e0f121f, 0 0 0 1px #0e0f1214;
-  --dialog-shadow: 0 24px 48px #0e0f1224, 0 0 0 1px #0e0f1214;
-  --toast-shadow: 0 8px 24px #0e0f121a, 0 0 0 1px #0e0f1214;
-  --sheet-shadow: -16px 0 40px #0e0f121a;
-  --segment-shadow: 0 1px 2px #0e0f1214, 0 0 0 1px #0e0f120a;
+  --popover-shadow: 0 8px 24px #0b1b3f14, 0 1px 2px #0b1b3f0f;
+  --floating-shadow: 0 12px 32px #0b1b3f1f, 0 0 0 1px #0b1b3f14;
+  --dialog-shadow: 0 24px 48px #0b1b3f24, 0 0 0 1px #0b1b3f14;
+  --toast-shadow: 0 8px 24px #0b1b3f1a, 0 0 0 1px #0b1b3f14;
+  --sheet-shadow: -16px 0 40px #0b1b3f1a;
+  --segment-shadow: 0 1px 2px #0b1b3f14, 0 0 0 1px #0b1b3f0a;
 
   /* Team folder squares: linear-gradient(in oklab 135deg, from, to). Saffron takes an ink icon. */
   --team-indigo: linear-gradient(in oklab 135deg, #4a12e0, #6a22ec);
@@ -234,57 +253,66 @@
 .dark {
   color-scheme: dark;
 
-  --background: #191a1b;
-  --foreground: #f5f5f6;
-  --card: #202123;
-  --card-foreground: #f5f5f6;
-  --popover: #242527;
-  --popover-foreground: #f5f5f6;
-  /* Filled controls keep a saturated indigo with white text; links and indigo text use a lighter blue-indigo. */
-  --primary: #5437eb;
+  /* A navy ground; panels step up in lightness. */
+  --background: #0b1b3f;
+  --foreground: #f2f4f8;
+  --card: #10234b;
+  --card-foreground: #f2f4f8;
+  --popover: #132852;
+  --popover-foreground: #f2f4f8;
+  /* Filled controls keep a saturated blue with white text; links and blue text use a lighter blue. */
+  --primary: #1f6bff;
   --primary-foreground: #ffffff;
   /* Keyboard focus and hover go one shade lighter in dark mode. */
-  --primary-hover: #685ef7;
-  --link: #9babfd;
-  --secondary: #2b2c2e;
-  --secondary-foreground: #f5f5f6;
-  --secondary-hover: #333436;
-  --muted: #2b2c2e;
-  --muted-foreground: #a3a3a8;
-  --accent: #2e2f32;
-  --accent-foreground: #f5f5f6;
+  --primary-hover: #3d80ff;
+  --link: #7fa6ff;
+  --secondary: #162c57;
+  --secondary-foreground: #f2f4f8;
+  --secondary-hover: #1a3260;
+  --muted: #162c57;
+  --muted-foreground: #9aa6c0;
+  --accent: #1a3260;
+  --accent-foreground: #f2f4f8;
   --destructive: #fa695c;
   --border: rgb(255 255 255 / 10%);
   --border-focus: rgb(255 255 255 / 40%);
   --input: rgb(255 255 255 / 15%);
   --field: rgb(255 255 255 / 4%);
-  --ring: #5437eb;
-  --chart-1: #5437eb;
+  --ring: #1f6bff;
+  --chart-1: #1f6bff;
   --chart-2: #ff2e8a;
   --chart-3: #ff4a2a;
   --chart-4: #ffd24d;
-  --chart-5: #b01ed0;
-  --sidebar: #121314;
-  --sidebar-foreground: #f5f5f6;
-  --sidebar-primary: #5437eb;
+  --sidebar: #081531;
+  --sidebar-foreground: #f2f4f8;
+  --sidebar-primary: #1f6bff;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #2e2f32;
-  --sidebar-accent-foreground: #f5f5f6;
+  --sidebar-accent: #1a3260;
+  --sidebar-accent-foreground: #f2f4f8;
   --sidebar-border: rgb(255 255 255 / 10%);
-  --sidebar-ring: #5437eb;
+  --sidebar-ring: #1f6bff;
+  --otterflo-blue: #1f6bff;
 
-  --tint: #212538;
-  --tint-foreground: #a4bbff;
-  --tint-hover: #2b3150;
-  --sea: #a4bbff;
-  --sea-build: #5437eb;
-  --agent: #ff8a3d;
-  --agent-tint: #2b2019;
-  --agent-foreground: #ff8a3d;
+  --tint: #15306a;
+  --tint-foreground: #a9c4ff;
+  --tint-hover: #1b3a7d;
+  --agent: var(--primary);
+  --agent-tint: var(--tint);
+  --agent-foreground: var(--link);
+  /* The sea's dots in the lighter blue, so they read on the dark ground. */
+  --sea: var(--link);
+  --sea-build: var(--primary);
   --success: #4ade80;
   --warning: #fbbf24;
+  --important: #c4b5fd;
+  /* Dark mode uses dark tints of the same colors. */
+  --callout-note: var(--tint);
+  --callout-tip: color-mix(in oklab, #15803d 28%, var(--background));
+  --callout-important: color-mix(in oklab, #6d28d9 30%, var(--background));
+  --callout-warning: color-mix(in oklab, #a16207 30%, var(--background));
+  --callout-caution: color-mix(in oklab, #c10007 30%, var(--background));
   --kbd: rgb(255 255 255 / 12%);
-  --kbd-foreground: #c4c4c9;
+  --kbd-foreground: #c2cadb;
   --scrim: rgb(0 0 0 / 40%);
 
   --folder: #6aaef0;

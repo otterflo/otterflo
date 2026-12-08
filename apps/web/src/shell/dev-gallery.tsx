@@ -1,3 +1,5 @@
+import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
+import { ACTIVITY_ICONS, type ActivityIconName } from "@otterflo/ui/lib/activity-icons";
 import { RunningItemView } from "@/features/runs/running-popover";
 import { ActivityBar } from "./activity-bar";
 import type { ActivityDefinition } from "./activity";
@@ -37,7 +39,39 @@ export function ActivityBarGallery() {
         <Bar activeId="files" />
         <Bar activeId="inbox" />
         <Bar activeId="tasks" />
+        <IconSheet />
       </div>
     </div>
+  );
+}
+
+/** Our nine icons (Apps is drawn, not used): Regular at 24, open, and Bold at 16. */
+function IconSheet() {
+  const names = Object.keys(ACTIVITY_ICONS) as ActivityIconName[];
+  return (
+    <div className="flex flex-col gap-3 self-start rounded-lg border border-border bg-background p-4">
+      <div className="grid grid-cols-[72px_repeat(3,56px)] items-center gap-y-2 text-xs text-muted-foreground">
+        <span />
+        <span>Regular</span>
+        <span>Open</span>
+        <span>Bold</span>
+        {names.map((name) => (
+          <IconRow key={name} name={name} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function IconRow({ name }: { name: ActivityIconName }) {
+  return (
+    <>
+      <span className="text-sm text-foreground capitalize">{name}</span>
+      <ActivityIcon icon={name} className="text-foreground" />
+      <span className="flex size-8 items-center justify-center rounded-lg bg-tint text-tint-foreground">
+        <ActivityIcon icon={name} open />
+      </span>
+      <ActivityIcon icon={name} weight="bold" size={16} className="text-foreground" />
+    </>
   );
 }

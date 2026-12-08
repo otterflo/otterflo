@@ -32,11 +32,21 @@ export interface FileBodyProps {
   review: AgentReview | null;
   /** True while those changes are shown: there's a review and no unsaved draft. */
   reviewing: boolean;
+  /** Keep and Rewind for the review, so a page can offer them under a change (the pill). */
+  reviewControls?: ReviewControls;
   /**
    * The page's live room once it is ready (contracts/live.md): the page binds its editor to the
    * room's document and saving is the room's, so `onChange` isn't called. Null on versions.
    */
   live?: LivePage | null;
+}
+
+/** The review's Keep and Rewind, as the Keep bar has them. */
+export interface ReviewControls {
+  keep: () => void;
+  rewind: () => void;
+  keeping: boolean;
+  rewinding: boolean;
 }
 
 export interface BodyTrailingProps {

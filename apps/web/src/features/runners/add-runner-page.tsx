@@ -220,7 +220,7 @@ function Column({ children }: { children: ReactNode }) {
 /** Done, the one to do now, the one after it (its content shows, its number outlined), or not yet. */
 type StepState = "done" | "active" | "next" | "waiting";
 
-/** A numbered step on the left rail: a tick once done, indigo while it's the one to do. */
+/** A numbered step on the left rail: a tick once done, blue while it's the one to do. */
 function Step({
   number,
   state,

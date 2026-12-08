@@ -10,8 +10,8 @@ import { moveRovingFocus } from "@otterflo/ui/lib/roving"
 
 /*
  * Version history (Paper board 05, Version history; W05 drawer). Every change is kept. Rows are
- * 28 high with radius 8: an agent's wand tile or a person's initial, "who · what", and when.
- * The version in view is tinted with indigo text; Rewind shows on hover and on keyboard focus.
+ * 28 high with radius 8: an agent's sparkle tile or a person's initial, "who · what", and when.
+ * The version in view is tinted with blue text; Rewind shows on hover and on keyboard focus.
  * Group labels (Today, This week) are 12px gray.
  *
  * Keys: Tab reaches one row (the version in view), the up and down arrows, Home and End move
@@ -46,7 +46,7 @@ function VersionGroupLabel({ className, first = false, ...props }: React.Compone
   )
 }
 
-/** Who made a version: a person's initial in a 20px circle, or an agent's 20px wand tile. */
+/** Who made a version: a person's initial in a 20px circle, or an agent's 20px sparkle tile. */
 function VersionAuthorMark({ name, agent }: { name: string; agent?: boolean }) {
   if (agent) return <AgentTile size="sm" />
   const initial = name.trim().charAt(0).toUpperCase() || "?"
@@ -78,7 +78,7 @@ function VersionRow({
 }: Omit<React.ComponentProps<"div">, "onSelect"> & {
   /** "Claude Code for Alex" or "Sam Taylor". */
   author: string
-  /** An agent made it: wand tile instead of an initial. */
+  /** An agent made it: sparkle tile instead of an initial. */
   agent?: boolean
   /** What changed: "4 dates", "created the file". */
   detail?: React.ReactNode

@@ -549,6 +549,7 @@ function FileEditor({
     editable: editable && !(livePage?.snapshot.readOnly ?? false),
     review,
     reviewing,
+    reviewControls: { keep: () => void keep(), rewind: () => void rewind(), keeping, rewinding },
     live: livePage,
   };
 

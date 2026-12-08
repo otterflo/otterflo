@@ -20,7 +20,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   Link01Icon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   MoreHorizontalIcon,
   StopIcon,
 } from "@otterflo/ui/lib/icons";
@@ -184,7 +184,7 @@ function TaskView({ task }: { task: Task }) {
                 onOpenChange={setPickerOpen}
                 trigger={
                   <Button shortcut="mod+enter">
-                    <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+                    <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
                     Start with an agent
                   </Button>
                 }

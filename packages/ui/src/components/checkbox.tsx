@@ -8,7 +8,7 @@ import { MinusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 /*
  * Checkbox (Paper board 01): 16px, radius 6 by the control-height rule in docs/design.md
  * (Paper draws 4). Empty boxes have the darker field line; checked and mixed boxes fill
- * indigo. Keyboard focus darkens the line or the fill.
+ * blue. Keyboard focus darkens the line or the fill.
  */
 function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {
   return (

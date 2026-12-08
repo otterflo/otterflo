@@ -27,13 +27,13 @@ Activities with `placement: "page"` (Settings, W09) fill the window under the ti
 
    ```tsx
    import { createRoute, type AnyRoute } from "@tanstack/react-router";
-   import { MessageCircleIcon } from "@otterflo/ui/lib/icons";
+   import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
    import { defineActivity } from "@/shell/activity";
 
    export const chatsActivity = defineActivity({
      id: "chats",
      label: "Chats",
-     icon: MessageCircleIcon,
+     icon: ChatsActivityIcon, // the left bar draws our own icons (docs/design.md, "Left-bar icons")
      path: "/chats",
      sidePanel: ChatsSidePanel,
      useBadge: undefined, // or a hook returning a count, as the Inbox does

@@ -714,7 +714,7 @@ function AgentAndModel({
               const entry = runners.find((candidate) => candidate.id === id);
               return entry ? (
                 <span className="flex min-w-0 items-center gap-2">
-                  <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="wand" />
+                  <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="sparkle" />
                   <span className="truncate">{entry.name}</span>
                 </span>
               ) : (
@@ -726,7 +726,7 @@ function AgentAndModel({
         <SelectContent>
           {runners.map((entry) => (
             <SelectItem key={entry.id} value={entry.id} disabled={!entry.available}>
-              <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="wand" />
+              <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="sparkle" />
               <span className="min-w-0 flex-1 truncate">{entry.name}</span>
               {entry.reason ? <span className="shrink-0 text-xs text-muted-foreground">{entry.reason.short}</span> : null}
             </SelectItem>
@@ -1026,8 +1026,8 @@ function Summary({
               <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} className="size-3.5" />
               Your access
             </span>
-            <span className="flex h-6.5 items-center gap-1.5 rounded-sm border border-agent/25 bg-agent-tint px-1.5 text-xs font-medium text-agent-foreground">
-              {agent ? <AgentLogo agent={{ id: agent.id, logo: agent.logo, kind: agent.kind === "builtin" ? "builtin" : agent.kind }} size={14} builtInMark="wand" /> : null}
+            <span className="flex h-6.5 items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 text-xs font-medium text-foreground">
+              {agent ? <AgentLogo agent={{ id: agent.id, logo: agent.logo, kind: agent.kind === "builtin" ? "builtin" : agent.kind }} size={14} builtInMark="sparkle" /> : null}
               <span className="truncate">{agent?.name ?? "Its agent"}</span>
             </span>
           </div>

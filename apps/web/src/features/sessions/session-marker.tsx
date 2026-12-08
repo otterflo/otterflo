@@ -7,7 +7,7 @@ import { MARKER_LABELS, markerOf, pausedTooltip } from "./session-state";
 
 /*
  * W118: the session's marker, in the same spot of the chat and task headers. Ready is a green
- * dot, Paused a hollow ring with when it paused on hover, Resuming an indigo spinner. Nothing
+ * dot, Paused a hollow ring with when it paused on hover, Resuming a blue spinner. Nothing
  * while there is no session. Kept subtle: 12px, muted.
  */
 
@@ -74,7 +74,7 @@ export function SessionMarkerView({ session, now, working = false }: { session: 
   );
 }
 
-/** W118's indigo spinner: a light track and a quarter arc. Agent work stays orange elsewhere. */
+/** W118's spinner: a light track and a quarter arc in the primary. */
 function ResumingSpinner() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden className="size-[11px] shrink-0 animate-spin motion-reduce:animate-none">

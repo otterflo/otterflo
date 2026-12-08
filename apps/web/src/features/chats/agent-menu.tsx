@@ -43,7 +43,7 @@ export interface WhereChoice {
 /*
  * The composer's agent menu (board 05, Composer; W21 for the agents' look): the agents that can
  * answer in a chat, each with its real logo, the built-in one marked "Built in", and the model
- * where the agent takes one. The trigger names the agent with the wand (W04). With runners, a
+ * where the agent takes one. The trigger names the agent with the sparkle (W04). With runners, a
  * "Where" group says where the message's run goes (W102), and the trigger names the runner. With
  * run locations it is their group (Automatic, then each place), and the trigger names the place.
  */

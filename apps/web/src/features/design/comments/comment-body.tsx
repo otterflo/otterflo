@@ -3,7 +3,7 @@ import { parseBody, type MentionRef } from "./mentions";
 import { commentMentions, type DesignComment } from "./threads";
 
 /**
- * A comment's text with its mentions: people in the link color, agents in the agent orange.
+ * A comment's text with its mentions: people in the link color, agents in the text color (their mark carries the blue).
  * Names come from the comment's own list first, then the workspace's.
  */
 export function CommentBody({ comment, nameOf }: { comment: Pick<DesignComment, "body" | "mentions">; nameOf: (ref: MentionRef) => string | null }) {
@@ -14,7 +14,7 @@ export function CommentBody({ comment, nameOf }: { comment: Pick<DesignComment, 
         segment.type === "text" ? (
           <Fragment key={index}>{segment.text}</Fragment>
         ) : (
-          <span key={index} className={segment.kind === "agent" ? "font-medium text-agent-foreground" : "font-medium text-link"}>
+          <span key={index} className={segment.kind === "agent" ? "font-medium text-foreground" : "font-medium text-link"}>
             @{listed.get(`${segment.kind}:${segment.id}`) ?? nameOf(segment) ?? (segment.kind === "agent" ? "an agent" : "someone")}
           </span>
         ),

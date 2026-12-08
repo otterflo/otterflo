@@ -7,7 +7,7 @@ import type { PageSource, SourceSpan } from "./markdown-model";
 
 /*
  * An agent's edits in the page (W66a): the blocks, list items and table rows that overlap the
- * review's hunks (line ranges in the file) sit on the agent tint with a wand. Each carries
+ * review's hunks (line ranges in the file) take a dotted blue underline and the sparkle (page.css). Each carries
  * `data-hunk-index`, which the Keep bar's ↑ ↓ step through.
  */
 

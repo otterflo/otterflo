@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { personColor, PERSON_COLORS } from "../colors";
+import { AGENT_COLOR, AGENT_FLAG_COLOR, personColor, PERSON_COLORS } from "../colors";
 import { FakeFiles, FakeLiveServer, type FakeIdentity } from "../fake-server";
 import { LiveClient } from "../live-client";
 import { groupPeople, peopleOnNode, PresenceStore } from "../presence";
@@ -58,12 +58,40 @@ describe("presence", () => {
     expect(store.getSnapshot().people).toEqual([]);
   });
 
-  it("maps the server's color index to the palette, in order, and never to orange or indigo", () => {
-    expect(PERSON_COLORS.map((each) => each.hex)).toEqual(["#2563EB", "#0F766E", "#86198F", "#3F6212", "#075985", "#9D174D", "#1E3A8A", "#0E7490"]);
-    expect(personColor(0)).toBe("#2563EB");
+  it("maps the server's color index to the palette, in order, and never to the agents' blue", () => {
+    expect(PERSON_COLORS.map((each) => each.hex)).toEqual(["#6F4E37", "#0F766E", "#86198F", "#3F6212", "#075985", "#9D174D", "#1E3A8A", "#0E7490"]);
+    expect(personColor(0)).toBe("#6F4E37");
     expect(personColor(7)).toBe("#0E7490");
     expect(personColor(9)).toBe("#0F766E");
-    for (const { hex } of PERSON_COLORS) expect(["#EA580C", "#4A12E0"]).not.toContain(hex);
+    for (const { hex } of PERSON_COLORS) expect([AGENT_COLOR, AGENT_FLAG_COLOR, "#2563EB", "#1F6BFF"]).not.toContain(hex);
+  });
+
+  it("keeps every person's color readable under white text and away from the agents' blue", () => {
+    const channel = (value: number) => {
+      const c = value / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    const rgb = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+    const luminance = (hex: string) => {
+      const [r, g, b] = rgb(hex).map(channel);
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const hue = (hex: string) => {
+      const [r, g, b] = rgb(hex).map((value) => value / 255);
+      const max = Math.max(r!, g!, b!);
+      const min = Math.min(r!, g!, b!);
+      if (max === min) return 0;
+      const d = max - min;
+      const h = max === r ? ((g! - b!) / d) % 6 : max === g ? (b! - r!) / d + 2 : (r! - g!) / d + 4;
+      return (h * 60 + 360) % 360;
+    };
+    for (const { hex } of PERSON_COLORS) expect(1.05 / (luminance(hex) + 0.05)).toBeGreaterThanOrEqual(4.5);
+    // Each one is off the agents' hue (Sky and Cyan lean green) or far darker than it (Navy).
+    for (const { hex } of PERSON_COLORS) {
+      const apartInHue = Math.abs(hue(hex) - hue(AGENT_COLOR)) >= 15;
+      const darker = (luminance(AGENT_COLOR) + 0.05) / (luminance(hex) + 0.05) >= 1.5;
+      expect(apartInHue || darker).toBe(true);
+    }
   });
 
   it("ignores messages it doesn't know", () => {

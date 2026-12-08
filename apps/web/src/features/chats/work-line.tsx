@@ -112,7 +112,7 @@ export function WorkLineView({
   return (
     <div
       data-work-line={line.live ? "live" : "done"}
-      // While the agent works, the line's edge takes the sea's indigo.
+      // While the agent works, the line's edge takes the sea's blue.
       className={cn("rounded-lg border bg-background", line.live ? "border-primary/35" : "border-border")}
     >
       <div

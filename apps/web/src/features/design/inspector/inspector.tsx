@@ -1,4 +1,4 @@
-import { MagicWand01Icon, HugeiconsIcon, ShapesIcon } from "@otterflo/ui/lib/icons";
+import { AgentSparkleIcon, HugeiconsIcon, ShapesIcon } from "@otterflo/ui/lib/icons";
 import type { DesignApi, InspectorSection } from "../extensions";
 import { LayerIcon } from "../layers/layer-icon";
 import { kindLine } from "../layers/layer-tree";
@@ -7,7 +7,7 @@ import { selectedLayer } from "./selected";
 /*
  * The inspector (W105, W106): the selected layer's name and kind, then each section that applies
  * to it, the canvas's own and the plug-ins', by order. While an agent sets the layer, a line says
- * so in orange.
+ * so, with the sparkle in the agent blue and the name in the text color.
  */
 export function Inspector({ api, sections, agent }: { api: DesignApi; sections: readonly InspectorSection[]; agent: string | null }) {
   const selected = selectedLayer(api);
@@ -41,8 +41,8 @@ export function Inspector({ api, sections, agent }: { api: DesignApi; sections: 
         )}
       </div>
       {agent ? (
-        <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-agent-tint px-3 text-xs text-agent-foreground">
-          <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} aria-hidden className="size-3.5" />
+        <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border px-3 text-xs text-foreground">
+          <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
           <span className="truncate">{agent} is setting this</span>
         </div>
       ) : null}

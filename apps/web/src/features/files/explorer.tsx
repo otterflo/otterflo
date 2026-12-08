@@ -431,7 +431,7 @@ export function FilesSidePanel() {
     <>
       <SidebarHeader>
         <SidebarTitle>
-          Files
+          Home
           <div className="flex items-center gap-0.5">
             <DropdownMenu>
               <Tooltip>

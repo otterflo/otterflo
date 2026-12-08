@@ -3,8 +3,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import type { TextHunk } from "../diff";
 
 /*
- * Text files: an editor, and a read-only view with line numbers where an agent's lines sit on
- * the agent tint. File contents are shown as code, so they use Geist Mono (docs/design.md).
+ * Text files: an editor, and a read-only view with line numbers where an agent's lines carry a
+ * 2px line in the agent blue at the left (no fill: a blue fill would read as selected text). File contents are shown as code, so they use Geist Mono (docs/design.md).
  */
 
 /** Editing text in place. ⌘S saves (Ctrl S elsewhere); Tab types a tab. */
@@ -78,7 +78,7 @@ export const CodeView = memo(function CodeView({ text, hunks = [] }: { text: str
             data-hunk-index={firstLineOf.get(number)}
             className={cn(
               "flex min-w-fit scroll-my-12 border-l-2 border-transparent pr-4",
-              hunk !== undefined && !removedOnly && "border-agent bg-agent-tint",
+              hunk !== undefined && !removedOnly && "border-agent",
               removedOnly && "border-agent",
             )}
           >

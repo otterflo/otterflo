@@ -290,7 +290,7 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
           // The agent's chat, where it opens (shell/open-item.ts): beside the design in Files, else in Chats.
           <OpenLink
             item={{ kind: "chat", chat: { id: chatId } }}
-            className="flex w-fit items-center gap-1 text-2xs font-medium text-agent-foreground outline-none hover:underline focus-visible:underline"
+            className="flex w-fit items-center gap-1 text-2xs font-medium text-link outline-none hover:underline focus-visible:underline"
           >
             Open the chat
             <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} className="size-3" />

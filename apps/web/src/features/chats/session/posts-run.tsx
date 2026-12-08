@@ -204,7 +204,7 @@ export function PostsRunBody({
   return (
     <article aria-label={`${agentName} for ${person ? firstName(person.name) : "you"}`} className="flex flex-col gap-2.5">
       <header className="flex h-5 min-w-0 items-center gap-2">
-        <AgentLogo agent={agent} size={20} builtInMark="wand" />
+        <AgentLogo agent={agent} size={20} builtInMark="sparkle" />
         <span className="truncate text-sm font-semibold text-foreground">{agentName}</span>
         {person ? <ForChip name={person.name} mine={person.userId === viewerId} /> : null}
         {firstAt ? <span className="shrink-0 text-xs text-muted-foreground">{clockTime(firstAt)}</span> : null}

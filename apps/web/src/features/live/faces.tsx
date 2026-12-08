@@ -5,7 +5,7 @@ import { AGENT_COLOR, initialOf } from "@/lib/live/colors";
 
 /*
  * Faces in the live view (W143, W143b, W143e). People are circles in their color; agents are
- * squares with their logo and an orange ring. In headers a face is a ring around a gray disc with
+ * squares with their logo and a blue ring. In headers a face is a ring around a gray disc with
  * the initial; below 16px it fills with its color. A stack shows up to 4, else 3 and "+N"; while
  * live reconnects, faces gray out.
  */

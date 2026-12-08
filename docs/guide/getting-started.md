@@ -1,6 +1,6 @@
 # Getting started
 
-Otterflo runs at https://app.otterflo.com. This page covers making an account, setting up your first workspace, and what Files shows when you open it.
+Otterflo runs at https://app.otterflo.com. This page covers making an account, setting up your first workspace, finding your way around, and what Home shows when you open it.
 
 ## Get an account
 
@@ -51,9 +51,34 @@ Then the workspace opens on a chat, **What I learned about Acme**, where Otterfl
 
 If someone at your company already has a workspace that people on your email domain may join, the setup shows it with **Join**, so you don't make a second one.
 
-## Files Home
+## Finding your way around
 
-Files opens to **Home** whenever no file is open. Home is also the first row of the Files sidebar, and **New chat** is in its header.
+The bar on the left has eight places, in this order. The one you're in is tinted blue, and clicking it again hides or shows its side panel.
+
+| Place | What's there |
+|---|---|
+| **Home** | Your workspace's files and folders, and Home when no file is open |
+| **Search** | Search across files, chats and people |
+| **Inbox** | What needs you: approvals, reviews, mentions |
+| **Chats** | Your chats with agents and people |
+| **Design** | Designs, full width |
+| **Tasks** | Teams' boards, projects and tasks (it was called Work) |
+| **Routines** | Agents' work on a schedule or an event |
+| **Plugins** | Connected tools and accounts |
+
+Agents are blue in Otterflo: an agent shows as a blue four-point star, and its name stays in the normal text color. The blue moving dots mean an agent is working right now.
+
+### An agent's changes in a document
+
+When an agent changes a document for you, its changed text has a dotted blue underline and a blue star in the margin, until you decide. Point at the change, or click into it, for **Keep** and **Rewind**, with the agent's name and when it made the change. The bar at the bottom of the file has the same two buttons, steps through every change with the arrows, and its keys: ⌘↵ keeps, ⌘⌫ rewinds. Rewind brings back the file as it was before the agent's changes.
+
+### Captions on images
+
+A picture in a document shows its Markdown title as a caption under it: write `![A short description](photo.png "The caption")` in Markdown. The description in brackets is read aloud by screen readers and isn't shown.
+
+## Home
+
+Home shows whenever no file is open. It is also the first row of the Home side panel, and **New chat** is in its header.
 
 - **Jump back in:** the files you most likely want next, each with a preview and why it's there: "You edited 2h ago", "Sam Taylor commented", "Claude Code changed it while you were away", "Shared with you".
 - **Since you were here:** what changed since your last visit, by people and by agents. **Everyone**, **People** and **Agents** filter it. An agent's changes are one row per run, and **Review** on a run of yours opens its changes to keep or rewind.

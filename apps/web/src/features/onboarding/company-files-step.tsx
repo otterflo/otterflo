@@ -10,7 +10,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   Image01Icon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   PlugSocketIcon,
   Tick02Icon,
 } from "@otterflo/ui/lib/icons";
@@ -29,7 +29,7 @@ const WRITING = new Set(["queued", "running", "waiting_approval"]);
 
 /**
  * W56, "Company knowledge": General / Company with company.md open. While the built-in agent
- * writes the files they show orange, and its approval cards stand in the file's place. Without a
+ * writes the files they show in the agent blue, and its approval cards stand in the file's place. Without a
  * model, company.md keeps the basics and voice.md waits; "Write them" starts the run once one is
  * added (Settings · Models).
  */
@@ -156,8 +156,8 @@ export function CompanyFilesStep({ state }: { state: OnboardingState }) {
           <div className="flex flex-col gap-2 border-t border-border px-2 pt-2.5 pb-1">
             <span className="text-xs text-muted-foreground">Read by every agent</span>
             <span className="flex items-center gap-1.5">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-agent-tint text-agent">
-                <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-4" />
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-agent text-primary-foreground">
+                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-4" />
               </span>
               <span className="text-xs text-muted-foreground">and every agent you add</span>
             </span>
@@ -169,8 +169,8 @@ export function CompanyFilesStep({ state }: { state: OnboardingState }) {
             <span className="text-sm font-semibold">{name}</span>
             {state.knowledge.status === "finished" ? (
               <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-agent-tint text-agent">
-                  <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-3" />
+                <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-agent text-primary-foreground">
+                  <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-3" />
                 </span>
                 Otterflo agent
               </span>
@@ -180,7 +180,7 @@ export function CompanyFilesStep({ state }: { state: OnboardingState }) {
             {asks.map((ask) => (
               <ShortcutScope key={ask.id} className="flex flex-col gap-2.5 rounded-lg border border-agent/40 bg-agent-tint px-3 py-2.5">
                 <span className="flex items-center gap-2 text-sm font-medium text-agent-foreground">
-                  <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-agent" />
+                  <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-4 text-agent" />
                   {ask.title}
                 </span>
                 <span className="flex justify-end gap-2">

@@ -1,5 +1,5 @@
 import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
-import { Search01Icon } from "@otterflo/ui/lib/icons";
+import { SearchActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { defineActivity } from "@/shell/activity";
 import { validateSearchAddress } from "./search-state";
 
@@ -11,7 +11,7 @@ import { validateSearchAddress } from "./search-state";
 export const searchActivity = defineActivity({
   id: "search",
   label: "Search",
-  icon: Search01Icon,
+  icon: SearchActivityIcon,
   path: "/search",
   routes: (parent: AnyRoute) => [
     createRoute({

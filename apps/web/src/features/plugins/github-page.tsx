@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "@otterflo/ui/components/sonner";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { Calendar03Icon, FlashIcon, Folder01Icon, GitBranchIcon, MagicWand01Icon, ViewIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { Calendar03Icon, FlashIcon, Folder01Icon, GitBranchIcon, AgentSparkleIcon, ViewIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { plural } from "@/features/chats/format";
 import { GithubSection } from "@/features/github/plugins-github";
 import { toolRulesQuery, useSetToolRules } from "@/features/settings/api";
@@ -53,7 +53,7 @@ export function GithubPluginPage() {
   const mounted = (github.detail as GithubDetail | null)?.mounted ?? 0;
   const facts: PluginFact[] = [
     { key: "repos", icon: Folder01Icon, text: `${plural(mounted, "repo", "repos")} in Files` },
-    { key: "agents", icon: MagicWand01Icon, text: "Every agent, same rules: the workspace's" },
+    { key: "agents", icon: AgentSparkleIcon, text: "Every agent, same rules: the workspace's" },
     ...(github.createdBy
       ? [{ key: "added", icon: Calendar03Icon as IconSvgElement, text: `Added by ${github.createdBy.userId === me.user.id ? "you" : github.createdBy.name} · ${new Date(github.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` }]
       : []),

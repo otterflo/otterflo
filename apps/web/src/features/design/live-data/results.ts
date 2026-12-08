@@ -30,7 +30,7 @@ export function mergeResults(previous: DataResponse | undefined, next: DataRespo
   return { results: [...byId.values()], audiences };
 }
 
-/** The Live dot (W108): green while values show, indigo when they're masked, gray otherwise. */
+/** The Live dot (W108): green while values show, blue when they're masked, gray otherwise. */
 export type LiveState = { tone: "live" | "masked" | "muted" | "error"; label: string };
 
 export function liveState(result: BindingResult | undefined, loading: boolean): LiveState {

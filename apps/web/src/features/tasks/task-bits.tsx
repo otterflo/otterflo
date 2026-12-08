@@ -14,7 +14,7 @@ import { teamIconFor } from "@/lib/teams/team-icons";
 
 /*
  * Small pieces the task screens share: the page header and its breadcrumb, people's marks, the
- * agents' wand, team squares, the board icon and the teams the person can work in. Agents' real
+ * agents' sparkle, team squares, the board icon and the teams the person can work in. Agents' real
  * logos are lib/agents' AgentLogo.
  */
 
@@ -108,7 +108,7 @@ export function PersonMark({ name, size = 16, className }: { name: string; size?
   );
 }
 
-/** An agent's wand tile, as on cards and in activity (never a robot). */
+/** An agent's sparkle tile, as on cards and in activity (never a robot). */
 export { AgentTile };
 
 /** The board view's icon (W13): two lanes, one fuller than the other. */

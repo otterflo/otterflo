@@ -50,7 +50,7 @@ import { useBridge, useDesktopAccounts, useDesktopDrives } from "./queries";
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { markSwitching } from "./switching";
 
-/** Avatar tints per account, in the order they were added (D11: indigo, then green). */
+/** Avatar tints per account, in the order they were added (D11: blue, then green). */
 const ACCOUNT_TINTS = ["bg-tint text-tint-foreground", "bg-success/15 text-success", "bg-agent-tint text-agent-foreground", "bg-muted text-muted-foreground"];
 
 /** The active account alone, from `/v1/me`, until the bridge answers. */

@@ -14,7 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { Add01Icon, ArrowDown01Icon, HugeiconsIcon, MagicWand01Icon, SortingAZ01Icon, SortingZA01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowDown01Icon, HugeiconsIcon, AgentSparkleIcon, SortingAZ01Icon, SortingZA01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { columnLetter } from "../../delimited";
 import type { SheetChanges } from "../../diff";
@@ -38,9 +38,9 @@ import type { ViewSort } from "./table-state";
  * The table (W05, W67, W68a, W68b, W70b): column letters on the sidebar gray, then the header row
  * in semibold, both sticky, then 28px rows with row numbers. Only the rows in view are drawn.
  *
- * - One selected cell has a 2px indigo outline; a range is tinted, with the outline round it.
- * - The cell being typed in floats a little, with an indigo caret.
- * - Cells an agent changed are on the agent tint, and their column header carries the wand.
+ * - One selected cell has a 2px blue outline; a range is tinted, with the outline round it.
+ * - The cell being typed in floats a little, with a blue caret.
+ * - Cells an agent changed have a dotted blue underline (no fill), and their column header carries the sparkle.
  * - Editable tables add a menu on each header cell and row number, "+" after the last column and
  *   "+ New row" under the last row.
  */
@@ -213,7 +213,7 @@ export function SheetGrid({
     const active = anchor?.row === rowIndex && anchor.column === column;
     const editing = editor && editor.row === rowIndex && editor.column === column ? editor : null;
     const right = numeric.has(column);
-    const wand = header && changedColumns.has(column);
+    const sparkle = header && changedColumns.has(column);
     const sorted = header && sort?.column === column;
     return (
       <div
@@ -228,9 +228,7 @@ export function SheetGrid({
           "group/cell relative flex h-full min-w-0 shrink-0 items-center gap-1 border-r border-border px-2.5",
           right && "justify-end",
           header && "font-semibold",
-          changed && "bg-agent-tint",
-          wand && "bg-agent-tint",
-          wand && "pr-1",
+          sparkle && "pr-1",
           selected && isRange && "bg-primary/6",
           active && !isRange && !editing && "outline-2 -outline-offset-2 outline-primary",
           header && "has-data-popup-open:bg-muted",
@@ -251,7 +249,16 @@ export function SheetGrid({
             className="absolute inset-0 z-[1] resize-none overflow-hidden bg-background px-2.5 py-[4px] text-sm leading-[18px] whitespace-pre text-foreground caret-tint-foreground shadow-[0_4px_12px_#0e0f121f] outline-2 -outline-offset-2 outline-primary dark:bg-card dark:shadow-[0_4px_12px_#00000080]"
           />
         ) : null}
-        <span className={cn("truncate", wand && "flex-1", wand && right && "text-right")}>{text}</span>
+        <span
+          className={cn(
+            "truncate",
+            sparkle && "flex-1",
+            sparkle && right && "text-right",
+            changed && !header && "underline decoration-agent decoration-dotted decoration-1 underline-offset-4",
+          )}
+        >
+          {text}
+        </span>
         {sorted ? (
           <HugeiconsIcon
             icon={sort.direction === "asc" ? SortingAZ01Icon : SortingZA01Icon}
@@ -260,9 +267,9 @@ export function SheetGrid({
             className="size-3.5 shrink-0 text-muted-foreground"
           />
         ) : null}
-        {wand ? (
-          <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-background text-agent">
-            <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-label="Changed by an agent" className="size-2.5" />
+        {sparkle ? (
+          <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-agent text-primary-foreground">
+            <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2.25} aria-label="Changed by an agent" className="size-2.5" />
           </span>
         ) : null}
         {header && columnMenu && !editing ? (

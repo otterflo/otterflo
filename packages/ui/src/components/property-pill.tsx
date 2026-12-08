@@ -117,7 +117,7 @@ function TaskPriorityPill({ priority, size, ...props }: PillProps & { priority: 
   )
 }
 
-/** Assignee: a wand tile for an agent, an avatar for a person, or "Assignee" in gray. */
+/** Assignee: a sparkle tile for an agent, an avatar for a person, or "Assignee" in gray. */
 function TaskAssigneePill({
   assignee,
   avatarUrl,

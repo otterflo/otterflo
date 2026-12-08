@@ -36,7 +36,7 @@ import type { CloudServiceName } from "./types";
 
 const SERVICE_ICON: Record<Exclude<CloudServiceName, "github">, IconSvgElement> = { plugins: ConnectIcon, models: SparklesIcon, storage: DatabaseIcon };
 
-/** Otterflo Cloud's mark: the cloud in white on indigo, or muted on gray when not linked. */
+/** Otterflo Cloud's mark: the cloud in white on blue, or muted on gray when not linked. */
 export function CloudTile({ size = 40, muted = false, className }: { size?: 26 | 28 | 32 | 36 | 40 | 48; muted?: boolean; className?: string }) {
   const icon = size >= 48 ? 26 : size >= 40 ? 22 : size >= 36 ? 20 : size >= 32 ? 18 : size >= 28 ? 16 : 15;
   const radius = size >= 48 ? "rounded-xl" : size >= 36 ? "rounded-lg" : size >= 32 ? "rounded-md" : "rounded-[7px]";
@@ -133,7 +133,7 @@ export function OutMark({ className }: { className?: string }) {
   return <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden data-icon="inline-end" className={cn("size-3", className)} />;
 }
 
-/** An indigo text link that opens another tab: "What leaves your server ↗". */
+/** A blue text link that opens another tab: "What leaves your server ↗". */
 export function OutLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
   return (
     <a href={href} target="_blank" rel="noreferrer" className={cn("flex shrink-0 items-center gap-1 text-xs font-medium text-link outline-none hover:underline focus-visible:underline", className)}>

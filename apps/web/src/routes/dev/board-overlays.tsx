@@ -195,7 +195,7 @@ function Alerts() {
 export function OverlaysBoard() {
   return (
     <BoardBody>
-      <Group title="Dialog and alert dialog" note="Radius 12 on a 10% scrim. One indigo action, bottom right. Alerts ask one question.">
+      <Group title="Dialog and alert dialog" note="Radius 12 on a 10% scrim. One blue action, bottom right. Alerts ask one question.">
         <ShareDialog />
         <RewindAlert />
       </Group>

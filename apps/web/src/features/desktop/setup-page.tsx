@@ -14,7 +14,7 @@ import {
   HugeiconsIcon,
   LaptopIcon,
   SourceCodeIcon,
-  SparklesIcon,
+  AgentSparkleIcon,
   Tick02Icon,
   UserMultipleIcon,
 } from "@otterflo/ui/lib/icons";
@@ -404,7 +404,7 @@ function Diagram({
         </div>
         <div className="flex items-center gap-1.5 pt-1">
           <Chip icon={<HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.75} className="size-[13px] text-muted-foreground" />}>Teammates</Chip>
-          <Chip agent icon={<HugeiconsIcon icon={SparklesIcon} strokeWidth={1.75} className="size-[13px] text-agent" />}>
+          <Chip icon={<HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-[13px] text-agent" />}>
             Agents
           </Chip>
         </div>
@@ -413,12 +413,12 @@ function Diagram({
   );
 }
 
-function Chip({ icon, agent = false, children }: { icon: ReactNode; agent?: boolean; children: ReactNode }) {
+function Chip({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <span
       className={cn(
         "flex h-6 shrink-0 items-center gap-[5px] rounded-sm border pr-2 pl-1.5 text-2xs font-medium",
-        agent ? "border-agent/30 bg-agent-tint text-agent-foreground" : "border-border bg-background",
+        "border-border bg-background",
       )}
     >
       {icon}

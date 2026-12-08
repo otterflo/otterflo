@@ -28,7 +28,7 @@ describe("the marker in the chat and task headers", () => {
     expect(paused).toContain("Your next message picks up right here");
   });
 
-  it("is an indigo spinner for Resuming", () => {
+  it("is a blue spinner for Resuming", () => {
     const resuming = html(createElement(SessionMarkerView, { session: session({ state: "resuming" }) }));
     expect(text(resuming)).toBe("Resuming");
     expect(resuming).toContain("text-primary");

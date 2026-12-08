@@ -4,7 +4,7 @@ import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { BubbleChatIcon, HugeiconsIcon, InformationCircleIcon, MagicWand01Icon, MessageCircleIcon, UserIcon } from "@otterflo/ui/lib/icons";
+import { BubbleChatIcon, HugeiconsIcon, InformationCircleIcon, AgentSparkleIcon, MessageCircleIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { TASK_STATUSES, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { displayNameAt, fileRoleAt } from "@/features/files/display-name";
@@ -174,7 +174,7 @@ export function AnswerPanel({
     <section aria-label="Answer" aria-busy={running || undefined} className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-border bg-background px-3.5 pt-3 pb-3.5">
       <div className="flex h-6 min-w-0 items-center gap-2.5">
         <span className="flex shrink-0 items-center gap-1.25 text-sm font-semibold text-foreground">
-          <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
+          <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
           Otterflo
         </span>
         <WorkLine turn={last} />

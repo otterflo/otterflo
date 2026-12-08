@@ -1,7 +1,9 @@
 /*
- * The page's blocks (Paper "Web app · Editing in place", W64–W66, W70a). Every color is an app
- * token (packages/ui/src/styles/globals.css), so dark mode follows. Body 14/22, title 28/36
- * bold, H2 18/26, tables with 32px rows and a sidebar-gray header, to-dos 16px with indigo ticks.
+ * The page's blocks (Paper "Document components · spec", the tightened column; docs/design.md,
+ * "Documents"). Every color is an app token (packages/ui/src/styles/globals.css), so dark mode and
+ * the color themes follow. One scale, about 1.2× a step: title 30/38 bold, H2 22/30, H3 18/26,
+ * H4–H6 15/24, body 15/24, small 13/20 (tables, captions), code 13px. Spacing on a 4px grid. One
+ * gray (muted) for inline and block code. The text column is at most 680px (page-editor.tsx).
  * Mono only for code and raw source. No focus rings.
  */
 
@@ -10,8 +12,8 @@
   z-index: 1;
   outline: none;
   color: var(--foreground);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 24px;
   white-space: pre-wrap;
   word-wrap: break-word;
   caret-color: var(--foreground);
@@ -27,7 +29,7 @@
 
 .otterflo-page .page-prose p {
   margin: 0;
-  padding: 3px 0;
+  padding: 4px 0;
 }
 
 /* Headings: the first H1 is the page's title. */
@@ -42,11 +44,11 @@
 }
 
 .otterflo-page .page-prose h1 {
-  font-size: 28px;
-  line-height: 36px;
+  font-size: 30px;
+  line-height: 38px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  padding: 16px 0 10px;
+  padding: 24px 0 8px;
 }
 
 .otterflo-page .page-prose > h1:first-child {
@@ -54,6 +56,14 @@
 }
 
 .otterflo-page .page-prose h2 {
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  padding: 24px 0 8px;
+}
+
+.otterflo-page .page-prose h3 {
   font-size: 18px;
   line-height: 26px;
   font-weight: 600;
@@ -61,20 +71,13 @@
   padding: 16px 0 4px;
 }
 
-.otterflo-page .page-prose h3 {
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 600;
-  padding: 12px 0 2px;
-}
-
 .otterflo-page .page-prose h4,
 .otterflo-page .page-prose h5,
 .otterflo-page .page-prose h6 {
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 24px;
   font-weight: 600;
-  padding: 8px 0 2px;
+  padding: 12px 0 4px;
 }
 
 .otterflo-page .page-prose > :first-child {
@@ -99,13 +102,13 @@
 
 .otterflo-page .page-prose code {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   border-radius: 4px;
   background: var(--muted);
   padding: 1px 4px;
 }
 
-/* Lists: 5px ink dots in a 22px column, numbers in gray. */
+/* Lists: 5px ink dots in a 22px column, numbers in ink like the dots. */
 .otterflo-page .page-prose ul,
 .otterflo-page .page-prose ol {
   margin: 0;
@@ -115,7 +118,7 @@
 
 .otterflo-page .page-prose ul:not([data-type="taskList"]) > li {
   position: relative;
-  padding: 3px 0 3px 22px;
+  padding: 2px 0 2px 22px;
 }
 
 .otterflo-page .page-prose ul:not([data-type="taskList"]) > li::before {
@@ -142,11 +145,11 @@
 
 .otterflo-page .page-prose ol > li {
   position: relative;
-  padding: 3px 0;
+  padding: 2px 0;
 }
 
 .otterflo-page .page-prose ol > li::marker {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-variant-numeric: tabular-nums;
 }
 
@@ -156,7 +159,7 @@
 
 .otterflo-page .page-prose li > ul,
 .otterflo-page .page-prose li > ol {
-  padding-top: 3px;
+  padding-top: 2px;
 }
 
 .otterflo-page .page-prose li > ul > li:last-child,
@@ -164,19 +167,19 @@
   padding-bottom: 0;
 }
 
-/* To-dos: a 16px box, indigo with a white tick when done; done text struck through in gray. */
+/* To-dos: a 16px box, blue with a white tick when done; done text struck through in gray. */
 .otterflo-page .page-prose ul[data-type="taskList"] > li {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 3px 0 3px 3px;
+  padding: 2px 0 2px 3px;
 }
 
 .otterflo-page .page-prose ul[data-type="taskList"] > li > label {
   flex: none;
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 24px;
   user-select: none;
 }
 
@@ -238,13 +241,19 @@
   color: var(--foreground);
 }
 
+/*
+ * Callouts: a light fill of their own color, no rule at the side; radius 8, padding 10 14 12. The
+ * 15px icon and the label (13/18 semibold) are in the callout's color, the text in ink.
+ */
 .otterflo-page .page-callout {
   --callout: var(--primary);
-  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000'%3E%3Cpath d='M22 12C22 6.48 17.52 2 12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12Z' stroke-width='1.5'/%3E%3Cpath d='M12.24 17V12C12.24 11.53 12.24 11.29 12.09 11.15C11.95 11 11.71 11 11.24 11M11.99 8H12' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --callout-fill: var(--callout-note);
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000'%3E%3Ccircle cx='12' cy='12' r='9.25' stroke-width='1.8'/%3E%3Cpath d='M12 11v5.5M12 8h.01' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
   position: relative;
-  margin: 8px 0 4px;
-  padding: 8px 12px 9px 14px;
-  border-left: 2px solid var(--callout);
+  margin: 8px 0;
+  padding: 10px 14px 12px;
+  border-radius: 8px;
+  background: var(--callout-fill);
 }
 
 .otterflo-page .page-callout::before {
@@ -263,7 +272,7 @@
   content: "";
   position: absolute;
   left: 14px;
-  top: 9.5px;
+  top: 11.5px;
   width: 15px;
   height: 15px;
   background: var(--callout);
@@ -273,6 +282,7 @@
 
 .otterflo-page .page-callout[data-callout="tip"] {
   --callout: var(--success);
+  --callout-fill: var(--callout-tip);
   --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.9V16h5v-.2c0-.8.4-1.5 1-1.9A6 6 0 0 0 12 3z'/%3E%3C/svg%3E");
 }
 
@@ -281,20 +291,19 @@
 }
 
 .otterflo-page .page-callout[data-callout="important"] {
-  --callout: var(--chart-5);
+  --callout: var(--important);
+  --callout-fill: var(--callout-important);
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000'%3E%3Cpath d='M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 14.5z' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M12 7v4.5M12 14h.01' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 
 .otterflo-page .page-callout[data-callout="important"]::before {
   content: "Important";
 }
 
-.otterflo-page .page-callout[data-callout="warning"],
-.otterflo-page .page-callout[data-callout="caution"] {
-  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 9v4M12 17h.01M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'/%3E%3C/svg%3E");
-}
-
 .otterflo-page .page-callout[data-callout="warning"] {
   --callout: var(--warning);
+  --callout-fill: var(--callout-warning);
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 9v4M12 17h.01M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'/%3E%3C/svg%3E");
 }
 
 .otterflo-page .page-callout[data-callout="warning"]::before {
@@ -303,6 +312,8 @@
 
 .otterflo-page .page-callout[data-callout="caution"] {
   --callout: var(--destructive);
+  --callout-fill: var(--callout-caution);
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000'%3E%3Cpath d='M8.1 2.8h7.8l5.3 5.3v7.8l-5.3 5.3H8.1l-5.3-5.3V8.1z' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M12 7.5v5M12 16h.01' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 
 .otterflo-page .page-callout[data-callout="caution"]::before {
@@ -317,7 +328,7 @@
 .otterflo-page .page-prose hr {
   border: none;
   border-top: 1px solid var(--border);
-  margin: 13px 0;
+  margin: 12px 0;
   cursor: default;
 }
 
@@ -350,7 +361,7 @@
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   font-size: 13px;
-  line-height: 18px;
+  line-height: 20px;
   text-align: left;
   vertical-align: middle;
 }
@@ -371,7 +382,7 @@
 
 .otterflo-page .page-prose th > p,
 .otterflo-page .page-prose td > p {
-  padding: 7px 0;
+  padding: 6px 0;
 }
 
 .otterflo-page .page-prose .page-cell-active {
@@ -386,16 +397,16 @@
   content: none;
 }
 
-/* Code blocks (W66c): the accent gray, a language picker and copy above the code. */
+/* Code blocks (W66c): the same gray as inline code, a language picker and copy above the code. */
 .otterflo-page .page-code {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   margin: 4px 0;
-  padding: 8px 10px 12px 14px;
+  padding: 8px 12px 12px 14px;
   border-radius: 8px;
-  background: var(--accent);
+  background: var(--muted);
 }
 
 .otterflo-page .page-code pre {
@@ -403,7 +414,7 @@
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 21px;
+  line-height: 20px;
   color: var(--foreground);
 }
 
@@ -451,6 +462,17 @@
 
 .otterflo-page .page-image-img.is-selected {
   border-color: var(--border-focus);
+}
+
+/* An image's caption: its Markdown title, small and gray, 8px under it. */
+.otterflo-page .page-image-caption {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted-foreground);
+  white-space: normal;
+  user-select: none;
 }
 
 .otterflo-page .page-image-link,
@@ -503,53 +525,78 @@
   pointer-events: none;
 }
 
-/* An agent's changes (W66a): the agent tint, an orange line at the left, a wand at the right. */
+/*
+ * An agent's changes waiting for Keep or Rewind (Paper "File + chat · default"; docs/design.md,
+ * "Agents"): no fill, since a blue fill would read as selected text. The text takes a dotted
+ * underline in the agent blue, 4px under it, and the sparkle sits in the left margin, white on a
+ * blue 20px tile (a callout keeps its own icon there). Hovering a change, or putting the caret in
+ * it, shows the Keep / Rewind pill (agent-change-pill.tsx). A table row underlines its cells and
+ * shows a 16px tile at the end of the row (the table scrolls, so its margin would be clipped).
+ */
 .otterflo-page .page-agent-change {
+  --agent-sparkle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='round'%3E%3Cpath d='M12 2.9l2.34 6.76L21.1 12l-6.76 2.34L12 21.1l-2.34-6.76L2.9 12l6.76-2.34z'/%3E%3C/svg%3E");
   position: relative;
-  background: var(--agent-tint);
-  border-radius: 0 6px 6px 0;
-  box-shadow:
-    -12px 0 0 var(--agent-tint),
-    -14px 0 0 var(--agent),
-    6px 0 0 var(--agent-tint);
+  text-decoration: underline dotted 1px var(--agent);
+  text-underline-offset: 4px;
   scroll-margin: 48px 0;
-}
-
-.otterflo-page tr.page-agent-change {
-  background: none;
-  box-shadow: none;
 }
 
 .otterflo-page tr.page-agent-change > td,
 .otterflo-page tr.page-agent-change > th {
-  background: var(--agent-tint);
+  text-decoration: underline dotted 1px var(--agent);
+  text-underline-offset: 4px;
 }
 
-.otterflo-page .page-agent-change::after,
+.otterflo-page .page-agent-change:not(.page-callout, tr)::after,
 .otterflo-page tr.page-agent-change > :last-child::after {
   content: "";
   position: absolute;
-  right: 2px;
+  left: -30px;
   top: 6px;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  background: var(--background)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23EA580C' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.93 12.78L11.78 10.63C11.48 10.34 11.34 10.19 11.18 10.11C10.88 9.96 10.53 9.96 10.23 10.11C10.07 10.19 9.92 10.34 9.63 10.63C9.34 10.92 9.19 11.07 9.11 11.23C8.96 11.53 8.96 11.88 9.11 12.18C9.19 12.34 9.34 12.48 9.63 12.78L11.78 14.93M13.93 12.78L20.37 19.22C20.66 19.52 20.81 19.66 20.89 19.82C21.04 20.12 21.04 20.47 20.89 20.77C20.81 20.93 20.66 21.08 20.37 21.37C20.08 21.66 19.93 21.81 19.77 21.89C19.47 22.04 19.12 22.04 18.82 21.89C18.66 21.81 18.52 21.66 18.22 21.37L11.78 14.93M13.93 12.78L11.78 14.93M17 2L17.29 2.8C17.68 3.84 17.87 4.36 18.26 4.74C18.64 5.13 19.16 5.32 20.2 5.71L21 6L20.2 6.29C19.16 6.68 18.64 6.87 18.26 7.26C17.87 7.64 17.68 8.16 17.29 9.2L17 10L16.71 9.2C16.32 8.16 16.13 7.64 15.74 7.26C15.36 6.87 14.84 6.68 13.8 6.29L13 6L13.8 5.71C14.84 5.32 15.36 5.13 15.74 4.74C16.13 4.36 16.32 3.84 16.71 2.8L17 2ZM6 4L6.22 4.6C6.51 5.38 6.66 5.77 6.94 6.06C7.23 6.34 7.62 6.49 8.4 6.78L9 7L8.4 7.22C7.62 7.51 7.23 7.66 6.94 7.94C6.66 8.23 6.51 8.62 6.22 9.4L6 10L5.78 9.4C5.49 8.62 5.34 8.23 5.06 7.94C4.77 7.66 4.38 7.51 3.6 7.22L3 7L3.6 6.78C4.38 6.49 4.77 6.34 5.06 6.06C5.34 5.77 5.49 5.38 5.78 4.6L6 4Z'/%3E%3C/svg%3E")
-    center / 10px no-repeat;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--agent);
+  /* The star is cut out of the tile: white on the page, the ground's own color in dark. */
+  mask-image: var(--agent-sparkle), linear-gradient(#000, #000);
+  mask-size: 12px 12px, 100% 100%;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-composite: exclude;
   pointer-events: none;
 }
 
-.dark .otterflo-page .page-agent-change::after,
-.dark .otterflo-page tr.page-agent-change > :last-child::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF8A3D' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.93 12.78L11.78 10.63C11.48 10.34 11.34 10.19 11.18 10.11C10.88 9.96 10.53 9.96 10.23 10.11C10.07 10.19 9.92 10.34 9.63 10.63C9.34 10.92 9.19 11.07 9.11 11.23C8.96 11.53 8.96 11.88 9.11 12.18C9.19 12.34 9.34 12.48 9.63 12.78L11.78 14.93M13.93 12.78L20.37 19.22C20.66 19.52 20.81 19.66 20.89 19.82C21.04 20.12 21.04 20.47 20.89 20.77C20.81 20.93 20.66 21.08 20.37 21.37C20.08 21.66 19.93 21.81 19.77 21.89C19.47 22.04 19.12 22.04 18.82 21.89C18.66 21.81 18.52 21.66 18.22 21.37L11.78 14.93M13.93 12.78L11.78 14.93M17 2L17.29 2.8C17.68 3.84 17.87 4.36 18.26 4.74C18.64 5.13 19.16 5.32 20.2 5.71L21 6L20.2 6.29C19.16 6.68 18.64 6.87 18.26 7.26C17.87 7.64 17.68 8.16 17.29 9.2L17 10L16.71 9.2C16.32 8.16 16.13 7.64 15.74 7.26C15.36 6.87 14.84 6.68 13.8 6.29L13 6L13.8 5.71C14.84 5.32 15.36 5.13 15.74 4.74C16.13 4.36 16.32 3.84 16.71 2.8L17 2ZM6 4L6.22 4.6C6.51 5.38 6.66 5.77 6.94 6.06C7.23 6.34 7.62 6.49 8.4 6.78L9 7L8.4 7.22C7.62 7.51 7.23 7.66 6.94 7.94C6.66 8.23 6.51 8.62 6.22 9.4L6 10L5.78 9.4C5.49 8.62 5.34 8.23 5.06 7.94C4.77 7.66 4.38 7.51 3.6 7.22L3 7L3.6 6.78C4.38 6.49 4.77 6.34 5.06 6.06C5.34 5.77 5.49 5.38 5.78 4.6L6 4Z'/%3E%3C/svg%3E");
+/* The tile sits by the line, whatever the block's own top padding. */
+.otterflo-page .page-prose h1.page-agent-change::after { top: 33px; }
+.otterflo-page .page-prose h2.page-agent-change::after { top: 29px; }
+.otterflo-page .page-prose h3.page-agent-change::after { top: 19px; }
+.otterflo-page .page-prose :is(h4, h5, h6).page-agent-change::after { top: 14px; }
+.otterflo-page .page-prose li.page-agent-change::after { top: 4px; }
+.otterflo-page .page-prose ol > li.page-agent-change::after { left: -52px; }
+.otterflo-page .page-prose .page-code.page-agent-change::after { top: 8px; }
+.otterflo-page .page-prose > h1.page-agent-change:first-child::after { top: 9px; }
+.otterflo-page .page-prose > h2.page-agent-change:first-child::after { top: 5px; }
+
+.otterflo-page tr.page-agent-change > :last-child::after {
+  left: auto;
+  right: 4px;
+  top: 8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  mask-size: 10px 10px, 100% 100%;
+}
+
+/* While the block handle shows over the margin, the tile steps aside for it. */
+.otterflo-page .page-prose[contenteditable="true"] .page-agent-change:not(tr):hover::after {
+  visibility: hidden;
 }
 
 /*
  * Editing together (the live view, W143; features/live/page-presence.tsx): someone's caret is 2px
  * in their color with their name on a flag while they type; 3 s after, the flag folds to a cap and
  * hovering it shows the name. Their selection is 20% of their color (set inline); yours stays the
- * indigo tint, so the two never mix. Selection never changes weight.
+ * blue tint, so the two never mix. Selection never changes weight.
  */
 .otterflo-page .page-prose .live-caret {
   position: relative;

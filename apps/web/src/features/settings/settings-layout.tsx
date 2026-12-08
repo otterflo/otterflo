@@ -175,7 +175,7 @@ export function SettingsLayout() {
   );
 }
 
-/** A 26 row: a 16px muted icon and 13px text; the open page is indigo on the tint. */
+/** A 26 row: a 16px muted icon and 13px text; the open page is blue on the tint. */
 function NavLink({ item, count }: { item: NavItem; count?: number }) {
   return (
     <Link

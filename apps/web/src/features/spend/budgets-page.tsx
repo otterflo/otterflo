@@ -148,7 +148,7 @@ function HowCharged({ workspaceName }: { workspaceName: string }) {
     <section aria-label="How a run is charged" className="flex items-center gap-5 rounded-xl border border-border bg-sidebar px-4 py-3.5">
       <div aria-hidden className="flex shrink-0 items-center max-md:hidden">
         <span className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-background pr-2 pl-1 text-xs font-medium">
-          <AgentLogo agent={{ id: "otterflo" }} size={18} builtInMark="wand" />
+          <AgentLogo agent={{ id: "otterflo" }} size={18} builtInMark="sparkle" />
           One run
         </span>
         <svg width="40" height="84" viewBox="0 0 40 84" className="shrink-0">

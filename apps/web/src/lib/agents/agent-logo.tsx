@@ -6,8 +6,8 @@ import { agentLogo } from "./logos";
 
 /*
  * An agent's real logo (W21): the app icon as it is, or a glyph on a white tile with a 1px line.
- * Otterflo's own agent is the otter, or the wand where orange means agent activity. An agent with
- * no logo here is the wand tile. In dark, a hairline keeps near-black icons off the page.
+ * Otterflo's own agent is the otter, or the sparkle where blue means agent activity. An agent with
+ * no logo here is the sparkle tile. In dark, a hairline keeps near-black icons off the page.
  */
 
 export interface AgentLogoProps {
@@ -16,8 +16,8 @@ export interface AgentLogoProps {
   /** 16, 18, 20 or 28. */
   size?: number;
   className?: string;
-  /** Otterflo's own agent as the otter mark (pickers) or the wand (the Inbox, W24). */
-  builtInMark?: "otter" | "wand";
+  /** Otterflo's own agent as the otter mark (pickers) or the sparkle (the Inbox, W24). */
+  builtInMark?: "otter" | "sparkle";
 }
 
 export function AgentLogo({ agent, size = 18, className, builtInMark = "otter" }: AgentLogoProps) {

@@ -81,7 +81,7 @@ export function TasksSidePanel() {
     <>
       <SidebarHeader>
         <SidebarTitle>
-          Work
+          Tasks
           <Tooltip>
             <TooltipTrigger
               render={

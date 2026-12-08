@@ -4,7 +4,7 @@ import { personSubject } from "./presence-model";
 
 /*
  * Tiny faces on a Files row or a tab (W143b): the other people who have the file open. Agents keep
- * the row's own signals (the halftone sea while one works, the orange dot for changes to review),
+ * the row's own signals (the halftone sea while one works, the blue dot for changes to review),
  * so they aren't faces here too.
  */
 export function NodeFaces({ nodeId, edgeClassName }: { nodeId: string; edgeClassName?: string }) {

@@ -7,7 +7,7 @@ import { readStored, writeStored } from "@/lib/local-storage";
  * The choice is per device, like Light and Dark.
  */
 export const COLOR_THEMES = [
-  { id: "otterflo", name: "Otterflo", note: "Indigo" },
+  { id: "otterflo", name: "Otterflo", note: "Blue" },
   { id: "kelp", name: "Kelp", note: "Sea green" },
   { id: "riverbed", name: "Riverbed", note: "Slate and river blue" },
   { id: "sandbar", name: "Sandbar", note: "Warm paper and plum" },

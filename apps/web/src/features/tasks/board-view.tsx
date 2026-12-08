@@ -36,7 +36,7 @@ interface DropTarget {
 /**
  * The team board (W13): a column per status. Cards drag between and within columns; a drop sends
  * the new rank (and status) with the version the card was based on. A running agent shows the
- * strip with the halftone sea, a task waiting for review the indigo one. A task file that doesn't read cleanly
+ * strip with the halftone sea, a task waiting for review the blue one. A task file that doesn't read cleanly
  * never leaves the board (W72a): it keeps its last good column with a "Needs fixing" chip, or
  * waits in the "Needs fixing" column first when it never read as a task.
  */
@@ -261,7 +261,7 @@ export function ColumnMenu({ status, runnable, onRunAll }: { status: TaskStatus;
   );
 }
 
-/** Where a dragged card will land: a 2px indigo line that takes no room. */
+/** Where a dragged card will land: a 2px blue line that takes no room. */
 function DropLine() {
   return <div aria-hidden className="pointer-events-none -my-1 h-0.5 shrink-0 rounded-full bg-primary" />;
 }

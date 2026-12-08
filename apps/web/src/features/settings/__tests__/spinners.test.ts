@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 const sources = import.meta.glob<string>("../*.tsx", { query: "?raw", import: "default", eager: true });
 
 describe("settings spinners", () => {
-  it("are neutral: agent orange means an agent is working, and nothing here is an agent", () => {
+  it("are neutral: the agent blue means an agent is working, and nothing here is an agent", () => {
     const spinners = Object.entries(sources).flatMap(([file, source]) =>
       [...source.matchAll(/<Spinner\b[^>]*>/g)].map((match) => ({ file, tag: match[0] })),
     );

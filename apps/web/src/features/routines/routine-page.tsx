@@ -733,7 +733,7 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
               run.status === "waiting_approval" ? "border-warning/25 text-warning" : "border-tint-foreground/20 text-tint-foreground",
             )}
           >
-            <AgentLogo agent={{ id: run.agent.id }} size={12} builtInMark="wand" />
+            <AgentLogo agent={{ id: run.agent.id }} size={12} builtInMark="sparkle" />
             {run.status === "waiting_approval" ? "Waiting for you" : `${run.agent.name} working`}
           </span>
         ) : null}
@@ -953,7 +953,7 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
         </Fact>
         <Fact label="Agent">
           <span className="flex min-w-0 items-center gap-2">
-            <AgentLogo agent={agent} size={16} builtInMark="wand" />
+            <AgentLogo agent={agent} size={16} builtInMark="sparkle" />
             <span className="truncate">{routine.agent.name}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{modelLabel(routine.agent.model.id)}</span>
           </span>
