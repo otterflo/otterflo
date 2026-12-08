@@ -714,6 +714,9 @@ enum Next {
         min_cents: f64,
         want_cents: f64,
         from_cents: f64,
+        /// What the run borrowed already pays for the call lowered to its floor: a refusal
+        /// lowers the call to that instead of stopping the run (contracts/spend.md, "Sizing holds").
+        soft: bool,
     },
 }
 
@@ -844,6 +847,7 @@ async fn admit(
                                         min_cents: price.least().min(target) - free,
                                         want_cents: target - free,
                                         from_cents: credit.borrowed_cents,
+                                        soft: price.fits_floor(free),
                                     };
                                 }
                             }
@@ -871,10 +875,12 @@ async fn admit(
             min_cents,
             want_cents,
             from_cents,
+            soft,
         } = next
         {
-            match borrow(entry, min_cents, want_cents, from_cents).await {
-                Borrowed::Granted => granted = true,
+            match borrow(entry, min_cents, want_cents, from_cents, soft).await {
+                // Granted, or refused while what the run holds pays for the call lowered: it goes with what it has.
+                Borrowed::Granted | Borrowed::Short => granted = true,
                 Borrowed::Retry(refusal) => {
                     wait_for_holds(entry, refusal, &mut retries, &mut waited).await?;
                 }
@@ -933,12 +939,22 @@ enum Borrowed {
     Retry(Refusal),
     /// Refused for good, borrowed by another call of the run, or the run ended.
     Other,
+    /// Refused, but what the run borrowed already pays for the call lowered to its floor: nothing
+    /// is recorded, and the call goes with that.
+    Short,
 }
 
 /// Borrows at least `min_cents` and up to `want_cents` (at least a slice) for a call, unless
 /// another call of the run borrowed since `from_cents` was read. Wakes the run's waiting calls
-/// when it is done.
-async fn borrow(entry: &Arc<Entry>, min_cents: f64, want_cents: f64, from_cents: f64) -> Borrowed {
+/// when it is done. `soft`: the run's credit already pays for the call lowered to its floor, so a
+/// refusal is no stop.
+async fn borrow(
+    entry: &Arc<Entry>,
+    min_cents: f64,
+    want_cents: f64,
+    from_cents: f64,
+    soft: bool,
+) -> Borrowed {
     let Some(lending) = entry.run.lending.clone() else {
         return Borrowed::Other;
     };
@@ -967,6 +983,12 @@ async fn borrow(entry: &Arc<Entry>, min_cents: f64, want_cents: f64, from_cents:
                 credit.borrowed_cents += granted;
                 Borrowed::Granted
             }
+            // The budgets have no more for it, but the call can go lowered with what the run holds.
+            Ok(granted) if soft => {
+                credit.borrowed_cents += granted.max(0.0);
+                Borrowed::Short
+            }
+            Err(_) if soft => Borrowed::Short,
             Ok(_) => {
                 credit.refused = Some(Refusal {
                     message: "The workspace's budgets gave this run less than its next model call could cost, so Otterflo stopped its model calls.".into(),
@@ -3107,6 +3129,44 @@ mod tests {
         assert!(sent > 29_000, "max_tokens {sent}");
         assert!(opus_worst(seen) <= 60.0);
         assert_eq!(lender.asked().len(), 1);
+    }
+
+    /// The QA on 0.21.2: a lead with $1.31 of the allowance left borrowed it all for its first
+    /// call, which cost $0.13; its next call asked for more, the allowance had none, and the run
+    /// stopped "used up" though it still held $1.18. Now a refusal while what the run holds pays
+    /// for the call lowered to its floor lowers the call instead (contracts/spend.md, "Sizing holds").
+    #[tokio::test]
+    async fn goes_lowered_with_what_it_holds_when_the_budgets_have_no_more() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Cents(131.0), Lend::Refuse]);
+        let opened = open_opus(&setup, meter.clone(), lender.clone(), quick());
+        opus_answer(&setup);
+        for _ in 0..2 {
+            let response = message(&setup, &opened.token, 64_000).await;
+            assert_eq!(response.status(), 200);
+            let _ = response.bytes().await;
+        }
+        assert_eq!(lender.asked().len(), 2);
+        let seen = setup.upstream.seen();
+        assert_eq!(seen[0].body["max_tokens"], 64_000);
+        // Lowered to what the $1.18 it still holds pays for.
+        let sent = seen[1].body["max_tokens"].as_u64().unwrap();
+        assert!(
+            (MIN_OUTPUT_TOKENS..64_000).contains(&sent),
+            "max_tokens {sent}"
+        );
+        assert!(opus_worst(&seen[1]) <= 118.5);
+        assert_eq!(
+            meter.state.lock().unwrap().log,
+            vec!["count".to_string(), "count".to_string()]
+        );
+        // Once what it holds can't pay for its floor, the refusal stands.
+        let lender = FakeLender::new(vec![Lend::Cents(9.0), Lend::Refuse]);
+        let opened = open_opus(&setup, meter.clone(), lender.clone(), quick());
+        let _ = message(&setup, &opened.token, 64_000).await.bytes().await;
+        let (status, _) = error_of(message(&setup, &opened.token, 64_000).await).await;
+        assert_eq!(status, 403);
     }
 
     #[tokio::test]
