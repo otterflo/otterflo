@@ -628,7 +628,7 @@ function WaitingCard({
         {badge ? <RingBadge badge={badge} /> : null}
       </span>
       <span className="flex flex-col items-center gap-1 text-center">
-        <span className="text-[15px] leading-5 font-semibold text-foreground">{title}</span>
+        <span className="text-md font-semibold text-foreground">{title}</span>
         <span className="text-xs text-muted-foreground">{line}</span>
       </span>
       {below}

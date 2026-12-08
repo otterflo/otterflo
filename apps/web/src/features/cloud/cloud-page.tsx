@@ -150,7 +150,7 @@ function NotLinkedView({ onLink, onPaste, host }: { onLink: () => void; onPaste:
           <CloudTile size={40} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <h2 className="text-[14px] leading-5 font-semibold text-foreground">Link this server to Otterflo Cloud</h2>
+              <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">Link this server to Otterflo Cloud</h2>
               <StatusWord tone="muted">Not linked</StatusWord>
             </div>
             <p className="text-xs text-muted-foreground">Your server works without it. Turn on only what you need.</p>
@@ -245,7 +245,7 @@ function LinkedView({ link, onUnlink, onStorageOn }: { link: CloudLink; onUnlink
           <CloudTile size={40} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-[14px] leading-5 font-semibold text-foreground">{link.account?.name ?? "Otterflo Cloud"}</h2>
+              <h2 className="truncate text-[15px] leading-[22px] font-semibold text-foreground">{link.account?.name ?? "Otterflo Cloud"}</h2>
               {plan ? <Pill tone="tint">{plan}</Pill> : null}
               <StatusWord tone={word.tone}>{word.text}</StatusWord>
             </div>
@@ -419,7 +419,7 @@ function UsageCell({
     return (
       <span className="flex flex-col gap-1.5">
         <span className="flex items-baseline gap-1.5">
-          <span className="text-[15px] leading-5 font-semibold text-foreground">100%</span>
+          <span className="text-md font-semibold text-foreground">100%</span>
           <span className="text-xs text-muted-foreground">{service === "models" ? "of the allowance" : "of the plan"}</span>
         </span>
         <span aria-hidden className="h-1 w-65 rounded-[2px] bg-warning" />
@@ -431,7 +431,7 @@ function UsageCell({
     <>
       <span className="flex min-w-0 flex-1 flex-col gap-1.5">
         <span className="flex items-baseline gap-1.5">
-          <span className="shrink-0 text-[15px] leading-5 font-semibold whitespace-pre text-foreground">{figure.value}</span>
+          <span className="shrink-0 text-md font-semibold whitespace-pre text-foreground">{figure.value}</span>
           <span className="truncate text-xs text-muted-foreground">{figure.unit}</span>
         </span>
         {figure.percent !== null ? (
@@ -458,7 +458,7 @@ function MemberView({ link }: { link: CloudLink }) {
       <section aria-label="Otterflo Cloud" className="flex items-center gap-3.5 rounded-xl border border-dashed border-border-focus bg-background px-5 py-4">
         <CloudTile size={40} muted />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-[14px] leading-5 font-semibold text-foreground">Not linked</h2>
+          <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">Not linked</h2>
           <p className="text-xs text-muted-foreground">This server runs on its own. A server admin can link it to Otterflo Cloud.</p>
         </div>
         <ViewOnlyPill />
@@ -472,7 +472,7 @@ function MemberView({ link }: { link: CloudLink }) {
         <CloudTile size={40} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <h2 className="text-[14px] leading-5 font-semibold text-foreground">Linked to Otterflo Cloud</h2>
+            <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">Linked to Otterflo Cloud</h2>
             <StatusWord tone={word.tone}>{word.text}</StatusWord>
           </div>
           <p className="text-xs text-muted-foreground">{memberLine(link)}</p>

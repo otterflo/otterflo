@@ -34,7 +34,7 @@ export function ChatRow({
         onClick={onOpen}
         aria-current={selected ? "true" : undefined}
         className={cn(
-          "flex h-[26px] w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          "flex h-[30px] w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           // Selected keeps its weight (docs/design.md, "Type"): the tint and color say it.
           selected && "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
         )}

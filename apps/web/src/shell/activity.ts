@@ -25,7 +25,7 @@ export interface ActivityDefinition {
   placement?: "shell" | "page";
   /** A count on the activity bar item, such as the Inbox's pending approvals. */
   useBadge?: () => number | null | undefined;
-  /** The side panel (260 wide), shown while one of the activity's routes is open. */
+  /** The side panel (280 wide by default), shown while one of the activity's routes is open. */
   sidePanel?: ComponentType;
   /**
    * The main views. `parent` is the activity's own pathless layout route; give each route

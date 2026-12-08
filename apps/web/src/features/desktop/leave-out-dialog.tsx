@@ -60,7 +60,7 @@ export function LeaveOutDialog({
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
             <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.75} aria-hidden className="size-4" />
           </span>
-          <AlertDialogTitle className="text-[16px] leading-[22px] tracking-normal">Leave {row?.name} out on this Mac?</AlertDialogTitle>
+          <AlertDialogTitle className="text-md tracking-normal">Leave {row?.name} out on this Mac?</AlertDialogTitle>
         </div>
         <div className="flex flex-col gap-3.5 px-5 pt-3 pb-[18px]">
           <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
@@ -108,7 +108,7 @@ export function LeaveOutDialog({
           {offerTrash ? (
             <label className="flex items-center gap-2 border-t border-border pt-3">
               <Checkbox checked={trash} onCheckedChange={(checked) => setTrash(checked === true)} />
-              <span className="text-[13px] leading-[18px]">Also move its files here to the Trash</span>
+              <span className="text-sm">Also move its files here to the Trash</span>
               {row?.bytes !== null && row?.bytes !== undefined ? <span className="text-xs text-muted-foreground">· {formatBytes(row.bytes)}</span> : null}
             </label>
           ) : null}
@@ -162,7 +162,7 @@ export function Fact({ icon, title, children }: { icon: ReactNode; title: ReactN
         {icon}
       </span>
       <span className="flex flex-col">
-        <span className="text-[13px] leading-[18px] font-semibold">{title}</span>
+        <span className="text-sm font-semibold">{title}</span>
         <span className="text-xs text-muted-foreground">{children}</span>
       </span>
     </li>

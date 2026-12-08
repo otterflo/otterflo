@@ -77,7 +77,7 @@ export function ChatsSectionRows() {
         <li>
           <Link
             {...at.chats()}
-            className="flex h-[26px] items-center rounded-sm pl-[48px] text-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent"
+            className="flex h-[30px] items-center rounded-sm pl-[48px] text-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent"
           >
             All chats
           </Link>

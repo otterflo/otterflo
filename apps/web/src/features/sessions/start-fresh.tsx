@@ -36,7 +36,7 @@ export function StartFreshLabel({ kind }: { kind: "chat" | "task" }) {
     <>
       <HugeiconsIcon icon={StartFreshIcon} strokeWidth={1.6} className="size-[15px] text-foreground" />
       <span className="flex min-w-0 flex-col gap-px">
-        <span className="text-sm leading-4.5 font-medium text-foreground">{copy.item}</span>
+        <span className="text-sm leading-5 font-medium text-foreground">{copy.item}</span>
         <span className="text-xs leading-4 whitespace-nowrap text-muted-foreground">{copy.itemNote}</span>
       </span>
     </>

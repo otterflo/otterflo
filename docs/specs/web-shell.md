@@ -8,7 +8,7 @@ How a screen joins the web app (`apps/web`). The shell draws the frame from the 
 ┌──────────┬─ Side panel header ─┬─ Pane headers (chat, tab bar, page) ──────┐
 │ Otter    │ Title · ··· 🔍 ▯    │                                           │
 │ Activity │ Side panel          │ Main view                                 │
-│ bar (60) │ (260)               │                                           │
+│ bar (60) │ (280)               │                                           │
 ├ Status bar: sync · runner                          agent at work · presence ┤
 ```
 
@@ -63,7 +63,7 @@ An item opens in the activity the person is in when that activity can show it, o
 
 ### Side panels
 
-The side panel is a 260px column on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
+The side panel is a 280px column (by default; people resize it) on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
 
 ```tsx
 <SidebarHeader>

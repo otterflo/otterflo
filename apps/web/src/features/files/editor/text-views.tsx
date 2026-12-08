@@ -45,7 +45,7 @@ export function TextEditor({
       spellCheck={false}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
-      className="min-h-0 w-full flex-1 resize-none bg-background px-7 pt-2 pb-24 font-mono text-[13px] leading-5 text-foreground outline-none [tab-size:4] selection:bg-primary/25 dark:selection:bg-primary/60"
+      className="min-h-0 w-full flex-1 resize-none bg-background px-7 pt-2 pb-24 font-mono text-sm leading-5 text-foreground outline-none [tab-size:4] selection:bg-primary/25 dark:selection:bg-primary/60"
     />
   );
 }
@@ -67,7 +67,7 @@ export const CodeView = memo(function CodeView({ text, hunks = [] }: { text: str
   const gutter = String(shown.length).length;
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto pt-2 pb-24 font-mono text-[13px] leading-5">
+    <div className="min-h-0 flex-1 overflow-auto pt-2 pb-24 font-mono text-sm leading-5">
       {shown.map((line, index) => {
         const number = index + 1;
         const hunk = marks.get(number);

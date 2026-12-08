@@ -27,7 +27,7 @@ export function KeepAwakeControl({
     <div className="flex flex-col gap-[5px]">
       <span className="text-xs text-muted-foreground">Keep this Mac awake for runs</span>
       <Select value={value} items={Object.fromEntries(KEEP_AWAKE_OPTIONS.map((option) => [option.value, option.label]))} onValueChange={(next) => next && onChange?.(next as KeepAwake)} disabled={disabled || !onChange}>
-        <SelectTrigger aria-label="Keep this Mac awake for runs" className="h-[26px] w-fit min-w-[200px] rounded-sm text-[13px]">
+        <SelectTrigger aria-label="Keep this Mac awake for runs" className="h-[26px] w-fit min-w-[200px] rounded-sm text-sm">
           <SelectValue>{(current: KeepAwake) => keepAwakeLabel(current)}</SelectValue>
         </SelectTrigger>
         <SelectContent>

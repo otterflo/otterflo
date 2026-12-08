@@ -71,7 +71,7 @@ export function WhereMenuGroup({
             disabled={Boolean(option.reason)}
             className={cn(
               "gap-2",
-              option.reason && "h-auto min-h-[26px] py-1 data-disabled:opacity-100",
+              option.reason && "h-auto min-h-[30px] py-1 data-disabled:opacity-100",
               option.where === value && !option.reason && "bg-tint data-highlighted:bg-tint-hover",
             )}
           >
@@ -116,7 +116,7 @@ export function WhereList({
               aria-disabled={option.reason ? true : undefined}
               onClick={() => !option.reason && onChange(option.where)}
               className={cn(
-                "relative flex min-h-[26px] shrink-0 items-center gap-2 rounded-sm pr-8 pl-1.5 text-left text-sm outline-none transition-colors",
+                "relative flex min-h-[30px] shrink-0 items-center gap-2 rounded-sm pr-8 pl-1.5 text-left text-sm outline-none transition-colors",
                 option.reason ? "cursor-not-allowed py-1" : selected ? "bg-tint focus-visible:bg-tint-hover" : "hover:bg-accent focus-visible:bg-accent",
               )}
             >
@@ -175,7 +175,7 @@ export function WhereSelect({
             key={option.where}
             value={option.where}
             disabled={Boolean(option.reason)}
-            className={cn(option.reason && "h-auto min-h-[26px] py-1 data-disabled:opacity-100")}
+            className={cn(option.reason && "h-auto min-h-[30px] py-1 data-disabled:opacity-100")}
           >
             <WhereOptionLabel option={option} selected={option.where === value} />
             {option.reason ? <BlockedIcon /> : null}

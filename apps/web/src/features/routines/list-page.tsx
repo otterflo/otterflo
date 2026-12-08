@@ -487,7 +487,7 @@ function TemplateCard({ template, number, teamId }: { template: ReturnType<typeo
         <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", look.tile)}>
           <HugeiconsIcon icon={look.icon} strokeWidth={1.6} aria-hidden className="size-5" />
         </span>
-        <span className="flex-1 text-[14px] leading-5 font-semibold text-foreground">{template.name}</span>
+        <span className="flex-1 text-[15px] leading-[22px] font-semibold text-foreground">{template.name}</span>
         <Kbd aria-hidden variant="quiet" size="sm">
           {number}
         </Kbd>

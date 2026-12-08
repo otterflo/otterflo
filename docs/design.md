@@ -71,7 +71,7 @@ People editing together each get one of eight colors, by the index the storage s
 The halftone sea (`HalftoneSea` in `packages/ui`) is Otterflo's mark for "an agent is working", here, now, and it means nothing else:
 
 - One meaning only: never a texture, a divider, a background or a loader for data.
-- Small and contained, never behind text: `glyph` (16×12) in an icon's slot, `row` (22×12) beside 12px text, `icon` (22×16) on the activity bar, `header` (34×18) in a header or banner, `frame` (64×28) beside an artboard's name on the design canvas.
+- Small and contained, never behind text: `glyph` (16×12) in an icon's slot, `row` (22×12) beside 13px text, `icon` (22×16) on the activity bar, `header` (34×18) in a header or banner, `frame` (64×28) beside an artboard's name on the design canvas.
 - The agent blue while working (`--sea`: the primary in light, the lighter link blue in dark, so the dots read on navy; in another color theme, that theme's). Flat and gray when done. Words that sit with a working sea in a strip, chip or status line are ink, like agents' names (shared components: `TaskCard`, `TaskList`, `RunRow`, the status bar); a few feature screens still use the tint foreground there and move over as they are touched.
 - A run at work with nothing more exact to say shows its otter word instead of "Working" ("Paddling", "Paddling for 42s · $0.04"): one of 32, picked from the run's id, so everyone watching sees the same word (`apps/web/src/features/chats/working-words.ts`). Labels that say more stay: "Thinking", a step's name, "Waiting for you", "Worked for 1m 12s". Screen readers hear "Working".
 - A run waiting for the person keeps its sea, and its words turn amber (the warning color). The Running item's one badge is amber then.
@@ -176,36 +176,38 @@ Selection never changes weight. A selected row, tab, menu item or activity shows
 
 ## Sizes and density
 
-The product UI is dense, like a code editor, so the space goes to content. Marketing pages use their own, larger scale.
+The product UI follows Notion's proportions: 14px body text, 13px for what's secondary, and 11px only where it must be tiny. It stays compact, so the space goes to content. Marketing pages use their own, larger scale. The sizes are the Tailwind tokens in `packages/ui/src/styles/globals.css` (`text-2xs` 11/14, `text-xs` 13/18, `text-sm` 14/20, `text-md` 16/22, `text-lg` 20/28); components use the tokens, not pixel sizes.
 
 ### Web and desktop
 
 | Role | Size |
 |---|---|
-| Body, table and tree text | 13px, line height 18px |
-| Long-form reading text: agent answers in chat, document bodies in previews | 13px, line height 20px |
-| Secondary text and metadata | 12px, line height 16px |
-| Badges, keyboard hints, tiny labels | 11px, line height 14px |
-| Panel and section titles | 13px semibold |
-| Dialog titles | 15px semibold |
-| Settings page titles | 18px semibold |
+| Body: the side panel, tabs, menus, list and table rows, settings, chat messages, the ask box | 14px, line height 20px (`text-sm`) |
+| Secondary text and metadata | 13px, line height 18px (`text-xs`) |
+| Tiny badges and counts, key chips | 11px, line height 14px (`text-2xs`) |
+| Activity bar names | 10px |
+| Panel and section titles | 14px semibold |
+| Dialog titles | 16px semibold (`text-md`) |
+| Settings page titles | 20px semibold (`text-lg`) |
 | Sign-in and onboarding headings | 20–22px semibold |
-| Document headings in previews | H1 20px, H2 15px, H3 13px semibold |
+| Document headings in previews | H1 16px, H2 and H3 14px semibold |
 | Documents in the page editor | See "Documents" |
 
 | Control | Height | Label | Radius |
 |---|---|---|---|
-| Button, default | 28px | 13px medium, 10px side padding | 8px |
-| Button, small | 24px | 12px medium, 8px side padding | 6px |
-| Button, large (sign-in and onboarding only) | 32px | 13px medium | 10px |
+| Button, default | 28px | 14px medium, 10px side padding | 8px |
+| Button, small | 24px | 13px medium, 8px side padding | 6px |
+| Button, large (sign-in and onboarding only) | 32px | 14px medium | 10px |
 | Icon button | 28px (16px icon), small 24px (14px icon) | | 8px, small 6px |
-| Input and select in the app | 28px | 13px | 8px |
-| Input in forms (settings, sign-in) | 32px | 13px | 10px |
-| File tree row | 26px, 14–16px icons | 13px | 6px |
-| Table and list row | 34–36px | 13px | |
+| Input and select in the app | 28px | 14px | 8px |
+| Input in forms (settings, sign-in) | 32px | 14px | 10px |
+| File tree row, side panel row, settings navigation | 30px, 14–16px icons | 14px | 6px |
+| Menu and select item | 30px | 14px | 6px |
+| Side panel | 280px by default (people resize it, 200–480) | | |
+| Table and list row | 34–36px | 14px | |
 | Top row (side panel header, chat header; no title bar) | 32px | | |
 | Tab bar | 32px | | |
-| Status bar | 22px | 12px | |
+| Status bar | 22px | 13px | |
 | Activity bar | 60px wide, 52px items, 24px icons over 10px names | | 10px |
 
 ### Mobile (iOS)
@@ -279,21 +281,21 @@ Base UI differs from the Radix-era shadcn:
 
 ## Documents
 
-The page editor (`apps/web/src/features/files/editor/page/page.css`; Paper "Document components · spec", the tightened column) uses one scale, about 1.2× a step, with spacing on a 4px grid. The text column is at most 680px (about 75 characters).
+The page editor (`apps/web/src/features/files/editor/page/page.css`) follows Notion's proportions on a 4px grid, with the block design of Paper "Document components · spec". The text column is at most 720px (about 80 characters).
 
 | Block | Size / line | Weight | Space above / below |
 |---|---|---|---|
-| Title (H1) | 30/38, −0.02em | 700 | 24 / 8 |
-| H2 | 22/30, −0.015em | 600 | 24 / 8 |
-| H3 | 18/26, −0.01em | 600 | 16 / 4 |
-| H4–H6 | 15/24 | 600 | 12 / 4 |
-| Body | 15/24 | 400, bold 600 | 4 / 4 |
-| Small: tables, captions | 13/20 | | |
-| Code, inline and block | Geist Mono 13px (blocks 13/20) | | on Mist, one gray for both |
+| Title (H1) | 32/40, −0.02em | 700 | 32 / 8 |
+| H2 | 24/32, −0.015em | 600 | 28 / 8 |
+| H3 | 20/28, −0.01em | 600 | 24 / 4 |
+| H4–H6 | 16/24 | 600 | 24 / 4 |
+| Body, and lists, quotes and callout text | 16/24 | 400, bold 600 | 4 / 4 (8 between paragraphs) |
+| Small: tables, captions, callout labels | 14/20 | | |
+| Code, inline and block | Geist Mono 14px (blocks 14/20) | | on Mist, one gray for both |
 
 - Lists: a 22px column; bullets are 5px ink dots and numbers are ink too, so the markers match.
-- Callouts: tinted (see "Callouts"), radius 8, padding 10 / 14 / 12, a 15px icon and the label (13/18 semibold) in the callout's color, 4px over the text.
-- Images: radius 8 and a 1px border; the Markdown title (`![alt](photo.png "Caption")`) shows as the caption, 13/20 muted, 8px under the image. The alt text is for screen readers only.
+- Callouts: tinted (see "Callouts"), radius 8, padding 10 / 14 / 12, a 16px icon and the label (14/20 semibold) in the callout's color, 4px over the text at the body size.
+- Images: radius 8 and a 1px border; the Markdown title (`![alt](photo.png "Caption")`) shows as the caption, 14/20 muted, 8px under the image. The alt text is for screen readers only.
 - An agent's change waiting for review: see "Agents".
 
 ## Density

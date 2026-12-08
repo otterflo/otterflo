@@ -28,9 +28,9 @@ import { SidebarLeftIcon } from "@hugeicons/core-free-icons"
 
 /*
  * Side panel (Paper boards 03 and W13): the sidebar gray with a hairline, 260 wide.
- * Panel header 32 with a 13px semibold title. Rows are 26 high at 13px with 16px muted icons
+ * Panel header 32 with a 14px semibold title. Rows are 30 high at 14px with 16px muted icons
  * and radius 6 (rows that stack edge to edge take one step less). The selected row is the
- * blue tint with blue text. Section labels are 12px gray, sentence case.
+ * blue tint with blue text. Section labels are 13px gray, sentence case.
  */
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
@@ -347,7 +347,7 @@ function SidebarHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** A panel title in the header: 13px semibold, 6px from the row's edge. */
+/** A panel title in the header: 14px semibold, 6px from the row's edge. */
 function SidebarTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -412,7 +412,7 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** A section label: 30 high, 12px medium gray, sitting on its rows. */
+/** A section label: 30 high, 13px medium gray, sitting on its rows. */
 function SidebarGroupLabel({
   className,
   render,
@@ -506,9 +506,9 @@ const sidebarMenuButtonVariants = cva(
         outline: "border border-sidebar-border bg-background hover:border-border-focus",
       },
       size: {
-        /** 26: tree and nav rows. */
-        default: "h-[26px] pr-2 pl-1.5 text-sm",
-        /** 24: dense rows at 12px. */
+        /** 30: tree and nav rows. */
+        default: "h-[30px] pr-2 pl-1.5 text-sm",
+        /** 24: dense rows at 13px. */
         sm: "h-6 pr-2 pl-1.5 text-xs",
         /** 32: switchers and the user row. */
         lg: "h-8 rounded-md pr-2 pl-1.5 text-sm",
@@ -605,7 +605,7 @@ function SidebarMenuAction({
   })
 }
 
-/** A count at the right of a row: 12px gray, blue on the selected row. */
+/** A count at the right of a row: 13px gray, blue on the selected row. */
 function SidebarMenuBadge({
   className,
   ...props
@@ -639,7 +639,7 @@ function SidebarMenuSkeleton({
     <div
       data-slot="sidebar-menu-skeleton"
       data-sidebar="menu-skeleton"
-      className={cn("flex h-[26px] items-center gap-2 rounded-sm px-1.5", className)}
+      className={cn("flex h-[30px] items-center gap-2 rounded-sm px-1.5", className)}
       {...props}
     >
       {showIcon && (
@@ -706,7 +706,7 @@ function SidebarMenuSubButton({
     props: mergeProps<"a">(
       {
         className: cn(
-          "peer/menu-button flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm pr-2 pl-1.5 text-sidebar-foreground outline-hidden transition-colors group-data-[collapsible=icon]:hidden group-has-data-[sidebar=menu-badge]/menu-sub-item:pr-8 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:h-[26px] data-[size=md]:text-sm data-[size=sm]:h-6 data-[size=sm]:text-xs data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-tint-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-tint-foreground",
+          "peer/menu-button flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm pr-2 pl-1.5 text-sidebar-foreground outline-hidden transition-colors group-data-[collapsible=icon]:hidden group-has-data-[sidebar=menu-badge]/menu-sub-item:pr-8 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:h-[30px] data-[size=md]:text-sm data-[size=sm]:h-6 data-[size=sm]:text-xs data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-tint-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-tint-foreground",
           className
         ),
       },

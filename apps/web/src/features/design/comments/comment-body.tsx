@@ -9,7 +9,7 @@ import { commentMentions, type DesignComment } from "./threads";
 export function CommentBody({ comment, nameOf }: { comment: Pick<DesignComment, "body" | "mentions">; nameOf: (ref: MentionRef) => string | null }) {
   const listed = new Map(commentMentions(comment).map((mention) => [`${mention.type}:${mention.id}`, mention.name ?? null]));
   return (
-    <p className="text-sm leading-[18px] break-words whitespace-pre-wrap text-foreground">
+    <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
       {parseBody(comment.body).map((segment, index) =>
         segment.type === "text" ? (
           <Fragment key={index}>{segment.text}</Fragment>

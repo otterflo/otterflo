@@ -264,7 +264,7 @@ function PageEditorView({
       <div ref={scroller} className="otterflo-page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div
           ref={surface}
-          className={cn("relative mx-auto flex w-full max-w-[816px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
+          className={cn("relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
           onMouseDown={(event) => {
             // A click below the last block puts the caret at the end, as in a page.
             if (event.target === event.currentTarget && editor && canEdit) {

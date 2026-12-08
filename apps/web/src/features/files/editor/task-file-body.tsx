@@ -456,7 +456,7 @@ function GrowingTextarea({
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       className={cn(
-        "block w-full resize-none overflow-hidden bg-transparent font-mono text-[13px] leading-[21px] outline-none selection:bg-primary/25 dark:selection:bg-primary/60 [tab-size:4]",
+        "block w-full resize-none overflow-hidden bg-transparent font-mono text-sm leading-[21px] outline-none selection:bg-primary/25 dark:selection:bg-primary/60 [tab-size:4]",
         !wrap && "overflow-x-auto whitespace-pre",
         className,
       )}

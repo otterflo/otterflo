@@ -308,7 +308,7 @@ function QuickCreateDialog({
             onChange={(event) => setDescription(event.target.value)}
             placeholder="What should be done? Markdown works: - [ ] makes a checklist."
             aria-label="Description"
-            className="field-sizing-content min-h-[88px] w-full resize-none rounded-lg border border-input bg-field px-2.5 py-2 font-mono text-[13px] leading-5 text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground focus-visible:border-border-focus"
+            className="field-sizing-content min-h-[88px] w-full resize-none rounded-lg border border-input bg-field px-2.5 py-2 font-mono text-sm leading-5 text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground focus-visible:border-border-focus"
           />
         ) : null}
         <div className="flex flex-wrap items-center gap-1.5">

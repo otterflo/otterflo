@@ -60,7 +60,7 @@ export function FormulaBar({
           onChange={(event) => onChange?.(event.target.value)}
           onKeyDown={onKeyDown}
           onBlur={onBlur}
-          className="h-full min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-[5px] pr-3 text-sm leading-[18px] whitespace-pre text-foreground caret-tint-foreground outline-none"
+          className="h-full min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-[5px] pr-3 text-sm leading-5 whitespace-pre text-foreground caret-tint-foreground outline-none"
         />
       ) : (
         <span className="min-w-0 flex-1 truncate pr-3 text-sm text-muted-foreground">{value}</span>

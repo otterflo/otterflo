@@ -1,9 +1,9 @@
 /*
  * The page's blocks (Paper "Document components · spec", the tightened column; docs/design.md,
  * "Documents"). Every color is an app token (packages/ui/src/styles/globals.css), so dark mode and
- * the color themes follow. One scale, about 1.2× a step: title 30/38 bold, H2 22/30, H3 18/26,
- * H4–H6 15/24, body 15/24, small 13/20 (tables, captions), code 13px. Spacing on a 4px grid. One
- * gray (muted) for inline and block code. The text column is at most 680px (page-editor.tsx).
+ * the color themes follow. Notion's proportions on a 4px grid: title 32/40 bold, H2 24/32, H3
+ * 20/28, H4–H6 16/24, body 16/24, small 14/20 (tables, captions), code 14px. One gray (muted) for
+ * inline and block code. The text column is at most 720px (page-editor.tsx).
  * Mono only for code and raw source. No focus rings.
  */
 
@@ -12,7 +12,7 @@
   z-index: 1;
   outline: none;
   color: var(--foreground);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 24px;
   white-space: pre-wrap;
   word-wrap: break-word;
@@ -44,11 +44,11 @@
 }
 
 .otterflo-page .page-prose h1 {
-  font-size: 30px;
-  line-height: 38px;
+  font-size: 32px;
+  line-height: 40px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  padding: 24px 0 8px;
+  padding: 32px 0 8px;
 }
 
 .otterflo-page .page-prose > h1:first-child {
@@ -56,28 +56,28 @@
 }
 
 .otterflo-page .page-prose h2 {
-  font-size: 22px;
-  line-height: 30px;
+  font-size: 24px;
+  line-height: 32px;
   font-weight: 600;
   letter-spacing: -0.015em;
-  padding: 24px 0 8px;
+  padding: 28px 0 8px;
 }
 
 .otterflo-page .page-prose h3 {
-  font-size: 18px;
-  line-height: 26px;
+  font-size: 20px;
+  line-height: 28px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  padding: 16px 0 4px;
+  padding: 24px 0 4px;
 }
 
 .otterflo-page .page-prose h4,
 .otterflo-page .page-prose h5,
 .otterflo-page .page-prose h6 {
-  font-size: 15px;
+  font-size: 16px;
   line-height: 24px;
   font-weight: 600;
-  padding: 12px 0 4px;
+  padding: 24px 0 4px;
 }
 
 .otterflo-page .page-prose > :first-child {
@@ -102,7 +102,7 @@
 
 .otterflo-page .page-prose code {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
   border-radius: 4px;
   background: var(--muted);
   padding: 1px 4px;
@@ -243,7 +243,7 @@
 
 /*
  * Callouts: a light fill of their own color, no rule at the side; radius 8, padding 10 14 12. The
- * 15px icon and the label (13/18 semibold) are in the callout's color, the text in ink.
+ * 16px icon and the label (14/20 semibold) are in the callout's color, the text in ink at the body size.
  */
 .otterflo-page .page-callout {
   /* The tint's own text color: the primary in light, a lighter blue on the dark tint. */
@@ -260,10 +260,10 @@
 .otterflo-page .page-callout::before {
   content: "Note";
   display: block;
-  padding-left: 21px;
+  padding-left: 22px;
   margin-bottom: 4px;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   color: var(--callout);
   user-select: none;
@@ -273,9 +273,9 @@
   content: "";
   position: absolute;
   left: 14px;
-  top: 11.5px;
-  width: 15px;
-  height: 15px;
+  top: 12px;
+  width: 16px;
+  height: 16px;
   background: var(--callout);
   mask: var(--callout-icon) center / contain no-repeat;
   pointer-events: none;
@@ -361,7 +361,7 @@
   padding: 0 10px;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   text-align: left;
   vertical-align: middle;
@@ -414,7 +414,7 @@
   margin: 0;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--foreground);
 }
@@ -434,7 +434,7 @@
 
 .otterflo-page .page-raw-inline {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted-foreground);
   border-radius: 4px;
   background: var(--muted);
@@ -469,7 +469,7 @@
 .otterflo-page .page-image-caption {
   display: block;
   margin-top: 8px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--muted-foreground);
   white-space: normal;
@@ -482,7 +482,7 @@
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted-foreground);
 }
 
@@ -569,15 +569,15 @@
 }
 
 /* The tile sits by the line, whatever the block's own top padding. */
-.otterflo-page .page-prose h1.page-agent-change::after { top: 33px; }
-.otterflo-page .page-prose h2.page-agent-change::after { top: 29px; }
-.otterflo-page .page-prose h3.page-agent-change::after { top: 19px; }
-.otterflo-page .page-prose :is(h4, h5, h6).page-agent-change::after { top: 14px; }
+.otterflo-page .page-prose h1.page-agent-change::after { top: 42px; }
+.otterflo-page .page-prose h2.page-agent-change::after { top: 34px; }
+.otterflo-page .page-prose h3.page-agent-change::after { top: 28px; }
+.otterflo-page .page-prose :is(h4, h5, h6).page-agent-change::after { top: 26px; }
 .otterflo-page .page-prose li.page-agent-change::after { top: 4px; }
 .otterflo-page .page-prose ol > li.page-agent-change::after { left: -52px; }
 .otterflo-page .page-prose .page-code.page-agent-change::after { top: 8px; }
-.otterflo-page .page-prose > h1.page-agent-change:first-child::after { top: 9px; }
-.otterflo-page .page-prose > h2.page-agent-change:first-child::after { top: 5px; }
+.otterflo-page .page-prose > h1.page-agent-change:first-child::after { top: 10px; }
+.otterflo-page .page-prose > h2.page-agent-change:first-child::after { top: 6px; }
 
 .otterflo-page tr.page-agent-change > :last-child::after {
   left: auto;

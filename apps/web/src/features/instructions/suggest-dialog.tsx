@@ -75,7 +75,7 @@ function SuggestForm({ workspaceId, target, onClose }: { workspaceId: string; ta
             autoFocus
             value={content}
             onChange={(event) => setContent(event.target.value)}
-            className="max-h-[320px] min-h-[180px] font-mono text-[13px] leading-5"
+            className="max-h-[320px] min-h-[180px] font-mono text-sm leading-5"
           />
           <FieldDescription className={cn("tabular-nums", count.over && "font-medium text-destructive")}>{count.text} characters</FieldDescription>
         </Field>

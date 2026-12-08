@@ -55,7 +55,7 @@ export function CantSyncRows({ row, root, onReveal }: { row: FolderRow; root: st
           <span role="cell" className="flex min-w-0 grow items-center gap-2">
             <HugeiconsIcon icon={FileBlockIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-warning" />
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] leading-[18px]">{baseName(item.path)}</span>
+              <span className="truncate text-sm">{baseName(item.path)}</span>
               <span className="text-xs text-muted-foreground">{cantSyncLine(item)}</span>
             </span>
           </span>
@@ -81,7 +81,7 @@ export function AgentFilesProblem({ drive }: { drive: DesktopDrive }) {
     <div role="alert" className="flex items-center gap-2.5 rounded-xl border border-warning/30 bg-warning/[0.06] px-4 py-3">
       <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-4 shrink-0 text-warning" />
       <div className="flex min-w-0 grow flex-col gap-0.5">
-        <span className="text-[13px] leading-[18px] font-medium">{problem}</span>
+        <span className="text-sm font-medium">{problem}</span>
         <span className="text-xs text-muted-foreground">
           Otterflo writes AGENTS.md, CLAUDE.md and the agents’ files here, read only, and puts them back when they change. It stopped putting this one back until
           its next update, so an app or a script on this Mac may be changing it.

@@ -237,7 +237,7 @@ export function SearchPage() {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
-            className="h-full min-w-0 flex-1 bg-transparent text-[15px] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+            className="h-full min-w-0 flex-1 bg-transparent text-md text-foreground outline-none placeholder:text-muted-foreground"
           />
           {draft ? (
             // While an answer runs, Esc stops it (its Stop button); then Esc clears.
@@ -629,7 +629,7 @@ function NoResults({
     <div className="flex flex-1 flex-col items-center justify-center gap-4 pb-18 text-center">
       <EmptyMark />
       <div className="flex flex-col items-center gap-1">
-        <p className="text-[15px] leading-5 font-semibold text-foreground">
+        <p className="text-md font-semibold text-foreground">
           {what}
           {where} {verb} “{q}”
         </p>

@@ -133,7 +133,7 @@ export function PluginPicker({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Start when something happens in…"
-            className="h-full min-w-0 flex-1 bg-transparent text-[13px] leading-4.5 text-foreground outline-none placeholder:text-muted-foreground"
+            className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
           />
           <span className="shrink-0 text-2xs text-muted-foreground">Plugins {folder?.name ?? "this folder"} can use</span>
         </div>
@@ -171,7 +171,7 @@ export function PluginPicker({
                       >
                         <ProviderTile provider={account.provider} name={account.providerName} size={28} />
                         <span className="flex min-w-0 flex-1 flex-col">
-                          <span className={cn("truncate text-[13px] leading-4.5 text-foreground", on && "font-medium")}>{account.handle}</span>
+                          <span className={cn("truncate text-sm text-foreground", on && "font-medium")}>{account.handle}</span>
                           <span className="truncate text-2xs text-muted-foreground">{account.usable ? account.line : account.why}</span>
                         </span>
                         {on ? <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.25} aria-hidden className="size-3 shrink-0 text-primary" /> : null}
@@ -207,7 +207,7 @@ export function PluginPicker({
                         <HugeiconsIcon icon={eventIcon(event.event)} strokeWidth={1.75} aria-hidden className="size-3.75 text-foreground" />
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-[13px] leading-4.5 text-foreground group-hover:font-medium group-focus-visible:font-medium">{event.label}</span>
+                        <span className="truncate text-sm text-foreground group-hover:font-medium group-focus-visible:font-medium">{event.label}</span>
                         <span className="truncate text-2xs text-muted-foreground">{event.hint}</span>
                       </span>
                       <span className="hidden h-4.5 items-center rounded-[4px] bg-muted px-1 text-2xs font-medium text-muted-foreground group-hover:flex group-focus-visible:flex">↵</span>
@@ -234,7 +234,7 @@ export function PluginPicker({
   );
 }
 
-const PILL = "flex h-7 items-center gap-1.5 rounded-md border border-border bg-background text-[13px] leading-4.5 text-foreground outline-none hover:bg-accent focus-visible:border-border-focus aria-expanded:border-border-focus";
+const PILL = "flex h-7 items-center gap-1.5 rounded-md border border-border bg-background text-sm text-foreground outline-none hover:bg-accent focus-visible:border-border-focus aria-expanded:border-border-focus";
 
 /** W153's card: a plugin trigger with its account and event, its conditions, the preview and the batch note. */
 export function PluginTriggerCard({
@@ -266,7 +266,7 @@ export function PluginTriggerCard({
         <span className="flex size-5.5 shrink-0 items-center justify-center rounded-sm border border-border bg-muted">
           <HugeiconsIcon icon={PLUGIN_ICON} strokeWidth={2} aria-hidden className="size-3.25 text-foreground" />
         </span>
-        <span className="text-[13px] leading-4.5 font-medium text-foreground">Plugin</span>
+        <span className="text-sm font-medium text-foreground">Plugin</span>
         <button
           type="button"
           onClick={() => onChange({ ...draft, open: !draft.open })}
@@ -373,7 +373,7 @@ export function PluginTriggerCard({
 function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="w-14 shrink-0 text-[13px] leading-4.5 text-muted-foreground">{label}</span>
+      <span className="w-14 shrink-0 text-sm text-muted-foreground">{label}</span>
       {children}
     </div>
   );
@@ -411,9 +411,9 @@ function ConditionLine({
   const domain = condition.op === "at" || condition.op === "not_at";
   return (
     <div className="flex items-center gap-2">
-      <span className="w-14 shrink-0 text-[13px] leading-4.5 text-muted-foreground">{label}</span>
+      <span className="w-14 shrink-0 text-sm text-muted-foreground">{label}</span>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<button type="button" aria-label="Field" className="flex h-7 items-center gap-1 rounded-md border border-border bg-muted px-2 text-[13px] leading-4.5 font-medium text-foreground outline-none hover:bg-accent focus-visible:border-border-focus" />}>
+        <DropdownMenuTrigger render={<button type="button" aria-label="Field" className="flex h-7 items-center gap-1 rounded-md border border-border bg-muted px-2 text-sm font-medium text-foreground outline-none hover:bg-accent focus-visible:border-border-focus" />}>
           {spec.label}
           <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3 text-muted-foreground" />
         </DropdownMenuTrigger>

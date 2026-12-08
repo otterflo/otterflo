@@ -241,7 +241,7 @@ function AgentRow({
         <span role="cell" className="flex min-w-0 flex-1 items-center gap-2.5">
           <AgentLogo agent={{ id: agent.id, logo: agentLogoName(agent.id) }} size={20} className={cn(!agent.found && !agent.on && "opacity-60")} />
           <span className="flex min-w-0 flex-col">
-            <span className="truncate text-[13px] leading-[18px] font-medium text-foreground">{agent.name}</span>
+            <span className="truncate text-sm font-medium text-foreground">{agent.name}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <span className="shrink-0">{agentFoundLine(agent)}</span>
               {!agent.found ? (
@@ -306,7 +306,7 @@ function MovedRow({
     <div className="flex items-start gap-3 border-t border-border bg-[#FBFAFF] px-4 py-3 dark:bg-tint/40">
       <HugeiconsIcon icon={FileImportIcon} strokeWidth={1.6} aria-hidden className="mt-px size-[18px] shrink-0 text-primary" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-[13px] leading-[18px] text-foreground">{file.message}</span>
+        <span className="text-sm text-foreground">{file.message}</span>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <code className="truncate font-mono text-[11px]">{file.to}</code>
           {canReveal ? (
