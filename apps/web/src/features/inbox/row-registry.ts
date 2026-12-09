@@ -1,5 +1,6 @@
 import { cloudInboxRows } from "@/features/cloud/inbox-rows";
 import { instructionsInboxRows } from "@/features/instructions/inbox-rows";
+import { memoryInboxRowKind } from "@/features/memory/inbox-rows";
 import { pluginRequestInboxRows } from "@/features/plugins/inbox-rows";
 import { runPlaceInboxRows } from "@/features/run-locations/run-place-rows";
 import { routineInboxRows } from "@/features/routines/inbox-rows";
@@ -21,6 +22,7 @@ export const INBOX_ROW_KINDS: readonly InboxRowKind[] = [
   cloudInboxRows,
   runPlaceInboxRows,
   instructionsInboxRows,
+  memoryInboxRowKind,
   pluginRequestInboxRows,
   agentsInboxRows,
   mergeAllInboxRows,

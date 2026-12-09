@@ -84,7 +84,7 @@ export function rowPerson(memory: Pick<Memory, "confirmedBy" | "addedBy">): { us
 }
 
 const NUMBERS = /\d+(?:[.,:]\d+)*/g;
-const MONTH_WORDS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi;
+const MONTH_WORDS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/gi;
 
 /**
  * Whether an edit changed the fact rather than corrected its words ("Edit"): the dates or numbers

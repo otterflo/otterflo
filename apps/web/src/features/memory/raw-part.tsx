@@ -1,0 +1,172 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Textarea } from "@otterflo/ui/components/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { Copy01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { isApiError } from "@/lib/http/errors";
+import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { nodeAtPath } from "@/lib/tree/tree-state";
+import { canManageWorkspace } from "@/features/settings/permissions";
+import { memoryPartsQuery, useMemoryMutation, workspaceMemoryFileQuery } from "./api";
+import { memoryFileText, partsFor, type GuidePlace } from "./model";
+import type { MemoryPart } from "./types";
+
+/*
+ * For Agents (contracts/memory.md, "For Agents"; Paper 3WVW-0): under each part's raw notes, its
+ * MEMORY.md as the file has it, metadata comments included, read only, with Copy. The
+ * workspace's own file has Edit for owners and admins: a raw editor that saves on its version.
+ */
+
+/** A part's MEMORY.md raw: the right column of the part's card. */
+export function RawPartMemory({ workspaceId, place }: { workspaceId: string; place: GuidePlace }) {
+  if (place.scope === "workspace") return <RawWorkspaceMemory workspaceId={workspaceId} />;
+  return <RawFileMemory workspaceId={workspaceId} place={place} />;
+}
+
+function Column({ path, text, loading, action }: { path: string; text: string | null; loading?: boolean; action?: ReactNode }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text ?? "");
+      toast.success("Copied what Otterflo remembers here");
+    } catch {
+      toast.error("Couldn't copy it");
+    }
+  };
+  return (
+    <div className="flex min-w-0 flex-col">
+      <div className="flex min-h-8 items-center gap-2 pt-1.5 pr-2 pl-3.5">
+        <span className="text-xs text-muted-foreground">What Otterflo remembers</span>
+        <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/80">{path}</code>
+        {action}
+        {text ? (
+          <Tooltip>
+            <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Copy what Otterflo remembers here" onClick={() => void copy()} />}>
+              <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.5} />
+            </TooltipTrigger>
+            <TooltipContent>Copy</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </div>
+      {loading ? (
+        <div className="flex flex-col gap-2 px-3.5 pt-1 pb-3.5" aria-busy="true">
+          <Skeleton className="h-2.5 w-40" />
+          <Skeleton className="h-2.5 w-56" />
+        </div>
+      ) : text?.trim() ? (
+        <pre className="max-h-[420px] overflow-auto px-3.5 pt-1 pb-3 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-foreground">{text}</pre>
+      ) : (
+        <p className="px-3.5 pt-1 pb-3 text-sm text-muted-foreground/60">Nothing remembered yet.</p>
+      )}
+    </div>
+  );
+}
+
+/** A teamspace's, a project's or the person's own: the file through storage, else written from its rows. */
+function RawFileMemory({ workspaceId, place }: { workspaceId: string; place: Exclude<GuidePlace, { scope: "workspace" }> }) {
+  const parts = useQuery({ ...memoryPartsQuery(workspaceId), retry: false });
+  const { own, projects } = partsFor(parts.data?.parts, place);
+  if (parts.isPending) return <Column path={place.scope === "personal" ? "/Private/MEMORY.md" : "MEMORY.md"} text={null} loading />;
+  if (parts.isError || !own) return <Column path={place.scope === "personal" ? "/Private/MEMORY.md" : "MEMORY.md"} text={null} />;
+  return (
+    <>
+      <FileColumn part={own} />
+      {projects.map((project) => (
+        <div key={project.path} className="border-t border-border">
+          <FileColumn part={project} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+function FileColumn({ part }: { part: MemoryPart }) {
+  const tree = useTreeState();
+  const session = useWorkspaceStorage();
+  const node = nodeAtPath(tree, part.path);
+  const file = node?.kind === "file" ? node : undefined;
+  const text = useQuery({
+    queryKey: ["storage", file?.id ?? "", file?.version ?? 0, "text"],
+    queryFn: async () => (await session!.storage.getText(file!.id)).text,
+    enabled: Boolean(session && file),
+    staleTime: Infinity,
+  });
+  const raw = file && text.data !== undefined ? text.data : memoryFileText(part);
+  return <Column path={part.path} text={raw} loading={Boolean(file) && text.isPending} />;
+}
+
+/** The workspace's own file, stored by Otterflo: Edit for owners and admins, on its version. */
+function RawWorkspaceMemory({ workspaceId }: { workspaceId: string }) {
+  const { workspace } = useActiveWorkspace();
+  const file = useQuery({ ...workspaceMemoryFileQuery(workspaceId), retry: false });
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = useMemoryMutation(workspaceId, (client, input: { content: string; baseVersion: number }) => client.putWorkspaceFile(workspaceId, input.content, input.baseVersion));
+  const canEdit = canManageWorkspace(workspace.role);
+
+  if (draft !== null && file.data) {
+    const commit = () =>
+      save.mutate(
+        { content: draft, baseVersion: file.data.version },
+        {
+          onSuccess: () => {
+            setDraft(null);
+            toast.success("Saved What Otterflo remembers", { description: "Agents read it from their next start." });
+          },
+          onError: (error) =>
+            toast.error(isApiError(error, "conflict") ? "Someone changed it while you edited" : "Couldn't save it", {
+              description: isApiError(error, "conflict") ? "Your text is still here. Copy it, cancel to see theirs, then edit again." : error.message,
+            }),
+        },
+      );
+    return (
+      <div className="flex min-w-0 flex-col gap-2 p-2.5">
+        <div className="flex items-center gap-2 pl-1">
+          <span className="text-xs text-muted-foreground">What Otterflo remembers</span>
+          <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/80">/MEMORY.md</code>
+        </div>
+        <Textarea
+          autoFocus
+          aria-label="What Otterflo remembers for everyone"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              commit();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setDraft(null);
+            }
+          }}
+          className="max-h-[420px] min-h-[160px] font-mono text-[12px] leading-[18px]"
+        />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" shortcut="escape" disabled={save.isPending} onClick={() => setDraft(null)}>
+            Cancel
+          </Button>
+          <Button shortcut="mod+enter" loading={save.isPending} disabled={draft === file.data.content} onClick={commit}>
+            Save
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Column
+      path="/MEMORY.md"
+      text={file.isError ? null : (file.data?.content ?? null)}
+      loading={file.isPending}
+      action={
+        canEdit && file.data ? (
+          <Button variant="ghost" size="sm" className="text-link" onClick={() => setDraft(file.data.content)}>
+            Edit
+          </Button>
+        ) : null
+      }
+    />
+  );
+}

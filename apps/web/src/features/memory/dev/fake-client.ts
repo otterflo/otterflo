@@ -567,3 +567,5 @@ export function renderFile(file: File): string {
 }
 
 export type { World as FakeMemoryWorld };
+/** The demo world over given people and teamspaces, for tests. */
+export { seed as seedFakeMemory };
