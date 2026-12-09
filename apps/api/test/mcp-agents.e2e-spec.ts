@@ -146,11 +146,11 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
       default: 'off',
       takes: ['allowed', 'off'],
     });
-    expect(tools.find((tool) => tool.tool === 'shell')).toMatchObject({ default: 'ask', takes: ['allowed', 'ask', 'off'] });
+    // Commands in a sandbox run by default (Auto); a rewrite of a pushed branch asks.
+    expect(tools.find((tool) => tool.tool === 'shell')).toMatchObject({ default: 'allowed', takes: ['allowed', 'ask', 'off'] });
+    expect(tools.find((tool) => tool.tool === 'git_force_push')).toMatchObject({ group: { id: 'git' }, default: 'ask', takes: ['allowed', 'ask', 'off'] });
     expect(tools.find((tool) => tool.tool === 'read_file')).toMatchObject({ default: 'allowed' });
-    expect((await alex.agent.get(path).expect(200)).body.defaults).toBe(
-      'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people, editing designs and Fix with agent are allowed, and every other tool asks.',
-    );
+    expect((await alex.agent.get(path).expect(200)).body.defaults).toMatch(/^Changes that can be undone are allowed: .*Fetching web pages is off\. Deleting a chat, merging, .* ask\. On a person's Mac, commands and edits outside the drive ask\.$/);
     expect(tools.filter((tool) => tool.group.id === 'read').map((tool) => tool.tool)).toEqual([
       'list_files', 'read_file', 'search_files', 'list_versions', 'search', 'grep_files', 'workspace_map', 'describe_folder', 'list_tasks', 'get_task', 'next_task', 'get_instructions', 'read', 'glob', 'grep', 'skill',
       'list_comments',
@@ -187,11 +187,12 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     };
     // Nothing set: Off, written out, so no runner or runner falls back to Ask.
     expect((await rulesOf({ agent: 'otterflo' })).webfetch).toBe('off');
-    // Full access opens it, as it opens every tool that isn't Off.
-    expect(await rulesOf({ agent: 'otterflo', mode: 'full_access' })).toEqual({ '*': 'allowed' });
+    // Full access opens it, as it opens every tool that isn't Off. Every sandbox tool's rule is written out.
+    const open = { shell: 'allowed', edit: 'allowed', read: 'allowed', webfetch: 'allowed', git_push: 'allowed', git_force_push: 'allowed' };
+    expect(await rulesOf({ agent: 'otterflo', mode: 'full_access' })).toEqual({ '*': 'allowed', ...open });
     // A workspace `*` of Ask can't make it ask.
     await alex.agent.put(rules).send({ tool: '*', rule: 'ask' }).expect(200);
-    expect(await rulesOf({ agent: 'otterflo' })).toEqual({ '*': 'ask', webfetch: 'off' });
+    expect(await rulesOf({ agent: 'otterflo' })).toEqual({ '*': 'ask', webfetch: 'off', shell: 'ask', edit: 'ask', read: 'ask', git_push: 'ask', git_force_push: 'ask' });
     await alex.agent.delete(`${rules}/*`).expect(204);
     // Allowed as set.
     await alex.agent.put(rules).send({ tool: 'webfetch', rule: 'allowed' }).expect(200);
@@ -303,8 +304,8 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
   it('has no approval grants: an X-Otterflo-Approval header with an allowed card does nothing, and the call asks again', async () => {
     await reportWorker('opencode');
     try {
-      // The built-in agent once sent this header when it resumed; no run can now.
-      const { runId, token } = await startedRun();
+      // The built-in agent once sent this header when it resumed; no run can now. In Ask before changes, write_file asks.
+      const { runId, token } = await startedRun({ agent: 'otterflo', mode: 'ask_before_changes' });
       // A card the person allowed, not yet used.
       const approvalId = randomUUID();
       await emit(runId, 'approval.requested', {

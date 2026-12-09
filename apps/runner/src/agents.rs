@@ -394,10 +394,12 @@ pub fn claude_managed_settings(rules: &Rules, servers: &[&str]) -> Value {
     })
 }
 
-/// Codex's modes are coarse: `read-only` asks before edits and network access, and
-/// `workspace-write` edits and runs commands without asking.
+/// Codex's modes are coarse: `read-only` asks before edits and commands, and `workspace-write`
+/// edits and runs commands without asking. It is `workspace-write` when commands and edits are
+/// both Allowed, whatever `webfetch` says: what the sandbox reaches on the network is the
+/// sandbox's own matter, not Codex's mode.
 pub fn codex_mode(rules: &Rules) -> &'static str {
-    let all = ["shell", "edit", "webfetch"]
+    let all = ["shell", "edit"]
         .iter()
         .all(|name| rule_for(&ToolRef::sandbox(name, name), rules) == Rule::Allowed);
     if all { "workspace-write" } else { "read-only" }
@@ -927,6 +929,12 @@ pub(crate) mod tests {
                 .contains(&json!("mcp__otterflo__read_file"))
         );
         let none = claude_managed_settings(&Rules::new(), &[]);
+        // With no rules, commands and edits run in the sandbox; fetching asks.
+        let allow = none["permissions"]["allow"].as_array().unwrap();
+        for tool in ["Bash", "Edit", "Write", "NotebookEdit", "Read"] {
+            assert!(allow.contains(&json!(tool)), "{tool}");
+        }
+        assert_eq!(none["permissions"]["ask"], json!(["WebFetch", "WebSearch"]));
         assert_eq!(none["permissions"]["defaultMode"], "default");
         assert_eq!(
             none["permissions"]["disableBypassPermissionsMode"],
@@ -937,20 +945,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn asks_before_codex_edits_unless_commands_edits_and_the_web_are_all_allowed() {
+    fn asks_before_codex_edits_unless_commands_and_edits_are_both_allowed() {
         assert_eq!(codex_mode(&rules(&[("*", Ask)])), "read-only");
         assert_eq!(
             codex_mode(&rules(&[("*", Allowed), ("shell", Ask)])),
             "read-only"
         );
         assert_eq!(
+            codex_mode(&rules(&[("shell", Allowed), ("edit", Off)])),
+            "read-only"
+        );
+        // The web stays off, as it is by default: edits and commands still run.
+        assert_eq!(
             codex_mode(&rules(&[
                 ("shell", Allowed),
                 ("edit", Allowed),
-                ("webfetch", Allowed)
+                ("webfetch", Off)
             ])),
             "workspace-write"
         );
+        // No rules: the sandbox's defaults.
+        assert_eq!(codex_mode(&Rules::new()), "workspace-write");
     }
 
     #[test]

@@ -104,7 +104,7 @@ describe('agent tokens through the Otterflo app (e2e)', () => {
         agent: { id: 'claude-code', name: 'Claude Code', logo: expect.anything() },
         device: "Alex's Mac",
         client: { id: client.clientId, kind: 'app', host: null },
-        mode: 'ask_before_changes',
+        mode: 'auto',
       }),
     ]);
     const clients = await request(t.url).get(`/v1/workspaces/${acme.id}/agent-clients`).set('Authorization', alex.desktop).expect(200);

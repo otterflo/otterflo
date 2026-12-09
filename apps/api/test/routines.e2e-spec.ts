@@ -154,7 +154,7 @@ describe('routines (e2e)', () => {
         folder: { teamId: marketing.id, projectId: null, name: 'Marketing', path: '/Marketing' },
         owner: { userId: alex.userId, name: 'Alex Morgan' },
         agent: { id: 'otterflo', name: 'Otterflo', model: { provider: expect.any(String), id: expect.any(String) } },
-        mode: 'ask_before_changes',
+        mode: 'auto',
         budget: { maxCostCents: null, maxMinutes: null },
         action: { kind: 'chat', chatId: expect.any(String) },
         triggers: [{ id: expect.any(String), kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC', nextAt: expect.any(String) }],
@@ -300,7 +300,7 @@ describe('routines (e2e)', () => {
         payload: null,
       });
       const started = await run(firing!.run.id);
-      expect(started).toMatchObject({ kind: 'chat', chatId: daily.action.chatId, startedBy: { userId: alex.userId }, routineId: daily.id, firingId: firing!.id, mode: 'ask_before_changes' });
+      expect(started).toMatchObject({ kind: 'chat', chatId: daily.action.chatId, startedBy: { userId: alex.userId }, routineId: daily.id, firingId: firing!.id, mode: 'auto' });
       const messages = (await alex.agent.get(`/v1/chats/${daily.action.chatId}/messages`).expect(200)).body as Json[];
       expect(messages.at(-1)).toMatchObject({ role: 'user', author: { userId: alex.userId, name: 'Alex Morgan', agent: { id: 'routine', name: 'Daily brief' } }, runId: started.id });
       const ctx = await contextOf(started.id);

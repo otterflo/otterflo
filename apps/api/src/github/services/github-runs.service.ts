@@ -257,6 +257,8 @@ export class GithubRunsService implements OnModuleInit {
       person: { userId: run.startedBy, name: person },
       // No rule: the runner's default, Allowed (contracts/github.md, "The push rule").
       gitPush: rules.git_push ?? rules['*'] ?? null,
+      // A push that rewrites the branch follows the stricter of the two; no rule: Ask.
+      gitForcePush: rules.git_force_push ?? rules['*'] ?? null,
       helperScope: helper ? { write: [...helper.scope.write], shared: [...helper.scope.shared] } : null,
       // A helper's repos only with its scope, to a proxy that holds it: never without either.
       repos: run.swarmId && (!options.scopes || !helper) ? [] : repos,

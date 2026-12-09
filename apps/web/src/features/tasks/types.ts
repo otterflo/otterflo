@@ -12,7 +12,7 @@ export type { RunStatus, TaskPriority, TaskStatus };
 export type ProjectStatus = "backlog" | "planned" | "in_progress" | "paused" | "completed" | "canceled";
 
 /** How much a run may do without asking. */
-export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+export type RunMode = "ask_before_changes" | "accept_edits" | "auto" | "full_access";
 
 /** Where a coding agent runs. The built-in agent always runs on the server's own runner and takes none. */
 /** `mac`: the person's own Mac, with their own Claude Code (contracts/remote-runners.md, "A person's Mac"). */

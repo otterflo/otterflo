@@ -24,18 +24,32 @@ import type { RunMode, StartRunInput } from "./types";
  * own (picker-state.test.ts).
  */
 
-export const RUN_MODES: readonly RunMode[] = ["ask_before_changes", "accept_edits", "full_access"];
+/** The modes from least to most a run may do without asking: the workspace's cap compares by this order. */
+export const RUN_MODES: readonly RunMode[] = ["ask_before_changes", "accept_edits", "auto", "full_access"];
+
+/** The mode a run starts in unless someone picks another (contracts/agent-runs.md, "Run modes"). */
+export const DEFAULT_RUN_MODE: RunMode = "auto";
 
 export const runModeLabels: Record<RunMode, string> = {
   ask_before_changes: "Ask before changes",
   accept_edits: "Accept edits",
+  auto: "Auto",
   full_access: "Full access",
 };
 
 export const runModeHints: Record<RunMode, string> = {
   ask_before_changes: "Asks before every change",
-  accept_edits: "Edits files without asking",
+  accept_edits: "Edits run, the rest asks",
+  auto: "What you can undo runs, the rest asks",
   full_access: "Nothing asks, except tools that are off",
+};
+
+/** What each mode does, in a sentence or two: under a picker, where there's room. */
+export const runModeDescriptions: Record<RunMode, string> = {
+  ask_before_changes: "Asks before every change, even ones you can undo.",
+  accept_edits: "File, task and code edits run on their own. Commands, restores and other changes ask.",
+  auto: "Changes you can undo run on their own. Deleting, sending, spending and sharing access ask first.",
+  full_access: "Nothing asks, except tools that are off.",
 };
 
 /** Whether a mode is within the workspace's cap. */
@@ -247,6 +261,11 @@ export interface PickerState {
 export interface PickerMemory {
   agentId?: string;
   mode?: RunMode;
+  /**
+   * PICKER_MEMORY_VERSION when the memory was saved with Auto as the default. Before it, Ask
+   * before changes was the default, so a memory without it that holds that mode reads as Auto.
+   */
+  v?: number;
   budgetKey?: string;
   modelKey?: string;
   /** `runner:<id>` or `mac:<id>`, or left out for Otterflo cloud; with run locations also `auto`, `cloud` or `server:<id>`. */
@@ -309,6 +328,19 @@ function modelFor(agent: PickerAgent | undefined, wanted: string | null | undefi
   return wanted && agent.models.some((model) => model.key === wanted) ? wanted : agent.models[0]!.key;
 }
 
+/** What a memory saved now says: Auto became the default mode with it. */
+export const PICKER_MEMORY_VERSION = 2;
+
+/**
+ * The mode a memory holds: Ask before changes saved before Auto was the default was the default
+ * then, not a choice, so it gives way to Auto. A choice saved since is kept.
+ */
+export function rememberedMode(memory: PickerMemory): RunMode | undefined {
+  const mode = memory.mode && RUN_MODES.includes(memory.mode) ? memory.mode : undefined;
+  if (mode === "ask_before_changes" && (memory.v ?? 1) < PICKER_MEMORY_VERSION) return undefined;
+  return mode;
+}
+
 /** The picker as it opens: what was picked last time, else the workspace's defaults. */
 export function initialPickerState(context: PickerContext, memory: PickerMemory = {}): PickerState {
   const byId = (id: string | null | undefined) => (id ? context.agents.find((agent) => agent.id === id) : undefined);
@@ -331,7 +363,7 @@ export function initialPickerState(context: PickerContext, memory: PickerMemory 
     modelKey,
     where: settledWhere({ agentId: agent?.id ?? null, modelKey }, context, memory.where ?? "docker"),
     place: memory.where ?? null,
-    mode: clampMode(memory.mode ?? "ask_before_changes", context.maxRunMode),
+    mode: clampMode(rememberedMode(memory) ?? DEFAULT_RUN_MODE, context.maxRunMode),
     budgetKey,
     query: "",
     // An agent picked from behind "N more" opens with its group shown.

@@ -37,7 +37,7 @@ Choose **Allow**. The page says **Claude Code is connected to Acme** and hands t
 ## What Claude Code can do then
 
 - **It works as you.** It reaches the folders, tasks, routines, designs and databases you can open, and nothing else. Database columns stay masked as they are for you.
-- **Your rules hold.** Each tool follows your agent rules (Settings › Agent rules): Allowed runs, Ask asks first, Off isn't offered. A new connection works in **Ask before changes**.
+- **Your rules hold.** Each tool follows your agent rules (Settings › Agent rules): Allowed runs, Ask asks first, Off isn't offered. A new connection works in **Auto**: changes you can undo run, and deleting, sending, spending and sharing access ask ([What agents do on their own](agent-rules.md)).
 - **It asks you** in Claude Code, or as a card in your Inbox.
 - **Its edits are labeled** "Claude Code on Work laptop" in each file's history, with Keep and Rewind.
 - **No key in the agent.** Claude Code keeps its own sign-in and renews it. A connection unused for 90 days ends: run `/mcp` and sign in again.
@@ -46,7 +46,7 @@ Choose **Allow**. The page says **Claude Code is connected to Acme** and hands t
 
 Settings › API keys and agents › **Connected agents** lists each agent signed in, by computer, with its **Mode** and when it was last used.
 
-- **Mode:** Ask before changes, Accept edits or Full access, up to the highest mode your workspace allows.
+- **Mode:** Ask before changes, Accept edits, Auto or Full access, up to the highest mode your workspace allows.
 - The row's menu has **Rename computer** and **Revoke**. A revoked agent stops at once, and works again only after it signs in again.
 - Owners and admins see everyone's agents and can revoke any of them.
 - Signing out your other devices, or changing your password, ends every connection too.
@@ -72,4 +72,4 @@ For an agent that can't sign in through a browser, such as one on a server, make
 claude mcp add --transport http otterflo https://api.otterflo.com/mcp/w/<workspace id> --header "Authorization: Bearer ofk_…"
 ```
 
-A key's calls act as you and follow your rules in Ask before changes. Keep the key out of shared files, and revoke it under **Keys** when you no longer need it.
+A key's calls act as you and follow your rules in Auto. Keep the key out of shared files, and revoke it under **Keys** when you no longer need it.

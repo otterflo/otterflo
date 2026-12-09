@@ -199,6 +199,28 @@ export class GithubToolsService {
   }
 
   /**
+   * Whether a comment_on_pull_request call names the pull request of the run's own task's or chat's
+   * branch (contracts/github.md, "The push rule"): by its number, in the repo the call names (`repo`,
+   * or a `path` in its folder). Such a comment runs with no rule set; any other asks.
+   */
+  async isOwnPullRequest(run: Run, args: Record<string, unknown>): Promise<boolean> {
+    const number = typeof args.number === 'number' ? args.number : Number.NaN;
+    if (!Number.isInteger(number) || (run.kind === 'task' ? !run.taskId : !run.chatId)) return false;
+    const rows = (await this.branches.find({ where: { workspaceId: run.workspaceId, prNumber: number }, relations: { mount: true } })).filter(
+      (row) => row.mount && ownsRow(run, row),
+    );
+    if (!rows.length) return false;
+    const repo = typeof args.repo === 'string' ? args.repo.trim().toLowerCase() : null;
+    if (repo) return rows.some((row) => row.mount!.repo.toLowerCase() === repo);
+    const path = typeof args.path === 'string' ? `/${args.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()}` : null;
+    if (!path) return false;
+    const ids = new Set(rows.map((row) => row.mountId));
+    return (await this.mounts.forWorkspace(run.workspaceId)).some(
+      (mount) => ids.has(mount.id) && (path === mount.path.toLowerCase() || path.startsWith(`${mount.path.toLowerCase()}/`)),
+    );
+  }
+
+  /**
    * The checks on pull requests' heads, for In flight (contracts/agent-swarms.md, "In flight"): by
    * the caller's key, null where GitHub isn't connected for the repo or doesn't answer.
    */

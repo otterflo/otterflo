@@ -86,5 +86,9 @@ describe("Settings' words", () => {
     expect(aboveCap("accept_edits", "accept_edits")).toBe(false);
     expect(aboveCap("ask_before_changes", "ask_before_changes")).toBe(false);
     expect(aboveCap("full_access", null)).toBe(false);
+    // Auto sits between Accept edits and Full access.
+    expect(aboveCap("auto", "accept_edits")).toBe(true);
+    expect(aboveCap("auto", "auto")).toBe(false);
+    expect(aboveCap("full_access", "auto")).toBe(true);
   });
 });

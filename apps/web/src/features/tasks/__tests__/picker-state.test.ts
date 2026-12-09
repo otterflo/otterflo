@@ -16,8 +16,10 @@ import {
   pickerReducer,
   pickerRows,
   pickerWhereOptions,
+  PICKER_MEMORY_VERSION,
   primaryAction,
   providerName,
+  rememberedMode,
   RUNNERS_SHOWN,
   startRunInput,
   type PickerContext,
@@ -306,7 +308,8 @@ describe("Start and Assign", () => {
       agent: "otterflo",
       model: { provider: "anthropic", id: "claude-sonnet-5-5" },
       budget: { maxCostCents: 500, maxMinutes: 30 },
-      mode: "ask_before_changes",
+      // Auto, lowered to this workspace's highest.
+      mode: "accept_edits",
     });
     const coding = pickerReducer(builtIn, { type: "agent", id: "claude-code" }, ctx);
     expect(startRunInput(coding, ctx)).toMatchObject({ agent: "claude-code", where: "docker" });
@@ -336,6 +339,31 @@ describe("modes and budgets", () => {
     expect(modeAllowed("accept_edits", "accept_edits")).toBe(true);
     expect(modeAllowed("full_access", "accept_edits")).toBe(false);
     expect(clampMode("full_access", "ask_before_changes")).toBe("ask_before_changes");
+    // Auto sits between Accept edits and Full access.
+    expect(modeAllowed("auto", "full_access")).toBe(true);
+    expect(modeAllowed("auto", "accept_edits")).toBe(false);
+    expect(clampMode("auto", "accept_edits")).toBe("accept_edits");
+  });
+
+  it("opens in Auto, capped at the workspace's highest", () => {
+    expect(initialPickerState(context(LIST, { maxRunMode: "full_access" })).mode).toBe("auto");
+    expect(initialPickerState(context()).mode).toBe("accept_edits");
+    expect(initialPickerState(context(LIST, { maxRunMode: "ask_before_changes" })).mode).toBe("ask_before_changes");
+  });
+
+  it("reads a memory of Ask before changes saved before Auto as the old default, and keeps a choice saved since", () => {
+    const ctx = context(LIST, { maxRunMode: "full_access" });
+    // Saved when Ask before changes was the default: it was never picked.
+    expect(rememberedMode({ mode: "ask_before_changes" })).toBeUndefined();
+    expect(initialPickerState(ctx, { mode: "ask_before_changes" }).mode).toBe("auto");
+    // Other modes saved then were picked, and stay.
+    expect(initialPickerState(ctx, { mode: "accept_edits" }).mode).toBe("accept_edits");
+    expect(initialPickerState(ctx, { mode: "full_access" }).mode).toBe("full_access");
+    // Picked since: kept.
+    expect(rememberedMode({ mode: "ask_before_changes", v: PICKER_MEMORY_VERSION })).toBe("ask_before_changes");
+    expect(initialPickerState(ctx, { mode: "ask_before_changes", v: PICKER_MEMORY_VERSION }).mode).toBe("ask_before_changes");
+    // A mode this app doesn't know reads as no memory.
+    expect(initialPickerState(ctx, { mode: "root" as never, v: PICKER_MEMORY_VERSION }).mode).toBe("auto");
   });
 
   it("puts the workspace's default budget among the presets", () => {

@@ -31,7 +31,7 @@ export interface RoutineProposal {
 }
 
 const text = (value: unknown, max: number): string | null => (typeof value === "string" && value.trim() && value.length <= max ? value : null);
-const MODES: readonly RunMode[] = ["ask_before_changes", "accept_edits", "full_access"];
+const MODES: readonly RunMode[] = ["ask_before_changes", "accept_edits", "auto", "full_access"];
 const whole = (value: unknown, min: number, max: number): number | null =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
 
@@ -88,7 +88,7 @@ export function readProposal(input: unknown): RoutineProposal | null {
         : { kind: "chat" },
     agent: text(value.agent, 64),
     model: model && typeof model.provider === "string" && typeof model.id === "string" ? { provider: model.provider, id: model.id } : null,
-    mode: MODES.includes(value.mode as RunMode) ? (value.mode as RunMode) : "ask_before_changes",
+    mode: MODES.includes(value.mode as RunMode) ? (value.mode as RunMode) : "auto",
     budget: { maxCostCents: whole(budget.maxCostCents, 1, 1_000_000), maxMinutes: whole(budget.maxMinutes, 1, 24 * 60) },
     maxRunsPerDay: whole(value.maxRunsPerDay, 1, LIMITS.maxRunsPerDay) ?? LIMITS.defaultRunsPerDay,
   };

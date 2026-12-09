@@ -10,7 +10,9 @@ import { ASK_ONLY_TOOLS, BUTTON_TOOLS, NO_ASK_TOOLS, toolsByGroup } from '../lib
 import { RuleChangesService } from './rule-changes.service.js';
 import type { ToolRuleDto, ToolRuleOverrideDto, ToolRulesDto } from '../dto/tool-rules.dto.js';
 
-export const DEFAULT_RULES_TEXT = 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people, editing designs and Fix with agent are allowed, and every other tool asks.';
+export const DEFAULT_RULES_TEXT =
+  'Changes that can be undone are allowed: reading, writing files and tasks, restoring versions, querying data sources, editing designs, sandbox commands and edits, starting agents, routines and Guide changes. ' +
+  'Fetching web pages is off. Deleting a chat, merging, secrets in chats, rewriting a pushed branch, pull requests outside the conversation\'s own branch, and every tool Otterflo doesn\'t know ask. On a person\'s Mac, commands and edits outside the drive ask.';
 
 const toDto = (rule: ToolRule): ToolRuleDto => ({
   tool: rule.tool,
@@ -22,8 +24,7 @@ const toDto = (rule: ToolRule): ToolRuleDto => ({
 /**
  * The rules a person's runs follow, by tool name, with `*` as the workspace's default when it
  * set one. A person's own rule wins over the workspace's, except that the workspace's Off always
- * holds. Tools with no rule fall back to the runner's default: read-only tools (MCP
- * `readOnlyHint`) are allowed, every other tool asks.
+ * holds. Tools with no rule fall back to the catalog's default (defaultRule).
  */
 export function mergeRules(
   workspace: Record<string, ToolRuleValue>,

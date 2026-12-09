@@ -3,7 +3,7 @@
 // change. Names only: never columns, rows, account contents, folders they can't open, or a
 // secret's value. Framework-free.
 import { dollars } from '../../spend/lib/budget-math.js';
-import type { RunMode } from '../../runs/lib/run-types.js';
+import { MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { BUTTON_TOOLS, ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
@@ -50,10 +50,17 @@ export interface AccessFacts {
   sandbox: boolean;
 }
 
-export const MODE_NAMES: Record<RunMode, string> = {
-  ask_before_changes: 'Ask before changes',
-  accept_edits: 'Accept edits',
-  full_access: 'Full access',
+export { MODE_NAMES };
+
+/**
+ * What each mode means for the agent, after its name (contracts/agent-runs.md, "Run modes"). In
+ * Auto and Full access the rules ask where a person must decide, so the agent doesn't ask first.
+ */
+export const MODE_MEANING: Record<RunMode, string> = {
+  ask_before_changes: 'every change asks first',
+  accept_edits: 'file, task and code edits run; other changes ask first',
+  auto: 'changes that can be undone run; deleting, sending, spending and access changes ask first. Go ahead with steps that can be undone without asking the person',
+  full_access: 'everything that is not off runs',
 };
 
 const RULE_NAMES: Record<AbilityRule, string> = { allowed: 'Allowed', ask: 'Asks first', off: 'Off' };
@@ -81,12 +88,14 @@ export const RULE_PHRASES: readonly RulePhrase[] = [
   { label: 'queries', tools: ['query_source'], plural: true },
   { label: 'plugin calls', tools: ['run_plugin_api'], plural: true, allowed: "follow each account's rules" },
   { label: 'making routines', tools: ['create_routine', 'update_routine'] },
+  { label: 'starting agents', tools: ['start_helpers'] },
   // A person's own instructions change at once, unless the tool is off (contracts/agents-anywhere.md, "Instructions").
   { label: 'changing team and workspace instructions', tools: ['update_instructions'] },
   { label: 'editing designs', tools: groupTools('design') },
   { label: 'shell commands', tools: ['shell'], plural: true, sandbox: true },
   { label: 'editing code', tools: ['edit'], sandbox: true },
   { label: 'pushing to GitHub', tools: ['git_push'], sandbox: true },
+  { label: 'rewriting a pushed branch', tools: ['git_force_push'], sandbox: true },
   { label: 'fetching web pages', tools: ['webfetch'], sandbox: true },
 ];
 
@@ -194,7 +203,7 @@ function budgetsLine(facts: AccessFacts): string {
 
 function rulesSentence(facts: AccessFacts): string {
   const capped = facts.mode === facts.cap ? '' : ` (${facts.workspaceName} allows up to ${MODE_NAMES[facts.cap]})`;
-  return `- Rules: ${rulesLine(facts.rules, facts.sandbox)}. Mode: ${MODE_NAMES[facts.mode]}${capped}`;
+  return `- Rules: ${rulesLine(facts.rules, facts.sandbox)}. Mode: ${MODE_NAMES[facts.mode]}${capped}: ${MODE_MEANING[facts.mode]}`;
 }
 
 /** Shortens the longest lines, at a separator, until the section fits its budget. */

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { runRules } from '../../../runs/lib/run-modes.js';
 import { ACCESS_CHARS, type AccessFacts, fitLines, renderYourAccess, rulesLine } from '../your-access.js';
 
 const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
@@ -29,8 +30,8 @@ const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
   ],
   secrets: ['SENTRY_DSN', 'STRIPE_TEST_KEY'],
   budgets: { runCents: 500, monthly: [{ name: 'Acme', limitCents: 50_000 }] },
-  rules: {},
-  mode: 'ask_before_changes',
+  rules: runRules('auto', {}),
+  mode: 'auto',
   cap: 'full_access',
   sandbox: false,
   ...over,
@@ -49,8 +50,16 @@ describe('renderYourAccess', () => {
       "- Plugins: hello@acme.example (Email (IMAP), the workspace's): read Allowed, send Asks first, delete Off",
       '- Secrets Otterflo runs may use: SENTRY_DSN, STRIPE_TEST_KEY (names only; never in this folder)',
       '- Budgets: a run for you may spend up to $5.00; monthly: Acme $500.00',
-      expect.stringMatching(/^- Rules: reading runs, writing files asks first, .*queries ask first, plugin calls follow each account's rules, .*\. Mode: Ask before changes \(Acme allows up to Full access\)$/),
+      expect.stringMatching(
+        /^- Rules: reading runs, writing files runs, .*queries run, plugin calls follow each account's rules, .*\. Mode: Auto \(Acme allows up to Full access\): changes that can be undone run; deleting, sending, spending and access changes ask first\. Go ahead with steps that can be undone without asking the person$/,
+      ),
     ]);
+  });
+
+  it('says what each mode means: in Ask before changes, every change asks first', () => {
+    const text = renderYourAccess(facts({ rules: runRules('ask_before_changes', {}), mode: 'ask_before_changes' }));
+    expect(text).toMatch(/- Rules: reading runs, writing files asks first, restoring versions asks first, changing tasks asks first, queries ask first, .*making routines asks first, starting agents asks first, /);
+    expect(text).toMatch(/Mode: Ask before changes \(Acme allows up to Full access\): every change asks first$/);
   });
 
   it('leaves out what the person has none of', () => {
@@ -91,6 +100,7 @@ describe('renderYourAccess', () => {
         ],
         budgets: { runCents: 250, monthly: [] },
         sandbox: true,
+        rules: runRules('accept_edits', {}),
         mode: 'accept_edits',
         cap: 'accept_edits',
       }),
@@ -102,7 +112,9 @@ describe('renderYourAccess', () => {
     expect(text).toContain('pull requests through open_pull_request (runs for your own branch, asks first for others)');
     expect(text).toContain('- Secrets this run may get: SENTRY_DSN, STRIPE_TEST_KEY');
     expect(text).toContain('- Budgets: this run may spend up to $2.50; no monthly budgets');
-    expect(text).toMatch(/shell commands ask first, editing code asks first, pushing to GitHub runs, fetching web pages is off\. Mode: Accept edits$/);
+    expect(text).toMatch(
+      /shell commands ask first, editing code runs, pushing to GitHub runs, rewriting a pushed branch asks first, fetching web pages is off\. Mode: Accept edits: file, task and code edits run; other changes ask first$/,
+    );
   });
 
   it("says a shared chat's run reaches only what every reader can open", () => {

@@ -59,7 +59,7 @@ const filled = (patch: Partial<RoutineDraft> = {}): RoutineDraft => ({
 describe("the form", () => {
   it("starts with a schedule in the reader's zone, posting in its chat", () => {
     const draft = emptyDraft({ teamId: TEAM, timeZone: "Europe/London" });
-    expect(draft).toMatchObject({ action: "chat", mode: "ask_before_changes", maxRunsPerDay: 24, budget: "" });
+    expect(draft).toMatchObject({ action: "chat", mode: "auto", maxRunsPerDay: 24, budget: "" });
     expect(draft.triggers).toHaveLength(1);
     expect(draft.triggers[0]).toMatchObject({ kind: "schedule", schedule: { timeZone: "Europe/London", repeat: "weekdays" } });
   });
@@ -81,7 +81,7 @@ describe("the form", () => {
       name: "Weekly report",
       folder: { teamId: TEAM },
       agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
-      mode: "ask_before_changes",
+      mode: "auto",
       budget: { maxCostCents: 200, maxMinutes: null },
       instruction: "Summarize the week.",
       action: { kind: "chat" },
