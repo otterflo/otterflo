@@ -9,6 +9,7 @@ import { activeActivityId } from "@/shell/activity";
 import { isDesignNode } from "@/features/files/display-name";
 import { useFilesState } from "@/features/files/files-store";
 import { isHome } from "@/features/files/home/home-tab";
+import { isPageTab } from "@/features/files/page-tabs";
 import { isCodeTab } from "@/features/github/format";
 import { isTableTab } from "@/features/sources/table-tab";
 import { isMapTab } from "@/features/workspace-map/map-tab";
@@ -77,7 +78,7 @@ function useViewReporter(session: LiveSession | null) {
   const activity = activeActivityId(matches) ?? "";
   const files = useFilesState(workspace.id);
   const active = files.tabs.active;
-  const fileNode = activity === "files" && active && !isTableTab(active) && !isMapTab(active) && !isCodeTab(active) && !isHome(active) ? active : null;
+  const fileNode = activity === "files" && active && !isTableTab(active) && !isMapTab(active) && !isCodeTab(active) && !isHome(active) && !isPageTab(active) ? active : null;
   const designNode = activity === "design" ? (idFromSlug(params.design) ?? null) : null;
   const node = fileNode ?? designNode;
   useEffect(() => {

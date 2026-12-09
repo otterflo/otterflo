@@ -32,7 +32,6 @@ import { MemorySuggestionCard, PartMemory, RawPartMemory, RecentlyRemembered, us
 import type { GuidePlace } from "@/features/memory/model";
 import { PartSkills, RawSkills } from "@/features/skills/guide-parts";
 import { editedLine, guideSuggestions, guideTeams, newTeamNotes, savedTeamNotes, suggestionQuote, suggestionTitle, teamNotesBody } from "./model";
-import { WindowDragRow } from "@/shell/window-chrome";
 
 /*
  * The Guide (Paper "Guide to Acme Studio", 3R5Y-0): what Otterflo reads before every task, in the
@@ -56,6 +55,10 @@ const PROSE = "text-[15px] leading-6 text-foreground";
 /** A part with nothing in it yet: grayed out, so written notes stand out from empty ones. */
 const EMPTY = "text-sm text-muted-foreground/60";
 
+/**
+ * The Guide, as a tab in Home's workbench beside the chat (features/files/page-tabs.ts): the tab
+ * bar above it is the window's top, so it has no drag row of its own.
+ */
 export function GuidePage() {
   const { workspace } = useActiveWorkspace();
   const [view, setView] = useStoredState<GuideView>("otterflo.guide.view", "guide", isView);
@@ -66,11 +69,9 @@ export function GuidePage() {
   const folders = new Map((map.data?.folder.children ?? []).flatMap((folder) => (folder.team ? [[folder.team.id, folder] as const] : [])));
 
   return (
-    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      {/* The window's top in the Otterflo app: it moves the window. */}
-      <WindowDragRow />
+    <ShortcutScope className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[864px] flex-col gap-11 px-8 pt-16 pb-12">
+        <div className="mx-auto flex w-full max-w-[864px] flex-col gap-11 px-8 pt-12 pb-12">
           <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
             <div className="flex min-w-0 flex-col gap-2">
               <h1 className="text-[36px] leading-11 font-bold tracking-[-0.02em] text-foreground">Guide to {workspace.name}</h1>

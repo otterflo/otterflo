@@ -1,6 +1,6 @@
 import { cn } from "@otterflo/ui/lib/utils";
 import { useQuery } from "@tanstack/react-query";
-import { useParams, useRouterState, useSearch } from "@tanstack/react-router";
+import { useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@otterflo/ui/components/avatar";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
@@ -8,7 +8,6 @@ import { FolderLibraryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { membersQuery, teamsQuery } from "@/lib/api/queries";
 import type { Member, Team } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
-import { idFromSlug } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useOpenItem } from "@/shell/use-open-item";
 import { childrenOf } from "@/lib/tree/tree-state";
@@ -29,7 +28,6 @@ import { AskHero, HERO_HEIGHT } from "./hero";
 import { teamSuggestions } from "./suggestions";
 import { progressLine, progressShare, teamProjects, type TeamProject } from "./teamspaces";
 import { itemTitle } from "./words";
-import { WindowDragRow } from "@/shell/window-chrome";
 
 /*
  * A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0), `/w/{ws}/teamspaces/{name}-{id}`:
@@ -53,19 +51,42 @@ export function teamCountsLine(counts: { members: number | null; projects: numbe
     .join(" · ");
 }
 
-export function TeamspacePage() {
+/**
+ * A teamspace's page, as a tab in Home's workbench beside the chat (features/files/page-tabs.ts):
+ * the tab bar above it is the window's top, so it has no drag row of its own.
+ */
+export function TeamspacePage({ teamId }: { teamId: string }) {
   const { workspace, me } = useActiveWorkspace();
-  const params = useParams({ strict: false }) as { teamspace?: string };
   const search = useSearch({ strict: false }) as AskSearch;
-  const teamId = idFromSlug(params.teamspace);
   const teams = useQuery(teamsQuery(workspace.id));
   const team = teams.data?.find((each) => each.id === teamId) ?? null;
   if (teams.isPending) return <TeamspaceSkeleton />;
   if (!team) return <Placeholder title="This teamspace isn't here, or you can't open it" />;
-  return <TeamspaceView key={team.id} team={team} workspaceId={workspace.id} workspaceName={workspace.name} me={me.user.id} ask={Boolean(search.ask)} />;
+  return (
+    <TeamspaceView
+      key={team.id}
+      team={team}
+      workspaceId={workspace.id}
+      workspaceName={workspace.name}
+      me={me.user.id}
+      ask={Boolean(search.ask)}
+    />
+  );
 }
 
-function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Team; workspaceId: string; workspaceName: string; me: string; ask: boolean }) {
+function TeamspaceView({
+  team,
+  workspaceId,
+  workspaceName,
+  me,
+  ask,
+}: {
+  team: Team;
+  workspaceId: string;
+  workspaceName: string;
+  me: string;
+  ask: boolean;
+}) {
   const state = useTreeState();
   const opener = useOpenItem();
   const actions = useFileActions();
@@ -102,8 +123,6 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
 
   return (
     <section aria-label={team.name} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      {/* The window's top in the Otterflo app: it moves the window. */}
-      <WindowDragRow />
       <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
         {/* The header, then the ask box in three quarters of the pane's height (as on Home), then the sections, in a 1120 column. */}
         <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col px-10 pt-12">

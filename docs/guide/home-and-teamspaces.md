@@ -38,10 +38,10 @@ One card for each teamspace you're in (General only when it's your only one), bu
 
 ## A teamspace's page
 
-Click a teamspace's card on Home, or its name in the side panel, to open its page.
+Click a teamspace's card on Home, or its name in the side panel, to open its page. It opens as a tab in Home, beside your chat, with your other tabs; a message you send in that chat has the teamspace's folder attached, until you remove its chip.
 
 - **At the top:** the teamspace's name, how many members, projects and plugins it has, and its people.
-- **The ask box:** "What should Sales get done?" Chats you start here work in the teamspace's folder and open in Home, and the line beside the chip says which plugins its agents can use. The suggestions come from the teamspace's own work, and **Or start in Sales** makes things in its folder.
+- **The ask box:** "What should Sales get done?" Chats you start here work in the teamspace's folder and open beside its page, and the line beside the chip says which plugins its agents can use. The suggestions come from the teamspace's own work, and **Or start in Sales** makes things in its folder.
 - **Connect yours:** when the teamspace has each person use their own account of a plugin, such as Gmail, and you haven't connected yours, a note asks you to. **Connect Gmail** connects your own account; only you see what agents read with it. **Not now** hides the note on this device for a week.
 - **Plugins:** only this teamspace's agents can use these. Each card says how the team uses it: **Shared** (one account for everyone, with who connected it) or **Each person** (everyone connects their own, with your own status and how many have connected). Owners and admins add a plugin with **Add a plugin** and change or remove one from its **···** menu.
 - **Projects:** the folders in the teamspace's Projects folder, each with its tasks and how many are done. **New project** makes one.

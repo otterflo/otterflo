@@ -13,6 +13,8 @@ import { sourcesQuery } from "@/features/sources/api";
 import { isTableTab, parseTableTab, tableTabId } from "@/features/sources/table-tab";
 import { at, idFromSlug, type Target, workspaceRelativePath } from "@/lib/links";
 import { isMapTab } from "@/features/workspace-map/map-tab";
+import { teamsQuery } from "@/lib/api/queries";
+import { GUIDE_TAB_ID, isGuideTab, isPageTab, pageTabContext, teamspaceOfTab, teamspaceTabId } from "./page-tabs";
 import { isCodeTab } from "@/features/github/format";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import { useDesignFocus } from "@/features/design/design-focus";
@@ -47,11 +49,17 @@ export function validateFilesSearch(search: Record<string, unknown>): FilesSearc
   return { chat: typeof search.chat === "string" && search.chat ? search.chat : undefined, ...validateAskSearch(search) };
 }
 
-/** The files routes' params: a file (`{name}-{id}`), or a table (`{source}-{id}` and `schema.table`). */
+/**
+ * The files routes' params: a file (`{name}-{id}`), a table (`{source}-{id}` and `schema.table`),
+ * or a teamspace's page (`{name}-{id}`); the Guide is read from the path.
+ */
 export interface FilesParams {
   file?: string;
   source?: string;
   table?: string;
+  teamspace?: string;
+  /** The address is the Guide's, `/w/{ws}/guide` (read from the path). */
+  guide?: boolean;
   /**
    * The address is a design's old preview address, `/w/{ws}/files/{name}-{id}/preview` (read from
    * the path): it opens the design here, and the address becomes the design's own.
@@ -59,32 +67,57 @@ export interface FilesParams {
   preview?: boolean;
 }
 
-/** The tab an address opens: the file's node id, or the table's tab id. */
+const PREVIEW_PATH = /^\/files\/[^/]+\/preview$/;
+
+/** The params of a workbench address: the route's, with what only its path says (`rest`: past `/w/{ws}`). */
+export function filesParams(routeParams: FilesParams, rest: string): FilesParams {
+  const params: FilesParams = { ...routeParams };
+  if (PREVIEW_PATH.test(rest)) params.preview = true;
+  if (rest === "/guide") params.guide = true;
+  return params;
+}
+
+/** The tab an address opens: the file's node id, the table's tab id, or a page's (./page-tabs.ts). */
 export function linkedTab(params: FilesParams): string | undefined {
   if (params.file) return idFromSlug(params.file) ?? undefined;
+  if (params.guide) return GUIDE_TAB_ID;
+  if (params.teamspace) {
+    const teamId = idFromSlug(params.teamspace);
+    return teamId ? teamspaceTabId(teamId) : undefined;
+  }
   const sourceId = idFromSlug(params.source);
   return sourceId && params.table ? tableTabId(sourceId, params.table) : undefined;
 }
 
-/** Where a tab lives: its file, its table, or the workspace's home with no tab open. */
-export function tabTarget(tabId: string | null | undefined, names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined }): Target {
+/** The names a tab's address carries, the ones the reader sees now. */
+export interface TabNames {
+  file: (id: string) => string | undefined;
+  source: (id: string) => string | undefined;
+  team?: (id: string) => string | undefined;
+}
+
+/** Where a tab lives: its file, its table, its page, or the workspace's home with no tab open. */
+export function tabTarget(tabId: string | null | undefined, names: TabNames): Target {
   if (!tabId) return at.home();
   // A repo's file at a branch (W114b) has no address of its own yet: the workspace's home. So has
   // a map tab kept from before the map became the Guide (it is pruned once the tree loads).
   if (isCodeTab(tabId) || isMapTab(tabId)) return at.home();
+  if (isGuideTab(tabId)) return at.guide();
+  const teamId = teamspaceOfTab(tabId);
+  if (teamId) return at.teamspace({ id: teamId, name: names.team?.(teamId) });
   const table = parseTableTab(tabId);
   if (table) return at.table({ id: table.sourceId, name: names.source(table.sourceId) }, table.tableId);
   return at.file({ id: tabId, name: names.file(tabId) });
 }
-
-const PREVIEW_PATH = /^\/files\/[^/]+\/preview$/;
 
 /** Whether the address in the bar is already where `target` points (a design's old preview address never is). */
 export function showsTarget(params: FilesParams, target: Target): boolean {
   const want = target.params ?? {};
   if (want.file) return params.file === want.file && !params.preview;
   if (want.source) return params.source === want.source && params.table === want.table;
-  return !params.file && !params.source;
+  if (want.teamspace) return params.teamspace === want.teamspace;
+  if (target.to === at.guide().to) return Boolean(params.guide);
+  return !params.file && !params.source && !params.teamspace && !params.guide;
 }
 
 /**
@@ -165,8 +198,7 @@ export function FilesWorkbench() {
   const search = useSearch({ strict: false }) as FilesSearch;
   const routeParams = useParams({ strict: false }) as FilesParams;
   const pathname = useRouterState({ select: (router) => router.location.pathname });
-  const rest = workspaceRelativePath(pathname);
-  const params: FilesParams = PREVIEW_PATH.test(rest) ? { ...routeParams, preview: true } : routeParams;
+  const params = filesParams(routeParams, workspaceRelativePath(pathname));
   const linked = linkedTab(params);
   const navigate = useNavigate();
   const [layout, setLayout] = useStoredState<Layout>("otterflo.files.layout", { swapped: false, maximized: false }, isLayout);
@@ -284,7 +316,8 @@ export function FilesWorkbench() {
     if (!first && linked === files.tabs.active) return;
     // A file or a design as itself: a file inside a design too, raw (the problem bar's link to a broken one).
     if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state) || isSkillNode(linkedNode, state)) actions.show(linked);
-    else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
+    // A table, the Guide or a teamspace's page: a tab of its own, kept (Home keeps what you open).
+    else if (isTableTab(linked) || isPageTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
 
@@ -293,27 +326,35 @@ export function FilesWorkbench() {
   const sources = useQuery({ ...sourcesQuery(workspace.id), enabled: tableOpen });
   const activeNode = files.tabs.active ? state.nodes.get(files.tabs.active) : undefined;
   const sourceName = tableOpen ? sources.data?.find((source) => source.id === parseTableTab(files.tabs.active)?.sourceId)?.name : undefined;
-  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName });
-  const targetKey = target.params ? `${target.to}|${target.params.file ?? ""}|${target.params.source ?? ""}|${target.params.table ?? ""}` : target.to;
-  const showing = showsTarget(params, target);
+  const teams = useQuery({ ...teamsQuery(workspace.id), enabled: teamspaceOfTab(files.tabs.active) !== null });
+  const target = tabTarget(files.tabs.active, {
+    file: () => activeNode?.name,
+    source: () => sourceName,
+    team: (id) => teams.data?.find((team) => team.id === id)?.name,
+  });
+  const targetKey = target.params ? `${target.to}|${Object.values(target.params).join("|")}` : target.to;
+  // A teamspace's name comes with the teams: until then its address stays as it is.
+  const showing = showsTarget(params, target) || (teamspaceOfTab(files.tabs.active) !== null && teams.isPending);
   useEffect(() => {
     if (!linkHandled.current || showing) return;
     // The store moved on since this render (Home took the tab out of view): the next render decides.
     if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
-    void navigate({ ...target, search: (previous: FilesSearch) => previous, replace: true });
+    // `?ask=1` focused an ask box as its page opened: it doesn't follow to another tab.
+    void navigate({ ...target, search: (previous: FilesSearch) => ({ ...previous, ask: undefined }), replace: true });
   }, [targetKey, showing, navigate]);
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
   // A design's selected layer rides along on its chip (W105).
   const focus = useDesignFocus(active && isDesignNode(active, state) ? active.id : null);
-  const activeFile = useMemo<ChatPanelFile | null>(
-    () =>
-      // A skill's tab offers the skill as the chat's context, as a file's does ("Launch email").
-      active && (active.kind === "file" || isDesignNode(active, state) || isSkillNode(active, state))
-        ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null, detail: focus?.label ?? null }
-        : null,
-    [active, state, focus?.label],
-  );
+  const activeFile = useMemo<ChatPanelFile | null>(() => {
+    // A teamspace's tab offers its folder as the chat's context; the Guide's offers nothing.
+    const page = pageTabContext(files.tabs.active, teams.data ?? []);
+    if (page) return { ...page, version: null, detail: null };
+    // A skill's tab offers the skill as the chat's context, as a file's does ("Launch email").
+    return active && (active.kind === "file" || isDesignNode(active, state) || isSkillNode(active, state))
+      ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null, detail: focus?.label ?? null }
+      : null;
+  }, [active, state, focus?.label, files.tabs.active, teams.data]);
 
   // The layout's buttons (the chat header, the tab bar) and the Layout submenu (W78–W79), while a file is open beside the chat.
   const hasFile = files.tabs.active !== null;
