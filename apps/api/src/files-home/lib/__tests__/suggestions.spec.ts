@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeEvent } from '../changes.js';
-import { changeSuggestions, rankSuggestions, type Suggestion } from '../suggestions.js';
+import { changeSuggestions, rankSuggestions, stillThere, type LiveFile, type Suggestion } from '../suggestions.js';
 
 const GENERAL = '11111111-1111-4111-8111-111111111111';
 const CASEY_FILES = '33333333-3333-4333-8333-333333333333';
@@ -144,5 +144,46 @@ describe('rankSuggestions', () => {
     expect(ranked.filter((each) => each.reason === 'agent_changed').map((each) => each.nodeId)).toEqual([node(1), node(2), node(3)]);
     expect(ranked.filter((each) => each.nodeId === node(1))).toHaveLength(1);
     expect(ranked.some((each) => each.nodeId === node(4))).toBe(false);
+  });
+});
+
+describe('stillThere', () => {
+  // Alex made a skill (a folder with its SKILL.md), edited a page, then deleted the skill's folder:
+  // the log has the folder's delete, and nothing about the SKILL.md that went with it.
+  const SKILL = 10;
+  const SKILL_MD = 11;
+  const PAGE = 12;
+  const visible = [
+    event(5, { node: SKILL, kind: 'delete', nodeKind: 'folder', name: 'Untitled skill', path: '/General/Skills/Untitled skill', by: ALEX_DIRECT, at: hoursAgo(1) }),
+    event(4, { node: PAGE, kind: 'update', name: 'page.md', path: '/General/page.md', by: ALEX_DIRECT, at: hoursAgo(2) }),
+    event(3, { node: SKILL_MD, kind: 'create', name: 'SKILL.md', path: '/General/Skills/Untitled skill/SKILL.md', by: ALEX_DIRECT, at: hoursAgo(3) }),
+  ];
+  const live = (entries: Array<[number, LiveFile]>) => new Map(entries.map(([n, file]) => [node(n), file]));
+
+  it('drops a file that went with its folder, which the change log still suggests', () => {
+    const ranked = rankSuggestions(suggest(visible));
+    expect(ranked.map((suggestion) => suggestion.nodeId)).toEqual([node(PAGE), node(SKILL_MD)]);
+    const kept = stillThere(ranked, live([[PAGE, { rootId: GENERAL, name: 'page.md', path: '/General/page.md', version: 2 }]]));
+    expect(kept.map((suggestion) => suggestion.nodeId)).toEqual([node(PAGE)]);
+  });
+
+  it('drops a file the reader can no longer open, and one now hidden; keeps the rest as they are now', () => {
+    const ranked: Suggestion[] = [1, 2, 3].map((n) => ({ ...suggest([event(n, { node: n, by: ALEX_DIRECT })])[0]! }));
+    const kept = stillThere(
+      ranked,
+      live([
+        [1, { rootId: ALEX_FILES, name: 'renamed.md', path: '/My files/renamed.md', version: 7 }],
+        [3, { rootId: GENERAL, name: '.draft.md', path: '/General/.draft.md', version: 2 }],
+      ]),
+    );
+    // File 2 moved where Alex can't follow (the storage service doesn't give it); file 3 is now a dotfile.
+    expect(kept).toEqual([expect.objectContaining({ nodeId: node(1), rootId: ALEX_FILES, name: 'renamed.md', path: '/My files/renamed.md', version: 7, reason: 'edited' })]);
+  });
+
+  it('keeps every suggestion, up to the limit, when the storage service could not be asked', () => {
+    const ranked: Suggestion[] = [1, 2, 3].map((n) => ({ ...suggest([event(n, { node: n, by: ALEX_DIRECT })])[0]! }));
+    expect(stillThere(ranked, null)).toEqual(ranked);
+    expect(stillThere(ranked, null, 2)).toEqual(ranked.slice(0, 2));
+    expect(stillThere(ranked, live([[1, { rootId: GENERAL, name: 'file-1.md', path: '/General/file-1.md' }], [2, { rootId: GENERAL, name: 'file-2.md', path: '/General/file-2.md' }]]), 1)).toHaveLength(1);
   });
 });

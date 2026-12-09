@@ -16,7 +16,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import type { FilesHomeDto, FilesHomeVisitDto, HomeChangeDto, HomeCommentDto, HomeRunDto, HomeSuggestionDto } from '../dto/files-home.dto.js';
 import { type ChangeEvent, isHiddenPath, parseChangeEvent, type Reader, sinceVisit, visibleEvents, withoutHidden } from '../lib/changes.js';
 import { runHomeState } from '../lib/run-state.js';
-import { agentChangedFor, changeSuggestions, newestOfFiles, RECENT_REASON_MS, rankSuggestions, type Suggestion } from '../lib/suggestions.js';
+import { agentChangedFor, changeSuggestions, MAX_SUGGESTIONS, newestOfFiles, RECENT_REASON_MS, rankSuggestions, stillThere, type Suggestion } from '../lib/suggestions.js';
 import { afterSeen, baselineOf, FIRST_VISIT_WINDOW_MS, type Visit } from '../lib/visits.js';
 
 /** The workspace's newest changes Home reads, at most. */
@@ -176,10 +176,15 @@ export class FilesHomeService {
         runId: null,
       });
     }
-    const suggestions = rankSuggestions([
-      ...changeSuggestions(visible, { userId: actor.userId, personRoots, reviewed: (nodeId) => reviewed.get(nodeId) ?? null, now }),
-      ...commented,
-    ]);
+    // Ranked with room to spare, then only the files still there for the reader: the change log
+    // doesn't say when a file went with its folder, or which files moved where they can't follow.
+    const ranked = rankSuggestions(
+      [...changeSuggestions(visible, { userId: actor.userId, personRoots, reviewed: (nodeId) => reviewed.get(nodeId) ?? null, now }), ...commented],
+      MAX_SUGGESTIONS * 2,
+    );
+    const live = await this.visibleNodes(actor, workspaceId, ranked.map((suggestion) => suggestion.nodeId));
+    if (!live) this.logger.warn("Files Home: suggestions not checked, the storage service didn't answer");
+    const suggestions = stillThere(ranked, live);
 
     return {
       since: baseline ? baseline.at.toISOString() : null,
@@ -337,6 +342,10 @@ export class FilesHomeService {
     );
     const nodeIds = [...new Set(rows.map((row) => row.node_id))].slice(0, COMMENT_FILES);
     const nodes = await this.visibleNodes(actor, workspaceId, nodeIds);
+    if (!nodes) {
+      this.logger.warn("Files Home: comments left out, the storage service didn't answer");
+      return [];
+    }
     return rows.flatMap((row) => {
       const node = nodes.get(row.node_id);
       if (!node || isHiddenPath(node.path)) return [];
@@ -361,7 +370,8 @@ export class FilesHomeService {
   }
 
   /** The nodes the caller can see now, by id: the storage service's answer, as the caller. */
-  private async visibleNodes(actor: Actor, workspaceId: string, nodeIds: readonly string[]): Promise<Map<string, StorageNode>> {
+  /** The nodes the person can open now, by id; null when the storage service didn't answer. */
+  private async visibleNodes(actor: Actor, workspaceId: string, nodeIds: readonly string[]): Promise<Map<string, StorageNode> | null> {
     const found = new Map<string, StorageNode>();
     if (!nodeIds.length) return found;
     try {
@@ -380,8 +390,8 @@ export class FilesHomeService {
         );
       }
     } catch (error) {
-      this.logger.warn(`Files Home: comments left out, the storage service didn't answer (${error instanceof Error ? error.message : String(error)})`);
-      return new Map();
+      this.logger.warn(`Files Home: the storage service didn't answer (${error instanceof Error ? error.message : String(error)})`);
+      return null;
     }
     return found;
   }
