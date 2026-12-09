@@ -331,6 +331,12 @@ pub struct RunContext {
     /// null, so nothing is.
     #[serde(default, deserialize_with = "present")]
     pub agent_files: Option<Option<AgentFiles>>,
+    /// The skills a coding agent gets as copies in its own skills folder (contracts/skills.md,
+    /// "In a sandbox"). `None`: an API from before skills, so nothing is written or removed.
+    /// `Some(None)` (null) or an empty list: none this run, and a session's earlier run's go.
+    /// Never in the built-in agent's run file (`SHARED_KEYS`): its guide lists them.
+    #[serde(default, deserialize_with = "present")]
+    pub skills: Option<Option<Vec<crate::skills::ContextSkill>>>,
     /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
     /// paused between runs. None: a sandbox of its own, as a run without a session.
     #[serde(default)]
@@ -753,6 +759,53 @@ mod tests {
                 }]
             }))
         );
+    }
+
+    /// contracts/skills.md, "In a sandbox": `skills` missing (an API from before skills) is told
+    /// from null and `[]` (none this run); the built-in agent's run file never passes it on.
+    #[test]
+    fn tells_skills_from_none_from_an_api_before_them() {
+        let mut body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+        });
+        let parse = |body: &Value| RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(parse(&body).skills, None);
+        body["skills"] = Value::Null;
+        assert_eq!(parse(&body).skills, Some(None));
+        body["skills"] = serde_json::json!([]);
+        assert_eq!(parse(&body).skills, Some(Some(Vec::new())));
+        body["skills"] = serde_json::json!([
+            { "id": "1b77e9f2-0000-4000-8000-000000000001", "name": "launch-email", "title": "Launch email",
+              "scope": "team", "where": "Fernway", "path": "/Fernway/Skills/Launch email",
+              "files": [
+                  { "path": "SKILL.md", "size": 15, "content": "IyBMYXVuY2ggZW1haWwK" },
+                  { "path": "assets/big.pdf", "size": 900000, "content": null },
+              ] },
+            { "id": "1b77e9f2-0000-4000-8000-000000000002", "name": "client-kickoff", "title": "Client kickoff",
+              "scope": "workspace", "where": "Acme Studio", "path": "/Skills/Client kickoff",
+              "files": [{ "path": "SKILL.md", "size": 5, "content": "IyBIaQo=" }] },
+        ]);
+        let context = parse(&body);
+        let skills = context.skills.clone().unwrap().unwrap();
+        assert_eq!(skills.len(), 2);
+        assert_eq!(
+            (skills[0].name.as_str(), skills[0].place.as_str()),
+            ("launch-email", "Fernway")
+        );
+        assert_eq!(
+            skills[0].files[0].content.as_deref(),
+            Some("IyBMYXVuY2ggZW1haWwK")
+        );
+        assert_eq!(skills[0].files[1].content, None);
+        assert_eq!(skills[1].scope, "workspace");
+        assert_eq!(skills[1].path, "/Skills/Client kickoff");
+        assert!(!SHARED_KEYS.contains(&"skills"));
+        assert!(!context.shared.contains_key("skills"));
     }
 
     #[test]

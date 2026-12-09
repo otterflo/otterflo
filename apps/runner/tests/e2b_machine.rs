@@ -1252,6 +1252,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
             "# Acme\n\n- {folder}: where this task's run works\n"
         )),
         agent_files: None,
+        skills: None,
         session: None,
         images: Vec::new(),
         swarm: None,

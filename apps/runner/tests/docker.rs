@@ -959,6 +959,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
         }),
         workspace_map: None,
         agent_files: None,
+        skills: None,
         session: None,
         images: Vec::new(),
         swarm: None,

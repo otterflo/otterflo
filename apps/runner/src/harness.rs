@@ -72,6 +72,11 @@ pub struct HarnessRun {
     /// workdir, or the view's virtual files. `None`: an API from before them (the map is served);
     /// `Some(None)`: none (nothing is). None for the built-in agent.
     pub agent_files: Option<Option<crate::protocol::AgentFiles>>,
+    /// The run's skills, as the agent's copies (contracts/skills.md, "In a sandbox"): written read
+    /// only in its skills folder with its other files. `None`: an API from before skills (nothing
+    /// written or removed), and always for the built-in agent; empty: none, and a session's
+    /// earlier run's go.
+    pub skills: Option<Vec<crate::skills::SkillCopy>>,
     /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
     /// woken for the run and kept after it. None: a sandbox of its own, removed at the end.
     pub session: Option<crate::sessions::RunSession>,
@@ -404,6 +409,8 @@ pub async fn run_in_sandbox(
         crate::run_hosts::bind(&run.run_id, &label);
     }
 
+    // An earlier run of the session worked in it: what it left outside the copy may go stale.
+    let reused = lease.as_ref().is_some_and(|lease| lease.reused);
     let mut storage: Option<StorageClient> = None;
     let mut snapshot: Option<Snapshot> = None;
     let mut mounted: Option<Arc<crate::workspace_view::Mounted>> = None;
@@ -486,6 +493,9 @@ pub async fn run_in_sandbox(
                 snapshot.generated = generated;
             }
         }
+        // The agent's skills folder, ready for this run's copies, which the agent writes with its
+        // other files: a session's earlier run's go first (contracts/skills.md, "In a sandbox").
+        crate::skills::prepare(sandbox.as_ref(), harness, run, reused).await?;
         // The run's repo checkouts, at their paths in the workdir (contracts/github.md, "Checkouts").
         crate::git_worktree::check_out(sandbox.as_ref(), &run.run_id, &run.workdir, snapshot.as_mut())
             .await?;
@@ -707,6 +717,7 @@ mod tests {
             run_file: None,
             workspace_map: None,
             agent_files: None,
+            skills: None,
             session: None,
             images: Vec::new(),
             swarm: None,

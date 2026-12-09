@@ -43,6 +43,7 @@ pub mod sandbox;
 pub mod secrets;
 pub mod segment;
 pub mod sessions;
+pub mod skills;
 pub mod sources;
 pub mod storage;
 pub mod storage_proxy;
