@@ -26,13 +26,15 @@ export function personKey(key: string): string {
 /**
  * Keys from before they were kept per person, which could hold another person's items: open
  * tabs and folders, kept versions, recent searches, the chat column's queued messages and picks,
- * the side panel's sections. Matches a key without `@<userId>` only.
+ * the side panel's sections, the task board's run groups (task titles). Matches a key without
+ * `@<userId>` only.
  */
 const UNKEYED = [
   /^otterflo\.files\.[^.@]+\.(tabs|expanded|kept|history)$/,
   /^otterflo\.search\.recent\.[^@]+$/,
   /^otterflo\.chats\.(queue|place|where|myFiles|agent|models)\.[^@]+$/,
   /^otterflo\.sidePanel\.[^@]+$/,
+  /^otterflo\.tasks\.[^.@]+\.runGroups$/,
 ];
 
 export function isUnkeyedItemKey(key: string): boolean {
@@ -44,9 +46,14 @@ function forgetUnkeyed(): void {
   removeKeys(isUnkeyedItemKey);
 }
 
+/** Keys kept for a person with their id inside rather than at the end: the chat tabs' (features/chats/chat-tabs.ts). */
+const keyedInside = (key: string, userId: string) => key.startsWith(`otterflo.chat-tabs.${userId}.`);
+
 /** Forgets what this device kept for `userId` (on sign-out), and anything kept unkeyed. */
 export function forgetPerson(userId: string | null): void {
-  removeKeys((key) => key.startsWith("otterflo.") && ((userId !== null && key.endsWith(`@${userId}`)) || isUnkeyedItemKey(key)));
+  removeKeys(
+    (key) => key.startsWith("otterflo.") && ((userId !== null && (key.endsWith(`@${userId}`) || keyedInside(key, userId))) || isUnkeyedItemKey(key)),
+  );
   if (person === userId) person = null;
 }
 
