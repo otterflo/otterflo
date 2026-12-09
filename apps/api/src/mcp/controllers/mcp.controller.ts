@@ -511,18 +511,20 @@ export class McpController {
         : undefined,
       memoryOn ? () => this.memoryTools.for({ actor, agent, run, team }) : undefined,
       // The skill tools: a run's skills are the ones it got at its start; writes go through its own storage token.
-      {
-        toolset: () =>
-          this.skillTools.for({
-            actor,
-            agent,
-            run,
-            storage: async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)),
-            signal: hangUp.signal,
+      !this.env.SKILLS_ENABLED
+        ? undefined
+        : {
+            toolset: () =>
+              this.skillTools.for({
+                actor,
+                agent,
+                run,
+                storage: async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)),
+                signal: hangUp.signal,
+                saves: skillSaves,
+              }),
             saves: skillSaves,
-          }),
-        saves: skillSaves,
-      },
+          },
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.

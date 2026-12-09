@@ -135,6 +135,8 @@ export interface ListInput {
   materialized?: { count: number; from: string[] };
   /** save_skill is offered, and agents may offer to save a chat as a skill. */
   making?: { save: boolean; offer: boolean };
+  /** The list's budget in characters (SKILLS_LIST_TOKENS × 4); default 4,000. */
+  listChars?: number;
 }
 
 /** The section's body for agents that make skills (phase 2), or null. */
@@ -170,7 +172,7 @@ export function skillsSection(input: ListInput): string | null {
   for (const skill of input.skills) {
     if (lines.length >= SKILL_LIMITS.listSkills) break;
     const line = listLine(skill);
-    if (used + line.length + 1 > SKILL_LIMITS.listChars) break;
+    if (used + line.length + 1 > (input.listChars ?? SKILL_LIMITS.listChars)) break;
     lines.push(line);
     used += line.length + 1;
   }

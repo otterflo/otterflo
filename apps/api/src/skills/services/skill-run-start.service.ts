@@ -6,6 +6,8 @@ import type { Run } from '../../runs/entities/run.entity.js';
 import { RunContextParts } from '../../runs/services/run-context-parts.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { RunStorageService } from '../../runs/services/run-storage.service.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
@@ -74,6 +76,7 @@ export class SkillRunStartService implements OnModuleInit {
     private readonly runs: RunsService,
     private readonly runStorage: RunStorageService,
     private readonly tasks: TasksService,
+    @InjectEnv() private readonly env: Env,
   ) {}
 
   onModuleInit(): void {
@@ -107,7 +110,7 @@ export class SkillRunStartService implements OnModuleInit {
 
   private async select(input: RunSectionInput): Promise<RunSelection> {
     const { run } = input;
-    if (run.kind === 'fix' || SkillRunStartService.skillsOff(input.rules)) return NOTHING;
+    if (!this.env.SKILLS_ENABLED || run.kind === 'fix' || SkillRunStartService.skillsOff(input.rules)) return NOTHING;
     // Personal skills: a private chat's run only (contracts/skills.md, "Decided" R2); never a task run's.
     const personal = run.kind === 'chat' && !input.shared;
     const teams = input.teams.map((team) => team.id);
@@ -127,7 +130,7 @@ export class SkillRunStartService implements OnModuleInit {
     let copies = 0;
     for (const pick of picks) {
       if (pick.shadowedBy) continue;
-      if (native && copies < SKILL_LIMITS.materialized) {
+      if (native && copies < this.env.SKILLS_MATERIALIZE_MAX) {
         pick.materialized = true;
         copies++;
       }
@@ -141,6 +144,7 @@ export class SkillRunStartService implements OnModuleInit {
       native,
       materialized: native ? { count: copies, from: [...new Set(picks.filter((pick) => pick.materialized).map((pick) => (pick.scope === 'personal' ? 'your own' : pick.scope === 'project' ? (pick.teamName ?? pick.where) : pick.where)))] } : undefined,
       making: { save, offer: save && settings.offerToSave },
+      listChars: this.env.SKILLS_LIST_TOKENS * 4,
     });
     // What the list names, for "Used skill" steps and the eval.
     const shown = new Set(native ? picks.filter((pick) => pick.materialized).map((pick) => pick.id) : this.listedIds(section, listable));
@@ -244,7 +248,7 @@ export class SkillRunStartService implements OnModuleInit {
    * says where to read it. Empty for the built-in agent and with the `skill` rule Off.
    */
   async contextSkills(run: Run): Promise<ContextSkill[] | undefined> {
-    if (!NATIVE_HARNESSES.has(run.agent.harness) || run.kind === 'fix') return [];
+    if (!this.env.SKILLS_ENABLED || !NATIVE_HARNESSES.has(run.agent.harness) || run.kind === 'fix') return [];
     try {
       const selection = await this.selectFor(run);
       const out: ContextSkill[] = [];
@@ -313,6 +317,7 @@ export class SkillRunStartService implements OnModuleInit {
    * most 60, each with its files by node id and version (the workspace's own inline).
    */
   async forPerson(input: PersonSectionInput): Promise<{ section: string | null; answer: Record<string, unknown> }> {
+    if (!this.env.SKILLS_ENABLED) return { section: null, answer: { skills: [] } };
     const rows = await this.reader.read({ workspaceId: input.workspaceId, userId: input.userId }, { forAgents: true, teams: input.teams.map((team) => team.id) });
     const rules = await this.runs.rulesFor({ workspaceId: input.workspaceId, startedBy: input.userId, mode: 'auto' as Run['mode'] }).catch(() => ({}) as Record<string, ToolRuleValue>);
     if (SkillRunStartService.skillsOff(rules)) return { section: null, answer: { skills: [] } };
@@ -327,9 +332,10 @@ export class SkillRunStartService implements OnModuleInit {
       total: picks.length,
       native: false,
       making: { save, offer: false },
+      listChars: this.env.SKILLS_LIST_TOKENS * 4,
     });
     const copies = [];
-    for (const pick of picks.slice(0, SKILL_LIMITS.materialized)) {
+    for (const pick of picks.slice(0, this.env.SKILLS_MATERIALIZE_MAX)) {
       const copy = await this.macCopy(input.workspaceId, pick.row, pick.given.given, pick.skill.where).catch(() => null);
       if (copy) copies.push(copy);
     }

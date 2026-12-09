@@ -542,7 +542,7 @@ export class SkillsService {
 
   /** Which ways in the server allows (`SKILLS_IMPORTS`). */
   serverImports(): { github: boolean; upload: boolean } {
-    const value = (process.env.SKILLS_IMPORTS ?? 'github,upload').toLowerCase();
+    const value = this.env.SKILLS_IMPORTS;
     return { github: value.includes('github'), upload: value.includes('upload') };
   }
 

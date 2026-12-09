@@ -141,6 +141,10 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `MEMORY_LOAD_TOKENS` | unset (`1500`) | unset (`1500`). The run-start budget for memories, counted as characters ÷ 4 |
 | `MEMORY_EXTRACTIONS_PER_PERSON_PER_DAY` | unset (`40`) | unset (`40`). Extraction model calls one person's work may make a day |
 | `MEMORY_EMBEDDINGS` | unset (`off`) | unset (`off`). Embeddings for large workspaces (phase 2): `off`, `openai-compatible` or `otterflo-cloud`. Nothing reads it yet |
+| `SKILLS_ENABLED` | unset (`true`) | unset (`true`). Skills on this server (`contracts/skills.md`, "Settings"): `false` leaves skills out of every run (no list, no copies, no skill tools); `SKILL.md` folders stay ordinary files |
+| `SKILLS_LIST_TOKENS` | unset (`1000`) | unset (`1000`). The run-start budget for the list of skills, counted as characters ÷ 4 |
+| `SKILLS_MATERIALIZE_MAX` | unset (`60`) | unset (`60`). Skills copied into a coding agent's skills folder per run, and to a person's Mac |
+| `SKILLS_IMPORTS` | unset (`github,upload`) | unset (`github,upload`). Which ways skills come in from outside: `github`, `upload`, both, or `none` |
 | `DEV_VERIFIED_AGENTS` | unset | unset. Development only: coding agents to treat as verified, comma-separated (`codex`), so a run can start them before the registry marks them verified. Ignored when `NODE_ENV=production` |
 | `INCLUDED_MODELS_PROVIDER` | `openai-compatible` (the scripted model, below) | unset. Included models (`contracts/agent-runs.md`, "Model resolution and included models"): the provider (`anthropic`, `openai`, `google`, `mistral` or `openai-compatible`) of the models the deployment includes for workspaces without a provider of their own. Unset: none, as on a self-hosted install |
 | `INCLUDED_MODELS_API_KEY` | unset | unset. Their key. Required except for `openai-compatible`. Read from the environment only: never stored, returned, logged or sent to a remote runner |
