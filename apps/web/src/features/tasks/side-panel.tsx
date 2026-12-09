@@ -1,17 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
-import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, CheckmarkSquare02Icon, Folder01Icon, FolderOpenIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { CheckmarkSquare02Icon, Folder01Icon, FolderOpenIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, pathOf } from "@/lib/tree/tree-state";
 import { fileRole } from "@/features/files/display-name";
 import { ItemIcon } from "@/features/icons";
-import { ActivitySidePanel, MetaCount, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import { FavoritesRows, type FavoritesFilter } from "@/features/side-panel/favorites-section";
 import { useFavorites, type Favorite } from "@/features/side-panel/favorites";
 import { expandableKeys, PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
@@ -24,7 +22,7 @@ import { projectsQuery, taskQuery, useWorkspaceTasks } from "./queries";
 import { useTaskFiles } from "./task-files";
 import { useTaskTeams } from "./task-bits";
 import { parseTasksPath, type TasksLocation } from "./task-paths";
-import { tasksUi } from "./tasks-ui";
+import { tasksUi, type ComposerDefaults } from "./tasks-ui";
 import type { Project } from "./types";
 import { ProjectIcon, TasksIcon } from "./work-icons";
 import { OPEN_STATUSES } from "./board";
@@ -32,8 +30,8 @@ import { OPEN_STATUSES } from "./board";
 const OPEN = new Set<string>(OPEN_STATUSES);
 
 /**
- * Tasks' side panel (W13; 2026-12-08 the frame every activity has): My tasks, All tasks and All
- * projects pinned with their counts, then Your projects (those the person leads), Favorites (starred
+ * Tasks' side panel (W13; 2026-12-08 the frame every activity has): + New task, + New project, My
+ * tasks, All tasks and All projects pinned (the last three with their counts), then Your projects (those the person leads), Favorites (starred
  * projects and tasks) and Teamspaces: each teamspace's projects under a "Projects" label, each
  * opening its board, then under "Not in a project" its own Tasks board. Rows are boards and
  * projects, never single tasks.
@@ -49,19 +47,7 @@ export function TasksSidePanel() {
   return (
     <ActivitySidePanel
       activity="tasks"
-      title={
-        <>
-          <span className="truncate">Tasks</span>
-          <Tooltip>
-            <TooltipTrigger
-              render={<Button variant="ghost" size="icon-sm" aria-label="New task" onClick={() => tasksUi.openQuickCreate({ teamId: viewedTeamId ?? undefined })} />}
-            >
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-            </TooltipTrigger>
-            <TooltipContent>New task · C</TooltipContent>
-          </Tooltip>
-        </>
-      }
+      title={<span className="truncate">Tasks</span>}
       menu={(sectionItems) => (
         <>
           <DropdownMenuItem onClick={() => setOpen(expandableKeys(nodes))}>
@@ -86,6 +72,48 @@ export function TasksSidePanel() {
 function useTasksLocation(): TasksLocation {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   return parseTasksPath(pathname);
+}
+
+/**
+ * What + New task starts with: the teamspace and project in view (a board's teamspace, a project
+ * and its teamspace, a task's), as C does on these pages. Nothing elsewhere: the composer asks.
+ */
+export function newTaskDefaults(
+  location: TasksLocation,
+  known: { project?: Pick<Project, "id" | "teamId"> | null; task?: { teamId: string | null; projectId: string | null } | null },
+): ComposerDefaults {
+  const from = (teamId: string | null | undefined, projectId?: string | null): ComposerDefaults => ({
+    ...(teamId ? { teamId } : {}),
+    ...(projectId ? { projectId } : {}),
+  });
+  switch (location.view) {
+    case "team":
+    case "team-projects":
+      return from(location.teamId);
+    case "project":
+      return from(known.project?.teamId, location.projectId);
+    case "task":
+      return from(known.task?.teamId, known.task?.projectId);
+    default:
+      return {};
+  }
+}
+
+/** + New task and + New project open the composer and the new project dialog, in the teamspace and project in view. */
+export function openNewTask(defaults: ComposerDefaults): void {
+  tasksUi.openQuickCreate(defaults);
+}
+
+export function openNewProject(defaults: ComposerDefaults): void {
+  tasksUi.openCreateProject(defaults.teamId ? { teamId: defaults.teamId } : {});
+}
+
+function useNewTaskDefaults(location: TasksLocation): ComposerDefaults {
+  const { workspace } = useActiveWorkspace();
+  const projects = useQuery(projectsQuery(workspace.id));
+  const viewedTask = useQuery({ ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""), enabled: location.view === "task" });
+  const project = location.view === "project" ? projects.data?.find((candidate) => candidate.id === location.projectId) : null;
+  return newTaskDefaults(location, { project, task: viewedTask.data ?? null });
 }
 
 /** The team in view: the board's, the project's or the task's. */
@@ -114,8 +142,12 @@ function TasksPinnedRows({ location }: { location: TasksLocation }) {
   const projects = useQuery(projectsQuery(workspace.id));
   const allOpen = (allTasks.data ?? []).filter((task) => task.status && OPEN.has(task.status)).length;
   const activeProjects = (projects.data ?? []).filter(isActiveProject).length;
+  const defaults = useNewTaskDefaults(location);
   return (
     <PinnedRows>
+      {/* C does the same on any page. */}
+      <NewRow label="New task" onOpen={() => openNewTask(defaults)} />
+      <NewRow label="New project" onOpen={() => openNewProject(defaults)} />
       <PinnedRow
         label="My tasks"
         icon={CheckmarkSquare02Icon}

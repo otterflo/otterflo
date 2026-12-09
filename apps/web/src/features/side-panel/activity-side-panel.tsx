@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from "react";
 import { DropdownMenuItem } from "@otterflo/ui/components/dropdown-menu";
 import { SidebarContent } from "@otterflo/ui/components/sidebar";
 import { TreeRow } from "@otterflo/ui/components/tree";
-import { HugeiconsIcon, UnfoldLessIcon, UnfoldMoreIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { Add01Icon, HugeiconsIcon, UnfoldLessIcon, UnfoldMoreIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { SidePanelHeader } from "@/shell/side-panel-header";
@@ -245,7 +245,8 @@ export function PinnedRows({ children, className }: { children: ReactNode; class
 
 /**
  * A pinned row: the same 30 row as the sections' (icon, name, meta at the right edge). `strong` is
- * the primary + New. Enter or Space opens it, as a click does.
+ * the primary + New (`NewRow`). Enter or Space opens it, as a click does. Other props go on the
+ * row, so a menu's trigger can render as one (Plugins' + Add a plugin).
  */
 export function PinnedRow({
   label,
@@ -254,27 +255,37 @@ export function PinnedRow({
   strong,
   trailing,
   onOpen,
-}: {
+  className,
+  onClick,
+  onKeyDown,
+  ...props
+}: Omit<ComponentProps<typeof TreeRow>, "children" | "icon"> & {
   label: string;
   icon: IconSvgElement | ReactNode;
   selected: boolean;
   strong?: boolean;
   /** The meta at the right edge: a count. */
   trailing?: ReactNode;
-  onOpen: () => void;
+  /** What it opens. Left out on a menu's trigger, whose own click and keys open the menu. */
+  onOpen?: () => void;
 }) {
   return (
     <TreeRow
       role="listitem"
       aria-current={selected ? "page" : undefined}
-      selected={selected}
       tabIndex={0}
-      className={cn(strong && !selected && "text-primary dark:text-foreground [&_[data-slot=tree-icon]>svg]:text-primary dark:[&_[data-slot=tree-icon]>svg]:text-foreground")}
+      {...props}
+      selected={selected}
+      className={cn(strong && !selected && "text-primary dark:text-foreground [&_[data-slot=tree-icon]>svg]:text-primary dark:[&_[data-slot=tree-icon]>svg]:text-foreground", className)}
       icon={isIconData(icon) ? <HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden /> : icon}
       trailing={trailing}
-      onClick={onOpen}
+      onClick={(event) => {
+        onClick?.(event);
+        onOpen?.();
+      }}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
+        onKeyDown?.(event);
+        if (!onOpen || event.defaultPrevented || (event.key !== "Enter" && event.key !== " ")) return;
         event.preventDefault();
         onOpen();
       }}
@@ -282,6 +293,15 @@ export function PinnedRow({
       {label}
     </TreeRow>
   );
+}
+
+/**
+ * "+ New …", the first pinned row of a side panel (2026-12-08, the founder: as Routines' + New
+ * routine): the plus and the name in the primary color. Home's + New, New task and New project,
+ * New design, New routine, New chat, Add a plugin: one component, so they can't drift apart.
+ */
+export function NewRow({ label, selected = false, ...props }: Omit<ComponentProps<typeof PinnedRow>, "icon" | "strong" | "selected"> & { selected?: boolean }) {
+  return <PinnedRow {...props} data-new-row="" label={label} icon={Add01Icon} strong selected={selected} />;
 }
 
 /** A Hugeicons icon's data (an array of its shapes), not an element already drawn. */

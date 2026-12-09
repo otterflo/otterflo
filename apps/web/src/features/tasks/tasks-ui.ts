@@ -35,6 +35,9 @@ export const tasksUi = {
   closeCreateProject: () => set({ createProject: null }),
 };
 
+/** The dialogs' state now: for tests and code outside React. */
+export const tasksUiState = (): TasksUiState => state;
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);

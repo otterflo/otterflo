@@ -1,12 +1,12 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
-import { Add01Icon, Folder01Icon, FolderOpenIcon, HugeiconsIcon, PauseCircleIcon, RepeatIcon, UserIcon } from "@otterflo/ui/lib/icons";
+import { Folder01Icon, FolderOpenIcon, HugeiconsIcon, PauseCircleIcon, RepeatIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { useTaskTeams } from "@/features/tasks/task-bits";
 import { ProjectIcon } from "@/features/tasks/work-icons";
-import { ActivitySidePanel, MetaCount, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { ActivitySidePanel, MetaCount, NewRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import { FavoritesRows } from "@/features/side-panel/favorites-section";
 import { useFavorites } from "@/features/side-panel/favorites";
 import { expandableKeys, PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
@@ -58,18 +58,17 @@ export function RoutinesSidePanel() {
       pinned={
         <PinnedRows>
           {/* C on Routines pages does the same (./activity.tsx). */}
-          <PinnedRow
-            label="New routine"
-            icon={Add01Icon}
-            strong
-            selected={location.view === "new"}
-            onOpen={() => void navigate({ ...at.newRoutine(), search: viewedTeam ? { team: viewedTeam } : {} })}
-          />
+          <NewRow label="New routine" selected={location.view === "new"} onOpen={() => void navigate(newRoutineTarget(viewedTeam))} />
         </PinnedRows>
       }
       sections={ROUTINES_SECTIONS}
     />
   );
+}
+
+/** + New routine: the editor, in the teamspace in view (a teamspace's routines, or a routine's). */
+export function newRoutineTarget(teamId: string | undefined) {
+  return { ...at.newRoutine(), search: teamId ? { team: teamId } : {} };
 }
 
 function useRoutinesLocation(): RoutinesLocation {

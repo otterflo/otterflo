@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { cloneElement, useState, type ReactElement, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -106,16 +106,31 @@ export function useAskAdmin(): { ask: (entry: Pick<CatalogEntry, "provider" | "n
 }
 
 /** "Add plugin": everything this person can connect, by group (the side panel's +). */
-export function AddPluginMenu({ onConnect }: { onConnect: (entry: CatalogEntry) => void }) {
+export function AddPluginMenu({
+  onConnect,
+  trigger,
+  onNothingToAdd,
+}: {
+  onConnect: (entry: CatalogEntry) => void;
+  /** What opens the menu, in place of the + button: the side panel's + Add a plugin row. */
+  trigger?: ReactElement;
+  /** With nothing the person may add, the trigger does this instead (the catalog), else it's off. */
+  onNothingToAdd?: () => void;
+}) {
   const { workspace } = useActiveWorkspace();
   const catalog = useQuery(catalogQuery(workspace.id));
   const groups = addableEntries(catalog.data, workspace.role as Role);
+  if (trigger && groups.length === 0) return cloneElement(trigger as ReactElement<{ onOpen?: () => void; "aria-disabled"?: boolean }>, onNothingToAdd ? { onOpen: onNothingToAdd } : { "aria-disabled": true });
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Add plugin" title="Add plugin" disabled={groups.length === 0} />}>
-        <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-96 w-60">
+      {trigger ? (
+        <DropdownMenuTrigger render={trigger} />
+      ) : (
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Add plugin" title="Add plugin" disabled={groups.length === 0} />}>
+          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
+        </DropdownMenuTrigger>
+      )}
+      <DropdownMenuContent align={trigger ? "start" : "end"} className="max-h-96 w-60">
         {groups.map((group, index) => (
           <DropdownMenuGroup key={group.title}>
             {index > 0 ? <DropdownMenuSeparator /> : null}

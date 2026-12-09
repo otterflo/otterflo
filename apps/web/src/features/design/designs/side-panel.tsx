@@ -1,6 +1,6 @@
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { Add01Icon, SquareLock02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { SquareLock02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, idFromSlug, workspaceRelativePath } from "@/lib/links";
@@ -13,7 +13,7 @@ import { useHasSharedItems } from "@/features/files/shared-with-you";
 import { ItemIcon } from "@/features/icons";
 import { ProjectIcon } from "@/features/tasks/work-icons";
 import { useTaskTeams } from "@/features/tasks/task-bits";
-import { ActivitySidePanel, MetaCount, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import { FavoritesRows, type FavoritesFilter } from "@/features/side-panel/favorites-section";
 import { useFavorites } from "@/features/side-panel/favorites";
 import { PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
@@ -47,7 +47,7 @@ export function DesignSidePanel() {
       )}
       pinned={
         <PinnedRows>
-          <PinnedRow label="New design" icon={Add01Icon} strong selected={false} onOpen={() => privateRoot && openNewDesign(privateRoot.id)} />
+          <NewRow label="New design" onOpen={() => openNewDesignIn(privateRoot)} />
           <PinnedRow label="All designs" icon={<NodeIcon name="" role="design" />} selected={rest === "/design"} onOpen={() => void navigate(at.designs())} />
         </PinnedRows>
       }
@@ -56,6 +56,13 @@ export function DesignSidePanel() {
       <NewDesignHost />
     </ActivitySidePanel>
   );
+}
+
+/** + New design: the New design dialog, for a design in the person's Private. False without one. */
+export function openNewDesignIn(privateRoot: Pick<TreeNode, "id"> | null): boolean {
+  if (!privateRoot) return false;
+  openNewDesign(privateRoot.id);
+  return true;
 }
 
 /** The design open in Design now, by its address. */

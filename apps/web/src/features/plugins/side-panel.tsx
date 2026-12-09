@@ -32,7 +32,7 @@ import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { sourcesQuery } from "@/features/sources/api";
 import { onTreeKeys, SourceRows } from "@/features/sources/side-panel";
 import { useTaskTeams } from "@/features/tasks/task-bits";
-import { ActivitySidePanel, MetaCount, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import { PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
 import type { SidePanelSection } from "@/features/side-panel/registry";
 import { groupByTeamspace } from "@/features/side-panel/teamspace-groups";
@@ -71,7 +71,8 @@ function useWaitingByAccount(workspaceId: string): ReadonlyMap<string, number> {
 }
 
 /**
- * The Plugins side panel (W142; 2026-12-08 the frame every activity has): Home pinned, then
+ * The Plugins side panel (W142; 2026-12-08 the frame every activity has): + Add a plugin (the + menu
+ * of what the person may connect) and Home pinned, then
  * Teamspaces (each teamspace's plugins, Shared or Each person, as its page shows them), Workspace
  * (the workspace's own accounts, GitHub and databases, a database opening to its tables), Yours (the
  * person's own accounts) and Browse (the catalog's groups with how many each). A connected plugin
@@ -89,12 +90,7 @@ export function PluginsSidePanel() {
   return (
     <ActivitySidePanel
       activity="plugins"
-      title={
-        <>
-          <span className="truncate">Plugins</span>
-          <AddPluginMenu onConnect={start} />
-        </>
-      }
+      title={<span className="truncate">Plugins</span>}
       menu={(sectionItems) => (
         <>
           {sectionItems}
@@ -113,6 +109,8 @@ export function PluginsSidePanel() {
       )}
       pinned={
         <PinnedRows>
+          {/* + Add a plugin: what the person may connect, by group; with nothing to add, the catalog. */}
+          <AddPluginMenu onConnect={start} trigger={<NewRow label="Add a plugin" />} onNothingToAdd={() => void navigate(BROWSE_ALL)} />
           <PinnedRow label="Home" icon={Home01Icon} selected={rest === "/plugins" && !search.category} onOpen={() => void navigate({ ...at.plugins(), search: {} })} />
         </PinnedRows>
       }
@@ -122,6 +120,9 @@ export function PluginsSidePanel() {
     </ActivitySidePanel>
   );
 }
+
+/** The whole catalog: where + Add a plugin goes when there's nothing the person may add from its menu. */
+export const BROWSE_ALL = { ...at.plugins(), search: { category: "all" as const } };
 
 /** What the Plugins activity shows now: a plugin's page (by id), GitHub's, or the home with a group. */
 function usePluginsHere() {

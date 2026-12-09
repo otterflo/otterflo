@@ -24,7 +24,7 @@ import {
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { IconBadge, PinBadgeGlyph } from "@otterflo/ui/components/icon-badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, FilterIcon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
+import { FilterIcon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import type { Chat } from "@/lib/api/types";
@@ -42,6 +42,7 @@ import { shortTimeAgo } from "./format";
 import { SidePanelHeader } from "@/shell/side-panel-header";
 import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 import { keepChatInHome } from "@/features/home/home-keeps";
+import { NewRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 
 /*
  * Chats (W04's chat on a page of its own): the person's chats in the side panel, pinned ones
@@ -50,6 +51,9 @@ import { keepChatInHome } from "@/features/home/home-keeps";
  * click; the filter shows the archived ones instead. The main view is the chat, wider, with ⌘.
  * and the approval keys answering page-wide.
  */
+
+/** + New chat: the Chats page with no chat open, a new one. */
+export const NEW_CHAT_TARGET = at.chats();
 
 export type ChatsListFilter = "all" | "archived";
 const isListFilter = (value: unknown): value is ChatsListFilter => value === "all" || value === "archived";
@@ -77,14 +81,6 @@ function ChatsSidePanel() {
       <SidePanelHeader menu={<RefreshMenuItem />}>
         {archivedView ? "Archived chats" : "Chats"}
         <span className="flex items-center">
-          <Tooltip>
-            <TooltipTrigger
-              render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={() => void navigate(at.chats())} />}
-            >
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
-            </TooltipTrigger>
-            <TooltipContent>New chat</TooltipContent>
-          </Tooltip>
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Show chats" />} />}>
@@ -109,6 +105,10 @@ function ChatsSidePanel() {
         </span>
       </SidePanelHeader>
       <SidebarContent className="px-2 pb-2">
+        {/* + New chat, as every side panel's first row: the Chats page with a new chat. */}
+        <PinnedRows className="px-0 pb-1">
+          <NewRow label="New chat" selected={!openId && !archivedView} onOpen={() => void navigate(NEW_CHAT_TARGET)} />
+        </PinnedRows>
         {chats.isLoading ? (
           <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading chats">
             {Array.from({ length: 5 }, (_, index) => (

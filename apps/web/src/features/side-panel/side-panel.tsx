@@ -1,6 +1,6 @@
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { Add01Icon, BookOpen01Icon } from "@otterflo/ui/lib/icons";
+import { BookOpen01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn, workspaceRelativePath } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
@@ -11,7 +11,7 @@ import { RepoDropHost } from "@/features/github/repo-drop-dialog";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { isHome, workbenchView } from "@/features/files/home/home-tab";
 import "./builtin-sections";
-import { ActivitySidePanel, PinnedRow, PinnedRows } from "./activity-side-panel";
+import { ActivitySidePanel, NewRow, PinnedRow, PinnedRows } from "./activity-side-panel";
 import { HomeViewMenuItems } from "./home-view-menu";
 import { NewTeamspaceHost } from "./new-teamspace-dialog";
 import { useSidePanelSections } from "./registry";
@@ -75,7 +75,7 @@ function HomePinnedRows() {
   const goGuide = () => void navigate(at.guide());
   return (
     <PinnedRows>
-      <PinnedRow label="New" icon={Add01Icon} selected={onHome} onOpen={goHome} strong />
+      <NewRow label="New" selected={onHome} onOpen={goHome} />
       <PinnedRow label="Guide" icon={BookOpen01Icon} selected={onGuide} onOpen={goGuide} />
     </PinnedRows>
   );
