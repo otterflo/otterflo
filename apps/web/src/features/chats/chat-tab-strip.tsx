@@ -94,14 +94,17 @@ export function ChatTabStrip({
         </ContextMenuContent>
       </ContextMenu>
       {actions.dialog}
-      <Tooltip>
-        <TooltipTrigger
-          render={<Button variant="ghost" size="icon" aria-label="New chat" onClick={onNew} className="mx-1 shrink-0 self-center text-muted-foreground hover:text-foreground" />}
-        >
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
-        </TooltipTrigger>
-        <TooltipContent>New chat</TooltipContent>
-      </Tooltip>
+      {/* When the tabs fill a narrow column and scroll, + stays at the strip's right end, over the tabs, instead of scrolling out of view. */}
+      <span className="sticky right-0 flex shrink-0 items-center self-stretch bg-sidebar px-1">
+        <Tooltip>
+          <TooltipTrigger
+            render={<Button variant="ghost" size="icon" aria-label="New chat" onClick={onNew} className="shrink-0 text-muted-foreground hover:text-foreground" />}
+          >
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent>New chat</TooltipContent>
+        </Tooltip>
+      </span>
     </>
   );
 }

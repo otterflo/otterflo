@@ -22,14 +22,16 @@ import { useNow } from "@/features/chats/use-now";
 import { SpokenAs } from "@/features/chats/working-word";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { useToReview } from "@/features/runs/use-review";
-import { DesignIcon, FileIcon, TeamFolderSquare } from "../file-icon";
+import { TeamFolderSquare } from "../file-icon";
+import { markerTitle } from "../item-titles";
+import { HomeFileMark } from "./file-mark";
 import { FirstRun } from "../first-run";
 import { MyFilesSquare } from "../from-chats";
 import { isMyFilesRoot, MY_FILES } from "../my-files";
 import { useTeamsByRoot } from "../use-teams";
 import { filesHomeQuery, markHomeSeen, type FilesHome as FilesHomeData, type HomeSuggestion } from "./api";
 import { CardPreview, type PreviewSource } from "./home-previews";
-import { filterRows, homeCards, homeRows, isHiddenPath, type HomeActor, type HomeCard, type HomeFile, type HomeRow, type HomeWho } from "./group";
+import { askDocuments, filterRows, homeCards, homeRows, type HomeActor, type HomeCard, type HomeFile, type HomeRow, type HomeWho } from "./group";
 import { actorName, forWhom, othersText, reasonText, rowAction, runStateView, sinceText, whenText, whereText } from "./reasons";
 import { CommentChip, RowChips } from "./row-chips";
 import { startSeenTimer } from "./seen";
@@ -221,10 +223,8 @@ function HomeTop({
     return homeSuggestions({
       teams: scopes,
       comments: (home?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: nameOf(comment), rootId: comment.rootId })),
-      // Not a file that's gone since (a deleted design still in the API's suggestions).
-      documents: (home?.suggestions ?? [])
-        .filter((suggestion) => !isHiddenPath(suggestion.path) && (!state.loaded || state.nodes.has(suggestion.nodeId)))
-        .map((suggestion) => ({ title: nameOf(suggestion), rootId: suggestion.rootId })),
+      // Items by their titles, never a memory file or one that's gone since (./group.ts).
+      documents: askDocuments(home?.suggestions ?? [], state),
       projects: cards.flatMap((card) => (card.project ? [{ name: card.project.name, rootId: card.team.rootId }] : [])),
     });
   }, [cards, home, me, state]);
@@ -237,7 +237,7 @@ function HomeTop({
     if (!row || row.actor.kind !== "agent") return null;
     const first = row.files[0]!;
     const folder = commonFolder(row.files);
-    const what = row.files.length === 1 ? `the changes to ${itemTitle(first)}` : folder ? `the changes in ${folder}` : `changes to ${row.files.length} files`;
+    const what = row.files.length === 1 ? `the changes to ${first.title}` : folder ? `the changes in ${folder}` : `changes to ${row.files.length} files`;
     return { agent: row.actor.agent.name, what };
   }, [home, state, me]);
 
@@ -443,15 +443,21 @@ function JumpBackIn({
   );
 }
 
-/** A card's title: a page's first heading (read with its preview, from the same cache), else its name as people read it. */
+/**
+ * A card's title: a page's first heading (read with its preview, from the same cache), a skill's
+ * from its SKILL.md (its `title`, else its folder's name), else its title as the tree gives it.
+ */
 function useCardTitle(card: HomeCard, source: PreviewSource): string {
-  const page = source.storage !== null && card.file.kind === "file" && previewKind(card.file, card.size) === "page";
+  const { file } = card;
+  const page = source.storage !== null && (file.kind === "file" || file.kind === "skill") && previewKind(file, card.size) === "page";
   const text = useQuery({
-    ...fileTextQuery(source.storage!, source.workspaceId, card.file.nodeId, card.version),
+    ...fileTextQuery(source.storage!, source.workspaceId, file.pageId ?? file.nodeId, card.version),
     enabled: page,
     retry: false,
   });
-  return itemTitle(card.file, page ? (text.data?.text ?? null) : null);
+  const read = page ? (text.data?.text ?? null) : null;
+  if (file.kind === "skill") return markerTitle({ name: "SKILL.md", path: `${file.path}/SKILL.md` }, read) ?? file.title;
+  return file.kind === "file" ? itemTitle(file, read) : file.title;
 }
 
 function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since: string | null; now: Date; source: PreviewSource; onOpen: () => void }) {
@@ -464,7 +470,7 @@ function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since:
       <span className="flex min-w-0 flex-col gap-0.5 px-0.5">
         <span className="flex h-[18px] min-w-0 items-center gap-1.5">
           <span className="flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5">
-            <ItemIcon nodeId={card.file.iconId ?? card.file.nodeId} size="xs" fallback={card.file.kind === "design" ? <DesignIcon /> : <FileIcon name={card.file.name} mediaType={card.file.mediaType} />} />
+            <ItemIcon nodeId={card.file.iconId ?? card.file.nodeId} size="xs" fallback={<HomeFileMark file={card.file} />} />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{title}</span>
         </span>
@@ -553,7 +559,7 @@ function ChangeRow({
       {forPerson ? <span className="text-muted-foreground">{` ${forPerson}${lead ? "," : ""}`}</span> : null}
       {others ? ` ${others}` : null}
       {` ${rowAction(row)}`}
-      {single ? <span className={cn("font-medium", first.gone && "line-through")}>{` ${first.name}`}</span> : null}
+      {single ? <span className={cn("font-medium", first.gone && "line-through")}>{` ${first.title}`}</span> : null}
     </>
   );
 

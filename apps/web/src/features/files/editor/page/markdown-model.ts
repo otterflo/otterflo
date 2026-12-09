@@ -141,7 +141,7 @@ function parseToken(kit: MarkdownKit, token: Lexed, lexer: unknown): JSONContent
   } catch {
     return null;
   }
-  nodes = nodes.map((node) => wrapStrayInlines(kit.schema, node, true));
+  nodes = nodes.map((node) => joinSoftBreaks(kit.schema, wrapStrayInlines(kit.schema, node, true)));
   if (nodes.length === 0) return null;
   try {
     for (const node of nodes) kit.schema.nodeFromJSON(node).check();
@@ -149,6 +149,34 @@ function parseToken(kit: MarkdownKit, token: Lexed, lexer: unknown): JSONContent
     return null;
   }
   return nodes;
+}
+
+/**
+ * A line break inside a paragraph that isn't a hard break (two spaces or a backslash before it)
+ * is a soft break: the file wrapped a long line. Markdown reads it as a space, so the page does
+ * too; the editor's pre-wrap would show it as a new line. Code keeps its lines. An untouched
+ * block still writes back its exact text, line breaks included (the baseline is these nodes).
+ */
+function joinSoftBreaks(schema: Schema, node: JSONContent): JSONContent {
+  if (node.type && schema.nodes[node.type]?.spec.code) return node;
+  if (node.type === "text") return node.text?.includes("\n") ? { ...node, text: node.text.replace(/[ \t]*\n[ \t]*/g, " ") } : node;
+  if (!node.content) return node;
+  return { ...node, content: node.content.map((child) => joinSoftBreaks(schema, child)) };
+}
+
+/**
+ * The document with its soft breaks joined, as a page loads now. A live room's document seeded
+ * before then keeps them as newlines; joined, its untouched blocks still match the baseline and
+ * keep their bytes, instead of being written again on the next save.
+ */
+function withSoftBreaksJoined(doc: PMNode, schema: Schema): PMNode {
+  let found = false;
+  doc.descendants((node) => {
+    if (found || node.type.spec.code) return false;
+    if (node.isText && node.text!.includes("\n")) found = true;
+    return !found;
+  });
+  return found ? schema.nodeFromJSON(joinSoftBreaks(schema, doc.toJSON() as JSONContent)) : doc;
 }
 
 /**
@@ -425,7 +453,7 @@ interface Piece {
 export function serializePage(baseline: PageBaseline, doc: PMNode, kit: MarkdownKit): string {
   const { source } = baseline;
   const next: PMNode[] = [];
-  doc.forEach((node) => next.push(node));
+  withSoftBreaksJoined(doc, kit.schema).forEach((node) => next.push(node));
   const old = baseline.nodes;
   const oldToNew = matchNodes(old, next);
   const newToOld = new Int32Array(next.length).fill(-1);

@@ -13,7 +13,7 @@ import { useOpenItem } from "@/shell/use-open-item";
 import { childrenOf } from "@/lib/tree/tree-state";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { filesHomeQuery } from "@/features/files/home/api";
-import { isHiddenPath } from "@/features/files/home/group";
+import { askDocuments } from "@/features/files/home/group";
 import { teamPluginsQuery } from "@/features/plugins/api";
 import { canUseLine } from "@/features/plugins/teamspace";
 import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
@@ -105,7 +105,8 @@ function TeamspaceView({
         { teamId: team.id, name: team.name, rootId: team.rootId },
         {
           comments: (home.data?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: itemTitle(comment), rootId: comment.rootId })),
-          documents: (home.data?.suggestions ?? []).filter((each) => !isHiddenPath(each.path)).map((each) => ({ title: itemTitle(each), rootId: each.rootId })),
+          // Items by their titles ("Launch email", never "SKILL"), never a memory file (features/files/home/group.ts).
+          documents: askDocuments(home.data?.suggestions ?? [], state),
           projects: folders.map((folder) => ({ name: folder.name, rootId: folder.rootId })),
         },
       ),
