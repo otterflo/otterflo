@@ -134,7 +134,8 @@ export const INSTRUCTION_TOOLS: readonly ToolInfo[] = [
 /**
  * The memory tools (src/memory/lib/memory-tools.ts, contracts/memory.md, "MCP tools"), for every
  * caller. recall only reads; remember saves at once with Undo, so it runs by default too
- * (ALLOW_BY_DEFAULT). There is no forget tool: people forget.
+ * (AUTO_BY_DEFAULT: Ask before changes makes it ask, as every change). There is no forget tool:
+ * people forget.
  */
 export const MEMORY_TOOLS: readonly ToolInfo[] = [
   { tool: 'remember', title: 'Remember', source: 'otterflo', readOnly: false, group: 'memory' },
@@ -339,6 +340,8 @@ export const AUTO_BY_DEFAULT: readonly string[] = [
   'update_routine',
   // Each layer keeps its versions: "Changed the Guide · Undo".
   'update_instructions',
+  // Every save shows what happened, with Undo; only forgetting is destructive, and it is a person's (contracts/memory.md, "MCP tools").
+  'remember',
   'comment_on_pull_request',
 ];
 
@@ -369,8 +372,6 @@ export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
   // A decision card is the ask itself; closing one is the run's own card (contracts/agent-swarms.md, "Asking the person").
   'ask_person',
   'close_card',
-  // Every save shows what happened, with Undo; only forgetting is destructive, and that is a person's (contracts/memory.md, "MCP tools").
-  'remember',
 ]);
 
 /**

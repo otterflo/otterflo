@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pickWithinBudget, type LoadFact, type LoadGroup } from '../../../memory/lib/load.js';
-import { BUDGETS, type CompileInput, compileAgentFiles, FILE_CHARS, MAP_PATH, MARKER } from '../compile.js';
+import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, FILE_CHARS, instructionSections, MAP_PATH, MARKER } from '../compile.js';
 import { NO_INSTRUCTIONS } from '../instructions.js';
 import { type LoadedMemories, MEMORY_CLAUDE_LINE, MEMORY_FILES_LINE, MEMORY_PATH, memoryFile, memorySection } from '../memory-section.js';
 
@@ -112,5 +112,24 @@ describe('compileAgentFiles with memories', () => {
     expect(agents).toContain('## What Otterflo remembers');
     expect(agents).toMatch(/\d+ more in these places: recall finds them\./);
     expect(BUDGETS.memories).toBeGreaterThan(6_000);
+  });
+});
+
+describe("the built-in agent's guide", () => {
+  const layers = { ...NO_INSTRUCTIONS, workspace: 'Write in American English.', personal: 'Call me Alex.' };
+
+  it('ends with memory\'s own section, the same text AGENTS.md carries', () => {
+    const guide = compileGuide(layers, loaded())!;
+    expect(headings(guide).filter((line) => line.startsWith('## '))).toEqual(['## Instructions for every agent', '## Your own instructions', '## What Otterflo remembers']);
+    expect(guide.startsWith(`${instructionSections(layers).join('\n\n')}\n\n## What Otterflo remembers`)).toBe(true);
+    const agents = fileOf(compileAgentFiles(input({ instructions: layers, memories: loaded() })), 'AGENTS.md');
+    expect(agents).toContain(memorySection(loaded(), BUDGETS.memories)!.trim());
+    expect(guide).toContain(memorySection(loaded(), BUDGETS.memories)!.trim());
+  });
+
+  it('is memory alone without instructions, and null with neither', () => {
+    expect(compileGuide(NO_INSTRUCTIONS, loaded())).toBe(`${memorySection(loaded(), BUDGETS.memories)!.trim()}\n`);
+    expect(compileGuide(NO_INSTRUCTIONS, null)).toBeNull();
+    expect(compileGuide(layers)).toBe(`${instructionSections(layers).join('\n\n')}\n`);
   });
 });

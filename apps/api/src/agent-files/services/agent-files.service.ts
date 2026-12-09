@@ -172,7 +172,7 @@ export class AgentFilesService implements OnModuleInit {
         map,
         memories,
       });
-      return { agentFiles: { files, generation }, guide: compileGuide(instructions) };
+      return { agentFiles: { files, generation }, guide: compileGuide(instructions, memories) };
     } catch (error) {
       this.logger.warn(`Agent files for run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
       return NOTHING;

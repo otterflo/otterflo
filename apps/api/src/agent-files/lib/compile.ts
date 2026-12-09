@@ -167,10 +167,12 @@ export function instructionSections(instructions: InstructionSet): string[] {
 /**
  * The built-in agent's `guide` (contracts/builtin-agent.md, "Run file"): the instruction sections
  * of the run's AGENTS.md, by the same code, without the folder note and Your access, which
- * describe a sandbox the built-in agent doesn't have. Null when every layer is empty.
+ * describe a sandbox the built-in agent doesn't have, then memory's own section (memorySection:
+ * "What Otterflo remembers", contracts/memory.md, "The built-in agent"). Null when every one is empty.
  */
-export function compileGuide(instructions: InstructionSet): string | null {
-  const sections = instructionSections(instructions);
+export function compileGuide(instructions: InstructionSet, memories?: LoadedMemories | null): string | null {
+  const memory = memorySection(memories, BUDGETS.memories);
+  const sections = [...instructionSections(instructions), ...(memory ? [memory.trim()] : [])];
   return sections.length ? `${sections.join('\n\n')}\n` : null;
 }
 

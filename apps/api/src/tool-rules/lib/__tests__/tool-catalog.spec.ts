@@ -273,6 +273,7 @@ describe('tool groups for the agent rules page', () => {
       'create_routine',
       'update_routine',
       'update_instructions',
+      'remember',
       'comment_on_pull_request',
     ]);
     for (const tool of AUTO_BY_DEFAULT) if (tool !== 'comment_on_pull_request') expect(ALLOW_BY_DEFAULT.has(tool), tool).toBe(true);
