@@ -145,8 +145,9 @@ async fn a_workspace_folder_syncs_documents_and_leaves_repos_to_git() {
         b"documents, no project file",
     );
     put(&root, "CLAUDE.md", b"generated, at the root");
-    // The app's Favorites folder: links to starred files, on this Mac only.
+    // The app's Favorites folder: links to starred files, on this computer only (macOS and Linux).
     std::fs::create_dir_all(root.join("Favorites")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink("../Marketing/plan.md", root.join("Favorites/plan.md")).unwrap();
     let up = pass(&a).await;
     for path in [

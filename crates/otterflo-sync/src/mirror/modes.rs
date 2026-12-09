@@ -116,7 +116,7 @@ pub(super) enum Want {
 
 /// Sets each team folder's modes. `skip` says what the folder's rules leave out (`/Finance/web`,
 /// a folder), which keeps its modes.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn apply(root: &Path, teams: &[(String, Want)], skip: &dyn Fn(&str, bool) -> bool) {
     apply_at(teams, skip, &|team| {
         root.join(crate::names::local_top_path(team).trim_start_matches('/'))

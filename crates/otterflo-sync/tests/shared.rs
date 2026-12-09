@@ -10,9 +10,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use otterflo_sync::shared::SHARED_FOLDER_ID;
 use otterflo_sync::{
-    Credentials, CredentialsError, Engine, EngineConfig, FolderRules, ItemChanges, ItemKind,
-    ItemVersion, Mirror, StorageToken, SyncError, TokenRequest,
+    Credentials, CredentialsError, Engine, EngineConfig, ItemChanges, ItemKind, ItemVersion,
+    StorageToken, SyncError, TokenRequest,
 };
+#[cfg(unix)]
+use otterflo_sync::{FolderRules, Mirror};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

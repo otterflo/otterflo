@@ -22,6 +22,8 @@
 //!   replaced or removed; a file the person put in the folder stays, takes its name from a link,
 //!   and keeps the folder from going when nothing is starred. Dragging something into the folder
 //!   doesn't star it.
+//! - **macOS and Linux.** A symbolic link needs Developer Mode on Windows, so there is no
+//!   Favorites folder there yet (directory junctions could link folders, not files).
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -127,7 +129,7 @@ impl FavoritesFolder {
     /// Makes the folder hold exactly a link for each of `wanted`. Returns whether anything changed.
     /// Nothing is made when `root` isn't there, or something that isn't ours has the folder's name.
     pub fn apply(&mut self, root: &Path, wanted: &[Wanted]) -> std::io::Result<bool> {
-        if wanted.is_empty() {
+        if wanted.is_empty() || !LINKS {
             return self.clear(root);
         }
         if !root.is_dir() {
@@ -183,7 +185,7 @@ impl FavoritesFolder {
             if links.get(name) == Some(target) {
                 continue;
             }
-            match std::os::unix::fs::symlink(target, dir.join(name)) {
+            match symlink(target, &dir.join(name)) {
                 Ok(()) => changed = true,
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
@@ -208,6 +210,20 @@ impl FavoritesFolder {
         }
         remove_links_in(&dir).map(|removed| removed || had)
     }
+}
+
+/// Whether this computer gets the folder: symbolic links, on macOS and Linux.
+const LINKS: bool = cfg!(unix);
+
+/// A symbolic link at `link` to `target`, relative to the link's folder.
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn symlink(_target: &Path, _link: &Path) -> std::io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 /// Removes the links in a Favorites folder, Finder's leftovers with them, and the folder when it
@@ -262,7 +278,8 @@ impl FavoritesKeeper {
     /// what the person deleted, reads the favorites when due (or with `now`), and places the
     /// links. `skip` leaves out paths without a place here. Returns whether the folder changed.
     pub async fn check(&self, api: &Api, token: Option<&str>, workspace_id: &str, root: &Path, now: bool, skip: &(dyn Fn(&str) -> bool + Sync)) -> bool {
-        let Some(token) = token else { return false };
+        // No folder on this computer (Windows): nothing to read or keep.
+        let Some(token) = token.filter(|_| LINKS) else { return false };
         // Links the person deleted since the last check: their items are unstarred.
         let (deleted, due) = {
             let mut state = self.state.lock().unwrap();
@@ -334,6 +351,7 @@ mod tests {
         Favorite { kind: "node".into(), id: id.into(), name: String::new(), node: Some(FavoriteNode { path: path.into(), node_kind: kind.into() }) }
     }
 
+    #[cfg(unix)]
     fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
@@ -364,6 +382,8 @@ mod tests {
         assert_eq!(numbered("v1.2", 2, false), "v1.2 2");
     }
 
+    // Symbolic links: macOS and Linux.
+    #[cfg(unix)]
     #[test]
     fn links_point_at_the_real_place_and_follow_the_favorites() {
         let root = tempfile::tempdir().unwrap();
@@ -397,6 +417,8 @@ mod tests {
         assert!(!dir.exists());
     }
 
+    // Symbolic links: macOS and Linux.
+    #[cfg(unix)]
     #[test]
     fn a_deleted_link_is_reported_once_and_the_folder_coming_back_unstars_nothing() {
         let root = tempfile::tempdir().unwrap();
@@ -419,6 +441,8 @@ mod tests {
         assert_eq!(names(&dir), vec!["notes.md", "plan.md"]);
     }
 
+    // Symbolic links: macOS and Linux.
+    #[cfg(unix)]
     #[test]
     fn never_touches_what_isnt_ours() {
         let root = tempfile::tempdir().unwrap();

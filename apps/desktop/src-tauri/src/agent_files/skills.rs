@@ -1151,6 +1151,8 @@ mod tests {
         );
     }
 
+    // Symbolic links: macOS and Linux.
+    #[cfg(unix)]
     #[test]
     fn nothing_is_written_through_a_link() {
         let (dir, root) = folder();

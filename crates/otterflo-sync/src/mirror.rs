@@ -2362,7 +2362,10 @@ mod tests {
                 .as_deref(),
             Some("/Favorites/notes/plan.md")
         );
-        assert_eq!(mirror.storage_path_of(&root.join("Favorites/link.md")), None);
+        assert_eq!(
+            mirror.storage_path_of(&root.join("Favorites/link.md")),
+            None
+        );
         assert_eq!(
             mirror.local_path("/Favorites/notes/plan.md"),
             root.join("Favorites (team)").join("notes").join("plan.md")
