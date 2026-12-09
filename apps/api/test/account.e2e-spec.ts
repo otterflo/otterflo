@@ -109,7 +109,7 @@ describe('Settings · Account (e2e)', () => {
     // Sign-in methods: a password ("credential"), and whether the server offers Google.
     const accounts = (await dana.get('/api/auth/list-accounts').expect(200)).body as Json[];
     expect(accounts.map((account) => account.providerId)).toEqual(['credential']);
-    expect((await t.browser().get('/v1/auth/providers').expect(200)).body).toEqual({ google: false });
+    expect((await t.browser().get('/v1/auth/providers').expect(200)).body).toEqual({ google: false, microsoft: false });
 
     // Password: the current one is needed; the new one signs in.
     await dana.post('/api/auth/change-password').send({ currentPassword: 'wrong-password-here', newPassword: 'a-brand-new-horse-staple' }).expect(400);

@@ -69,7 +69,7 @@ describe('Google sign-in tokens at rest (e2e)', () => {
   });
 
   it('stores a new Google sign-in\'s access, refresh and id tokens encrypted, and signs the person in', async () => {
-    expect((await t.browser().get('/v1/auth/providers').expect(200)).body).toEqual({ google: true });
+    expect((await t.browser().get('/v1/auth/providers').expect(200)).body).toEqual({ google: true, microsoft: false });
     const { browser, location, idToken: given } = await signInWithGoogle({ sub: '1098765432101', email: 'alex@acme.example', name: 'Alex Morgan' }, { access: 'ya29.alex-access', refresh: '1//alex-refresh' });
     expect(location).toBe(`${WEB_ORIGIN}/welcome`);
     expect((await browser.get('/v1/me').expect(200)).body.user).toMatchObject({ email: 'alex@acme.example', name: 'Alex Morgan' });

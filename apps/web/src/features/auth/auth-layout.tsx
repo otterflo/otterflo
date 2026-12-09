@@ -72,7 +72,22 @@ export function GoogleMark() {
   );
 }
 
-/** "or" between Google and the form. */
+/**
+ * Microsoft's logo as its brand guidelines draw it: four 10px squares, a 1px gap, on a 21px grid,
+ * red #F25022, green #7FBA00, blue #00A4EF and yellow #FFB900.
+ */
+export function MicrosoftMark() {
+  return (
+    <svg viewBox="0 0 21 21" width="16" height="16" aria-hidden data-icon="inline-start">
+      <rect x="0" y="0" width="10" height="10" fill="#F25022" />
+      <rect x="11" y="0" width="10" height="10" fill="#7FBA00" />
+      <rect x="0" y="11" width="10" height="10" fill="#00A4EF" />
+      <rect x="11" y="11" width="10" height="10" fill="#FFB900" />
+    </svg>
+  );
+}
+
+/** "or" between the Google and Microsoft buttons and the form. */
 export function OrDivider() {
   return (
     <div className="flex items-center gap-3" aria-hidden>

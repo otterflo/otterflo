@@ -229,6 +229,17 @@ export const envSchema = z
     MAIL_DAILY_LIMIT: z.coerce.number().int().min(0).max(10_000_000).optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    /** Sign in with Microsoft (auth/lib/microsoft-sign-in.ts): an app registration in Microsoft Entra. */
+    MICROSOFT_CLIENT_ID: z.string().optional(),
+    MICROSOFT_CLIENT_SECRET: z.string().optional(),
+    /**
+     * Who may sign in with Microsoft: `common` (the default: work, school and personal accounts),
+     * `organizations` (work and school only), `consumers` (personal only), or one tenant's id or domain.
+     */
+    MICROSOFT_TENANT_ID: z
+      .string()
+      .regex(/^[A-Za-z0-9.-]{1,253}$/, 'MICROSOFT_TENANT_ID is common, organizations, consumers, or a tenant id or domain')
+      .optional(),
     /**
      * What talks to GitHub for Otterflo (contracts/github.md, "Providers"): `auto` (the default),
      * `direct` when this server has a GitHub App of its own (GITHUB_APP_ID), else `cloud`;
@@ -349,6 +360,10 @@ export const envSchema = z
   .refine((env) => !!env.GOOGLE_CLIENT_ID === !!env.GOOGLE_CLIENT_SECRET, {
     message: 'Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither',
     path: ['GOOGLE_CLIENT_SECRET'],
+  })
+  .refine((env) => !!env.MICROSOFT_CLIENT_ID === !!env.MICROSOFT_CLIENT_SECRET, {
+    message: 'Set both MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET, or neither',
+    path: ['MICROSOFT_CLIENT_SECRET'],
   })
   .refine((env) => !env.INCLUDED_MODELS_PROVIDER || env.INCLUDED_MODELS.length > 0, {
     message: 'list the included models (INCLUDED_MODELS) for INCLUDED_MODELS_PROVIDER',
