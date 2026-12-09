@@ -451,12 +451,15 @@ pub fn pick_exact(options: &[Value], kind: &str) -> Option<String> {
     options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some(kind)).and_then(|option| text(option, "optionId"))
 }
 
-/// The option of a kind, falling back from `allow_always` to `allow_once` and back.
+/// The option that answers with `kind`: a rejection takes `reject_once`, else `reject_always`.
+/// An allow takes `allow_once` only, never `allow_always`, which the agent would remember in the
+/// person's own settings (Claude Code's allow rules, its plan mode's way out to auto mode): with
+/// no `allow_once` offered, the call is turned down this once (`reject_once`), or else None
+/// (cancel).
 pub fn pick_option(options: &[Value], kind: &str) -> Option<String> {
     let order: &[&str] = match kind {
         "reject_once" => &["reject_once", "reject_always"],
-        "allow_always" => &["allow_always", "allow_once"],
-        _ => &["allow_once", "allow_always"],
+        _ => &["allow_once", "reject_once"],
     };
     order.iter().find_map(|wanted| {
         options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some(wanted)).and_then(|option| text(option, "optionId"))
@@ -674,10 +677,17 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_closest_option() {
+    fn picks_the_closest_option_and_never_allows_always() {
+        let once = vec![json!({ "kind": "allow_always", "optionId": "always" }), json!({ "kind": "allow_once", "optionId": "yes" }), json!({ "kind": "reject_once", "optionId": "no" })];
+        assert_eq!(pick_option(&once, "allow_once").as_deref(), Some("yes"));
+        assert_eq!(pick_option(&once, "reject_once").as_deref(), Some("no"));
+        // No `allow_once`: turned down this once, never allowed for good.
         let options = vec![json!({ "kind": "allow_always", "optionId": "always" }), json!({ "kind": "reject_once", "optionId": "no" })];
-        assert_eq!(pick_option(&options, "allow_once").as_deref(), Some("always"));
-        assert_eq!(pick_option(&options, "reject_once").as_deref(), Some("no"));
+        assert_eq!(pick_option(&options, "allow_once").as_deref(), Some("no"));
+        assert_eq!(pick_option(&options, "allow_always").as_deref(), Some("no"));
+        assert_eq!(pick_option(&[json!({ "kind": "allow_always", "optionId": "always" })], "allow_once"), None);
+        assert_eq!(pick_option(&[json!({ "kind": "allow_always", "optionId": "always" }), json!({ "kind": "reject_always", "optionId": "never" })], "allow_once"), None);
+        assert_eq!(pick_option(&[json!({ "kind": "reject_always", "optionId": "never" })], "reject_once").as_deref(), Some("never"));
         assert_eq!(pick_option(&[], "allow_once"), None);
     }
 }

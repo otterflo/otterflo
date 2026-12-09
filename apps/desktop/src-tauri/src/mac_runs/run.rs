@@ -2935,6 +2935,37 @@ pub mod tests {
         assert_eq!(denied.len(), 2);
     }
 
+    /// What the app allows, it allows once: an `allow_always` would be remembered in the person's
+    /// own Claude Code (an allow rule, or plan mode's way out to auto mode), so it is never chosen,
+    /// even when it is the only allow offered.
+    #[tokio::test]
+    async fn allows_only_once_and_never_answers_with_an_allow_always() {
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let ask = |id: u64, call: Value, options: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } });
+        let own = |id: &str| json!({ "toolCallId": id, "name": "mcp__otterflo__read_file", "kind": "other", "title": "read_file", "rawInput": { "path": "/Development/plan.md" } });
+        // Plan mode's way out, as claude-agent-acp offers it: "manually approve edits".
+        let exit_plan = json!([
+            { "optionId": "exit_plan_auto", "kind": "allow_always" },
+            { "optionId": "exit_plan_accept_edits", "kind": "allow_always" },
+            { "optionId": "exit_plan_default", "kind": "allow_once" },
+            { "optionId": "reject", "kind": "reject_once" },
+        ]);
+        fake.send(ask(130, json!({ "toolCallId": "p1", "kind": "switch_mode", "title": "Ready to code?" }), exit_plan)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "exit_plan_default");
+        // Otterflo's own tool, allowed, with only "always" to allow it: turned down this once.
+        fake.send(ask(131, own("m1"), json!([{ "optionId": "always", "kind": "allow_always" }, { "optionId": "no", "kind": "reject_once" }]))).await;
+        assert_eq!(fake.next().await["result"]["outcome"], json!({ "outcome": "selected", "optionId": "no" }));
+        // Nothing but "always": canceled, never chosen.
+        fake.send(ask(132, own("m2"), json!([{ "optionId": "always", "kind": "allow_always" }]))).await;
+        assert_eq!(fake.next().await["result"]["outcome"], json!({ "outcome": "cancelled" }));
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap(), Outcome::Finished(_)));
+        assert_eq!(cards(&h.recorded), 0);
+    }
+
     /// A workspace folder at `<dir>/acme` with the person's checkout of acme/app at
     /// `/Engineering/app` (on main, with a change of theirs), and the task's worktree made, on the
     /// task's branch.
