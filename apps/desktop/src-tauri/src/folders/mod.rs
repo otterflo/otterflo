@@ -285,7 +285,15 @@ impl Folders {
         let token = self.shared.token(&record.user_id).ok_or_else(|| anyhow::anyhow!("This account is signed out. Sign in again."))?;
         let folder = FolderSync::start(record, workspace_name, &token, self.shared.clone())?;
         self.running.lock().unwrap().insert(record.id.clone(), folder);
-        let place = PlaceSpec { id: record.id.clone(), user_id: record.user_id.clone(), workspace_id: record.workspace_id.clone(), root: record.path.clone(), target: Target::Folder };
+        let place = PlaceSpec {
+            id: record.id.clone(),
+            user_id: record.user_id.clone(),
+            workspace_id: record.workspace_id.clone(),
+            root: record.path.clone(),
+            target: Target::Folder,
+            // Skills are copied from the folder's own synced files.
+            source: Some(record.path.clone()),
+        };
         self.shared.agent_files.register(place);
         Ok(())
     }

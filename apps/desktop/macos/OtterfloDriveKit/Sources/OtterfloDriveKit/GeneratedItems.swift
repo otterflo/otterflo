@@ -11,6 +11,11 @@ import Foundation
 // the item as it is and its content fetched again, a delete is rejected (the system puts the item
 // back). They never reach the sync engine or Otterflo.
 //
+// The person's skills are copied there too (`.claude/skills/<name>/`, `.agents/skills/<name>/`, and
+// the workspace's own in `Skills/<title>/`; contracts/skills.md, "On a Mac"). Their paths change
+// with the skills, so the record also names the copies removed lately (`gone`): they are reported
+// gone even by an extension that started after it listed them.
+//
 // The repo folders the app shares beside them (`repos.json`) go to the engine, which leaves them
 // out of the drive so the app's link to each repo's clone can take its path (contracts/desktop.md,
 // "Repo folders on a drive"); when they change, the working set's anchor expires, so the system
@@ -27,11 +32,13 @@ public enum GeneratedIds {
     }
 
     /// Every path the app writes today, and their folders: a working set that was told of one
-    /// hears when it goes, even from an extension that started since.
+    /// hears when it goes, even from an extension that started since. The skills' folders are
+    /// here; the copies in them come and go by name, through the record's `gone`.
     public static let known: [String] = [
         "AGENTS.md", "CLAUDE.md", ".otterflo", ".otterflo/MAP.md", ".mcp.json", ".codex", ".codex/config.toml",
         ".cursor", ".cursor/mcp.json", ".gemini", ".gemini/settings.json", "opencode.json", ".agents",
         ".agents/mcp_config.json", ".kiro", ".kiro/settings", ".kiro/settings/mcp.json",
+        ".claude", ".claude/skills", ".agents/skills", "Skills",
     ]
 }
 
@@ -42,6 +49,8 @@ public struct GeneratedSnapshot: Equatable, Sendable {
     public var files: [String: URL]
     /// Changes whenever a file does; empty when there are none.
     public var fingerprint: String
+    /// The ids of the skill copies the app removed lately, and of the folders they left empty.
+    public var gone: [String] = []
 
     public static let empty = GeneratedSnapshot(items: [], files: [:], fingerprint: "")
 
@@ -65,6 +74,14 @@ public struct GeneratedFiles: Sendable {
     private struct Record: Decodable {
         struct Entry: Decodable { var sha256: String }
         var files: [String: Entry]
+        /// Skill copies removed lately (`skills.rs`); missing before skills.
+        var gone: [String]?
+    }
+
+    /// A path in the folder: relative, no empty part, `.` or `..`.
+    static func isPlain(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return !path.hasPrefix("/") && !parts.isEmpty && !parts.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." })
     }
 
     /// The files in the record that are there now. A path with `..`, an empty part or a leading
@@ -74,17 +91,17 @@ public struct GeneratedFiles: Sendable {
         guard let data = try? Data(contentsOf: recordURL), let record = try? JSONDecoder().decode(Record.self, from: data) else {
             return .empty
         }
+        let gone = (record.gone ?? []).filter(Self.isPlain).map(GeneratedIds.id)
         var files: [(path: String, sha: String, url: URL, size: Int64, modified: Date?)] = []
         for (path, entry) in record.files.sorted(by: { $0.key < $1.key }) {
-            let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-            guard !path.hasPrefix("/"), !parts.isEmpty, !parts.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." }) else { continue }
+            guard Self.isPlain(path) else { continue }
             let url = directory.appendingPathComponent(path)
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
                   values.isRegularFile == true
             else { continue }
             files.append((path, entry.sha256, url, Int64(values.fileSize ?? 0), values.contentModificationDate))
         }
-        if files.isEmpty { return .empty }
+        if files.isEmpty { return GeneratedSnapshot(items: [], files: [:], fingerprint: "", gone: gone) }
 
         var folders: [String: [String]] = [:]
         var fileItems: [EngineItem] = []
@@ -107,18 +124,22 @@ public struct GeneratedFiles: Sendable {
                 folder = (folder as NSString).deletingLastPathComponent
             }
         }
+        // What each folder holds, counted once: a root may have thousands of skill copies.
+        var childCounts: [String: Int] = [:]
+        for path in Set(files.map(\.path)).union(folders.keys) {
+            childCounts[(path as NSString).deletingLastPathComponent, default: 0] += 1
+        }
         let folderItems = folders.keys.sorted { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }.map { path in
             let parent = (path as NSString).deletingLastPathComponent
             return EngineItem(
                 id: GeneratedIds.id(path), parentId: parent.isEmpty ? rootId : GeneratedIds.id(parent),
                 name: (path as NSString).lastPathComponent, kind: .folder, version: Self.digest(folders[path]!.sorted().joined(separator: "\n")),
-                metadataVersion: "1", childCount: Set(files.filter { ($0.path as NSString).deletingLastPathComponent == path }.map(\.path)).count
-                    + folders.keys.filter { ($0 as NSString).deletingLastPathComponent == path }.count,
+                metadataVersion: "1", childCount: childCounts[path] ?? 0,
                 canWrite: false, capabilities: Self.readOnly, lastEditor: "Otterflo"
             )
         }
         let fingerprint = Self.digest(files.map { "\($0.path):\($0.sha)" }.joined(separator: "\n"))
-        return GeneratedSnapshot(items: folderItems + fileItems, files: contents, fingerprint: fingerprint)
+        return GeneratedSnapshot(items: folderItems + fileItems, files: contents, fingerprint: fingerprint, gone: gone)
     }
 
     /// Read, and for a folder list what is in it; nothing else.
@@ -260,7 +281,7 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
             let current = Set(snapshot.items.map(\.id))
             let reported = Set(changes.updated.map(\.id))
             changes.updated += snapshot.items.filter { !reported.contains($0.id) }
-            let maybeGone = lock.withLock { listed }.union(GeneratedIds.known.map(GeneratedIds.id))
+            let maybeGone = lock.withLock { listed }.union(GeneratedIds.known.map(GeneratedIds.id)).union(snapshot.gone)
             changes.deleted += maybeGone.subtracting(current).sorted()
             lock.withLock { listed = current }
         }

@@ -17,10 +17,75 @@ pub struct ApiFile {
     pub content: String,
 }
 
+/// One of the person's skills, as the agent-files answer lists it (contracts/skills.md, "On a
+/// Mac"): copied into the root's skills folders (`skills.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiSkill {
+    #[serde(default)]
+    pub id: String,
+    /// The copies' folder name, `launch-email`.
+    pub name: String,
+    /// What people see: `Launch email`.
+    #[serde(default)]
+    pub title: String,
+    /// `workspace`, `team`, `project` or `personal`.
+    #[serde(default)]
+    pub scope: String,
+    /// The workspace path of its folder: `/Fernway/Skills/Launch email`.
+    #[serde(default)]
+    pub path: String,
+    /// The workspace's own skill, stored by Otterflo: its files come in the answer.
+    #[serde(default)]
+    pub workspace: bool,
+    /// `SKILL.md` as agents get it.
+    pub skill_md: String,
+    /// Every other file, relative to the skill's folder.
+    #[serde(default)]
+    pub files: Vec<ApiSkillFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiSkillFile {
+    pub path: String,
+    #[serde(default)]
+    pub size: Option<u64>,
+    /// Base64: a workspace skill's files only. Any other's is read from its synced copy.
+    #[serde(default)]
+    pub content: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct FilesBody {
     generation: u64,
     files: Vec<ApiFile>,
+    /// Missing: an API from before skills. Present, `null` included: see `skills_of`.
+    #[serde(default, deserialize_with = "present")]
+    skills: Option<serde_json::Value>,
+}
+
+/// A field that is there, `null` included, as `Some`.
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
+/// The answer's skills: `None` when it has no `skills` (an API from before skills: the copies stay
+/// as they are), none for `null`, and each entry that reads, one that doesn't skipped.
+fn skills_of(value: Option<serde_json::Value>) -> Option<Vec<ApiSkill>> {
+    match value? {
+        serde_json::Value::Null => Some(Vec::new()),
+        serde_json::Value::Array(entries) => Some(
+            entries
+                .into_iter()
+                .filter_map(|entry| serde_json::from_value::<ApiSkill>(entry).map_err(|error| tracing::warn!("a skill in the agent files: {error}")).ok())
+                .collect(),
+        ),
+        _ => {
+            tracing::warn!("the agent files' skills aren't a list: the copies stay as they are");
+            None
+        }
+    }
 }
 
 /// `GET …/agent-files`, against the files the app has.
@@ -28,7 +93,8 @@ struct FilesBody {
 pub enum Fetched {
     /// `304`: the files the app has are the ones.
     NotModified,
-    Files { etag: Option<String>, generation: u64, files: Vec<ApiFile> },
+    /// `skills` is `None` when the answer has none (an API from before skills).
+    Files { etag: Option<String>, generation: u64, files: Vec<ApiFile>, skills: Option<Vec<ApiSkill>> },
     /// `404`: the person isn't in the workspace any more.
     Gone,
 }
@@ -153,7 +219,7 @@ impl FilesClient {
             _ => {
                 let parsed: FilesBody = Self::json(status, &body)?;
                 let etag = headers.get("etag").and_then(|value| value.to_str().ok()).map(str::to_string);
-                Ok(Fetched::Files { etag, generation: parsed.generation, files: parsed.files })
+                Ok(Fetched::Files { etag, generation: parsed.generation, files: parsed.files, skills: skills_of(parsed.skills) })
             }
         }
     }
@@ -326,6 +392,32 @@ mod tests {
         assert_eq!(expiry_secs(&json!("2027-01-15T08:00:00.000Z")), Some(1_800_000_000));
         assert_eq!(expiry_secs(&json!("soon")), None);
         assert!(!format!("{:?}", IssuedToken { access_token: "eyJ.secret".into(), expires_at: 1 }).contains("secret"));
+    }
+
+    #[test]
+    fn reads_the_answers_skills_and_tells_an_api_from_before_them() {
+        let body = |skills: &str| -> FilesBody { serde_json::from_str(&format!(r#"{{"generation":4,"builtAt":"2026-12-08T10:00:00Z","files":[]{skills}}}"#)).unwrap() };
+        assert_eq!(skills_of(body("").skills), None, "an API from before skills");
+        assert_eq!(skills_of(body(r#","skills":null"#).skills), Some(vec![]));
+        assert_eq!(skills_of(body(r#","skills":[]"#).skills), Some(vec![]));
+        assert_eq!(skills_of(body(r#","skills":{}"#).skills), None);
+        let skills = skills_of(
+            body(
+                r#","skills":[
+                    {"id":"s1","name":"launch-email","title":"Launch email","scope":"team","where":"Fernway","path":"/Fernway/Skills/Launch email","workspace":false,
+                     "skillMd":"---\nname: launch-email\n---\n","files":[{"path":"template.md","nodeId":"n1","version":3,"size":12}]},
+                    {"id":"s2","name":"broken"},
+                    {"id":"s3","name":"client-kickoff","title":"Client kickoff","path":"/Skills/Client kickoff","workspace":true,"skillMd":"x",
+                     "files":[{"path":"agenda.md","nodeId":null,"version":2,"size":3,"content":"YWJj"}]}
+                ]"#,
+            )
+            .skills,
+        )
+        .unwrap();
+        assert_eq!(skills.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>(), ["launch-email", "client-kickoff"], "one without skillMd is skipped");
+        assert_eq!(skills[0].files, [ApiSkillFile { path: "template.md".into(), size: Some(12), content: None }]);
+        assert!(skills[1].workspace);
+        assert_eq!(skills[1].files[0].content.as_deref(), Some("YWJj"));
     }
 
     #[test]
