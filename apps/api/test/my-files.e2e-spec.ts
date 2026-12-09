@@ -225,6 +225,32 @@ describe('My files and From chats (e2e)', () => {
     expect(check.people[0].hidden).toEqual([{ rootId: myFilesRootId, name: "Alex Morgan's files", items: expect.any(Number) }]);
   });
 
+  // Security review 2026-12-08: the run events consumer read runs without `myFiles`, so a step
+  // under /Private counted as the person's team folders only, and a reader who opens those saw it.
+  it('hides what a run with "Use my files" read in Private from the chat\'s other readers', async () => {
+    const chat = await newChat(alex, 'Bonus plan');
+    const runId = (await alex.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'What bonus did I plan?', agent: { id: 'otterflo', myFiles: true } }).expect(201)).body
+      .runId as string;
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read bonus.md', input: { path: '/Private/bonus.md' } });
+    await emit(runId, 'step.finished', { stepId: 's1', status: 'done' });
+    await emit(runId, 'message.completed', { text: 'Your plan gives a 7% bonus.' });
+    await finish(runId);
+    // Dana, an admin, opens every team folder, but not Alex's Private.
+    await share(alex, chat.id, [[dana, 'view']]);
+    const forDana = (await dana.agent.get(`/v1/chats/${chat.id}/messages`).expect(200)).body as Json[];
+    expect(forDana[1]).toMatchObject({ content: '', hidden: true, sources: ["Alex Morgan's files"] });
+    // The run's events, as Dana reads them (the stream ends with the finished run): the step is hidden too.
+    const stream = await fetch(`${t.url}/v1/runs/${runId}/events`, { headers: { authorization: `Bearer ${dana.key}` } });
+    expect(stream.status).toBe(200);
+    const text = await stream.text();
+    expect(text).toMatch(/"stepId":"s1"[^\n]*"hidden":true|"hidden":true[^\n]*"stepId":"s1"/);
+    expect(text).not.toContain('bonus.md');
+    expect(text).not.toContain('7% bonus');
+    // Alex sees it all.
+    expect(((await alex.agent.get(`/v1/chats/${chat.id}/messages`).expect(200)).body as Json[])[1]!.content).toBe('Your plan gives a 7% bonus.');
+  });
+
   it('keeps My files out of the workspace map and search', async () => {
     const { token, myFilesRootId } = await sessionToken(alex);
     await upload(token, myFilesRootId, 'Roadmap secret.md', '# Roadmap secret');
