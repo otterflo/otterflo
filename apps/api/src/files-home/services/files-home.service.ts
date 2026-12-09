@@ -177,7 +177,7 @@ export class FilesHomeService {
       });
     }
     // Ranked with room to spare, then only the files still there for the reader: the change log
-    // doesn't say when a file went with its folder, or which files moved where they can't follow.
+    // doesn't say when a file went with its folder, nor every move out of the reader's view.
     const ranked = rankSuggestions(
       [...changeSuggestions(visible, { userId: actor.userId, personRoots, reviewed: (nodeId) => reviewed.get(nodeId) ?? null, now }), ...commented],
       MAX_SUGGESTIONS * 2,

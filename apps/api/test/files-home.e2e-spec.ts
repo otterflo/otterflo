@@ -3,7 +3,6 @@
 // run's row with where its review stands, and visits that keep "since you were here" in place for
 // a whole visit. Files are written through the mock storage service, whose change events reach
 // the activity log as the real one's do; an agent's change and a move come in on the same stream.
-import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
@@ -225,7 +224,9 @@ describe('Files Home (e2e)', () => {
 
   it("suggests a file someone moved out of their My files into the person's view", async () => {
     const alexFiles = (await t.db.query<{ root_id: string }>(`SELECT root_id FROM person_roots WHERE workspace_id = $1 AND user_id = $2`, [ws, alex.userId])).rows[0]!.root_id;
-    const pricing = randomUUID();
+    // The file where the move put it (Home only suggests files that are there), then the move itself.
+    const pricing = (await upload(alex, general.rootId, 'pricing.md', '# Pricing')).id as string;
+    await stored(pricing);
     await changeEvent({
       nodeId: pricing,
       rootId: general.rootId,

@@ -127,10 +127,11 @@ export interface LiveFile {
 }
 
 /**
- * The suggestions whose files are still there for the reader, as they are now, at most `limit`.
- * A file that's gone (deleted itself, or with the folder it was in, which leaves no change of its
- * own) or that moved where the reader can't open it has no entry in `live`, and goes. `live` is
- * null when the storage service didn't answer: then nothing is dropped, rather than everything.
+ * The suggestions whose files are still there for the reader, at most `limit`. A file that's gone
+ * (deleted itself, or with the folder it was in, which leaves no change of its own), that moved
+ * where the reader can't open it, or that is now hidden has no entry in `live` (or a hidden path
+ * there), and goes. `live` is null when the storage service didn't answer: then nothing is
+ * dropped, rather than everything.
  */
 export function stillThere(suggestions: readonly Suggestion[], live: ReadonlyMap<string, LiveFile> | null, limit = MAX_SUGGESTIONS): Suggestion[] {
   if (!live) return suggestions.slice(0, limit);
@@ -138,8 +139,7 @@ export function stillThere(suggestions: readonly Suggestion[], live: ReadonlyMap
   for (const suggestion of suggestions) {
     if (kept.length === limit) break;
     const file = live.get(suggestion.nodeId);
-    if (!file || isHiddenPath(file.path)) continue;
-    kept.push({ ...suggestion, rootId: file.rootId, name: file.name, path: file.path, version: file.version ?? suggestion.version });
+    if (file && !isHiddenPath(file.path)) kept.push(suggestion);
   }
   return kept;
 }

@@ -167,7 +167,7 @@ describe('stillThere', () => {
     expect(kept.map((suggestion) => suggestion.nodeId)).toEqual([node(PAGE)]);
   });
 
-  it('drops a file the reader can no longer open, and one now hidden; keeps the rest as they are now', () => {
+  it('drops a file the reader can no longer open, and one now hidden; keeps the rest', () => {
     const ranked: Suggestion[] = [1, 2, 3].map((n) => ({ ...suggest([event(n, { node: n, by: ALEX_DIRECT })])[0]! }));
     const kept = stillThere(
       ranked,
@@ -177,7 +177,7 @@ describe('stillThere', () => {
       ]),
     );
     // File 2 moved where Alex can't follow (the storage service doesn't give it); file 3 is now a dotfile.
-    expect(kept).toEqual([expect.objectContaining({ nodeId: node(1), rootId: ALEX_FILES, name: 'renamed.md', path: '/My files/renamed.md', version: 7, reason: 'edited' })]);
+    expect(kept).toEqual([ranked[0]]);
   });
 
   it('keeps every suggestion, up to the limit, when the storage service could not be asked', () => {
