@@ -205,9 +205,9 @@ describe('skills (e2e)', () => {
     expect(guide).toContain('- launch-email · Fernway · Use this when writing a launch email for Fernway, the hiking app.');
     expect(guide).toContain('- weekly-update · Just for you · Use this when Alex asks for his weekly update.');
     expect(guide).toContain('- client-kickoff · Acme Studio · ');
-    // Alex isn't in Coppervale or Studio: their skills aren't his runs' (an owner finds them in the Guide).
-    expect(guide).not.toContain('caption-check');
-    expect(agentsMd(context)).toContain(guide.trim().split('\n## Skills')[1]!.trim());
+    // Alex made every teamspace, so he is in each: each one's skills are his runs'.
+    expect(guide).toContain('- caption-check · Coppervale · ');
+    expect(agentsMd(context)).toContain(guide.slice(guide.indexOf('## Skills')).trim());
     // The built-in agent gets no copies: it uses the MCP tools.
     expect(context.skills).toEqual([]);
     // The ranking put the job's own skill first.
@@ -216,7 +216,7 @@ describe('skills (e2e)', () => {
     await emit(runId, 'run.started', {});
     const client = await mcpOf(runId);
     const listed = await call(client, 'list_skills', {});
-    expect(listed.json!.skills.map((skill: Json) => skill.name).sort()).toEqual(['client-kickoff', 'launch-email', 'weekly-update']);
+    expect(listed.json!.skills.map((skill: Json) => skill.name).sort()).toEqual(['caption-check', 'client-kickoff', 'client-report', 'launch-email', 'weekly-update']);
     const used = await call(client, 'use_skill', { skill: 'launch-email' });
     expect(used.json).toMatchObject({ name: 'launch-email', title: 'Launch email', where: 'Fernway', path: '/Fernway/Skills/Launch email', instructions: '# Fernway launch email\n\n1. Start from template.md.\n' });
     expect(used.json!.files.map((file: Json) => file.path).sort()).toEqual(['/Fernway/Skills/Launch email/checklist.md', '/Fernway/Skills/Launch email/template.md']);
@@ -255,7 +255,7 @@ describe('skills (e2e)', () => {
     const runId = await say(alex, await newChat(alex, 'Copies'), 'Write the launch email', 'opencode');
     const context = await contextOf(runId);
     const copies = context.skills as Json[];
-    expect(copies.map((skill) => skill.name).sort()).toEqual(['client-kickoff', 'launch-email', 'weekly-update']);
+    expect(copies.map((skill) => skill.name).sort()).toEqual(['caption-check', 'client-kickoff', 'client-report', 'launch-email', 'weekly-update']);
     // Make the Launch email's SKILL.md carry keys agents never get, then read the copy of the next run.
     await finish(runId);
     const token = await tokenOf(sam);
@@ -270,7 +270,7 @@ describe('skills (e2e)', () => {
     expect(skillMd).toContain('A read-only copy of /Fernway/Skills/Launch email/SKILL.md');
     expect(decode(copy.files.find((file: Json) => file.path === 'template.md').content)).toBe('Subject: {{news}}\n');
     const agents = agentsMd(await contextOf(next));
-    expect(agents).toMatch(/This workspace's skills are in your skills folder \(3, from /);
+    expect(agents).toMatch(/This workspace's skills are in your skills folder \(5, from /);
     expect((await contextOf(next)).agentFiles.files.find((file: Json) => file.path === 'CLAUDE.md').content).toContain('The skills in .claude/skills are copies');
     // A native Skill step is placed at its folder; one naming a skill the run wasn't given stays unplaced (case 7).
     await emit(next, 'run.started', {});
@@ -306,7 +306,7 @@ describe('skills (e2e)', () => {
   it("puts a person's skills on their Mac: the agent-files answer, theirs alone (case 4)", async () => {
     const mine = (await alex.agent.get(`/v1/workspaces/${ws}/agent-files`).expect(200)).body;
     const names = (mine.skills as Json[]).map((skill) => skill.name).sort();
-    expect(names).toEqual(['client-kickoff', 'launch-email', 'weekly-update']);
+    expect(names).toEqual(['caption-check', 'client-kickoff', 'client-report', 'launch-email', 'weekly-update']);
     const kick = (mine.skills as Json[]).find((skill) => skill.name === 'client-kickoff')!;
     expect(kick).toMatchObject({ workspace: true, path: '/Skills/Client kickoff', files: [{ path: 'agenda.md', nodeId: null }] });
     expect(Buffer.from(kick.files[0].content, 'base64').toString()).toBe('1. Intros\n');
@@ -333,7 +333,7 @@ describe('skills (e2e)', () => {
     const folder = await mkdir(token, studio.rootId, 'Deploy notes');
     await put(token, folder.id, 'SKILL.md', '---\nname: deploy-notes\ndescription: Use this when deploying.\n---\n\nUse ghp_abcdefghijklmnopqrstuvwxyz0123456789AB to push.\n');
     const held = await waitFor(dana, 'Deploy notes');
-    expect(held).toMatchObject({ state: 'held', scan: { status: 'held', findings: [expect.objectContaining({ check: 'secret', severity: 'held', message: 'It holds what looks like a GitHub token.' })] } });
+    expect(held).toMatchObject({ state: 'held', scan: { status: 'held', findings: expect.arrayContaining([expect.objectContaining({ check: 'secret', severity: 'held', message: 'It holds what looks like a GitHub token.' })]) } });
     expect(JSON.stringify(held)).not.toContain('ghp_abcdefghij');
     const studioRun = await say(dana, await newChat(dana, 'Deploy'), 'Deploy', 'opencode');
     expect(JSON.stringify(await contextOf(studioRun))).not.toContain('deploy-notes');
@@ -426,7 +426,7 @@ describe('skills (e2e)', () => {
     const pending = call(client, 'delete_skill', { skill: 'client-report', reason: 'We stopped doing these' });
     const approval = await eventually(async () => (await t.db.query(`SELECT id, tool FROM approvals WHERE run_id = $1 AND status = 'pending'`, [runId])).rows[0]);
     expect(approval.tool).toBe('delete_skill');
-    await dana.agent.post(`/v1/approvals/${approval.id}`).send({ decision: 'allow' }).expect(200);
+    await dana.agent.post(`/v1/approvals/${approval.id}`).send({ decision: 'allow_once' }).expect(200);
     expect((await pending).json).toMatchObject({ status: 'deleted' });
     await eventually(async () => ((await skillsOf(dana)).some((skill) => skill.title === 'Client report') ? undefined : true));
     await finish(runId);

@@ -132,6 +132,11 @@ describe('MCP task tools (e2e)', () => {
       'wait_for_helpers',
       'message_helper',
       'stop_helper',
+      // contracts/skills.md, "Using a skill".
+      'list_skills',
+      'use_skill',
+      'save_skill',
+      'delete_skill',
       'check_approval',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));

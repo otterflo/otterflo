@@ -225,7 +225,7 @@ export class SkillToolsService {
     if (scope === 'project' || input.project) {
       if (!input.project) throw new ToolError('Name the project: project: "Holiday drop".');
       const projects: Array<{ id: string; name: string; root_id: string }> = await this.db.query(
-        `SELECT "id", "name", "root_id" FROM "project_index" WHERE "workspace_id" = $1 AND (lower("name") = lower($2) OR "id"::text = $2) ${team ? 'AND "root_id" = $3' : ''}`,
+        `SELECT "id", "name", "root_id" FROM "project_index" WHERE "workspace_id" = $1 AND (lower("name") = lower($2::text) OR "id"::text = $2::text) ${team ? 'AND "root_id" = $3' : ''}`,
         team ? [workspaceId, input.project.trim(), team.root_id] : [workspaceId, input.project.trim()],
       );
       const project = projects.find((row) => teams.some((t) => t.root_id === row.root_id));
@@ -239,7 +239,7 @@ export class SkillToolsService {
   }
 
   private async taskRoot(run: Run): Promise<string | null> {
-    const rows: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "task_index" WHERE "workspace_id" = $1 AND "task_id" = $2 AND "owns_id" LIMIT 1`, [run.workspaceId, run.taskId]);
+    const rows: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "task_ids" WHERE "workspace_id" = $1 AND "task_id" = $2`, [run.workspaceId, run.taskId]);
     return rows[0]?.root_id ?? null;
   }
 

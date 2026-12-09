@@ -24,6 +24,12 @@ const READ_LIMIT = 1024 * 1024;
 /** How long state and source rows wait for their skill to come back (a restore, an undo). */
 export const GONE_DAYS = 30;
 
+/** The rows a DELETE or UPDATE with RETURNING gave: the driver answers `[rows, count]` for those. */
+function returned<T>(result: unknown): T[] {
+  if (Array.isArray(result) && result.length === 2 && Array.isArray(result[0]) && typeof result[1] === 'number') return result[0] as T[];
+  return Array.isArray(result) ? (result as T[]) : [];
+}
+
 const isGone = (error: unknown) => error instanceof StorageError && (error.status === 404 || error.status === 403);
 const isMissingWorkspace = (error: unknown) => error instanceof QueryFailedError && (error.driverError as { code?: string } | undefined)?.code === '23503';
 
@@ -79,9 +85,11 @@ export class SkillIndexService {
       const place = await this.storage.placeOf(event.workspaceId, event.rootId);
       if (!place) return;
       if (event.nodeKind === 'folder') {
-        if (event.kind === 'rename' || event.kind === 'move' || event.kind === 'restore') await this.reconcile(event.workspaceId, place, event.nodeId, seq);
+        // A new folder holds no SKILL.md yet: its files' own events index it. A rename or a move
+        // matters only where skills are; a restore may bring some back.
+        if (event.kind === 'restore') await this.reconcile(event.workspaceId, place, event.nodeId, seq);
+        else if ((event.kind === 'rename' || event.kind === 'move') && (await this.hasSkills(event.workspaceId, place.rootId))) await this.reconcile(event.workspaceId, place, event.nodeId, seq);
         else if (event.kind === 'delete') await this.folderDeleted(event.workspaceId, place, event.path);
-        else if (event.kind === 'create') await this.indexFolderId(event.workspaceId, place, event.nodeId, seq);
         return;
       }
       const name = basename(event.path);
@@ -112,10 +120,16 @@ export class SkillIndexService {
     }
   }
 
+  /** Whether a share root has any skill indexed in it. */
+  private async hasSkills(workspaceId: string, rootId: string): Promise<boolean> {
+    const rows: unknown[] = await this.db.query(`SELECT 1 FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 LIMIT 1`, [workspaceId, rootId]);
+    return rows.length > 0;
+  }
+
   /** The indexed skill whose folder holds this path, or null. */
   private async containing(workspaceId: string, rootId: string, path: string): Promise<string | null> {
     const rows: Array<{ id: string }> = await this.db.query(
-      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND starts_with(lower($3), lower("path") || '/')
+      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND starts_with(lower($3::text), lower("path") || '/')
        ORDER BY length("path") LIMIT 1`,
       [workspaceId, rootId, path],
     );
@@ -140,6 +154,7 @@ export class SkillIndexService {
 
   /** A folder deleted: its skills go (a restore brings them back with their history). */
   async folderDeleted(workspaceId: string, place: RootPlace, folderPath: string): Promise<void> {
+    if (!(await this.hasSkills(workspaceId, place.rootId))) return;
     const files = await this.storage.forRoot(workspaceId, place);
     const live = await files.resolve(folderPath);
     if (live?.kind === 'folder' && live.rootId === place.rootId) {
@@ -147,7 +162,7 @@ export class SkillIndexService {
       return;
     }
     const rows: Array<{ id: string }> = await this.db.query(
-      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND (lower("path") = lower($3) OR starts_with(lower("path"), lower($3) || '/'))`,
+      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND (lower("path") = lower($3::text) OR starts_with(lower("path"), lower($3::text) || '/'))`,
       [workspaceId, place.rootId, folderPath],
     );
     for (const row of rows) await this.removeSkill(workspaceId, row.id);
@@ -156,7 +171,7 @@ export class SkillIndexService {
   /** The skills below a folder whose project.md came or went: their scope is read again. */
   async rescopeUnder(workspaceId: string, place: RootPlace, folderPath: string): Promise<void> {
     const rows: Array<{ id: string }> = await this.db.query(
-      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND starts_with(lower("path"), lower($3) || '/')`,
+      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND starts_with(lower("path"), lower($3::text) || '/')`,
       [workspaceId, place.rootId, folderPath],
     );
     for (const row of rows) await this.indexFolderId(workspaceId, place, row.id, null);
@@ -196,7 +211,7 @@ export class SkillIndexService {
     if (outer && outer !== folder.id) return false;
     // Skills that were inside this folder are its files now.
     const inner: Array<{ id: string }> = await this.db.query(
-      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND starts_with(lower("path"), lower($3) || '/')`,
+      `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 AND starts_with(lower("path"), lower($3::text) || '/')`,
       [workspaceId, place.rootId, folder.path],
     );
     for (const row of inner) await this.removeSkill(workspaceId, row.id);
@@ -208,7 +223,7 @@ export class SkillIndexService {
     if (place.kind !== 'team') return null;
     const rows: Array<{ id: string; name: string }> = await this.db.query(
       `SELECT "id", "name" FROM "project_index" WHERE "workspace_id" = $1 AND "root_id" = $2
-         AND (lower("path") = lower($3) OR starts_with(lower($3), lower("path") || '/'))
+         AND (lower("path") = lower($3::text) OR starts_with(lower($3::text), lower("path") || '/'))
        ORDER BY length("path") DESC LIMIT 1`,
       [workspaceId, place.rootId, path],
     );
@@ -434,9 +449,8 @@ export class SkillIndexService {
    * an undo), then the retention sweep takes them.
    */
   async removeSkill(workspaceId: string, skillId: string): Promise<void> {
-    const gone: Array<{ scope: SkillScope; root_id: string | null; user_id: string | null }> = await this.db.query(
-      `DELETE FROM "skills" WHERE "workspace_id" = $1 AND "id" = $2 RETURNING "scope", "root_id", "user_id"`,
-      [workspaceId, skillId],
+    const gone = returned<{ scope: SkillScope; root_id: string | null; user_id: string | null }>(
+      await this.db.query(`DELETE FROM "skills" WHERE "workspace_id" = $1 AND "id" = $2 RETURNING "scope", "root_id", "user_id"`, [workspaceId, skillId]),
     );
     if (!gone[0]) return;
     await this.db.query(`UPDATE "skill_states" SET "gone_at" = now() WHERE "skill_id" = $1`, [skillId]);
@@ -446,7 +460,7 @@ export class SkillIndexService {
 
   /** Every skill of a teamspace goes at once (the teamspace is deleted), with their states and cards. */
   async teamDeleted(workspaceId: string, teamId: string): Promise<void> {
-    const rows: Array<{ id: string }> = await this.db.query(`DELETE FROM "skills" WHERE "workspace_id" = $1 AND "team_id" = $2 RETURNING "id"`, [workspaceId, teamId]);
+    const rows = returned<{ id: string }>(await this.db.query(`DELETE FROM "skills" WHERE "workspace_id" = $1 AND "team_id" = $2 RETURNING "id"`, [workspaceId, teamId]));
     const ids = rows.map((row) => row.id);
     await this.db.query(`DELETE FROM "skill_states" WHERE "skill_id" = ANY($1::uuid[])`, [ids]);
     await this.db.query(`UPDATE "skill_changes" SET "status" = 'expired' WHERE "workspace_id" = $1 AND "team_id" = $2 AND "status" = 'pending'`, [workspaceId, teamId]);

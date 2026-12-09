@@ -9,6 +9,7 @@ describe('Private (was My files)', () => {
     expect(isReservedRootName('favorites')).toBe(true);
     expect(isReservedRootName(' Shared With You ')).toBe(true);
     expect(isReservedRootName('Favorites 2')).toBe(false);
+    expect(isReservedRootName('skills')).toBe(true);
     expect(isReservedRootName('My files')).toBe(true);
     expect(isReservedRootName(' my FILES ')).toBe(true);
     expect(isReservedRootName('From chats')).toBe(true);

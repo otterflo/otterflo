@@ -147,7 +147,7 @@ export class SkillImportsService {
 
   private async titleTaken(workspaceId: string, place: { scope: SkillScope; teamId: string | null; projectId: string | null; userId: string | null }, title: string): Promise<boolean> {
     const rows: unknown[] = await this.db.query(
-      `SELECT 1 FROM "skills" WHERE "workspace_id" = $1 AND "scope" = $2 AND lower("title") = lower($3)
+      `SELECT 1 FROM "skills" WHERE "workspace_id" = $1 AND "scope" = $2 AND lower("title") = lower($3::text)
          AND ("team_id" IS NOT DISTINCT FROM $4) AND ("project_id" IS NOT DISTINCT FROM $5) AND ("scope" <> 'personal' OR "user_id" = $6)`,
       [workspaceId, place.scope, title, place.teamId, place.projectId, place.userId],
     );
@@ -185,9 +185,12 @@ export class SkillImportsService {
       } else if (files.length) {
         const given = files.map((part) => ({ path: cleanUploadPath(part.filename!), bytes: new Uint8Array(part.data) }));
         if (given.reduce((sum, file) => sum + file.bytes.length, 0) > 32 * 1024 * 1024) throw new UploadRefused('An upload holds at most 32 MiB.');
-        const top = given[0]!.path.split('/')[0]!;
-        fileName = top;
-        found = skillsIn(given, top);
+        // A folder's files come with their paths in it; a lone SKILL.md is named by its own name.
+        const top = given[0]!.path.includes('/') ? given[0]!.path.split('/')[0]! : null;
+        const lone = given.find((file) => file.path.toLowerCase() === 'skill.md');
+        const named = lone ? parseSkillFile(new TextDecoder().decode(lone.bytes), 'Uploaded skill').writtenName : null;
+        fileName = top ?? named ?? 'Uploaded skill';
+        found = skillsIn(given, folderNameOf(fileName));
       } else {
         throw new UploadRefused('Send a .zip as file, or a folder as files[].');
       }
@@ -232,7 +235,7 @@ export class SkillImportsService {
     }
     if (info.private) {
       const mounts: Array<{ root_id: string }> = await this.db.query(
-        `SELECT t."root_id" FROM "repo_mounts" m JOIN "teams" t ON t."id" = m."team_id" WHERE m."workspace_id" = $1 AND lower(m."repo") = lower($2)`,
+        `SELECT t."root_id" FROM "repo_mounts" m JOIN "teams" t ON t."id" = m."team_id" WHERE m."workspace_id" = $1 AND lower(m."repo") = lower($2::text)`,
         [workspaceId, repo],
       );
       const reader = { workspaceId, userId: actor.userId };

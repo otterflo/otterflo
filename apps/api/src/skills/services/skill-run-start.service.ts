@@ -34,13 +34,19 @@ export interface RunSelection {
 const NOTHING: RunSelection = { skills: [], section: null };
 const SELECTION_TTL_MS = 60_000;
 
-/** A copy for the runner: `{ id, name, title, scope, where, path, files: [{ path, size, content }] }`. */
+/**
+ * A copy for the runner (contracts/skills.md, "In a sandbox"): `{ id, name, title, scope, where,
+ * rootId, folder, path, files: [{ path, size, content }] }`. `folder` and `path` are both its
+ * folder's workspace path; `rootId` is null for the workspace's own skills.
+ */
 export interface ContextSkill {
   id: string;
   name: string;
   title: string;
   scope: string;
   where: string;
+  rootId: string | null;
+  folder: string;
   path: string;
   files: Array<{ path: string; size: number; content: string | null }>;
 }
@@ -151,7 +157,7 @@ export class SkillRunStartService implements OnModuleInit {
 
   private async projectOfFolder(workspaceId: string, folder: { path: string; rootId: string }): Promise<string | null> {
     const rows: Array<{ id: string }> = await this.db.query(
-      `SELECT "id" FROM "project_index" WHERE "workspace_id" = $1 AND "root_id" = $2 AND (lower("path") = lower($3) OR starts_with(lower($3), lower("path") || '/'))
+      `SELECT "id" FROM "project_index" WHERE "workspace_id" = $1 AND "root_id" = $2 AND (lower("path") = lower($3::text) OR starts_with(lower($3::text), lower("path") || '/'))
        ORDER BY length("path") DESC LIMIT 1`,
       [workspaceId, folder.rootId, folder.path],
     );
@@ -296,7 +302,7 @@ export class SkillRunStartService implements OnModuleInit {
       used += bytes.length;
       files.push({ path: file.path, size: bytes.length, content: bytes.toString('base64') });
     }
-    return { id: pick.id, name: pick.given, title: pick.title, scope: pick.scope, where: pick.where, path: pick.path, files };
+    return { id: pick.id, name: pick.given, title: pick.title, scope: pick.scope, where: pick.where, rootId: pick.rootId, folder: pick.path, path: pick.path, files };
   }
 
   // --- the person's own (their Mac) ----------------------------------------------------------------

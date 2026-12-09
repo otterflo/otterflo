@@ -59,9 +59,15 @@ export class SkillStorageService {
     return this.forIndex(workspaceId, place.kind === 'person' ? [place.rootId] : []);
   }
 
-  /** A person's own access (their changes are versions with their name), or an agent's for them. */
+  /**
+   * A person's own access (their changes are versions with their name), or an agent's for them,
+   * their Private included, so a personal skill can be written. A run's agent gets it for a skill
+   * the audience rule keeps in its person's Private: that one write is theirs, whatever the run's
+   * own token reaches.
+   */
   async as(actor: Actor, workspaceId: string, agent?: ActingAgent | null): Promise<StorageSession> {
-    const { token } = await this.storageAccess.issue(actor, workspaceId, agent ?? undefined);
+    const person: Actor = actor.run ? { ...actor, run: null } : actor;
+    const { token } = await this.storageAccess.issue(person, workspaceId, agent ?? undefined, { myFiles: 'write' });
     return this.storage.withToken(token);
   }
 

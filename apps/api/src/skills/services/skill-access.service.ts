@@ -101,7 +101,10 @@ export class SkillAccessService {
     const reach = [
       ...(options.noWorkspace ? [] : [`s."scope" = 'workspace'`]),
       `(s."scope" IN ('team', 'project') AND s."root_id" IS NOT NULL AND ($3 OR s."root_id" = ANY($4::uuid[]))${options.teams ? ` AND s."team_id" = ANY(${add(options.teams.filter(isUuid))}::uuid[])` : ''})`,
-      ...(options.noPersonal ? [] : [`(s."scope" = 'personal' AND s."user_id" = $2)`]),
+      // Always named, so $2 has its type even when nothing personal is read.
+      // A person's own: in their Private now (one they had before they left and came back is archived).
+      `(s."scope" = 'personal' AND s."user_id" = $2::uuid AND ${options.noPersonal ? 'false' : 'true'}
+         AND s."root_id" = (SELECT pr."root_id" FROM "person_roots" pr WHERE pr."workspace_id" = $1 AND pr."user_id" = $2::uuid))`,
     ];
     const where = [`s."workspace_id" = $1`, `(${reach.join(' OR ')})`];
     if (options.forAgents) where.push(`st."state" IS NULL`);

@@ -13,9 +13,10 @@ pub fn is_valid_name(name: &str) -> bool {
 }
 
 /// Names Otterflo keeps at the top of a drive and a workspace folder for its own folders
-/// (`contracts/product-api.md`, "Private"; the side panel's Favorites and Shared with you). A
-/// team folder can't take one now; one that did before shows on the Mac with [`TEAM_SUFFIX`].
-pub const KEPT_TOP_NAMES: [&str; 2] = ["Favorites", "Shared with you"];
+/// (`contracts/product-api.md`, "Private"; the side panel's Favorites and Shared with you; the
+/// workspace's own skills, `contracts/skills.md`, "On a Mac"). A team folder can't take one now;
+/// one that did before shows on the Mac with [`TEAM_SUFFIX`].
+pub const KEPT_TOP_NAMES: [&str; 3] = ["Favorites", "Shared with you", "Skills"];
 
 /// What a team folder named like one of [`KEPT_TOP_NAMES`] shows after its name on the Mac:
 /// `Favorites (team)`.
@@ -242,7 +243,10 @@ mod top_name_tests {
                 "{name}"
             );
         }
-        // Otterflo's own folders at the top are no team's.
+        // Otterflo's own folders at the top are no team's: the workspace's skills' too.
+        assert_eq!(local_top_name("Skills"), "Skills (team)");
+        assert_eq!(storage_top_name("Skills"), None);
+        assert_eq!(storage_top_name("Skills (team)").as_deref(), Some("Skills"));
         assert_eq!(storage_top_name("Favorites"), None);
         assert_eq!(storage_top_name("favorites"), None);
         assert_eq!(storage_top_name("Shared with you"), None);

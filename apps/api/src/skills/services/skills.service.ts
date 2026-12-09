@@ -251,7 +251,7 @@ export class SkillsService {
       return rows.length > 0;
     }
     if (run.kind === 'task' && run.task_id) {
-      const rows: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "task_index" WHERE "workspace_id" = $1 AND "task_id" = $2 AND "owns_id" LIMIT 1`, [reader.workspaceId, run.task_id]).catch(() => []);
+      const rows: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "task_ids" WHERE "workspace_id" = $1 AND "task_id" = $2`, [reader.workspaceId, run.task_id]).catch(() => []);
       const root = rows[0]?.root_id;
       if (!root) return false;
       const fake: Pick<SkillRow, 'scope' | 'rootId' | 'userId'> = { scope: 'team', rootId: root, userId: null };
@@ -423,7 +423,7 @@ export class SkillsService {
       workspaceId = rows[0]?.workspace_id ?? null;
     } else if (where.taskId) {
       const rows: Array<{ workspace_id: string; root_id: string }> = await this.db.query(
-        `SELECT "workspace_id", "root_id" FROM "task_index" WHERE ("task_id" = $1 OR "node_id"::text = $1) AND "owns_id" IS NOT FALSE LIMIT 5`,
+        `SELECT "workspace_id", "root_id" FROM "task_ids" WHERE "task_id" = $1 LIMIT 20`,
         [where.taskId],
       );
       for (const row of rows) {
