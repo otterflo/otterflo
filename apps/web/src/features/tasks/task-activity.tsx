@@ -232,7 +232,7 @@ export function TaskActivity({
   const latestRunId = runs[runs.length - 1]?.run?.id ?? null;
   const count = items?.length ?? 0;
   // What Otterflo remembered and the skills agents saved in this task's work (features/chats/knowledge-notes.tsx).
-  const notes = useKnowledgeNotes({ taskId }, Boolean(liveRunId));
+  const notes = useKnowledgeNotes({ taskId, workspaceId }, Boolean(liveRunId));
   const noteGroups = notesByItem(items ?? [], notes);
 
   // New activity lands at the end, above the comment box: the page stays there if the person is.

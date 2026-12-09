@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Textarea } from "@otterflo/ui/components/textarea";
@@ -103,36 +104,69 @@ function FileColumn({ part }: { part: MemoryPart }) {
   return <Column path={part.path} text={raw} loading={Boolean(file) && text.isPending} />;
 }
 
-/** The workspace's own file, stored by Otterflo: Edit for owners and admins, on its version. */
+/** The workspace's own file, stored by Otterflo: Edit for owners and admins, in a dialog, on its version. */
 function RawWorkspaceMemory({ workspaceId }: { workspaceId: string }) {
   const { workspace } = useActiveWorkspace();
   const file = useQuery({ ...workspaceMemoryFileQuery(workspaceId), retry: false });
-  const [draft, setDraft] = useState<string | null>(null);
-  const save = useMemoryMutation(workspaceId, (client, input: { content: string; baseVersion: number }) => client.putWorkspaceFile(workspaceId, input.content, input.baseVersion));
+  const [editing, setEditing] = useState(false);
   const canEdit = canManageWorkspace(workspace.role);
+  return (
+    <>
+      <Column
+        path="/MEMORY.md"
+        text={file.isError ? null : (file.data?.content ?? null)}
+        loading={file.isPending}
+        action={
+          canEdit && file.data ? (
+            <Button variant="ghost" size="sm" className="text-link" onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+          ) : null
+        }
+      />
+      <Dialog open={editing && Boolean(file.data)} onOpenChange={(open) => !open && setEditing(false)}>
+        {editing && file.data ? <WorkspaceFileForm key={file.data.version} workspaceId={workspaceId} content={file.data.content} version={file.data.version} onClose={() => setEditing(false)} /> : null}
+      </Dialog>
+    </>
+  );
+}
 
-  if (draft !== null && file.data) {
-    const commit = () =>
-      save.mutate(
-        { content: draft, baseVersion: file.data.version },
-        {
-          onSuccess: () => {
-            setDraft(null);
-            toast.success("Saved What Otterflo remembers", { description: "Agents read it from their next start." });
-          },
-          onError: (error) =>
-            toast.error(isApiError(error, "conflict") ? "Someone changed it while you edited" : "Couldn't save it", {
-              description: isApiError(error, "conflict") ? "Your text is still here. Copy it, cancel to see theirs, then edit again." : error.message,
-            }),
+/** The workspace's MEMORY.md as text, comments included: Save writes a new version on the one read. */
+function WorkspaceFileForm({ workspaceId, content, version, onClose }: { workspaceId: string; content: string; version: number; onClose: () => void }) {
+  const fieldId = useId();
+  const [draft, setDraft] = useState(content);
+  const save = useMemoryMutation(workspaceId, (client, input: { content: string; baseVersion: number }) => client.putWorkspaceFile(workspaceId, input.content, input.baseVersion));
+  const commit = () => {
+    if (draft === content || save.isPending) return;
+    save.mutate(
+      { content: draft, baseVersion: version },
+      {
+        onSuccess: () => {
+          onClose();
+          toast.success("Saved What Otterflo remembers", { description: "Agents read it from their next start." });
         },
-      );
-    return (
-      <div className="flex min-w-0 flex-col gap-2 p-2.5">
-        <div className="flex items-center gap-2 pl-1">
-          <span className="text-xs text-muted-foreground">What Otterflo remembers</span>
-          <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/80">/MEMORY.md</code>
-        </div>
+        onError: (error) =>
+          toast.error(isApiError(error, "conflict") ? "Someone changed it while you edited" : "Couldn't save it", {
+            description: isApiError(error, "conflict") ? "Your text is still here. Copy it, close this to see theirs, then edit again." : error.message,
+          }),
+      },
+    );
+  };
+  return (
+    <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[640px]">
+      <DialogHeader>
+        <DialogTitle>Edit What Otterflo remembers</DialogTitle>
+        <DialogDescription>The workspace's /MEMORY.md as agents read it. One fact per line; keep the comment at the end of each line, change the words freely.</DialogDescription>
+      </DialogHeader>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          commit();
+        }}
+      >
         <Textarea
+          id={fieldId}
           autoFocus
           aria-label="What Otterflo remembers for everyone"
           value={draft}
@@ -141,37 +175,17 @@ function RawWorkspaceMemory({ workspaceId }: { workspaceId: string }) {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
               commit();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              setDraft(null);
             }
           }}
-          className="max-h-[420px] min-h-[160px] font-mono text-[12px] leading-[18px]"
+          className="max-h-[420px] min-h-[240px] font-mono text-[12px] leading-[18px]"
         />
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" shortcut="escape" disabled={save.isPending} onClick={() => setDraft(null)}>
-            Cancel
-          </Button>
-          <Button shortcut="mod+enter" loading={save.isPending} disabled={draft === file.data.content} onClick={commit}>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
+          <Button type="submit" shortcut="mod+enter" loading={save.isPending} disabled={draft === content}>
             Save
           </Button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <Column
-      path="/MEMORY.md"
-      text={file.isError ? null : (file.data?.content ?? null)}
-      loading={file.isPending}
-      action={
-        canEdit && file.data ? (
-          <Button variant="ghost" size="sm" className="text-link" onClick={() => setDraft(file.data.content)}>
-            Edit
-          </Button>
-        ) : null
-      }
-    />
+        </DialogFooter>
+      </form>
+    </DialogContent>
   );
 }

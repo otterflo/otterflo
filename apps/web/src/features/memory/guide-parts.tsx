@@ -9,7 +9,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { toast } from "@otterflo/ui/components/sonner";
 import { ArrowDown01Icon, ArrowRight01Icon, HugeiconsIcon, PlusSignIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
@@ -18,12 +17,13 @@ import { useCanWrite } from "@/features/files/use-teams";
 import { GuideGroup, type GuideGroupSize } from "@/features/guide/guide-group";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { OpenLink } from "@/shell/open-link";
-import { forgottenMemoryQuery, memoryPartsQuery, memorySettingsQuery, useMemoryMutation } from "./api";
+import { forgottenMemoryQuery, memoryPartsQuery, memorySettingsQuery } from "./api";
 import { MemoryIcon } from "./memory-icon";
-import { ForgottenRow, MemoryEditor, MemoryRow, PastRow, type RowSize } from "./memory-row";
+import { MemoryDialog } from "./memory-dialog";
+import { ForgottenRow, MemoryRow, PastRow, type RowSize } from "./memory-row";
 import { pastRange, partsFor, trimFact, type GuidePlace } from "./model";
 import { currentCount, forgottenOf, problemLine } from "./rows";
-import type { ForgottenMemory, MemoryPart, MemoryTarget } from "./types";
+import type { ForgottenMemory, MemoryPart } from "./types";
 
 export { RecentlyRemembered } from "./recently-remembered";
 export { MemorySuggestionCard, useGuideMemorySuggestions } from "./suggestion-card";
@@ -60,8 +60,6 @@ export function PartMemory({ workspaceId, workspaceName, place, size = "section"
   // Memory off, or a server whose API doesn't answer for memory: the Guide goes on without it.
   if (off || parts.isError) return null;
   const suggestOnly = place.scope === "workspace" && !canEdit;
-  const target: MemoryTarget =
-    place.scope === "team" ? { scope: "team", teamId: place.teamId } : place.scope === "workspace" ? { scope: "workspace" } : { scope: "personal" };
   const count = parts.data ? currentCount(own, projects) : null;
   const card = size === "card";
   const id = place.scope === "team" ? `memory:team:${place.teamId}` : `memory:${place.scope}`;
@@ -99,8 +97,8 @@ export function PartMemory({ workspaceId, workspaceName, place, size = "section"
           </div>
         ))}
         {nothing ? <p className={cn("py-1 text-sm text-muted-foreground/60", card ? "" : "pl-2.5")}>{EMPTY}</p> : null}
-        {adding ? <AddMemory workspaceId={workspaceId} target={target} suggest={suggestOnly} onDone={() => setAdding(false)} /> : null}
       </div>
+      <MemoryDialog workspaceId={workspaceId} state={adding ? { kind: "add", place } : null} onClose={() => setAdding(false)} />
     </GuideGroup>
   );
 }
@@ -172,36 +170,6 @@ function Folded({ label, count, preview, size, children }: { label: string; coun
         {!open && preview ? <span className="min-w-0 truncate text-[13px] text-muted-foreground/70">{preview}</span> : null}
       </button>
       {open ? <div className={cn("flex flex-col gap-0.5 border-l-2 border-border", size === "section" ? "ml-3 pl-2.5" : "ml-1.5 pl-2")}>{children}</div> : null}
-    </div>
-  );
-}
-
-/** "Add something Otterflo should remember": saved at once (a person's add is the Add), or suggested by a member to How we work. */
-function AddMemory({ workspaceId, target, suggest, onDone }: { workspaceId: string; target: MemoryTarget; suggest: boolean; onDone: () => void }) {
-  const add = useMemoryMutation(workspaceId, async (client, text: string): Promise<void> => {
-    if (suggest) await client.suggest(workspaceId, { ...target, text });
-    else await client.add(workspaceId, { ...target, text });
-  });
-  return (
-    <div className="py-1">
-      <MemoryEditor
-        initial=""
-        label={suggest ? "Suggest something Otterflo should remember" : "Add something Otterflo should remember"}
-        saving={add.isPending}
-        withChanged={false}
-        onCancel={onDone}
-        onSave={(text) =>
-          add.mutate(text, {
-            onSuccess: () => {
-              onDone();
-              toast.success(suggest ? "Suggested it" : "Otterflo will remember it", {
-                description: suggest ? "Owners and admins add it or not." : "Agents use it from their next start.",
-              });
-            },
-            onError: (error) => toast.error(suggest ? "Couldn't suggest it" : "Couldn't add it", { description: error.message }),
-          })
-        }
-      />
     </div>
   );
 }

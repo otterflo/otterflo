@@ -17,6 +17,7 @@ import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Copy01Icon, File02Icon, H
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
 import { GuideGroup, type GuideGroupSize } from "@/features/guide/guide-group";
 import type { GuidePlace } from "@/features/memory/model";
@@ -56,7 +57,7 @@ export function PartSkills({
   size?: GuideGroupSize;
 }) {
   const { workspace } = useActiveWorkspace();
-  const parts = useQuery(skillPartsQuery(workspaceId));
+  const parts = useQuery({ ...skillPartsQuery(workspaceId), retry: false });
   const recent = useQuery({ ...recentSkillsQuery(workspaceId), retry: false });
   const [importing, setImporting] = useState(false);
   const { own, projects } = skillsFor(parts.data?.parts, place);
@@ -86,6 +87,8 @@ export function PartSkills({
     </Link>
   ) : null;
 
+  // A server without skills yet (its routes answer 404): the Guide goes on without them.
+  if (isApiError(parts.error, "not_found")) return null;
   return (
     <>
       <GuideGroup id={groupId(place)} icon={<SkillIcon className={card ? "size-3.5" : undefined} />} title="Skills" count={parts.isPending ? null : count} aside={aside} size={size}>
@@ -247,11 +250,12 @@ function listParts(parts: readonly SkillPart[], teams: readonly Team[]): ListPar
 
 /** For Agents: "Skills, as agents get them", each part's list as AGENTS.md has it. */
 export function RawSkills({ workspaceId, workspaceName, teams }: { workspaceId: string; workspaceName: string; teams: readonly Team[] }) {
-  const parts = useQuery(skillPartsQuery(workspaceId));
+  const parts = useQuery({ ...skillPartsQuery(workspaceId), retry: false });
   const shown = listParts(parts.data?.parts ?? [], teams);
   const lines = shown.flatMap((part) => part.skills.map((skill) => listLine(skill, workspaceName)));
   const listed = Math.min(lines.length, LIST_MAX);
   const tokens = tokensOf(lines.slice(0, LIST_MAX).join("\n"));
+  if (isApiError(parts.error, "not_found")) return null;
   return (
     <section aria-label="Skills, as agents get them" className="flex flex-col gap-3 pt-4">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
