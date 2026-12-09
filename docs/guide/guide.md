@@ -8,6 +8,7 @@ The Guide is what Otterflo reads before every task, written in plain words, and 
 - **How we work:** the workspace's own notes, which every agent reads first: who you are, who you work for, how you like things done. Owners and admins change it with **Edit**; everyone else uses **Suggest a change**, which waits for an owner's or admin's OK. The line at the right says who edited it last.
 - **Teamspaces:** one card for each teamspace you're in, with its own notes: its voice, who approves what, where drafts go. Agents working in that teamspace read them. **Edit** changes them in place (they are the teamspace's `AGENTS.md`, so Files keeps every version). A teamspace without notes shows **Write**. If you can only read a teamspace's folder, **Suggest a change** sends yours for approval.
 - **Just for you:** your own notes, with a lock. Only you and your agents see them: what to call you, how you like answers.
+- **What Otterflo remembers:** under each part, the facts Otterflo learned from your work, with Recently remembered at the top. See [Memory](memory.md).
 
 While you edit, ⌘↵ saves and Esc puts the text back as it was. If someone saved while you were editing, Otterflo says so and keeps your text.
 
