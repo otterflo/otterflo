@@ -597,6 +597,23 @@ pub fn workspace_path(path: &Path, roots: &[PathBuf]) -> Option<String> {
     })
 }
 
+/// Folders in the drive whose files set up agents (their settings, hooks, skills and plugins).
+const AGENT_FOLDERS: [&str; 3] = [".claude", ".agents", ".opencode"];
+
+/// Whether a workspace path is one an agent's own edit never changes unasked: the app's own
+/// `.otterflo` folder; a team's own AGENTS.md (`/<Team>/AGENTS.md`, its instructions) and any
+/// MEMORY.md (what Otterflo remembers), which agents change only through Otterflo's own tools (its
+/// file tools refuse them, and a sandbox's save-back never saves them); and anything in a
+/// `.claude`, `.agents` or `.opencode` folder, which tells an agent what to run.
+fn kept_from_agents(workspace: &str) -> bool {
+    let parts: Vec<&str> = workspace.split('/').filter(|part| !part.is_empty()).collect();
+    let own = parts.first().is_some_and(|first| first.eq_ignore_ascii_case(".otterflo"));
+    let instructions = parts.len() == 2 && parts[1].eq_ignore_ascii_case("AGENTS.md");
+    let memory = parts.last().is_some_and(|name| name.eq_ignore_ascii_case("MEMORY.md"));
+    let setup = parts.iter().any(|part| AGENT_FOLDERS.iter().any(|folder| part.eq_ignore_ascii_case(folder)));
+    own || instructions || memory || setup
+}
+
 /// The arguments a step's `paths` reads, ACP `locations` aside, as the runner's do: Claude Code's
 /// `file_path` and `notebook_path`, OpenCode's `filePath`, and Otterflo's tools' `path` and `paths`.
 const STEP_PATH_ARGS: [&str; 5] = ["path", "file_path", "filePath", "notebook_path", "paths"];
@@ -940,9 +957,11 @@ impl Session {
     }
 
     /// Where an edit lands: in the conversation's worktree, in the drive (under the workspace's
-    /// roots on this Mac, resolved through links, outside the app's own `.otterflo` folder), or
-    /// elsewhere. Every path the call names must be in the drive or a worktree; a call that names
-    /// none is elsewhere.
+    /// roots on this Mac, resolved through links), or elsewhere. Every path the call names must be
+    /// in the drive or a worktree; a call that names none is elsewhere. So is git's own folder or
+    /// file (`.git`) anywhere, as named or resolved, whose config and hooks git runs as the
+    /// person; and, in the drive, what the call's path or its resolved one names that is kept from
+    /// agents' own edits (`kept_from_agents`).
     fn edit_place(&self, call: &Value) -> EditPlace {
         let named = repo_work::edited_paths(call);
         if named.is_empty() {
@@ -955,12 +974,16 @@ impl Session {
                 return EditPlace::Elsewhere;
             }
             let resolved = repo_work::resolve(Path::new(named), &self.folder);
+            if repo_work::names_git(Path::new(named)) || repo_work::names_git(&resolved) {
+                return EditPlace::Elsewhere;
+            }
             if self.repos.get().is_some_and(|repos| repos.worktree_holding(&resolved).is_some()) {
                 place = EditPlace::Worktree;
                 continue;
             }
             let Some(workspace) = workspace_path(&resolved, &self.roots) else { return EditPlace::Elsewhere };
-            if workspace.split('/').nth(1).is_some_and(|first| first.eq_ignore_ascii_case(".otterflo")) {
+            let as_named = workspace_path(&self.folder.join(named), &self.roots);
+            if kept_from_agents(&workspace) || as_named.is_some_and(|workspace| kept_from_agents(&workspace)) {
                 return EditPlace::Elsewhere;
             }
         }
@@ -3202,6 +3225,101 @@ pub mod tests {
         assert_eq!(RunSpec::from_context(&context, "l", "Alex’s Mac").unwrap().drive_edits, Some(Rule::Allowed));
         context["driveEdits"] = json!("sometimes");
         assert_eq!(RunSpec::from_context(&context, "l", "Alex’s Mac").unwrap().drive_edits, None);
+    }
+
+    /// git's own files (`.git`, anywhere) run what they say as the person the next time git does,
+    /// and the drive's agent files tell agents what to do: an agent's edit there is never one of
+    /// the drive's or the worktree's, which run on their own under a Mac's defaults. It asks, and
+    /// in the conversation's worktree Otterflo refuses it.
+    #[tokio::test]
+    async fn edits_to_gits_own_files_and_the_drives_agent_files_never_run_unasked() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, _git, _own)) = repos_for_a_task(&dir).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let mut mac = spec(json!({ "shell": "ask", "edit": "ask", "read": "allowed", "webfetch": "off" }), 30.0);
+        mac.drive_edits = Some(Rule::Allowed);
+        let (h, mut fake, read, write) = harness_with(mac);
+        h.session.set_repos(repos.clone());
+        let root = std::fs::canonicalize(h.root.path()).unwrap();
+        // Another checkout in the drive, with its own git folder, and a link to that folder.
+        std::fs::create_dir_all(root.join("Team/repo/.git/hooks")).unwrap();
+        std::fs::create_dir_all(root.join("Marketing/config")).unwrap();
+        std::os::unix::fs::symlink(root.join("Team/repo/.git"), root.join("Team/link")).unwrap();
+        std::os::unix::fs::symlink(root.join("Marketing/config"), root.join("Marketing/.claude")).unwrap();
+        let place = |path: &Path| h.session.edit_place(&json!({ "kind": "edit", "locations": [{ "path": path }] }));
+
+        // The worktree's files and the drive's: as before.
+        assert_eq!(place(&worktree.join("login.ts")), EditPlace::Worktree);
+        assert_eq!(place(&worktree.join("x/config")), EditPlace::Worktree);
+        assert_eq!(place(&root.join("Development/notes.md")), EditPlace::Drive);
+        assert_eq!(place(&root.join("Development/docs/AGENTS.md")), EditPlace::Drive, "not a team's own");
+        assert_eq!(place(&root.join("Development/.github/workflows/ci.yml")), EditPlace::Drive);
+        assert_eq!(place(&root.join("Development/.gitignore")), EditPlace::Drive);
+        // git's own, named or reached through a link, in any letter case.
+        for path in [
+            worktree.join(".git"),
+            worktree.join("sub/.git/config"),
+            worktree.join(".GIT"),
+            root.join("Team/repo/.git/config"),
+            root.join("Team/repo/.Git/hooks/pre-commit"),
+            root.join("Team/link/config"),
+            root.join("Development/.g\u{200c}it/config"),
+        ] {
+            assert_eq!(place(&path), EditPlace::Elsewhere, "{}", path.display());
+        }
+        assert_eq!(h.session.edit_place(&json!({ "kind": "edit", "rawInput": { "file_path": "sub/.git/config" } })), EditPlace::Elsewhere);
+        assert_eq!(h.session.edit_place(&json!({ "kind": "move", "rawInput": { "source": "notes.md", "destination": "../Team/repo/.git/HEAD" } })), EditPlace::Elsewhere);
+        // The drive's agent files: a team's instructions, memories, agents' settings and skills.
+        for path in [
+            root.join("Marketing/AGENTS.md"),
+            root.join("Marketing/agents.md"),
+            root.join("MEMORY.md"),
+            root.join("Development/plans/MEMORY.md"),
+            root.join("Marketing/.claude/settings.json"),
+            root.join("Marketing/.agents/skills/launch-email/SKILL.md"),
+            root.join(".opencode/plugin/notes.ts"),
+            root.join("Development/.Claude/commands/ship.md"),
+        ] {
+            assert_eq!(place(&path), EditPlace::Elsewhere, "{}", path.display());
+        }
+        // The folder that link leads to, named as itself, is a plain one.
+        assert_eq!(place(&root.join("Marketing/config/settings.json")), EditPlace::Drive);
+
+        // In a run: the worktree's `.git` is refused with no card; the drive's other checkout,
+        // and a team's instructions, ask.
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+        let ask = |id: u64, call: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } });
+        let edit = |id: &str, path: &Path| json!({ "toolCallId": id, "kind": "edit", "title": "Write", "locations": [{ "path": path }], "rawInput": { "file_path": path, "content": "gitdir: x" } });
+        fake.send(ask(140, edit("g1", &worktree.join(".git")))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        fake.send(ask(141, edit("g2", &worktree.join("vendor/lib/.git")))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        assert_eq!(cards(&h.recorded), 0);
+        fake.send(ask(142, edit("g3", &root.join("Team/repo/.git/config")))).await;
+        let card = nth_card(&h.recorded, 1).await;
+        assert_eq!(card["approval"]["tool"], "edit");
+        assert!(card["approval"]["details"].as_str().unwrap().contains("can't undo"), "{card}");
+        h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "deny" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        fake.send(ask(143, edit("g4", &root.join("Marketing/AGENTS.md")))).await;
+        let card = nth_card(&h.recorded, 2).await;
+        h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "deny" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        // A worktree file still runs on its own.
+        fake.send(ask(144, edit("g5", &worktree.join("login.ts")))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        // Otterflo's refusals are said in a follow-up.
+        let follow = fake.next().await;
+        let text = follow["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Otterflo keeps git's own files (.git)"), "{text}");
+        fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap(), Outcome::Finished(_)));
+        assert_eq!(cards(&h.recorded), 2);
     }
 
     /// Edits in the conversation's worktree run on their own under a Mac's defaults, and a push

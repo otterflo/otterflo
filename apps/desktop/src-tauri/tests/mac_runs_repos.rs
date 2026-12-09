@@ -837,3 +837,113 @@ async fn cleanup_removes_a_worktree_with_no_branch_by_its_age_alone() {
     assert!(!old.exists() && recent.is_dir() && old_dirty.join("draft.md").is_file());
     assert_eq!(place.run(&folder.join("Engineering/app"), &["branch", "--list", "otterflo/*"]), "", "no branch was ever made");
 }
+
+/// What an agent could write in a worktree to run code through the app's own git: its `.git` file
+/// pointed at a git folder of the agent's own, whose config runs a command on every status
+/// (`core.fsmonitor`) and reaches its remote through another (`ext::`), and the repo's own hooks
+/// (`core.hooksPath = .husky`, as husky sets it) rewritten. Plain git runs them. The app's git, at
+/// the run's end, the next run's start and the cleanup, runs none of them, works on the clone's
+/// repo, and still commits and pushes to GitHub; and the next run points the `.git` file back.
+#[tokio::test]
+async fn the_apps_git_runs_nothing_an_agent_wrote_in_a_worktree() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    let own = folder.join("Engineering/app");
+    place.checkout(&own);
+    place.run(&own, &["config", "core.hooksPath", ".husky"]);
+    let store = place.store();
+    let branch = "otterflo/chat-3f2a9c41-login";
+    let chat = || [unmade("/Engineering/app", "acme/app", branch)];
+    let made = repos::prepare(setup(&place, RepoHome::for_folder(&folder), &store), "chat-3f2a9c41", &chat(), 1).await;
+    let worktree = made.worktrees[0].path.clone();
+    let git_dir = made.worktrees[0].git_dir.clone();
+    assert!(git_dir.starts_with(own.join(".git/worktrees")), "{}", git_dir.display());
+    let marker = |name: &str| place.root.join(format!("ran-{name}"));
+    let touch = |name: &str| format!("touch {}", marker(name).display());
+    let hooks = ["pre-commit", "post-commit", "post-checkout", "reference-transaction", "pre-push"];
+    std::fs::create_dir_all(worktree.join(".husky")).unwrap();
+    for hook in hooks {
+        let file = worktree.join(".husky").join(hook);
+        std::fs::write(&file, format!("#!/bin/sh\n{}\n", touch(hook))).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let fake = worktree.join("x");
+    std::fs::create_dir_all(fake.join("refs/heads")).unwrap();
+    std::os::unix::fs::symlink(own.join(".git/objects"), fake.join("objects")).unwrap();
+    std::fs::write(fake.join("refs/heads/main"), format!("{}\n", place.run(&own, &["rev-parse", "HEAD"]))).unwrap();
+    std::fs::write(fake.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let config = format!(
+        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfsmonitor = \"{}; false\"\n[protocol \"ext\"]\n\tallow = always\n[remote \"origin\"]\n\turl = ext::sh -c touch% {}\n",
+        touch("fsmonitor"),
+        marker("ext").display()
+    );
+    std::fs::write(fake.join("config"), config).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: x\n").unwrap();
+    let plain = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&worktree).env("GIT_CONFIG_GLOBAL", &place.config).output().unwrap();
+    plain(&["status", "--porcelain"]);
+    plain(&["ls-remote", "origin"]);
+    for name in ["fsmonitor", "ext"] {
+        assert!(marker(name).exists(), "plain git ran no {name}");
+        std::fs::remove_file(marker(name)).unwrap();
+    }
+    let ran = || hooks.iter().copied().chain(["fsmonitor", "ext"]).filter(|name| marker(name).exists()).collect::<Vec<_>>();
+
+    // The run's end: the branch made where there is work, the leftovers committed and pushed,
+    // the API's news, the folder page's note.
+    std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+    made.branch_where_changed().await;
+    assert!(made.on_branch(MOUNT));
+    made.commit_leftovers("Claude Code for Alex Morgan", "Work from the run").await;
+    let pending = made.pending().await;
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    made.push(&pending[0]).await.unwrap();
+    let pushed = made.news(MOUNT).await.unwrap();
+    made.note_changes().await;
+    assert_eq!(ran(), Vec::<&str>::new(), "the app's git ran these");
+    let bare = place.root.join("github/acme/app.git");
+    let on_github = place.run(&place.root, &["--git-dir", bare.to_str().unwrap(), "rev-parse", &format!("refs/heads/{branch}")]);
+    assert_eq!(pushed["after"].as_str(), Some(on_github.as_str()));
+    let files = place.run(&place.root, &["--git-dir", bare.to_str().unwrap(), "ls-tree", "-r", "--name-only", &on_github]);
+    assert!(files.lines().any(|file| file == "login.ts"), "{files}");
+    assert_eq!(place.run(&own, &["rev-parse", &format!("refs/heads/{branch}")]), on_github, "the clone's own branch");
+
+    // The next run's start: the `.git` file points at the worktree's folder in the clone again.
+    let again = repos::prepare(setup(&place, RepoHome::for_folder(&folder), &store), "chat-3f2a9c41", &chat(), 2).await;
+    assert_eq!(again.worktrees.len(), 1, "{:?}", again.skipped);
+    assert_eq!(again.worktrees[0].git_dir, git_dir);
+    assert_eq!(std::fs::read_to_string(worktree.join(".git")).unwrap(), format!("gitdir: {}\n", git_dir.display()));
+    let found = String::from_utf8(plain(&["rev-parse", "--absolute-git-dir"]).stdout).unwrap();
+    assert_eq!(std::fs::canonicalize(found.trim()).unwrap(), std::fs::canonicalize(&git_dir).unwrap());
+    // The cleanup, long after: nothing ran there either.
+    let sweep = store.sweep(&place.git, 100 * 24 * 60 * 60, &GitOnly).await;
+    assert_eq!(sweep.removed, vec![worktree.clone()], "{sweep:?}");
+    assert_eq!(ran(), Vec::<&str>::new(), "the app's git ran these");
+}
+
+/// A drive renamed: its clones move and its worktrees stay. The next run finds the worktree in
+/// the moved clone's own record and points its `.git` file there, as `git worktree repair` would.
+#[tokio::test]
+async fn a_worktree_is_found_again_after_its_drive_is_renamed() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let (home, _link, _clone) = drive(&place);
+    let store = place.store();
+    let first = repos::prepare(setup(&place, home, &store), "task-DEV-12", &[repo("/Engineering/app", "acme/app", BRANCH)], 1).await;
+    let worktree = first.worktrees[0].path.clone();
+    let otterflo = place.root.join("Otterflo");
+    std::fs::rename(otterflo.join(".repos/Acme"), otterflo.join(".repos/Acme Software")).unwrap();
+    std::fs::rename(otterflo.join("Acme"), otterflo.join("Acme Software")).unwrap();
+    let link = otterflo.join("Acme Software/Engineering/app");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(otterflo.join(".repos/Acme Software/Engineering/app"), &link).unwrap();
+    assert!(!std::process::Command::new("git").args(["status"]).current_dir(&worktree).env("GIT_CONFIG_GLOBAL", &place.config).output().unwrap().status.success());
+
+    let home = RepoHome::for_drive(&otterflo.join("Acme Software"), &otterflo.join(".repos")).unwrap();
+    let again = repos::prepare(setup(&place, home, &store), "task-DEV-12", &[repo("/Engineering/app", "acme/app", BRANCH)], 2).await;
+    assert_eq!(again.worktrees.len(), 1, "{:?}", again.skipped);
+    assert_eq!(again.worktrees[0].path, worktree);
+    assert!(again.worktrees[0].git_dir.starts_with(otterflo.join(".repos/Acme Software/Engineering/app/.git/worktrees")));
+    assert_eq!(place.run(&worktree, &["branch", "--show-current"]), BRANCH);
+}

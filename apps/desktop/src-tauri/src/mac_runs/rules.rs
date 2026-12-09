@@ -64,6 +64,8 @@ pub enum EditPlace {
     /// In the conversation's own worktree: on the conversation's branch, reviewed at its pull request.
     Worktree,
     /// Anywhere else, or somewhere the call doesn't say: outside Otterflo, which can't undo it.
+    /// Also git's own files (`.git`) wherever they are, and the drive's files that set up agents
+    /// (`Session::edit_place`): what they say runs, so they follow this place's rule.
     Elsewhere,
 }
 
