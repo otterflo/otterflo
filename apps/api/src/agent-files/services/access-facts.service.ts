@@ -19,6 +19,7 @@ import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ruleForTool, settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
+import { runInstructionTeams } from '../lib/instructions.js';
 import type { AccessFacts, AccessReach } from '../lib/your-access.js';
 
 /** The person the files are for, in their workspace. */
@@ -147,7 +148,7 @@ export class AccessFactsService {
         cap: settings.maxRunMode,
         sandbox: run.agent.harness !== 'otterflo',
       },
-      instructionTeams: (run.kind === 'task' ? (taskTeam ? [taskTeam] : []) : mine.filter((team) => reachable(team.rootId))).map(({ id, name }) => ({ id, name })),
+      instructionTeams: runInstructionTeams(run.kind, teams, reachable, folder?.rootId ?? null),
     };
   }
 

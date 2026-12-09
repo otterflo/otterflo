@@ -367,7 +367,9 @@ pub struct RunContext {
 }
 
 /// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
-pub const SHARED_KEYS: [&str; 9] = [
+/// `guide` is the instruction sections of the run's AGENTS.md, which coding agents read in their
+/// sandbox: the built-in agent has no sandbox files, so it gets them here.
+pub const SHARED_KEYS: [&str; 10] = [
     "instruction",
     "history",
     "person",
@@ -375,6 +377,7 @@ pub const SHARED_KEYS: [&str; 9] = [
     "folder",
     "rules",
     "approvalTimeoutSeconds",
+    "guide",
     "workspaceMap",
     "swarm",
 ];
@@ -806,6 +809,38 @@ mod tests {
         assert_eq!(skills[1].path, "/Skills/Client kickoff");
         assert!(!SHARED_KEYS.contains(&"skills"));
         assert!(!context.shared.contains_key("skills"));
+    }
+
+    #[test]
+    fn keeps_the_guide_for_the_built_in_agent_and_nothing_from_an_api_before_it() {
+        let mut body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+        });
+        assert!(
+            !RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .shared
+                .contains_key("guide")
+        );
+        body["guide"] =
+            serde_json::json!("## Instructions for every agent\n\nWrite in American English.\n");
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            context.shared["guide"],
+            "## Instructions for every agent\n\nWrite in American English.\n"
+        );
+        body["guide"] = serde_json::Value::Null;
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .shared["guide"],
+            serde_json::Value::Null
+        );
     }
 
     #[test]

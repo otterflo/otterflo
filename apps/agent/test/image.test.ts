@@ -79,6 +79,7 @@ describe.skipIf(!hasImage)(`the built-in agent's image (${IMAGE})`, () => {
       approvalTimeoutSeconds: 300,
       model: { provider: 'openai-compatible', id: 'test-model', api: 'openai', baseUrl: fromContainer(model.baseUrl), apiKey: PROXY_TOKEN, fastId: null, ...modelOverrides },
       mcpToolTimeoutMs: 360_000,
+      guide: "## Instructions for every agent\n\nWrite in American English.\n\n## Your teams' instructions\n\n### Marketing\n\nWrite for people, not search engines.\n\n## Your own instructions\n\nCall me Alex.\n",
     };
     execFileSync('docker', ['exec', '-i', '-u', '0', container, 'sh', '-c', 'cat > /etc/otterflo/run/run.json && chmod 0640 /etc/otterflo/run/run.json'], {
       input: JSON.stringify(file),
@@ -126,6 +127,10 @@ describe.skipIf(!hasImage)(`the built-in agent's image (${IMAGE})`, () => {
     // The system prompt came from the run file; the model was called through the "proxy" with the run token.
     expect(model.calls[0]!.headers.authorization).toBe(`Bearer ${PROXY_TOKEN}`);
     expect(model.calls[0]!.body.messages[0].content).toContain('You are working on a task (MKT-3).');
+    // And the workspace's guide (contracts/builtin-agent.md, "Run file"): its layers, to follow.
+    expect(model.calls[0]!.body.messages[0].content).toContain("Your workspace's guide: what the people of Acme wrote for their agents");
+    expect(model.calls[0]!.body.messages[0].content).toContain('# Guide to Acme\n\n## Instructions for every agent\n\nWrite in American English.');
+    expect(model.calls[0]!.body.messages[0].content).toContain('### Marketing\n\nWrite for people, not search engines.\n\n## Your own instructions\n\nCall me Alex.');
     // It wrote nothing anywhere, not even in its own tmpfs volumes.
     expect(docker('exec', container, 'sh', '-c', 'ls -A /home/agent /tmp /var/tmp')).toBe('/home/agent:\n\n/tmp:\n\n/var/tmp:');
   });
