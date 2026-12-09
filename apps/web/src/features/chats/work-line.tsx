@@ -15,6 +15,8 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { answerMeta, maskedFor } from "@/features/sources/step-answer";
 import { StepAnswerView } from "@/features/sources/step-answer-view";
+import { SkillStepName } from "@/features/skills/step-name";
+import { stepKind } from "@otterflo/agent-registry/step-names";
 import { firstName } from "./format";
 import { PlaceChip } from "./hidden-line";
 import { hiddenStepsLead } from "./hidden-text";
@@ -302,7 +304,11 @@ function StepRow({ step, run, viewerId, accessNote }: { step: StepView; run: Run
       body={<StepDetails step={step} run={run} viewerId={viewerId} />}
       dim={step.status === "denied" || step.status === "interrupted"}
     >
-      <NameText parts={stepNameOf(step)} />
+      {stepKind(step.tool) === "skill" ? (
+        <SkillStepName input={step.input} live={step.status === "running"} fallback={<NameText parts={stepNameOf(step)} />} />
+      ) : (
+        <NameText parts={stepNameOf(step)} />
+      )}
     </Row>
   );
 }

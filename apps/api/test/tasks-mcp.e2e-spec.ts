@@ -121,6 +121,9 @@ describe('MCP task tools (e2e)', () => {
       'run_plugin_api',
       'get_instructions',
       'update_instructions',
+      // contracts/memory.md, "MCP tools", while memory is on.
+      'remember',
+      'recall',
       // contracts/agent-swarms.md, "The MCP tools".
       'start_helpers',
       'list_helpers',

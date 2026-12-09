@@ -157,6 +157,13 @@ const OTTERFLO_TOOLS = {
   get_plugin_result: 'app',
   // Agents under a lead (not built yet): named as Claude Code's Task is.
   start_helpers: 'agents',
+  // Memory (contracts/memory.md, "MCP tools") and skills (contracts/skills.md, "Using a skill").
+  recall: 'recall',
+  remember: 'remember',
+  list_skills: 'skills',
+  use_skill: 'skill',
+  save_skill: 'save_skill',
+  delete_skill: 'delete_skill',
 };
 
 /** Where an agent's own tools come from: not an app's MCP server. */
@@ -625,6 +632,31 @@ const NAMES = {
     done: (f) => [skillOf(f) ? `Used the ${skillOf(f)} skill` : 'Used a skill'],
     many: (n) => `Used ${plural(n, 'skill', 'skills')}`,
   },
+  recall: {
+    live: (f) => [recallOf(f) ? `Recalling what Otterflo knows about "${recallOf(f)}"` : 'Recalling what Otterflo knows'],
+    done: (f) => [recallOf(f) ? `Recalled what Otterflo knows about "${recallOf(f)}"` : 'Recalled what Otterflo knows'],
+    many: (n) => `Recalled ${times(n)}`,
+  },
+  remember: {
+    live: (f) => [rememberOf(f) ? `Remembering "${rememberOf(f)}"` : 'Remembering something'],
+    done: (f) => [rememberOf(f) ? `Remembered "${rememberOf(f)}"` : 'Remembered something'],
+    many: (n) => `Remembered ${plural(n, 'thing', 'things')}`,
+  },
+  skills: {
+    live: () => ['Looking through the skills'],
+    done: () => ['Looked through the skills'],
+    many: (n) => `Looked through the skills ${times(n)}`,
+  },
+  save_skill: {
+    live: (f) => [skillOf(f) ? `Saving the ${skillOf(f)} skill` : 'Saving a skill'],
+    done: (f) => [skillOf(f) ? `Saved the ${skillOf(f)} skill` : 'Saved a skill'],
+    many: (n) => `Saved ${plural(n, 'skill', 'skills')}`,
+  },
+  delete_skill: {
+    live: (f) => [skillOf(f) ? `Deleting the ${skillOf(f)} skill` : 'Deleting a skill'],
+    done: (f) => [skillOf(f) ? `Deleted the ${skillOf(f)} skill` : 'Deleted a skill'],
+    many: (n) => `Deleted ${plural(n, 'skill', 'skills')}`,
+  },
   outside: {
     live: () => ['Reaching outside the project folder'],
     done: () => ['Reached outside the project folder'],
@@ -751,7 +783,19 @@ const keyOf = (f) => {
   return name ? name.replace(/\?$/, '') : 'a key';
 };
 
-const skillOf = (f) => str(f.input.id) ?? str(f.input.name) ?? str(f.input.skill) ?? /^Use the (.+) skill$/.exec(f.title)?.[1] ?? null;
+const skillOf = (f) => str(f.input.id) ?? str(f.input.name) ?? str(f.input.skill) ?? str(f.input.title) ?? /^Use the (.+) skill$/.exec(f.title)?.[1] ?? null;
+
+/** What `recall` looked for, cut short. */
+const recallOf = (f) => {
+  const query = str(f.input.query);
+  return query ? clip(query, 48) : null;
+};
+
+/** The fact `remember` saved, cut short and without its last period. */
+const rememberOf = (f) => {
+  const text = str(f.input.text);
+  return text ? clip(text.replace(/\.$/, ''), 56) : null;
+};
 
 const sourceOf = (f) => str(f.input.source) ?? str(f.input.sourceName) ?? afterVerb(f.title, ['Query', 'Queried', 'Describe']);
 

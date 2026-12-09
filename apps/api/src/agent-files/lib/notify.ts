@@ -28,6 +28,8 @@ export const AGENT_FILES_REASONS = [
   'tool_rules',
   'agent_settings',
   'instructions',
+  // A memory file changed (contracts/memory.md, "Changes reach Macs").
+  'memory',
   // A skill made, changed, turned on or off, moved or deleted (contracts/skills.md, "On a Mac").
   'skills',
   // Sent only on a reconnect that missed events: rebuild once.

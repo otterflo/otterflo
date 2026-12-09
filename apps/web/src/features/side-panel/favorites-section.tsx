@@ -108,6 +108,11 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
       fileActions.open(node.id);
       return;
     }
+    // A skill opens its page (contracts/skills.md, "The skill page").
+    if (fileRole(node, state) === "skill") {
+      void navigate(at.skill({ id: node.id, name: node.name }));
+      return;
+    }
     // A folder (a project too) opens in its teamspace's tree, shown and selected.
     const store = filesStore(workspace.id);
     const ancestors: string[] = [];

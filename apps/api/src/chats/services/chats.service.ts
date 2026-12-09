@@ -48,6 +48,7 @@ import { ChatMember } from '../entities/chat-member.entity.js';
 import { ChatMessage, type MessageAttachment } from '../entities/chat-message.entity.js';
 import { Chat } from '../entities/chat.entity.js';
 import { ChatFilesService } from './chat-files.service.js';
+import { memoryActivity } from '../../memory/lib/memory-activity.js';
 
 /** A page of a chat's messages, oldest first. `hasMore`: older messages remain (page back with `before`). */
 export interface MessagesPage {
@@ -494,6 +495,8 @@ export class ChatsService {
       return { message: saved, run, waiting };
     });
     this.searchIndex.messagePosted(message.id);
+    // A person's message opens or moves on the chat's memory window (contracts/memory.md, "Extraction").
+    memoryActivity.happened({ kind: 'message', workspaceId: chat.workspaceId, chatId: chat.id });
     if (run) await this.runs.enqueue(run);
     if (waiting) await this.waitingRuns.wake(waiting.id, { messageId: message.id, from: displayName(actor), text: input.content });
     // A message naming an open decision card answers it (contracts/agent-swarms.md, "Asking the person"); a card's own answer is one already.

@@ -53,7 +53,7 @@ import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
 import { RepoTreeRows } from "@/features/github/repo-view";
 import { NodeFaces } from "@/features/live/node-faces";
 import { openNewDesign } from "@/features/design/new-design/store";
-import { currentPath, displayName, fileRole, isDesignNode, isProjectsFolderPath, NEW_PAGE_NAME, PROJECTS_FOLDER_LABEL, renamedName, renameParts } from "./display-name";
+import { currentPath, displayName, fileRole, isDesignNode, isOneItemFolder, isProjectsFolderPath, isSkillNode, NEW_PAGE_NAME, PROJECTS_FOLDER_LABEL, renamedName, renameParts } from "./display-name";
 import { TreeHeading } from "@/features/side-panel/panel-tree";
 import { NOT_IN_A_PROJECT } from "@/features/side-panel/teamspace-tree";
 import { tasksUi } from "@/features/tasks/tasks-ui";
@@ -264,6 +264,12 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       actions.open(node.id, { preview });
       return;
     }
+    // A skill opens its page (contracts/skills.md, "The skill page"); its files are there.
+    if (isSkillNode(node, state)) {
+      store.select(node.id);
+      void navigate(at.skill({ id: node.id, name: node.name }));
+      return;
+    }
     if (node.kind === "folder") {
       store.select(node.id);
       // A brand kit opens its Kit view too (W107), and stays open in the tree.
@@ -363,7 +369,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     const node = entry.row.node;
     switch (event.key) {
       case "ArrowRight":
-        if (node.kind !== "folder" || isDesignNode(node, state)) return;
+        if (node.kind !== "folder" || isOneItemFolder(node, state)) return;
         event.preventDefault();
         if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
         else {
@@ -408,7 +414,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   }
 
   /** Where a drop on a row lands: the folder itself, else the row's folder (a design counts as a file). */
-  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isDesignNode(node, state) ? node.id : node.parentId);
+  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isOneItemFolder(node, state) ? node.id : node.parentId);
 
   function onRowDragOver(event: DragEvent, node: TreeNode) {
     const kind = dragKind(event);
@@ -643,7 +649,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                       taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
                       depth={row.depth}
                       team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
-                      expanded={row.node.kind === "folder" && !isDesignNode(row.node, state) ? files.expanded.has(row.node.id) : undefined}
+                      expanded={row.node.kind === "folder" && !isOneItemFolder(row.node, state) ? files.expanded.has(row.node.id) : undefined}
                       selected={files.selectedId === row.node.id}
                       focusable={currentFocus === row.node.id}
                       renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}

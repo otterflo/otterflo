@@ -1,7 +1,7 @@
-// How long Otterflo keeps sign-in sessions, company lookups' personal details and plugin actions
-// (the Privacy Policy's "How long we keep information"; contracts/product-api.md, "Data
-// retention"; contracts/onboarding.md, "Company lookup"; contracts/plugins.md, "Actions").
-// Framework-free.
+// How long Otterflo keeps sign-in sessions, company lookups' personal details, plugin actions and
+// memory's records (the Privacy Policy's "How long we keep information"; contracts/product-api.md,
+// "Data retention"; contracts/onboarding.md, "Company lookup"; contracts/plugins.md, "Actions";
+// contracts/memory.md, "What is stored"). Framework-free.
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -14,6 +14,14 @@ export const RETENTION = {
   pluginActionDays: 90,
   /** An agent's ask for a plugin, and a member's request to an admin, are kept this many days after they were last made. */
   pluginAskDays: 90,
+  /** Memory's notes of Otterflo's saves and suggestions (the chat lines, Recently remembered, the undo rate). */
+  memoryNoteDays: 90,
+  /** A Not now's fingerprint: extraction doesn't suggest the same fact there again for this long. */
+  memoryDeclinedDays: 90,
+  /** A forgotten memory's tombstone: its fingerprint stops it being learned again for this long (restorable for 30 days). */
+  memoryForgottenDays: 180,
+  /** Answered and expired suggestions. */
+  memorySuggestionDays: 90,
 } as const;
 
 /**
@@ -48,6 +56,8 @@ export interface SweepResult {
   pluginActions: number;
   /** Agents' asks for plugins and members' requests to an admin deleted (contracts/plugins.md, "Agents asked for", "Asking an admin"). */
   pluginAsks: number;
+  /** Memory's notes, Not nows, tombstones and answered suggestions deleted (contracts/memory.md, "What is stored"). */
+  memory: number;
 }
 
 /**

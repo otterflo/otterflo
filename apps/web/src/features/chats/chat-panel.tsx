@@ -68,7 +68,8 @@ import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, t
 import { SendRefusalNote, sendRefusalOf } from "./send-refusal";
 import { ShareDialog } from "./share-dialog";
 import { SharedChatContext } from "./shared-chat";
-import { chatRunId, chatTimeline, titleFromMessage } from "./timeline";
+import { KnowledgeNoteLine, useKnowledgeNotes, type KnowledgeNote } from "./knowledge-notes";
+import { chatRunId, chatTimeline, titleFromMessage, withNotes } from "./timeline";
 import { useChatSharing } from "./use-chat-sharing";
 import { useRun, useRunsStore } from "./use-runs";
 import { ViewOnlyBar } from "./view-only-bar";
@@ -407,6 +408,8 @@ export function ChatPanel({
       .catch((error: unknown) => toast.error("Couldn't answer", { description: errorText(error) }));
   };
 
+  // What Otterflo remembered and the skills agents saved here, as lines in the timeline (./knowledge-notes.tsx).
+  const notes = useKnowledgeNotes(chatId ? { chatId } : null, running);
   const firstMessage = history.find((message) => message.role === "user");
   const title = chat.data?.title ?? (firstMessage ? titleFromMessage(firstMessage.content) : chatId ? "" : "New chat");
   const wide = where === "chats";
@@ -454,7 +457,14 @@ export function ChatPanel({
               {messages.isError ? (
                 <p className="text-xs text-destructive">Couldn't load this chat. {errorText(messages.error)}</p>
               ) : null}
-              {chatTimeline(history).map((item) => {
+              {withNotes(chatTimeline(history), notes).map((item, index, items) => {
+                // Lines in a row sit together, as one group under what they came from.
+                if (item.kind === "note")
+                  return (
+                    <div key={item.key} className={cn(items[index - 1]?.kind === "note" && "-mt-4")}>
+                      <KnowledgeNoteLine workspaceId={workspaceId} item={item.note as KnowledgeNote} />
+                    </div>
+                  );
                 if (item.kind === "user") {
                   // A routine's own message (its instruction and what fired it), posted for its owner.
                   if (isRoutineMessage(item.message.author)) return <RoutineMessage key={item.key} message={item.message} viewerId={me.user.id} />;

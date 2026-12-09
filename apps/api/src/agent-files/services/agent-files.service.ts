@@ -21,6 +21,7 @@ import { AccessFactsService, type FactsPerson } from './access-facts.service.js'
 import { AgentFileSections, type SectionName } from './agent-file-sections.service.js';
 import { AgentFilesNotifier } from './agent-files-notifier.service.js';
 import { InstructionLayers } from './instruction-layers.service.js';
+import { MemoryLayers } from './memory-layers.service.js';
 import { runShape } from '../../runs/lib/run-types.js';
 
 export type AgentFilesTarget = 'folder' | 'drive';
@@ -78,6 +79,7 @@ export class AgentFilesService implements OnModuleInit {
     private readonly facts: AccessFactsService,
     private readonly maps: WorkspaceMapService,
     private readonly layers: InstructionLayers,
+    private readonly memories: MemoryLayers,
     private readonly notifier: AgentFilesNotifier,
     private readonly contextParts: RunContextParts,
     private readonly runs: RunsService,
@@ -107,7 +109,10 @@ export class AgentFilesService implements OnModuleInit {
       this.maps.viewFor(workspace.id, actor.userId),
       this.notifier.generation(workspace.id, actor.userId),
     ]);
-    const instructions = await this.layers.for({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams });
+    const [instructions, memories] = await Promise.all([
+      this.layers.for({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams }),
+      this.memories.forPerson({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams }),
+    ]);
     const extra = await this.sections.forPerson(
       { workspaceId: workspace.id, workspaceName: workspace.name, userId: actor.userId, personName: person.personName, teams: gathered.instructionTeams },
       (name, error) => this.sectionFailed(name, error, `Agent files of ${actor.userId}`),
@@ -118,6 +123,7 @@ export class AgentFilesService implements OnModuleInit {
       access: renderYourAccess(gathered.facts),
       instructions,
       map: renderMap(view, TOP, { intro: [personIntro(workspace.name, person.personName, view.map.builtAt)] }),
+      memories,
       sections: extra.sections,
     });
     return { generation, builtAt: new Date().toISOString(), files, ...extra.answer };
@@ -149,7 +155,7 @@ export class AgentFilesService implements OnModuleInit {
         this.notifier.generation(run.workspaceId, run.startedBy),
       ]);
       const gathered = await this.facts.ofRun(person, { run, folder: taskFolder, narrowing, rules, remote: options.remote });
-      const [instructions, map] = await Promise.all([
+      const [instructions, map, memories] = await Promise.all([
         this.layers.for({ workspaceId: run.workspaceId, userId: run.startedBy, teams: gathered.instructionTeams }).catch((error: unknown): InstructionSet => {
           this.logger.warn(`Run ${run.id}: its instructions couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
           return NO_INSTRUCTIONS;
@@ -166,6 +172,15 @@ export class AgentFilesService implements OnModuleInit {
           folder: taskFolder,
           coding: run.agent.harness !== 'otterflo',
         }),
+        // What Otterflo remembers for this run (contracts/memory.md, "Which scopes a run reads").
+        this.memories.forRun({
+          workspaceId: run.workspaceId,
+          userId: run.startedBy,
+          run: { id: run.id, kind: run.kind, chatId: run.chatId ?? null, taskId: run.taskId ?? null, messageId: run.messageId ?? null, instruction: run.instruction },
+          teams: gathered.instructionTeams,
+          shared: !!narrowing?.shared,
+          taskFolder,
+        }),
       ]);
       const sections = await this.sections.forRun(
         { run, workspaceName: row.workspace, personName: person.personName, teams: gathered.instructionTeams, shared: !!narrowing?.shared, taskFolder, rules },
@@ -177,9 +192,10 @@ export class AgentFilesService implements OnModuleInit {
         access: renderYourAccess(gathered.facts),
         instructions,
         map,
+        memories,
         sections,
       });
-      return { agentFiles: { files, generation }, guide: compileGuide(instructions, sections) };
+      return { agentFiles: { files, generation }, guide: compileGuide(instructions, memories, sections) };
     } catch (error) {
       this.logger.warn(`Agent files for run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
       return NOTHING;

@@ -307,13 +307,13 @@ describe('skills (e2e)', () => {
     const mine = (await alex.agent.get(`/v1/workspaces/${ws}/agent-files`).expect(200)).body;
     const names = (mine.skills as Json[]).map((skill) => skill.name).sort();
     expect(names).toEqual(['client-kickoff', 'launch-email', 'weekly-update']);
-    const kick = (mine.skills as Json[]).find((skill) => skill.name === 'client-kickoff');
+    const kick = (mine.skills as Json[]).find((skill) => skill.name === 'client-kickoff')!;
     expect(kick).toMatchObject({ workspace: true, path: '/Skills/Client kickoff', files: [{ path: 'agenda.md', nodeId: null }] });
     expect(Buffer.from(kick.files[0].content, 'base64').toString()).toBe('1. Intros\n');
-    const fern = (mine.skills as Json[]).find((skill) => skill.name === 'launch-email');
+    const fern = (mine.skills as Json[]).find((skill) => skill.name === 'launch-email')!;
     expect(fern.skillMd).not.toContain('allowed-tools');
     expect(fern.files.map((file: Json) => file.path).sort()).toEqual(['checklist.md', 'template.md']);
-    expect((mine.files as Json[]).find((file) => file.path === 'AGENTS.md').content).toContain('## Skills');
+    expect((mine.files as Json[]).find((file) => file.path === 'AGENTS.md')!.content).toContain('## Skills');
     const sams = (await sam.agent.get(`/v1/workspaces/${ws}/agent-files`).expect(200)).body;
     expect(JSON.stringify(sams)).not.toContain('weekly-update');
   });

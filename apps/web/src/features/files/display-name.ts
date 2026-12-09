@@ -76,11 +76,41 @@ export function isDesignNode(node: Pick<TreeNode, "id" | "kind" | "name"> | null
   return manifest?.kind === "file";
 }
 
+const SKILL_FILE = "skill.md";
+
 /**
- * How a node shows in lists: a file's role, a design, a folder, or one of Work's folders, drawn
- * as Work draws them: a `tasks` folder as Tasks, a project's folder (it holds project.md) as a project.
+ * A skill (contracts/skills.md, "The skill folder"): a folder holding `SKILL.md` (any case). Files
+ * shows it as one item, with the wand, that opens the skill's page; on the Mac's drive it stays a
+ * plain folder. A design is never a skill, and without the tree nothing can tell.
  */
-export type NodeRole = FileRole | "folder" | "design" | "tasks" | "projects" | "projectFolder";
+export function isSkillNode(node: Pick<TreeNode, "id" | "kind" | "name"> | null | undefined, state?: TreeState | null): boolean {
+  if (!node || node.kind !== "folder" || !state || isDesignNode(node, state)) return false;
+  return findChild(state, node.id, SKILL_FILE)?.kind === "file";
+}
+
+/** A folder that shows as one item in the tree, not as a folder: a design or a skill. */
+export function isOneItemFolder(node: Pick<TreeNode, "id" | "kind" | "name"> | null | undefined, state?: TreeState | null): boolean {
+  return isDesignNode(node, state) || isSkillNode(node, state);
+}
+
+/**
+ * A memory file (contracts/memory.md, "Scopes"): `MEMORY.md` (any case) at the top of a team
+ * folder or of Private, or beside a project's `project.md`. Anywhere else it's an ordinary file.
+ */
+export function isMemoryFile(node: Pick<TreeNode, "id" | "kind" | "name" | "path" | "parentId">, state?: TreeState | null): boolean {
+  if (node.kind !== "file" || node.name.toLowerCase() !== "memory.md") return false;
+  const segments = segmentsOf(currentPath(node, state));
+  if (segments.length === 2) return true;
+  if (!state || !node.parentId) return false;
+  return childrenOf(state, node.parentId).some((child) => child.kind === "file" && child.name.toLowerCase() === PROJECT_FILE);
+}
+
+/**
+ * How a node shows in lists: a file's role, a design, a skill, a memory file, a folder, or one of
+ * Work's folders, drawn as Work draws them: a `tasks` folder as Tasks, a project's folder (it holds
+ * project.md) as a project.
+ */
+export type NodeRole = FileRole | "folder" | "design" | "skill" | "memory" | "tasks" | "projects" | "projectFolder";
 
 /** A folder of task files: one named `tasks`, below a team folder (or a project's), as the API reads them. */
 export function isTasksFolderPath(path: string): boolean {
@@ -120,9 +150,10 @@ export function displayName(node: Pick<TreeNode, "id" | "name" | "path" | "kind"
   return displayNameAt(node.name, path, node.kind);
 }
 
-export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, state?: TreeState | null): NodeRole {
+export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind"> & { parentId?: string | null }, state?: TreeState | null): NodeRole {
   if (node.kind === "folder") {
     if (isDesignNode(node, state)) return "design";
+    if (isSkillNode(node, state)) return "skill";
     const path = currentPath(node, state);
     if (isTasksFolderPath(path)) return "tasks";
     if (isProjectsFolderPath(path)) return "projects";
@@ -131,6 +162,7 @@ export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, 
     }
     return "folder";
   }
+  if (isMemoryFile({ ...node, parentId: node.parentId ?? null }, state)) return "memory";
   return fileRoleAt(node.name, currentPath(node, state));
 }
 

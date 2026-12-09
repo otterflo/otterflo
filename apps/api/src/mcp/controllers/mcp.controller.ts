@@ -81,6 +81,7 @@ import { RepoMountsService } from '../../github/services/repo-mounts.service.js'
 import { GithubToolsService } from '../../github/services/github-tools.service.js';
 import { PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
 import { InstructionToolsService } from '../../instructions/services/instruction-tools.service.js';
+import { MemoryToolsService } from '../../memory/services/memory-tools.service.js';
 import { machineTokenRefusal } from '../../machines/lib/anthropic-tokens.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
@@ -249,6 +250,7 @@ export class McpController {
     private readonly documentTools: DocumentToolsService,
     private readonly pluginCalls: PluginCallsService,
     private readonly instructionTools: InstructionToolsService,
+    private readonly memoryTools: MemoryToolsService,
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
     private readonly chatTools: ChatToolsService,
@@ -380,6 +382,8 @@ export class McpController {
       const membership = await this.access.membership(actor, actor.apiKey!.workspaceId);
       return workspaceLinks(this.env.WEB_URL, membership.workspace.slug);
     });
+    // remember and recall (contracts/memory.md, "MCP tools"): listed while memory is on for the server and the workspace.
+    const memoryOn = usesTools(body) ? await this.memoryTools.listed(key.workspaceId) : false;
     // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
     const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
     const build: BuildServer = () => createMcpServer(
@@ -505,6 +509,7 @@ export class McpController {
               github: { actor, workspaceId: actor.apiKey!.workspaceId, agent: { id: agent.id, name: agent.name }, device: null, run, team },
             })
         : undefined,
+      memoryOn ? () => this.memoryTools.for({ actor, agent, run, team }) : undefined,
       // The skill tools: a run's skills are the ones it got at its start; writes go through its own storage token.
       {
         toolset: () =>

@@ -212,6 +212,16 @@ export const HELPER_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * The memory tools (contracts/memory.md, "MCP tools") and their arguments. `recall` is a search: it
+ * counts as every folder until what it returned is recorded (`recall.used`, a step named `recall`),
+ * which places what follows. `remember` reads no folder. A unit test keeps their arguments in step.
+ */
+export const MEMORY_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
+  remember: ['text', 'scope', 'team', 'project', 'kind', 'since', 'replaces', 'reason'],
+  recall: ['query', 'in', 'scope', 'team', 'past', 'limit'],
+};
+
+/**
  * The skill tools (src/skills/lib/skill-tools.ts, contracts/skills.md, "Using a skill") and their
  * arguments. A step that names a skill the run was given is placed at that skill's folder
  * (skillStepName and ShareRootsService.useOfStep); list_skills at the folders of the skills the
@@ -307,6 +317,8 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (Object.hasOwn(DOCUMENT_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(DOCUMENT_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(PLUGIN_TOOL_ARGS, tool.name)) return NOWHERE;
   if (Object.hasOwn(HELPER_TOOL_ARGS, tool.name)) return NOWHERE;
+  if (tool.name === 'recall') return EVERYWHERE;
+  if (Object.hasOwn(MEMORY_TOOL_ARGS, tool.name)) return NOWHERE;
   // A skill tool the share roots couldn't place at a skill the run was given (ShareRootsService.useOfStep).
   if (Object.hasOwn(SKILL_TOOL_ARGS, tool.name)) return UNPLACED;
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;

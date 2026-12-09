@@ -28,17 +28,17 @@ export interface PersonSectionInput {
 }
 
 /**
- * One named section of the generated AGENTS.md that another module writes (memory's "What
- * Otterflo remembers", skills' "Skills"): its Markdown (with its `##` heading) for a run and for
- * a person, and for a person what the agent-files answer carries beside the files.
+ * One named section of the generated AGENTS.md that another module writes (skills' "Skills"):
+ * its Markdown (with its `##` heading) for a run and for a person, and for a person what the
+ * agent-files answer carries beside the files. Memory has its own seam (MemoryLayers).
  */
 export interface SectionProducer {
   forRun(input: RunSectionInput): Promise<string | null>;
   forPerson(input: PersonSectionInput): Promise<{ section: string | null; answer?: Record<string, unknown> }>;
 }
 
-/** The sections, in AGENTS.md's order: after the instructions, before the map. */
-export const SECTION_ORDER = ['memory', 'skills'] as const;
+/** The sections, in AGENTS.md's order: after the instructions and the memories, before the map. */
+export const SECTION_ORDER = ['skills'] as const;
 export type SectionName = (typeof SECTION_ORDER)[number];
 
 /**

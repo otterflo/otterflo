@@ -374,6 +374,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/files-home",
         component: lazyRouteComponent(() => import("@/features/files/home/dev-gallery"), "FilesHomeGallery"),
       }),
+      // Skills and memory files in Files: the tree, the bars, a memory file's chips (features/memory/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/memory-skills",
+        component: lazyRouteComponent(() => import("@/features/memory/dev-gallery"), "MemorySkillsGallery"),
+      }),
     ]
   : [];
 

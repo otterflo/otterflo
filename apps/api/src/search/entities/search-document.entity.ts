@@ -5,7 +5,7 @@ import { TaskComment } from '../../tasks/entities/task-comment.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
 /** What a row indexes (contracts/search.md, "Index"). */
-export const DOCUMENT_KINDS = ['file', 'task', 'comment', 'chat', 'message'] as const;
+export const DOCUMENT_KINDS = ['file', 'task', 'comment', 'chat', 'message', 'run'] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
 /**

@@ -6,6 +6,7 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [Home and teamspaces](home-and-teamspaces.md): the ask box, what's waiting on you, your teamspaces, and a teamspace's page with its plugins and projects.
 - [The side panel](side-panel.md): Favorites, your teamspaces, your Private files and your latest chats, arranged your way, and the same kind of panel in Design, Tasks, Routines, Inbox and Plugins.
 - [The Guide](guide.md): what Otterflo reads before every task, for the whole workspace, each teamspace and just for you, and how to change it.
+- [Memory](memory.md): the facts Otterflo remembers from your work, where they live, who sees them, and how to change, undo or forget them.
 - [Skills](skills.md): how agents do a particular job the way your team does it, where each skill lives, and making, improving and importing them.
 - [A file and a chat side by side](files-and-chats.md): where the chat and an open file sit, swapping sides, closing either and resizing.
 - [Icons, and designs for tasks](icons-and-designs.md): give anything an icon, and link designs to the tasks they are for.

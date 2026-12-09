@@ -420,6 +420,41 @@ export class SearchIndexService {
     return { read: rows.length, last: rows.at(-1)?.id ?? null };
   }
 
+  /**
+   * Task runs' summaries (contracts/memory.md, "recall"): one row each, kind `run`, found as its
+   * task by who can see the task. By id or a workspace's in pages, as indexMessages. A run with no
+   * summary yet has nothing to find.
+   */
+  async indexRuns(where: { ids?: string[]; workspaceId?: string; after?: string | null; missingOnly?: boolean }): Promise<{ read: number; last: string | null }> {
+    const params: unknown[] = [];
+    const add = (value: unknown) => `$${params.push(value)}`;
+    const filters = [`r.kind = 'task'`, `r.task_id IS NOT NULL`, `r.finished_at IS NOT NULL`];
+    if (where.ids) filters.push(`r.id = ANY(${add(where.ids.filter(isUuid))}::uuid[])`);
+    if (where.workspaceId) filters.push(`r.workspace_id = ${add(where.workspaceId)}::uuid`);
+    if (where.after) filters.push(`r.id > ${add(where.after)}::uuid`);
+    if (where.missingOnly) filters.push(`NOT EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = 'run' AND d.source_id = r.id::text)`);
+    const rows: Array<{ id: string; workspace_id: string; task_id: string; summary: string | null; agent: { name?: string } | null; finished_at: Date }> = await this.dataSource.query(
+      `SELECT r.id, r.workspace_id, r.task_id, r.summary, r.agent, r.finished_at FROM runs r
+       WHERE ${filters.join(' AND ')} ORDER BY r.id LIMIT ${BATCH}`,
+      params,
+    );
+    for (const row of rows) {
+      if (!row.summary?.trim()) continue;
+      await this.writeGone(() =>
+        this.write({
+          workspaceId: row.workspace_id,
+          kind: 'run',
+          sourceId: row.id,
+          taskId: row.task_id,
+          title: runTitle(row.agent?.name ?? null, row.task_id),
+          body: row.summary!,
+          updatedAt: row.finished_at,
+        }),
+      );
+    }
+    return { read: rows.length, last: rows.at(-1)?.id ?? null };
+  }
+
   /** A write whose chat, message, comment or workspace went meanwhile: nothing to index. */
   private async writeGone(write: () => Promise<unknown>): Promise<void> {
     try {
@@ -428,4 +463,9 @@ export class SearchIndexService {
       if (!isGoneRow(error)) throw error;
     }
   }
+}
+
+/** A task run's title in search and recall: "Claude Code's run on FERN-2". */
+export function runTitle(agentName: string | null, taskId: string): string {
+  return `${agentName?.trim() || 'An agent'}'s run on ${taskId}`;
 }

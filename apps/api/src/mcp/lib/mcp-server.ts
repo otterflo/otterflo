@@ -21,6 +21,7 @@ import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
 import { type InstructionToolset, registerInstructionTools } from '../../instructions/lib/instruction-tools.js';
+import { type MemoryToolset, registerMemoryTools } from '../../memory/lib/memory-tools.js';
 import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-tools.js';
 import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
 import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
@@ -56,6 +57,7 @@ export const MCP_INSTRUCTIONS = [
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
   'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
+  'Memory: recall searches what Otterflo remembers and past work; remember saves a lasting fact. Never edit a MEMORY.md file.',
   LINK_ITEMS,
 ].join(' ');
 
@@ -109,6 +111,8 @@ export function createMcpServer(
   helpers?: HelperToolset,
   /** ask_person, ask_to_merge and close_card, for runs (contracts/agent-swarms.md, "Asking the person: decision cards"). */
   decisions?: () => DecisionToolset,
+  /** remember and recall, while memory is on (contracts/memory.md, "MCP tools"). */
+  memory?: () => MemoryToolset,
   /** list_skills and use_skill, and save_skill and delete_skill when agents may change skills (contracts/skills.md). */
   skills?: { toolset: () => SkillToolset; saves: boolean },
 ): McpServer {
@@ -241,6 +245,8 @@ export function createMcpServer(
   if (plugins) registerPluginTools(server, plugins, tools, gate);
   // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
   if (instructions) registerInstructionTools(server, instructions, tools, gate);
+  // remember and recall (contracts/memory.md, "MCP tools"): listed while memory is on.
+  if (memory) registerMemoryTools(server, memory, tools);
   // start_helpers, list_helpers, get_helper, get_helper_result, wait_for_helpers, message_helper and stop_helper (contracts/agent-swarms.md).
   if (helpers) registerHelperTools(server, helpers, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // ask_person, ask_to_merge and close_card (contracts/agent-swarms.md, "Asking the person: decision cards").

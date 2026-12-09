@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
@@ -10,6 +11,7 @@ import { HugeiconsIcon, MoreHorizontalIcon, UserMultipleIcon, ArrowUpRight01Icon
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
+import { at } from "@/lib/links";
 import { useOpenItem } from "@/shell/use-open-item";
 import { displayName, fileRole } from "./display-name";
 import { NodeIcon } from "./node-icon";
@@ -73,6 +75,10 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
   const [previewTabs] = usePreviewTabs();
   const keep = (id: string) => filesStore(workspace.id).keepTab(id);
   const changes = useShareChanges(workspace.id);
+  const navigate = useNavigate();
+  // A skill is one item that opens its page (contracts/skills.md); a design opens in its editor.
+  const openNode = (node: TreeNode) => (fileRole(node, state) === "skill" ? void navigate(at.skill({ id: node.id, name: node.name })) : actions.open(node.id, { preview: previewTabs }));
+  const isFolderRow = (node: TreeNode) => node.kind === "folder" && fileRole(node, state) !== "design" && fileRole(node, state) !== "skill";
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) => setExpanded((previous) => (previous.has(id) ? new Set([...previous].filter((one) => one !== id)) : new Set([...previous, id])));
 
@@ -83,9 +89,9 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
           depth={depth}
           data-node-id={child.id}
           icon={<ItemIcon nodeId={iconNodeId(child, fileRole(child, state))} fallback={<NodeIcon name={child.name} mediaType={child.mediaType} role={fileRole(child, state)} />} />}
-          expanded={child.kind === "folder" && fileRole(child, state) !== "design" ? expanded.has(child.id) : undefined}
+          expanded={isFolderRow(child) ? expanded.has(child.id) : undefined}
           onToggle={() => toggle(child.id)}
-          onClick={() => (child.kind === "folder" && fileRole(child, state) !== "design" ? toggle(child.id) : actions.open(child.id, { preview: previewTabs }))}
+          onClick={() => (isFolderRow(child) ? toggle(child.id) : openNode(child))}
           onDoubleClick={() => keep(child.id)}
         >
           <span className="min-w-0 flex-1 truncate">{displayName(child, state)}</span>
@@ -99,7 +105,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
       {items.map((item) => {
         const node = getNode(state, item.nodeId);
         const role = node ? fileRole(node, state) : item.kind === "folder" ? "folder" : "file";
-        const folder = item.kind === "folder" && role !== "design";
+        const folder = item.kind === "folder" && role !== "design" && role !== "skill";
         return (
           <div key={item.shareId} role="none">
             <TreeRow
@@ -107,7 +113,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
               icon={<ItemIcon nodeId={item.nodeId} fallback={<NodeIcon name={item.as} mediaType={item.mediaType} role={role} />} />}
               expanded={folder ? expanded.has(item.nodeId) : undefined}
               onToggle={() => toggle(item.nodeId)}
-              onClick={() => (folder ? toggle(item.nodeId) : node ? actions.open(item.nodeId, { preview: previewTabs }) : opener.openNode(item.nodeId, { name: item.name }))}
+              onClick={() => (folder ? toggle(item.nodeId) : node ? openNode(node) : opener.openNode(item.nodeId, { name: item.name }))}
               onDoubleClick={() => (folder ? undefined : keep(item.nodeId))}
               trailing={<SharerAvatar item={item} />}
               actions={

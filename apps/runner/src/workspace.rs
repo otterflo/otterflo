@@ -723,6 +723,22 @@ pub async fn save_back(
         .keys()
         .map(|relative| (relative.to_lowercase(), relative.clone()))
         .collect();
+    // Whether a folder (a workspace path) holds a project.md, in the workspace or the sandbox: its
+    // MEMORY.md is a project's memory (contracts/memory.md, "Scopes").
+    let project_files: HashSet<String> = snapshot
+        .files
+        .keys()
+        .chain(current.keys())
+        .filter(|relative| {
+            relative
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("project.md"))
+        })
+        .map(|relative| path_of(relative).to_lowercase())
+        .collect();
+    let holds_project =
+        |folder: &str| project_files.contains(&format!("{}/project.md", folder.to_lowercase()));
     let mut matched: HashSet<String> = HashSet::new();
     let mut changed: Vec<Change> = Vec::new();
     let mut added: Vec<(String, u64)> = Vec::new();
@@ -772,17 +788,20 @@ pub async fn save_back(
             }
             (None, _) => {}
         }
-        // A team folder's own AGENTS.md is its instructions: never saved from a run.
-        if is_team_instructions(&path_of(relative)) {
+        // A team folder's own AGENTS.md is its instructions, and a memory file is what Otterflo
+        // remembers: never saved from a run.
+        let memory_note = memory_file_note(&path_of(relative), holds_project);
+        if is_team_instructions(&path_of(relative)) || memory_note.is_some() {
             if let Some(own) = own {
                 matched.insert(relative.clone());
                 if sha.as_deref() == Some(own.sha256.as_str()) {
                     continue;
                 }
             }
-            result
-                .skipped
-                .push((path_of(relative), TEAM_INSTRUCTIONS_NOT_SAVED.into()));
+            result.skipped.push((
+                path_of(relative),
+                memory_note.unwrap_or_else(|| TEAM_INSTRUCTIONS_NOT_SAVED.into()),
+            ));
             continue;
         }
         let mut key = snapshot
@@ -843,11 +862,14 @@ pub async fn save_back(
         .keys()
         .filter(|r| !matched.contains(*r) && !current.contains_key(*r) && !excluded(r))
         .cloned()
-        .partition(|relative| is_team_instructions(&path_of(relative)));
+        .partition(|relative| {
+            is_team_instructions(&path_of(relative))
+                || memory_file_note(&path_of(relative), holds_project).is_some()
+        });
     for relative in kept {
-        result
-            .skipped
-            .push((path_of(&relative), TEAM_INSTRUCTIONS_NOT_SAVED.into()));
+        let note = memory_file_note(&path_of(&relative), holds_project)
+            .unwrap_or_else(|| TEAM_INSTRUCTIONS_NOT_SAVED.into());
+        result.skipped.push((path_of(&relative), note));
     }
 
     // A helper saves only what is in its scope; the rest is reported and stays in its sandbox.
@@ -1368,6 +1390,31 @@ pub fn is_team_instructions(path: &str) -> bool {
         (segments.next(), segments.next(), segments.next()),
         (Some(team), Some(name), None) if !team.is_empty() && name.eq_ignore_ascii_case("AGENTS.md")
     )
+}
+
+/// What a run's save-back says of a memory file it changed (contracts/memory.md, "Agents and the
+/// files"): a team folder's top MEMORY.md, or one beside a project's project.md (`holds_project`
+/// says whether a folder, as a workspace path, holds one). Agents change memories only through
+/// remember, so the change isn't saved. None for any other file.
+pub fn memory_file_note(path: &str, holds_project: impl Fn(&str) -> bool) -> Option<String> {
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let (name, folders) = segments.split_last()?;
+    if !name.eq_ignore_ascii_case("MEMORY.md")
+        || folders.is_empty()
+        || folders.iter().any(|s| s.is_empty())
+    {
+        return None;
+    }
+    let place = if folders.len() == 1 {
+        folders[0]
+    } else if holds_project(&format!("/{}", folders.join("/"))) {
+        folders[folders.len() - 1]
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{path} is what Otterflo remembers for {place}. Suggest a change with remember: a run's change to it isn't saved."
+    ))
 }
 
 /// Writes the run's generated files (`agentFiles`: AGENTS.md, CLAUDE.md, and `.otterflo/MAP.md`
@@ -2507,6 +2554,92 @@ mod tests {
         assert!(!is_team_instructions("/AGENTS.md"));
         assert!(!is_team_instructions("/Marketing/Spring launch/AGENTS.md"));
         assert!(!is_team_instructions("/Marketing/CLAUDE.md"));
+    }
+
+    #[test]
+    fn knows_a_memory_file() {
+        let projects =
+            |folder: &str| folder.eq_ignore_ascii_case("/Fernway/Projects/Spring launch");
+        assert_eq!(
+            memory_file_note("/Fernway/MEMORY.md", projects).as_deref(),
+            Some(
+                "/Fernway/MEMORY.md is what Otterflo remembers for Fernway. Suggest a change with remember: a run's change to it isn't saved."
+            )
+        );
+        assert!(memory_file_note("/Fernway/memory.md", projects).is_some());
+        assert!(
+            memory_file_note("/Fernway/Projects/Spring launch/MEMORY.md", projects)
+                .unwrap()
+                .contains("remembers for Spring launch")
+        );
+        // Anywhere else it is an ordinary file.
+        assert!(memory_file_note("/Fernway/Notes/MEMORY.md", projects).is_none());
+        assert!(memory_file_note("/MEMORY.md", projects).is_none());
+        assert!(memory_file_note("/Fernway/plan.md", projects).is_none());
+    }
+
+    #[tokio::test]
+    async fn never_saves_a_memory_file_from_a_run() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file(
+                "/Fernway/MEMORY.md",
+                "# What Otterflo remembers\n\n- Launch day is December 29, 2026.\n",
+            );
+            s.add_file(
+                "/Fernway/Projects/Spring launch/project.md",
+                "---\nname: Spring launch\n---\n",
+            );
+            s.add_file(
+                "/Fernway/Projects/Spring launch/MEMORY.md",
+                "- Jordan approves.\n",
+            );
+            s.add_file("/Fernway/Notes/MEMORY.md", "- Just notes.\n");
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let sandbox = FakeSandbox::new("/workspace");
+        let mut snapshot = copy_in(
+            &client,
+            sandbox.as_ref(),
+            "/Fernway",
+            "/workspace",
+            DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        sandbox.put("MEMORY.md", "- Launch day is December 15, 2026.\n");
+        sandbox.put("Projects/Spring launch/MEMORY.md", "- Nobody approves.\n");
+        sandbox.put("Notes/MEMORY.md", "- More notes.\n");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        // An ordinary MEMORY.md is saved; the teamspace's and the project's aren't, and say why.
+        assert_eq!(result.saved, vec!["/Fernway/Notes/MEMORY.md".to_string()]);
+        let skipped: Vec<&str> = result
+            .skipped
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect();
+        assert_eq!(
+            skipped,
+            vec![
+                "/Fernway/MEMORY.md",
+                "/Fernway/Projects/Spring launch/MEMORY.md"
+            ]
+        );
+        assert!(
+            result.skipped[0]
+                .1
+                .contains("Suggest a change with remember")
+        );
+        storage.with(|s| {
+            assert_eq!(
+                s.text("/Fernway/MEMORY.md").as_deref(),
+                Some("# What Otterflo remembers\n\n- Launch day is December 29, 2026.\n")
+            );
+        });
+        // Deleted: not reported as a deletion.
+        sandbox.remove("MEMORY.md");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert!(result.deleted.is_empty(), "{result:?}");
     }
 
     #[tokio::test]

@@ -167,6 +167,10 @@ export class MembersService {
     );
     const keyIds = keys.filter((key) => keyWorkspaceId(key.metadata)?.toLowerCase() === workspaceId.toLowerCase()).map((key) => key.id);
     if (keyIds.length) await tx.query(`DELETE FROM "api_keys" WHERE "id" = ANY($1::uuid[])`, [keyIds]);
+    // Their personal memories go with their Private at once, and their tombstones (contracts/memory.md,
+    // "Leaving the workspace"); their settings and pending suggestions hang on the membership.
+    await tx.query(`DELETE FROM "memory_files" WHERE "workspace_id" = $1 AND "scope" = 'personal' AND "user_id" = $2`, [workspaceId, userId]);
+    await tx.query(`DELETE FROM "memory_forgotten" WHERE "workspace_id" = $1 AND "scope_key" = $2`, [workspaceId, `personal:${userId}`]);
     await tx.query(`DELETE FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [workspaceId, userId]);
     // As Better Auth does when someone leaves: the workspace is no longer active in their sessions.
     await tx.query(`UPDATE "sessions" SET "active_workspace_id" = NULL WHERE "user_id" = $1 AND "active_workspace_id" = $2`, [

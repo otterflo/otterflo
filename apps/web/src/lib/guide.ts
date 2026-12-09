@@ -12,6 +12,7 @@ export const GUIDE_PAGES = [
   "home-and-teamspaces",
   "side-panel",
   "guide",
+  "memory",
   "files-and-chats",
   "icons-and-designs",
   "sharing",

@@ -100,6 +100,18 @@ describe('a chat run’s events as a reader sees them', () => {
     expect(forOwner.view(after).data).toEqual({ messageId: 'm2', text: 'Finance has the Q4 forecast.' });
   });
 
+  it('counts what a recall returned as used from there on, and never sends it', () => {
+    // contracts/memory.md, "Hidden parts": `recall.used`, stored and never sent.
+    const recalled = event('recall.used', { roots: [FINANCE], chats: [] });
+    const after = event('message.completed', { messageId: 'm2', text: 'Finance closes on the 3rd.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(recalled).data).toEqual({});
+    expect(forMember.view(after).data).toEqual({ messageId: 'm2', hidden: true, sources: ['Finance'], dataSources: [] });
+    const forOwner = new RunEventsView(owner, []);
+    forOwner.view(recalled);
+    expect(forOwner.view(after).data).toEqual({ messageId: 'm2', text: 'Finance closes on the 3rd.' });
+  });
+
   it('counts the folders its workspace map showed as used from its start, and never sends them on', () => {
     // contracts/chat-sharing.md, "The workspace map": `run.started` carries the map's roots.
     const run = { id: 'r1', summary: null, error: null, changedFiles: [], conflicts: [] } as unknown as RunDto;
