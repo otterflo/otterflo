@@ -2,14 +2,12 @@ import type { ReactNode } from "react";
 import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { RunList, RunRow } from "@otterflo/ui/components/run-row";
-import { SidebarMenu, SidebarProvider } from "@otterflo/ui/components/sidebar";
 import { TaskCard } from "@otterflo/ui/components/task-card";
 import { TaskList, TaskListRow } from "@otterflo/ui/components/task-list";
 import { Tree, TreeAgentDot, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
 import { File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { Chat } from "@/lib/api/types";
-import { ChatRow } from "@/features/chats/activity";
 import { applyRunEvents, emptyRunState, type RunState } from "@/features/chats/run-state";
 import { parseRunEvent, type Run as ChatRun, type RunEvent } from "@/features/chats/run-types";
 import { RunView } from "@/features/chats/run-view";
@@ -214,13 +212,11 @@ function ListsBoard() {
     <div className="flex flex-wrap items-start gap-6">
       <Specimen label="The Chats side panel">
         <div className="w-[260px] rounded-xl border border-border bg-sidebar p-2">
-          <SidebarProvider className="min-h-0">
-            <SidebarMenu aria-label="Chats">
-              {CHATS.map((each, index) => (
-                <ChatRow key={each.id} chat={each} active={index === 1} />
-              ))}
-            </SidebarMenu>
-          </SidebarProvider>
+          <ul aria-label="Chats" className="flex flex-col gap-px">
+            {CHATS.map((each, index) => (
+              <FilesChatRow key={each.id} chat={each} selected={index === 1} onOpen={noop} />
+            ))}
+          </ul>
         </div>
       </Specimen>
       <Specimen label="Chats in Files">

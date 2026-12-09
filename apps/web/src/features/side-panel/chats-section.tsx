@@ -81,7 +81,7 @@ export function useOpenChat(): (chatId: string | undefined) => void {
 }
 
 /** Show more or Show less: muted, its chevron in the icon slot, its words where the chats' titles start. */
-function MoreRow({ label, icon, onClick }: { label: string; icon: IconSvgElement; onClick: () => void }) {
+export function MoreRow({ label, icon, onClick }: { label: string; icon: IconSvgElement; onClick: () => void }) {
   return (
     <li>
       <button

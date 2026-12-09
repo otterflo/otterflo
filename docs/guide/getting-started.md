@@ -66,7 +66,7 @@ The bar on the left has eight places, in this order. The one you're in is tinted
 | **Routines** | Agents' work on a schedule or an event |
 | **Plugins** | Connected tools and accounts |
 
-Home's side panel has **+ New** and **Guide** at the top, then your Favorites, Teamspaces, Private files and latest Chats, in the order you choose. Design, Tasks, Routines, Inbox and Plugins have the same kind of side panel, with each teamspace and its projects ([The side panel](side-panel.md)).
+Home's side panel has **+ New** and **Guide** at the top, then your Favorites, Teamspaces, Private files and latest Chats, in the order you choose. Design, Tasks, Routines, Chats, Inbox and Plugins have the same kind of side panel, with each teamspace and its projects ([The side panel](side-panel.md)).
 
 Agents are blue in Otterflo: an agent shows as a blue four-point star, and its name stays in the normal text color. The blue moving dots mean an agent is working right now.
 

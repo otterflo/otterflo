@@ -27,6 +27,7 @@ export const ACTIVITY_SECTION_ORDER: Readonly<Record<string, readonly SectionId[
   routines: ["views", "favorites", "teamspaces"],
   inbox: ["views", "from", "teamspaces", "personal"],
   plugins: ["teamspaces", "workspace", "yours", "browse"],
+  chats: ["pinned", "recent", "shared", "archived"],
 };
 
 /**
@@ -50,9 +51,25 @@ export function savedOrder(saved: readonly SectionId[], known: readonly SectionI
 }
 
 /** The collapsed list with every one of `known` collapsed (`open` false) or open, others' kept. */
-export function setAllCollapsed(collapsed: readonly SectionId[], known: readonly SectionId[], open: boolean): SectionId[] {
+export function setAllCollapsed(collapsed: readonly SectionId[], known: readonly SectionId[], open: boolean, foldedByDefault: readonly SectionId[] = []): SectionId[] {
   const others = collapsed.filter((id) => !known.includes(id));
-  return open ? others : [...others, ...known].slice(-MAX_SECTION_IDS);
+  // A section folded by default is listed when it's open (`isCollapsed`).
+  const listed = known.filter((id) => foldedByDefault.includes(id) === open);
+  return [...others, ...listed].slice(-MAX_SECTION_IDS);
+}
+
+/**
+ * Whether a section is folded: listed in `collapsed`, or, for one folded by default (Chats'
+ * Archived), not listed: its id there means the person opened it. One list keeps both, so UI
+ * settings need no new field.
+ */
+export function isCollapsed(collapsed: readonly SectionId[], id: SectionId, foldedByDefault = false): boolean {
+  return collapsed.includes(id) !== foldedByDefault;
+}
+
+/** The collapsed list after the person folds (`fold` true) or opens a section. */
+export function foldSection(collapsed: readonly SectionId[], id: SectionId, fold: boolean, foldedByDefault = false): SectionId[] {
+  return setCollapsed(collapsed, id, fold !== foldedByDefault);
 }
 
 export const isSectionId = (value: unknown): value is SectionId => typeof value === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(value);

@@ -9,7 +9,7 @@ import { SidePanelHeader } from "@/shell/side-panel-header";
 import { useNewDot } from "./new-dot";
 import type { SidePanelSection } from "./registry";
 import { DropLine, SECTION_DRAG_TYPE, SectionFrame } from "./section-frame";
-import { dropBefore, moveBefore, moveBy, panelSectionId, resolveOrder, savedOrder, setAllCollapsed, setCollapsed, type SectionId } from "./sections";
+import { dropBefore, foldSection, isCollapsed, moveBefore, moveBy, panelSectionId, resolveOrder, savedOrder, setAllCollapsed, type SectionId } from "./sections";
 import { useSidePanelSettings } from "./ui-settings";
 
 /**
@@ -52,12 +52,16 @@ export function ActivitySidePanel({
   const order = useMemo(() => resolveOrder(settings.order, known), [settings.order, known]);
   const byId = useMemo(() => new Map(sections.map((section) => [panelSectionId(activity, section.id), section])), [sections, activity]);
   const visible = order.filter((id) => !hidden.has(id));
-  const collapsed = new Set(settings.collapsed);
+  const foldedByDefault = useMemo(
+    () => sections.filter((section) => section.defaultCollapsed).map((section) => panelSectionId(activity, section.id)),
+    [sections, activity],
+  );
+  const folded = (id: SectionId) => isCollapsed(settings.collapsed, id, foldedByDefault.includes(id));
 
   /** The saved order: this activity's sections, then other activities' (and a newer app's) as they were. */
   const saveOrder = (next: SectionId[]) => change({ order: savedOrder(settings.order, known, next) });
-  const toggle = (id: SectionId) => change({ collapsed: setCollapsed(settings.collapsed, id, !collapsed.has(id)) });
-  const setAll = (open: boolean) => change({ collapsed: setAllCollapsed(settings.collapsed, known, open) });
+  const toggle = (id: SectionId) => change({ collapsed: foldSection(settings.collapsed, id, !folded(id), foldedByDefault.includes(id)) });
+  const setAll = (open: boolean) => change({ collapsed: setAllCollapsed(settings.collapsed, known, open, foldedByDefault) });
 
   // Dragging a section by its name: the primary line shows where it lands.
   const [dragging, setDragging] = useState<SectionId | null>(null);
@@ -120,7 +124,7 @@ export function ActivitySidePanel({
                 id={id}
                 section={section}
                 workspaceId={workspace.id}
-                collapsed={collapsed.has(id)}
+                collapsed={folded(id)}
                 first={index === 0}
                 last={index === visible.length - 1}
                 dropLine={landing === id}

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { at } from "@/lib/links";
-import { NEW_CHAT_TARGET } from "@/features/chats/activity";
+import { NEW_CHAT_TARGET } from "@/features/chats/side-panel";
 import { openNewDesignIn } from "@/features/design/designs/side-panel";
 import { closeNewDesign, newDesignFolder } from "@/features/design/new-design/store";
 import { BROWSE_ALL } from "@/features/plugins/side-panel";

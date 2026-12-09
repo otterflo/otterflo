@@ -21,6 +21,9 @@ export function ChatRow({
   onOpenBehind,
   onKeep,
   onAction,
+  meta,
+  unread = false,
+  title,
 }: {
   chat: Chat;
   selected: boolean;
@@ -30,6 +33,12 @@ export function ChatRow({
   /** Double click: its tab sticks (no longer the preview). */
   onKeep?: () => void;
   onAction?: (action: ChatAction, chat: Chat) => void;
+  /** In place of the time: a lead that stays says its state ("Waiting on 2 of 5"; features/swarms). */
+  meta?: string | null;
+  /** Something new since the person last read it in its tab: a small dot before the time. */
+  unread?: boolean;
+  /** The row's tooltip, past its title: "Shared by Sam Taylor". */
+  title?: string;
 }) {
   const run = chat.activeRun;
   const waiting = run?.status === "waiting_approval";
@@ -49,6 +58,7 @@ export function ChatRow({
           onOpenBehind();
         }}
         aria-current={selected ? "true" : undefined}
+        title={title}
         className={cn(
           "flex h-[30px] w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           // The pin badge's ring takes the row's color as it changes.
@@ -73,6 +83,7 @@ export function ChatRow({
           <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         )}
         <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
+        {unread ? <span role="img" aria-label="New in this chat" className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
         <span
           className={cn(
             "shrink-0 text-xs tabular-nums",
@@ -82,7 +93,7 @@ export function ChatRow({
             onAction && menuOpen && "invisible",
           )}
         >
-          {waiting ? "Waiting" : run ? "now" : shortTimeAgo(chat.updatedAt)}
+          {meta ?? (waiting ? "Waiting" : run ? "now" : shortTimeAgo(chat.updatedAt))}
         </span>
       </button>
       {onAction ? (

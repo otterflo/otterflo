@@ -34,6 +34,8 @@ export interface SidePanelSection {
   useNewItem?: () => SectionMenuItem | null;
   /** More items for the section's ··· menu, after its own (Chats: Open Chats page). A hook. */
   useMenuItems?: () => readonly SectionMenuItem[];
+  /** Folded until the person opens it (Chats' Archived). Its id in the collapsed list then means "opened". */
+  defaultCollapsed?: boolean;
 }
 
 const sections = new Map<SectionId, SidePanelSection>();
