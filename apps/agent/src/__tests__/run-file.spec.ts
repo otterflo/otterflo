@@ -25,6 +25,8 @@ describe('the run file', () => {
       model: { provider: 'mistral', id: 'mistral-large', api: 'openai', baseUrl: 'http://models.otterflo.internal:4310/v1', apiKey: 'ofp_x', images: false },
       mcpToolTimeoutMs: 360_000,
       maxSteps: DEFAULT_MAX_STEPS,
+      // No guide (a runner from before it, or a workspace whose people wrote none): none in the prompt.
+      guide: null,
       // No workspace map in the run file: none in the prompt.
       workspaceMap: null,
       // Neither a lead nor a helper.
@@ -35,6 +37,9 @@ describe('the run file', () => {
     expect(parseRunFile({ ...base, model: { ...base.model, images: 'yes' } }).model.images).toBe(false);
     expect(parseRunFile({ ...base, workspaceMap: '# Workspace map\n' }).workspaceMap).toBe('# Workspace map\n');
     expect(parseRunFile({ ...base, workspaceMap: 42 }).workspaceMap).toBeNull();
+    expect(parseRunFile({ ...base, guide: '## Instructions for every agent\n\nCite sources.\n' }).guide).toBe('## Instructions for every agent\n\nCite sources.\n');
+    expect(parseRunFile({ ...base, guide: '  ' }).guide).toBeNull();
+    expect(parseRunFile({ ...base, guide: { workspace: 'Cite sources.' } }).guide).toBeNull();
     expect(parseRunFile({ ...base, mcpToolTimeoutMs: undefined }).mcpToolTimeoutMs).toBe(360_000);
   });
 

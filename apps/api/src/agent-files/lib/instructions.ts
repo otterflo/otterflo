@@ -36,3 +36,30 @@ export interface InstructionSource {
 }
 
 export const NO_INSTRUCTIONS: InstructionSet = { workspace: null, teams: [], personal: null };
+
+/** A team as a run's reach sees it. */
+export interface ReachedTeam {
+  id: string;
+  name: string;
+  rootId: string;
+  /** The run's person is in it (General: everyone). */
+  member: boolean;
+}
+
+/**
+ * The teams whose instructions a run gets, coding agent or built-in alike: a task run's, its
+ * task's team only (the team whose folder holds the task); any other run's (a chat, a fix, a
+ * routine's chat), each of its person's teams the run reaches, which in a shared chat are those
+ * every reader can open. In the order given (General first). The person's own layer isn't a
+ * team's: every run that acts for them gets it (contracts/agents-anywhere.md, "Personal
+ * instructions in shared places").
+ */
+export function runInstructionTeams(
+  kind: 'chat' | 'task' | 'fix',
+  teams: readonly ReachedTeam[],
+  reaches: (rootId: string) => boolean,
+  taskRootId: string | null,
+): Array<{ id: string; name: string }> {
+  const chosen = kind === 'task' ? teams.filter((team) => taskRootId !== null && team.rootId === taskRootId).slice(0, 1) : teams.filter((team) => team.member && reaches(team.rootId));
+  return chosen.map(({ id, name }) => ({ id, name }));
+}

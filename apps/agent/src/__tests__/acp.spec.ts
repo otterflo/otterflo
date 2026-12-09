@@ -191,6 +191,41 @@ describe('the built-in agent over ACP', () => {
     ]);
   });
 
+  it("follows the workspace's guide from its run file in a chat run and a task run: the workspace's, the team's and the person's own, before the map", async () => {
+    // contracts/builtin-agent.md, "Run file": `guide` is the instruction sections of the run's AGENTS.md.
+    const guide = (team: string, rule: string, personal: string) =>
+      `## Instructions for every agent\n\nWrite in American English.\n\n## Your teams' instructions\n\n### ${team}\n\n${rule}\n\n## Your own instructions\n\n${personal}\n`;
+    const map = '# Workspace map\n\n- /Marketing/ · team Marketing (MKT)\n';
+    const runs = [
+      { run: { id: 'run-chat', kind: 'chat', chatId: 'chat-1', taskId: null, agent: { name: 'Otterflo' } }, guide: guide('General', 'Be kind.', 'Call me Alex.') },
+      { run: { id: 'run-task', kind: 'task', chatId: null, taskId: 'MKT-12', agent: { name: 'Otterflo' } }, guide: guide('Marketing', 'Write for people, not search engines.', 'Call me Alex.') },
+    ];
+    for (const { run, guide: text } of runs) {
+      model.calls.length = 0;
+      const client = start(runFile({ run, guide: text, workspaceMap: map }));
+      const sessionId = await session(client);
+      model.queue({ text: 'Done.' });
+      expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+      const system = (model.calls[0]!.body.messages as Array<{ role: string; content: string }>)[0]!.content;
+      expect(system).toContain(`Follow it.`);
+      expect(system).toContain('# Guide to Acme\n\n## Instructions for every agent\n\nWrite in American English.');
+      expect(system).toContain(text.split('### ')[1]!.trim());
+      expect(system).toContain('## Your own instructions\n\nCall me Alex.');
+      expect(system.indexOf('# Guide to Acme')).toBeLessThan(system.indexOf('# Workspace map'));
+      // Nothing of the guide in the messages: it is the system prompt's.
+      expect(JSON.stringify((model.calls[0]!.body.messages as unknown[]).slice(1))).not.toContain('Call me Alex.');
+    }
+    // A run file without a guide (a runner from before it): none, and the map is still there.
+    model.calls.length = 0;
+    const client = start(runFile({ workspaceMap: map }));
+    const sessionId = await session(client);
+    model.queue({ text: 'Done.' });
+    await prompt(client, sessionId);
+    const system = (model.calls[0]!.body.messages as Array<{ role: string; content: string }>)[0]!.content;
+    expect(system).not.toContain('Guide to');
+    expect(system).toContain('# Workspace map');
+  });
+
   it("tells a lead in its prompt how to start helpers, from its run file's swarm", async () => {
     const client = start(runFile({ swarm: { role: 'lead', depth: 0, canStartHelpers: true } }));
     const sessionId = await session(client);

@@ -510,7 +510,7 @@ function WhatAgentsRead({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        The text itself, as every agent gets it before it starts. A teamspace's notes reach agents working in that teamspace, at most their first 4,000 characters, and nobody else's agents read what's just for you.
+        The text itself, as every agent gets it before it starts, Otterflo's own and coding agents alike. A teamspace's notes reach agents working in that teamspace, at most their first 4,000 characters, and nobody else's agents read what's just for you.
       </p>
       <RawPart title="How we work" source="Every agent" text={layers?.workspace.content ?? null} loading={!layers} />
       {teams.map((team) => (

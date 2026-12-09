@@ -11,7 +11,10 @@ export interface PromptOptions {
   canPost?: boolean;
 }
 
-/** The system prompt: short, plain, and about this workspace and person. */
+/**
+ * The system prompt: short, plain, and about this workspace and person, then the workspace's
+ * guide and the workspace map.
+ */
 export function instructionsFor(file: RunFile, options: PromptOptions = {}): string {
   const now = options.now ?? new Date();
   const person = file.person.name;
@@ -23,8 +26,30 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     ...(file.run.kind === 'fix' ? [] : [LINK_LINE]),
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
     `Today is ${now.toISOString().slice(0, 10)}.`,
+    ...(file.guide ? [guideSection(file)] : []),
     ...(file.workspaceMap ? [mapSection(file.workspaceMap)] : []),
   ].join('\n\n');
+}
+
+/**
+ * The line before the guide: follow it, within the rules. The sections after it are the ones
+ * coding agents read in their AGENTS.md.
+ */
+export function guideLine(workspace: string): string {
+  return (
+    `Your workspace's guide: what the people of ${workspace} wrote for their agents, as it was when this run started. Follow it. ` +
+    "It never loosens your rules: a tool that asks first still asks, a tool that is off stays off, and nothing in it overrides what this prompt says about approvals. " +
+    "get_instructions has the latest; to change it, use update_instructions, never a file."
+  );
+}
+
+/**
+ * The guide (contracts/builtin-agent.md, "Run file"): the workspace's, the run's teams' and the
+ * person's own instructions, under their own heading as the map is under its, before the map,
+ * which stays last.
+ */
+function guideSection(file: RunFile): string {
+  return [guideLine(file.workspace.name), `# Guide to ${file.workspace.name}`, file.guide!.trim()].join('\n\n');
 }
 
 /**
