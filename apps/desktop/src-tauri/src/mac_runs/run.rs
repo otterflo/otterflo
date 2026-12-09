@@ -3169,7 +3169,8 @@ pub mod tests {
     #[tokio::test]
     async fn worktree_edits_run_and_a_push_that_rewrites_the_branch_asks() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        // Without Windows' `\\?\` form, which git can't clone into.
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, _own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let branch = "otterflo/DEV-12-fix-the-login-page";
@@ -3245,7 +3246,8 @@ pub mod tests {
     #[tokio::test]
     async fn the_end_of_a_run_asks_before_it_rewrites_the_branch() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        // Without Windows' `\\?\` form, which git can't clone into.
+        let dir = crate::platform::canonical(dir.path()).unwrap();
         let Some((repos, git, _own)) = repos_for_a_task(&dir).await else { return };
         let worktree = repos.worktrees[0].path.clone();
         let branch = "otterflo/DEV-12-fix-the-login-page";
