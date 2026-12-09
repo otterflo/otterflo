@@ -273,7 +273,8 @@ export class MemoryViewsService {
         )
       : [];
     const fileById = new Map(fileRows.map((file) => [file.node_id, file]));
-    const people = await this.people(refs.filter((ref): ref is SourceRef => !!ref && ref.type === 'person').map((ref) => ref.id));
+    // Only the workspace's members are named: a line typed with someone else's id names no one (security review 2026-12-08).
+    const people = await this.members(ws, refs.filter((ref): ref is SourceRef => !!ref && ref.type === 'person').map((ref) => ref.id));
 
     for (const ref of refs) {
       if (!ref || out.has(keyOf(ref))) continue;

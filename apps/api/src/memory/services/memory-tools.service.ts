@@ -545,7 +545,10 @@ export class MemoryToolsService {
     const closed = { chat: 'From a chat', run: "From an agent's run", task: 'From a task', comment: 'From a comment', file: 'From a file', person: 'Added by a person' } as const;
     try {
       if (source.type === 'person') {
-        const rows: Array<{ name: string | null; email: string }> = isUuid(source.id) ? await this.db.query(`SELECT "name", "email" FROM "users" WHERE "id" = $1`, [source.id]) : [];
+        // Only the workspace's members are named: a line typed with someone else's id names no one (security review 2026-12-08).
+        const rows: Array<{ name: string | null; email: string }> = isUuid(source.id)
+          ? await this.db.query(`SELECT u."name", u."email" FROM "users" u JOIN "workspace_members" m ON m."user_id" = u."id" AND m."workspace_id" = $2 WHERE u."id" = $1`, [source.id, reach.workspaceId])
+          : [];
         return { title: `Added by ${rows[0]?.name?.trim() || rows[0]?.email || 'a former member'}`, url: null };
       }
       if (source.type === 'chat' && isUuid(source.id)) {

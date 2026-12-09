@@ -324,6 +324,26 @@ describe('memory (e2e)', () => {
       expect(JSON.stringify(partOf(await list(alex), 'team', teams.Fernway!.id))).not.toContain('hunter2');
     });
 
+    // Security review 2026-12-08: a source typed with the id of someone outside the workspace names nobody.
+    it('names only members as the person a memory was added by', async () => {
+      const outsider = await t.signUp('Peyton Mills');
+      const { token } = (await casey.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
+      const { StoragePublicClient } = await import('../src/storage/services/storage-public.client.js');
+      const files = t.app.get(StoragePublicClient).withToken(token);
+      const line = `- Call the bank on Mondays. <!-- id=m_0a1b2c3d4e source=person:${outsider.userId} -->\n`;
+      const existing = await files.resolve('/Private/MEMORY.md').catch(() => null);
+      if (existing) {
+        const current = await files.readContent(existing.id);
+        await files.saveContent(existing.id, current.version ?? existing.version ?? 1, Buffer.from(`${current.bytes.toString('utf8').replace(/\n*$/, '\n')}${line}`), 'text/markdown');
+      } else {
+        const root = (await casey.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId as string;
+        await writeFile(casey, root, 'MEMORY.md', `# What Otterflo remembers\n\n${line}`);
+      }
+      const fact = await eventually(async () => partOf(await list(casey), 'personal')?.facts.find((each: Json) => each.id === 'm_0a1b2c3d4e'));
+      expect(JSON.stringify(fact)).not.toContain('Peyton');
+      expect(JSON.stringify((await casey.agent.get(memoryPath('/m_0a1b2c3d4e')).expect(200)).body)).not.toContain('Peyton');
+    });
+
     it("hides a source from a reader who can't open it (leak case 14)", async () => {
       const chat = (await t.db.query(`INSERT INTO chats (workspace_id, created_by, title) VALUES ($1, $2, 'Launch timing') RETURNING id`, [ws, alex.userId])).rows[0].id as string;
       const saved = (await save(alex, { text: 'The press kit goes out a week before launch day.', scope: 'team', teamId: teams.Fernway!.id }, task('Fernway'), { source: `chat:${chat}/00000000-0000-4000-8000-000000000001` })) as Json;
