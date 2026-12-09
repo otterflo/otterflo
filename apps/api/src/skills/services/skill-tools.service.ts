@@ -23,6 +23,7 @@ import { type RunSkillPick, SkillRunStartService } from './skill-run-start.servi
 import { SkillStorageService } from './skill-storage.service.js';
 import { type SkillPlace, SkillWriterService } from './skill-writer.service.js';
 import { SkillsService } from './skills.service.js';
+import { outsideReadOf } from '../lib/outside-reads.js';
 
 /** One MCP request's caller: a run's person with the run's agent, or a key's or a connection's owner. */
 export interface SkillCaller {
@@ -40,8 +41,6 @@ export interface SkillCaller {
 type Known = ReadSkill & { given: string; where: string; shadowedBy: string | null; materialized?: boolean };
 
 /** Tools whose step means the run read something strangers wrote (contracts/skills.md, "Guardrails" 2, R7). */
-const OUTSIDE_TOOLS = ['webfetch', 'websearch', 'web_fetch', 'web_search', 'fetch', 'run_plugin_api', 'get_plugin_result'];
-
 /** "Save what we did here as a skill for Fernway." (the chat menu's Save as a skill, whose place is the person's Share). */
 const SAVE_ASKED = /^save what we did here as a skill(?:,? (?:just )?for (.+?))?\.?\s*$/i;
 
@@ -309,25 +308,22 @@ export class SkillToolsService {
     // The person picked this place themselves (Save as a skill in the chat's menu): that is their Share.
     const asked = SAVE_ASKED.exec(run.instruction.trim());
     if (asked) {
-      const named = (asked[1] ?? '').toLowerCase();
-      if (named && (named.includes(place.label.toLowerCase().split(' · ')[0]!) || (place.scope === 'workspace' && named.includes('everyone')))) return { ok: true };
+      // The place it names, whole: "for Fernway" never counts for a team named "Fern" (security review 2026-12-08).
+      const named = (asked[1] ?? '').trim().toLowerCase();
+      const label = place.label.trim().toLowerCase();
+      const fits = named === label || named === label.split(' · ')[0] || (place.scope === 'workspace' && (named === 'everyone' || named.startsWith('everyone (')));
+      if (named && fits) return { ok: true };
     }
     return { ok: false, hidden: false };
   }
 
-  /** Whether the run read the outside world before this call: a web page, mail or messages through a plugin, a held or imported skill. */
+  /**
+   * Whether the run read the outside world before this call: a web page, mail or messages through
+   * a plugin, a held or imported skill, in this run or an earlier turn it carries on from
+   * (lib/outside-reads.ts).
+   */
   private async readOutside(run: Run): Promise<string | null> {
-    const rows: Array<{ tool: string }> = await this.db.query(
-      `SELECT lower("data"->'tool'->>'name') AS "tool" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'step.started' AND lower("data"->'tool'->>'name') = ANY($2::text[]) LIMIT 1`,
-      [run.id, OUTSIDE_TOOLS],
-    );
-    if (rows[0]) return rows[0].tool.includes('plugin') ? 'reading an app account' : rows[0].tool.includes('search') ? 'searching the web' : 'reading a web page';
-    const imported: unknown[] = await this.db.query(
-      `SELECT 1 FROM "skill_uses" u JOIN "skill_sources" s ON s."skill_id" = u."skill_id"
-       WHERE u."run_id" = $1 AND s."kind" = 'import' AND s."scan"->>'status' = 'warned' LIMIT 1`,
-      [run.id],
-    );
-    return imported.length ? 'using an imported skill' : null;
+    return outsideReadOf((sql, params) => this.db.query(sql, params), run.id);
   }
 
   async save(caller: SkillCaller, input: SaveSkillInput): Promise<CallToolResult> {

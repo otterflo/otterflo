@@ -155,7 +155,10 @@ export class PersonSharesService {
             const node = await session.node(nodeId);
             nodes.set(nodeId, node && node.rootId === first.root_id && node.id !== first.root_id ? { state: 'here', node } : { state: 'gone' });
           } catch (error) {
-            nodes.set(nodeId, error instanceof StorageError && !error.unavailable && error.status < 500 ? { state: 'gone' } : { state: 'unknown' });
+            // Only "not there" (404, or 403 for a node the owner's token no longer reaches) means gone. A 401 or a
+            // 400 says nothing about the item (a signing key the storage service hasn't fetched yet): deleting
+            // every share looked up then would end them all for nothing (security review 2026-12-08).
+            nodes.set(nodeId, error instanceof StorageError && !error.unavailable && (error.status === 404 || error.status === 403) ? { state: 'gone' } : { state: 'unknown' });
           }
         }
       });

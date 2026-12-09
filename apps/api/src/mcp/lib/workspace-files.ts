@@ -6,7 +6,7 @@ import { checkTaskText } from '../../tasks/lib/task-check.js';
 import { NOT_TEXT } from '../../tasks/lib/task-file.js';
 import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/lib/task-paths.js';
 import { teamFileRefusal } from '../../instructions/lib/team-file.js';
-import { memoryFileRefusal } from '../../memory/lib/memory-file-guard.js';
+import { memoryFileRefusal, projectFileRefusal } from '../../memory/lib/memory-file-guard.js';
 import { holdsIconLine, ICON_KEPT_NOTE, keepIcon } from '../../item-icons/lib/keep-icon.js';
 import { checkImage, MAX_IMAGE_BYTES, maybeImage, sizeText } from './images.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
@@ -339,12 +339,10 @@ export class WorkspaceFiles {
     };
   }
 
-  /** Throws the file tools' refusal for a memory file (contracts/memory.md, "Agents and the files"). */
+  /** Throws the file tools' refusal for a memory file (contracts/memory.md, "Agents and the files"), or a new project.md beside one. */
   private async refuseMemoryFile(path: string): Promise<void> {
-    const refusal = await memoryFileRefusal(path, async (folder) => {
-      const found = await this.storage.resolve(`${folder}/project.md`).catch(() => null);
-      return found?.kind === 'file';
-    });
+    const isFile = async (at: string) => (await this.storage.resolve(at).catch(() => null))?.kind === 'file';
+    const refusal = (await memoryFileRefusal(path, (folder) => isFile(`${folder}/project.md`))) ?? (await projectFileRefusal(path, isFile));
     if (refusal) throw new ToolError(refusal);
   }
 

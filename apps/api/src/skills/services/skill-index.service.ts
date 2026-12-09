@@ -14,6 +14,7 @@ import { isSkillFileName, MAX_SKILL_MD_BYTES, parseSkillFile } from '../lib/skil
 import { scanSkill, type ScanResult } from '../lib/skill-scan.js';
 import { type IndexedSkillFile, SKILL_LIMITS, type SkillScope } from '../lib/skill-types.js';
 import { type RootPlace, SkillStorageService } from './skill-storage.service.js';
+import { outsideReadOf } from '../lib/outside-reads.js';
 
 /** Raised when the index's reading of skills changes: a reindex reads every workspace again. */
 export const SKILLS_INDEX_VERSION = 1;
@@ -309,6 +310,8 @@ export class SkillIndexService {
       .slice(0, 32);
     const source = await this.sourceOf(folder.id);
     let scan = source?.scan && source.scan.key === key ? { status: source.scan.status, findings: source.scan.findings } : null;
+    // What changed since the row indexed before: the files of a version not indexed yet, and who wrote them.
+    const changed = scan ? [] : await this.changedFiles(folder.id, [skillFile, ...kept.map((file) => file.node)]);
     if (!scan) {
       const texts = [{ path: 'SKILL.md', text: content }];
       for (const file of kept) {
@@ -321,7 +324,20 @@ export class SkillIndexService {
           if (!isGone(error) && !(error instanceof Error && error.name === 'FileTooLargeError')) throw error;
         }
       }
-      scan = scanSkill({ files: texts, droppedKeys: parsed.droppedKeys, secrets: await this.secretsOf(workspaceId), strict: !!source && source.kind !== 'person' });
+      // A version an agent wrote is scanned as an import is: its words may be someone else's.
+      const byAgent = changed.some((node) => !!node.updatedBy?.agent);
+      scan = scanSkill({ files: texts, droppedKeys: parsed.droppedKeys, secrets: await this.secretsOf(workspaceId), strict: (!!source && source.kind !== 'person') || byAgent });
+      // R7 (contracts/skills.md, "Decided"): an agent that read the outside world asks before it
+      // changes a shared skill. save_skill asks with a card; a change through the file tools, a
+      // sandbox's save-back or a drive (Allowed by default since Auto) is held here instead, until a
+      // person who can edit it looks.
+      const outside = place.kind === 'team' ? await this.changedAfterOutside(changed) : null;
+      if (outside) {
+        scan = {
+          status: 'held',
+          findings: [...scan.findings, { check: 'changed_after_outside', severity: 'held', message: `An agent changed it after ${outside}, without asking first: a person checks it before agents get it.`, path: null, line: null }],
+        };
+      }
     }
 
     const firstVersion = !source ? await this.firstAuthor(files, skillFile.id) : null;
@@ -370,6 +386,37 @@ export class SkillIndexService {
       await manager.query(`UPDATE "skill_states" SET "gone_at" = NULL WHERE "skill_id" = $1`, [folder.id]);
     });
     await this.notifyFor(workspaceId, { scope, rootId: place.rootId, userId: place.kind === 'person' ? place.userId : null });
+  }
+
+  /**
+   * The files among `nodes` whose version this skill's row hasn't indexed yet (all of them for a
+   * skill not indexed before).
+   */
+  private async changedFiles(skillId: string, nodes: readonly StorageNode[]): Promise<StorageNode[]> {
+    const rows: Array<{ skill_node_id: string; version: number; files: IndexedSkillFile[] | null }> = await this.db.query(
+      `SELECT "skill_node_id", "version", "files" FROM "skills" WHERE "id" = $1`,
+      [skillId],
+    );
+    const row = rows[0];
+    if (!row) return [...nodes];
+    const known = new Set([`${row.skill_node_id}:${row.version}`, ...(row.files ?? []).map((file) => `${file.nodeId}:${file.version}`)]);
+    return nodes.filter((node) => !known.has(`${node.id}:${node.version ?? null}`));
+  }
+
+  /**
+   * What the run behind an agent's change had read from the outside world (lib/outside-reads.ts),
+   * in words, unless a person already allowed that run's change on save_skill's card. Null when no
+   * changed file was written by such a run.
+   */
+  private async changedAfterOutside(changed: readonly StorageNode[]): Promise<string | null> {
+    const runs = [...new Set(changed.map((node) => node.updatedBy).filter((author) => !!author?.agent && !!author.runId && isUuid(author.runId)).map((author) => author!.runId!))];
+    for (const runId of runs) {
+      const allowed: unknown[] = await this.db.query(`SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "tool" = 'save_skill' AND "status" = 'allowed' LIMIT 1`, [runId]);
+      if (allowed.length) continue;
+      const outside = await outsideReadOf((sql, params) => this.db.query(sql, params), runId);
+      if (outside) return outside;
+    }
+    return null;
   }
 
   /** Who made a file: its first version's author. */

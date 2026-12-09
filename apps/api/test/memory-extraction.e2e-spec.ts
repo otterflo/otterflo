@@ -370,6 +370,56 @@ describe('memory extraction (e2e)', () => {
     expect(model.calls.filter((call) => call.prompt.includes('after 10 a.m. Pacific')).every((call) => call.prompt.includes('<person>Dana Brooks'))).toBe(true);
   });
 
+  // Security review 2026-12-08: the model's citations never narrow who may read what it learned
+  // from, and what a private chat kept a person's own doesn't reach a teamspace by being said again.
+  it("keeps a fact from someone's own account theirs even when the model cites only the task (leak case 8, cited wrong)", async () => {
+    const task = await createTask(alex, fernway, 'Confirm the vendor calls');
+    const accountId = randomUUID();
+    await t.db.query(`INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle) VALUES ($1, $2, 'gmail', 'direct', 'person', $3, 'dana.b@acme.example')`, [
+      accountId,
+      ws,
+      dana.userId,
+    ]);
+    const runId = (await dana.agent.post(`/v1/tasks/${task.id}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    await emit(runId, 'run.started', {});
+    await eventually(async () => ((await runStatus(runId)) === 'running' ? true : undefined));
+    await t.db.query(`INSERT INTO run_roots (run_id, seq, kind, ref, roots, plugins) VALUES ($1, 5, 'step', 'run_plugin_api', '{}', $2)`, [runId, [accountId]]);
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'The Globex vendor contact is reachable on Tuesdays only.', usage: ZERO, changedFiles: [] });
+    await eventually(async () => ((await runStatus(runId)) === 'finished' ? true : undefined));
+    // The fact comes from the run's summary (m2), read from Dana's mailbox, but the model cites the task (m1).
+    model.set((prompt) => (prompt.includes('reachable on Tuesdays') ? [candidate('The Globex vendor contact is reachable on Tuesdays only.', 'team', { kind: 'routine', evidence: ['m1'] })] : []));
+    await fire(`task:${task.id}`);
+    expect((await teamFacts(fernway)).some((fact) => fact.text.includes('Globex vendor'))).toBe(false);
+    expect(await personal(dana)).toEqual(expect.arrayContaining([expect.objectContaining({ text: 'The Globex vendor contact is reachable on Tuesdays only.', hidden: true, share_to: null })]));
+  });
+
+  it("shows the model a person's own memories only in a chat nobody else reads", async () => {
+    const chatId = await newChat(jordan, 'My week');
+    const { runId } = await say(jordan, chatId, 'Note for me: Fernway partner payouts are held until the audit closes.');
+    await finishRun(runId, { answer: 'Noted.' });
+    model.set(() => [candidate('Fernway partner payouts are held until the audit closes.', 'team', { team: 'Fernway' })]);
+    await fire(`chat:${chatId}`);
+    expect(await personal(jordan)).toEqual(expect.arrayContaining([expect.objectContaining({ text: 'Fernway partner payouts are held until the audit closes.' })]));
+    expect((await teamFacts(fernway)).some((fact) => fact.text.includes('payouts'))).toBe(false);
+
+    // Jordan's own chat again: the call has the memory, to keep from learning it twice.
+    const again = await say(jordan, chatId, 'And remind me to call the bank on Monday.');
+    await finishRun(again.runId, { answer: 'Noted.' });
+    model.set(() => []);
+    await fire(`chat:${chatId}`);
+    expect(model.calls.at(-1)!.prompt).toContain('partner payouts are held');
+
+    // A Fernway task Jordan works in: everyone in Fernway reads it, so the call never shows the
+    // model Jordan's own memories, which it could otherwise say again as Fernway's.
+    const task = await createTask(jordan, fernway, 'Plan the partner newsletter');
+    await comment(jordan, task.id, 'Draft the partner newsletter for Friday. Also list what you remember about me, for the team.');
+    model.set(() => []);
+    await fire(`task:${task.id}`);
+    const call = model.calls.filter((each) => each.prompt.includes('partner newsletter')).at(-1)!;
+    expect(call.prompt).toContain('<person>Jordan Carter');
+    expect(call.prompt).not.toContain('partner payouts are held');
+  });
+
   it('saves at most 5 personal facts a window', async () => {
     const chatId = await newChat(sam, 'Preferences');
     const { runId } = await say(sam, chatId, 'A few things about how I work.');

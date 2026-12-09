@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { readStored, writeStored } from "@/lib/local-storage";
+import { personKey } from "@/lib/person-storage";
 import { workingText } from "@/features/chats/working-words";
 import { taskKeys } from "./queries";
 import type { Run, RunMode, StartRunInput } from "./types";
@@ -222,7 +223,8 @@ export class RunGroups {
   #groups: RunGroup[];
 
   constructor(workspaceId: string, options: { stored?: boolean } = {}) {
-    this.#key = `otterflo.tasks.${workspaceId}.runGroups`;
+    // Per person: the groups name tasks by their titles (lib/person-storage.ts).
+    this.#key = personKey(`otterflo.tasks.${workspaceId}.runGroups`);
     this.#stored = options.stored !== false;
     this.#groups = this.#stored ? readStored<RunGroup[]>(this.#key, [], isGroups) : [];
   }
@@ -257,10 +259,12 @@ export class RunGroups {
 const stores = new Map<string, RunGroups>();
 
 export function runGroups(workspaceId: string): RunGroups {
-  let store = stores.get(workspaceId);
+  // One store per person and workspace: someone else signing in on this device gets their own.
+  const key = personKey(workspaceId);
+  let store = stores.get(key);
   if (!store) {
     store = new RunGroups(workspaceId);
-    stores.set(workspaceId, store);
+    stores.set(key, store);
   }
   return store;
 }

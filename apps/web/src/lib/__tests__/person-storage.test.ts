@@ -51,7 +51,23 @@ describe("person storage", () => {
     expect(storagePerson()).toBeNull();
   });
 
+  // Security review 2026-12-08: what a device kept for someone goes when they sign out, chat tabs too.
+  it("forgets the chat tabs and run groups of the person who signs out", () => {
+    localStorage.setItem("otterflo.chat-tabs.alex.ws1", "{}");
+    localStorage.setItem("otterflo.chat-tabs.sam.ws1", "{}");
+    localStorage.setItem("otterflo.tasks.ws1.runGroups@alex", "[]");
+    localStorage.setItem("otterflo.tasks.ws1.runGroups", "[]");
+    setStoragePerson("alex");
+    forgetPerson("alex");
+    expect(localStorage.getItem("otterflo.chat-tabs.alex.ws1")).toBeNull();
+    expect(localStorage.getItem("otterflo.tasks.ws1.runGroups@alex")).toBeNull();
+    expect(localStorage.getItem("otterflo.tasks.ws1.runGroups")).toBeNull();
+    expect(localStorage.getItem("otterflo.chat-tabs.sam.ws1")).toBe("{}");
+  });
+
   it("knows the old unkeyed keys", () => {
+    expect(isUnkeyedItemKey("otterflo.tasks.ws1.runGroups")).toBe(true);
+    expect(isUnkeyedItemKey("otterflo.tasks.ws1.runGroups@alex")).toBe(false);
     expect(isUnkeyedItemKey("otterflo.files.ws1.tabs")).toBe(true);
     expect(isUnkeyedItemKey("otterflo.files.ws1.tabs@alex")).toBe(false);
     expect(isUnkeyedItemKey("otterflo.chats.queue.ws1")).toBe(true);

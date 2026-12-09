@@ -25,6 +25,24 @@ export const MAX_DESCRIPTION = 1024;
 export const DROPPED_KEYS = ['allowed-tools', 'hooks', 'shell', 'model', 'effort', 'context', 'agent', 'background'] as const;
 /** Keys shown on the skill page. */
 export const SHOWN_KEYS = ['license', 'compatibility', 'metadata'] as const;
+/**
+ * Keys a copy an agent reads keeps, as the file has them (contracts/skills.md, "SKILL.md"): they
+ * describe the skill or only narrow what the agent does. Every other key is left out of the copy:
+ * the ones that would grant something (DROPPED_KEYS), `title`, and any this server doesn't know.
+ */
+export const COPIED_KEYS = [
+  'description',
+  'when_to_use',
+  'disable-model-invocation',
+  'user-invocable',
+  'argument-hint',
+  'arguments',
+  'paths',
+  'disallowed-tools',
+  'license',
+  'compatibility',
+  'metadata',
+] as const;
 
 export interface ParsedSkill {
   /** The front matter as read (empty without one). */
@@ -66,7 +84,9 @@ export function parseSkillFile(content: string, folderName: string): ParsedSkill
   const writtenName = text(data.name);
   const named = agentName(writtenName, folderName);
   const description = text(data.description);
-  const keys = read.keys.length ? read.keys : Object.keys(data);
+  // Every key the front matter has as read, an alias's or a merge key's (`<<`) included, in file order.
+  const merged = (Array.isArray(data['<<']) ? data['<<'] : [data['<<']]).flatMap((value) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : []));
+  const keys = [...new Set([...read.keys, ...Object.keys(data), ...merged])];
   return {
     frontMatter: { ...data },
     writtenName,
@@ -87,22 +107,42 @@ export function triggerText(skill: { description: string | null; whenToUse: stri
   return [skill.description, skill.whenToUse].filter((part): part is string => !!part?.trim()).join(' ');
 }
 
+type PlainValue = string | number | boolean;
+const isPlainValue = (value: unknown): value is PlainValue =>
+  typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+
+/** A kept key's value as a copy writes it: a plain value, a list of them, or for `metadata` a map of them. Anything else is left out. */
+function copiedValue(key: string, value: unknown): unknown {
+  if (isPlainValue(value)) return value;
+  if (Array.isArray(value)) return value.length && value.every(isPlainValue) ? value : undefined;
+  if (key === 'metadata' && value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([field, item]) => /^[A-Za-z0-9_.-]{1,64}$/.test(field) && isPlainValue(item));
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  return undefined;
+}
+
 /**
  * The SKILL.md an agent reads (contracts/skills.md, "In a materialized copy"): `name` is the
- * materialized name, `title` and the keys agents don't get are left out, everything else as
- * written. `notes` go after the front matter: where the skill lives, and files too large to copy.
+ * materialized name, then the kept keys (COPIED_KEYS) with the values the file gives them, then
+ * the body as written. `notes` go after the front matter: where the skill lives, and files too
+ * large to copy.
+ *
+ * The front matter is written fresh from the values read, never from the file's own YAML text, so
+ * no alias, merge key (`<<`), tag, complex or quoted key, flow mapping or second block can carry a
+ * left-out key (`allowed-tools`, `hooks`, …) into the copy (security review 2026-12-08).
  */
 export function materializedSkillFile(content: string, name: string, notes: string[] = []): string {
-  const cleared: Record<string, unknown> = { name, title: null };
-  for (const key of DROPPED_KEYS) cleared[key] = null;
-  let out = setFrontMatter(content, cleared, { unopened: NO_UNOPENED, order: ['name', 'description'] });
-  if (notes.length) {
-    const read = readFrontMatter(out, { unopened: NO_UNOPENED });
-    const head = out.slice(0, out.length - read.parts.body.length);
-    const comment = `<!-- ${notes.map((note) => note.replace(/--/g, '-').replace(/\r?\n/g, ' ')).join(' ')} -->\n`;
-    out = `${head}${comment}${read.parts.body.startsWith('\n') ? '' : '\n'}${read.parts.body}`;
+  const read = readFrontMatter(content, { unopened: NO_UNOPENED });
+  const fields: Array<[string, unknown]> = [['name', name]];
+  for (const key of COPIED_KEYS) {
+    const value = copiedValue(key, read.data[key]);
+    if (value !== undefined) fields.push([key, value]);
   }
-  return out;
+  const body = read.parts.body;
+  if (!notes.length) return buildFrontMatterFile(fields, body);
+  const comment = `<!-- ${notes.map((note) => note.replace(/--/g, '-').replace(/\r?\n/g, ' ')).join(' ')} -->\n`;
+  return buildFrontMatterFile(fields, `${comment}${body.startsWith('\n') ? '' : '\n'}${body}`);
 }
 
 /** A new SKILL.md: `name` and `description`, then the instructions. */
@@ -151,4 +191,21 @@ export function patchInstructions(body: string, patch: ReadonlyArray<{ find: str
     out = out.slice(0, first) + replace + out.slice(first + find.length);
   }
   return { body: out };
+}
+
+/** File names a skill's own files never take: files Otterflo or agents read as more than a skill's file. */
+const RESERVED_FILE_NAMES = new Set(['skill.md', 'memory.md', 'project.md', 'agents.md', 'claude.md', 'design.json', '.mcp.json']);
+/** Folders a skill's files are never in: agents' and Otterflo's own configuration, and git's. */
+const RESERVED_FOLDER_NAMES = new Set(['.claude', '.agents', '.opencode', '.codex', '.otterflo', '.git']);
+
+/**
+ * Whether a path inside a skill's folder is one save_skill never writes (security review
+ * 2026-12-08): a second SKILL.md, a MEMORY.md or project.md (what Otterflo remembers, and the
+ * project marker that makes a MEMORY.md one), instructions (AGENTS.md, CLAUDE.md) that agents load
+ * for the folder, a design's manifest, an MCP server list, or anything in an agent's own folder.
+ */
+export function isReservedSkillFile(path: string): boolean {
+  const segments = path.split('/').filter(Boolean);
+  if (!segments.length) return false;
+  return RESERVED_FILE_NAMES.has(segments.at(-1)!.toLowerCase()) || segments.some((segment) => RESERVED_FOLDER_NAMES.has(segment.toLowerCase()));
 }

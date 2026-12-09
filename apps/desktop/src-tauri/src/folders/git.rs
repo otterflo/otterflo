@@ -5,7 +5,13 @@
 //! terminal or input and with `GIT_TERMINAL_PROMPT=0`, so git never asks: it uses the person's SSH
 //! keys, ssh-agent or credential helper as their terminal would. The app never reads, stores,
 //! passes or configures credentials.
+//!
+//! Whatever a repo's own config or files say, the app's git runs none of it (`HELD`): no file
+//! system monitor, no hooks, no `ext::` address. Whoever can write a repo's files can write those,
+//! an agent in a run's worktree among them. In a run's worktree, git works on the worktree's own
+//! folder in its clone (`Git::at`), never on what the worktree's `.git` file says.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -18,6 +24,12 @@ pub const REMOTE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a clone may take before it is given up.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// git's options for every command the app runs, above any config file: `core.fsmonitor` names a
+/// command git runs as it reads the files, hooks are programs git runs (from `core.hooksPath`,
+/// which may be a folder in the checkout), and an `ext::` address runs a command to reach the
+/// remote. A push still uses the person's own SSH keys or credential helper.
+pub const HELD: [&str; 6] = ["-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null"];
 
 /// What `git status` says about a checkout.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,6 +50,9 @@ pub struct Git {
     path_var: String,
     /// Tests only: a global git config of their own (`GIT_CONFIG_GLOBAL`).
     global_config: Option<PathBuf>,
+    /// A worktree's own folder in its clone (`--git-dir`) and the worktree (`--work-tree`), for
+    /// git held to that worktree (`at`).
+    pinned: Option<(PathBuf, PathBuf)>,
 }
 
 /// Where git's installers put it: Homebrew's and the system's on a Mac; Git for Windows' (for
@@ -72,7 +87,14 @@ pub fn missing_message() -> &'static str {
 
 impl Git {
     pub fn new(program: PathBuf, path_var: String) -> Self {
-        Self { program, path_var, global_config: None }
+        Self { program, path_var, global_config: None, pinned: None }
+    }
+
+    /// This git, held to one worktree: `git_dir` is its own folder in the clone
+    /// (`<clone>/.git/worktrees/<id>`), `work_tree` the worktree. The worktree's `.git` file, which
+    /// whatever writes the worktree's files can change, isn't read.
+    pub fn at(&self, git_dir: &Path, work_tree: &Path) -> Self {
+        Self { pinned: Some((git_dir.to_path_buf(), work_tree.to_path_buf())), ..Clone::clone(self) }
     }
 
     /// Tests: git with its own global config, such as `url.<base>.insteadOf` for a local GitHub.
@@ -98,6 +120,15 @@ impl Git {
 
     fn command(&self, dir: &Path) -> tokio::process::Command {
         let mut command = crate::platform::command(&self.program);
+        command.args(HELD);
+        if let Some((git_dir, work_tree)) = &self.pinned {
+            let option = |name: &str, path: &Path| {
+                let mut option = OsString::from(name);
+                option.push(path);
+                option
+            };
+            command.arg(option("--git-dir=", git_dir)).arg(option("--work-tree=", work_tree));
+        }
         command
             .current_dir(dir)
             .env("PATH", &self.path_var)
@@ -442,5 +473,93 @@ mod tests {
         let failed = failed.unwrap_err();
         // Windows' git names the missing repository in an earlier line than its last.
         assert!(cfg!(windows) || failed.contains("nope.git"), "{failed}");
+    }
+
+    /// Plain git, as a person's terminal runs it.
+    fn plain_git(dir: &Path, args: &[&str]) -> std::process::Output {
+        std::process::Command::new("git").args(args).current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap()
+    }
+
+    /// What a repo's own files can make git run (a file system monitor, hooks from a folder of the
+    /// checkout, an `ext::` address) runs with plain git, and never with the app's.
+    #[tokio::test]
+    async fn runs_nothing_a_repos_config_or_hooks_say_and_still_pushes() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(git) = git_for_tests() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let bare = origin(&dir);
+        let repo = dir.join("repo");
+        run(&dir, &["clone", "-q", bare.to_str().unwrap(), repo.to_str().unwrap()]);
+        let marker = |name: &str| dir.join(format!("ran-{name}"));
+        let touch = |name: &str| format!("touch {}", marker(name).display());
+        run(&repo, &["config", "core.fsmonitor", &format!("{}; false", touch("fsmonitor"))]);
+        run(&repo, &["config", "core.hooksPath", "hooks"]);
+        std::fs::create_dir_all(repo.join("hooks")).unwrap();
+        for hook in ["pre-commit", "post-commit", "reference-transaction", "pre-push", "post-checkout"] {
+            std::fs::write(repo.join("hooks").join(hook), format!("#!/bin/sh\n{}\n", touch(hook))).unwrap();
+            std::fs::set_permissions(repo.join("hooks").join(hook), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        run(&repo, &["config", "protocol.ext.allow", "always"]);
+        run(&repo, &["remote", "add", "other", &format!("ext::sh -c touch% {}", marker("ext").display())]);
+
+        // Plain git runs each of them.
+        plain_git(&repo, &["status", "--porcelain"]);
+        plain_git(&repo, &["hook", "run", "post-commit"]);
+        plain_git(&repo, &["ls-remote", "other"]);
+        for name in ["fsmonitor", "post-commit", "ext"] {
+            assert!(marker(name).exists(), "plain git ran no {name}");
+            std::fs::remove_file(marker(name)).unwrap();
+        }
+
+        // The app's git runs none of them, and its commit and push still go.
+        std::fs::write(repo.join("new.md"), "new\n").unwrap();
+        assert_eq!(git.status(&repo).await.unwrap().changed, 2, "new.md and the hooks folder");
+        git.run(&repo, &["add", "-A"], LOCAL_TIMEOUT).await.unwrap();
+        git.run(&repo, &["-c", "user.name=Alex Morgan", "-c", "user.email=alex@acme.example", "commit", "-q", "-m", "New"], LOCAL_TIMEOUT).await.unwrap();
+        git.run(&repo, &["switch", "-q", "-c", "alex/new"], LOCAL_TIMEOUT).await.unwrap();
+        git.run(&repo, &["push", "-q", "origin", "alex/new"], REMOTE_TIMEOUT).await.unwrap();
+        assert!(git.run(&repo, &["ls-remote", "other"], REMOTE_TIMEOUT).await.is_err());
+        git.fetch(&repo).await.unwrap();
+        for name in ["fsmonitor", "pre-commit", "post-commit", "reference-transaction", "pre-push", "post-checkout", "ext"] {
+            assert!(!marker(name).exists(), "the app's git ran {name}");
+        }
+        assert!(plain_git(&dir, &["--git-dir", bare.to_str().unwrap(), "rev-parse", "--verify", "--quiet", "refs/heads/alex/new"]).status.success());
+    }
+
+    /// A worktree's `.git` file pointed at a folder the agent made: plain git reads that folder's
+    /// config and runs it; git held to the worktree's own folder in the clone reads the clone's.
+    #[tokio::test]
+    async fn git_held_to_a_worktree_reads_its_folder_in_the_clone_not_its_git_file() {
+        let Some(git) = git_for_tests() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let bare = origin(&dir);
+        let clone = dir.join("clone");
+        run(&dir, &["clone", "-q", bare.to_str().unwrap(), clone.to_str().unwrap()]);
+        let worktree = dir.join("worktree");
+        run(&clone, &["worktree", "add", "-q", "-b", "alex/fix", worktree.to_str().unwrap()]);
+        let admin = clone.join(".git/worktrees/worktree");
+        assert!(admin.join("gitdir").is_file());
+        // The agent's own git folder in the worktree, and the worktree's `.git` file pointed at it.
+        let fake = worktree.join("x");
+        std::fs::create_dir_all(fake.join("refs/heads")).unwrap();
+        std::os::unix::fs::symlink(clone.join(".git/objects"), fake.join("objects")).unwrap();
+        let head = String::from_utf8(plain_git(&clone, &["rev-parse", "HEAD"]).stdout).unwrap();
+        std::fs::write(fake.join("refs/heads/agents-own"), &head).unwrap();
+        std::fs::write(fake.join("HEAD"), "ref: refs/heads/agents-own\n").unwrap();
+        let marker = dir.join("ran-fsmonitor");
+        std::fs::write(fake.join("config"), format!("[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfsmonitor = \"touch {}; false\"\n", marker.display())).unwrap();
+        std::fs::write(worktree.join(".git"), "gitdir: x\n").unwrap();
+        plain_git(&worktree, &["status", "--porcelain"]);
+        assert!(marker.exists(), "plain git ran no fsmonitor");
+        std::fs::remove_file(&marker).unwrap();
+
+        let held = git.at(&admin, &worktree);
+        assert_eq!(held.run(&worktree, &["symbolic-ref", "--short", "HEAD"], LOCAL_TIMEOUT).await.unwrap().trim(), "alex/fix");
+        let git_dir = held.run(&worktree, &["rev-parse", "--absolute-git-dir"], LOCAL_TIMEOUT).await.unwrap();
+        assert_eq!(std::fs::canonicalize(git_dir.trim()).unwrap(), std::fs::canonicalize(&admin).unwrap());
+        held.status(&worktree).await.unwrap();
+        assert!(!marker.exists(), "the app's git ran the agent's fsmonitor");
     }
 }

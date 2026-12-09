@@ -1,16 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { AppError, conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { newMemoryId } from '../lib/memory-ids.js';
-import { type FactKind, isFactKind } from '../lib/memory-limits.js';
+import { NEVER_STORE_MESSAGES, neverStore } from '../lib/never-store.js';
+import { FACT_MAX_CHARS, type FactKind, isFactKind } from '../lib/memory-limits.js';
 import { scopeKey, userRef } from '../lib/memory-scope.js';
 import type { SuggestionView } from '../lib/memory-views.js';
 import { MemoryFilesService, type MemoryTarget } from './memory-files.service.js';
 import { MemoryIndexService } from './memory-index.service.js';
 import { type ReaderContext, type SuggestionRow, MemoryViewsService } from './memory-views.service.js';
-import { MemoryWriterService } from './memory-writer.service.js';
+import { cleanFactText, MemoryWriterService } from './memory-writer.service.js';
 
 /** The rows an UPDATE … RETURNING gave, whichever way the driver answers (`[rows, count]` or the rows). */
 const returned = (result: unknown): unknown[] => (Array.isArray(result) && result.length === 2 && Array.isArray(result[0]) && typeof result[1] === 'number' ? result[0] : Array.isArray(result) ? result : []);
@@ -101,7 +102,12 @@ export class MemorySuggestionsService {
       const target = await this.files.target(ctx.workspaceId, { scope: row.scope, teamId: row.team_id, projectId: row.project_id, userId: null });
       const replaced = row.replaces ? await this.writer.currentIn(target, row.replaces) : null;
       if (row.replaces && !replaced) throw conflict(`${target.name}'s memory changed since this was suggested: the fact it replaces isn't current any more. Add it as a new fact, or dismiss it.`);
-      const text = input.text?.trim() || row.text;
+      // The words go through an add's checks, whoever typed them (a Share from before they did included).
+      const text = cleanFactText(input.text?.trim() || row.text);
+      if (!text) throw new AppError('memory_refused', `A memory is one line of at most ${FACT_MAX_CHARS} characters.`, 400, { reason: 'too_long' });
+      if (neverStore(text, { secrets: await this.index.secretsOf(ctx.workspaceId) }) === 'secret') {
+        throw new AppError('memory_refused', NEVER_STORE_MESSAGES.secret, 400, { reason: 'secret' });
+      }
       const known = await this.writer.sameAs(target, text);
       const since = input.since ?? String(row.since).slice(0, 10);
       const id = known?.memory_id ?? newMemoryId();

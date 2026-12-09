@@ -709,13 +709,18 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
       ) as Promise<Array<{ id: string; name: string }>>,
     ]);
     const place = slice.place.kind === 'one' ? slice.place : null;
-    // The memories in scope: the person's own, the workspace's, and the place's teamspace and project; current facts only, newest first.
+    // The person's own memories and Guide layer go into a call only for a window nobody else reads
+    // (a chat of theirs alone). Elsewhere the model could say one of them again as a teamspace's
+    // fact, by mistake or asked to by a message in the window, and the audience rule would let it
+    // through, since everyone there reads the window (security review 2026-12-08).
+    const theirsAlone = slice.said.kind === 'chat' && slice.said.readers.every((userId) => userId === person.userId);
+    // The memories in scope: the person's own (theirsAlone), the workspace's, and the place's teamspace and project; current facts only, newest first.
     const facts = await this.index.facts({ workspaceId: slice.workspaceId, userId: person.userId, access }, { section: 'current', forAgents: true, hidden: false });
     const inScope = facts
       .filter(
         (fact) =>
           fact.scope === 'workspace' ||
-          (fact.scope === 'personal' && fact.user_id === person.userId) ||
+          (theirsAlone && fact.scope === 'personal' && fact.user_id === person.userId) ||
           (place && fact.scope === 'team' && fact.team_id === place.team.teamId) ||
           (place?.project && fact.scope === 'project' && fact.project_id === place.project.projectId),
       )
@@ -748,7 +753,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     const instructions = [
       ...(layers?.workspace?.trim() ? [{ scope: 'workspace' as const, text: cut(layers.workspace) }] : []),
       ...(layers?.teams ?? []).filter((team) => team.content.trim()).map((team) => ({ scope: 'team' as const, team: team.name, text: cut(team.content) })),
-      ...(layers?.personal?.trim() ? [{ scope: 'personal' as const, text: cut(layers.personal) }] : []),
+      ...(theirsAlone && layers?.personal?.trim() ? [{ scope: 'personal' as const, text: cut(layers.personal) }] : []),
     ];
     const transcript: PromptMessage[] = visible.map((item) => ({ ref: item.ref, by: item.by, role: item.role, at: item.at.toISOString(), text: item.text }));
     const role = roles[0] ? primaryRole(roles[0].role) : 'member';
@@ -777,9 +782,12 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     counts: Counts,
   ): Promise<void> {
     const bump = (key: string) => (counts[key] = (counts[key] ?? 0) + 1);
-    // What it was learned from: the slice up to the last message it cites, whoever may read each part
-    // (what the run had used before counts, as a message records it).
-    const last = Math.max(...candidate.evidence.map((ref) => slice.items.findIndex((item) => item.ref === ref)));
+    // What it was learned from: the slice up to the last part the call showed the model (and any it
+    // cites after that), whoever may read each part (what the run had used before counts, as a message
+    // records it). The model's citations only link the fact to where it was said: they can be wrong,
+    // or steered by the text it read, so they never narrow the audience (security review 2026-12-08).
+    const shown = Math.max(-1, ...visible.map((item) => slice.items.indexOf(item)));
+    const last = Math.max(shown, ...candidate.evidence.map((ref) => slice.items.findIndex((item) => item.ref === ref)));
     const used = slice.items.slice(0, last + 1);
     // A number from a data source's answer is never stored, even when a person repeats it after the answer.
     if (used.some((item) => item.dataLooks) && /\d/.test(candidate.text)) return void bump('dropped_data');

@@ -16,6 +16,7 @@ describe('auto by default: the data migration (e2e)', () => {
   let dana: Awaited<ReturnType<TestApp['signUp']>>;
   let acme: string;
   let capped: string;
+  let ops: string;
   const ids: Record<string, string> = {};
 
   const rule = async (workspaceId: string, tool: string, userId: string | null = null) =>
@@ -82,6 +83,12 @@ describe('auto by default: the data migration (e2e)', () => {
     await setRule(acme, 'git_push', 'ask');
     await setRule(acme, 'edit', 'off', dana.userId);
     await setRule(capped, '*', 'ask');
+    // Asks someone chose over an Allowed (security review 2026-12-08): they stay.
+    ops = (await t.createWorkspace(alex.agent, 'Acme Ops')).id;
+    await setRule(ops, '*', 'allowed');
+    await setRule(ops, 'shell', 'ask');
+    await setRule(ops, 'open_pull_request', 'ask');
+    await setRule(acme, 'create_task', 'ask', dana.userId);
 
     ids.oldRoutine = await routine(acme, 'Monday report', 'ask_before_changes');
     ids.pickedRoutine = await routine(acme, 'Weekly digest', 'accept_edits');
@@ -124,6 +131,13 @@ describe('auto by default: the data migration (e2e)', () => {
     expect(await rule(acme, 'edit', dana.userId)).toBe('off');
     // A workspace's "everything else asks" is its own choice.
     expect(await rule(capped, '*')).toBe('ask');
+  });
+
+  it('keeps an Ask chosen over an Allowed: the workspace’s under a `*` of Allowed, a person’s over the workspace’s Allowed', async () => {
+    expect(await rule(ops, 'shell')).toBe('ask');
+    expect(await rule(ops, 'open_pull_request')).toBe('ask');
+    expect(await rule(ops, '*')).toBe('allowed');
+    expect(await rule(acme, 'create_task', dana.userId)).toBe('ask');
   });
 
   it('moves routines and connections still in Ask before changes, where the workspace allows Auto', async () => {

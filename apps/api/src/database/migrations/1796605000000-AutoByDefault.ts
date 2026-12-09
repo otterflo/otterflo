@@ -10,7 +10,9 @@ import { MigrationInterface, QueryRunner } from "typeorm";
  *   (the routine form defaulted to it, and a connection's consent has no picker), go to Auto,
  *   unless their workspace caps runs below Auto.
  * - Tool rules saved as Ask for the tools that became Auto, the workspace's and people's own: the
- *   Agent rules page saved the default as an explicit rule. Off, Allowed and every `*` rule stay.
+ *   Agent rules page saved the default as an explicit rule. Off, Allowed and every `*` rule stay, and
+ *   so does an Ask that can't be the old default: the workspace's under a `*` of Allowed, a person's
+ *   over a workspace that allows the tool.
  * - Plugin accounts' Ask for drafts and organizing, the old default, goes; every other rule stays.
  *
  * Every row it changes is written to `auto_default_changes` (what, which row, before and after),
@@ -56,7 +58,17 @@ export class AutoByDefault1796605000000 implements MigrationInterface {
         await logged('agent_connection.mode', `UPDATE "agent_connections" c SET "mode" = 'auto' WHERE c."mode" = 'ask_before_changes' AND ${allowsAuto('c')}
             RETURNING jsonb_build_object('id', c."id", 'workspaceId', c."workspace_id") AS "ref", to_jsonb('ask_before_changes'::text) AS "before", to_jsonb('auto'::text) AS "after"`);
         // The tools that became Auto (AUTO_BY_DEFAULT on that day), and open_pull_request, whose Ask kept its own branch asking.
+        // An Ask that can't be the old default stays (security review 2026-12-08): the workspace's own
+        // under a `*` of Allowed (with no rule, the tool was Allowed already), and a person's own over a
+        // workspace that allows the tool (its rule, else its `*`): someone chose to be asked there.
         await logged('tool_rule', `DELETE FROM "tool_rules" t WHERE t."rule" = 'ask' AND t."tool" = ANY($1::text[])
+            AND (
+              (t."user_id" IS NULL AND NOT EXISTS (SELECT 1 FROM "tool_rules" s WHERE s."workspace_id" = t."workspace_id" AND s."user_id" IS NULL AND s."tool" = '*' AND s."rule" = 'allowed'))
+              OR (t."user_id" IS NOT NULL AND COALESCE(
+                (SELECT w."rule" FROM "tool_rules" w WHERE w."workspace_id" = t."workspace_id" AND w."user_id" IS NULL AND w."tool" = t."tool"),
+                (SELECT s."rule" FROM "tool_rules" s WHERE s."workspace_id" = t."workspace_id" AND s."user_id" IS NULL AND s."tool" = '*')
+              ) IS DISTINCT FROM 'allowed')
+            )
             RETURNING jsonb_build_object('id', t."id", 'workspaceId', t."workspace_id", 'userId', t."user_id", 'tool', t."tool") AS "ref", to_jsonb(t."rule") AS "before", NULL::jsonb AS "after"`, [[
             'write_file', 'convert_document', 'restore_version', 'create_task', 'update_task', 'shell', 'edit', 'query_source',
             'start_helpers', 'create_routine', 'update_routine', 'update_instructions', 'comment_on_pull_request', 'open_pull_request',

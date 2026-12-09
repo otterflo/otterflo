@@ -323,9 +323,18 @@ export class MemoryIndexService {
   ) {
     const meta = fact.meta;
     const personMade = info.author && !info.author.agent && info.author.userId && !info.author.userId.startsWith('otterflo') ? info.author.userId : null;
+    // A shared file's comments are text its editors can type: a confirmation, or "added by" a person,
+    // counts only when it was indexed before or names this version's own author (every Otterflo write
+    // confirms as the person it acts for). So nobody makes a line read "Confirmed by" or "Added by"
+    // someone else, which agents rank higher and people trust (security review 2026-12-08).
+    const shared = place.scope !== 'personal';
+    const vouched = (ref: string) => !shared || (known?.confirmed_by ?? []).includes(ref) || (personMade !== null && ref === `user:${personMade}`);
+    const named = meta.source ? parseSource(meta.source) : null;
+    const forgedPerson =
+      shared && named?.type === 'person' && named.id !== personMade && !(known?.source?.type === 'person' && known.source.id === named.id);
     // A line without a comment: the version that added it is its source, and its author confirmed it when a person made it.
-    const source = meta.source ? parseSource(meta.source) : fact.hasComment ? null : (known?.source ?? (place.nodeId ? { type: 'file' as const, id: place.nodeId, sub: String(info.version) } : null));
-    const confirmedBy = meta.confirmedBy.length || fact.hasComment ? meta.confirmedBy : (known?.confirmed_by ?? (personMade ? [`user:${personMade}`] : []));
+    const source = named ? (forgedPerson ? (known?.source ?? null) : named) : fact.hasComment ? null : (known?.source ?? (place.nodeId ? { type: 'file' as const, id: place.nodeId, sub: String(info.version) } : null));
+    const confirmedBy = (meta.confirmedBy.length || fact.hasComment ? meta.confirmedBy : (known?.confirmed_by ?? (personMade ? [`user:${personMade}`] : []))).filter(vouched);
     const until = meta.until;
     return {
       file_id: fileId,
