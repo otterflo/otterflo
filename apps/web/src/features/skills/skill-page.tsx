@@ -45,7 +45,7 @@ import { Placeholder } from "@/routes/placeholder";
 import { skillQuery, skillsClient, useSkillsSettle } from "./api";
 import { frontMatterLines, skillMarkdown } from "./agents-list";
 import { ImportDialog } from "./import-dialog";
-import { skillTarget } from "./model";
+import { skillTarget, theSkill } from "./model";
 import { WhereMark } from "./skill-bits";
 import { SkillDocument, type SaveState } from "./skill-document";
 import type { SkillDetail } from "./types";
@@ -126,7 +126,7 @@ function SkillView({ workspaceId, workspaceName, skill, fresh, inTab }: { worksp
     mutationFn: () => client.remove(workspaceId, skill.id),
     onSuccess: () => {
       setDeleting(false);
-      toast.success(`Deleted the ${skill.title} skill`, { description: "It's in Files' trash if you want it back." });
+      toast.success(`Deleted ${theSkill(skill.title)}`, { description: "It's in Files' trash if you want it back." });
       void navigate(at.guide());
     },
     onError: (error) => toast.error("Couldn't delete it", { description: error.message }),
@@ -226,7 +226,7 @@ function SkillView({ workspaceId, workspaceName, skill, fresh, inTab }: { worksp
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete the {skill.title} skill?</AlertDialogTitle>
+            <AlertDialogTitle>Delete {theSkill(skill.title)}?</AlertDialogTitle>
             <AlertDialogDescription>Agents stop using it now. You can restore it from Files' trash.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

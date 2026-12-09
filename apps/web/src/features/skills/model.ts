@@ -10,6 +10,15 @@ import type { Skill, SkillAuthor, SkillPart, SkillScope, SkillSource, SkillTarge
 /** Names Claude Code keeps for itself (contracts/skills.md, "Names"). */
 const RESERVED = /^(synced$|anthropic-skills)/;
 
+/**
+ * "the Launch email skill" in a sentence; a title that already ends in "skill" (a new skill's
+ * "Untitled skill") isn't followed by another one.
+ */
+export function theSkill(title: string): string {
+  const trimmed = title.trim();
+  return /\bskills?$/i.test(trimmed) ? `the ${trimmed}` : `the ${trimmed} skill`;
+}
+
 /** A valid id: 1 to 64 lower-case letters, digits and single hyphens, none at the ends. */
 export const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
