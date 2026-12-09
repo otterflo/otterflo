@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, cut, FAVORITES_NOTE, FILE_CHARS, folderNote, instructionSections, MAP_PATH, MARKER, teamSections } from '../compile.js';
+import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, cut, FAVORITES_NOTE, FILE_CHARS, folderNote, instructionSections, MAP_PATH, MARKER, SKILLS_CLAUDE_LINE, teamSections } from '../compile.js';
 import { NO_INSTRUCTIONS } from '../instructions.js';
 
 const MAP = '# Workspace map\n\nAcme, as Alex Morgan can open it, at 2026-11-28 10:04 UTC. Paths are workspace paths.\n\n- /General/ · team General (GEN) · 2 files\n';
@@ -207,5 +207,28 @@ describe('cut', () => {
     const short = cut(text, 15, 'rest');
     expect(short.length).toBeLessThanOrEqual(15);
     expect(short).toBe('one\ntwo\n\nrest');
+  });
+});
+
+describe('sections other modules write (memory, skills)', () => {
+  const skills = '## Skills\n\nSkills are how this workspace does particular jobs.\n\n- launch-email · Fernway · Use this when writing a launch email.';
+  const memory = '## What Otterflo remembers\n\n- Launch day is December 29, 2026.';
+
+  it('puts them after the instructions and before the map, memory first, in AGENTS.md and the guide alike', () => {
+    const instructions = { ...NO_INSTRUCTIONS, workspace: 'Write in American English.' };
+    const agents = fileOf(compileAgentFiles(input({ for: { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null }, instructions, sections: { skills, memory } })), 'AGENTS.md');
+    expect(headings(agents)).toEqual(expect.arrayContaining(['## Instructions for every agent', '## What Otterflo remembers', '## Skills', '## The workspace map']));
+    const order = ['## Instructions for every agent', '## What Otterflo remembers', '## Skills', '## The workspace map'].map((heading) => agents.indexOf(heading));
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const guide = compileGuide(instructions, { skills, memory })!;
+    expect(guide).toContain(skills);
+    expect(guide.indexOf('## What Otterflo remembers')).toBeLessThan(guide.indexOf('## Skills'));
+    expect(compileGuide(NO_INSTRUCTIONS, { skills })).toBe(`${skills}\n`);
+  });
+
+  it("tells Claude Code the skills folder holds copies, only when there are skills", () => {
+    const run = { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null } as const;
+    expect(fileOf(compileAgentFiles(input({ for: run, sections: { skills } })), 'CLAUDE.md')).toContain(SKILLS_CLAUDE_LINE);
+    expect(fileOf(compileAgentFiles(input({ for: run })), 'CLAUDE.md')).not.toContain('.claude/skills');
   });
 });

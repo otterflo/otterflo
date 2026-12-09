@@ -60,6 +60,7 @@ import { RunStreamsService } from './run-streams.service.js';
 import { RunStorageService } from './run-storage.service.js';
 import { RunSweeps } from './run-sweeps.js';
 import { RunEventListeners } from './run-event-listeners.js';
+import { RunStepHooks } from './run-step-hooks.js';
 import { isActiveStatus, isGoingStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
 import { onMachine } from '../../machines/lib/anthropic-tokens.js';
 import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
@@ -228,6 +229,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     private readonly listeners: RunEventListeners,
     // What the agents a run started used, which reading their results counts as using (contracts/chat-sharing.md, "Hidden parts").
     private readonly helperUses: HelperUsesService,
+    // Other modules hear a step as it starts, with its input: the skills module's "Used the … skill" (contracts/skills.md).
+    private readonly stepHooks: RunStepHooks,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -537,8 +540,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return done ? { data: { ...done } } : null;
       }
       case 'step.started': {
-        const step = cleanStepStarted(data);
-        if (!step) return null;
+        const cleaned = cleanStepStarted(data);
+        if (!cleaned) return null;
+        const step = { ...cleaned, ...(await this.stepHooks.started(run, cleaned, data.input)) };
         // Reading a helper's result counts as using what it used, in a task lead too (a helper that leads), so its own lead reads it in turn.
         if (isTaskRun(run) && isHelperResultTool(step.tool)) {
           const used = await this.useFor(run, step.tool, data.input);

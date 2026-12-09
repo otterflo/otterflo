@@ -21,6 +21,8 @@ export const TOOL_GROUPS = [
   { id: 'routines', title: 'Routines' },
   { id: 'chats', title: 'Chats' },
   { id: 'instructions', title: 'Change agent instructions' },
+  // contracts/skills.md, "MCP tools for changes": using a skill is the `skill` rule, in the read group.
+  { id: 'skills', title: 'Make and improve skills' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
   // Pushes from runs, and pull requests from any agent (contracts/agents-anywhere.md, "GitHub tools").
@@ -127,6 +129,18 @@ export const ROUTINE_TOOLS: readonly ToolInfo[] = [
 export const INSTRUCTION_TOOLS: readonly ToolInfo[] = [
   { tool: 'get_instructions', title: 'Get instructions', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'update_instructions', title: 'Change instructions', source: 'otterflo', readOnly: false, group: 'instructions' },
+];
+
+/**
+ * The skill tools that change skills (src/skills/lib/skill-tools.ts, contracts/skills.md, "MCP
+ * tools for changes"). save_skill runs by default (AUTO_BY_DEFAULT): each change is a version with
+ * Undo, and a run that read the outside world asks before it changes a shared skill whatever the
+ * rule. delete_skill asks by default: it is the destructive one. Using skills is the `skill` rule
+ * (list_skills and use_skill follow it, RULE_KEYS).
+ */
+export const SKILL_TOOLS: readonly ToolInfo[] = [
+  { tool: 'save_skill', title: 'Make and improve skills', source: 'otterflo', readOnly: false, group: 'skills' },
+  { tool: 'delete_skill', title: 'Delete skills', source: 'otterflo', readOnly: false, group: 'skills' },
 ];
 
 /**
@@ -270,8 +284,11 @@ export const DECISION_TOOLS: readonly ToolInfo[] = [
   { tool: 'merge_pull_request', title: 'Merge a pull request', source: 'otterflo', readOnly: false, group: 'git' },
 ];
 
-/** Tools whose rule has another key: `ask_to_merge` follows `merge_pull_request`. */
-export const RULE_KEYS: Readonly<Record<string, string>> = { ask_to_merge: 'merge_pull_request' };
+/**
+ * Tools whose rule has another key: `ask_to_merge` follows `merge_pull_request`, and list_skills
+ * and use_skill follow `skill`, "Use skills" (contracts/skills.md, "The `skill` rule").
+ */
+export const RULE_KEYS: Readonly<Record<string, string>> = { ask_to_merge: 'merge_pull_request', list_skills: 'skill', use_skill: 'skill' };
 
 /** The rule key a tool's call follows: its own name, or the key it follows (RULE_KEYS). */
 export function ruleKeyOf(tool: string): string {
@@ -286,6 +303,7 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...ROUTINE_TOOLS,
   ...CHAT_TOOLS,
   ...INSTRUCTION_TOOLS,
+  ...SKILL_TOOLS,
   ...SANDBOX_TOOLS,
   ...POST_TOOLS,
   ...COMMENT_TOOLS,
@@ -326,6 +344,8 @@ export const AUTO_BY_DEFAULT: readonly string[] = [
   'update_routine',
   // Each layer keeps its versions: "Changed the Guide · Undo".
   'update_instructions',
+  // Each change is a version of the skill's SKILL.md, with Undo on its line (contracts/skills.md).
+  'save_skill',
   'comment_on_pull_request',
 ];
 

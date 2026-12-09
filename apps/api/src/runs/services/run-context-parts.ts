@@ -16,6 +16,13 @@ export interface RunContextExtras {
    */
   guide: string | null;
   /**
+   * The skills a coding agent finds in its own skills folder (contracts/skills.md, "In a sandbox"):
+   * `[{ id, name, title, scope, where, path, files: [{ path, size, content }] }]`, content base64,
+   * written read only by the runner. Empty for the built-in agent, which uses list_skills and
+   * use_skill, and with the `skill` rule Off.
+   */
+  skills: unknown[] | null;
+  /**
    * A lead's or a helper's part (contracts/agent-swarms.md, "Runner protocol"): `{ role, depth,
    * canStartHelpers, helper?, wake? }`, or null for a run that neither leads nor helps.
    */
@@ -31,7 +38,7 @@ export interface HistoryEntry {
   name: string;
 }
 
-export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null, guide: null, swarm: null };
+export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null, guide: null, skills: null, swarm: null };
 
 type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K] | undefined>;
 type GroupPart = (run: Run, options: { remote: boolean }) => Promise<Partial<RunContextExtras> | undefined>;

@@ -11,6 +11,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { AgentFilesController } from './controllers/agent-files.controller.js';
 import { MeEventsController } from './controllers/me-events.controller.js';
 import { AccessFactsService } from './services/access-facts.service.js';
+import { AgentFileSections } from './services/agent-file-sections.service.js';
 import { AgentFilesNotifier } from './services/agent-files-notifier.service.js';
 import { AgentFilesService } from './services/agent-files.service.js';
 import { InstructionLayers } from './services/instruction-layers.service.js';
@@ -22,14 +23,14 @@ import { MeEventsHub } from './services/me-events.hub.js';
  * (`agentFiles`, through RunContextParts), and keeping them current: the notifier every module
  * calls after a change that alters someone's files, and `GET /v1/me/events` for the desktop app.
  * Global, so those modules reach the notifier without importing this one (it imports several of
- * them). The instructions module fills InstructionLayers.
+ * them). The instructions module fills InstructionLayers; memory and skills set their AgentFileSections.
  */
 @Global()
 @Module({
   imports: [WorkspacesModule, SharingModule, WorkspaceMapModule, RunsModule, TasksModule, ToolRulesModule, AgentSettingsModule, PluginsModule, SecretsModule],
   controllers: [AgentFilesController, MeEventsController],
-  providers: [MeEventsHub, AgentFilesNotifier, InstructionLayers, AccessFactsService, AgentFilesService],
+  providers: [MeEventsHub, AgentFilesNotifier, InstructionLayers, AgentFileSections, AccessFactsService, AgentFilesService],
   // MeEventsHub: agent connections and approvals publish their events for the app there too.
-  exports: [AgentFilesNotifier, MeEventsHub, InstructionLayers],
+  exports: [AgentFilesNotifier, MeEventsHub, InstructionLayers, AgentFileSections],
 })
 export class AgentFilesModule {}

@@ -5,6 +5,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { convertDocument } from './convert.js';
 import { extractDocument } from './extract.js';
 import { DocumentError } from './formats.js';
+import { UploadRefused, unpackZip } from '../../skills/lib/skill-upload.js';
 import type { WorkerAnswer, WorkerJob, WorkerResult } from './worker-jobs.js';
 
 async function work(job: WorkerJob): Promise<WorkerResult> {
@@ -13,6 +14,13 @@ async function work(job: WorkerJob): Promise<WorkerResult> {
       return extractDocument(job.format, job.bytes, job.name, job.options, job.mode);
     case 'convert':
       return convertDocument(job);
+    case 'unpack_skills':
+      try {
+        return { files: unpackZip(job.bytes) };
+      } catch (error) {
+        // The upload's own words: a known refusal, said to the person as it is.
+        throw error instanceof UploadRefused ? new DocumentError(error.message) : error;
+      }
     case 'spin':
       for (;;) {
         // Never ends: the deadline stops the thread.

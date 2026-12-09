@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import type { ConvertJob, Converted } from '../lib/convert.js';
 import { DocumentError, LIMITS, type ReadFormat } from '../lib/formats.js';
 import type { ReadAnswer, ReadMode, ReadOptions } from '../lib/read-types.js';
+import type { UploadedFile } from '../../skills/lib/skill-upload.js';
 import type { WorkerAnswer, WorkerJob, WorkerResult } from '../lib/worker-jobs.js';
 
 /** Who is waiting: a tool call (an agent waits for it) goes before search indexing. */
@@ -72,6 +73,12 @@ export class DocumentWorkers implements OnModuleDestroy {
 
   convert(job: ConvertJob): Promise<Converted> {
     return this.run({ op: 'convert', ...job }, 'tool') as Promise<Converted>;
+  }
+
+  /** A `.zip` of skills unpacked in a worker's thread (contracts/skills.md, "Imports"); a refusal is a DocumentError. */
+  unpackSkills(bytes: Uint8Array): Promise<{ files: UploadedFile[] }> {
+    const owned = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes);
+    return this.run({ op: 'unpack_skills', bytes: owned }, 'tool') as Promise<{ files: UploadedFile[] }>;
   }
 
   /** Runs one job in a thread of its own, once a slot is free. */

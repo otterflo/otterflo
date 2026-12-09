@@ -27,6 +27,7 @@ import { RunSweeps } from './services/run-sweeps.js';
 import { RunCascades } from './services/run-cascades.js';
 import { RunFields } from './services/run-fields.js';
 import { RunEventListeners } from './services/run-event-listeners.js';
+import { RunStepHooks } from './services/run-step-hooks.js';
 import { WaitingRuns } from './services/waiting-runs.js';
 import { RunStreamsService } from './services/run-streams.service.js';
 import { RunContextParts } from './services/run-context-parts.js';
@@ -113,6 +114,8 @@ import { SeatsModule } from '../seats/seats.module.js';
     RunCascades,
     RunFields,
     RunEventListeners,
+    // The skills module hears a step as it starts (contracts/skills.md, '"Used skill" steps').
+    RunStepHooks,
     WaitingRuns,
     // A task's file deleted stops the runs going on it, a lead's agents with it (contracts/agent-swarms.md, "Stopping").
     DeletedTaskRuns,
@@ -136,6 +139,7 @@ import { SeatsModule } from '../seats/seats.module.js';
     RunCascades,
     RunFields,
     RunEventListeners,
+    RunStepHooks,
     WaitingRuns,
     // Review all counts a run's changes its run-ended hook hasn't counted yet (contracts/agent-swarms.md).
     RunChangesService,

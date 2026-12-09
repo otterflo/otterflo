@@ -24,6 +24,7 @@ import { type InstructionToolset, registerInstructionTools } from '../../instruc
 import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-tools.js';
 import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
 import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
+import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -108,6 +109,8 @@ export function createMcpServer(
   helpers?: HelperToolset,
   /** ask_person, ask_to_merge and close_card, for runs (contracts/agent-swarms.md, "Asking the person: decision cards"). */
   decisions?: () => DecisionToolset,
+  /** list_skills and use_skill, and save_skill and delete_skill when agents may change skills (contracts/skills.md). */
+  skills?: { toolset: () => SkillToolset; saves: boolean },
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -242,6 +245,8 @@ export function createMcpServer(
   if (helpers) registerHelperTools(server, helpers, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // ask_person, ask_to_merge and close_card (contracts/agent-swarms.md, "Asking the person: decision cards").
   if (decisions) registerDecisionTools(server, decisions, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // list_skills, use_skill, save_skill and delete_skill (contracts/skills.md, "Using a skill").
+  if (skills) registerSkillTools(server, skills.toolset, tools, skills.saves);
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   if (gate) applyGate(tools, gate);

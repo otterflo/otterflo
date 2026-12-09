@@ -33,4 +33,13 @@ export class AgentFilesDto {
 
   @ApiProperty({ type: [AgentFileDto] })
   files: AgentFileDto[];
+
+  @ApiPropertyOptional({
+    type: 'array',
+    items: { type: 'object' },
+    description:
+      "The person's skills, copied by the app into the root's .claude/skills/<name>/ and .agents/skills/<name>/ (contracts/skills.md, \"On a Mac\"): " +
+      '`{ id, name, title, scope, where, path, workspace, skillMd, files: [{ path, nodeId, version, size, content? }] }`. Left out when skills can\'t be read right now: the app keeps the copies it has.',
+  })
+  skills?: unknown[];
 }

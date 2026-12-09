@@ -93,6 +93,9 @@ import { StandingLeadsService } from '../../swarms/services/standing-leads.servi
 import { localCaller, runCaller } from '../../swarms/lib/helper-caller.js';
 import { isPlanPath, mayBePlanPath } from '../../swarms/lib/plan-file.js';
 import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
+import { SKILL_TOOL_NAMES } from '../../skills/lib/skill-tools.js';
+import { SkillToolsService } from '../../skills/services/skill-tools.service.js';
+import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
@@ -255,6 +258,9 @@ export class McpController {
     private readonly helperTools: HelperToolsService,
     private readonly standingLeads: StandingLeadsService,
     private readonly decisionCards: DecisionCardsService,
+    // The skill tools (contracts/skills.md, "Using a skill"), and Settings › Skills for whether agents change skills.
+    private readonly skillTools: SkillToolsService,
+    private readonly skillSettings: SkillsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -374,6 +380,8 @@ export class McpController {
       const membership = await this.access.membership(actor, actor.apiKey!.workspaceId);
       return workspaceLinks(this.env.WEB_URL, membership.workspace.slug);
     });
+    // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
+    const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
       () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
@@ -497,6 +505,19 @@ export class McpController {
               github: { actor, workspaceId: actor.apiKey!.workspaceId, agent: { id: agent.id, name: agent.name }, device: null, run, team },
             })
         : undefined,
+      // The skill tools: a run's skills are the ones it got at its start; writes go through its own storage token.
+      {
+        toolset: () =>
+          this.skillTools.for({
+            actor,
+            agent,
+            run,
+            storage: async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)),
+            signal: hangUp.signal,
+            saves: skillSaves,
+          }),
+        saves: skillSaves,
+      },
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.

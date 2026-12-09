@@ -309,6 +309,8 @@ export interface RunContext {
    * AGENTS.md (contracts/builtin-agent.md, "Run file"), or null.
    */
   guide: RunContextExtras['guide'];
+  /** The skills copied into a coding agent's own skills folder (contracts/skills.md, "In a sandbox"), from RunContextParts. */
+  skills: RunContextExtras['skills'];
   /**
    * The run's session, whose sandbox it works in (contracts/agent-runs.md, "Sessions"). A remote
    * runner's run has one only on a runner whose heartbeat says `sessions: true`.

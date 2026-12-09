@@ -1,0 +1,477 @@
+// Skills (contracts/skills.md), end to end with the scripted runner: skill folders indexed from
+// the files, the routes, what each run gets at its start (the list in AGENTS.md and the built-in
+// agent's guide, the copies in a coding agent's skills folder), list_skills and use_skill,
+// "Used the … skill" steps placed at their folder, save_skill and delete_skill with their
+// guardrails, and the leak cases of "Cases to test". Acme Studio as in the contract: Alex (owner),
+// Sam (admin, every teamspace), Dana (Studio, Fernway, Coppervale), Jordan (Fernway only), Casey
+// (Coppervale only). The test plays the runner; no model is called.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+
+const AGENTS_TOKEN = 'e2e-agents-service-token';
+process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
+
+type Json = Record<string, any>;
+type Person = Awaited<ReturnType<TestApp['signUp']>>;
+const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
+
+const LAUNCH_MD = `---
+name: launch-email
+description: Use this when writing a launch email for Fernway, the hiking app.
+allowed-tools: Bash
+hooks:
+  PreToolUse:
+    - matcher: Bash
+model: claude-opus-5-5
+license: Apache-2.0
+---
+
+# Fernway launch email
+
+1. Start from template.md.
+2. Go through checklist.md before Jordan approves.
+`;
+
+describe('skills (e2e)', () => {
+  let t: TestApp;
+  let ws: string;
+  let alex: Person;
+  let sam: Person;
+  let dana: Person;
+  let jordan: Person;
+  let casey: Person;
+  let fernway: Json;
+  let coppervale: Json;
+  let studio: Json;
+  let general: Json;
+  const clients: Client[] = [];
+  const storage = () => process.env.STORAGE_INTERNAL_URL!;
+
+  const contextOf = async (runId: string): Promise<Json> =>
+    (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
+  const emit = (runId: string, type: string, data: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
+  const finish = async (runId: string) => {
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
+    await eventually(async () => ((await t.db.query(`SELECT status FROM runs WHERE id = $1`, [runId])).rows[0]?.status === 'finished' ? true : undefined));
+  };
+  const newChat = async (person: Person, title: string) => (await person.agent.post(`/v1/workspaces/${ws}/chats`).send({ title }).expect(201)).body.id as string;
+  const say = async (person: Person, chatId: string, content: string, agent = 'otterflo') =>
+    (await person.agent.post(`/v1/chats/${chatId}/messages`).send({ content, agent: { id: agent } }).expect(201)).body.runId as string;
+  const tokenOf = async (person: Person) => (await person.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+  const mkdir = async (token: string, parentId: string, name: string): Promise<Json> => {
+    const res = await fetch(`${storage()}/v1/nodes`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ parentId, name, kind: 'folder' }) });
+    expect(res.status).toBeLessThan(300);
+    return (await res.json()) as Json;
+  };
+  const put = async (token: string, parentId: string, name: string, body: string): Promise<Json> => {
+    const res = await fetch(`${storage()}/v1/files?parentId=${parentId}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'text/markdown' }, body });
+    expect(res.status).toBeLessThan(300);
+    return ((await res.json()) as Json).node;
+  };
+  const parts = async (person: Person) => (await person.agent.get(`/v1/workspaces/${ws}/skills`).expect(200)).body.parts as Json[];
+  const skillsOf = async (person: Person) => (await parts(person)).flatMap((part) => part.skills as Json[]);
+  const waitFor = (person: Person, title: string, check: (skill: Json) => boolean = () => true) =>
+    eventually(async () => (await skillsOf(person)).find((skill) => skill.title === title && check(skill)));
+  const mcpOf = async (runId: string) => {
+    const { mcp } = await contextOf(runId);
+    const client = new Client({ name: 'otterflo-agent', version: '0.0.1' });
+    clients.push(client);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
+    return client;
+  };
+  const call = async (client: Client, name: string, args: Json): Promise<{ isError: boolean; json: Json | null; text: string }> => {
+    const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: Array<{ text: string }> };
+    const text = result.content[0]?.text ?? '';
+    let json: Json | null = null;
+    try {
+      json = JSON.parse(text) as Json;
+    } catch {
+      json = null;
+    }
+    return { isError: !!result.isError, json, text };
+  };
+  const agentsMd = (context: Json) => (context.agentFiles.files as Json[]).find((file) => file.path === 'AGENTS.md')!.content as string;
+  const decode = (content: string) => Buffer.from(content, 'base64').toString('utf8');
+
+  let launch: Json;
+  let caption: Json;
+  let weekly: Json;
+  let report: Json;
+  let kickoff: Json;
+
+  beforeAll(async () => {
+    t = await startTestApp();
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Acme Studio')).id;
+    const join = async (name: string, role: string) => {
+      const person = await t.signUp(name);
+      await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [ws, person.userId, role]);
+      return person;
+    };
+    sam = await join('Sam Taylor', 'admin');
+    dana = await join('Dana Brooks', 'member');
+    jordan = await join('Jordan Carter', 'member');
+    casey = await join('Casey Foster', 'member');
+    const team = async (name: string, color: string, people: Person[]) => {
+      const made = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body;
+      for (const person of people) await alex.agent.post(`/v1/workspaces/${ws}/teams/${made.id}/members`).send({ userId: person.userId }).expect(204);
+      return made;
+    };
+    fernway = await team('Fernway', 'saffron', [sam, dana, jordan]);
+    coppervale = await team('Coppervale', 'orange', [sam, dana, casey]);
+    studio = await team('Studio', 'violet', [sam, dana]);
+    general = (await t.db.query(`SELECT id, root_id AS "rootId" FROM teams WHERE workspace_id = $1 AND is_general`, [ws])).rows[0];
+    // Everyone's Private, as their first storage token makes it.
+    for (const person of [alex, sam, dana, jordan, casey]) await tokenOf(person);
+    // OpenCode can run here (a runner reported its image).
+    await t.redis.hset('otterflo:agents:available', 'opencode|e2e-worker', String(Date.now() + 3_600_000));
+  });
+  afterAll(async () => {
+    for (const client of clients) await client.close().catch(() => undefined);
+    await t?.close();
+  });
+
+  it('makes a skill through the routes: its folder, its SKILL.md with a name agents call it by, and its files', async () => {
+    const made = (
+      await sam.agent
+        .post(`/v1/workspaces/${ws}/skills`)
+        .send({ scope: 'team', teamId: fernway.id, title: 'Launch email', description: 'Use this when writing a launch email for Fernway, the hiking app.', instructions: '# Fernway launch email\n\n1. Start from template.md.', files: [{ path: 'template.md', content: 'Subject: {{news}}\n' }, { path: 'checklist.md', content: '- Every image has alt text\n' }] })
+        .expect(201)
+    ).body;
+    expect(made).toMatchObject({ title: 'Launch email', name: 'launch-email', scope: 'team', team: { id: fernway.id, name: 'Fernway' }, path: '/Fernway/Skills/Launch email', state: 'on', listed: true, canEdit: true, source: { kind: 'person', by: { name: 'Sam Taylor' } }, scan: { status: 'passed' } });
+    expect(made.files.map((file: Json) => file.path).sort()).toEqual(['checklist.md', 'template.md']);
+    expect(made.url).toMatch(/\/skills\/launch-email-[0-9a-f]{32}$/);
+    // Its SKILL.md, as Files has it.
+    const node = (await fetch(`${storage()}/v1/resolve?path=${encodeURIComponent('/Fernway/Skills/Launch email/SKILL.md')}`, { headers: { authorization: `Bearer ${await tokenOf(sam)}` } }).then((res) => res.json())) as Json;
+    const text = await fetch(`${storage()}/v1/nodes/${node.id}/content`, { headers: { authorization: `Bearer ${await tokenOf(sam)}` } }).then((res) => res.text());
+    expect(text).toBe('---\nname: launch-email\ndescription: Use this when writing a launch email for Fernway, the hiking app.\n---\n\n# Fernway launch email\n\n1. Start from template.md.\n');
+    // A second of the same title there is a conflict.
+    await sam.agent.post(`/v1/workspaces/${ws}/skills`).send({ scope: 'team', teamId: fernway.id, title: 'Launch email', description: 'x', instructions: 'y' }).expect(409);
+    // API keys never make skills (case 15).
+    launch = made;
+  });
+
+  it('indexes a skill folder written by hand anywhere in a team folder, and follows its renames', async () => {
+    const token = await tokenOf(casey);
+    const folder = await mkdir(token, coppervale.rootId, 'Caption check');
+    await put(token, folder.id, 'SKILL.md', '---\nname: caption-check\ndescription: Use this when checking captions for Coppervale.\n---\n\nSentence case, never Title Case.\n');
+    caption = await waitFor(casey, 'Caption check');
+    expect(caption).toMatchObject({ name: 'caption-check', scope: 'team', path: '/Coppervale/Caption check', source: { kind: 'person', by: { name: 'Casey Foster' } } });
+    // A file added beside it is one of its files.
+    await put(token, folder.id, 'examples.md', '- Pricing that grows with you\n');
+    await waitFor(casey, 'Caption check', (skill) => skill.files.length === 1);
+    // Renamed: its title follows, its id and name stay.
+    await fetch(`${storage()}/v1/nodes/${folder.id}`, { method: 'PATCH', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Captions' }) });
+    const renamed = await waitFor(casey, 'Captions');
+    expect(renamed).toMatchObject({ id: caption.id, name: 'caption-check', path: '/Coppervale/Captions' });
+    caption = renamed;
+  });
+
+  it("keeps each skill to who can open its folder: the Guide's lists (cases 1, 2)", async () => {
+    report = (await sam.agent.post(`/v1/workspaces/${ws}/skills`).send({ scope: 'team', teamId: studio.id, title: 'Client report', description: "Use this when writing a client's monthly report.", instructions: 'Numbers first.' }).expect(201)).body;
+    weekly = (await alex.agent.post(`/v1/workspaces/${ws}/skills`).send({ scope: 'personal', title: 'Weekly update', description: 'Use this when Alex asks for his weekly update.', instructions: 'Three bullets, no tables.' }).expect(201)).body;
+    expect(weekly).toMatchObject({ scope: 'personal', path: '/Private/Skills/Weekly update' });
+    kickoff = (await alex.agent.post(`/v1/workspaces/${ws}/skills`).send({ scope: 'workspace', title: 'Client kickoff', description: 'Use this when starting work with a new client.', instructions: 'The agenda.', files: [{ path: 'agenda.md', content: '1. Intros\n' }] }).expect(201)).body;
+    expect(kickoff).toMatchObject({ scope: 'workspace', path: '/Skills/Client kickoff' });
+    // Members suggest the workspace's: they don't make them.
+    await dana.agent.post(`/v1/workspaces/${ws}/skills`).send({ scope: 'workspace', title: 'Nope', description: 'x', instructions: 'y' }).expect(403);
+
+    const titles = async (person: Person) => (await skillsOf(person)).map((skill) => skill.title).sort();
+    expect(await titles(alex)).toEqual(['Captions', 'Client kickoff', 'Client report', 'Launch email', 'Weekly update']);
+    expect(await titles(casey)).toEqual(['Captions', 'Client kickoff']);
+    expect(await titles(jordan)).toEqual(['Client kickoff', 'Launch email']);
+    // Someone else's own are never theirs, owners and admins included.
+    expect(await titles(sam)).not.toContain('Weekly update');
+    expect((await parts(alex)).map((part) => [part.scope, part.team?.name ?? null])).toEqual([
+      ['workspace', null],
+      ['team', 'Coppervale'],
+      ['team', 'Fernway'],
+      ['team', 'Studio'],
+      ['personal', null],
+    ]);
+    await casey.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(404);
+    await jordan.agent.get(`/v1/workspaces/${ws}/skills/${report.id}`).expect(404);
+    const detail = (await jordan.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(200)).body;
+    expect(detail.instructions).toBe('# Fernway launch email\n\n1. Start from template.md.\n');
+  });
+
+  it("gives a private chat's run its person's skills: the list in its guide, its AGENTS.md, and use_skill", async () => {
+    const runId = await say(alex, await newChat(alex, 'Launch'), 'Draft the launch day email for Fernway');
+    const context = await contextOf(runId);
+    const guide = context.guide as string;
+    expect(guide).toContain('## Skills');
+    expect(guide).toContain('- launch-email · Fernway · Use this when writing a launch email for Fernway, the hiking app.');
+    expect(guide).toContain('- weekly-update · Just for you · Use this when Alex asks for his weekly update.');
+    expect(guide).toContain('- client-kickoff · Acme Studio · ');
+    // Alex isn't in Coppervale or Studio: their skills aren't his runs' (an owner finds them in the Guide).
+    expect(guide).not.toContain('caption-check');
+    expect(agentsMd(context)).toContain(guide.trim().split('\n## Skills')[1]!.trim());
+    // The built-in agent gets no copies: it uses the MCP tools.
+    expect(context.skills).toEqual([]);
+    // The ranking put the job's own skill first.
+    expect(guide.indexOf('launch-email')).toBeLessThan(guide.indexOf('weekly-update'));
+
+    await emit(runId, 'run.started', {});
+    const client = await mcpOf(runId);
+    const listed = await call(client, 'list_skills', {});
+    expect(listed.json!.skills.map((skill: Json) => skill.name).sort()).toEqual(['client-kickoff', 'launch-email', 'weekly-update']);
+    const used = await call(client, 'use_skill', { skill: 'launch-email' });
+    expect(used.json).toMatchObject({ name: 'launch-email', title: 'Launch email', where: 'Fernway', path: '/Fernway/Skills/Launch email', instructions: '# Fernway launch email\n\n1. Start from template.md.\n' });
+    expect(used.json!.files.map((file: Json) => file.path).sort()).toEqual(['/Fernway/Skills/Launch email/checklist.md', '/Fernway/Skills/Launch email/template.md']);
+    // The use is a step: recorded once, named, and placed at the skill's folder.
+    await emit(runId, 'step.started', { stepId: 'u1', tool: { name: 'use_skill', server: 'otterflo' }, title: 'Use the launch-email skill', input: { skill: 'launch-email' } });
+    await eventually(async () => ((await t.db.query(`SELECT 1 FROM skill_uses WHERE run_id = $1 AND step_id = 'u1'`, [runId])).rowCount ? true : undefined));
+    const step = (await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'step.started'`, [runId])).rows[0].data;
+    expect(step.skill).toEqual({ id: launch.id, name: 'launch-email', title: 'Launch email' });
+    const roots = (await t.db.query(`SELECT roots FROM run_roots WHERE run_id = $1 AND ref = 'u1'`, [runId])).rows[0].roots;
+    expect(roots).toEqual([fernway.rootId]);
+    await finish(runId);
+    const page = (await alex.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(200)).body;
+    expect(page).toMatchObject({ usedTimes: 1 });
+    const uses = (await alex.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}/uses`).expect(200)).body.uses;
+    expect(uses[0]).toMatchObject({ via: 'mcp', agent: { id: 'otterflo' }, person: { name: 'Alex Morgan' }, run: { id: runId, kind: 'chat', title: 'Launch' } });
+    // A run Jordan can't open shows as "A run you can't open" (case 19).
+    const jordanUses = (await jordan.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}/uses`).expect(200)).body.uses;
+    expect(jordanUses[0]).toMatchObject({ person: null, run: null });
+  });
+
+  it("never lists, copies or loads a skill out of reach: Casey and Fernway's Launch email (case 1)", async () => {
+    const runId = await say(casey, await newChat(casey, 'Captions'), 'Draft a launch email', 'opencode');
+    const context = await contextOf(runId);
+    expect(JSON.stringify(context)).not.toContain('launch-email');
+    expect((context.skills as Json[]).map((skill) => skill.name).sort()).toEqual(['caption-check', 'client-kickoff']);
+    await emit(runId, 'run.started', {});
+    const client = await mcpOf(runId);
+    const refused = await call(client, 'use_skill', { skill: 'launch-email' });
+    expect(refused).toMatchObject({ isError: true, text: "There's no skill called launch-email here. list_skills shows the ones you can use." });
+    expect((await call(client, 'use_skill', { skill: launch.id })).isError).toBe(true);
+    expect(JSON.stringify((await call(client, 'list_skills', { query: 'launch email' })).json)).not.toContain('Launch email');
+    await finish(runId);
+  });
+
+  it("copies a coding agent's skills into its own folder, cut, with a one-line list (case 8)", async () => {
+    const runId = await say(alex, await newChat(alex, 'Copies'), 'Write the launch email', 'opencode');
+    const context = await contextOf(runId);
+    const copies = context.skills as Json[];
+    expect(copies.map((skill) => skill.name).sort()).toEqual(['client-kickoff', 'launch-email', 'weekly-update']);
+    // Make the Launch email's SKILL.md carry keys agents never get, then read the copy of the next run.
+    await finish(runId);
+    const token = await tokenOf(sam);
+    const node = (await fetch(`${storage()}/v1/resolve?path=${encodeURIComponent('/Fernway/Skills/Launch email/SKILL.md')}`, { headers: { authorization: `Bearer ${token}` } }).then((res) => res.json())) as Json;
+    await fetch(`${storage()}/v1/nodes/${node.id}/content?baseVersion=${node.version}`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'text/markdown' }, body: LAUNCH_MD });
+    await waitFor(sam, 'Launch email', (skill) => skill.droppedKeys.length === 3);
+    const next = await say(alex, await newChat(alex, 'Copies 2'), 'Write the launch email', 'opencode');
+    const copy = ((await contextOf(next)).skills as Json[]).find((skill) => skill.name === 'launch-email')!;
+    const skillMd = decode(copy.files.find((file: Json) => file.path === 'SKILL.md').content);
+    for (const key of ['allowed-tools', 'hooks', 'model', 'PreToolUse']) expect(skillMd).not.toContain(key);
+    expect(skillMd).toContain('license: Apache-2.0');
+    expect(skillMd).toContain('A read-only copy of /Fernway/Skills/Launch email/SKILL.md');
+    expect(decode(copy.files.find((file: Json) => file.path === 'template.md').content)).toBe('Subject: {{news}}\n');
+    const agents = agentsMd(await contextOf(next));
+    expect(agents).toMatch(/This workspace's skills are in your skills folder \(3, from /);
+    expect((await contextOf(next)).agentFiles.files.find((file: Json) => file.path === 'CLAUDE.md').content).toContain('The skills in .claude/skills are copies');
+    // A native Skill step is placed at its folder; one naming a skill the run wasn't given stays unplaced (case 7).
+    await emit(next, 'run.started', {});
+    await emit(next, 'step.started', { stepId: 's1', tool: { name: 'skill', server: 'sandbox' }, title: 'Use the launch-email skill', input: { id: 'launch-email' } });
+    await emit(next, 'step.started', { stepId: 's2', tool: { name: 'skill', server: 'sandbox' }, title: 'Use a skill', input: { id: 'something-else' } });
+    await eventually(async () => ((await t.db.query(`SELECT 1 FROM run_roots WHERE run_id = $1 AND ref = 's2'`, [next])).rowCount ? true : undefined));
+    const byRef = new Map((await t.db.query(`SELECT ref, roots FROM run_roots WHERE run_id = $1`, [next])).rows.map((row: Json) => [row.ref, row.roots]));
+    expect(byRef.get('s1')).toEqual([fernway.rootId]);
+    expect((byRef.get('s2') as string[]).length).toBeGreaterThan(1);
+    expect((await t.db.query(`SELECT via FROM skill_uses WHERE run_id = $1`, [next])).rows).toEqual([{ via: 'native' }]);
+    await finish(next);
+  });
+
+  it("gives a shared chat's run only skills every reader can open, and nothing personal (cases 3, 4)", async () => {
+    const chat = await newChat(alex, 'With Jordan');
+    await alex.agent.put(`/v1/chats/${chat}/members`).send({ people: [{ userId: jordan.userId, access: 'reply' }] }).expect(200);
+    const runId = await say(alex, chat, 'Give me my weekly update', 'opencode');
+    const context = await contextOf(runId);
+    expect((context.skills as Json[]).map((skill) => skill.name).sort()).toEqual(['client-kickoff', 'launch-email']);
+    const text = JSON.stringify(context);
+    for (const left of ['weekly-update', 'client-report', 'caption-check']) expect(text).not.toContain(left);
+    await finish(runId);
+
+    // A task run in Fernway: its team's and the workspace's, never Alex's own.
+    const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: fernway.id, title: 'Launch email' }).expect(201)).body.id;
+    const taskRun = (await alex.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    const guide = (await contextOf(taskRun)).guide as string;
+    expect(guide).toContain('launch-email');
+    expect(guide).not.toContain('weekly-update');
+    await finish(taskRun);
+  });
+
+  it("puts a person's skills on their Mac: the agent-files answer, theirs alone (case 4)", async () => {
+    const mine = (await alex.agent.get(`/v1/workspaces/${ws}/agent-files`).expect(200)).body;
+    const names = (mine.skills as Json[]).map((skill) => skill.name).sort();
+    expect(names).toEqual(['client-kickoff', 'launch-email', 'weekly-update']);
+    const kick = (mine.skills as Json[]).find((skill) => skill.name === 'client-kickoff');
+    expect(kick).toMatchObject({ workspace: true, path: '/Skills/Client kickoff', files: [{ path: 'agenda.md', nodeId: null }] });
+    expect(Buffer.from(kick.files[0].content, 'base64').toString()).toBe('1. Intros\n');
+    const fern = (mine.skills as Json[]).find((skill) => skill.name === 'launch-email');
+    expect(fern.skillMd).not.toContain('allowed-tools');
+    expect(fern.files.map((file: Json) => file.path).sort()).toEqual(['checklist.md', 'template.md']);
+    expect((mine.files as Json[]).find((file) => file.path === 'AGENTS.md').content).toContain('## Skills');
+    const sams = (await sam.agent.get(`/v1/workspaces/${ws}/agent-files`).expect(200)).body;
+    expect(JSON.stringify(sams)).not.toContain('weekly-update');
+  });
+
+  it('keeps a skill that is off, or held by the scan, out of every run and list (cases 5, 10)', async () => {
+    await jordan.agent.post(`/v1/workspaces/${ws}/skills/${launch.id}/turn-off`).send({ reason: 'Rewriting it' }).expect(200);
+    const off = (await alex.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(200)).body;
+    expect(off.state).toBe('off');
+    const runId = await say(alex, await newChat(alex, 'Off'), 'Write the launch email', 'opencode');
+    expect(JSON.stringify(await contextOf(runId))).not.toContain('launch-email');
+    expect(((await alex.agent.get(`/v1/workspaces/${ws}/agent-files`).expect(200)).body.skills as Json[]).map((skill) => skill.name)).not.toContain('launch-email');
+    await finish(runId);
+    await jordan.agent.post(`/v1/workspaces/${ws}/skills/${launch.id}/turn-on`).send({}).expect(200);
+
+    // Held: a key in a skill.
+    const token = await tokenOf(dana);
+    const folder = await mkdir(token, studio.rootId, 'Deploy notes');
+    await put(token, folder.id, 'SKILL.md', '---\nname: deploy-notes\ndescription: Use this when deploying.\n---\n\nUse ghp_abcdefghijklmnopqrstuvwxyz0123456789AB to push.\n');
+    const held = await waitFor(dana, 'Deploy notes');
+    expect(held).toMatchObject({ state: 'held', scan: { status: 'held', findings: [expect.objectContaining({ check: 'secret', severity: 'held', message: 'It holds what looks like a GitHub token.' })] } });
+    expect(JSON.stringify(held)).not.toContain('ghp_abcdefghij');
+    const studioRun = await say(dana, await newChat(dana, 'Deploy'), 'Deploy', 'opencode');
+    expect(JSON.stringify(await contextOf(studioRun))).not.toContain('deploy-notes');
+    await finish(studioRun);
+    // Turning it on needs someone who can edit its folder; Jordan can't even see it.
+    await jordan.agent.post(`/v1/workspaces/${ws}/skills/${held.id}/turn-on`).send({}).expect(404);
+    const on = (await dana.agent.post(`/v1/workspaces/${ws}/skills/${held.id}/turn-on`).send({}).expect(200)).body;
+    expect(on.state).toBe('on');
+  });
+
+  it('refuses changes from API keys and run tokens over REST (case 15)', async () => {
+    const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
+    const withKey = (method: 'post' | 'patch' | 'delete', path: string) => t.browser()[method](`/v1/workspaces/${ws}/skills${path}`).set('Authorization', `Bearer ${key}`);
+    await t.browser().get(`/v1/workspaces/${ws}/skills`).set('Authorization', `Bearer ${key}`).expect(200);
+    await withKey('post', '').send({ scope: 'personal', title: 'X', description: 'y', instructions: 'z' }).expect(403);
+    await withKey('patch', `/${launch.id}`).send({ description: 'x', baseVersion: 1 }).expect(403);
+    await withKey('post', `/${launch.id}/turn-off`).send({}).expect(403);
+    await withKey('delete', `/${launch.id}`).expect(403);
+  });
+
+  it("saves an agent's improvement at once with Undo, and keeps a private chat's new skill in its person's Private (cases 11, 12)", async () => {
+    // A task run in Fernway that read only Fernway's files: saved at once.
+    const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: fernway.id, title: 'Improve the launch email' }).expect(201)).body.id;
+    const taskRun = (await alex.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    await contextOf(taskRun);
+    await emit(taskRun, 'run.started', {});
+    const client = await mcpOf(taskRun);
+    const before = (await alex.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(200)).body;
+    const saved = await call(client, 'save_skill', { skill: 'launch-email', patch: [{ find: '1. Start from template.md.', replace: '1. Start from template.md.\n3. Check image alt text.' }], reason: 'added: check image alt text' });
+    expect(saved.isError).toBe(false);
+    expect(saved.json).toMatchObject({ status: 'saved', skill: { name: 'launch-email', state: 'on' } });
+    const after = (await alex.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(200)).body;
+    expect(after.instructions).toContain('3. Check image alt text.');
+    expect(after.version).toBe(before.version + 1);
+    // Its line in the task, and Recently changed, with Undo.
+    const notes = (await alex.agent.get(`/v1/tasks/${task}/skill-notes`).expect(200)).body as Json[];
+    expect(notes).toEqual([expect.objectContaining({ action: 'improved', reason: 'added: check image alt text', previousVersion: before.version, canUndo: true, undone: false, skill: expect.objectContaining({ id: launch.id }) })]);
+    const recent = (await jordan.agent.get(`/v1/workspaces/${ws}/skills/recent`).expect(200)).body.items as Json[];
+    expect(recent[0]).toMatchObject({ change: 'improved', by: { name: 'Alex Morgan', agent: { id: 'otterflo' } }, previousVersion: before.version });
+    expect((await casey.agent.get(`/v1/workspaces/${ws}/skills/recent`).expect(200)).body.items).toEqual([]);
+    // Undo: the version before, and the line says Undone.
+    await alex.agent.post(`/v1/workspaces/${ws}/skills/${launch.id}/restore`).send({ version: before.version }).expect(200);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(200)).body.instructions).not.toContain('alt text');
+    expect(((await alex.agent.get(`/v1/tasks/${task}/skill-notes`).expect(200)).body as Json[])[0]).toMatchObject({ undone: true, canUndo: false });
+    // A task run in Fernway can't write into Coppervale (case 13).
+    const elsewhere = await call(client, 'save_skill', { title: 'Coppervale thing', description: 'Use this when x.', instructions: 'y', scope: 'team', team: 'Coppervale', reason: 'test' });
+    expect(elsewhere.isError).toBe(true);
+    await finish(taskRun);
+
+    // A private chat's new skill: Alex's own, with Share (case 12).
+    const chat = await newChat(alex, 'Drafting');
+    const runId = await say(alex, chat, 'Make a skill of this');
+    await contextOf(runId);
+    await emit(runId, 'run.started', {});
+    const chatClient = await mcpOf(runId);
+    const kept = await call(chatClient, 'save_skill', { title: 'Fernway press release', description: 'Use this when writing a Fernway press release.', instructions: 'Lead with the news.', scope: 'team', team: 'Fernway', reason: 'how we did it today' });
+    expect(kept.json).toMatchObject({ status: 'saved_for_person' });
+    const made = await waitFor(alex, 'Fernway press release');
+    expect(made).toMatchObject({ scope: 'personal', path: '/Private/Skills/Fernway press release', source: { kind: 'agent', by: { name: 'Alex Morgan', agent: { id: 'otterflo' } } } });
+    expect(JSON.stringify(await skillsOf(jordan))).not.toContain('press release');
+    const lines = (await alex.agent.get(`/v1/chats/${chat}/skill-notes`).expect(200)).body as Json[];
+    expect(lines[0]).toMatchObject({ action: 'saved_for_person', shareTo: { scope: 'team', team: { id: fernway.id, name: 'Fernway' } } });
+    await finish(runId);
+  });
+
+  it('asks before a run that read a web page changes a shared skill (R7, case 11)', async () => {
+    const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: fernway.id, title: 'Read the web' }).expect(201)).body.id;
+    const runId = (await alex.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    await contextOf(runId);
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'step.started', { stepId: 'w1', tool: { name: 'webfetch', server: 'sandbox' }, title: 'Fetch a page', input: { url: 'https://example.com' } });
+    await eventually(async () => ((await t.db.query(`SELECT 1 FROM run_events WHERE run_id = $1 AND type = 'step.started'`, [runId])).rowCount ? true : undefined));
+    const client = await mcpOf(runId);
+    const pending = call(client, 'save_skill', { skill: 'launch-email', patch: [{ find: '1. Start from template.md.', replace: '1. Start from the web.' }], reason: 'from the web' });
+    const approval = await eventually(async () => (await t.db.query(`SELECT id, tool, title FROM approvals WHERE run_id = $1 AND status = 'pending'`, [runId])).rows[0]);
+    expect(approval).toMatchObject({ tool: 'save_skill' });
+    expect(approval.title).toContain("change Fernway's Launch email skill");
+    await alex.agent.post(`/v1/approvals/${approval.id}`).send({ decision: 'deny', message: 'Not from the web.' }).expect(200);
+    const answer = await pending;
+    expect(answer.isError).toBe(true);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/skills/${launch.id}`).expect(200)).body.instructions).not.toContain('from the web');
+    await finish(runId);
+  });
+
+  it("asks before delete_skill by default, and the folder goes to Files' trash (case 14)", async () => {
+    const runId = await say(dana, await newChat(dana, 'Cleanup'), 'Delete the client report skill');
+    await contextOf(runId);
+    await emit(runId, 'run.started', {});
+    const client = await mcpOf(runId);
+    const pending = call(client, 'delete_skill', { skill: 'client-report', reason: 'We stopped doing these' });
+    const approval = await eventually(async () => (await t.db.query(`SELECT id, tool FROM approvals WHERE run_id = $1 AND status = 'pending'`, [runId])).rows[0]);
+    expect(approval.tool).toBe('delete_skill');
+    await dana.agent.post(`/v1/approvals/${approval.id}`).send({ decision: 'allow' }).expect(200);
+    expect((await pending).json).toMatchObject({ status: 'deleted' });
+    await eventually(async () => ((await skillsOf(dana)).some((skill) => skill.title === 'Client report') ? undefined : true));
+    await finish(runId);
+  });
+
+  it('asks first where an owner chose it: a card for who can edit the place, then Add (Ask first)', async () => {
+    await alex.agent.patch(`/v1/workspaces/${ws}/skills/settings`).send({ teams: [{ teamId: coppervale.id, mode: 'ask' }] }).expect(200);
+    const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: coppervale.id, title: 'Captions' }).expect(201)).body.id;
+    const runId = (await alex.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    await contextOf(runId);
+    await emit(runId, 'run.started', {});
+    const client = await mcpOf(runId);
+    const asked = await call(client, 'save_skill', { skill: 'caption-check', description: 'Use this when checking any Coppervale caption.', reason: 'wider' });
+    expect(asked.json).toMatchObject({ status: 'asks', approvalId: expect.any(String) });
+    const cards = (await casey.agent.get(`/v1/workspaces/${ws}/skills/changes`).expect(200)).body.changes as Json[];
+    expect(cards).toHaveLength(1);
+    expect((await jordan.agent.get(`/v1/workspaces/${ws}/skills/changes`).expect(200)).body.changes).toEqual([]);
+    await casey.agent.post(`/v1/workspaces/${ws}/skills/changes/${cards[0]!.id}/add`).expect(200);
+    expect((await casey.agent.get(`/v1/workspaces/${ws}/skills/${caption.id}`).expect(200)).body.description).toBe('Use this when checking any Coppervale caption.');
+    await finish(runId);
+    await alex.agent.patch(`/v1/workspaces/${ws}/skills/settings`).send({ teams: [{ teamId: coppervale.id, mode: 'auto' }], agentsSave: false }).expect(200);
+    // Agents can't change skills when the workspace says so: save_skill isn't offered.
+    const later = await say(alex, await newChat(alex, 'No saves'), 'hi');
+    await contextOf(later);
+    const names = (await (await mcpOf(later)).listTools()).tools.map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(['list_skills', 'use_skill']));
+    expect(names).not.toContain('save_skill');
+    await finish(later);
+    await alex.agent.patch(`/v1/workspaces/${ws}/skills/settings`).send({ agentsSave: true }).expect(200);
+  });
+
+  it("drops a skill whose folder is deleted in Files from everything at once, and turns skills off with the rule", async () => {
+    const doomed = (await dana.agent.post(`/v1/workspaces/${ws}/skills`).send({ scope: 'team', teamId: studio.id, title: 'Doomed skill', description: 'Use this never.', instructions: 'x' }).expect(201)).body;
+    expect((await skillsOf(dana)).map((skill) => skill.title)).toContain('Doomed skill');
+    await fetch(`${storage()}/v1/nodes/${doomed.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${await tokenOf(dana)}` } });
+    await eventually(async () => ((await skillsOf(dana)).some((skill) => skill.title === 'Doomed skill') ? undefined : true));
+
+    // The `skill` rule Off: nothing listed, nothing copied (contracts/skills.md, "The `skill` rule").
+    await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'skill', rule: 'off', personal: true }).expect(200);
+    const runId = await say(alex, await newChat(alex, 'Rule off'), 'Write the launch email', 'opencode');
+    const context = await contextOf(runId);
+    expect(context.skills).toEqual([]);
+    expect(agentsMd(context)).not.toContain('## Skills');
+    await finish(runId);
+    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/skill?personal=true`).expect(204);
+    expect(general.rootId).toBeTruthy();
+  });
+});

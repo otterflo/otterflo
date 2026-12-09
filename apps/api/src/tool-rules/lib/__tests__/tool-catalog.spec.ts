@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { rulesForMode } from '../../../runs/lib/run-modes.js';
 import {
   ALLOW_BY_DEFAULT,
   ASK_ONLY_TOOLS,
@@ -27,7 +28,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -92,6 +93,8 @@ describe('tool groups for the agent rules page', () => {
       ['update_chat', 'Chats'],
       ['delete_chat', 'Chats'],
       ['update_instructions', 'Change agent instructions'],
+      ['save_skill', 'Make and improve skills'],
+      ['delete_skill', 'Make and improve skills'],
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
       ['git_push', 'GitHub'],
@@ -128,6 +131,7 @@ describe('tool groups for the agent rules page', () => {
       'Routines',
       'Chats',
       'Change agent instructions',
+      'Make and improve skills',
       'Run shell commands',
       'Edit code',
       'GitHub',
@@ -138,7 +142,7 @@ describe('tool groups for the agent rules page', () => {
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -270,6 +274,7 @@ describe('tool groups for the agent rules page', () => {
       'create_routine',
       'update_routine',
       'update_instructions',
+      'save_skill',
       'comment_on_pull_request',
     ]);
     for (const tool of AUTO_BY_DEFAULT) if (tool !== 'comment_on_pull_request') expect(ALLOW_BY_DEFAULT.has(tool), tool).toBe(true);
@@ -278,6 +283,18 @@ describe('tool groups for the agent rules page', () => {
     for (const tool of ['delete_chat', 'merge_pull_request', 'use_secret', 'open_pull_request', 'comment_on_pull_request', 'git_force_push', 'linear_create_issue']) {
       expect(ruleForTool(tool, {}, false), tool).toBe('ask');
     }
+  });
+
+  it('uses skills under `skill`, saves them by default and asks before deleting one (contracts/skills.md, "The `skill` rule")', () => {
+    expect(ruleKeyOf('list_skills')).toBe('skill');
+    expect(ruleKeyOf('use_skill')).toBe('skill');
+    expect(ruleForTool(ruleKeyOf('use_skill'), {}, true)).toBe('allowed');
+    expect(ruleForTool(ruleKeyOf('use_skill'), { skill: 'ask' }, true)).toBe('ask');
+    expect(ruleForTool('save_skill', {}, false)).toBe('allowed');
+    expect(ruleForTool('delete_skill', {}, false)).toBe('ask');
+    // Ask before changes makes saving a skill ask again, as every change that can be undone.
+    expect(rulesForMode('ask_before_changes', {}).save_skill).toBe('ask');
+    expect(rulesForMode('ask_before_changes', {}).delete_skill).toBeUndefined();
   });
 
   it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {

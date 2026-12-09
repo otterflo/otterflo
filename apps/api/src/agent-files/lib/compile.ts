@@ -40,7 +40,28 @@ export interface CompileInput {
   instructions: InstructionSet;
   /** The inline workspace map as the map renders it (it starts with "# Workspace map"), or null when it can't be built. */
   map: string | null;
+  /** Sections other modules write, each with its `##` heading, placed after the instructions and before the map. */
+  sections?: GuideSections;
 }
+
+/**
+ * The sections after the instructions, in this order: memory's "What Otterflo remembers"
+ * (contracts/memory.md, "In AGENTS.md") and "Skills" (contracts/skills.md, "The list"). Each is
+ * Markdown with its own `##` heading, or null.
+ */
+export interface GuideSections {
+  memory?: string | null;
+  skills?: string | null;
+}
+
+/** The sections present, in their order. */
+export function extraSections(sections: GuideSections = {}): string[] {
+  return [sections.memory, sections.skills].filter((text): text is string => !!text?.trim()).map((text) => text.trim());
+}
+
+/** CLAUDE.md's line when the run or the folder has skill copies (contracts/skills.md, "On a Mac"). */
+export const SKILLS_CLAUDE_LINE =
+  '- The skills in .claude/skills are copies. Change a skill in its folder (its path is at the top of the copy) or with save_skill, never in .claude/skills.';
 
 const TOOLS_NOTE =
   "To change what agents are told, use the MCP tool update_instructions (personal notes: scope personal, applied at once; the team's or the workspace's: they ask first), or Settings › Agents. " +
@@ -164,8 +185,8 @@ export function instructionSections(instructions: InstructionSet): string[] {
  * of the run's AGENTS.md, by the same code, without the folder note and Your access, which
  * describe a sandbox the built-in agent doesn't have. Null when every layer is empty.
  */
-export function compileGuide(instructions: InstructionSet): string | null {
-  const sections = instructionSections(instructions);
+export function compileGuide(instructions: InstructionSet, extra: GuideSections = {}): string | null {
+  const sections = [...instructionSections(instructions), ...extraSections(extra)];
   return sections.length ? `${sections.join('\n\n')}\n` : null;
 }
 
@@ -177,6 +198,7 @@ export function compileAgentFiles(input: CompileInput): AgentFile[] {
     section('How this folder works', cut(folderNote(input.workspaceName, input.for), BUDGETS.note, '…')),
     section('Your access', cut(input.access, BUDGETS.access, '… (more with workspace_map, list_sources and list_plugins)')),
     ...instructionSections(input.instructions),
+    ...extraSections(input.sections),
   ];
 
   const map = input.map ? section('The workspace map', cut(mapBody(input.map), BUDGETS.map, '… (more with workspace_map)')) : null;
@@ -200,6 +222,7 @@ export function compileAgentFiles(input: CompileInput): AgentFile[] {
     "- Otterflo's tools are mcp__otterflo__* (the MCP server otterflo).",
     "- Never edit CLAUDE.md or AGENTS.md: Otterflo writes them, and they are read only.",
     '- To keep a note for later sessions, save it with update_instructions (scope: "personal"), not in these files.',
+    ...(input.sections?.skills?.trim() ? [SKILLS_CLAUDE_LINE] : []),
     '',
   ].join('\n');
   return [{ path: AGENTS_PATH, content: agents }, { path: CLAUDE_PATH, content: claude }, ...(mapFile ? [mapFile] : [])];
