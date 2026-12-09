@@ -31,6 +31,8 @@ import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { chatMembersQuery, renameChange } from "./api";
 import { ChatMenuItems, useChatActions } from "./chat-menu";
+import { SaveAsSkillDialog } from "@/features/skills/save-as-skill";
+import { SkillIcon } from "@/features/skills/skill-icon";
 import { firstName } from "./format";
 import { copyChatLink } from "./share-dialog";
 import { FileTabs } from "@otterflo/ui/components/file-tabs";
@@ -105,6 +107,8 @@ export function ChatHeader({
   // The reader's own session in the chat (W118): its marker, and Start fresh in the menu.
   const session = useSession(chatId ? { kind: "chat", chatId } : null, runActivity);
   const [startingFresh, setStartingFresh] = useState(false);
+  // Save as a skill (contracts/skills.md, "Save as a skill"): the chat's agent drafts it.
+  const [savingSkill, setSavingSkill] = useState(false);
   const actions = useChatActions(workspaceId, { onDeleted: () => onDeleted?.() });
   const close = useContext(ChatCloseContext);
   // A tab's Rename (./chat-tab-strip.tsx) asks for the field here.
@@ -176,6 +180,12 @@ export function ChatHeader({
           <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
           Copy link
         </DropdownMenuItem>
+        {chat && chat.id === chatId && chat.access !== "view" ? (
+          <DropdownMenuItem onClick={() => setSavingSkill(true)}>
+            <SkillIcon tone="plain" />
+            Save as a skill
+          </DropdownMenuItem>
+        ) : null}
         {session ? (
           <>
             <DropdownMenuSeparator />
@@ -233,6 +243,7 @@ export function ChatHeader({
             <WindowControlsSlot />
             {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
             {actions.dialog}
+            {chatId ? <SaveAsSkillDialog chatId={chatId} agentId={chat?.agentId ?? null} open={savingSkill} onOpenChange={setSavingSkill} /> : null}
           </>
         }
       >
@@ -283,6 +294,7 @@ export function ChatHeader({
       <WindowControlsSlot />
       {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
       {actions.dialog}
+            {chatId ? <SaveAsSkillDialog chatId={chatId} agentId={chat?.agentId ?? null} open={savingSkill} onOpenChange={setSavingSkill} /> : null}
     </header>
   );
 }

@@ -213,3 +213,22 @@ describe("anything else", () => {
     expect(partsText(["Read ", { text: "brand.md", path: "/Marketing/brand.md" }])).toBe("Read brand.md");
   });
 });
+
+describe("memory and skills", () => {
+  it("names recall by what it looked for, and remember by the fact", () => {
+    expect(names(otterflo("recall", "recall", { input: { query: "launch day" } }))).toEqual(['Recalling what Otterflo knows about "launch day"', 'Recalled what Otterflo knows about "launch day"']);
+    expect(names(otterflo("remember", "remember", { input: { text: "Launch day is December 29, 2026.", scope: "team" } }))).toEqual([
+      'Remembering "Launch day is December 29, 2026"',
+      'Remembered "Launch day is December 29, 2026"',
+    ]);
+    expect(many(otterflo("remember", "remember"), 2)).toBe("Remembered 2 things");
+  });
+
+  it("names use_skill as Claude Code's Skill, and the skill tools by the skill", () => {
+    expect(names(otterflo("use_skill", "use_skill", { input: { skill: "launch-email" } }))).toEqual(["Using the launch-email skill", "Used the launch-email skill"]);
+    expect(names(otterflo("list_skills", "list_skills"))).toEqual(["Looking through the skills", "Looked through the skills"]);
+    expect(names(otterflo("save_skill", "save_skill", { input: { skill: "launch-email", reason: "added an alt-text check" } }))).toEqual(["Saving the launch-email skill", "Saved the launch-email skill"]);
+    expect(names(otterflo("save_skill", "save_skill", { input: { title: "Launch email" } }))).toEqual(["Saving the Launch email skill", "Saved the Launch email skill"]);
+    expect(names(otterflo("delete_skill", "delete_skill", { input: { skill: "launch-email" } }))).toEqual(["Deleting the launch-email skill", "Deleted the launch-email skill"]);
+  });
+});
