@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/otterflo/otterflo/compare/v0.22.0...v0.22.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **desktop:** Windows and Linux installers build at a release's version ([#122](https://github.com/otterflo/otterflo/issues/122)) ([ccc53f3](https://github.com/otterflo/otterflo/commit/ccc53f30fc153aec5415c5d225836b91bcdb0a52))
+
 ## [0.22.0](https://github.com/otterflo/otterflo/compare/v0.21.3...v0.22.0) (2026-12-09)
 
 
