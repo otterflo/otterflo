@@ -165,6 +165,21 @@ function joinSoftBreaks(schema: Schema, node: JSONContent): JSONContent {
 }
 
 /**
+ * The document with its soft breaks joined, as a page loads now. A live room's document seeded
+ * before then keeps them as newlines; joined, its untouched blocks still match the baseline and
+ * keep their bytes, instead of being written again on the next save.
+ */
+function withSoftBreaksJoined(doc: PMNode, schema: Schema): PMNode {
+  let found = false;
+  doc.descendants((node) => {
+    if (found || node.type.spec.code) return false;
+    if (node.isText && node.text!.includes("\n")) found = true;
+    return !found;
+  });
+  return found ? schema.nodeFromJSON(joinSoftBreaks(schema, doc.toJSON() as JSONContent)) : doc;
+}
+
+/**
  * Markdown puts a lone image in its own paragraph; the paragraph parser unwraps it. Images are
  * inline here, so wrap any inline node that lands where blocks go.
  */
@@ -438,7 +453,7 @@ interface Piece {
 export function serializePage(baseline: PageBaseline, doc: PMNode, kit: MarkdownKit): string {
   const { source } = baseline;
   const next: PMNode[] = [];
-  doc.forEach((node) => next.push(node));
+  withSoftBreaksJoined(doc, kit.schema).forEach((node) => next.push(node));
   const old = baseline.nodes;
   const oldToNew = matchNodes(old, next);
   const newToOld = new Int32Array(next.length).fill(-1);

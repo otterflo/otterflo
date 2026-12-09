@@ -322,6 +322,14 @@ describe("soft breaks", () => {
     const edited = editNode(doc, 0)!;
     expect(serialize(source, doc, edited)).toBe(wrapped.replace("A long line, so this\n  folder wraps here.", "A long line, so this folder wraps here. edited"));
   });
+
+  it("in a document loaded before they joined (a live room's saved one) still keep the file's bytes", () => {
+    const { source, doc } = open(wrapped);
+    const json = JSON.stringify(doc.toJSON()).replace("so this folder", "so this\\nfolder").replace("item that wraps", "item that\\nwraps");
+    const older = kit.schema.nodeFromJSON(JSON.parse(json) as JSONContent);
+    expect(older.textContent).toContain("so this\nfolder");
+    expect(serialize(source, doc, older)).toBe(wrapped);
+  });
 });
 
 describe("escapeMarkdownText", () => {
