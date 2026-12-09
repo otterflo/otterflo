@@ -192,3 +192,20 @@ export function patchInstructions(body: string, patch: ReadonlyArray<{ find: str
   }
   return { body: out };
 }
+
+/** File names a skill's own files never take: files Otterflo or agents read as more than a skill's file. */
+const RESERVED_FILE_NAMES = new Set(['skill.md', 'memory.md', 'project.md', 'agents.md', 'claude.md', 'design.json', '.mcp.json']);
+/** Folders a skill's files are never in: agents' and Otterflo's own configuration, and git's. */
+const RESERVED_FOLDER_NAMES = new Set(['.claude', '.agents', '.opencode', '.codex', '.otterflo', '.git']);
+
+/**
+ * Whether a path inside a skill's folder is one save_skill never writes (security review
+ * 2026-12-08): a second SKILL.md, a MEMORY.md or project.md (what Otterflo remembers, and the
+ * project marker that makes a MEMORY.md one), instructions (AGENTS.md, CLAUDE.md) that agents load
+ * for the folder, a design's manifest, an MCP server list, or anything in an agent's own folder.
+ */
+export function isReservedSkillFile(path: string): boolean {
+  const segments = path.split('/').filter(Boolean);
+  if (!segments.length) return false;
+  return RESERVED_FILE_NAMES.has(segments.at(-1)!.toLowerCase()) || segments.some((segment) => RESERVED_FOLDER_NAMES.has(segment.toLowerCase()));
+}

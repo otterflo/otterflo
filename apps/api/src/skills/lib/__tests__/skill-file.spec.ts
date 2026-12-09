@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
-import { COPIED_KEYS, editSkillFile, materializedSkillFile, newSkillFile, parseSkillFile, patchInstructions, triggerText } from '../skill-file.js';
+import { COPIED_KEYS, editSkillFile, isReservedSkillFile, materializedSkillFile, newSkillFile, parseSkillFile, patchInstructions, triggerText } from '../skill-file.js';
 
 const LAUNCH = `---
 name: launch-email
@@ -174,5 +174,19 @@ describe('what Otterflo writes', () => {
     expect(patchInstructions('a b c', [{ find: 'b', replace: 'B' }])).toEqual({ body: 'a B c' });
     expect(patchInstructions('a b b', [{ find: 'b', replace: 'B' }])).toHaveProperty('error');
     expect(patchInstructions('a b c', [{ find: 'z', replace: 'Z' }])).toHaveProperty('error');
+  });
+});
+
+// Security review 2026-12-08: save_skill's files never make a folder a project, a memory, more
+// instructions, or an agent's configuration.
+describe('files a skill never holds', () => {
+  it('refuses marker, memory, instruction and agent configuration files, in any case and folder', () => {
+    for (const path of ['SKILL.md', 'nested/skill.md', 'MEMORY.md', 'notes/Memory.md', 'project.md', 'AGENTS.md', 'docs/CLAUDE.md', 'design.json', '.mcp.json', '.claude/settings.json', 'x/.agents/skills/y/a.md', '.opencode/opencode.json', '.git/config', '.codex/config.toml']) {
+      expect(isReservedSkillFile(path), path).toBe(true);
+    }
+  });
+
+  it("leaves a skill's own files alone", () => {
+    for (const path of ['template.md', 'checklist.md', 'scripts/send.sh', 'assets/logo.svg', 'docs/memory-notes.md', 'claude-tips.md']) expect(isReservedSkillFile(path), path).toBe(false);
   });
 });

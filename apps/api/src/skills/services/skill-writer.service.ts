@@ -7,7 +7,7 @@ import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import { nameForFirstTitle, nameFrom, uniqueName } from '../lib/names.js';
-import { editSkillFile, newSkillFile, parseSkillFile, patchInstructions, SKILL_FILE } from '../lib/skill-file.js';
+import { editSkillFile, isReservedSkillFile, newSkillFile, parseSkillFile, patchInstructions, SKILL_FILE } from '../lib/skill-file.js';
 import { SKILL_LIMITS, type SkillRow, type SkillScope } from '../lib/skill-types.js';
 import { SkillIndexService } from './skill-index.service.js';
 import { SkillStorageService } from './skill-storage.service.js';
@@ -148,7 +148,7 @@ export class SkillWriterService {
     if (Buffer.byteLength(skillMd) > 64 * 1024) throw invalid('SKILL.md holds at most 64 KiB.');
     const extra = (content.files ?? []).map((file) => {
       const path = cleanSkillPath(file.path);
-      if (!path || path.toLowerCase() === 'skill.md') throw invalid(`${file.path} isn't a file a skill can hold.`);
+      if (!path || isReservedSkillFile(path)) throw invalid(`${file.path} isn't a file a skill can hold.`);
       return { path, content: typeof file.content === 'string' ? Buffer.from(file.content) : file.content };
     });
     if (extra.length > SKILL_LIMITS.files) throw invalid(`A skill holds at most ${SKILL_LIMITS.files} files besides SKILL.md.`);
@@ -268,7 +268,7 @@ export class SkillWriterService {
     const next = this.edited(current.text, skill, change, name);
     const extra = (change.files ?? []).map((file) => {
       const path = cleanSkillPath(file.path);
-      if (!path || path.toLowerCase() === 'skill.md') throw invalid(`${file.path} isn't a file a skill can hold.`);
+      if (!path || isReservedSkillFile(path)) throw invalid(`${file.path} isn't a file a skill can hold.`);
       return { path, content: typeof file.content === 'string' ? Buffer.from(file.content) : file.content };
     });
     const renamed = change.title !== undefined && folderNameOf(change.title) !== skill.title && skill.frontMatter.title === undefined ? folderNameOf(change.title) : null;
