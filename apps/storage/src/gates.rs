@@ -171,6 +171,12 @@ impl Rate {
     }
 }
 
+impl Default for CommitGates {
+    fn default() -> Self {
+        Self::new(CommitLimits::default())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,11 +210,5 @@ mod tests {
         }
         drop(turn);
         assert!(gates.try_enter(ws, 100).is_ok());
-    }
-}
-
-impl Default for CommitGates {
-    fn default() -> Self {
-        Self::new(CommitLimits::default())
     }
 }

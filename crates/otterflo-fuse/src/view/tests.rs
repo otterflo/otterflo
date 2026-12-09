@@ -1030,20 +1030,20 @@ async fn the_view_reports_each_root_it_touched_once_and_open_files_every_time() 
     assert!(h.view.take_roots().is_empty());
 
     h.view.list_path("/Marketing").await.unwrap();
-    assert_eq!(h.view.take_roots(), [marketing.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&marketing));
     assert!(h.view.take_roots().is_empty(), "each root once");
 
     // A read touches its root, even when it comes from what was listed before.
     h.view.read_path("/Finance/q4.csv").await.unwrap();
-    assert_eq!(h.view.take_roots(), [finance.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&finance));
     h.view.read_path("/Marketing/plan.md").await.unwrap();
-    assert_eq!(h.view.take_roots(), [marketing.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&marketing));
 
     // A file kept open counts at every ask: the kernel can read it again without the view.
     let q4 = h.view.resolve("/Finance/q4.csv").await.unwrap();
     let opened = h.view.open_file(q4, OpenMode::Read).await.unwrap();
-    assert_eq!(h.view.take_roots(), [finance.clone()]);
-    assert_eq!(h.view.take_roots(), [finance.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&finance));
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&finance));
     h.view.release(opened.fh);
     assert!(h.view.take_roots().is_empty());
 
@@ -1052,7 +1052,7 @@ async fn the_view_reports_each_root_it_touched_once_and_open_files_every_time() 
         .write_path("/Marketing/launch/notes.md", b"more notes\n")
         .await
         .unwrap();
-    assert_eq!(h.view.take_roots(), [marketing.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&marketing));
 }
 
 #[tokio::test]
@@ -1065,7 +1065,11 @@ async fn a_refused_check_touches_nothing() {
         .set_roots(Some(json!({ marketing.clone(): ["list"] })));
     let view = h.remount().await;
     let plan = view.resolve("/Marketing/plan.md").await.unwrap();
-    assert_eq!(view.take_roots(), [marketing.clone()], "the lookup in it");
+    assert_eq!(
+        view.take_roots(),
+        std::slice::from_ref(&marketing),
+        "the lookup in it"
+    );
     assert_eq!(
         view.open_file(plan, OpenMode::Read)
             .await
