@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 
 // The files Otterflo writes for agents at a drive's top (contracts/agents-anywhere.md, "The
-// generated files", "Locking and restoring"): AGENTS.md, CLAUDE.md, .otterflo/MAP.md and each
+// generated files", "Locking and restoring"): AGENTS.md, CLAUDE.md, the workspace's MEMORY.md
+// (contracts/memory.md, "The workspace's file"), .otterflo/MAP.md and each
 // connected agent's pointer file (`.mcp.json`, `.codex/config.toml`, …). The app writes them into
 // `Drives/<domain id>/generated/` in the App Group, with their record
 // (`.otterflo-sync/generated.json`), and signals the working set; here they become items at the
@@ -29,7 +30,7 @@ public enum GeneratedIds {
     /// Every path the app writes today, and their folders: a working set that was told of one
     /// hears when it goes, even from an extension that started since.
     public static let known: [String] = [
-        "AGENTS.md", "CLAUDE.md", ".otterflo", ".otterflo/MAP.md", ".mcp.json", ".codex", ".codex/config.toml",
+        "AGENTS.md", "CLAUDE.md", "MEMORY.md", ".otterflo", ".otterflo/MAP.md", ".mcp.json", ".codex", ".codex/config.toml",
         ".cursor", ".cursor/mcp.json", ".gemini", ".gemini/settings.json", "opencode.json", ".agents",
         ".agents/mcp_config.json", ".kiro", ".kiro/settings", ".kiro/settings/mcp.json",
     ]

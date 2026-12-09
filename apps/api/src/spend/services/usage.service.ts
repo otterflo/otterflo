@@ -80,7 +80,17 @@ export class UsageService {
        GROUP BY a."user_id", u."name", u."email"`,
       [workspaceId, month, own ? actor.userId : null],
     );
-    const usage = withAnswers(summarize(rows, { month: monthKey(month), own, viewer: actor.userId }), answers);
+    // Memory's extraction calls, beside search answers (contracts/memory.md, "Cost").
+    const extractions: AnswerRow[] = await this.dataSource.query(
+      `SELECT a."user_id", COALESCE(NULLIF(u."name", ''), u."email") AS "person_name", count(*)::int AS "count",
+              COALESCE(sum(a."spent_cents"), 0) AS "spent_cents", COALESCE(sum(a."held_cents"), 0) AS "held_cents",
+              COALESCE(sum(a."input_tokens"), 0)::bigint AS "input_tokens", COALESCE(sum(a."output_tokens"), 0)::bigint AS "output_tokens"
+       FROM "memory_extractions" a LEFT JOIN "users" u ON u."id" = a."user_id"
+       WHERE a."workspace_id" = $1 AND a."month" = $2 AND ($3::uuid IS NULL OR a."user_id" = $3::uuid)
+       GROUP BY a."user_id", u."name", u."email"`,
+      [workspaceId, month, own ? actor.userId : null],
+    );
+    const usage = withAnswers(withAnswers(summarize(rows, { month: monthKey(month), own, viewer: actor.userId }), answers), extractions, 'memory');
     // A lead's row rolls up the runs its tree started (contracts/spend.md, "Usage").
     withTrees(usage, await this.trees(usage.topRuns.map((run) => run.runId)));
     // Otterflo's sandbox time, where this server counts it (contracts/run-locations.md, "What people see").
@@ -142,7 +152,7 @@ interface AnswerRow {
  * Adds a month's search answers to its usage (contracts/spend.md, "Search answers"): `answers`, and
  * their cost and tokens in the totals and their person's row, never in runs' counts. Exported for unit tests.
  */
-export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[]): UsageDto {
+export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[], line: 'answers' | 'memory' = 'answers'): UsageDto {
   const answers = { count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 };
   for (const row of rows) {
     const spent = Number(row.spent_cents);
@@ -168,7 +178,7 @@ export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[]): UsageD
     person.outputTokens += output;
   }
   usage.byPerson.sort((a, b) => b.costCents - a.costCents || b.runs - a.runs);
-  return { ...usage, answers };
+  return { ...usage, [line]: answers };
 }
 
 /** Adds a month's sandbox time to its usage: the month's seconds, and each group's. Exported for unit tests. */

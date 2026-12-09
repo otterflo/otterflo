@@ -27,8 +27,19 @@ export interface ModelRequest {
 
 const root = (url: string) => url.replace(/\/+$/, '');
 
+/**
+ * How a call's output is shaped, beyond the defaults: a temperature, and JSON in a schema, which
+ * the provider enforces where it can (Anthropic's `output_config.format`, Chat Completions'
+ * `response_format`). Search answers use neither; memory's extraction uses both.
+ */
+export interface RequestOptions {
+  temperature?: number;
+  json?: { name: string; schema: Record<string, unknown> };
+}
+
 /** The HTTP request for a call: streamed, the model named, the output capped. */
-export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MAX_OUTPUT_TOKENS): ModelRequest {
+export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MAX_OUTPUT_TOKENS, options: RequestOptions = {}): ModelRequest {
+  const temperature = options.temperature === undefined ? {} : { temperature: options.temperature };
   if (target.api === 'anthropic') {
     const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'text/event-stream', 'anthropic-version': '2023-06-01' };
     if (target.apiKey) headers['x-api-key'] = target.apiKey;
@@ -37,7 +48,15 @@ export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MA
     return {
       url: `${base.endsWith('/v1') ? base : `${base}/v1`}/messages`,
       headers,
-      body: JSON.stringify({ model: target.model, max_tokens: maxTokens, system: prompt.system, messages: prompt.messages, stream: true }),
+      body: JSON.stringify({
+        model: target.model,
+        max_tokens: maxTokens,
+        system: prompt.system,
+        messages: prompt.messages,
+        stream: true,
+        ...temperature,
+        ...(options.json ? { output_config: { format: { type: 'json_schema', schema: options.json.schema } } } : {}),
+      }),
     };
   }
   const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'text/event-stream' };
@@ -53,6 +72,8 @@ export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MA
       stream: true,
       stream_options: { include_usage: true },
       ...limit,
+      ...temperature,
+      ...(options.json ? { response_format: { type: 'json_schema', json_schema: { name: options.json.name, schema: options.json.schema, strict: true } } } : {}),
     }),
   };
 }

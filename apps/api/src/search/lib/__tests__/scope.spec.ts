@@ -14,7 +14,7 @@ describe('who finds what', () => {
       userId: 'u',
       all: false,
       roots: [GENERAL],
-      documentKinds: ['file', 'task', 'comment', 'chat', 'message'],
+      documentKinds: ['file', 'task', 'comment', 'run', 'chat', 'message'],
       chats: { kind: 'all' },
     });
     expect(readerScope({ userId: 'u', access: admin, kinds: ['chat'] })).toMatchObject({ all: true, documentKinds: ['chat', 'message'] });
@@ -24,7 +24,7 @@ describe('who finds what', () => {
     expect(readerScope({ userId: 'u', access: admin, team: { rootId: FINANCE, name: 'Finance' } })).toMatchObject({
       all: false,
       roots: [FINANCE],
-      documentKinds: ['file', 'task', 'comment'],
+      documentKinds: ['file', 'task', 'comment', 'run'],
       chats: { kind: 'none' },
     });
     // A team folder they can't open fails closed: an error, never the folder.
@@ -46,13 +46,13 @@ describe('who finds what', () => {
     expect(readerScope({ userId: 'u', access: member, run: { kind: 'chat', chatId: CHAT } })).toMatchObject({
       roots: [GENERAL],
       chats: { kind: 'one', chatId: CHAT },
-      documentKinds: ['file', 'task', 'comment', 'chat', 'message'],
+      documentKinds: ['file', 'task', 'comment', 'run', 'chat', 'message'],
     });
-    expect(readerScope({ userId: 'u', access: member, run: { kind: 'chat', chatId: null } }).documentKinds).toEqual(['file', 'task', 'comment']);
+    expect(readerScope({ userId: 'u', access: member, run: { kind: 'chat', chatId: null } }).documentKinds).toEqual(['file', 'task', 'comment', 'run']);
   });
 
   it('maps rows to the results they make', () => {
-    expect(['file', 'task', 'comment', 'chat', 'message'].map((kind) => resultKindOf(kind as never))).toEqual(['file', 'task', 'task', 'chat', 'chat']);
+    expect(['file', 'task', 'comment', 'run', 'chat', 'message'].map((kind) => resultKindOf(kind as never))).toEqual(['file', 'task', 'task', 'task', 'chat', 'chat']);
   });
 });
 

@@ -6,6 +6,7 @@ import { checkTaskText } from '../../tasks/lib/task-check.js';
 import { NOT_TEXT } from '../../tasks/lib/task-file.js';
 import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/lib/task-paths.js';
 import { teamFileRefusal } from '../../instructions/lib/team-file.js';
+import { memoryFileRefusal } from '../../memory/lib/memory-file-guard.js';
 import { holdsIconLine, ICON_KEPT_NOTE, keepIcon } from '../../item-icons/lib/keep-icon.js';
 import { checkImage, MAX_IMAGE_BYTES, maybeImage, sizeText } from './images.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
@@ -209,6 +210,8 @@ export class WorkspaceFiles {
     // A team folder's own AGENTS.md is its team's instructions: agents change it through update_instructions.
     const teamFile = teamFileRefusal(path);
     if (teamFile) throw new ToolError(teamFile);
+    // A memory file is what Otterflo remembers: agents change it through remember (contracts/memory.md).
+    await this.refuseMemoryFile(path);
     let text = typeof input.content === 'string' ? input.content : null;
     const { parent, name } = splitPath(path);
     const [existing, links] = await Promise.all([this.storage.resolve(path).catch((error) => explain(error, path)), linksFrom(this.links)]);
@@ -319,6 +322,7 @@ export class WorkspaceFiles {
     const path = normalizePath(input.path);
     const teamFile = teamFileRefusal(path);
     if (teamFile) throw new ToolError(teamFile);
+    await this.refuseMemoryFile(path);
     const node = await this.file(path);
     const restored = await this.storage.restore(node.id, input.version).catch((error) => explain(error, path));
     return {
@@ -327,6 +331,15 @@ export class WorkspaceFiles {
       restoredFrom: input.version,
       ...(await this.restoredProblem(restored.node, restored.version)),
     };
+  }
+
+  /** Throws the file tools' refusal for a memory file (contracts/memory.md, "Agents and the files"). */
+  private async refuseMemoryFile(path: string): Promise<void> {
+    const refusal = await memoryFileRefusal(path, async (folder) => {
+      const found = await this.storage.resolve(`${folder}/project.md`).catch(() => null);
+      return found?.kind === 'file';
+    });
+    if (refusal) throw new ToolError(refusal);
   }
 
   /** A file's latest text, for keeping its icon line; null when it isn't text or is too large to be a task file. */

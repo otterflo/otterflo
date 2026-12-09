@@ -38,6 +38,8 @@ export const RUN_EVENT_TYPES = [
   'view.roots',
   // The MCP server's: the app account a chat run's plugin call picked. Recorded, never sent to clients.
   'plugin.used',
+  // The MCP server's: what a run's `recall` returned, its share roots and chats (contracts/memory.md, "Hidden parts"). Recorded, never sent to clients.
+  'recall.used',
   'run.finished',
   'run.failed',
   'run.stopped',
@@ -59,7 +61,7 @@ export const RUN_EVENT_TYPES = [
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 
 /** Events the API keeps for itself: stored, in order, but never sent to clients. */
-export const INTERNAL_EVENT_TYPES: readonly string[] = ['view.roots', 'plugin.used'];
+export const INTERNAL_EVENT_TYPES: readonly string[] = ['view.roots', 'plugin.used', 'recall.used'];
 
 /** The events after which a run sends nothing more. */
 export const FINAL_EVENT_TYPES: readonly RunEventType[] = ['run.finished', 'run.failed'];

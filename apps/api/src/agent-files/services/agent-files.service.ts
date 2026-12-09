@@ -20,6 +20,7 @@ import { renderYourAccess } from '../lib/your-access.js';
 import { AccessFactsService, type FactsPerson } from './access-facts.service.js';
 import { AgentFilesNotifier } from './agent-files-notifier.service.js';
 import { InstructionLayers } from './instruction-layers.service.js';
+import { MemoryLayers } from './memory-layers.service.js';
 import { runShape } from '../../runs/lib/run-types.js';
 
 export type AgentFilesTarget = 'folder' | 'drive';
@@ -59,6 +60,7 @@ export class AgentFilesService implements OnModuleInit {
     private readonly facts: AccessFactsService,
     private readonly maps: WorkspaceMapService,
     private readonly layers: InstructionLayers,
+    private readonly memories: MemoryLayers,
     private readonly notifier: AgentFilesNotifier,
     private readonly contextParts: RunContextParts,
     private readonly runs: RunsService,
@@ -83,13 +85,17 @@ export class AgentFilesService implements OnModuleInit {
       this.maps.viewFor(workspace.id, actor.userId),
       this.notifier.generation(workspace.id, actor.userId),
     ]);
-    const instructions = await this.layers.for({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams });
+    const [instructions, memories] = await Promise.all([
+      this.layers.for({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams }),
+      this.memories.forPerson({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams }),
+    ]);
     const files = compileAgentFiles({
       workspaceName: workspace.name,
       for: { kind: 'device', personName: person.personName, device, target: query.target ?? 'folder' },
       access: renderYourAccess(gathered.facts),
       instructions,
       map: renderMap(view, TOP, { intro: [personIntro(workspace.name, person.personName, view.map.builtAt)] }),
+      memories,
     });
     return { generation, builtAt: new Date().toISOString(), files };
   }
@@ -119,7 +125,7 @@ export class AgentFilesService implements OnModuleInit {
         this.notifier.generation(run.workspaceId, run.startedBy),
       ]);
       const gathered = await this.facts.ofRun(person, { run, folder: taskFolder, narrowing, rules, remote: options.remote });
-      const [instructions, map] = await Promise.all([
+      const [instructions, map, memories] = await Promise.all([
         this.layers.for({ workspaceId: run.workspaceId, userId: run.startedBy, teams: gathered.instructionTeams }).catch((error: unknown): InstructionSet => {
           this.logger.warn(`Run ${run.id}: its instructions couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
           return NO_INSTRUCTIONS;
@@ -136,6 +142,15 @@ export class AgentFilesService implements OnModuleInit {
           folder: taskFolder,
           coding: run.agent.harness !== 'otterflo',
         }),
+        // What Otterflo remembers for this run (contracts/memory.md, "Which scopes a run reads").
+        this.memories.forRun({
+          workspaceId: run.workspaceId,
+          userId: run.startedBy,
+          run: { id: run.id, kind: run.kind, chatId: run.chatId ?? null, taskId: run.taskId ?? null, messageId: run.messageId ?? null, instruction: run.instruction },
+          teams: gathered.instructionTeams,
+          shared: !!narrowing?.shared,
+          taskFolder,
+        }),
       ]);
       const files = compileAgentFiles({
         workspaceName: row.workspace,
@@ -143,6 +158,7 @@ export class AgentFilesService implements OnModuleInit {
         access: renderYourAccess(gathered.facts),
         instructions,
         map,
+        memories,
       });
       return { files, generation };
     } catch (error) {

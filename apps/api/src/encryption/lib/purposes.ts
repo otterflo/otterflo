@@ -30,6 +30,8 @@ export const PURPOSES = {
   'github-setup-state': { legacy: deriveSetupStateKey },
   /** The MCP server's signed `requestState` for approval cards. */
   'mcp-request-state': { legacy: (secret: string) => createHmac('sha256', secret).update('otterflo:mcp:request-state').digest() },
+  /** Memory's fingerprints of facts (contracts/memory.md, "The index"), so tombstones never keep text. */
+  'memory-fingerprint': { legacy: (secret: string) => createHmac('sha256', secret).update('otterflo:memory:fingerprint').digest() },
   /**
    * The owner tags plugin accounts carry at Otterflo Cloud, before they were random ids kept in the
    * database (plugins/services/owner-tags.service.ts): only to store the tags already in use.

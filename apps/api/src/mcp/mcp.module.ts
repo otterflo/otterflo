@@ -1,4 +1,5 @@
 import { forwardRef, Module } from '@nestjs/common';
+import { MemoryModule } from '../memory/memory.module.js';
 import { PluginsModule } from '../plugins/plugins.module.js';
 import { RunnersModule } from '../runners/runners.module.js';
 import { GithubModule } from '../github/github.module.js';
@@ -34,7 +35,7 @@ import { DecisionCardsModule } from '../decision-cards/decision-cards.module.js'
  * for a few seconds between its calls (RunCallCache); rule changes (ToolRulesModule) apply at once.
  */
 @Module({
-  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule)],
+  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule), MemoryModule],
   controllers: [McpController],
   // McpConnectionsService: OAuth access tokens (contracts/agents-anywhere.md, "Tokens"); approvals publish on AgentFilesModule's MeEventsHub.
   providers: [McpSessionsService, McpApprovalsService, McpConnectionsService, RunScopeService, RunCallCache],

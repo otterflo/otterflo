@@ -10,7 +10,8 @@ export type ResultKind = (typeof RESULT_KINDS)[number];
 /** The rows each kind of result is made of. */
 export const DOCUMENT_KINDS_OF: Readonly<Record<ResultKind, readonly DocumentKind[]>> = {
   file: ['file'],
-  task: ['task', 'comment'],
+  // A task run's summary is found as its task (contracts/memory.md, "recall").
+  task: ['task', 'comment', 'run'],
   chat: ['chat', 'message'],
 };
 
@@ -97,6 +98,6 @@ export function readerScope(input: {
 /** The kind of result a row makes. */
 export function resultKindOf(kind: DocumentKind): ResultKind {
   if (kind === 'file') return 'file';
-  if (kind === 'task' || kind === 'comment') return 'task';
+  if (kind === 'task' || kind === 'comment' || kind === 'run') return 'task';
   return 'chat';
 }

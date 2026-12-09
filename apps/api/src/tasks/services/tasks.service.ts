@@ -61,6 +61,7 @@ import type {
   TaskSummaryDto,
   UpdateTaskDto,
 } from '../dto/tasks.dto.js';
+import { memoryActivity } from '../../memory/lib/memory-activity.js';
 
 /** Who is acting: a person, and the agent acting for them (MCP, agent runs), if any. */
 export interface Acting {
@@ -511,6 +512,8 @@ export class TasksService {
       }),
     );
     this.searchIndex.commentAdded(comment.id);
+    // A comment opens or moves on the task's memory window (contracts/memory.md, "Extraction").
+    memoryActivity.happened({ kind: 'comment', workspaceId: scope.workspaceId, taskId: row.task_id! });
     return toCommentDto(comment, await runLeads((sql, params) => this.comments.manager.query(sql, params), [comment.runId]));
   }
 

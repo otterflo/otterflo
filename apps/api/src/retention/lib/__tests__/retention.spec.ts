@@ -3,7 +3,16 @@ import { changedRows, cutoff, RETENTION } from '../retention.js';
 
 describe('retention', () => {
   it('keeps what the Privacy Policy says', () => {
-    expect(RETENTION).toEqual({ sessionDays: 90, lookupDays: 30, pluginActionDays: 90, pluginAskDays: 90 });
+    expect(RETENTION).toEqual({
+      sessionDays: 90,
+      lookupDays: 30,
+      pluginActionDays: 90,
+      pluginAskDays: 90,
+      memoryNoteDays: 90,
+      memoryDeclinedDays: 90,
+      memoryForgottenDays: 180,
+      memorySuggestionDays: 90,
+    });
   });
 
   it('counts back whole days', () => {

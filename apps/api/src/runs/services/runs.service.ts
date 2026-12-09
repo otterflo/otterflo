@@ -703,7 +703,8 @@ export class RunsService {
             // `view.roots`: what its workspace view touched (contracts/chat-sharing.md, "The workspace view").
             // `plugin.used`: the app accounts its calls picked (contracts/chat-sharing.md, "Plugins").
             // `run.woken`: what the agents it started used, carried in their results (contracts/chat-sharing.md, "Hidden parts").
-            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used', 'run.woken']) },
+            // `recall.used`: what its recall returned (contracts/memory.md, "Hidden parts").
+            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used', 'recall.used', 'run.woken']) },
             order: { seq: 'ASC' },
           })
         : Promise.resolve([]),

@@ -166,6 +166,17 @@ export const envSchema = z
      */
     ROUTINE_JITTER_SECONDS: z.coerce.number().int().min(0).max(3600).default(120),
     /**
+     * Memory (contracts/memory.md, "Settings"): the feature on this server; how long a chat or task
+     * stays quiet before extraction reads it, and the longest a window waits; the run-start budget
+     * in tokens; extraction calls a person's work may make a day; embeddings (phase 2, off).
+     */
+    MEMORY_ENABLED: flag(true),
+    MEMORY_QUIET_MINUTES: z.coerce.number().min(0).max(24 * 60).default(10),
+    MEMORY_MAX_WAIT_MINUTES: z.coerce.number().min(0).max(7 * 24 * 60).default(120),
+    MEMORY_LOAD_TOKENS: z.coerce.number().int().min(0).max(20_000).default(1500),
+    MEMORY_EXTRACTIONS_PER_PERSON_PER_DAY: z.coerce.number().int().min(0).max(10_000).default(40),
+    MEMORY_EMBEDDINGS: z.enum(['off', 'openai-compatible', 'otterflo-cloud']).default('off'),
+    /**
      * Development only: coding agent ids to treat as verified, comma-separated (`codex`), to try
      * an agent end to end before the registry marks it verified. Ignored when NODE_ENV is production.
      */

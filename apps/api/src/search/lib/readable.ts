@@ -15,7 +15,7 @@ const JSON_FILE = /\.json$/i;
  * messages in Markdown, a chat's title as it is.
  */
 export function formatOf(kind: DocumentKind, name: string | null): TextFormat {
-  if (kind === 'task' || kind === 'comment' || kind === 'message') return 'markdown';
+  if (kind === 'task' || kind === 'comment' || kind === 'message' || kind === 'run') return 'markdown';
   if (kind !== 'file' || !name) return 'plain';
   if (MARKDOWN_FILE.test(name)) return 'markdown';
   if (HTML_FILE.test(name)) return 'html';
