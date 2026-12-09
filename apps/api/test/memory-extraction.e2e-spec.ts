@@ -56,6 +56,7 @@ describe('memory extraction (e2e)', () => {
   let extraction: { tick(now?: Date): Promise<string[]> };
   let settings: { apply(workspaceId: string, userId: string, patch: Json): Promise<void> };
   let index: { fingerprint(text: string): string };
+  let windows: { open(workspaceId: string, window: { chatId?: string; taskId?: string }, at?: Date): Promise<boolean> };
 
   const join = async (person: Person, role: string) => {
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [ws, person.userId, role]);
@@ -134,9 +135,11 @@ describe('memory extraction (e2e)', () => {
     const { MemoryExtractionService } = await import('../src/memory/services/memory-extraction.service.js');
     const { MemorySettingsService } = await import('../src/memory/services/memory-settings.service.js');
     const { MemoryIndexService } = await import('../src/memory/services/memory-index.service.js');
+    const { MemoryWindowsService } = await import('../src/memory/services/memory-windows.service.js');
     extraction = t.app.get(MemoryExtractionService);
     settings = t.app.get(MemorySettingsService);
     index = t.app.get(MemoryIndexService);
+    windows = t.app.get(MemoryWindowsService);
   });
   afterAll(async () => {
     await t?.close();
@@ -193,6 +196,20 @@ describe('memory extraction (e2e)', () => {
     expect(mine().length).toBe(after + 1);
     expect(mine().at(-1)!.prompt).toContain('Hearth &amp; Co. pays by card.');
     expect(mine().at(-1)!.prompt).not.toContain('invoices on the 1st');
+  });
+
+  it('closes a window opened again with nothing new since it was read, without a call', async () => {
+    const chatId = await newChat(alex, 'Quiet');
+    const { runId } = await say(alex, chatId, 'Dana reviews client copy on Tuesdays.');
+    await finishRun(runId, { answer: 'Noted.' });
+    model.set(() => []);
+    await fire(`chat:${chatId}`);
+    const calls = model.calls.length;
+    // A run that ended after the read opens it again: nothing is new, so the next read closes it.
+    await windows.open(ws, { chatId });
+    await extraction.tick(LATER());
+    expect(await pending(`chat:${chatId}`)).toBeUndefined();
+    expect(model.calls.length).toBe(calls);
   });
 
   it("saves a chat's teamspace fact when everyone in the teamspace reads the chat, and replaces a changed fact (Past)", async () => {

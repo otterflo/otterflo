@@ -214,9 +214,13 @@ export class MemoryIndexService {
   async placeOf(workspaceId: string, rootId: string, nodeId: string, path: string): Promise<MemoryFilePlace | null> {
     const names = path.split('/').filter(Boolean);
     if (!names.length || !isMemoryFileName(names.at(-1)!)) return null;
+    // A person root is memory only while its person is a member: after they leave, a late change
+    // event never indexes their file again (contracts/memory.md, "Leaving the workspace").
     const rows: Array<{ team_id: string | null; user_id: string | null }> = await this.db.query(
       `SELECT (SELECT "id" FROM "teams" WHERE "workspace_id" = $1 AND "root_id" = $2) AS "team_id",
-              (SELECT "user_id" FROM "person_roots" WHERE "workspace_id" = $1 AND "root_id" = $2) AS "user_id"`,
+              (SELECT pr."user_id" FROM "person_roots" pr
+                WHERE pr."workspace_id" = $1 AND pr."root_id" = $2
+                  AND EXISTS (SELECT 1 FROM "workspace_members" m WHERE m."workspace_id" = pr."workspace_id" AND m."user_id" = pr."user_id")) AS "user_id"`,
       [workspaceId, rootId],
     );
     const teamId = rows[0]?.team_id ?? null;
@@ -247,7 +251,7 @@ export class MemoryIndexService {
     text: string | null,
     info: { version: number; seq?: number | null; author: IndexedAuthor | null; bytes: number; renamed?: ReadonlyMap<string, string> },
     manager?: EntityManager,
-  ): Promise<string> {
+  ): Promise<string | null> {
     // One transaction: a reader never sees a file's facts half replaced, and two writers of the
     // same file take turns on its row.
     if (!manager) return this.db.transaction((tx) => this.indexText(place, text, info, tx));
@@ -256,8 +260,10 @@ export class MemoryIndexService {
     const parsed = read ? parseMemoryFile(read.text).facts : [];
     const fileRows: Array<{ id: string }> = place.nodeId
       ? await manager.query(
+          // A person's file only while they are a member: one who left while it was read gets no row.
           `INSERT INTO "memory_files" ("workspace_id", "node_id", "root_id", "scope", "team_id", "project_id", "user_id", "path", "version", "event_seq", "bytes", "problem", "indexed_at")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+           SELECT $1::uuid, $2::uuid, $3::uuid, $4::text, $5::uuid, $6::uuid, $7::uuid, $8::text, $9::int, $10::bigint, $11::int, $12::text, now()
+           WHERE $4::text <> 'personal' OR EXISTS (SELECT 1 FROM "workspace_members" m WHERE m."workspace_id" = $1::uuid AND m."user_id" = $7::uuid)
            ON CONFLICT ("node_id") WHERE "node_id" IS NOT NULL DO UPDATE SET "root_id" = EXCLUDED."root_id", "scope" = EXCLUDED."scope", "team_id" = EXCLUDED."team_id",
              "project_id" = EXCLUDED."project_id", "user_id" = EXCLUDED."user_id", "path" = EXCLUDED."path", "version" = EXCLUDED."version",
              "event_seq" = COALESCE(EXCLUDED."event_seq", "memory_files"."event_seq"), "bytes" = EXCLUDED."bytes", "problem" = EXCLUDED."problem", "indexed_at" = now()
@@ -271,7 +277,8 @@ export class MemoryIndexService {
            RETURNING "id"`,
           [place.workspaceId, info.version, info.bytes, problem],
         );
-    const fileId = fileRows[0]!.id;
+    const fileId = fileRows[0]?.id;
+    if (!fileId) return null;
     const before: Array<{ memory_id: string; since: string; since_seen: boolean; added_by: IndexedAuthor | null; added_at: Date | null; source: SourceRef | null; confirmed_by: string[] }> =
       await manager.query(`SELECT "memory_id", "since"::text AS "since", "since_seen", "added_by", "added_at", "source", "confirmed_by" FROM "memory_facts" WHERE "file_id" = $1`, [fileId]);
     const known = new Map(before.map((row) => [row.memory_id, row]));

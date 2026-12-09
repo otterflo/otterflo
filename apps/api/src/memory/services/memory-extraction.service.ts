@@ -340,6 +340,11 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
       kept.push(row);
     }
     kept.reverse();
+    // Nothing since the watermark: a run that ended after the last read opened the window again.
+    // Nothing to read, and the window closes (`fire`).
+    if (!kept.length) {
+      return { workspaceId, chatId, taskId: null, items: [], until: since, place: { kind: 'none' }, said: { kind: 'chat', readers: [] }, where: '', teamId: null, people: [] };
+    }
     const readers = await this.audience.chatReaders(chatId);
     const owners = await this.accountOwners(kept.flatMap((row) => row.plugin_uses ?? []));
     const teams = await this.shareRoots.teams(workspaceId);
