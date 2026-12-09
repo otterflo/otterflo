@@ -62,7 +62,7 @@ The same box has a line for each agent, with **Copy**. Each one signs in the sam
 | Cursor | `{"mcpServers":{"otterflo":{"url":"<address>"}}}` in `~/.cursor/mcp.json` | Turn otterflo on in Cursor's MCP settings and sign in |
 | Gemini CLI | `gemini mcp add --transport http otterflo-acme <address>` | Run `/mcp auth otterflo-acme` in Gemini CLI |
 
-Settings also has OpenCode, Antigravity, Kiro and Grok Build. On a Mac with the [Otterflo app](mac-app.md), the **Agents** card in Settings › This Mac sets agents up for you, with nothing to sign in to.
+Settings also has OpenCode, Antigravity, Kiro and Grok Build. On a computer with the [Otterflo app](desktop-app.md), the **Agents** card in Settings › This computer sets agents up for you, with nothing to sign in to.
 
 ## With an API key instead
 

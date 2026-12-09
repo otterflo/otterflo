@@ -27,12 +27,12 @@ import { KeepAwakeControl } from "@/features/run-locations/keep-awake";
 import type { KeepAwake } from "@/features/run-locations/types";
 
 /*
- * D19: "Run my tasks on this Mac" on Settings › This Mac. Tasks and chats the person starts can
+ * D19: "Run my tasks on this computer" on Settings › This computer. Tasks and chats the person starts can
  * run here, with their own agent on their own plan: Claude Code or Codex, and Antigravity for
- * chats they type (contracts/desktop.md, "Run my tasks on this Mac"). Only they can send work
+ * chats they type (contracts/desktop.md, "Run my tasks on this computer"). Only they can send work
  * here; routines and teammates' requests never come.
  *
- * Install puts an agent's ACP adapter in the app's own folder when it isn't on this Mac, one row
+ * Install puts an agent's ACP adapter in the app's own folder when it isn't on this computer, one row
  * per agent. Antigravity's row turns it on after a notice, installs the pinned `agy` and signs in
  * with Google (antigravity-row.tsx). The plan's windows show as each agent reported them (Claude
  * Code in runs here, Codex when the app asks it, Antigravity's quota once it is reached), never
@@ -52,7 +52,7 @@ export function MacRunsCard({
   macRuns: MacRuns;
   workspaceId: string;
   userId: string;
-  /** This Mac's name, for the description while it is off. */
+  /** This computer's name, for the description while it is off. */
   device: string;
 }) {
   const queryClient = useQueryClient();
@@ -133,7 +133,7 @@ export function MacRunsCard({
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-foreground">Run my tasks on this Mac</span>
+            <span className="text-sm font-semibold text-foreground">Run my tasks on this computer</span>
             <span className="flex h-[18px] items-center rounded-[4px] bg-tint px-1.5 text-[11px] font-medium text-primary">New</span>
           </span>
           <span className="text-xs text-muted-foreground">{macRunsDescription(macRuns.name ?? device, macRuns)}</span>
@@ -142,7 +142,7 @@ export function MacRunsCard({
           checked={macRuns.on}
           disabled={busy || installing || !bridge}
           onCheckedChange={(on) => toggle(on)}
-          aria-label="Run my tasks on this Mac"
+          aria-label="Run my tasks on this computer"
         />
       </div>
       {offers.map((offer) => (
@@ -207,9 +207,9 @@ export function MacRunsCard({
             ))}
           </div>
           <div className="flex flex-col gap-[5px]">
-            <span className="text-xs text-muted-foreground">If this Mac sleeps</span>
+            <span className="text-xs text-muted-foreground">If this computer sleeps</span>
             <Select value={macRuns.whenAway} onValueChange={(value) => value && setWhenAway(value as WhenAway)} disabled={busy}>
-              <SelectTrigger aria-label="If this Mac sleeps" className="h-[26px] rounded-sm text-sm">
+              <SelectTrigger aria-label="If this computer sleeps" className="h-[26px] rounded-sm text-sm">
                 <SelectValue>{(value: WhenAway) => whenAwayLabel(value)}</SelectValue>
               </SelectTrigger>
               <SelectContent>

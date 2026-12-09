@@ -54,6 +54,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | The running stack, through nginx (needs `make up`) | `make smoke` |
 | Real runs in sandboxes against scripted models (needs the sandbox images and `make up`) | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke`, and Claude Code's: `docs/development.md`, "Tests with real sandboxes" |
 | The desktop app's Rust tests, on the Mac (its live checks use `make up`, and pass without it) | `cargo test --workspace --manifest-path apps/desktop/src-tauri/Cargo.toml` |
+| The desktop app on Windows and Linux: the same tests and clippy, and the sync engine's, on those systems (CI's `desktop` jobs run them on every pull request; its `desktop-installers` jobs build the unsigned installers) | `apps/desktop/README.md`, "Windows and Linux" |
 | The drive extension's Swift logic, on the Mac | `cd apps/desktop/macos/OtterfloDriveKit && swift test` |
 | The drive extension compiles, unsigned, on the Mac | `docs/development.md`, "The desktop app" |
 | The desktop release's Developer ID checks (profiles, entitlements, signatures) with stand-in profiles, on the Mac; nothing reaches Apple | `apps/desktop/macos/scripts/developer-id-check.sh` |

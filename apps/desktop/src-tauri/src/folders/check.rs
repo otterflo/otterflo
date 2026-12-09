@@ -102,13 +102,9 @@ pub struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// `~/Code/acme` for a folder in the home folder.
+    /// `~/Code/acme` for a folder in the home folder (the whole path on Windows).
     pub fn tilde(&self, path: &Path) -> String {
-        match path.strip_prefix(self.home) {
-            Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
-            Ok(rest) => format!("~/{}", rest.display()),
-            Err(_) => path.display().to_string(),
-        }
+        crate::platform::display_path(self.home, path)
     }
 }
 
@@ -120,13 +116,12 @@ pub fn check(path: &Path, cx: &Context) -> Result<Fit, Refusal> {
         return Err(anywhere());
     }
     let in_home = path.starts_with(cx.home) && path != cx.home;
-    let on_volume = path.starts_with("/Volumes") && path.components().count() >= 4;
-    if !in_home && !on_volume {
+    if !in_home && !on_volume(path, cx.home) {
         return Err(anywhere());
     }
     // Symbolic links resolved: `~/Otterflo/Acme` is a drive's folder in CloudStorage.
     let real = resolve(path);
-    let home = std::fs::canonicalize(cx.home).unwrap_or_else(|_| cx.home.to_path_buf());
+    let home = crate::platform::canonical(cx.home).unwrap_or_else(|_| cx.home.to_path_buf());
 
     if let Some((message, clash)) = synced_by(&real, &home, cx.icloud_desktop_documents) {
         return Err(Refusal { clash, ..Refusal::new("folder_synced", message) });
@@ -134,7 +129,7 @@ pub fn check(path: &Path, cx: &Context) -> Result<Fit, Refusal> {
     for other in cx.others {
         let theirs = resolve(&other.path);
         if real.starts_with(&theirs) || theirs.starts_with(&real) || path.starts_with(&other.path) || other.path.starts_with(path) {
-            return Err(Refusal::new("folder_nested", format!("{shown} overlaps the folder of {} on this Mac.", other.name)));
+            return Err(Refusal::new("folder_nested", format!("{shown} overlaps the folder of {} on this computer.", other.name)));
         }
     }
     if let Some(repo) = real.ancestors().skip(1).take_while(|dir| dir.starts_with(&home) && *dir != home).find(|dir| dir.join(".git").exists()) {
@@ -155,7 +150,7 @@ pub fn check(path: &Path, cx: &Context) -> Result<Fit, Refusal> {
     if real.join(WORK_DIR).exists() {
         return match Owner::read(&real) {
             Some(owner) if owner.workspace_id == cx.workspace_id && owner.user_id == cx.user_id => Ok(Fit::Resume),
-            _ => Err(Refusal::new("folder_taken", format!("{shown} is the folder of another workspace or sync on this Mac."))),
+            _ => Err(Refusal::new("folder_taken", format!("{shown} is the folder of another workspace or sync on this computer."))),
         };
     }
     let entries = std::fs::read_dir(&real).map_err(|_| Refusal::new("folder_refused", format!("Otterflo can't open {shown}.")))?;
@@ -177,12 +172,37 @@ pub fn check(path: &Path, cx: &Context) -> Result<Fit, Refusal> {
     Ok(if merge { Fit::Merge } else { Fit::Empty })
 }
 
+/// Whether `path` is on an external drive, in a folder of its own: `/Volumes/<name>/…` on a Mac;
+/// `/media/<user>/<name>/…`, `/run/media/<user>/<name>/…` or `/mnt/<name>/…` on Linux; on Windows
+/// any drive but the one the home folder is on (`D:\Code\acme`), never a drive's top folder or a
+/// network share.
+fn on_volume(path: &Path, home: &Path) -> bool {
+    let count = path.components().count();
+    match crate::platform::OS {
+        crate::platform::Os::Macos => path.starts_with("/Volumes") && count >= 4,
+        crate::platform::Os::Linux => {
+            ((path.starts_with("/media") || path.starts_with("/run/media")) && count >= if path.starts_with("/run") { 6 } else { 5 })
+                || (path.starts_with("/mnt") && count >= 4)
+        }
+        crate::platform::Os::Windows => {
+            let drive = |path: &Path| match path.components().next() {
+                Some(Component::Prefix(prefix)) => match prefix.kind() {
+                    std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => Some(letter.to_ascii_uppercase()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            matches!((drive(path), drive(home)), (Some(theirs), Some(home)) if theirs != home) && count >= 3
+        }
+    }
+}
+
 /// The path with symbolic links resolved: the nearest part that exists, then the rest as given.
 fn resolve(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut at = path;
     loop {
-        if let Ok(real) = std::fs::canonicalize(at) {
+        if let Ok(real) = crate::platform::canonical(at) {
             return missing.iter().rev().fold(real, |acc, part| acc.join(part));
         }
         match (at.file_name(), at.parent()) {
@@ -241,15 +261,68 @@ fn synced_by(real: &Path, home: &Path, icloud_desktop_documents: bool) -> Option
         if dir.join(".dropbox").exists() || dir.join(".dropbox.cache").exists() {
             return Some((format!("That folder is in Dropbox, {twice}"), Some(Clash::new("Dropbox", "That folder is in Dropbox"))));
         }
+        // Nextcloud's and ownCloud's sync clients keep their journal at the top of what they sync.
+        if std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name.starts_with(".sync_") && name.ends_with(".db")) || name == ".owncloudsync.log"
+            })
+        }) {
+            return Some((format!("That folder is in Nextcloud, {twice}"), Some(Clash::new("Nextcloud", "That folder is in Nextcloud"))));
+        }
+    }
+    if crate::platform::OS != crate::platform::Os::Macos {
+        return synced_folder_by_name(real, home).map(|app| (format!("That folder is in {app}, {twice}"), Some(Clash::new(&app, &format!("That folder is in {app}")))));
     }
     None
 }
 
+/// Windows and Linux: a folder inside one another sync app keeps, by the folder's name in the home
+/// folder (`~/Dropbox`, `C:\Users\alex\OneDrive - Acme`, `~/Google Drive`, `C:\Users\alex\iCloudDrive`),
+/// or OneDrive's own folders as Windows names them (`OneDrive`, `OneDriveCommercial`,
+/// `OneDriveConsumer`).
+fn synced_folder_by_name(real: &Path, home: &Path) -> Option<String> {
+    let onedrive = ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"]
+        .iter()
+        .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
+        .filter(|dir| dir.is_absolute())
+        .filter_map(|dir| crate::platform::canonical(&dir).ok().or(Some(dir)))
+        .any(|dir| real.starts_with(&dir));
+    if onedrive {
+        return Some("OneDrive".into());
+    }
+    let first = real.strip_prefix(home).ok()?.components().next()?.as_os_str().to_string_lossy().into_owned();
+    let lower = first.to_lowercase();
+    let app = if lower == "dropbox" || lower.starts_with("dropbox (") {
+        "Dropbox"
+    } else if lower == "onedrive" || lower.starts_with("onedrive - ") {
+        "OneDrive"
+    } else if lower == "google drive" || lower == "googledrive" || lower == "my drive" || lower == "insync" {
+        "Google Drive"
+    } else if lower == "icloud drive" || lower == "iclouddrive" {
+        "iCloud"
+    } else if lower == "box" || lower == "box sync" {
+        "Box"
+    } else if lower == "nextcloud" || lower == "owncloud" {
+        if lower == "nextcloud" { "Nextcloud" } else { "ownCloud" }
+    } else if lower == "mega" || lower == "megasync" {
+        "MEGA"
+    } else if lower == "pcloud drive" || lower == "pclouddrive" {
+        "pCloud"
+    } else {
+        return None;
+    };
+    Some(app.to_string())
+}
+
 /// Finder's flags for iCloud Drive's "Desktop & Documents Folders".
 pub async fn icloud_desktop_documents() -> bool {
+    if crate::platform::OS != crate::platform::Os::Macos {
+        return false;
+    }
     for key in ["FXICloudDriveDesktop", "FXICloudDriveDocuments"] {
         let output =
-            tokio::process::Command::new("/usr/bin/defaults").args(["read", "com.apple.finder", key]).stdin(std::process::Stdio::null()).output().await;
+            crate::platform::command("/usr/bin/defaults").args(["read", "com.apple.finder", key]).stdin(std::process::Stdio::null()).output().await;
         if output.is_ok_and(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "1") {
             return true;
         }
@@ -272,7 +345,7 @@ mod tests {
     impl Setup {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let home = std::fs::canonicalize(dir.path()).unwrap().join("alex");
+            let home = crate::platform::canonical(dir.path()).unwrap().join("alex");
             std::fs::create_dir_all(&home).unwrap();
             Self { _dir: dir, home, teams: vec!["General".into(), "Development".into()], others: vec![], icloud: false }
         }
@@ -309,6 +382,7 @@ mod tests {
         assert_eq!(s.check(&empty), Ok(Fit::Empty));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_with_other_files_is_refused() {
         let s = Setup::new();
@@ -338,6 +412,7 @@ mod tests {
         assert_eq!(s.code(&merge), "folder_taken");
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn outside_the_home_folder_and_the_home_folder_itself_are_refused() {
         let s = Setup::new();
@@ -349,6 +424,7 @@ mod tests {
         assert_eq!(s.check(&s.at("file.txt")).unwrap_err().message, "~/file.txt is a file. Pick a folder.");
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn other_syncs_are_refused_by_name() {
         let mut s = Setup::new();
@@ -375,6 +451,7 @@ mod tests {
         assert_eq!(s.check(&s.at("Code/acme")), Ok(Fit::Missing));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_clash_names_the_other_sync_in_a_short_line() {
         let mut s = Setup::new();
@@ -399,15 +476,17 @@ mod tests {
         assert_eq!(clash(&s.at("Code/site/acme"), &s), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn other_workspaces_folders_never_overlap() {
         let mut s = Setup::new();
         s.others.push(Place { name: "Kestrel Studio".into(), path: s.at("Code/kestrel") });
-        assert_eq!(s.check(&s.at("Code/kestrel/acme")).unwrap_err().message, "~/Code/kestrel/acme overlaps the folder of Kestrel Studio on this Mac.");
+        assert_eq!(s.check(&s.at("Code/kestrel/acme")).unwrap_err().message, "~/Code/kestrel/acme overlaps the folder of Kestrel Studio on this computer.");
         assert_eq!(s.code(&s.at("Code")), "folder_nested");
         assert_eq!(s.check(&s.at("Code/acme")), Ok(Fit::Missing));
     }
 
+    #[cfg(unix)]
     #[test]
     fn git_repos_are_refused_inside_and_as_the_folder() {
         let s = Setup::new();
@@ -417,5 +496,44 @@ mod tests {
             "~/Code/site is a git repo: git there would see the whole workspace. Pick a folder outside it."
         );
         assert_eq!(s.code(&s.at("Code/site")), "folder_in_repo");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn other_syncs_on_windows_and_linux_are_refused_by_name() {
+        let s = Setup::new();
+        let app = |path: &Path| s.check(path).unwrap_err().clash.map(|clash| clash.app);
+        for (folder, name) in [("Dropbox", "Dropbox"), ("OneDrive - Acme", "OneDrive"), ("Google Drive", "Google Drive"), ("iCloudDrive", "iCloud"), ("Nextcloud", "Nextcloud")] {
+            s.mkdir(folder);
+            assert_eq!(app(&s.at(folder).join("acme")).as_deref(), Some(name), "{folder}");
+        }
+        // Nextcloud's journal marks a folder of any name.
+        let synced = s.mkdir("Work files");
+        std::fs::write(synced.join(".sync_0a1b2c.db"), b"").unwrap();
+        assert_eq!(app(&s.at("Work files/acme")).as_deref(), Some("Nextcloud"));
+        // Names merely like them are fine.
+        assert_eq!(s.check(&s.at("Code/Dropbox notes")), Ok(Fit::Missing));
+        assert_eq!(s.check(&s.at("Otterflo/acme")), Ok(Fit::Missing));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn outside_the_home_folder_only_external_drives() {
+        let s = Setup::new();
+        assert_eq!(s.code(&s.home), "folder_refused");
+        assert_eq!(s.code(&s.home.join("Code").join("..").join("acme")), "folder_refused");
+        if cfg!(windows) {
+            assert!(on_volume(Path::new(r"D:\Code\acme"), Path::new(r"C:\Users\alex")));
+            assert!(!on_volume(Path::new(r"D:\"), Path::new(r"C:\Users\alex")));
+            assert!(!on_volume(Path::new(r"C:\Code\acme"), Path::new(r"C:\Users\alex")));
+            assert!(!on_volume(Path::new(r"\\server\share\acme"), Path::new(r"C:\Users\alex")));
+        } else {
+            assert_eq!(s.code(Path::new("/tmp/acme")), "folder_refused");
+            assert!(on_volume(Path::new("/media/alex/Backup/acme"), Path::new("/home/alex")));
+            assert!(on_volume(Path::new("/run/media/alex/Backup/acme"), Path::new("/home/alex")));
+            assert!(on_volume(Path::new("/mnt/data/acme"), Path::new("/home/alex")));
+            assert!(!on_volume(Path::new("/media/alex/Backup"), Path::new("/home/alex")));
+            assert!(!on_volume(Path::new("/mnt/data"), Path::new("/home/alex")));
+        }
     }
 }

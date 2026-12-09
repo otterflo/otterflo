@@ -36,12 +36,14 @@ import {
   type DesktopAgent,
   type MovedAgentFile,
 } from "./agents-model";
+import { revealLabel } from "./platform";
+import { useDesktopPlatform } from "./queries";
 
 /*
- * Settings › This Mac › Agents (contracts/agents-anywhere.md, "Connect, per agent"), in the
+ * Settings › This computer › Agents (contracts/agents-anywhere.md, "Connect, per agent"), in the
  * family of the Claude Code card: one row per agent Otterflo writes a pointer file for, whether
- * it is on this Mac, and its switch. On writes the agent's file (read only), which starts the
- * app's helper with a client made for this Mac: nothing to sign in to. Off removes the file and
+ * it is on this computer, and its switch. On writes the agent's file (read only), which starts the
+ * app's helper with a client made for this computer: nothing to sign in to. Off removes the file and
  * ends the client's connections. Files of the person's own that were in the way are kept in
  * .otterflo/your-files, and the card offers what to do with them.
  */
@@ -172,7 +174,7 @@ export function AgentsCard({
           className="flex h-9 items-center gap-1.5 border-t border-border px-4 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className={cn("size-3.5 transition-transform", more && "rotate-180")} />
-          {more ? "Fewer agents" : `${rows.more.length} more ${rows.more.length === 1 ? "agent" : "agents"}, not on this Mac`}
+          {more ? "Fewer agents" : `${rows.more.length} more ${rows.more.length === 1 ? "agent" : "agents"}, not on this computer`}
           {!more ? (
             <span aria-hidden className="ml-1 flex items-center gap-1">
               {rows.more.map((agent) => (
@@ -302,6 +304,7 @@ function MovedRow({
   onDismiss: () => void;
   onReveal: () => void;
 }) {
+  const platform = useDesktopPlatform();
   return (
     <div className="flex items-start gap-3 border-t border-border bg-[#FBFAFF] px-4 py-3 dark:bg-tint/40">
       <HugeiconsIcon icon={FileImportIcon} strokeWidth={1.6} aria-hidden className="mt-px size-[18px] shrink-0 text-primary" />
@@ -312,7 +315,7 @@ function MovedRow({
           {canReveal ? (
             <Button variant="link" size="sm" className="h-auto gap-1 px-0 text-xs font-medium" onClick={onReveal}>
               <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
-              Show in Finder
+              {revealLabel(platform)}
             </Button>
           ) : null}
         </span>

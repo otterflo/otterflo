@@ -39,7 +39,7 @@ pub fn place(link: &Path, target: &Path, old: Option<&Path>) -> std::io::Result<
         Ok(_) => return Err(std::io::Error::new(ErrorKind::AlreadyExists, format!("{} is taken", link.display()))),
         Err(_) => {}
     }
-    std::os::unix::fs::symlink(target, link)
+    crate::platform::link_folder(target, link)
 }
 
 /// Removes a drive's link, if it is still a link. A real file or folder by that name stays.
@@ -60,7 +60,7 @@ pub fn translate(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     path.strip_prefix(from).ok().map(|rest| if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -87,6 +87,7 @@ mod tests {
         assert!(cloud.exists(), "only the link goes");
     }
 
+    #[cfg(unix)]
     #[test]
     fn never_replaces_the_persons_own_files() {
         let home = tempfile::tempdir().unwrap();

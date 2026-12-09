@@ -184,7 +184,7 @@ export function RunLocationsGallery() {
           <KeepAwakeDemo id="keep-awake-battery" title="Keep awake, on battery too" initial="running" keeping={false} />
           <KeepAwakeDemo id="keep-awake-never" title="Keep awake, never" initial="never" keeping={false} />
         </div>
-        <Section id="mac-card" title="This Mac's card, with keep awake (its controls work in the app)">
+        <Section id="mac-card" title="This computer's card, with keep awake (its controls work in the app)">
           <MacRunsCard macRuns={MAC} workspaceId="w" userId="u" device="Alex's MacBook Pro" />
         </Section>
       </div>

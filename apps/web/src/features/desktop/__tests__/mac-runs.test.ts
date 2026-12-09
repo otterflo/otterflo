@@ -38,23 +38,23 @@ const MAC_RUNS: MacRuns = {
 
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-describe("Run my tasks on this Mac (D19)", () => {
+describe("Run my tasks on this computer (D19)", () => {
   it("says what the card says", () => {
     expect(macRunsDescription("Alex’s Mac")).toBe("Tasks you start can run here with your own Claude Code. Pick “Alex’s Mac” when you start one.");
     expect(macRunsWith(MAC_RUNS)).toBe("Your Claude Code · Max plan");
     expect(macRunsWith({ claudeCode: { ...MAC_RUNS.claudeCode, plan: null } })).toBe("Your Claude Code");
   });
 
-  it("offers the two answers to If this Mac sleeps", () => {
-    expect(WHEN_AWAY_OPTIONS.map((option) => option.label)).toEqual(["Ask me to finish in the cloud", "Wait for this Mac"]);
-    expect(whenAwayLabel("wait")).toBe("Wait for this Mac");
+  it("offers the two answers to If this computer sleeps", () => {
+    expect(WHEN_AWAY_OPTIONS.map((option) => option.label)).toEqual(["Ask me to finish in the cloud", "Wait for this computer"]);
+    expect(whenAwayLabel("wait")).toBe("Wait for this computer");
     expect(whenAwayLabel(null)).toBe("Ask me to finish in the cloud");
   });
 
   it("says in one line what stands in the way", () => {
     expect(macRunsProblem(MAC_RUNS, null)).toBeNull();
     expect(macRunsProblem(MAC_RUNS, refusal("adapter_not_found", "no adapter"))).toBe(ADAPTER_MISSING);
-    expect(macRunsProblem(MAC_RUNS, refusal("claude_not_found", "no claude"))).toBe("Claude Code isn’t installed on this Mac.");
+    expect(macRunsProblem(MAC_RUNS, refusal("claude_not_found", "no claude"))).toBe("Claude Code isn’t installed on this computer.");
     expect(macRunsProblem(MAC_RUNS, refusal("not_a_drive", "off"))).toBe("Turn this workspace on as a drive or a folder first.");
     expect(macRunsProblem(MAC_RUNS, refusal("network", "Can't reach Otterflo."))).toBe("Can't reach Otterflo.");
     expect(macRunsProblem({ state: "error", message: "Otterflo turned this token down." }, null)).toBe("Otterflo turned this token down.");
@@ -179,7 +179,7 @@ describe("Run my tasks on this Mac (D19)", () => {
         ["codex", "Try again", "npm ci failed"],
       ]);
       // Turning on with neither agent here, or only one without its adapter (its row says it).
-      expect(macRunsProblem({ ...MAC_RUNS, agents: [] }, refusal("agent_not_found", "none"))).toBe("Neither Claude Code nor Codex is installed on this Mac.");
+      expect(macRunsProblem({ ...MAC_RUNS, agents: [] }, refusal("agent_not_found", "none"))).toBe("Neither Claude Code nor Codex is installed on this computer.");
       expect(macRunsProblem({ ...MAC_RUNS, agents: [claude, { ...codex, adapter: false }] }, refusal("adapter_not_found", "none"))).toBeNull();
     });
 

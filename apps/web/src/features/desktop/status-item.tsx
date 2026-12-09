@@ -10,7 +10,7 @@ import { useDesktopDrives, useSyncStatus } from "./queries";
 /**
  * The Otterflo app's statuses (D11), beside sync in the footer row: a conflict to resolve
  * (D15), and what Claude Code changed here today (D14). Nothing while there's neither, in a
- * browser, or for a workspace that isn't a drive. The drive's folder is in Drives on this Mac.
+ * browser, or for a workspace that isn't a drive. The drive's folder is in Settings › This computer.
  */
 export function DesktopStatus() {
   if (!isDesktop()) return null;

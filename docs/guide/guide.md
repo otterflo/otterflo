@@ -2,7 +2,7 @@
 
 The Guide is what Otterflo reads before every task, written in plain words, and anyone on the team can edit it. Open it from **Guide** at the top of the side panel. It opens as a tab in Home, so the chat you're in stays beside it. Old links to the Guide and to the workspace map open that tab too.
 
-Every agent reads it: Otterflo's own agent in chats and tasks, coding agents such as Claude Code in their runs, and the agents on your Mac. Each run reads it when it starts, so an edit reaches the next message in a chat or the next run of a task; a run already working keeps the Guide it started with. The Guide never changes what agents may do: something that asks first still asks.
+Every agent reads it: Otterflo's own agent in chats and tasks, coding agents such as Claude Code in their runs, and the agents on your computer. Each run reads it when it starts, so an edit reaches the next message in a chat or the next run of a task; a run already working keeps the Guide it started with. The Guide never changes what agents may do: something that asks first still asks.
 
 ## What's on it
 

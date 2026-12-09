@@ -30,6 +30,9 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 tokio = { version = "=1.54.1", features = ["macros", "net", "io-util", "io-std", "process", "rt", "sync", "time"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls"] }
+# Where the helpers' folder is, and the endpoints' names (apps/desktop/hook).
+otterflo-hook = { path = "../hook" }
+tracing = "=0.1.44"
 
 [dev-dependencies]
 tempfile = "=3.27.0"

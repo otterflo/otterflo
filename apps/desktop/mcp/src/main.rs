@@ -1,10 +1,11 @@
-//! `otterflo-mcp`: the stdio MCP server every pointer file starts on a Mac with the Otterflo app
-//! (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac").
+//! `otterflo-mcp`: the stdio MCP server every pointer file starts on a computer with the Otterflo
+//! app (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac").
 //!
 //! `otterflo-mcp --user <userId> --workspace <workspaceId> --agent <agent>`: it asks the app for a
-//! short-lived access token over `~/Library/Application Support/Otterflo/mcp.sock` (opening the
-//! app when it isn't running), and bridges the agent's stdio to the workspace's Streamable HTTP
-//! address with it (src/bridge.rs). Its own messages go to stderr, never a token.
+//! short-lived access token over its local endpoint (`~/Library/Application Support/Otterflo/mcp.sock`
+//! on a Mac; src/local.rs on every OS), opening the app when it isn't running, and bridges the
+//! agent's stdio to the workspace's Streamable HTTP address with it (src/bridge.rs). Its own
+//! messages go to stderr, never a token.
 
 use std::time::Duration;
 
@@ -25,11 +26,12 @@ fn main() {
         eprintln!("otterflo-mcp: no home folder");
         std::process::exit(1);
     };
+    let dir = otterflo_hook::helper_dir(&home);
     let options = Options {
         args,
         cwd: std::env::current_dir().map(|dir| dir.display().to_string()).unwrap_or_default(),
-        socket: home.join(otterflo_mcp::DIR).join(otterflo_mcp::SOCKET_NAME),
-        launch: Some(["/usr/bin/open", "-g", "-b", otterflo_mcp::APP_BUNDLE_ID].into_iter().map(str::to_string).collect()),
+        endpoint: otterflo_mcp::local::Endpoint::in_dir(&dir, otterflo_mcp::ENDPOINT),
+        launch: launch(&dir),
         wait_for_app: WAIT_FOR_APP,
         user_agent: format!("otterflo-mcp/{}", env!("CARGO_PKG_VERSION")),
     };
@@ -50,4 +52,24 @@ fn main() {
     };
     // Not waiting for the runtime's blocking reader of stdin.
     std::process::exit(code);
+}
+
+/// How to start the app when it isn't running: by its bundle id on a Mac.
+#[cfg(target_os = "macos")]
+fn launch(_dir: &std::path::Path) -> Option<Vec<String>> {
+    Some(["/usr/bin/open", "-g", "-b", otterflo_mcp::APP_BUNDLE_ID].into_iter().map(str::to_string).collect())
+}
+
+/// How to start the app when it isn't running: the path it wrote at its last start (an AppImage
+/// moves), else the app beside this helper.
+#[cfg(not(target_os = "macos"))]
+fn launch(dir: &std::path::Path) -> Option<Vec<String>> {
+    let written = std::fs::read_to_string(dir.join(otterflo_hook::APP_PATH_NAME)).ok().map(|path| std::path::PathBuf::from(path.trim()));
+    let beside = std::env::current_exe().ok().and_then(|exe| {
+        let folder = exe.parent()?.to_path_buf();
+        let names: &[&str] = if cfg!(windows) { &["Otterflo.exe", "otterflo-desktop.exe"] } else { &["otterflo-desktop", "../../bin/otterflo-desktop"] };
+        names.iter().map(|name| folder.join(name)).find(|path| path.is_file())
+    });
+    let app = written.filter(|path| path.is_absolute() && path.is_file()).or(beside)?;
+    Some(vec![app.display().to_string()])
 }

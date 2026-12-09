@@ -29,7 +29,7 @@ export function InstructionsPage() {
       title="Agent instructions"
       description={
         <>
-          What every agent reads before it works here: in Otterflo's runs, in your own terminal and on your Mac. People read and edit it on the{" "}
+          What every agent reads before it works here: in Otterflo's runs, in your own terminal and on your computer. People read and edit it on the{" "}
           <Link {...at.guide()} className="text-link hover:underline">
             Guide
           </Link>

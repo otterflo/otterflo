@@ -32,6 +32,7 @@ impl OpenApp {
 /// The program and arguments that open `folder` in `app`. The folder is always one argument of
 /// its own, never part of a script or a shell string: Terminal and iTerm get it as `argv`, and
 /// AppleScript's `quoted form of` makes the `cd` command from it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn command(app: OpenApp, folder: &Path) -> (String, Vec<String>) {
     let script: &[&str] = match app {
         OpenApp::Terminal => &[
@@ -64,10 +65,24 @@ fn open_with(app: &str, folder: &Path) -> (String, Vec<String>) {
     ("/usr/bin/open".into(), vec!["-a".into(), app.into(), "--".into(), folder.display().to_string()])
 }
 
+/// Opens it. Returns once the system has the request; the app opens on its own time. Windows and
+/// Linux: a terminal running `claude` in the folder, or the editor's own command (`platform`);
+/// iTerm is the Mac's.
+#[cfg(not(target_os = "macos"))]
+pub async fn open(app: OpenApp, folder: &Path) -> anyhow::Result<()> {
+    match app {
+        OpenApp::Terminal => crate::platform::open_terminal(folder, Some("claude")),
+        OpenApp::Iterm => anyhow::bail!("iTerm is on the Mac only. Choose Terminal, VS Code or Cursor."),
+        OpenApp::Vscode => crate::platform::open_editor("code", "VS Code", folder),
+        OpenApp::Cursor => crate::platform::open_editor("cursor", "Cursor", folder),
+    }
+}
+
 /// Opens it. Returns once the system has the request; the app opens on its own time.
+#[cfg(target_os = "macos")]
 pub async fn open(app: OpenApp, folder: &Path) -> anyhow::Result<()> {
     let (program, args) = command(app, folder);
-    let output = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().await?;
+    let output = crate::platform::command(program).args(args).stdin(std::process::Stdio::null()).output().await?;
     if output.status.success() {
         return Ok(());
     }

@@ -79,7 +79,7 @@ describe("where a run on a Mac goes", () => {
     expect(whereInput("runner:r-1")).toBe("runner:r-1");
     expect(whereInput("cloud")).toBeUndefined();
     expect(whereName("mac:mac-1", [], [mac()])).toBe("Alex’s Mac");
-    expect(whereName("mac:gone", [], [])).toBe("your Mac");
+    expect(whereName("mac:gone", [], [])).toBe("your computer");
   });
 
   it("runs Claude Code and Codex only", () => {
@@ -130,8 +130,8 @@ describe("where a run on a Mac goes", () => {
 
   it("keeps an asleep Mac in the picker, disabled, with W119's line", () => {
     const [, asleep] = whereOptions([], CONTEXT, [ASLEEP]);
-    expect(asleep?.reason).toEqual({ kind: "away", short: "Asleep", full: "Alex’s Mac is asleep. Open the lid to use it." });
-    expect(asleepText("Alex’s Mac")).toBe("Alex’s Mac is asleep. Open the lid to use it.");
+    expect(asleep?.reason).toEqual({ kind: "away", short: "Asleep", full: "Alex’s Mac is asleep. Wake it to use it." });
+    expect(asleepText("Alex’s Mac")).toBe("Alex’s Mac is asleep. Wake it to use it.");
     // The picked Mac gives way to the cloud while it sleeps.
     expect(settleWhere(whereOptions([], CONTEXT, [ASLEEP]), "mac:mac-1")).toBe("cloud");
     expect(settleWhere(whereOptions([], CONTEXT, [mac()]), "mac:mac-1")).toBe("mac:mac-1");
@@ -144,7 +144,7 @@ describe("where a run on a Mac goes", () => {
 
   it("says why a Mac can't take the run, as the API does", () => {
     expect(macReason(mac({ lastSeenAt: null }))?.full).toBe(
-      "Alex’s Mac hasn't connected yet. Turn on Run my tasks on this Mac in the Otterflo app there.",
+      "Alex’s Mac hasn't connected yet. Turn on Run my tasks on this computer in the Otterflo app there.",
     );
     expect(macReason(mac({ serves: { agents: [], models: [], sandbox: false, sources: [] } }))?.full).toBe(
       "The Otterflo app on Alex’s Mac didn't find Claude Code and its ACP adapter. Set them up there, then try again.",
@@ -209,13 +209,13 @@ describe("Antigravity on a Mac, for chats only", () => {
 
   it("isn't offered for a task: the Mac is off, with the API's sentence", () => {
     const [, onMac] = whereOptions([], { ...CONTEXT, agent: ANTIGRAVITY, kind: "task" }, [withAgy]);
-    expect(onMac?.reason).toEqual({ kind: "chats", short: "Chats only", full: "Antigravity runs on your Mac only for chats you type yourself." });
+    expect(onMac?.reason).toEqual({ kind: "chats", short: "Chats only", full: "Antigravity runs on your computer only for chats you type yourself." });
     // A task's when the kind isn't said, as the API refuses any start but a chat the person types.
     expect(whereOptions([], { ...CONTEXT, agent: ANTIGRAVITY }, [withAgy])[1]?.reason?.kind).toBe("chats");
     expect(canStartSomewhere(ANTIGRAVITY, [], [withAgy])).toBe(false);
     expect(macReason(withAgy, ANTIGRAVITY, "task")?.full).toBe(chatsOnlyText("Antigravity"));
     // The same sentence for the task picker's Antigravity, Mac or not; nothing for the others.
-    expect(chatsOnlyReason(ANTIGRAVITY, "task")?.full).toBe("Antigravity runs on your Mac only for chats you type yourself.");
+    expect(chatsOnlyReason(ANTIGRAVITY, "task")?.full).toBe("Antigravity runs on your computer only for chats you type yourself.");
     expect(chatsOnlyReason(ANTIGRAVITY, "chat")).toBeNull();
     expect(chatsOnlyReason(CODEX, "task")).toBeNull();
     // Claude Code and Codex take tasks there as before.
@@ -270,7 +270,7 @@ describe("a run on a Mac", () => {
     expect(isMacRun(run)).toBe(true);
     expect(isMacRun({ sandbox: { kind: "runner", runnerId: "r-1" } })).toBe(false);
     expect(macOfRun(run)).toEqual({ runnerId: "mac-1", name: "Alex’s Mac" });
-    expect(macOfRun({ sandbox: { kind: "mac" } })).toEqual({ runnerId: null, name: "their Mac" });
+    expect(macOfRun({ sandbox: { kind: "mac" } })).toEqual({ runnerId: null, name: "their computer" });
     expect(macOfRun({ sandbox: null })).toBeNull();
   });
 

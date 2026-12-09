@@ -16,7 +16,7 @@ The bottom row, across the bar on the left and the side panel, has your workspac
 
 - **Your workspace's square and name** (with ⌄) open the workspace menu: switch workspace, **New workspace**, **Workspace settings**, **Invite people**, **Layout** (while a file is open: the chat and the file side by side, either one alone, swapped, or back to how they started), your account, **Settings**, light or dark, and **Sign out**.
 - **?** opens help: keyboard shortcuts, the docs, what's new, feedback.
-- Between them, small icons show up only when there's something to know: files syncing, files that didn't sync (click to try again), Otterflo offline, a conflict or Claude Code's changes in the Mac app, and the faces of whoever else is in the workspace now. When every file is synced, there's nothing there.
+- Between them, small icons show up only when there's something to know: files syncing, files that didn't sync (click to try again), Otterflo offline, a conflict or Claude Code's changes in the desktop app, and the faces of whoever else is in the workspace now. When every file is synced, there's nothing there.
 
 While the side panel is hidden, the bottom row is just your workspace's square, at the bottom left, and those icons and **?** sit above it in the bar on the left.
 
@@ -61,7 +61,7 @@ At the end of an open teamspace, **Plugins** opens the teamspace's page at its p
 - **Remove:** **Remove from Favorites** in its menu, or click the filled star beside the open file's name.
 - Something you can no longer open, because it was deleted or you left its team, leaves your Favorites on its own.
 
-On the Mac, your favorites also show in Finder ([The Mac app and drive](mac-app.md)).
+In the desktop app on a Mac or Linux, your favorites also show in the drive or workspace folder ([The desktop app](desktop-app.md#favorites)).
 
 ## The other places' side panels
 

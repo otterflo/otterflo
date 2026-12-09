@@ -24,7 +24,7 @@ import { authProvidersQuery, queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authClient } from "@/lib/auth/auth-client";
 import { GoogleMark } from "@/features/auth/auth-layout";
-import { GetMacAppButton, useMacAppOffer } from "@/features/desktop/get-mac-app";
+import { DesktopAppLinks, GetDesktopAppButton, useDesktopAppOffer } from "@/features/desktop/get-mac-app";
 import { ColorThemeRow } from "./color-theme-picker";
 import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
@@ -122,7 +122,7 @@ export function AccountPage() {
       <SettingsSection title="Devices">
         <SettingsCard>
           <DevicesRow />
-          <MacAppRow />
+          <DesktopAppRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -290,13 +290,27 @@ function DevicesRow() {
   );
 }
 
-/** In a browser, the Mac app: every workspace as a drive in Finder (features/desktop/mac-app.ts). Not in the app itself. */
-function MacAppRow() {
-  const offer = useMacAppOffer();
+/**
+ * In a browser, the desktop app for its OS: every workspace as a drive in Finder on the Mac, as a
+ * folder elsewhere (features/desktop/mac-app.ts). Not in the app itself.
+ */
+function DesktopAppRow() {
+  const offer = useDesktopAppOffer();
   if (!offer) return null;
+  const what = offer.os === "macos" ? "Your workspaces as drives in Finder." : "Your workspaces as folders on your computer.";
   return (
-    <SettingsRow label="The Mac app" description={`Your workspaces as drives in Finder. ${offer.needs}`} height={52} controlWidth="auto">
-      <GetMacAppButton offer={offer} />
+    <SettingsRow
+      label={offer.name}
+      description={
+        <>
+          {what} {offer.needs}
+          <DesktopAppLinks offer={offer} className="pt-0.5" />
+        </>
+      }
+      height={52}
+      controlWidth="auto"
+    >
+      <GetDesktopAppButton offer={offer} />
     </SettingsRow>
   );
 }

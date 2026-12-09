@@ -21,8 +21,8 @@ import { useDesktopDrives, useSyncStatus } from "./queries";
 
 /**
  * A conflict (D15): a file changed here and in Otterflo. Otterflo's version stayed the file and
- * this Mac's was saved beside it, so nothing is lost while the person decides. Keep both leaves
- * them so; Use Otterflo's puts this Mac's copy in the file's history; Use this Mac's saves it as
+ * this computer's was saved beside it, so nothing is lost while the person decides. Keep both leaves
+ * them so; Use Otterflo's puts this computer's copy in the file's history; Use this computer's saves it as
  * the file's next version and puts the copy away.
  */
 export function ConflictDialog() {
@@ -99,7 +99,7 @@ function Resolve({ conflict, driveName }: { conflict: SyncConflict; driveName: s
       // Either way the copy goes to history: deleted files are restored from there.
       await session.storage.deleteNode(data.mac.nodeId);
       await queryClient.invalidateQueries({ queryKey: ["desktop"] });
-      toast.success(choice === "mac" ? "This Mac’s version is the file now." : "Otterflo’s version stays.");
+      toast.success(choice === "mac" ? "This computer’s version is the file now." : "Otterflo’s version stays.");
       panels.closeConflict();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn’t resolve the conflict.");
@@ -152,7 +152,7 @@ function Resolve({ conflict, driveName }: { conflict: SyncConflict; driveName: s
         />
         <Column
           icon={LaptopIcon}
-          title="On this Mac"
+          title="On this computer"
           by={macBy ? `${authorLabel(macBy)} · ${timeOfDay(loaded.data!.mac.latest!.createdAt)}` : null}
           agent={Boolean(macBy?.agent)}
           lines={sides ? shown(sides.mac) : null}
@@ -170,12 +170,12 @@ function Resolve({ conflict, driveName }: { conflict: SyncConflict; driveName: s
             badge="Safest"
             text={
               <>
-                This Mac’s version is saved as <code className="font-mono text-[11px]">{copyName}</code>
+                This computer’s version is saved as <code className="font-mono text-[11px]">{copyName}</code>
               </>
             }
           />
-          <ChoiceCard checked={choice === "otterflo"} onSelect={() => setChoice("otterflo")} title="Use Otterflo’s" text="This Mac’s change goes to history" />
-          <ChoiceCard checked={choice === "mac"} onSelect={() => setChoice("mac")} title="Use this Mac’s" text={`${theirName}’s change goes to history`} />
+          <ChoiceCard checked={choice === "otterflo"} onSelect={() => setChoice("otterflo")} title="Use Otterflo’s" text="This computer’s change goes to history" />
+          <ChoiceCard checked={choice === "mac"} onSelect={() => setChoice("mac")} title="Use this computer’s" text={`${theirName}’s change goes to history`} />
         </div>
         <div className="flex items-center gap-2">
           <span className="flex flex-1 items-center gap-1.5 text-xs text-muted-foreground">

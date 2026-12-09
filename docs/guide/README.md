@@ -10,11 +10,11 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [Skills](skills.md): how agents do a particular job the way your team does it, where each skill lives, and making, improving and importing them.
 - [A file and a chat side by side](files-and-chats.md): where the chat and an open file sit, swapping sides, closing either and resizing.
 - [Icons, and designs for tasks](icons-and-designs.md): give anything an icon, and link designs to the tasks they are for.
-- [What agents do on their own](agent-rules.md): Auto and the other modes, what still asks you first, Done · Undo, and runs on your Mac.
+- [What agents do on their own](agent-rules.md): Auto and the other modes, what still asks you first, Done · Undo, and runs on your own computer.
 - [Connect Claude Code](connect-claude-code.md): let Claude Code and other agents work in your workspace as you, with no key to paste.
 - [Share a private file with people](sharing.md): let a few people view or edit something from your Private.
 - [Plugins in a teamspace](teamspace-plugins.md): one shared account, or each person's own.
-- [The Mac app and drive](mac-app.md): your workspaces in Finder, synced both ways, with your own agents on your Mac.
+- [The desktop app](desktop-app.md): your workspaces on your Mac, Windows or Linux computer, synced both ways, with your own agents there.
 - [The runner](runner.md): connect a database on a private network that Otterflo can't reach from the internet.
 
 Developer docs, for running the code and how it fits together, are in [../development.md](../development.md) and [../architecture.md](../architecture.md), and self-hosting is in [../self-hosting/](../self-hosting/).

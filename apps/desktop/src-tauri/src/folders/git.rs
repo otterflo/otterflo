@@ -40,6 +40,36 @@ pub struct Git {
     global_config: Option<PathBuf>,
 }
 
+/// Where git's installers put it: Homebrew's and the system's on a Mac; Git for Windows' (for
+/// everyone, or for this user only) on Windows; `/usr/bin` on Linux.
+fn usual_places() -> Vec<PathBuf> {
+    match crate::platform::OS {
+        crate::platform::Os::Macos => ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"].map(PathBuf::from).to_vec(),
+        crate::platform::Os::Linux => ["/usr/bin/git", "/usr/local/bin/git"].map(PathBuf::from).to_vec(),
+        crate::platform::Os::Windows => {
+            let mut places = Vec::new();
+            for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+                if let Some(dir) = std::env::var_os(var).map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+                    places.push(dir.join("Git").join("cmd").join("git.exe"));
+                }
+            }
+            if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+                places.push(local.join("Programs").join("Git").join("cmd").join("git.exe"));
+            }
+            places
+        }
+    }
+}
+
+/// What the person sees when no git is found.
+pub fn missing_message() -> &'static str {
+    match crate::platform::OS {
+        crate::platform::Os::Windows => "Git isn't installed. Install Git for Windows from git-scm.com, then try again.",
+        crate::platform::Os::Linux => "Git isn't installed. Install it with your package manager (sudo apt install git, or sudo dnf install git), then try again.",
+        crate::platform::Os::Macos => "Git isn't installed. Install the Xcode command line tools (xcode-select --install), then try again.",
+    }
+}
+
 impl Git {
     pub fn new(program: PathBuf, path_var: String) -> Self {
         Self { program, path_var, global_config: None }
@@ -52,17 +82,13 @@ impl Git {
         self
     }
 
-    /// `git` on the login shell's `PATH`, as the person's terminal finds it.
+    /// `git` on the login shell's `PATH`, as the person's terminal finds it; on Windows, Git for
+    /// Windows where its installer puts it too, so a `PATH` without it still finds it.
     pub fn find(path_var: &str) -> Option<Self> {
-        let program = path_var
-            .split(':')
-            .filter(|dir| dir.starts_with('/'))
-            .map(|dir| Path::new(dir).join("git"))
-            .chain(["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"].map(PathBuf::from))
-            .find(|candidate| is_executable(candidate))?;
+        let program = crate::platform::find_program(Some(path_var), "git", &usual_places(), is_executable)?;
         // Without the command line tools, /usr/bin/git only offers to install them.
-        if program == Path::new("/usr/bin/git") && !Path::new("/Library/Developer/CommandLineTools/usr/bin/git").exists() {
-            let xcode = std::process::Command::new("/usr/bin/xcode-select").arg("-p").output();
+        if cfg!(target_os = "macos") && program == Path::new("/usr/bin/git") && !Path::new("/Library/Developer/CommandLineTools/usr/bin/git").exists() {
+            let xcode = crate::platform::std_command("/usr/bin/xcode-select").arg("-p").output();
             if !xcode.is_ok_and(|output| output.status.success()) {
                 return None;
             }
@@ -71,7 +97,7 @@ impl Git {
     }
 
     fn command(&self, dir: &Path) -> tokio::process::Command {
-        let mut command = tokio::process::Command::new(&self.program);
+        let mut command = crate::platform::command(&self.program);
         command
             .current_dir(dir)
             .env("PATH", &self.path_var)
@@ -167,8 +193,7 @@ impl Git {
 }
 
 fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    crate::platform::is_executable(path)
 }
 
 /// The addresses to clone `owner/name` from GitHub, in the order they are tried: SSH, then HTTPS.
@@ -320,7 +345,9 @@ pub(crate) mod tests_support {
         let github = dir.join("github");
         std::fs::create_dir_all(&github).unwrap();
         let config = dir.join("gitconfig");
-        std::fs::write(&config, format!("[url \"{0}/\"]\n\tinsteadOf = git@github.com:\n\tinsteadOf = https://github.com/\n", github.display())).unwrap();
+        // Forward slashes: a backslash in git's config is an escape (Windows' paths).
+        let base = github.display().to_string().replace('\\', "/");
+        std::fs::write(&config, format!("[url \"{base}/\"]\n\tinsteadOf = git@github.com:\n\tinsteadOf = https://github.com/\n")).unwrap();
         Some(git_for_tests()?.with_global_config(&config))
     }
 }
@@ -412,6 +439,8 @@ mod tests {
         std::fs::write(dest.join("draft.md"), "new\n").unwrap();
         assert_eq!(git.status(&dest).await.unwrap().changed, 2);
         let failed = git.clone(dir.path(), dir.path().join("nope.git").to_str().unwrap(), &dir.path().join("x"), |_| {}).await;
-        assert!(failed.unwrap_err().contains("nope.git"));
+        let failed = failed.unwrap_err();
+        // Windows' git names the missing repository in an earlier line than its last.
+        assert!(cfg!(windows) || failed.contains("nope.git"), "{failed}");
     }
 }

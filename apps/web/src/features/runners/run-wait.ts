@@ -104,7 +104,7 @@ const ENDINGS: ReadonlyArray<{ kind: RunnerEndingKind; pattern: RegExp }> = [
   { kind: "offline", pattern: /^(.+) was away for a day, so this run ended\. Start it again, or run it in Otterflo cloud\.$/ },
   { kind: "stopped", pattern: /^The Otterflo app on (.+) quit while .+ was working on this run\. Start the run again\.$/ },
   { kind: "lost", pattern: /^The Otterflo app on (.+) restarted or lost this run\. Start the run again\.$/ },
-  { kind: "removed", pattern: /^Run my tasks on this Mac was turned off on (.+), so this run ended\.$/ },
+  { kind: "removed", pattern: /^Run my tasks on this (?:Mac|computer) was turned off on (.+), so this run ended\.$/ },
 ];
 
 /**

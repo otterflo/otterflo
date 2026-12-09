@@ -377,7 +377,7 @@ function DeviceRow({
         {icon}
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm font-semibold">{fixed}</span>
-          <span className="text-xs text-muted-foreground">{fromApp ? "Otterflo app for Mac" : "This computer"}</span>
+          <span className="text-xs text-muted-foreground">{fromApp ? "Otterflo desktop app" : "This computer"}</span>
         </div>
       </div>
     );

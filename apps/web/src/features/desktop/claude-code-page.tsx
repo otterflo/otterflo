@@ -29,7 +29,8 @@ import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { bridgeErrorMessage, type DesktopDrive, type OpenApp } from "./bridge";
 import { ClaudeCodeMark, OpenInButton, useClaudeCodeActions } from "./claude-code-actions";
 import { serverName, shortDate } from "./format";
-import { useBridge, useDesktopDrives } from "./queries";
+import { revealLabel } from "./platform";
+import { useBridge, useDesktopDrives, useDesktopPlatform } from "./queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { toast } from "@otterflo/ui/components/sonner";
 import { useState } from "react";
@@ -38,13 +39,16 @@ import { useState } from "react";
 export const GET_CLAUDE_CODE_URL = "https://docs.claude.com/en/docs/claude-code/setup";
 
 /**
- * Settings › This Mac › Claude Code (D13, D13b): the person's own Claude Code, found on this
+ * Settings › This computer › Claude Code (D13, D13b): the person's own Claude Code, found on this
  * Mac, and a connection for each drive. Otterflo never signs in to it or starts work in it.
  */
 export function ClaudeCodePage() {
   const { workspace } = useActiveWorkspace();
   const bridge = useBridge();
   const drives = useDesktopDrives();
+  const platform = useDesktopPlatform();
+  // Where a workspace can't be a drive (Windows, Linux), Claude Code works in its folder.
+  const unit = platform.drives ? "drive" : "folder";
   const { actions, dialog, status } = useClaudeCodeActions();
   const [checking, setChecking] = useState(false);
   const installed = status.data?.installed ?? false;
@@ -67,9 +71,9 @@ export function ClaudeCodePage() {
   const example = ordered.find((drive) => drive.on)?.workspace.slug ?? workspace.slug;
 
   return (
-    <SettingsPage title="Claude Code" description="Work on a drive with your own Claude Code. Each drive gets its own connection.">
+    <SettingsPage title="Claude Code" description={`Work on a ${unit} with your own Claude Code. Each ${unit} gets its own connection.`}>
       <div className="-mt-3 flex flex-col gap-5">
-        <HowItWorks />
+        <HowItWorks unit={unit} />
         {status.isPending ? (
           <Skeleton className="h-[66px] rounded-lg" />
         ) : installed ? (
@@ -104,10 +108,10 @@ export function ClaudeCodePage() {
           </div>
         )}
 
-        <div role="table" aria-label="Drives and Claude Code" className="flex flex-col overflow-clip rounded-lg border border-border">
+        <div role="table" aria-label={platform.drives ? "Drives and Claude Code" : "Folders and Claude Code"} className="flex flex-col overflow-clip rounded-lg border border-border">
           <div role="row" className="flex h-8 shrink-0 items-center border-b border-border bg-sidebar px-4 text-xs font-medium text-muted-foreground">
             <span role="columnheader" className="flex-1">
-              Drive
+              {platform.drives ? "Drive" : "Folder"}
             </span>
             <span role="columnheader" className="w-[250px] shrink-0">
               Connection to Claude Code
@@ -136,6 +140,8 @@ export function ClaudeCodePage() {
                 onReconnect={() => void actions.reconnect(drive)}
                 onRemove={() => void actions.disconnect(drive)}
                 onOpen={(app) => void actions.openIn(drive, app)}
+                unit={unit}
+                revealLabel={revealLabel(platform)}
                 onReveal={() => drive.path && void bridge.revealInFinder(drive.path).catch((error) => toast.error(bridgeErrorMessage(error)))}
               />
             ))
@@ -146,7 +152,7 @@ export function ClaudeCodePage() {
           <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
           <span>
             Connect adds the <code className="font-mono text-[11.5px] text-foreground">{serverName(example)}</code> MCP server to your own Claude Code, with a
-            token made for this Mac and this drive only. Remove it here at any time. Otterflo never starts work in your Claude Code; you do.
+            token made for this computer and this {unit} only. Remove it here at any time. Otterflo never starts work in your Claude Code; you do.
           </span>
         </p>
       </div>
@@ -156,7 +162,7 @@ export function ClaudeCodePage() {
 }
 
 /** Your Claude Code → one drive, on your own plan (D13's first card). */
-function HowItWorks() {
+function HowItWorks({ unit }: { unit: "drive" | "folder" }) {
   return (
     <div className="flex items-center gap-3.5 rounded-lg border border-border bg-sidebar px-4.5 py-3.5">
       <div className="flex shrink-0 items-center gap-2">
@@ -172,7 +178,7 @@ function HowItWorks() {
       <div className="flex shrink-0 items-center gap-2">
         <OtterMark variant="tile" size={28} />
         <div className="flex flex-col">
-          <span className="text-xs font-semibold">One drive</span>
+          <span className="text-xs font-semibold">One {unit}</span>
           <span className="text-2xs text-muted-foreground">files + tasks over MCP</span>
         </div>
       </div>
@@ -195,6 +201,8 @@ function DriveRow({
   onReconnect,
   onRemove,
   onOpen,
+  unit,
+  revealLabel,
   onReveal,
 }: {
   drive: DesktopDrive;
@@ -206,6 +214,8 @@ function DriveRow({
   onReconnect: () => void;
   onRemove: () => void;
   onOpen: (app: OpenApp) => void;
+  unit: "drive" | "folder";
+  revealLabel: string;
   onReveal: () => void;
 }) {
   if (!drive.on) {
@@ -216,9 +226,9 @@ function DriveRow({
           <span className="truncate text-sm text-muted-foreground">{drive.name}</span>
         </span>
         <span role="cell" className="w-[480px] shrink-0 text-xs text-muted-foreground">
-          Not a drive on this Mac. Turn it on in{" "}
+          Not a {unit} on this computer. Turn it on in{" "}
           <Link {...at.drives()} className="text-link hover:underline">
-            Drives
+            {unit === "drive" ? "Drives" : "Folders"}
           </Link>{" "}
           to connect it.
         </span>
@@ -242,7 +252,7 @@ function DriveRow({
               <span aria-hidden className="size-[7px] rounded-full bg-success" />
               Connected
             </span>
-            <span className="text-xs text-muted-foreground">Own token for this Mac · since {shortDate(drive.claudeCode?.connectedAt)}</span>
+            <span className="text-xs text-muted-foreground">Own token for this computer · since {shortDate(drive.claudeCode?.connectedAt)}</span>
           </>
         ) : (
           <>
@@ -250,7 +260,7 @@ function DriveRow({
               <span aria-hidden className="size-[7px] rounded-full border-[1.5px] border-border-focus" />
               Not connected
             </span>
-            <span className="text-xs text-muted-foreground">Claude Code can’t see this drive yet</span>
+            <span className="text-xs text-muted-foreground">Claude Code can’t see this {unit} yet</span>
           </>
         )}
       </span>
@@ -271,7 +281,7 @@ function DriveRow({
               <DropdownMenuContent align="end" className="w-52">
                 <DropdownMenuItem onClick={onReveal}>
                   <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
-                  Show in Finder
+                  {revealLabel}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={onReconnect}>
                   <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.5} />

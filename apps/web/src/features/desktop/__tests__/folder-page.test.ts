@@ -30,7 +30,7 @@ describe("a team folder being left out (D27, D28)", () => {
   it("offers Cancel while its changes upload first, so a folder stuck uploading can stay", () => {
     const html = render(team({ state: "leaving", pending: 3 }));
     expect(html).toContain("3 changes upload first");
-    expect(html).toContain('aria-label="Keep Marketing on this Mac"');
+    expect(html).toContain('aria-label="Keep Marketing on this computer"');
     expect(html).toContain(">Cancel<");
   });
 
@@ -74,6 +74,23 @@ describe("a drive's repos (Repo folders on a drive)", () => {
     expect(html).toContain(">Try again<");
     expect(html).toContain('aria-label="Show in Finder"');
     expect(html).not.toContain('aria-label="Show web in Finder"');
+  });
+
+  it("names the computer's file manager where it isn't Finder", () => {
+    const html = renderToStaticMarkup(
+      createElement(RowStatus, {
+        row: repo({ state: "blocked" }),
+        busy: false,
+        onPull: vi.fn(),
+        onRetry: vi.fn(),
+        onReveal: vi.fn(),
+        revealLabel: "Show in File Explorer",
+        onAdd: vi.fn(),
+        onCancelLeaving: vi.fn(),
+      }),
+    );
+    expect(html).toContain('aria-label="Show in File Explorer"');
+    expect(html).not.toContain("Finder");
   });
 
   it("says so while the clone isn't in the drive yet", () => {

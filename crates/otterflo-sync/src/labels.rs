@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].path, "/Marketing/other.md");
         assert_eq!(left[0].domain_id.as_deref(), Some("u1.w1"));
-        std::fs::remove_dir_all(container).unwrap();
+        let _ = std::fs::remove_dir_all(container);
     }
 
     #[test]
@@ -267,7 +267,7 @@ mod tests {
             labels.take(&state, "/Sales/pricing.md").unwrap().as_deref(),
             Some("claude-code")
         );
-        std::fs::remove_dir_all(container).unwrap();
+        let _ = std::fs::remove_dir_all(container);
     }
 
     #[test]

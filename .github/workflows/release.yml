@@ -84,8 +84,9 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag }}
         run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
 
-  # The macOS app, signed, notarized and attested, attached to the release (desktop-release.yml). Its environment asks
-  # for a reviewer's approval first.
+  # The macOS app, signed, notarized and attested, and the Windows and Linux installers (unsigned, attested), attached
+  # to the release (desktop-release.yml). Its Mac build's environment asks for a reviewer's approval first; the Windows
+  # and Linux builds never hold the Mac's back.
   desktop:
     name: Desktop app
     needs: release-please

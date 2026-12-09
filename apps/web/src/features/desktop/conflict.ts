@@ -1,6 +1,6 @@
 /**
- * A file changed in two places (D15): Otterflo's version and this Mac's, side by side, and what
- * each choice does. The sync engine already kept both: Otterflo's as the file, this Mac's saved
+ * A file changed in two places (D15): Otterflo's version and this computer's, side by side, and what
+ * each choice does. The sync engine already kept both: Otterflo's as the file, this computer's saved
  * beside it as `<name> (<device>).<ext>` (contracts/desktop.md, "Conflicts"). Framework-free.
  */
 import { diffLines } from "diff";
@@ -54,7 +54,7 @@ export type ConflictChoice = "both" | "otterflo" | "mac";
 
 /** The main button's label for a choice. */
 export function choiceLabel(choice: ConflictChoice): string {
-  return { both: "Keep both", otterflo: "Use Otterflo’s", mac: "Use this Mac’s" }[choice];
+  return { both: "Keep both", otterflo: "Use Otterflo’s", mac: "Use this computer’s" }[choice];
 }
 
 /** `/Sales/pricing-faq (Alex's Mac).md` → `pricing-faq (Alex's Mac).md`. */

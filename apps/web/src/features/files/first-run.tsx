@@ -26,7 +26,8 @@ import { useFileActions } from "./use-file-actions";
  * An empty folder (W03, first run): its square and "General is empty", then three ways in:
  * upload files (⌘↵, or drop them anywhere here), mount a tool, or connect Claude Code. Files Home
  * shows it for a workspace with no files yet, with its own `title` and, in a browser, a fourth way
- * in under the cards: the Mac app, with the workspace as a drive in Finder (`macApp`).
+ * in under the cards: the desktop app for the browser's OS, with the workspace as a drive in
+ * Finder on the Mac or a folder elsewhere (`macApp`).
  */
 export function FirstRun({ folder, team, title, macApp = false }: { folder: TreeNode; team: Team | undefined; title?: string; macApp?: boolean }) {
   const navigate = useNavigate();

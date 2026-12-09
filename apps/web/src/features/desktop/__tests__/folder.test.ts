@@ -133,7 +133,7 @@ describe("D18b's words", () => {
   it("says what each folder is doing", () => {
     const team = (overrides: Partial<FolderRow>) => row({ kind: "team", keptBy: "otterflo", ...overrides });
     expect(rowState(team({ state: "syncing", pending: 3 }))).toEqual({ kind: "syncing", text: "Syncing 3 files", action: null });
-    expect(rowState(team({ state: "leftOut", keptBy: null }))).toEqual({ kind: "leftOut", text: "Left out on this Mac", action: "add" });
+    expect(rowState(team({ state: "leftOut", keptBy: null }))).toEqual({ kind: "leftOut", text: "Left out on this computer", action: "add" });
     // D24b: the person's own checkout is git's, not faded and not left out.
     expect(rowState(team({ state: "checkout", keptBy: "git" }))).toEqual({ kind: "checkout", text: "Not synced: git keeps it", action: null });
     // An older app said so in a left-out row's message.

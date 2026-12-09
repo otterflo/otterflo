@@ -88,10 +88,16 @@ pub fn state_of(status: &Status) -> RepoState {
 }
 
 /// Where a mount's folder is inside the workspace folder, or none for a path that could leave it.
+/// On Windows, names Windows can't hold are their look-alikes, as the sync engine has them
+/// (`otterflo_sync::NameRules`).
 pub fn local_path(root: &Path, mount_path: &str) -> Option<PathBuf> {
-    // Its team folder by the name the Mac shows (`Favorites (team)`: otterflo_sync::names).
-    let local = otterflo_sync::names::local_top_path(mount_path);
-    let relative = Path::new(local.trim_start_matches('/'));
+    if mount_path.split('/').any(|part| part == ".." || part == ".") {
+        return None;
+    }
+    // Its team folder by the name it has here (`Favorites (team)`: otterflo_sync::names), then name
+    // by name, so the path has the OS's own separators.
+    let relative: PathBuf = otterflo_sync::NameRules::for_this_os().local_top_relative(mount_path).split('/').filter(|part| !part.is_empty()).collect();
+    let relative = relative.as_path();
     let mut parts = relative.components().peekable();
     parts.peek()?;
     if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
@@ -102,11 +108,7 @@ pub fn local_path(root: &Path, mount_path: &str) -> Option<PathBuf> {
 
 /// `~/Code/acme`: a path as the person knows it, under their home folder.
 pub fn tilde(home: &Path, path: &Path) -> String {
-    match path.strip_prefix(home) {
-        Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
+    crate::platform::display_path(home, path)
 }
 
 /// Where a set of repo mounts is checked out on this Mac.
@@ -431,6 +433,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&RepoState::UpToDate).unwrap(), "\"upToDate\"");
     }
 
+    #[cfg(unix)]
     #[test]
     fn layouts_name_paths_as_the_person_knows_them() {
         let home = Path::new("/Users/alex");
@@ -489,6 +492,7 @@ mod tests {
         assert!(!root.join("Development/mobile").exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_set_clones_checks_and_waits_for_try_again() {
         let dir = tempfile::tempdir().unwrap();

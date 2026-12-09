@@ -163,7 +163,7 @@ export function RunsOnRow({
       {options.some((option) => option.where === value && option.kind === "mac") ? (
         <p className="flex items-start gap-1.5 rounded-sm bg-sidebar p-2 text-xs text-muted-foreground">
           <HugeiconsIcon icon={Shield01Icon} strokeWidth={2} aria-hidden className="mt-0.5 size-[13px] shrink-0" />
-          <span>Only you can send work to your Mac. It uses the same rules and approvals as the cloud.</span>
+          <span>Only you can send work to your computer. It uses the same rules and approvals as the cloud.</span>
         </p>
       ) : (
         <RunsOnNote options={options} value={value} />

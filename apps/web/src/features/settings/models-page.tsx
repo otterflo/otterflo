@@ -512,7 +512,7 @@ function CloudNotes({ workspaceName }: { workspaceName: string }) {
       </p>
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
         <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.7} aria-hidden className="size-3.5 shrink-0" />
-        Runs on a Mac or a remote runner need a provider of {workspaceName}’s own.
+        Runs on a person’s own computer or a remote runner need a provider of {workspaceName}’s own.
       </p>
     </div>
   );

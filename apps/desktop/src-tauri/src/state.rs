@@ -2,7 +2,7 @@
 //! workspace folders, Claude Code and sync. Locks are never held across an `.await`.
 
 mod agent_actions;
-mod folder_actions;
+pub mod folder_actions;
 mod mac_runs_host;
 
 pub use folder_actions::{FolderPlanView, FolderStatusView};
@@ -212,17 +212,21 @@ pub struct AppState {
     notifier: Mutex<Option<Notifier>>,
 }
 
-/// The `otterflo-hook` helper inside the installed app (`Contents/Helpers/otterflo-hook`), or,
-/// running from a build folder, beside the app's binary (`cargo build --workspace`).
+/// The `otterflo-hook` helper inside the installed app (`Contents/Helpers/otterflo-hook` on a
+/// Mac, beside the app elsewhere: `platform::helpers`), or, running from a build folder, beside
+/// the app's binary (`cargo build --workspace`).
 pub fn helper_path() -> anyhow::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let folder = exe.parent().ok_or_else(|| anyhow::anyhow!("the app has no folder"))?;
-    let candidates = [folder.join("../Helpers/otterflo-hook"), folder.join("otterflo-hook")];
+    let candidates = [crate::platform::helpers::path(crate::platform::helpers::HOOK), folder.join(crate::platform::helpers::file_name(crate::platform::helpers::HOOK))];
     let found = candidates
         .iter()
         .find(|path| path.is_file())
         .ok_or_else(|| anyhow::anyhow!("The hook helper isn't in this build of Otterflo."))?;
-    Ok(std::fs::canonicalize(found)?)
+    let real = crate::platform::canonical(found)?;
+    #[cfg(windows)]
+    let real = crate::platform::windows::plain(&real);
+    Ok(real)
 }
 
 fn now_secs() -> u64 {
@@ -340,7 +344,7 @@ impl AppState {
     pub fn switch_account(&self, user_id: &str) -> BridgeResult<()> {
         let mut list = self.accounts.lock().unwrap();
         if !list.switch(user_id) {
-            return Err(BridgeError::new("not_found", "That account isn't signed in on this Mac."));
+            return Err(BridgeError::new("not_found", "That account isn't signed in on this computer."));
         }
         self.save_accounts(&list)?;
         drop(list);
@@ -397,7 +401,7 @@ impl AppState {
             }
         };
         let Some(verifier) = verifier else {
-            return Err(BridgeError::new("invalid_state", "That sign-in link isn't from this Mac's latest sign-in. Try again."));
+            return Err(BridgeError::new("invalid_state", "That sign-in link isn't from this computer's latest sign-in. Try again."));
         };
         let result = self.add_signed_in(code, &verifier).await;
         self.resolve_waiters(result.clone().map(Some));
@@ -615,11 +619,14 @@ impl AppState {
 
     pub async fn set_drive(&self, workspace_id: &str, on: bool, user_id: Option<&str>) -> BridgeResult<()> {
         let spec = self.spec_for(workspace_id, user_id)?;
+        if on && !crate::platform::OS.drives() {
+            return Err(BridgeError::new("not_a_drive", "Drives are for the Mac. Use a workspace folder on this computer."));
+        }
         if on {
             if let Some(folder) = self.folder_root(&spec.id) {
                 return Err(BridgeError::new(
                     "mode_taken",
-                    format!("{} is a workspace folder on this Mac ({}). Stop the folder to use a drive.", spec.display_name, self.config.tilde(&folder)),
+                    format!("{} is a workspace folder on this computer ({}). Stop the folder to use a drive.", spec.display_name, self.config.tilde(&folder)),
                 ));
             }
             self.drives.add_domain(&spec).await?;
@@ -753,7 +760,7 @@ impl AppState {
         if no_git {
             for row in rows.iter_mut().filter(|row| row.is_copying()) {
                 row.state = "failed".into();
-                row.message = Some("Git isn't installed on this Mac. Install it, then try again.".into());
+                row.message = Some(crate::folders::git::missing_message().into());
             }
         }
         rows
@@ -795,7 +802,7 @@ impl AppState {
         let mut roots = Vec::new();
         for (id, path) in places {
             roots.push((id.clone(), path.clone()));
-            if let Ok(real) = std::fs::canonicalize(&path)
+            if let Ok(real) = crate::platform::canonical(&path)
                 && real != path
             {
                 roots.push((id, real));
@@ -854,10 +861,9 @@ impl AppState {
     /// `~/Library/Application Support/Otterflo`: the hook's socket and the drives' folders, where
     /// the helper, signed with no entitlements, can reach them. Made 0700.
     pub fn hook_dir(&self) -> anyhow::Result<PathBuf> {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = self.config.home.join(hook_protocol::HOOK_DIR);
+        let dir = hook_protocol::helper_dir(&self.config.home);
         std::fs::create_dir_all(&dir)?;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        crate::platform::set_mode(&dir, 0o700)?;
         Ok(dir)
     }
 
@@ -878,7 +884,7 @@ impl AppState {
     pub async fn connect(&self, workspace_id: &str, user_id: Option<&str>, label_edits: Option<bool>) -> BridgeResult<()> {
         let installed = self.claude_code(false).await;
         if !installed.installed {
-            return Err(BridgeError::new("claude_not_found", "Claude Code isn't installed on this Mac."));
+            return Err(BridgeError::new("claude_not_found", "Claude Code isn't installed on this computer."));
         }
         self.set_agent_connected(workspace_id, "claude-code", true, user_id).await?;
         if label_edits.unwrap_or(false) {
@@ -977,11 +983,11 @@ impl AppState {
         let id = drive_host::domain_id(user_id, workspace_id);
         // A workspace folder opens at its root.
         let Ok(Some(place)) = self.place(&id).await else { return false };
-        let Ok(root) = std::fs::canonicalize(&place) else { return false };
+        let Ok(root) = crate::platform::canonical(&place) else { return false };
         let mut folder = root.clone();
         if let Some(node) = node
             && let Ok(Some(item)) = self.drives.item_path(&id, node).await
-            && let Ok(item) = std::fs::canonicalize(&item)
+            && let Ok(item) = crate::platform::canonical(&item)
         {
             let holder = if item.is_dir() { item } else { item.parent().map(Path::to_path_buf).unwrap_or_default() };
             if holder.starts_with(&root) {

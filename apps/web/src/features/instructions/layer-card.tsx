@@ -22,7 +22,7 @@ import type { InstructionLayer, InstructionVersion, StoredScope } from "./types"
  */
 
 const EMPTY: Record<StoredScope, string> = {
-  workspace: "Nothing yet. What you write here, every agent in the workspace reads first: in runs, in people's own terminals and on their Macs.",
+  workspace: "Nothing yet. What you write here, every agent in the workspace reads first: in runs, in people's own terminals and on their computers.",
   personal: "Nothing yet. What you write here only your own agents read: how you like answers, your tools, your conventions.",
 };
 

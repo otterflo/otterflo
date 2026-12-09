@@ -11,9 +11,10 @@ import {
 } from "./bridge";
 
 /*
- * D19, "Run my tasks on this Mac", in words: what the card says, its "If this Mac sleeps" choices,
- * and the one line it shows when the app can't turn it on. With more than one agent (2026-11-28:
- * Claude Code and Codex), each has its own Install row, "Runs with" line and plan windows.
+ * D19, "Run my tasks on this computer", in words: what the card says, its "If this computer
+ * sleeps" choices, and the one line it shows when the app can't turn it on. With more than one
+ * agent (2026-11-28: Claude Code and Codex), each has its own Install row, "Runs with" line and
+ * plan windows.
  * Antigravity (Google's `agy`, for chats the person types) has a row of its own instead: turn it
  * on after the notice, install the pinned `agy`, sign in with Google. Plain functions, tested on
  * their own (__tests__/mac-runs.test.ts).
@@ -54,10 +55,10 @@ function agentNames(agents: readonly { name: string }[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : (names[0] ?? "");
 }
 
-/** "If this Mac sleeps" (D19), in the select's order. */
+/** "If this computer sleeps" (D19), in the select's order. */
 export const WHEN_AWAY_OPTIONS: ReadonlyArray<{ value: WhenAway; label: string }> = [
   { value: "ask", label: "Ask me to finish in the cloud" },
-  { value: "wait", label: "Wait for this Mac" },
+  { value: "wait", label: "Wait for this computer" },
 ];
 
 export function whenAwayLabel(value: WhenAway | null | undefined): string {
@@ -123,9 +124,9 @@ export function macRunsProblem(
       case "adapter_not_found":
         return macAgents(macRuns).some((agent) => agent.install) ? null : ADAPTER_MISSING;
       case "agent_not_found":
-        return "Neither Claude Code nor Codex is installed on this Mac.";
+        return "Neither Claude Code nor Codex is installed on this computer.";
       case "claude_not_found":
-        return "Claude Code isn’t installed on this Mac.";
+        return "Claude Code isn’t installed on this computer.";
       case "not_installed":
         return "Antigravity isn’t installed on this Mac yet. Install it, then sign in.";
       case "not_a_drive":
@@ -134,7 +135,7 @@ export function macRunsProblem(
         return bridgeErrorMessage(failure);
     }
   }
-  if (macRuns?.state === "error") return macRuns.message?.trim() || "Otterflo turned this Mac’s token down. Turn it off and on again.";
+  if (macRuns?.state === "error") return macRuns.message?.trim() || "Otterflo turned this computer’s token down. Turn it off and on again.";
   return null;
 }
 
@@ -208,7 +209,7 @@ function dayOf(date: Date, timeZone?: string): number {
   return Date.parse(new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone }).format(date));
 }
 
-/** "resets 3:40 PM", "resets tomorrow 9:00 AM", "resets Mon 9:00 AM" or "resets Dec 12", in the Mac's time zone. */
+/** "resets 3:40 PM", "resets tomorrow 9:00 AM", "resets Mon 9:00 AM" or "resets Dec 12", in the computer's time zone. */
 export function resetsText(iso: string, now: Date = new Date(), timeZone?: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";

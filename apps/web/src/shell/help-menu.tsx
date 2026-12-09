@@ -7,6 +7,9 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
@@ -28,8 +31,7 @@ import {
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { guideUrl } from "@/lib/guide";
-import { MAC_APP_NEEDS_SHORT } from "@/features/desktop/mac-app";
-import { useMacAppOffer } from "@/features/desktop/get-mac-app";
+import { DesktopAppDownloadItems, useDesktopAppOffer } from "@/features/desktop/get-mac-app";
 import { cloudLinkQuery } from "@/features/cloud/api";
 import type { FeedbackKind } from "@/features/feedback/api";
 import { FeedbackDialog } from "@/features/feedback/feedback-dialog";
@@ -37,8 +39,8 @@ import { FeedbackDialog } from "@/features/feedback/feedback-dialog";
 /*
  * The ? (Paper "Web app · Account and help", W76), at the right of the footer row, or at
  * the bottom of the activity bar while the side panel is hidden: keyboard shortcuts, links out
- * (the user guide, and the Mac app in a browser), and the app's version. No dot on it: the app
- * has no "something new for you" signal yet.
+ * (the user guide, and the desktop app for the browser's OS), and the app's version. No dot on
+ * it: the app has no "something new for you" signal yet.
  */
 
 const REPOSITORY = "https://github.com/otterflo/otterflo";
@@ -88,8 +90,8 @@ export function HelpMenu({ place = "bar" }: { place?: "bar" | "footer" }) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [form, setForm] = useState<{ open: boolean; kind: FeedbackKind }>({ open: false, kind: "feedback" });
   const links = helpLinks(import.meta.env as Record<string, string | undefined>);
-  // In a browser: the Mac app (features/desktop/mac-app.ts). The app itself has it already.
-  const macApp = useMacAppOffer();
+  // In a browser: the desktop app for its OS (features/desktop/mac-app.ts). The app itself has it already.
+  const desktopApp = useDesktopAppOffer();
   const hosted = useQuery(cloudLinkQuery()).data?.mode === "hosted";
   const actions = helpActions(links, hosted);
   const openForm = (kind: FeedbackKind) => setForm({ open: true, kind });
@@ -133,7 +135,20 @@ export function HelpMenu({ place = "bar" }: { place?: "bar" | "footer" }) {
           </DropdownMenuItem>
           <LinkItem icon={Book02Icon} href={links.docs} label="Docs" />
           <LinkItem icon={SparklesIcon} href={links.changelog} label="What's new" />
-          <LinkItem icon={LaptopIcon} href={macApp?.url ?? null} label="Get the Mac app" hint={MAC_APP_NEEDS_SHORT} />
+          {desktopApp?.url ? (
+            <LinkItem icon={LaptopIcon} href={desktopApp.url} label={desktopApp.label} hint={desktopApp.short} />
+          ) : desktopApp ? (
+            // Linux: its packages, each for its distributions.
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.5} />
+                {desktopApp.label}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-60">
+                <DesktopAppDownloadItems offer={desktopApp} />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : null}
           <DropdownMenuSeparator />
           <ActionItem icon={BubbleChatIcon} action={actions.feedback} label="Send feedback" onForm={() => openForm("feedback")} />
           <ActionItem icon={Bug02Icon} action={actions.bug} label="Report a bug" onForm={() => openForm("bug")} />

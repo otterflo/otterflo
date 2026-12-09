@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::process::Command;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,8 +21,18 @@ pub struct Installed {
 const PATH_START: &str = "__OTTERFLO_PATH_START__";
 const PATH_END: &str = "__OTTERFLO_PATH_END__";
 
-/// Where Claude Code's installers put it, beside whatever the login shell's `PATH` says.
+/// Where Claude Code's installers put it, beside whatever the login shell's `PATH` says: on
+/// Windows its native installer's `%USERPROFILE%\.local\bin\claude.exe` and npm's
+/// `%APPDATA%\npm\claude.cmd`.
 pub fn usual_places(home: &Path) -> Vec<PathBuf> {
+    if crate::platform::OS == crate::platform::Os::Windows {
+        let mut places = vec![home.join(".local").join("bin").join("claude.exe")];
+        if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+            places.push(appdata.join("npm").join("claude.cmd"));
+        }
+        places.extend([home.join(".bun").join("bin").join("claude.exe"), home.join(".volta").join("bin").join("claude.exe")]);
+        return places;
+    }
     vec![
         home.join(".local/bin/claude"),
         home.join(".claude/local/claude"),
@@ -60,18 +69,12 @@ pub fn find_in(path_var: Option<&str>, usual: &[PathBuf], is_executable: impl Fn
 /// The first `name` that is a file and executable: each absolute `PATH` folder in order, then the
 /// usual places (src/codex/detect.rs looks for `codex` this way).
 pub fn find_named_in(path_var: Option<&str>, name: &str, usual: &[PathBuf], is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    path_var
-        .into_iter()
-        .flat_map(|path| path.split(':'))
-        .filter(|dir| !dir.is_empty() && dir.starts_with('/'))
-        .map(|dir| Path::new(dir).join(name))
-        .chain(usual.iter().cloned())
-        .find(|candidate| is_executable(candidate))
+    crate::platform::find_program(path_var, name, usual, is_executable)
 }
 
 /// `<program> --version`'s version, with the login shell's `PATH`, at most 10 seconds.
 pub async fn version_of(program: &Path, path_var: Option<&str>) -> Option<String> {
-    let mut command = Command::new(program);
+    let mut command = crate::platform::command(program);
     command.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
     if let Some(path) = path_var {
         command.env("PATH", path);
@@ -83,18 +86,21 @@ pub async fn version_of(program: &Path, path_var: Option<&str>) -> Option<String
 }
 
 pub fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    crate::platform::is_executable(path)
 }
 
 /// The login shell's `PATH`, the way a terminal would see it. Profiles that print, prompt or hang
 /// are cut off after a few seconds.
 pub async fn login_shell_path() -> Option<String> {
+    // Windows has no login shell: the app gets the person's `PATH` from Windows itself.
+    if crate::platform::OS == crate::platform::Os::Windows {
+        return None;
+    }
     let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
     let script = format!("printf '\\n{PATH_START}%s{PATH_END}\\n' \"$PATH\"");
     // Interactive too, as Terminal starts it, so a PATH set in ~/.zshrc counts.
     for flags in [["-i", "-l", "-c"].as_slice(), ["-l", "-c"].as_slice()] {
-        let mut command = Command::new(&shell);
+        let mut command = crate::platform::command(&shell);
         command.args(flags).arg(&script).stdin(std::process::Stdio::null()).kill_on_drop(true);
         if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(8), command.output()).await
             && let Some(path) = path_from_shell_output(&String::from_utf8_lossy(&output.stdout))
@@ -147,6 +153,7 @@ mod tests {
         assert_eq!(path_from_shell_output(&twice).as_deref(), Some("/bin"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn path_folders_come_before_the_usual_places() {
         let usual = usual_places(Path::new("/Users/alex"));

@@ -126,7 +126,7 @@ function RunOrderSections({ order, places, workspaceId, workspaceName }: { order
       <HelpersOnMyPlanSetting order={order} saving={put.isPending} onChange={(on) => save({ helpersOnMyPlan: on })} />
       <SettingsSection title="When a working run's place goes away">
         <SettingsCard>
-          <SettingsRow label="If its Mac sleeps or its server goes offline" description="A Mac run with changes in a repo folder always asks first.">
+          <SettingsRow label="If its computer sleeps or its server goes offline" description="A run on a person’s own computer with changes in a repo folder always asks first.">
             <OptionSelect label="When a working run's place goes away" value={order.whenAway} options={WHEN_AWAY_OPTIONS} disabled={put.isPending} onChange={(whenAway) => save({ whenAway: whenAway as WhenAway })} />
           </SettingsRow>
           {order.whenAway !== "wait" ? (
@@ -263,7 +263,7 @@ function WorkspaceSections({ workspaceId, workspaceName, role }: { workspaceId: 
     <>
       <SettingsSection title={`Places people in ${workspaceName} may use`} aside="Owners and admins">
         <SettingsCard>
-          <AllowRow icon={LaptopIcon} label="Their own Macs" description="Run my tasks on this Mac, in the Otterflo app" value={value} field="mac" onChange={change} disabled={patch.isPending} />
+          <AllowRow icon={LaptopIcon} label="Their own computers" description="Run my tasks on this computer, in the Otterflo app" value={value} field="mac" onChange={change} disabled={patch.isPending} />
           <AllowRow icon={ServerStack01Icon} label="Their own servers" description="A Linux server they set up, on their own plan" value={value} field="server" onChange={change} disabled={patch.isPending} />
           <AllowRow icon={CloudIcon} label="Their own cloud machines" description="Otterflo's sandbox time, signed in as them" value={value} field="machine" onChange={change} disabled={patch.isPending} />
         </SettingsCard>

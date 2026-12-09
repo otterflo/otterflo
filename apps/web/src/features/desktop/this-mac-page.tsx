@@ -42,26 +42,28 @@ import { driveFor, formatBytes, shortDate, syncLine } from "./format";
 import { AgentsCard } from "./agents-card";
 import { desktopAgents } from "./agents-model";
 import { MacRunsCard } from "./mac-runs-card";
-import { useBridge, useDesktopDrives, useFolderStatus, useMacRuns, useSyncStatus } from "./queries";
+import { revealLabel } from "./platform";
+import { useBridge, useDesktopDrives, useDesktopPlatform, useFolderStatus, useMacRuns, useSyncStatus } from "./queries";
 
 /** How to use a Max, Ultra or Team plan's API credits: an API key from the linked Console organization. */
 export const PLAN_API_KEY_URL = "https://docs.claude.com/en/api/getting-started";
 
 /**
- * Settings › This Mac (D16): this workspace's drive on this Mac (sync, its team folders, Keep on
- * this Mac), its Claude Code connection, and what runs Otterflo itself starts.
+ * Settings › This computer (D16): this workspace's drive on this computer (sync, its team folders, Keep on
+ * this computer), its Claude Code connection, and what runs Otterflo itself starts.
  */
 export function ThisMacPage() {
   const { me, workspace } = useActiveWorkspace();
   const bridge = useBridge();
   const navigate = useNavigate();
+  const platform = useDesktopPlatform();
   const drives = useDesktopDrives();
   const sync = useSyncStatus();
   const claude = useClaudeCodeActions();
   const drive = driveFor(drives.data, workspace.id, me.user.id);
   const status = sync.data?.find((item) => item.driveId === drive?.id);
   const paused = status?.state === "paused";
-  const device = claude.status.data?.device ?? "This Mac";
+  const device = claude.status.data?.device ?? "This computer";
   // D19: tasks and chats the person starts can run here with their own Claude Code or Codex (and chats with Antigravity).
   const macRuns = useMacRuns(workspace.id, me.user.id);
 
@@ -71,16 +73,28 @@ export function ThisMacPage() {
 
   return (
     <SettingsPage
-      title="This Mac"
+      title="This computer"
       description={drive?.on ? `${device} · settings for the ${workspace.name} ${drive.mode === "folder" ? "folder" : "drive"}` : device}
     >
       <div className="-mt-3 flex flex-col gap-5">
         {drives.isPending ? (
           <Skeleton className="h-[250px] rounded-lg" />
+        ) : !drive?.on && !platform.drives ? (
+          // No drives here (Windows, Linux): the workspace becomes a folder, picked on its own page.
+          <div className="flex items-center gap-3 rounded-lg border border-dashed border-border-focus px-4 py-3.5">
+            <FinderFolder size={28} />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-sm font-semibold">{workspace.name} isn’t on this computer yet</span>
+              <span className="text-xs text-muted-foreground">Make it a workspace folder to see its files in {platform.fileManager} and work on them with your own agents.</span>
+            </div>
+            <Link {...(drive ? folderTarget(drive.id) : at.drives())} className={cn(buttonVariants())}>
+              Set up a folder
+            </Link>
+          </div>
         ) : !drive?.on ? (
           <div className="flex items-center gap-3 rounded-lg border border-dashed border-border-focus px-4 py-3.5">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-sm font-semibold">{workspace.name} isn’t a drive on this Mac</span>
+              <span className="text-sm font-semibold">{workspace.name} isn’t a drive on this computer</span>
               <span className="text-xs text-muted-foreground">Turn it on to see its files in Finder and work on them with Claude Code.</span>
             </div>
             <Button
@@ -98,6 +112,7 @@ export function ThisMacPage() {
             line={syncLine(status)}
             paused={paused}
             onPause={pause}
+            revealLabel={revealLabel(platform)}
             onReveal={() => drive.path && void bridge.revealInFinder(drive.path).catch((error) => toast.error(bridgeErrorMessage(error)))}
           />
         ) : (
@@ -133,10 +148,10 @@ export function ThisMacPage() {
               </span>
               <span className="truncate text-xs text-muted-foreground">
                 {drive.claudeCode
-                  ? `Your own Claude Code, on your own plan · token made for this Mac on ${shortDate(drive.claudeCode.connectedAt)}`
+                  ? `Your own Claude Code, on your own plan · token made for this computer on ${shortDate(drive.claudeCode.connectedAt)}`
                   : claude.status.data?.installed
                     ? "Your own Claude Code, on your own plan, can work on this drive’s files and tasks."
-                    : "Claude Code isn’t installed on this Mac."}
+                    : "Claude Code isn’t installed on this computer."}
               </span>
             </div>
             {drive.claudeCode ? (
@@ -164,20 +179,20 @@ export function ThisMacPage() {
 
         {drive?.on && macRuns.data ? <MacRunsCard macRuns={macRuns.data} workspaceId={workspace.id} userId={me.user.id} device={device} /> : null}
 
-        {/* D19 leaves out the plan's API key tip: with Run my tasks on this Mac, the plan works directly. */}
-        <RunsOtterfloStarts workspaceId={workspace.id} planTip={!(drive?.on && macRuns.data)} />
+        {/* D19 leaves out the plan's API key tip: with Run my tasks on this computer, the plan works directly. */}
+        <RunsOtterfloStarts workspaceId={workspace.id} planTip={!(drive?.on && macRuns.data)} antigravity={platform.os === "macos"} />
 
         <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3.5">
           <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={1.75} aria-hidden className="size-5 shrink-0 text-muted-foreground" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-sm font-semibold">Run agents on this Mac</span>
+            <span className="text-sm font-semibold">Run agents on this computer</span>
             <span className="text-xs text-muted-foreground">
-              Turns this Mac into a runner for {workspace.name}, shown in Settings › Runners. Uses the workspace’s keys, in sandboxes.
+              Turns this computer into a runner for {workspace.name}, shown in Settings › Runners. Uses the workspace’s keys, in sandboxes.
             </span>
           </div>
           <Tooltip>
             <TooltipTrigger render={<span className="inline-flex" />}>
-              <Switch checked={false} onCheckedChange={() => void navigate(at.settings("runners/new"))} aria-label="Run agents on this Mac" />
+              <Switch checked={false} onCheckedChange={() => void navigate(at.settings("runners/new"))} aria-label="Run agents on this computer" />
             </TooltipTrigger>
             <TooltipContent>Set it up in Settings › Runners</TooltipContent>
           </Tooltip>
@@ -230,7 +245,7 @@ function SyncCard({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-sm font-semibold">Sync · {line.text}</span>
           <span className="truncate text-xs text-muted-foreground">
-            {formatBytes(onThisMac)} on this Mac{online !== null ? ` · ${formatBytes(online)} online-only` : ""}
+            {formatBytes(onThisMac)} on this computer{online !== null ? ` · ${formatBytes(online)} online-only` : ""}
             {displayPath ? (
               <>
                 {" · "}
@@ -268,7 +283,7 @@ function SyncCard({
                 <span role="cell" className="flex min-w-0 flex-1 items-center gap-2.5">
                   <Tooltip>
                     <TooltipTrigger render={<span className="inline-flex" />}>
-                      <Checkbox checked disabled aria-label={`${root.name} syncs to this Mac`} />
+                      <Checkbox checked disabled aria-label={`${root.name} syncs to this computer`} />
                     </TooltipTrigger>
                     <TooltipContent>Every team folder syncs</TooltipContent>
                   </Tooltip>
@@ -294,20 +309,23 @@ function SyncCard({
 
 /**
  * D22b: the workspace folder's card, with the same header as its own page (D18b): the folder,
- * its sync line, Pause syncing and Show in Finder; then a strip of its team folders and repos
- * that links to the tree on this Mac.
+ * its sync line, Pause syncing and Show in (the computer's file manager); then a strip of its
+ * team folders and repos that links to the tree on this computer.
  */
 function FolderCard({
   drive,
   line,
   paused,
   onPause,
+  revealLabel,
   onReveal,
 }: {
   drive: DesktopDrive;
   line: ReturnType<typeof syncLine>;
   paused: boolean;
   onPause: () => void;
+  /** "Show in Finder", "Show in File Explorer", "Show in Files". */
+  revealLabel: string;
   onReveal: () => void;
 }) {
   const status = useFolderStatus(drive);
@@ -341,7 +359,7 @@ function FolderCard({
         </Button>
         <Button variant="outline" size="sm" onClick={onReveal}>
           <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} data-icon="inline-start" className="size-[13px]" />
-          Show in Finder
+          {revealLabel}
         </Button>
       </div>
       <div className="flex h-10 shrink-0 items-center gap-3.5 border-t border-border bg-sidebar px-4">
@@ -369,7 +387,7 @@ function FolderCard({
         )}
         <span className="grow" />
         <Link {...folderTarget(drive.id)} className="flex items-center gap-1 text-xs font-medium text-primary hover:underline">
-          The tree on this Mac
+          The tree on this computer
           <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.25} aria-hidden className="size-3" />
         </Link>
       </div>
@@ -377,8 +395,8 @@ function FolderCard({
   );
 }
 
-/** Runs Otterflo starts use the workspace's provider key, never the person's Claude Code, Codex or Antigravity (D16, D19). */
-function RunsOtterfloStarts({ workspaceId, planTip }: { workspaceId: string; planTip: boolean }) {
+/** Runs Otterflo starts use the workspace's provider key, never the person's Claude Code, Codex or Antigravity (the Mac's only; D16, D19). */
+function RunsOtterfloStarts({ workspaceId, planTip, antigravity }: { workspaceId: string; planTip: boolean; antigravity: boolean }) {
   const providers = useQuery(modelProvidersQuery(workspaceId));
   const anthropic = providers.data?.find((provider) => provider.provider === "anthropic" && !provider.included);
   return (
@@ -388,8 +406,8 @@ function RunsOtterfloStarts({ workspaceId, planTip }: { workspaceId: string; pla
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-sm font-semibold">Runs Otterflo starts</span>
           <span className="text-xs text-muted-foreground">
-            Routines, teammates’ requests and anything sent to Otterflo cloud use the workspace’s API key, never your Claude Code, Codex or
-            Antigravity.
+            Routines, teammates’ requests and anything sent to Otterflo cloud use the workspace’s API key, never your{" "}
+            {antigravity ? "Claude Code, Codex or Antigravity" : "Claude Code or Codex"}.
           </span>
         </div>
       </div>

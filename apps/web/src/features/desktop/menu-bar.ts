@@ -15,7 +15,9 @@ export interface MenuBarSummary {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-export function menuBarSummary(drives: readonly DesktopDrive[], sync: readonly DriveSyncStatus[]): MenuBarSummary {
+/** `canDrive`: workspaces can be drives here (macOS); elsewhere they are folders, and the words say so. */
+export function menuBarSummary(drives: readonly DesktopDrive[], sync: readonly DriveSyncStatus[], canDrive = true): MenuBarSummary {
+  const unit = canDrive ? "drive" : "folder";
   const on = drives.filter((drive) => drive.on);
   const statuses = sync.filter((status) => on.some((drive) => drive.id === status.driveId));
   const conflicts = statuses.filter((status) => status.conflicts.length > 0);
@@ -26,12 +28,12 @@ export function menuBarSummary(drives: readonly DesktopDrive[], sync: readonly D
   const conflictDrive = first ? on.find((drive) => drive.id === first.driveId) : undefined;
   const detail = first
     ? conflicts.length === 1
-      ? `${plural(total, "conflict", "conflicts")} in ${conflictDrive?.name ?? "a drive"}`
-      : `${plural(total, "conflict", "conflicts")} in ${conflicts.length} drives`
+      ? `${plural(total, "conflict", "conflicts")} in ${conflictDrive?.name ?? `a ${unit}`}`
+      : `${plural(total, "conflict", "conflicts")} in ${conflicts.length} ${unit}s`
     : null;
 
   let title: string;
-  if (on.length === 0) title = "No drives on this Mac";
+  if (on.length === 0) title = canDrive ? "No drives on this Mac" : "No folders on this computer";
   else if (paused) title = "Syncing paused";
   else if (pending > 0) title = `Syncing ${plural(pending, "file", "files")}`;
   else if (statuses.some((status) => status.state === "syncing")) title = "Syncing";

@@ -45,7 +45,8 @@ import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { WorkspaceMenuItems, WorkspaceMenuTrigger, workspaceMenuPosition, type WorkspaceMenuPlace } from "@/shell/workspace-menu-trigger";
 import { accountInitials, afterSignOut, menuGroups, rowForShortcut, staysSignedIn, switchPlan, type MenuRow } from "./accounts";
 import { bridgeErrorMessage, type DesktopAccount } from "./bridge";
-import { useBridge, useDesktopAccounts, useDesktopDrives } from "./queries";
+import { signOutLine } from "./platform";
+import { useBridge, useDesktopAccounts, useDesktopDrives, useDesktopPlatform } from "./queries";
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { markSwitching } from "./switching";
 
@@ -70,7 +71,7 @@ function fallbackAccounts(me: ReturnType<typeof useActiveWorkspace>["me"]): Desk
 /**
  * The workspace menu in the Otterflo app (D11), from the side panel's footer or the activity bar's square: every signed-in account with its
  * workspaces, ⌃1–⌃9 across them, Add another account, the workspace's settings, the drives on
- * this Mac, and signing one account out while the others stay.
+ * this computer, and signing one account out while the others stay.
  */
 export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPlace }) {
   const { me, workspace } = useActiveWorkspace();
@@ -79,6 +80,7 @@ export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPla
   const platform = useKbdPlatform();
   const accountsQuery = useDesktopAccounts();
   const drives = useDesktopDrives();
+  const desktop = useDesktopPlatform();
   const [signingOut, setSigningOut] = useState<DesktopAccount | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -213,7 +215,7 @@ export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPla
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => void navigate(at.drives())}>
             <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.5} />
-            Drives on this Mac
+            {desktop.drives ? "Drives on this computer" : "Folders on this computer"}
             {driveCount ? <DropdownMenuShortcut>{driveCount}</DropdownMenuShortcut> : null}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => void navigate(at.settings())}>
@@ -235,7 +237,7 @@ export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPla
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out of {signingOut?.email}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Its drives and Claude Code connections leave this Mac. Changes not yet uploaded finish first.
+              {signOutLine(desktop, "its")} Changes not yet uploaded finish first.
               {signingOut ? ` ${staysSignedIn(accounts, signingOut.userId) ?? ""}.`.replace(/ \.$/, "") : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>

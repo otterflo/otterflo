@@ -2,7 +2,9 @@
 //! from the configured address and never leave it: links elsewhere open in the default browser.
 
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, LogicalPosition, Manager, Runtime, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[cfg(target_os = "macos")]
+use tauri::TitleBarStyle;
+use tauri::{AppHandle, LogicalPosition, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use url::Url;
 
 use crate::bridge;
@@ -23,10 +25,10 @@ pub fn open_external(url: &str) -> anyhow::Result<()> {
     anyhow::ensure!(matches!(parsed.scheme(), "http" | "https" | "mailto"), "Only web links open in the browser.");
     #[cfg(debug_assertions)]
     if let Some(program) = std::env::var_os("OTTERFLO_OPEN_WITH").filter(|program| !program.is_empty()) {
-        std::process::Command::new(program).arg(parsed.as_str()).spawn()?;
+        crate::platform::std_command(program).arg(parsed.as_str()).spawn()?;
         return Ok(());
     }
-    std::process::Command::new("/usr/bin/open").arg(parsed.as_str()).spawn()?;
+    crate::platform::open_url(parsed.as_str())?;
     Ok(())
 }
 
@@ -58,14 +60,23 @@ fn guarded<'a, R: Runtime>(builder: WebviewWindowBuilder<'a, R, AppHandle<R>>, c
 }
 
 /// The workbench: the web app with the Mac's traffic lights over the top of its activity bar, on the
-/// 40 px row of the panes' headers (D11; the web app has no title bar since 2026-12-08).
+/// 40 px row of the panes' headers (D11; the web app has no title bar since 2026-12-08). On Windows
+/// and Linux, the OS's own title bar above the web app.
 pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) -> tauri::Result<WebviewWindow<R>> {
+    create_main_shown(app, config, path, true)
+}
+
+/// [`create_main`], hidden when the app started at login (Windows and Linux: it waits in the tray).
+pub fn create_main_shown<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str, visible: bool) -> tauri::Result<WebviewWindow<R>> {
     let url = config.web_page(path);
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
         .title("Otterflo")
         .inner_size(1440.0, 900.0)
         .min_inner_size(960.0, 600.0)
         .center()
+        .visible(visible);
+    #[cfg(target_os = "macos")]
+    let builder = builder
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
         // Centered on the 40 px top row (the side panel's header, the chat header, the tab bar), 14 px
@@ -74,7 +85,16 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) 
         // centered them on the old 38 px title bar (measured 2026-12-04, center = y + 2.5), so 17.5
         // centers them at 20.
         .traffic_light_position(LogicalPosition::new(14.0, 17.5));
-    guarded(builder, config).build()
+    let window = guarded(builder, config).build()?;
+    zoom_as_set(app, &window);
+    Ok(window)
+}
+
+/// A new window at this computer's zoom (src/zoom.rs).
+fn zoom_as_set<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
+    if let Some(zoom) = app.try_state::<crate::zoom::Zoom>() {
+        let _ = window.set_zoom(f64::from(zoom.percent()) / 100.0);
+    }
 }
 
 /// The menu bar extra's panel (D12): no frame, above other windows, hidden until the otter is clicked.
@@ -91,7 +111,9 @@ pub fn create_menu_bar<R: Runtime>(app: &AppHandle<R>, config: &Config) -> tauri
         .skip_taskbar(true)
         .visible(false)
         .focused(false);
-    guarded(builder, config).build()
+    let window = guarded(builder, config).build()?;
+    zoom_as_set(app, &window);
+    Ok(window)
 }
 
 pub fn focus_main<R: Runtime>(app: &AppHandle<R>) {
@@ -155,7 +177,17 @@ pub fn toggle_menu_bar<R: Runtime>(app: &AppHandle<R>, icon: tauri::Rect) {
         let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
         x = x.clamp(origin.x + 8.0, origin.x + size.width - width - 8.0);
     }
-    let y = icon_position.y + icon_size.height + 4.0;
+    // Under the otter in the Mac's menu bar; above it in a taskbar at the bottom of the screen
+    // (Windows' usual place).
+    let mut y = icon_position.y + icon_size.height + 4.0;
+    if let Ok(Some(monitor)) = window.current_monitor().or_else(|_| window.primary_monitor()) {
+        let origin = monitor.position().to_logical::<f64>(monitor.scale_factor());
+        let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+        let height = window.outer_size().map(|size| size.to_logical::<f64>(scale).height).unwrap_or(MENU_BAR_SIZE.1);
+        if icon_position.y > origin.y + size.height / 2.0 {
+            y = (icon_position.y - height - 8.0).max(origin.y + 8.0);
+        }
+    }
     let _ = window.set_position(LogicalPosition::new(x, y));
     let _ = window.show();
     let _ = window.set_focus();

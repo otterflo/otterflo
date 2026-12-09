@@ -27,8 +27,8 @@ import { ArrowDown01Icon, HugeiconsIcon, Key01Icon, Tag01Icon, Tick02Icon, Plug0
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { AgentLogo } from "@/lib/agents/agent-logo";
 import { bridgeErrorMessage, type DesktopDrive, type OpenApp } from "./bridge";
-import { claudeCommand, OPEN_APPS, serverName } from "./format";
-import { useBridge, useClaudeCode } from "./queries";
+import { claudeCommand, openApps, serverName } from "./format";
+import { useBridge, useClaudeCode, useDesktopPlatform } from "./queries";
 
 /** Claude Code's own mark, on its tile. */
 export function ClaudeCodeMark({ size = 16, className }: { size?: number; className?: string }) {
@@ -46,6 +46,7 @@ export const OPEN_SHORTCUT = "shift+mod+c";
 export function useClaudeCodeActions() {
   const bridge = useBridge();
   const status = useClaudeCode();
+  const desktop = useDesktopPlatform();
   const [asking, setAsking] = useState<DesktopDrive | null>(null);
   const [labelEdits, setLabelEdits] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -84,14 +85,14 @@ export function useClaudeCodeActions() {
       <AlertDialogContent className="data-[size=default]:sm:max-w-[440px]">
         <AlertDialogHeader>
           <AlertDialogTitle>Connect {asking?.name} to Claude Code?</AlertDialogTitle>
-          <AlertDialogDescription>Your own Claude Code sees this drive’s files and tasks. You start the work; Otterflo never does.</AlertDialogDescription>
+          <AlertDialogDescription>Your own Claude Code sees this {desktop.drives ? "drive" : "folder"}’s files and tasks. You start the work; Otterflo never does.</AlertDialogDescription>
         </AlertDialogHeader>
         <ul className="flex flex-col gap-2 text-sm">
           <Fact icon={Plug01Icon}>
             Adds <code className="font-mono text-xs">{serverName(asking?.workspace.slug ?? "")}</code> to Claude Code, in{" "}
             <code className="font-mono text-xs">{asking?.displayPath}</code> only
           </Fact>
-          <Fact icon={Key01Icon}>Makes a key for this Mac: Claude Code on {status.data?.device ?? "this Mac"}</Fact>
+          <Fact icon={Key01Icon}>Makes a key for this computer: Claude Code on {status.data?.device ?? "this computer"}</Fact>
         </ul>
         {alreadyLabels ? null : (
           <label className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-sm">
@@ -159,6 +160,7 @@ export function OpenInButton({
   size?: "sm" | "default";
 }) {
   const platform = useKbdPlatform();
+  const desktop = useDesktopPlatform();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -173,7 +175,7 @@ export function OpenInButton({
       <DropdownMenuContent align="end" className="w-[280px]">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Open {drive.name} in</DropdownMenuLabel>
-          {OPEN_APPS.map((app) => (
+          {openApps(desktop.os).map((app) => (
             <DropdownMenuItem key={app.id} onClick={() => onOpen(app.id)}>
               <AppIcon app={app.id} />
               <span className="min-w-0 flex-1 truncate">{app.label}</span>
@@ -188,7 +190,7 @@ export function OpenInButton({
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2">
-          <span className="text-2xs text-muted-foreground">Runs this, in the drive</span>
+          <span className="text-2xs text-muted-foreground">Runs this, in the {desktop.drives ? "drive" : "folder"}</span>
           <code className="truncate rounded-md border border-border bg-muted px-2 py-1.5 font-mono text-xs">{claudeCommand(drive.displayPath ?? "")}</code>
         </div>
       </DropdownMenuContent>

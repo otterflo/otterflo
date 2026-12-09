@@ -64,6 +64,6 @@ Some lines in a skill's header are left out of what agents get, because the run'
 
 Each skill has an **On** switch on its page. Settings › Agent rules has **Use skills** (off: no skills in any run), **Make and improve skills** and **Delete skills**. Settings › Skills turns agents' changes, the offer to save chats as skills, and imports on or off.
 
-## On your Mac
+## On your computer
 
-The Mac app copies the skills you can use into `.claude/skills` and `.agents/skills` at the top of your workspace folder or drive, so Claude Code and other agents on your Mac find them. The copies are read only: change a skill in its own folder.
+The desktop app copies the skills you can use into `.claude/skills` and `.agents/skills` at the top of your workspace folder or drive, so Claude Code and other agents on your computer find them. The copies are read only: change a skill in its own folder.

@@ -42,13 +42,13 @@ Still asks you first:
 
 When an agent restores a version, makes or changes a task, or changes the Guide without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo** or **Changed the Guide for Marketing · Undo**. Undo puts it back: the version before, or no task at all for one the agent made. Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.
 
-## On your Mac
+## On your own computer
 
-A run on your own Mac ("Run my tasks on this Mac", see [The Mac app and drive](mac-app.md)) has no sandbox, so it asks more:
+A run on your own computer ("Run my tasks on this computer", see [The desktop app](desktop-app.md)) has no sandbox, so it asks more:
 
-- Commands ask first: they run on your Mac, as you.
-- Edits inside the drive, or in the conversation's own copy of a repo, run on their own: the drive keeps versions, and a repo's changes go to the conversation's branch for review.
-- Edits anywhere else on your Mac ask first: nothing can undo them.
+- Commands ask first: they run on your computer, as you.
+- Edits inside the drive or workspace folder, or in the conversation's own copy of a repo, run on their own: Otterflo keeps versions, and a repo's changes go to the conversation's branch for review.
+- Edits anywhere else on your computer ask first: nothing can undo them.
 
 Your own Claude Code settings can't let a run skip these: Otterflo's rules decide for its runs, whatever allow rules or hooks your settings have.
 

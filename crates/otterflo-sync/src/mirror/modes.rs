@@ -15,8 +15,10 @@ use crate::names::MAX_NAME_BYTES;
 use super::WORK_DIR;
 
 /// The write bits taken away from a read-only team folder's files and folders.
+#[cfg(unix)]
 const WRITE: u32 = 0o222;
 /// The owner's write bit, given back.
+#[cfg(unix)]
 const OWNER_WRITE: u32 = 0o200;
 
 /// The read-only team a path is in, by its name (`read_only` is keyed by the team's path in lower
@@ -47,7 +49,7 @@ pub(super) fn aside_path(path: &str, device: &str, exists: impl Fn(&str) -> bool
         .map(|c| if c == '/' || c == '\0' { '-' } else { c })
         .collect();
     let device = match device.trim() {
-        "" => "this Mac",
+        "" => "this computer",
         device => device,
     };
     let (stem, ext) = match name.rfind('.') {
@@ -287,7 +289,7 @@ mod tests {
         );
         assert_eq!(
             aside_path("/Finance/Makefile", "", none),
-            "/Finance/Makefile (changed on this Mac)"
+            "/Finance/Makefile (changed on this computer)"
         );
         assert_eq!(
             aside_path("/Finance/.env.example", "Mac/Studio", none),
@@ -390,6 +392,6 @@ mod tests {
             0,
             "the team folder had no write bit"
         );
-        std::fs::remove_dir_all(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -21,7 +21,7 @@ import { formatBytes } from "./format";
 export type TeamLook = (row: FolderRow) => { color: string | null | undefined; icon: IconSvgElement };
 
 /**
- * D27: "Leave Marketing out on this Mac?" A picture of the team folder leaving the folder here
+ * D27: "Leave Marketing out on this computer?" A picture of the team folder leaving the folder here
  * while it stays in Otterflo, then what happens: its changes upload first, its files here stay
  * (or go to the Trash, only when ticked, never with a repo inside), and nothing changes in
  * Otterflo.
@@ -31,6 +31,7 @@ export function LeaveOutDialog({
   rows,
   displayPath,
   teamLook,
+  trash: trashName = "Trash",
   onCancel,
   onLeave,
 }: {
@@ -39,6 +40,8 @@ export function LeaveOutDialog({
   rows: readonly FolderRow[];
   displayPath: string;
   teamLook: TeamLook;
+  /** The computer's trash: "Trash", or Windows' "Recycle Bin". */
+  trash?: string;
   onCancel: () => void;
   onLeave: (row: FolderRow, trash: boolean) => void;
 }) {
@@ -60,7 +63,7 @@ export function LeaveOutDialog({
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
             <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.75} aria-hidden className="size-4" />
           </span>
-          <AlertDialogTitle className="text-md tracking-normal">Leave {row?.name} out on this Mac?</AlertDialogTitle>
+          <AlertDialogTitle className="text-md tracking-normal">Leave {row?.name} out on this computer?</AlertDialogTitle>
         </div>
         <div className="flex flex-col gap-3.5 px-5 pt-3 pb-[18px]">
           <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
@@ -93,7 +96,7 @@ export function LeaveOutDialog({
               </Fact>
             ) : null}
             {trash ? (
-              <Fact icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} className="size-[18px] text-muted-foreground" />} title="Its files here go to the Trash">
+              <Fact icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} className="size-[18px] text-muted-foreground" />} title={`Its files here go to the ${trashName}`}>
                 Once its changes have uploaded
               </Fact>
             ) : (
@@ -108,7 +111,7 @@ export function LeaveOutDialog({
           {offerTrash ? (
             <label className="flex items-center gap-2 border-t border-border pt-3">
               <Checkbox checked={trash} onCheckedChange={(checked) => setTrash(checked === true)} />
-              <span className="text-sm">Also move its files here to the Trash</span>
+              <span className="text-sm">Also move its files here to the {trashName}</span>
               {row?.bytes !== null && row?.bytes !== undefined ? <span className="text-xs text-muted-foreground">· {formatBytes(row.bytes)}</span> : null}
             </label>
           ) : null}
@@ -130,7 +133,7 @@ export function LeaveOutDialog({
   );
 }
 
-/** A team folder in D27's picture: as it is, gone from this Mac, or kept in Otterflo. */
+/** A team folder in D27's picture: as it is, gone from this computer, or kept in Otterflo. */
 function Chip({ look, name, state }: { look: ReturnType<TeamLook>; name: string; state: "plain" | "gone" | "kept" }) {
   return (
     <span

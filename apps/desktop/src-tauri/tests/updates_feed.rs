@@ -52,15 +52,20 @@ fn app(version: &str, pubkey: &str) -> tauri::App<MockRuntime> {
     mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(context).unwrap()
 }
 
-/// A feed announcing `version`, for this Mac, with the stand-in release and `signature`.
+/// A feed announcing `version`, for this computer (the Mac's `darwin-aarch64`, or Windows' and
+/// Linux's keys: the updater reads the one for where it runs), with the stand-in release and
+/// `signature`.
 fn feed(base: &str, version: &str, signature: &str) -> Vec<u8> {
+    let entry = json!({ "url": format!("{base}/desktop/{version}/Otterflo.app.tar.gz"), "signature": signature });
+    let platforms: serde_json::Map<String, serde_json::Value> = ["darwin-aarch64", "windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64"]
+        .into_iter()
+        .map(|platform| (platform.to_string(), entry.clone()))
+        .collect();
     serde_json::to_vec(&json!({
         "version": version,
         "notes": "Stand-in release",
         "pub_date": "2026-11-29T12:00:00Z",
-        "platforms": {
-            "darwin-aarch64": { "url": format!("{base}/desktop/{version}/Otterflo.app.tar.gz"), "signature": signature }
-        }
+        "platforms": platforms
     }))
     .unwrap()
 }
@@ -115,7 +120,7 @@ async fn a_newer_release_is_found_downloaded_and_checked() {
     let update = updates::find(app.handle(), &source).await.unwrap().expect("0.2.0 is newer than 0.1.0");
     assert_eq!(update.version, "0.2.0");
     assert_eq!(update.current_version, "0.1.0");
-    // The feed's entry for this Mac: darwin-aarch64.
+    // The feed's entry for this computer (darwin-aarch64 on the Mac).
     assert_eq!(update.download_url.path(), "/desktop/0.2.0/Otterflo.app.tar.gz");
     let bytes = updates::download(&update).await.unwrap();
     assert_eq!(bytes, fixture("Otterflo.app.tar.gz"));

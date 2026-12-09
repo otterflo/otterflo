@@ -16,7 +16,7 @@ describe("the user guide", () => {
   it("is the guide's front page, or one of its pages, in the open-source repository", () => {
     expect(guideUrl()).toBe("https://github.com/otterflo/otterflo/blob/main/docs/guide/README.md");
     expect(guideUrl("runner")).toBe("https://github.com/otterflo/otterflo/blob/main/docs/guide/runner.md");
-    expect(guideUrl("mac-app")).toBe("https://github.com/otterflo/otterflo/blob/main/docs/guide/mac-app.md");
+    expect(guideUrl("desktop-app")).toBe("https://github.com/otterflo/otterflo/blob/main/docs/guide/desktop-app.md");
   });
 
   it("has a file for every page the app links to", () => {

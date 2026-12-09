@@ -145,7 +145,7 @@ export type SettingsPage =
   // Settings › Otterflo Cloud and its Storage page (W126 to W135b; contracts/cloud-services.md).
   | "otterflo-cloud"
   | "otterflo-cloud/storage"
-  // Settings › This Mac, in the Otterflo app only (contracts/desktop.md, D13, D16, D17).
+  // Settings › This computer, in the Otterflo app only (contracts/desktop.md, D13, D16, D17).
   | "this-mac"
   | "this-mac/drives"
   | "this-mac/claude-code";
@@ -227,11 +227,11 @@ export const at = {
   settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),
   /** A remote runner's page in Settings › Runners (W101): `/settings/runners/alexs-mac-4f0e…`. */
   runner: (runner: NamedRef) => page("/settings/runners/$runner", { runner: namedParam(runner) }),
-  /** Settings › This Mac (D16), in the Otterflo app only. */
+  /** Settings › This computer (D16), in the Otterflo app only. */
   thisMac: () => page("/settings/this-mac"),
-  /** Settings › This Mac › Drives (D17): every signed-in account's workspaces as drives. */
+  /** Settings › This computer › Drives (D17; Folders off the Mac): every signed-in account's workspaces. */
   drives: () => page("/settings/this-mac/drives"),
-  /** Settings › This Mac › Claude Code (D13): the person's own Claude Code, per drive. */
+  /** Settings › This computer › Claude Code (D13): the person's own Claude Code, per drive. */
   claudeCode: () => page("/settings/this-mac/claude-code"),
   /** An activity's own page, from its registry path (`/tasks`; Files is `/`). */
   activity: (path: string) => page(path === "/" ? "" : path),

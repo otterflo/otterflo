@@ -388,7 +388,7 @@ A person's own Mac (`contracts/remote-runners.md`, "A person's Mac") is a runner
 
 ## The desktop app
 
-The Otterflo app for macOS (`apps/desktop`, `contracts/desktop.md`) is the one part that builds and runs on the host Mac, not in Docker: it is a Mac app, signed with the Mac's keys, with a File Provider extension. It needs Xcode, the Rust toolchain in `rust-toolchain.toml` and the Node and pnpm above. Its Rust code is a cargo workspace of its own (`apps/desktop/src-tauri`, with `apps/desktop/hook`), outside the repository's, so `make test` in Docker never builds it.
+The Otterflo app for macOS (`apps/desktop`, `contracts/desktop.md`) is the one part that builds and runs on the host Mac, not in Docker: it is a Mac app, signed with the Mac's keys, with a File Provider extension. The same app builds for Windows and Linux on those systems (`apps/desktop/README.md`, "Windows and Linux"), and CI tests it there on every pull request. It needs Xcode, the Rust toolchain in `rust-toolchain.toml` and the Node and pnpm above. Its Rust code is a cargo workspace of its own (`apps/desktop/src-tauri`, with `apps/desktop/hook`), outside the repository's, so `make test` in Docker never builds it.
 
 | What | Command, in `apps/desktop` |
 |---|---|

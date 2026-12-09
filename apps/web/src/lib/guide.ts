@@ -20,7 +20,7 @@ export const GUIDE_PAGES = [
   "teamspace-plugins",
   "agent-rules",
   "connect-claude-code",
-  "mac-app",
+  "desktop-app",
   "runner",
 ] as const;
 

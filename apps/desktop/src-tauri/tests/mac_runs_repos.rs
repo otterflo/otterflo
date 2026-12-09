@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use otterflo_desktop::folders::git::Git;
 use otterflo_desktop::mac_runs::client::Client;
-use otterflo_desktop::mac_runs::repos::{self, CaughtUp, GitOnly, PullRequest, PullRequests, RepoHome, RepoSetup, RunRepo, Verdict, WorktreeRecord, WorktreeStore};
+use otterflo_desktop::mac_runs::repos::{self, CaughtUp, GitOnly, PullRequest, PullRequests, RepoHome, RepoSetup, RunRepo, WorktreeRecord, WorktreeStore};
+use otterflo_desktop::mac_runs::repos::Verdict;
 use otterflo_desktop::mac_runs::rules::tool_ref;
 use serde_json::{Value, json};
 
@@ -29,7 +30,7 @@ struct Place {
 
 fn place() -> Option<Place> {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = otterflo_desktop::platform::canonical(dir.path()).unwrap();
     let github = root.join("github");
     std::fs::create_dir_all(&github).unwrap();
     let config = root.join("gitconfig");
@@ -37,7 +38,8 @@ fn place() -> Option<Place> {
         &config,
         format!(
             "[url \"{0}/\"]\n\tinsteadOf = git@github.com:\n\tinsteadOf = https://github.com/\n[user]\n\tname = Alex Morgan\n\temail = alex@acme.example\n[init]\n\tdefaultBranch = main\n",
-            github.display()
+            // Forward slashes: a backslash in git's config is an escape (Windows' paths).
+            github.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -135,7 +137,7 @@ async fn makes_the_conversations_worktree_reuses_it_and_never_touches_the_person
     assert_eq!(first.skipped.len(), 1);
     let told = first.instructions().unwrap();
     assert!(told.contains(&format!("work in {}, on the branch {BRANCH}", worktree.path.display())), "{told}");
-    assert!(told.contains("/Engineering/api (acme/api) is left out: it isn't cloned on this Mac yet."), "{told}");
+    assert!(told.contains("/Engineering/api (acme/api) is left out: it isn't cloned on this computer yet."), "{told}");
 
     // Untouched: the person's branch, their change, their new file.
     assert_eq!(place.run(&own, &["branch", "--show-current"]), "alex/rate-limits");
@@ -172,6 +174,7 @@ async fn checks_out_a_branch_that_is_on_github_already() {
     assert!(store.records()[0].pushed);
 }
 
+#[cfg(unix)]
 /// A drive: `~/Otterflo/Acme` holds a link to the clone in `~/Otterflo/.repos/Acme`.
 fn drive(place: &Place) -> (RepoHome, PathBuf, PathBuf) {
     let otterflo = place.root.join("Otterflo");
@@ -184,6 +187,7 @@ fn drive(place: &Place) -> (RepoHome, PathBuf, PathBuf) {
     (RepoHome::for_drive(&link_root, &otterflo.join(".repos")).unwrap(), link, clone)
 }
 
+#[cfg(unix)]
 fn edit(path: &Path) -> Value {
     json!({ "toolCallId": "e1", "kind": "edit", "locations": [{ "path": path }] })
 }
@@ -195,6 +199,7 @@ fn command(command: &str, cwd: Option<&Path>) -> Value {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn keeps_a_drives_clone_out_of_reach_through_its_link_and_reads_pushes() {
     let Some(place) = place() else { return };
@@ -249,6 +254,7 @@ async fn keeps_a_drives_clone_out_of_reach_through_its_link_and_reads_pushes() {
     assert_eq!(judge(command("git status", Some(&worktree))).await, Verdict::Usual);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_run_task_folder_in_a_repo_starts_in_its_worktree() {
     let Some(place) = place() else { return };
@@ -495,6 +501,7 @@ async fn a_reused_worktree_catches_up_with_its_branch_or_keeps_its_own_work() {
 }
 
 const CHAT_BRANCH: &str = "otterflo/chat-3f2a9c41-rate-limits";
+#[cfg(unix)]
 const RUN: &str = "11111111-1111-4111-8111-111111111111";
 
 /// The repo's branches in a clone, as `git branch --list` prints them.
@@ -502,6 +509,7 @@ fn listed(place: &Place, clone: &Path, branch: &str) -> String {
     place.run(clone, &["branch", "--list", branch])
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_chat_starts_with_no_branch_and_makes_it_at_its_first_edit_telling_the_api_once() {
     let Some(place) = place() else { return };
@@ -618,6 +626,17 @@ async fn a_command_that_would_commit_or_push_makes_the_branch_first() {
         Verdict::Push { mount_id: MOUNT.into(), branch: other.into(), forced: false }
     );
     assert_eq!(place.run(&worktree, &["branch", "--show-current"]), other);
+    // On Windows, cmd's and PowerShell's forms of the same push: the rule git_push after `&&`; after
+    // `;` (a `cd` that fails leaves it elsewhere), the shell rule, never let go.
+    if cfg!(windows) {
+        let shown = worktree.display().to_string();
+        let forward = shown.replace('\\', "/");
+        for step in [format!("cd /d {shown} && git.exe push origin HEAD"), format!(r#"& git -C "{forward}" push origin HEAD"#)] {
+            assert_eq!(judge(&made, command(&step, None)).await, Verdict::Push { mount_id: MOUNT.into(), branch: other.into(), forced: false }, "{step}");
+        }
+        assert_eq!(judge(&made, command(&format!("Set-Location -LiteralPath '{shown}'; git push origin HEAD"), None)).await, Verdict::Usual);
+        assert!(matches!(judge(&made, command(&format!("Set-Location '{shown}'; git push origin HEAD:main"), None)).await, Verdict::Refuse(_)));
+    }
     // A merge or a rebase there counts too.
     for (conversation, branch, step) in [
         ("chat-0a1b2c3d", "otterflo/chat-0a1b2c3d-merge", "git merge origin/main"),
@@ -648,16 +667,30 @@ async fn the_agent_cant_make_or_switch_branches_in_a_worktree() {
         let worktree = made.worktrees[0].path.clone();
         let said = format!("Use {branch} only: Otterflo makes it the first time you change a file here, so don't make or switch branches.");
         let refuse = Verdict::Refuse(said);
-        for step in [
+        let shown = worktree.display().to_string();
+        let mut steps = vec![
             "git switch -c foo".to_string(),
             "git switch main".to_string(),
             "git checkout -b foo".to_string(),
             "git branch foo".to_string(),
             "git branch -m foo".to_string(),
-            format!("git -C {} checkout -B foo", worktree.display()),
+            format!("git -C {shown} checkout -B foo"),
             "git add -A && git commit -m x && git switch -c foo".to_string(),
-        ] {
-            let cwd = (!step.contains(" -C ")).then_some(worktree.as_path());
+        ];
+        // Windows: the folder written as Windows writes it, in cmd's and PowerShell's forms.
+        if cfg!(windows) {
+            let forward = shown.replace('\\', "/");
+            steps.extend([
+                format!("cd /d {shown} && git.exe switch -c foo"),
+                format!("Set-Location -Path \"{shown}\"; git checkout -b foo"),
+                format!("& \"C:\\Program Files\\Git\\cmd\\git.exe\" -C '{shown}' branch foo"),
+                format!("cd {forward}; GIT switch main"),
+                format!("pushd {} && git branch -m foo", shown.to_lowercase()),
+            ]);
+        }
+        for step in steps {
+            let windows_form = step.starts_with("cd ") || step.starts_with("Set-Location") || step.starts_with('&') || step.starts_with("pushd");
+            let cwd = (!step.contains(" -C ") && !windows_form).then_some(worktree.as_path());
             let call = command(&step, cwd);
             assert_eq!(made.judge(&tool_ref(&call), &call, &folder).await, refuse, "{step}");
         }

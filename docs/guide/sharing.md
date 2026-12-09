@@ -41,4 +41,4 @@ When you let an agent use your files in a chat (attach one of them, or switch on
 
 ## On the Mac
 
-Your drive and workspace folder show **Shared with you** too, beside the team folders and Private, while something is shared with you. See [The Mac app and drive](mac-app.md#shared-with-you).
+Your drive and workspace folder show **Shared with you** too, beside the team folders and Private, while something is shared with you. See [The desktop app](desktop-app.md#shared-with-you).

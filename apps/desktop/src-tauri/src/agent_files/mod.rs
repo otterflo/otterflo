@@ -141,7 +141,7 @@ impl Place {
                 self.stuck.insert(path.clone());
                 // A skill's copies all have the same file names: the message names the whole path.
                 let name = if skills::is_skill_path(path) { path.as_str() } else { path.rsplit('/').next().unwrap_or(path) };
-                self.problem = Some(format!("Something keeps changing {name} on this Mac."));
+                self.problem = Some(format!("Something keeps changing {name} on this computer."));
                 newly_stuck = true;
                 continue;
             }
@@ -330,16 +330,12 @@ impl TokenSource for FilesClient {
 /// or, running from a build folder, beside the app's binary (`cargo build --workspace`). Rewritten
 /// into the pointer files on their next write when the app moved.
 pub fn mcp_helper_path() -> PathBuf {
-    mcp_helper_for(&std::env::current_exe().unwrap_or_default())
+    crate::platform::helpers::path(crate::platform::helpers::MCP)
 }
 
+#[cfg(all(test, unix))]
 fn mcp_helper_for(exe: &Path) -> PathBuf {
-    let folder = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-    if folder.ends_with("Contents/MacOS") {
-        crate::hook_protocol::normalize(&folder.join("../Helpers/otterflo-mcp"))
-    } else {
-        folder.join("otterflo-mcp")
-    }
+    crate::platform::helpers::beside(exe, crate::platform::helpers::MCP)
 }
 
 /// Beside a drive's `generated/` folder: the repo folders the extension makes read only
@@ -1342,7 +1338,7 @@ impl AgentFiles {
     /// own instructions (`PUT …/instructions/personal`).
     pub async fn add_moved_to_instructions(&self, user_id: &str, workspace_id: &str, path: &str) -> Result<(), ApiError> {
         let invalid = |message: String| ApiError::Status { status: 400, code: "invalid".into(), message };
-        let spec = self.place_for(user_id, workspace_id).ok_or_else(|| invalid("This workspace isn't on this Mac.".into()))?;
+        let spec = self.place_for(user_id, workspace_id).ok_or_else(|| invalid("This workspace isn't on this computer.".into()))?;
         let moved = self.switches_of(&spec.id).moved.into_iter().find(|moved| moved.path == path).ok_or_else(|| invalid(format!("No {path} of yours was moved here.")))?;
         let text = std::fs::read_to_string(spec.root.join(&moved.to)).map_err(|_| invalid(format!("{} isn't there any more.", moved.to)))?;
         let token = self.secrets.get(user_id).ok().flatten().ok_or(ApiError::Unauthorized)?;
@@ -1399,6 +1395,7 @@ mod tests {
         assert!(codex.content.contains("\"--agent\", \"codex\"]"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_the_helper_in_the_running_app() {
         assert_eq!(mcp_helper_for(Path::new("/Applications/Otterflo.app/Contents/MacOS/otterflo-desktop")), Path::new(HELPER));
@@ -1421,7 +1418,7 @@ mod tests {
             assert_eq!(place.plan_restores(&agents, at(restore * 5)), (true, false), "restore {restore}");
         }
         assert_eq!(place.plan_restores(&agents, at(50)), (false, true));
-        assert_eq!(place.problem.as_deref(), Some("Something keeps changing AGENTS.md on this Mac."));
+        assert_eq!(place.problem.as_deref(), Some("Something keeps changing AGENTS.md on this computer."));
         assert_eq!(place.plan_restores(&agents, at(120)), (false, false), "stuck until the next rebuild");
         // Another file is still put back, and one restored now and then never gets stuck.
         let claude = [".codex/config.toml".to_string()];
@@ -1650,12 +1647,12 @@ mod tests {
         let answer = files.mcp_token(&ask("claude-code"), Some("Acme")).await;
         assert!(!answer.ok);
         assert_eq!(answer.code.as_deref(), Some("not_connected"));
-        assert_eq!(answer.message.as_deref(), Some("Claude Code isn't connected to Acme in Otterflo. Turn it on in Settings › This Mac › Agents."));
+        assert_eq!(answer.message.as_deref(), Some("Claude Code isn't connected to Acme in Otterflo. Turn it on in Settings › This computer › Agents."));
 
         // Claude Code on: Codex still isn't, nor another workspace or person.
         files.update_switches("u1.w1", |switches| { switches.agents.insert("claude-code".into(), "2026-12-03T10:00:00Z".into()); }).unwrap();
         let answer = files.mcp_token(&ask("codex"), None).await;
-        assert_eq!(answer.message.as_deref(), Some("Codex isn't connected to this workspace in Otterflo. Turn it on in Settings › This Mac › Agents."));
+        assert_eq!(answer.message.as_deref(), Some("Codex isn't connected to this workspace in Otterflo. Turn it on in Settings › This computer › Agents."));
         assert!(!files.mcp_token(&TokenRequest { workspace_id: "w2".into(), ..ask("claude-code") }, None).await.ok);
         let other = files.mcp_token(&TokenRequest { user_id: "u2".into(), ..ask("claude-code") }, None).await;
         assert_eq!(other.code.as_deref(), Some("signed_out"));
