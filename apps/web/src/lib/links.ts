@@ -197,6 +197,10 @@ export const at = {
   team: (team: NamedRef) => page("/tasks/teams/$team", { team: namedParam(team) }),
   teamProjects: (team: NamedRef) => page("/tasks/teams/$team/projects", { team: namedParam(team) }),
   project: (project: NamedRef) => page("/projects/$project", { project: namedParam(project) }),
+  /**
+   * A search to link to (`search: { q, kind, team }`): it opens the ⌘K palette over Home with the
+   * query and filters filled in (features/search/route.ts). Search has no page of its own.
+   */
   search: () => page("/search"),
   inbox: () => page("/inbox"),
   /** Routines (W48): the person's own, across teams. */

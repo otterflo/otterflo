@@ -37,17 +37,16 @@ describe("the activity bar's side panel button", () => {
 
   it("puts every item at the same height on every screen", () => {
     const heads = new Set(ids.map((id) => head(bar(id)).replace(/aria-label="[^"]*"/g, "").replace(/<svg[\s\S]*<\/svg>/g, "")));
-    // Only the button's state differs (a working toggle or the muted one); the rows above the items are the same.
+    // Only the button's state differs (shown, or no button outside an activity); the rows above the items are the same.
     const shapes = new Set([...heads].map((markup) => (markup.match(/<div[^>]*>/g) ?? []).map((tag) => tag.replace(/ (aria|data-active)[^ >]*/g, "")).join("")));
     expect(shapes.size).toBe(1);
   });
 
-  it("is muted, saying so, where the screen has no side panel", () => {
-    const withPanel = activities.find((activity) => activity.sidePanel)!;
-    const without = activities.find((activity) => !activity.sidePanel && (activity.placement ?? "shell") === "shell")!;
-    expect(bar(withPanel.id)).toContain('aria-label="Hide side panel"');
-    expect(bar(without.id)).toContain('aria-label="No side panel here"');
-    expect(bar(without.id)).toContain('aria-disabled="true"');
-    expect(bar(null)).toContain('aria-label="No side panel here"');
+  it("is on every activity in the bar, since each has a side panel; outside any, its slot is empty", () => {
+    const inBar = activities.filter((activity) => (activity.placement ?? "shell") === "shell");
+    expect(inBar.filter((activity) => !activity.sidePanel).map((activity) => activity.id)).toEqual([]);
+    for (const activity of inBar) expect(bar(activity.id)).toContain('aria-label="Hide side panel"');
+    expect(head(bar(null))).toContain('data-slot="side-panel-toggle"');
+    expect(bar(null)).not.toContain("side panel");
   });
 });

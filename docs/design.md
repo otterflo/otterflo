@@ -238,7 +238,9 @@ On web and desktop, action buttons show their shortcut as a key chip inside the 
 | Always allow (deliberately harder to press) | ⌥⌘↵ | Ctrl Alt ↵ |
 | Send a message | ↵ (⇧↵ adds a line) | ↵ |
 | Stop a running agent | ⌘. | Ctrl . |
-| Command palette | ⌘K | Ctrl K |
+| Command palette (search) | ⌘K | Ctrl K |
+| Search, with the preview on | ⌘⇧F | Ctrl Shift F |
+| Ask (in the palette) | ⇧↵ | Shift ↵ |
 
 - Shortcuts act on whatever has focus: an open dialog first, then the focused card, bar or form. So ⌘↵ in an approval card and ⌘↵ in the Keep / Rewind bar never collide.
 - Shortcuts never bind page-wide implicitly. A button's shortcut works only inside a scope: dialogs, alert dialogs, sheets and cards are scopes, and any other panel, bar or form opts in with `ShortcutScope`. A page opts in by wrapping its main content in `<ShortcutScope page>`, which also takes keys while nothing has focus. Use one page scope per page.
@@ -258,18 +260,27 @@ On web and desktop, action buttons show their shortcut as a key chip inside the 
 
 ### Left-bar icons
 
-The activity bar uses Otterflo's own icons (Paper "Left bar icons · first pass", the "Ours" bar), drawn on a 24 grid with 1.5 round strokes, pebble corners and a quiet wave: Home (a house with a wave in its door), Search (the handle floats off), Inbox (a tall box, a low wave), Chats (a round bubble with dots), Design (a palette), Tasks (hanging columns), Routines (plays on repeat) and Plugins (a plug meeting its socket). Apps (four tiles, one round) is drawn for the set and not used.
+The activity bar uses Otterflo's own icons (Paper "Left bar icons · first pass", the "Ours" bar), drawn on a 24 grid with 1.5 round strokes, pebble corners and a quiet wave: Home (a house with a wave in its door), Inbox (a tall box, a low wave), Chats (a round bubble with dots), Design (a palette), Tasks (hanging columns), Routines (plays on repeat) and Plugins (a plug meeting its socket). Search (the handle floats off) and Apps (four tiles, one round) are drawn for the set and not in the bar: search is the ⌘K palette.
 
 - The shapes are in `packages/ui/src/lib/activity-icons.ts`, in Hugeicons' format, so `HugeiconsIcon` draws them anywhere (the command palette uses them). `ActivityIcon` (`@otterflo/ui/components/activity-icon`) draws them with their weights.
 - Regular (1.5) everywhere; Bold (2.1) at 16px. Dots are round caps at their own size, a little bigger at Bold.
 - The open activity: the tile on the tint, the icon and its name in the tint foreground, and the icon's outline filled with 10% of its own color. Same weight and shape, so nothing moves.
-- Order: Home, Search, Inbox, Chats, Design, Tasks, Routines, Plugins.
+- Order: Home, Inbox, Chats, Design, Tasks, Routines, Plugins.
 
 Base UI differs from the Radix-era shadcn:
 - Links styled as buttons: put `cn(buttonVariants({ variant, size }))` on the link. Always wrap `buttonVariants` in `cn()`.
 - There is no `asChild`; use `render={<Component />}`.
 - Menu items use `onClick`. `DropdownMenuLabel` must sit inside a `DropdownMenuGroup`.
 - `AlertDialogAction` does not close the dialog; close it from state.
+
+### The command palette (search)
+
+Search has no page: it is the ⌘K palette (`shell/command-palette.tsx`, `features/search/palette.tsx`), on every screen.
+
+- **Two sizes.** Compact for quick-open: 560 wide, as tall as its rows. Large while an answer or a preview shows: up to 1000×720, the rows in a 46% column (360 to 480) and the preview filling the rest. The preview needs a window 960 wide; narrower, an answer still takes the large size without it.
+- **Chips under the field:** Everything, Files, Chats and Tasks, a divider, then the teamspace menu; 24px ghost buttons, the one that's on in the tint (same weight). The preview's button (the right-panel glyph) sits at the right in a wide window.
+- **Rows** are 32 high; a result that matched inside adds a 12px gray line with the matched words in the text color. The Ask row ("Ask: …", ⇧↵) is first but takes ↵ only when the query reads like a question.
+- **The answer** is a card above the rows: Otterflo with the sparkle, the halftone sea while it works, a small gray number wherever it cites a source, the cited sources as chips under it, and Ask a follow-up.
 
 ## Shape and spacing
 

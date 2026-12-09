@@ -16,7 +16,7 @@ When you open a file, Otterflo shows it next to your chat, so you can ask an age
 
 ## Home keeps what you open
 
-Home is where your work collects. A chat you open on the Chats page, a task you open in Tasks and a design you open in Design also open as tabs in Home, behind the scenes: you stay where you are, and when you come back to Home they're all there, the one you opened last in view in each pane. A file you open from Search or the Inbox does the same. Looking around (a board, a list) opens nothing; only opening an item does. Closing a tab in Home doesn't close anything elsewhere, and the other way round.
+Home is where your work collects. A chat you open on the Chats page, a task you open in Tasks and a design you open in Design also open as tabs in Home, behind the scenes: you stay where you are, and when you come back to Home they're all there, the one you opened last in view in each pane. A file you open from search (⌘K) or the Inbox does the same. Looking around (a board, a list) opens nothing; only opening an item does. Closing a tab in Home doesn't close anything elsewhere, and the other way round.
 
 Home keeps up to 20 files and 10 chats open. Past that, the one you used longest ago closes, never the one in view, a file with unsaved changes or a chat an agent is working in.
 

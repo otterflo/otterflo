@@ -1,5 +1,5 @@
 import { createRoute, type AnyRoute } from "@tanstack/react-router";
-import { ConnectIcon, HugeiconsIcon, Search01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { ConnectIcon, HugeiconsIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { defineActivity } from "@/shell/activity";
 import { SidePanelHeader } from "@/shell/side-panel-header";
 
@@ -51,8 +51,6 @@ function placeholderActivity(options: {
     ],
   });
 }
-
-export const searchActivity = placeholderActivity({ id: "search", label: "Search", icon: Search01Icon, path: "/search" });
 
 export const pluginsActivity = placeholderActivity({
   id: "plugins",

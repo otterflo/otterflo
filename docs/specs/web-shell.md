@@ -17,8 +17,8 @@ How a screen joins the web app (`apps/web`). The shell draws the frame from the 
 
 | Part | Where it comes from |
 |---|---|
-| ⌘K palette, workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
-| A side panel's header: the activity's name and actions, then search (⌘K); the side panel's hide and show button (⌘B) is the activity bar's top slot, on every screen (muted, "No side panel here", for an activity without one), so the items never move | `shell/side-panel-header.tsx` (`SidePanelHeader`): every side panel uses it |
+| ⌘K palette (search too: there is no Search page), workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
+| A side panel's header: the activity's name and actions, then search (⌘K); the side panel's hide and show button (⌘B) is the activity bar's top slot, on every screen, so the items never move (every activity in the bar has a side panel) | `shell/side-panel-header.tsx` (`SidePanelHeader`): every side panel uses it |
 | Show and hide buttons for panels, the Layout submenu | `shell/layout-controls.tsx`, from what pages register in `shell/layout-store.ts` |
 | Window chrome in the Otterflo app: drag regions, room for the Mac's traffic lights, Windows and Linux window buttons (`slots.windowControls`) | `shell/window-chrome.tsx` |
 | Activity bar, side panel and the footer row under both | `shell/app-frame.tsx` (`ShellLayout`), `shell/side-panel-footer.tsx` (`ShellFooter`): activities with `placement: "shell"` |
@@ -97,7 +97,9 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 ## Command palette
 
-`commandSources` in the registry is what ⌘K searches. A source is `{ id, order, useGroups(query) }`, where `useGroups` is a hook returning `[{ heading, entries }]`. Files are `order` 10, so they come first; chats should be 20. Entries have a `label`, optional `highlight` ranges (use `rankByMatch` from `shell/commands.ts`), an `icon`, gray `meta`, and `run(event)`; `event.altKey` means "open to the side".
+`commandSources` in the registry is what ⌘K searches. A source is `{ id, order, useGroups(query) }`, where `useGroups` is a hook returning `[{ heading, entries }]`. Files are `order` 10, so they come first; chats should be 20. Entries have a `label`, optional `highlight` ranges (use `rankByMatch` from `shell/commands.ts`), an `icon`, gray `meta`, and `run(event)`; `event.altKey` means "open to the side". Optional: `opens` (the item the row opens, `OpenItem`: the search preview shows it, and opening it keeps the query as a recent search), `description` (a second line), `keepOpen` (runs with the palette left open) and `passive` (never highlighted on its own).
+
+Search is part of the palette since the Search page went (2026-12-08): the registry's `paletteSearch` (`features/search/palette.tsx`) adds the filter chips under the field (a kind and a teamspace), the results the API finds (they join the sources' groups by heading, so "Files" results land in Files; a row listed already keeps its place), Otterflo's answer above the rows, recent searches, and the preview of the highlighted row in a wide window. With a filter chip on, only search's rows show. `/w/{slug}/search?q=&kind=&team=` (`features/search/route.ts`) opens the palette over Home with those filled in.
 
 ## Statuses and the workspace menu
 
@@ -114,7 +116,7 @@ There's no status bar. `statusItems` in the registry lists the statuses in the f
 | Opening anything | `useOpenItem()` (`shell/use-open-item.ts`): where it opens from the activity the tab shows ("Opening things" above); `useFileActions().open(nodeId)` in the files feature does the same for nodes |
 | Agents at work, writes in flight | `useAgentActivity()`, `useSyncActivity()` (`shell/runtime/workspace-runtime.tsx`); report run activity with `useWorkspaceRuntime().agentActivity.report(...)` |
 | Who's here, and following | `usePresence()`, `useNodePresence(nodeId)`, `useFollow()` (`features/live/hooks.ts`); `<DocPresence nodeId />` puts the faces and the follow chip in a file's header. Empty while live is off |
-| Opening the palette | `useCommandPalette().open(query)` |
+| Opening the palette | `useCommandPalette().open(query, { filters, search })`; a link to a search: `at.search()` with `search: { q, kind, team }` |
 
 ## Checks
 

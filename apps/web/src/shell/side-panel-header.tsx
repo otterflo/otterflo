@@ -54,7 +54,7 @@ function ViewMenu({ children }: { children: ReactNode }) {
   );
 }
 
-/** Opens the ⌘K palette, as the activity bar's Search does for its page. */
+/** Opens the ⌘K palette: quick-open and search, with filters, answers and a preview. */
 function SearchButton() {
   const palette = useCommandPalette();
   const platform = useKbdPlatform();

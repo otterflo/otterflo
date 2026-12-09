@@ -274,7 +274,7 @@ The Docker stack includes the scripted model (`sandbox/fixtures/scripted-model.m
 docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 app node /repo/sandbox/fixtures/scripted-model.mjs
 ```
 
-It answers every run the same scripted way, at no cost, and a question in Search with its first source's first sentence, cited (`contracts/search.md`, "Answers"). To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
+It answers every run the same scripted way, at no cost, and a question in search (the ⌘K palette) with its first source's first sentence, cited (`contracts/search.md`, "Answers"). To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
 
 ### Private model endpoints
 
