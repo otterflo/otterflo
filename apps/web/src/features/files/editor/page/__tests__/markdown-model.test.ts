@@ -303,6 +303,27 @@ describe("source lines", () => {
   });
 });
 
+describe("soft breaks", () => {
+  const wrapped = "A long line, so this\n  folder wraps here.\n\n- An item that\n  wraps too\n\n> A quote\n> over two lines\n\n```\nline one\nline two\n```\n\nTwo spaces  \nstay a break.\n";
+
+  it("read as a space in paragraphs, items and quotes; code keeps its lines; hard breaks stay", () => {
+    const { doc } = open(wrapped);
+    const [paragraph, list, quote, code, hard] = topLevel(doc);
+    expect(paragraph!.textContent).toBe("A long line, so this folder wraps here.");
+    expect(list!.textContent).toBe("An item that wraps too");
+    expect(quote!.textContent).toBe("A quote over two lines");
+    expect(code!.textContent).toBe("line one\nline two");
+    expect(hard!.child(1).type.name).toBe("hardBreak");
+  });
+
+  it("keep the file's own line breaks until the block changes", () => {
+    const { source, doc } = open(wrapped);
+    expect(serialize(source, doc, doc)).toBe(wrapped);
+    const edited = editNode(doc, 0)!;
+    expect(serialize(source, doc, edited)).toBe(wrapped.replace("A long line, so this\n  folder wraps here.", "A long line, so this folder wraps here. edited"));
+  });
+});
+
 describe("escapeMarkdownText", () => {
   it("escapes only what would read as syntax", () => {
     expect(escapeMarkdownText("a & b, AT&T, &amp; x", false)).toBe("a & b, AT&T, &amp;amp; x");
