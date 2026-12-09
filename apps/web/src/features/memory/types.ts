@@ -52,7 +52,7 @@ export interface Memory {
   /** Null for a line a person typed by hand without one. */
   source: MemorySource | null;
   /** The people who added, approved, shared or edited it (`user:<id>` resolved to people). */
-  confirmedBy: { userId: string; name: string }[];
+  confirmedBy: { userId: string | null; name: string }[];
   addedBy: MemoryAuthor | null;
   /** When Otterflo saved it, for its saves of the last 90 days; else null. */
   savedAt: string | null;
