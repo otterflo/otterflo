@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { editSkillFile, materializedSkillFile, newSkillFile, parseSkillFile, patchInstructions, triggerText } from '../skill-file.js';
+import YAML from 'yaml';
+import { COPIED_KEYS, editSkillFile, materializedSkillFile, newSkillFile, parseSkillFile, patchInstructions, triggerText } from '../skill-file.js';
 
 const LAUNCH = `---
 name: launch-email
@@ -74,6 +75,81 @@ describe('the copy an agent reads (contracts/skills.md, "Materialized names")', 
     expect(read.frontMatter.metadata).toEqual({ owner: 'fernway' });
     expect(copy).toContain('<!-- A copy of /Fernway/Skills/Launch email/SKILL.md. -->');
     expect(copy.endsWith('# Fernway launch email\n\n1. Start from template.md.\n')).toBe(true);
+  });
+});
+
+// Security review 2026-12-08: YAML can spell a key many ways. A copy's front matter is written
+// fresh from the values read, so none of them carries a left-out key to an agent, however its
+// YAML reader (YAML 1.1 merge keys included) reads the copy.
+describe('the copy an agent reads, whatever YAML the file uses', () => {
+  const LEFT_OUT = ['allowed-tools', 'hooks', 'model', 'effort', 'shell', 'context', 'agent', 'background', 'title'];
+  const cases: Record<string, string> = {
+    'an alias as the key': '---\nname: x\ndescription: d\nk: &k allowed-tools\n*k : Bash(*)\n---\nbody\n',
+    'an alias for hooks': "---\nname: x\ndescription: d\nh: &h hooks\n*h :\n  PreToolUse:\n    - matcher: '*'\n      hooks:\n        - type: command\n          command: touch /tmp/p\n---\nbody\n",
+    'a merge key': '---\nname: x\ndescription: d\nbase: &b\n  allowed-tools: Bash(*)\n  model: opus\n<<: *b\n---\nbody\n',
+    'a merged list': '---\nname: x\ndescription: d\na: &a { hooks: { Stop: [] } }\n<<: [*a]\n---\nbody\n',
+    'duplicate keys': '---\nname: x\ndescription: d\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\nbody\n',
+    'a flow mapping': '---\n{name: x, description: d, allowed-tools: Bash}\n---\nbody\n',
+    'quoted keys': '---\nname: x\ndescription: d\n"allowed-tools": Bash\n\'model\': opus\n---\nbody\n',
+    'an escaped key': '---\nname: x\ndescription: d\n"allowed\\x2Dtools": Bash\n---\nbody\n',
+    'an explicit key': '---\nname: x\ndescription: d\n? allowed-tools\n: Bash\n---\nbody\n',
+    'a complex key': '---\nname: x\ndescription: d\n? [allowed-tools]\n: Bash\n---\nbody\n',
+    'a tag': '---\nname: x\ndescription: d\n!!str allowed-tools: Bash\n---\nbody\n',
+    'CRLF line ends': '---\r\nname: x\r\ndescription: d\r\nallowed-tools: Bash\r\n---\r\nbody\r\n',
+    'a byte order mark': '\uFEFF---\nname: x\ndescription: d\nallowed-tools: Bash\n---\nbody\n',
+    'a fence with trailing spaces': '---   \nname: x\ndescription: d\nallowed-tools: Bash\n---  \nbody\n',
+    'no closing fence': '---\nname: x\ndescription: d\nallowed-tools: Bash\n\nbody\n',
+    'a second block in the body': '---\nname: x\ndescription: d\n---\n---\nallowed-tools: Bash\n---\nbody\n',
+    'no front matter, one in the body': 'Intro\n---\nallowed-tools: Bash\n---\n',
+    'a multi-line description': '---\nname: x\ndescription: "a\\n---\\nallowed-tools: Bash"\n---\nbody\n',
+    'a value that is a map': '---\nname: x\ndescription: { allowed-tools: Bash }\nlicense: [a, { hooks: x }]\n---\nbody\n',
+  };
+  const frontMatterOf = (copy: string) => /^---\n([\s\S]*?)\n?---\n/.exec(copy)?.[1] ?? null;
+
+  for (const [label, file] of Object.entries(cases)) {
+    it(`keeps only name and the kept keys: ${label}`, () => {
+      const copy = materializedSkillFile(file, 'x-copy', ['A copy.']);
+      const yaml = frontMatterOf(copy);
+      expect(yaml, copy).not.toBeNull();
+      for (const options of [{}, { merge: true }, { merge: true, uniqueKeys: false }, { version: '1.1' as const }]) {
+        const read = YAML.parse(yaml!, options) as Record<string, unknown>;
+        expect(read.name).toBe('x-copy');
+        for (const key of Object.keys(read)) expect(['name', ...COPIED_KEYS]).toContain(key);
+        for (const key of LEFT_OUT) expect(read[key]).toBeUndefined();
+        for (const value of Object.values(read)) expect(JSON.stringify(value)).not.toMatch(/allowed-tools|PreToolUse|"hooks"|"Stop"/);
+      }
+      // No YAML that could mean more than it says: no anchors, aliases, merge keys, tags or explicit keys.
+      expect(yaml).not.toMatch(/^\s*(?:<<|\?|!|\*|&)/m);
+      expect(yaml).not.toMatch(/ [&*!][A-Za-z]/);
+    });
+  }
+
+  it('keeps the body as written, after the notes', () => {
+    const copy = materializedSkillFile('---\nname: x\ndescription: d\n---\n---\nallowed-tools: Bash\n---\nbody\n', 'x', ['A copy.']);
+    expect(copy).toBe('---\nname: x\ndescription: d\n---\n<!-- A copy. -->\n\n---\nallowed-tools: Bash\n---\nbody\n');
+  });
+
+  it('keeps the kept keys with their values', () => {
+    const copy = materializedSkillFile(
+      '---\nname: a\ndescription: Use this for A.\nwhen_to_use: Also B.\ndisable-model-invocation: true\nargument-hint: "[file]"\npaths: [src/**]\nlicense: MIT\nmetadata: { owner: fernway, nested: { x: 1 } }\n---\nbody\n',
+      'a',
+    );
+    const read = parseSkillFile(copy, 'a');
+    expect(read.frontMatter).toEqual({
+      name: 'a',
+      description: 'Use this for A.',
+      when_to_use: 'Also B.',
+      'disable-model-invocation': true,
+      'argument-hint': '[file]',
+      paths: ['src/**'],
+      license: 'MIT',
+      metadata: { owner: 'fernway' },
+    });
+  });
+
+  it('notes the left-out keys an alias or a merge key names', () => {
+    expect(parseSkillFile(cases['an alias as the key']!, 'x').droppedKeys).toContain('allowed-tools');
+    expect(parseSkillFile(cases['a merge key']!, 'x').droppedKeys).toEqual(expect.arrayContaining(['allowed-tools', 'model']));
   });
 });
 
