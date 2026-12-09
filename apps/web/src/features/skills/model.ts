@@ -29,7 +29,9 @@ export function skillName(title: string): string {
     const hyphen = cut.lastIndexOf("-");
     name = (hyphen > 0 ? cut.slice(0, hyphen) : cut).replace(/-+$/, "");
   }
-  if (!name || RESERVED.test(name)) name = name ? `${name}-skill` : "skill";
+  if (!name) return "skill";
+  // Names Claude Code keeps for itself get a prefix, so they stay readable and never collide.
+  if (RESERVED.test(name)) name = `skill-${name}`.slice(0, 64).replace(/-+$/, "");
   return name;
 }
 
