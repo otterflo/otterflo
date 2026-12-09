@@ -306,11 +306,14 @@ export function MemoryRow({ workspaceId, memory, size = "section", workspaceName
       <div
         id={`memory-${memory.id}`}
         ref={ref}
-        className={cn("group/memory flex flex-col gap-1 rounded-md py-1.5 pr-1 pl-0 transition-colors", lit && "bg-tint")}
+        className={cn("group/memory relative flex flex-col gap-1 rounded-md py-1.5 pr-1 pl-0 transition-colors", lit && "bg-tint")}
       >
         <div className="flex items-start gap-2">
           <span className="min-w-0 flex-1 text-sm text-foreground">{memory.text}</span>
-          <Lane>{actions}</Lane>
+          {/* Over the text's end while the row is hovered, so the fact has the card's width. */}
+          <Lane className="pointer-events-none absolute top-1 right-0 rounded-md bg-background pl-1 shadow-[-8px_0_8px_var(--background)] group-focus-within/memory:pointer-events-auto group-hover/memory:pointer-events-auto">
+            {actions}
+          </Lane>
         </div>
         <div className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 text-xs text-muted-foreground">{sinceLabel(memory.since)}</span>

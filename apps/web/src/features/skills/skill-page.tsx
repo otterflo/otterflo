@@ -302,7 +302,7 @@ function SkillView({ workspaceId, workspaceName, skill }: { workspaceId: string;
       </AlertDialog>
 
       <Dialog open={update !== null} onOpenChange={(open) => !open && setUpdate(null)}>
-        <DialogContent className="sm:max-w-[560px]">
+        <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[560px]">
           <DialogHeader>
             <DialogTitle>Update {skill.title}?</DialogTitle>
             <DialogDescription>
@@ -872,7 +872,7 @@ function HistoryRow({
         </span>
         <span className="text-xs text-muted-foreground">
           {lastUsed(version.at)} · version {version.version}
-          {latest ? " · now" : ""}
+          {latest ? " · current" : ""}
         </span>
       </div>
       {!latest && canEdit ? (

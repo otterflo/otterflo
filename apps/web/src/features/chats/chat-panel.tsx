@@ -457,8 +457,14 @@ export function ChatPanel({
               {messages.isError ? (
                 <p className="text-xs text-destructive">Couldn't load this chat. {errorText(messages.error)}</p>
               ) : null}
-              {withNotes(chatTimeline(history), notes).map((item) => {
-                if (item.kind === "note") return <KnowledgeNoteLine key={item.key} workspaceId={workspaceId} item={item.note as KnowledgeNote} />;
+              {withNotes(chatTimeline(history), notes).map((item, index, items) => {
+                // Lines in a row sit together, as one group under what they came from.
+                if (item.kind === "note")
+                  return (
+                    <div key={item.key} className={cn(items[index - 1]?.kind === "note" && "-mt-4")}>
+                      <KnowledgeNoteLine workspaceId={workspaceId} item={item.note as KnowledgeNote} />
+                    </div>
+                  );
                 if (item.kind === "user") {
                   // A routine's own message (its instruction and what fired it), posted for its owner.
                   if (isRoutineMessage(item.message.author)) return <RoutineMessage key={item.key} message={item.message} viewerId={me.user.id} />;

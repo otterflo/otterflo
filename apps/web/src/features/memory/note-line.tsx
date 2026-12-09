@@ -78,8 +78,8 @@ export function MemoryNoteLine({ workspaceId, note }: { workspaceId: string; not
       <MemoryIcon className="size-3.5" />
       <span className="shrink-0">{place ? `${lead}` : `${lead}:`}</span>
       {place ? (
-        <span className="flex shrink-0 items-center gap-1">
-          <PlaceChip where={{ scope: note.scope, team: note.team, project: note.project }} className="h-5 bg-transparent px-0 pl-0" />
+        <span className="flex shrink-0 items-center">
+          <PlaceChip where={{ scope: note.scope, team: note.team, project: note.project }} className="h-5 bg-transparent px-0 pr-0 pl-0" />
           <span>:</span>
         </span>
       ) : null}

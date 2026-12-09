@@ -46,13 +46,18 @@ export function MemoryCommentChip({ raw }: { raw: string }) {
   const dates = since ? (until ? pastRange({ since, until }) : sinceLabel(since)) : null;
   const label = [chip?.label, dates].filter(Boolean).join(" · ");
   if (!label) return null;
+  return <MemoryChipView icon={chip?.icon ?? null} label={label} />;
+}
+
+/** The chip itself: an icon for the source's kind, and its words. */
+export function MemoryChipView({ icon, label }: { icon: SourceIcon | null; label: string }) {
   return (
     <span
       contentEditable={false}
       data-memory-chip=""
       className="mx-1 inline-flex h-5 max-w-[260px] translate-y-[-1px] items-center gap-1 rounded-sm bg-muted px-1.5 align-middle text-[11.5px] leading-4 whitespace-nowrap text-muted-foreground select-none"
     >
-      {chip ? <HugeiconsIcon icon={ICONS[chip.icon]} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" /> : null}
+      {icon ? <HugeiconsIcon icon={ICONS[icon]} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" /> : null}
       <span className="truncate">{label}</span>
     </span>
   );

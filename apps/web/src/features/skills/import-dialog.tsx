@@ -157,7 +157,7 @@ export function ImportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[544px]">
+      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[544px]">
         <DialogHeader>
           <DialogTitle>Add a skill</DialogTitle>
           <DialogDescription>Copied into the place you pick, checked, and labeled with where it came from.</DialogDescription>

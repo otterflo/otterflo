@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
@@ -19,6 +20,7 @@ import { isMyFilesRoot } from "../my-files";
  */
 
 const BAR = "flex min-h-7 shrink-0 items-center gap-1.5 pb-2 text-xs text-muted-foreground";
+const LINK = "shrink-0 font-medium text-link hover:underline";
 
 export function MarkerFileBar({ node, className }: { node: TreeNode; className?: string }) {
   const tree = useTreeState();
@@ -37,14 +39,20 @@ function MemoryFileBar({ node, className }: { node: TreeNode; className?: string
   let root = parent;
   while (root?.parentId) root = getNode(tree, root.parentId);
   const where = !root ? "this place" : isMyFilesRoot(root) ? "you" : parent && parent.id !== root.id ? parent.name : root.name;
+  return <MemoryBarView where={where} className={className} />;
+}
+
+export function MemoryBarView({ where, className, action }: { where: string; className?: string; action?: ReactNode }) {
   return (
     <div className={cn(BAR, className)} role="note">
       <MemoryIcon className="size-3.5" />
       <span className="truncate">What Otterflo remembers for {where}</span>
       <span aria-hidden>·</span>
-      <Link {...at.guide()} className="shrink-0 font-medium text-link hover:underline">
-        Open in the Guide
-      </Link>
+      {action ?? (
+        <Link {...at.guide()} className={LINK}>
+          Open in the Guide
+        </Link>
+      )}
     </div>
   );
 }
@@ -53,21 +61,45 @@ function MemoryFileBar({ node, className }: { node: TreeNode; className?: string
 function SkillFileBar({ folder, className }: { folder: TreeNode; className?: string }) {
   const { workspace } = useActiveWorkspace();
   const skill = useQuery({ ...skillQuery(workspace.id, folder.id), retry: false });
-  const title = skill.data?.title ?? folder.name;
+  return (
+    <SkillBarView
+      title={skill.data?.title ?? folder.name}
+      usage={skill.data ? usageLine(skill.data).replace(/ · last .*$/, "") : null}
+      skill={{ id: folder.id, name: skill.data?.name ?? folder.name }}
+      className={className}
+    />
+  );
+}
+
+export function SkillBarView({ title, usage, skill, className, action }: { title: string; usage: string | null; skill: { id: string; name: string }; className?: string; action?: ReactNode }) {
   return (
     <div className={cn(BAR, className)} role="note">
       <SkillIcon className="size-3.5" />
       <span className="truncate">Skill: {title}</span>
-      {skill.data ? (
+      {usage ? (
         <>
           <span aria-hidden>·</span>
-          <span className="shrink-0">{usageLine(skill.data).replace(/ · last .*$/, "")}</span>
+          <span className="shrink-0">{usage}</span>
         </>
       ) : null}
       <span aria-hidden>·</span>
-      <Link {...at.skill({ id: folder.id, name: skill.data?.name ?? folder.name })} className="shrink-0 font-medium text-link hover:underline">
-        Open the skill page
-      </Link>
+      {action ?? (
+        <Link {...at.skill(skill)} className={LINK}>
+          Open the skill page
+        </Link>
+      )}
     </div>
+  );
+}
+
+/** Both bars on fixtures, for the dev gallery (features/memory/dev-gallery.tsx): no workspace, so no links. */
+export function MarkerBarsPreview({ only, className }: { only?: "memory" | "skill"; className?: string }) {
+  return (
+    <>
+      {only !== "skill" ? <MemoryBarView where="Fernway" className={className} action={<span className={LINK}>Open in the Guide</span>} /> : null}
+      {only !== "memory" ? (
+        <SkillBarView title="Launch email" usage="Used 12 times" skill={{ id: "", name: "" }} className={className} action={<span className={LINK}>Open the skill page</span>} />
+      ) : null}
+    </>
   );
 }

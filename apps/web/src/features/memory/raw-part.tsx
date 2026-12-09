@@ -6,6 +6,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Copy01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
@@ -68,9 +69,13 @@ function Column({ path, text, loading, action }: { path: string; text: string | 
 /** A teamspace's, a project's or the person's own: the file through storage, else written from its rows. */
 function RawFileMemory({ workspaceId, place }: { workspaceId: string; place: Exclude<GuidePlace, { scope: "workspace" }> }) {
   const parts = useQuery({ ...memoryPartsQuery(workspaceId), retry: false });
+  const teams = useQuery(teamsQuery(workspaceId));
   const { own, projects } = partsFor(parts.data?.parts, place);
-  if (parts.isPending) return <Column path={place.scope === "personal" ? "/Private/MEMORY.md" : "MEMORY.md"} text={null} loading />;
-  if (parts.isError || !own) return <Column path={place.scope === "personal" ? "/Private/MEMORY.md" : "MEMORY.md"} text={null} />;
+  // Where the file goes before it's made: the teamspace's top, or Private's.
+  const teamName = place.scope === "team" ? teams.data?.find((team) => team.id === place.teamId)?.name : null;
+  const path = place.scope === "personal" ? "/Private/MEMORY.md" : teamName ? `/${teamName}/MEMORY.md` : "MEMORY.md";
+  if (parts.isPending) return <Column path={path} text={null} loading />;
+  if (parts.isError || !own) return <Column path={path} text={null} />;
   return (
     <>
       <FileColumn part={own} />

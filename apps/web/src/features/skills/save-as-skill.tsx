@@ -57,7 +57,7 @@ export function SaveAsSkillDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>Save as a skill</DialogTitle>
           <DialogDescription>The agent writes down how this chat's job was done (its steps, the template it ended with, what to check) so agents do it the same way next time.</DialogDescription>

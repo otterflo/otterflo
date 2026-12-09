@@ -101,7 +101,7 @@ export function MemorySettingsPage() {
             <SettingsCard>
               <ModeRow
                 mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={20} />}
-                name={`${workspace.name} (everyone)`}
+                name={`How we work · ${workspace.name}`}
                 line={teamMemoryLine(countOf(parts.data?.parts, (part) => part.scope === "workspace"), waiting.filter((item) => item.scope === "workspace").length)}
                 mode={data.workspaceMode}
                 disabled={!admin || !enabled || patch.isPending}
