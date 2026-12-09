@@ -61,6 +61,7 @@ import { HistoryDrawer } from "./history-drawer";
 import { FileTabsMenu } from "./tab-menu";
 import type { BodyMode, FileBodyProps } from "./file-body";
 import { MarkdownBody, MarkdownTrailing } from "./markdown-body";
+import { MarkerFileBar } from "./marker-bar";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
 import { SheetBody, SheetTrailing } from "./sheet-body";
 import { SheetView } from "./sheet-view";
@@ -780,6 +781,8 @@ function FileEditor({
           </>
         }
       />
+      {/* A memory file's or a skill's SKILL.md bar (./marker-bar.tsx). */}
+      <MarkerFileBar node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} />
       {viewing !== null ? (
         <ViewingVersion
           node={node}

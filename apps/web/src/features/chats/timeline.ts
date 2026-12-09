@@ -21,7 +21,20 @@ export type TimelineItem =
       reports: Message[];
     }
   /** An agent's message with no run, from an older server. */
-  | { kind: "agent"; key: string; message: Message };
+  | { kind: "agent"; key: string; message: Message }
+  /**
+   * A line about something Otterflo or an agent saved while the chat went on: a memory
+   * (contracts/memory.md, "The chat line") or a skill (contracts/skills.md, "In chats and tasks").
+   * Never a message: not searched, never in an agent's history.
+   */
+  | { kind: "note"; key: string; note: TimelineNote };
+
+/** A memory or skill line, as the timeline places it: by its run when it names one, else by time. */
+export interface TimelineNote {
+  key: string;
+  at: string;
+  runId: string | null;
+}
 
 export function chatTimeline(messages: readonly Message[]): TimelineItem[] {
   const items: TimelineItem[] = [];
@@ -77,4 +90,45 @@ export function titleFromMessage(content: string, max = 60): string {
   const cut = line.slice(0, max - 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, "")}…`;
+}
+
+/** When a timeline item happened: its message's time, or its run's first message's. */
+function itemTime(item: TimelineItem): number {
+  switch (item.kind) {
+    case "user":
+    case "agent":
+      return Date.parse(item.message.createdAt);
+    case "run":
+      return Date.parse(item.startedBy?.createdAt ?? item.replies[0]?.createdAt ?? "");
+    case "note":
+      return Date.parse(item.note.at);
+  }
+}
+
+/**
+ * The timeline with its memory and skill lines in place: a line from a run right after that run
+ * (after the run's earlier lines), any other after the last item that came before it. Lines keep
+ * their own order, oldest first.
+ */
+export function withNotes<N extends TimelineNote>(items: readonly TimelineItem[], notes: readonly N[]): TimelineItem[] {
+  if (notes.length === 0) return [...items];
+  const result: TimelineItem[] = [...items];
+  const sorted = [...notes].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  for (const note of sorted) {
+    const entry: TimelineItem = { kind: "note", key: `note-${note.key}`, note };
+    let index = -1;
+    if (note.runId) {
+      const run = result.findIndex((item) => item.kind === "run" && item.runId === note.runId);
+      if (run !== -1) {
+        index = run;
+        while (index + 1 < result.length && result[index + 1]!.kind === "note") index++;
+      }
+    }
+    if (index === -1) {
+      const at = Date.parse(note.at);
+      for (let i = 0; i < result.length; i++) if (!(itemTime(result[i]!) > at)) index = i;
+    }
+    result.splice(index + 1, 0, entry);
+  }
+  return result;
 }

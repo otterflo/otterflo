@@ -18,6 +18,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { imageOrigins } from "@/lib/markdown/urls";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { fileBlobQuery, useObjectUrl } from "../../content";
+import { fileRole } from "../../display-name";
+import { MemoryCommentChip } from "@/features/memory/comment-chip";
+import { isMemoryComment } from "@/features/memory/model";
 import { usePage } from "./page-context";
 import { imageSource } from "./paths";
 
@@ -189,9 +192,24 @@ export function RawBlockView({ node, selected }: NodeViewProps) {
   );
 }
 
-/** Inline HTML, `[^1]`, `$x$` or `[[Page]]`, kept as written. `<br>` shows as a line break. */
+/**
+ * Inline HTML, `[^1]`, `$x$` or `[[Page]]`, kept as written. `<br>` shows as a line break. An HTML
+ * comment shows nothing (Markdown never shows comments), though it stays in the file: the caret
+ * steps over it, and deleting the line deletes it. In a memory file a fact's metadata comment
+ * shows as a quiet chip instead (contracts/memory.md, "In the editor").
+ */
 export function RawInlineView({ node }: NodeViewProps) {
   const raw = String(node.attrs.raw);
+  const tree = useTreeState();
+  const page = usePage();
+  if (raw.startsWith("<!--")) {
+    const memoryFile = isMemoryComment(raw) && page.node.kind === "file" && fileRole(page.node, tree) === "memory";
+    return (
+      <NodeViewWrapper as="span" className="page-raw-comment" aria-hidden={memoryFile ? undefined : true}>
+        {memoryFile ? <MemoryCommentChip raw={raw} /> : null}
+      </NodeViewWrapper>
+    );
+  }
   if (/^<br\s*\/?>$/i.test(raw)) {
     return (
       <NodeViewWrapper as="span" className="page-raw-inline-break">

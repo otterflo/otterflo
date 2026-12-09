@@ -28,6 +28,9 @@ import type { InstructionLayer, InstructionsRequest, StoredScope } from "@/featu
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { mapKeys, workspaceMapMarkdown, workspaceMapQuery, type MapFolder } from "@/features/workspace-map/api";
 import { countLabel } from "@/features/workspace-map/map-lines";
+import { MemorySuggestionCard, PartMemory, RawPartMemory, RecentlyRemembered, useGuideMemorySuggestions } from "@/features/memory/guide-parts";
+import type { GuidePlace } from "@/features/memory/model";
+import { PartSkills, RawSkills } from "@/features/skills/guide-parts";
 import { editedLine, guideSuggestions, guideTeams, newTeamNotes, savedTeamNotes, suggestionQuote, suggestionTitle, teamNotesBody } from "./model";
 import { WindowDragRow } from "@/shell/window-chrome";
 
@@ -38,6 +41,10 @@ import { WindowDragRow } from "@/shell/window-chrome";
  * own), each edited in place. "For Agents" shows the same text raw, with the workspace map
  * agents get. It replaced the workspace map page (W116), whose address comes here. The rules are
  * contracts/agents-anywhere.md, "Instructions", and contracts/workspace-map.md.
+ *
+ * Under each part, what Otterflo remembers there and its skills (contracts/memory.md and
+ * contracts/skills.md, "UI contract"; Paper 3VE6-0 and 3XP2-0): features/memory and
+ * features/skills draw them; Recently remembered sits at the top, below the suggestions.
  */
 
 type GuideView = "guide" | "raw";
@@ -87,8 +94,9 @@ export function GuidePage() {
           ) : view === "guide" ? (
             <>
               <Suggestions workspaceId={workspace.id} />
-              <HowWeWork workspaceId={workspace.id} layer={layers.data?.workspace} canEdit={canManageWorkspace(workspace.role)} />
-              <Section title="Teamspaces" aside="Each teamspace's own notes. You see the ones you're in.">
+              <RecentlyRemembered workspaceId={workspace.id} />
+              <HowWeWork workspaceId={workspace.id} workspaceName={workspace.name} layer={layers.data?.workspace} canEdit={canManageWorkspace(workspace.role)} />
+              <Section title="Teamspaces" aside="Each teamspace's own notes, memories and skills. You see the ones you're in.">
                 {teams.isPending ? (
                   <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
                     <Skeleton className="h-[148px] rounded-xl" />
@@ -99,12 +107,12 @@ export function GuidePage() {
                 ) : (
                   <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
                     {mine.map((team) => (
-                      <TeamCard key={team.id} workspaceId={workspace.id} team={team} folder={folders.get(team.id)} />
+                      <TeamCard key={team.id} workspaceId={workspace.id} workspaceName={workspace.name} team={team} folder={folders.get(team.id)} />
                     ))}
                   </div>
                 )}
               </Section>
-              <JustForYou workspaceId={workspace.id} layer={layers.data?.personal} />
+              <JustForYou workspaceId={workspace.id} workspaceName={workspace.name} layer={layers.data?.personal} />
             </>
           ) : (
             <WhatAgentsRead workspaceId={workspace.id} workspaceName={workspace.name} layers={layers.data ?? null} teams={mine} />
@@ -133,19 +141,53 @@ function Section({ title, aside, icon, children }: { title: string; aside?: Reac
 
 // Suggested by Otterflo -------------------------------------------------------------------------
 
-/** The changes agents and people suggested that wait for this person's OK: Add, or Not now. */
+/**
+ * The changes agents and people suggested that wait for this person's OK: Add, or Not now.
+ * Instruction requests, and under Ask first the memories Otterflo would have saved
+ * (contracts/memory.md, "Suggested by Otterflo"), newest first, up to 3.
+ */
 function Suggestions({ workspaceId }: { workspaceId: string }) {
   // Only owners and admins answer; for everyone else the list holds none of these.
   const open = useQuery({ ...instructionsInboxQuery(workspaceId, "open"), retry: false, refetchInterval: 60_000 });
-  const waiting = guideSuggestions(open.data ?? []);
+  const memories = useGuideMemorySuggestions(workspaceId);
+  const waiting = [
+    ...guideSuggestions(open.data ?? []).map((item) => ({ kind: "instructions" as const, at: item.createdAt, item })),
+    ...memories.map((item) => ({ kind: "memory" as const, at: item.createdAt, item })),
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   if (waiting.length === 0) return null;
   return (
     <section aria-label="Suggested by Otterflo" className="-mb-3 flex flex-col gap-3">
-      {waiting.slice(0, 3).map((item) => (
-        <SuggestionBanner key={item.id} workspaceId={workspaceId} item={item} />
-      ))}
+      {waiting.slice(0, 3).map((entry) =>
+        entry.kind === "instructions" ? (
+          <SuggestionBanner key={entry.item.id} workspaceId={workspaceId} item={entry.item} />
+        ) : (
+          <MemorySuggestionCard key={entry.item.id} workspaceId={workspaceId} item={entry.item} />
+        ),
+      )}
       {waiting.length > 3 ? <p className="px-1 text-xs text-muted-foreground">{waiting.length - 3} more wait in your Inbox.</p> : null}
     </section>
+  );
+}
+
+/** What Otterflo remembers in a part, then its skills (contracts/skills.md: Skills after memory). */
+function PartKnowledge({
+  workspaceId,
+  workspaceName,
+  place,
+  canWrite,
+  size = "section",
+}: {
+  workspaceId: string;
+  workspaceName: string;
+  place: GuidePlace;
+  canWrite: boolean;
+  size?: "section" | "card";
+}) {
+  return (
+    <div className={cn("flex min-w-0 flex-col", size === "card" ? "border-t border-border pt-1.5" : "gap-0.5 pt-1")}>
+      <PartMemory workspaceId={workspaceId} workspaceName={workspaceName} place={place} size={size} />
+      <PartSkills workspaceId={workspaceId} workspaceName={workspaceName} place={place} canWrite={canWrite} size={size} />
+    </div>
   );
 }
 
@@ -274,7 +316,7 @@ function useLayerSave(workspaceId: string, scope: StoredScope, layer: Instructio
 
 // How we work -----------------------------------------------------------------------------------
 
-function HowWeWork({ workspaceId, layer, canEdit }: { workspaceId: string; layer: InstructionLayer | undefined; canEdit: boolean }) {
+function HowWeWork({ workspaceId, workspaceName, layer, canEdit }: { workspaceId: string; workspaceName: string; layer: InstructionLayer | undefined; canEdit: boolean }) {
   const [editing, setEditing] = useState(false);
   const [suggesting, setSuggesting] = useState<SuggestTarget | null>(null);
   const { save, pending } = useLayerSave(workspaceId, "workspace", layer, () => setEditing(false));
@@ -316,6 +358,7 @@ function HowWeWork({ workspaceId, layer, canEdit }: { workspaceId: string; layer
           Nothing yet. Say who you are, who you work for and how you like things done: every agent reads it before every task.
         </p>
       )}
+      <PartKnowledge workspaceId={workspaceId} workspaceName={workspaceName} place={{ scope: "workspace" }} canWrite={canEdit} />
       <SuggestDialog workspaceId={workspaceId} target={suggesting} onClose={() => setSuggesting(null)} />
     </Section>
   );
@@ -339,7 +382,7 @@ function useTeamNotes(team: Team) {
   return { file, text, canWrite, loaded: tree.loaded, session };
 }
 
-function TeamCard({ workspaceId, team, folder }: { workspaceId: string; team: Team; folder: MapFolder | undefined }) {
+function TeamCard({ workspaceId, workspaceName, team, folder }: { workspaceId: string; workspaceName: string; team: Team; folder: MapFolder | undefined }) {
   const queryClient = useQueryClient();
   const { file, text, canWrite, loaded, session } = useTeamNotes(team);
   const [editing, setEditing] = useState(false);
@@ -411,6 +454,7 @@ function TeamCard({ workspaceId, team, folder }: { workspaceId: string; team: Te
           {canWrite ? `No notes yet. Agents working in ${team.name} read only How we work and each person's own.` : `No notes yet. Agents working in ${team.name} read only How we work.`}
         </p>
       )}
+      <PartKnowledge workspaceId={workspaceId} workspaceName={workspaceName} place={{ scope: "team", teamId: team.id }} canWrite={canWrite} size="card" />
       <SuggestDialog workspaceId={workspaceId} target={suggesting} onClose={() => setSuggesting(null)} />
     </article>
   );
@@ -418,7 +462,7 @@ function TeamCard({ workspaceId, team, folder }: { workspaceId: string; team: Te
 
 // Just for you ----------------------------------------------------------------------------------
 
-function JustForYou({ workspaceId, layer }: { workspaceId: string; layer: InstructionLayer | undefined }) {
+function JustForYou({ workspaceId, workspaceName, layer }: { workspaceId: string; workspaceName: string; layer: InstructionLayer | undefined }) {
   const [editing, setEditing] = useState(false);
   const { save, pending } = useLayerSave(workspaceId, "personal", layer, () => setEditing(false));
   return (
@@ -453,14 +497,43 @@ function JustForYou({ workspaceId, layer }: { workspaceId: string; layer: Instru
       ) : (
         <p className={EMPTY}>Nothing yet. Tell your own agents what to call you and how you like answers.</p>
       )}
+      <PartKnowledge workspaceId={workspaceId} workspaceName={workspaceName} place={{ scope: "personal" }} canWrite />
     </Section>
   );
 }
 
 // For Agents ------------------------------------------------------------------------------------
 
-/** One part as agents get it: where it comes from, and its text as it is. */
-function RawPart({ title, source, text, loading, action }: { title: string; source: string; text: string | null; loading?: boolean; action?: ReactNode }) {
+/**
+ * One part as agents get it: where it comes from, and its text as it is. A part with memory shows
+ * its MEMORY.md beside the notes (Paper "Memory · Guide · For Agents", 3WVW-0).
+ */
+function RawPart({
+  title,
+  source,
+  text,
+  loading,
+  action,
+  memory,
+}: {
+  title: string;
+  source: string;
+  text: string | null;
+  loading?: boolean;
+  action?: ReactNode;
+  /** The part's MEMORY.md column (features/memory). */
+  memory?: ReactNode;
+}) {
+  const notes = loading ? (
+    <div className="flex flex-col gap-2 p-3.5" aria-busy="true">
+      <Skeleton className="h-2.5 w-48" />
+      <Skeleton className="h-2.5 w-72" />
+    </div>
+  ) : text?.trim() ? (
+    <pre className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-foreground">{text}</pre>
+  ) : (
+    <p className={cn("px-3.5 py-3", EMPTY)}>Nothing here yet.</p>
+  );
   return (
     <section aria-label={title} className="flex min-w-0 flex-col overflow-clip rounded-xl border border-border">
       <header className="flex min-h-10 items-center gap-2 border-b border-border bg-sidebar py-1.5 pr-2 pl-3.5">
@@ -468,23 +541,32 @@ function RawPart({ title, source, text, loading, action }: { title: string; sour
         <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">{source}</code>
         {action}
       </header>
-      {loading ? (
-        <div className="flex flex-col gap-2 p-3.5" aria-busy="true">
-          <Skeleton className="h-2.5 w-48" />
-          <Skeleton className="h-2.5 w-72" />
+      {memory ? (
+        <div className="grid min-w-0 grid-cols-1 @[720px]:grid-cols-2">
+          <div className="flex min-w-0 flex-col">
+            <span className="px-3.5 pt-2.5 text-xs text-muted-foreground">Notes</span>
+            {notes}
+          </div>
+          <div className="flex min-w-0 flex-col border-t border-border @[720px]:border-t-0 @[720px]:border-l">{memory}</div>
         </div>
-      ) : text?.trim() ? (
-        <pre className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-foreground">{text}</pre>
       ) : (
-        <p className={cn("px-3.5 py-3", EMPTY)}>Nothing here yet.</p>
+        notes
       )}
     </section>
   );
 }
 
-function RawTeamPart({ team }: { team: Team }) {
+function RawTeamPart({ workspaceId, team }: { workspaceId: string; team: Team }) {
   const { file, text, loaded } = useTeamNotes(team);
-  return <RawPart title={team.name} source={teamFilePath(team.name)} text={file ? (text.data ?? null) : ""} loading={!loaded || (Boolean(file) && text.isPending)} />;
+  return (
+    <RawPart
+      title={team.name}
+      source={teamFilePath(team.name)}
+      text={file ? (text.data ?? null) : ""}
+      loading={!loaded || (Boolean(file) && text.isPending)}
+      memory={<RawPartMemory workspaceId={workspaceId} place={{ scope: "team", teamId: team.id }} />}
+    />
+  );
 }
 
 function WhatAgentsRead({
@@ -510,13 +592,26 @@ function WhatAgentsRead({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        The text itself, as every agent gets it before it starts, Otterflo's own and coding agents alike. A teamspace's notes reach agents working in that teamspace, at most their first 4,000 characters, and nobody else's agents read what's just for you.
+        The text itself, as every agent gets it before it starts, Otterflo's own and coding agents alike: the notes people wrote, and next to them what Otterflo remembers. A teamspace's notes reach agents working in that teamspace, at most their first 4,000 characters, and nobody else's agents read what's just for you. Past facts stay out unless an agent asks.
       </p>
-      <RawPart title="How we work" source="Every agent" text={layers?.workspace.content ?? null} loading={!layers} />
+      <RawPart
+        title="How we work"
+        source="Every agent"
+        text={layers?.workspace.content ?? null}
+        loading={!layers}
+        memory={<RawPartMemory workspaceId={workspaceId} place={{ scope: "workspace" }} />}
+      />
       {teams.map((team) => (
-        <RawTeamPart key={team.id} team={team} />
+        <RawTeamPart key={team.id} workspaceId={workspaceId} team={team} />
       ))}
-      <RawPart title="Just for you" source="Your agents only" text={layers?.personal.content ?? null} loading={!layers} />
+      <RawPart
+        title="Just for you"
+        source="Your agents only"
+        text={layers?.personal.content ?? null}
+        loading={!layers}
+        memory={<RawPartMemory workspaceId={workspaceId} place={{ scope: "personal" }} />}
+      />
+      <RawSkills workspaceId={workspaceId} workspaceName={workspaceName} teams={teams} />
       <RawPart
         title={`The folders of ${workspaceName}`}
         source="What's in each folder, for every agent"

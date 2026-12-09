@@ -432,6 +432,17 @@
   margin: 4px 0;
 }
 
+/* An HTML comment: nothing to see, nothing to click (a memory file's chip draws itself). */
+.otterflo-page .page-raw-comment:empty {
+  display: inline-block;
+  width: 0;
+  overflow: hidden;
+}
+
+.otterflo-page .page-raw-comment.ProseMirror-selectednode {
+  outline: none;
+}
+
 .otterflo-page .page-raw-inline {
   font-family: var(--font-mono);
   font-size: 14px;

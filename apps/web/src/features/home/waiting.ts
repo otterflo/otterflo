@@ -1,6 +1,8 @@
 import { approvalLabel } from "@/features/chats/approval-text";
 import type { InboxItem } from "@/features/inbox/use-inbox";
 import type { InstructionsRequest } from "@/features/instructions/types";
+import { suggestionHeading } from "@/features/memory/rows";
+import type { MemorySuggestion } from "@/features/memory/types";
 
 /*
  * "Waiting on you" (3QSS-0): the Inbox's items that need the person, as cards with their own
@@ -9,7 +11,7 @@ import type { InstructionsRequest } from "@/features/instructions/types";
  * the number and open in the Inbox. Plain TypeScript: the words and the order are tested here.
  */
 
-export type WaitingAction = "approve" | "look" | "review" | "open_chat" | "instructions_add" | "instructions_deny" | "inbox";
+export type WaitingAction = "approve" | "look" | "review" | "open_chat" | "instructions_add" | "instructions_deny" | "memory_add" | "memory_dismiss" | "inbox";
 
 export interface WaitingCard {
   key: string;
@@ -22,7 +24,7 @@ export interface WaitingCard {
   actions: ReadonlyArray<{ id: WaitingAction; label: string }>;
   /** The team whose task it came from, by the task's key (`MKT-12` → `MKT`), when known. */
   teamKey: string | null;
-  item: { kind: "inbox"; item: InboxItem } | { kind: "instructions"; request: InstructionsRequest };
+  item: { kind: "inbox"; item: InboxItem } | { kind: "instructions"; request: InstructionsRequest } | { kind: "memory"; suggestion: MemorySuggestion };
 }
 
 /** `MKT-12` → `MKT`. */
@@ -103,16 +105,40 @@ export function instructionsCard(request: InstructionsRequest): WaitingCard {
   };
 }
 
+/**
+ * A memory Otterflo would have saved where a teamspace asks first (contracts/memory.md, "Suggested
+ * by Otterflo"): Add or Not now.
+ */
+export function memoryCard(suggestion: MemorySuggestion): WaitingCard {
+  const asker = suggestion.asker.agent?.name ?? suggestion.asker.person.name;
+  return {
+    key: `memory:${suggestion.id}`,
+    at: suggestion.createdAt,
+    from: suggestion.asker.agent ? { kind: "agent", name: asker } : { kind: "person", name: asker },
+    title: suggestionHeading(suggestion),
+    body: `“${suggestion.text}”`,
+    actions: [
+      { id: "memory_add", label: "Add" },
+      { id: "memory_dismiss", label: "Not now" },
+    ],
+    teamKey: null,
+    item: { kind: "memory", suggestion },
+  };
+}
+
 /** Every card, newest first, and how many items wait in all (cards and the Inbox's other kinds). */
 export function waitingCards(input: {
   inbox: readonly InboxItem[];
   instructions: readonly InstructionsRequest[];
+  /** Ask first's memory suggestions the person may answer. */
+  memory?: readonly MemorySuggestion[];
   /** The Inbox's other kinds that need the person (budgets, plugin requests…): counted, not shown. */
   otherCount: number;
 }): { cards: WaitingCard[]; total: number } {
   const cards = [
     ...input.inbox.map(inboxCard).filter((card): card is WaitingCard => card !== null),
     ...input.instructions.filter((request) => request.kind === "instructions_request" && request.status === "pending").map(instructionsCard),
+    ...(input.memory ?? []).filter((suggestion) => suggestion.status === "pending").map(memoryCard),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key));
   return { cards, total: cards.length + Math.max(0, input.otherCount) };
 }

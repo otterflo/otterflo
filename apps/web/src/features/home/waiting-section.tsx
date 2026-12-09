@@ -12,6 +12,7 @@ import { chatKeys, chatsApi } from "@/features/chats/api";
 import { useRegisteredRows } from "@/features/inbox/row-registry";
 import { useInboxItems } from "@/features/inbox/use-inbox";
 import { instructionKeys, instructionsApi, instructionsInboxQuery } from "@/features/instructions/api";
+import { memoryClient, memoryInboxQuery, memoryKeys } from "@/features/memory/api";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { agoText } from "@/features/files/home/reasons";
 import { waitingCards, type WaitingAction, type WaitingCard } from "./waiting";
@@ -30,12 +31,13 @@ export function useWaiting(): { cards: WaitingCard[]; total: number; loaded: boo
   const inbox = useInboxItems({});
   const registered = useRegisteredRows({ handled: null });
   const instructions = useQuery({ ...instructionsInboxQuery(workspace.id, "open"), retry: false, refetchInterval: 60_000 });
+  const memory = useQuery({ ...memoryInboxQuery(workspace.id), retry: false, refetchInterval: 60_000 });
   return useMemo(() => {
-    // Instructions requests are drawn here as cards; the Inbox's other kinds are only counted.
-    const otherCount = registered.needsYou.filter((row) => row.kind.id !== "instructions").length;
-    const { cards, total } = waitingCards({ inbox: inbox.needsYou, instructions: instructions.data ?? [], otherCount });
+    // Instructions requests and memory suggestions are drawn here as cards; the Inbox's other kinds are only counted.
+    const otherCount = registered.needsYou.filter((row) => row.kind.id !== "instructions" && row.kind.id !== "memory").length;
+    const { cards, total } = waitingCards({ inbox: inbox.needsYou, instructions: instructions.data ?? [], memory: memory.data ?? [], otherCount });
     return { cards, total, loaded: inbox.loaded };
-  }, [inbox.needsYou, inbox.loaded, registered.needsYou, instructions.data]);
+  }, [inbox.needsYou, inbox.loaded, registered.needsYou, instructions.data, memory.data]);
 }
 
 export function WaitingSection({ cards, total, now }: { cards: readonly WaitingCard[]; total: number; now: Date }) {
@@ -48,6 +50,21 @@ export function WaitingSection({ cards, total, now }: { cards: readonly WaitingC
 
   const run = async (card: WaitingCard, action: WaitingAction) => {
     const { item } = card;
+    if (item.kind === "memory") {
+      setBusy((previous) => ({ ...previous, [card.key]: action }));
+      try {
+        if (action === "memory_add") {
+          await memoryClient().addSuggestion(workspace.id, item.suggestion.id);
+          toast.success(`Added to ${item.suggestion.project?.name ?? item.suggestion.team?.name ?? workspace.name}'s memory`);
+        } else await memoryClient().dismissSuggestion(workspace.id, item.suggestion.id);
+      } catch (error) {
+        toast.error("Couldn't answer", { description: error instanceof Error ? error.message : undefined });
+      } finally {
+        setBusy(({ [card.key]: _, ...rest }) => rest);
+        void queryClient.invalidateQueries({ queryKey: memoryKeys.all(workspace.id) });
+      }
+      return;
+    }
     if (item.kind === "instructions") {
       setBusy((previous) => ({ ...previous, [card.key]: action }));
       try {

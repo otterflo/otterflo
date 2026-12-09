@@ -98,6 +98,7 @@
   --color-file-media: var(--file-media);
   --color-file-code: var(--file-code);
   --color-file-design: var(--file-design);
+  --color-file-skill: var(--file-skill);
   /*
    * Corner radius follows control height: 16–24px → sm (6px), 26–30px → md (8px),
    * 32–48px → lg (10px), 52px and up → xl (12px).
@@ -227,6 +228,8 @@
   --file-media: #c026d3;
   --file-code: #0d9488;
   --file-design: #7c3aed;
+  /* A skill's wand (contracts/skills.md, "In Files"): teal, in every theme. */
+  --file-skill: #0f8b8d;
 
   --popover-shadow: 0 8px 24px #0b1b3f14, 0 1px 2px #0b1b3f0f;
   --floating-shadow: 0 12px 32px #0b1b3f1f, 0 0 0 1px #0b1b3f14;
@@ -331,6 +334,7 @@
   --file-media: #e879f9;
   --file-code: #2dd4bf;
   --file-design: #a78bfa;
+  --file-skill: #3cbfc1;
 
   --popover-shadow: 0 12px 32px #00000073;
   --floating-shadow: 0 12px 32px #00000073, 0 0 0 1px rgb(255 255 255 / 10%);
