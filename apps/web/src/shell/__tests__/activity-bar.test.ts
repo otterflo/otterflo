@@ -1,10 +1,17 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   Link: ({ className, children }: { className?: string; children: ReactNode }) => createElement("a", { href: "#", className }, children),
+}));
+
+// In the Otterflo app or a browser tab (./window-chrome.tsx reads it with the platform).
+const desktop = vi.hoisted(() => ({ value: false }));
+vi.mock("@/features/desktop/bridge", async (original) => ({
+  ...(await original<typeof import("@/features/desktop/bridge")>()),
+  isDesktop: () => desktop.value,
 }));
 
 // The app's own registry brings every screen with it: imported with the file, so loading it never
@@ -48,5 +55,26 @@ describe("the activity bar's side panel button", () => {
     for (const activity of inBar) expect(bar(activity.id)).toContain('aria-label="Hide side panel"');
     expect(head(bar(null))).toContain('data-slot="side-panel-toggle"');
     expect(bar(null)).not.toContain("side panel");
+  });
+});
+
+describe("the activity bar's edge", () => {
+  const nav = (markup: string) => markup.match(/<nav[^>]*>/)?.[0] ?? "";
+
+  afterEach(() => {
+    desktop.value = false;
+    vi.unstubAllGlobals();
+  });
+
+  it("runs the bar's full height in a browser", () => {
+    expect(nav(bar(null))).toContain("border-r");
+  });
+
+  it("starts below the traffic lights' row in the Mac app, so no line runs under the buttons", () => {
+    desktop.value = true;
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Macintosh" });
+    const tag = nav(bar(null));
+    expect(tag).not.toContain("border-r");
+    expect(tag).toContain("after:top-10");
   });
 });

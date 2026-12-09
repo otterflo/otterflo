@@ -49,7 +49,15 @@ export function ActivityBar({
   return (
     <nav
       aria-label="Activities"
-      className="flex w-[60px] shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pb-2"
+      className={cn(
+        "relative flex w-[60px] shrink-0 flex-col items-center justify-between bg-sidebar pb-2",
+        // In the Mac app the traffic lights run past the bar's edge on the top row (TRAFFIC_LIGHTS
+        // end 66 px in), so the edge starts below that row: no line under the buttons, and the row
+        // reads as one title bar with the header beside it.
+        lights
+          ? "after:pointer-events-none after:absolute after:top-10 after:right-0 after:bottom-0 after:w-px after:bg-border"
+          : "border-r border-border",
+      )}
     >
       <div className="flex w-full flex-col items-center">
         {/* The Mac app's traffic lights sit on this row, which moves the window; nothing is drawn on it. */}
