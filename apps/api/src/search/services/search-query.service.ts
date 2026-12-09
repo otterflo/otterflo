@@ -152,9 +152,21 @@ export class SearchQueryService {
            AND (m.kind = 'chat' OR (cm.id IS NOT NULL AND (
              (cm.role = 'user' AND cm.plugin_uses <@ $14::uuid[])
              OR (cm.role = 'assistant' AND (
-               $4::boolean
-               OR (cm.source_roots IS NOT NULL AND cm.source_roots <@ $5::uuid[])
-               OR (cm.source_roots IS NULL AND cm.author_user_id = $8::uuid)
+               -- Every folder the answer drew on is one the reader opens now: opening every team
+               -- folder (owners and admins) never opens a private root (someone's Private, an
+               -- item shared with someone, another chat's files), as in the chat itself
+               -- (sharing/lib/hidden-parts.ts); their own Private and this chat's files they do.
+               (cm.source_roots IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM unnest(cm.source_roots) AS sr("root")
+                 -- IS NOT TRUE: a root the check can't settle (a null) counts as one they don't open.
+                 WHERE (
+                   ($4::boolean AND sr."root"::text !~* '^[0-9a-f]{8}-[0-9a-f]{4}-8')
+                   OR sr."root" = ANY($5::uuid[])
+                   OR (c.files_root_id IS NOT NULL AND sr."root" = c.files_root_id)
+                   OR EXISTS (SELECT 1 FROM person_roots pr WHERE pr.workspace_id = $1::uuid AND pr.user_id = $8::uuid AND pr.root_id = sr."root")
+                 ) IS NOT TRUE
+               ))
+               OR (cm.source_roots IS NULL AND ($4::boolean OR cm.author_user_id = $8::uuid))
              ) AND (
                (cm.source_uses IS NOT NULL AND cm.source_uses <@ $13::text[])
                OR (cm.source_uses IS NULL AND cm.author_user_id = $8::uuid)

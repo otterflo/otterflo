@@ -300,6 +300,31 @@ describe('search (e2e)', () => {
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
   });
 
+  // Security review 2026-12-08: opening every team folder never opens someone's Private, in search
+  // as in the chat (sharing/lib/hidden-parts.ts), or an admin would find what a teammate's agent
+  // read in their Private, or in an item shared with them.
+  it("never shows owners and admins an answer that drew on someone else's Private", async () => {
+    const samsRoot = (await sam.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId as string;
+    const chat = (await sam.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Raises' }).expect(201)).body.id as string;
+    const runId = (await sam.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'What did I plan for March?', agent: { id: 'otterflo', myFiles: true } }).expect(201)).body
+      .runId as string;
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read raises.md', input: { path: '/Private/raises.md' } });
+    await emit(runId, 'step.finished', { stepId: 's1', status: 'done' });
+    await emit(runId, 'message.completed', { text: 'Your plan gives Quillon a raise in March.' });
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
+    // Sam, whose Private it is, finds the answer.
+    await finds(sam, 'quillon', 'chat:Raises');
+    const stored = (await t.db.query(`SELECT source_roots FROM chat_messages WHERE chat_id = $1 AND role = 'assistant'`, [chat])).rows[0] as Json;
+    expect(stored.source_roots).toContain(samsRoot);
+    // Sam shares the chat with Dana, an admin: she opens every team folder, but not Sam's Private.
+    await sam.agent.put(`/v1/chats/${chat}/members`).send({ people: [{ userId: dana.userId, access: 'view' }] }).expect(200);
+    expect(found(await search(dana, 'quillon'))).toEqual([]);
+    expect(JSON.stringify(await search(dana, 'raise', '&kind=chat'))).not.toMatch(/Quillon/);
+    // Sam's question in the chat is still hers to find.
+    expect(found(await search(dana, 'march'))).toEqual(['chat:Raises']);
+  });
+
   it('follows storage: renames, folder renames, moves out of a folder and deletes', async () => {
     const drafts = await storageCall('POST', '/v1/nodes', { parentId: general.rootId, name: 'Drafts', kind: 'folder' });
     const note = await upload(drafts!.id, 'note.md', 'A quokka sighting.');
