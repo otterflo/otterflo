@@ -7,7 +7,7 @@ A teamspace's page shows the plugins its people and agents use, under **Plugins*
 | **Shared** | One account for the whole teamspace, such as the company's Google Analytics. An owner or admin connects it, and every agent working in the teamspace uses it. The card says whose it is and where it reaches: "acme.example · every Sales folder", "Connected by Dana Brooks" |
 | **Each person** | Everyone connects their own account, such as their own Gmail or HubSpot. An agent working for you in the teamspace, in a chat or a task, uses yours, never anyone else's. The card shows "You: alex@acme.example", or "You: not connected · Connect", and how many have connected: "3 of 5 connected" |
 
-The last line of each card says what agents may do with it: "Reads run · sending asks", or "Read-only".
+The last line of each card says what agents may do with it: "Reads run · sending asks", or "Read-only". Reading, saving drafts and organizing run by default; sending, posting, deleting and other changes ask ([What agents do on their own](agent-rules.md)).
 
 ## Connect yours
 
