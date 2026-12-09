@@ -876,6 +876,8 @@ async fn cleanup_removes_a_worktree_with_no_branch_by_its_age_alone() {
 /// (`core.hooksPath = .husky`, as husky sets it) rewritten. Plain git runs them. The app's git, at
 /// the run's end, the next run's start and the cleanup, runs none of them, works on the clone's
 /// repo, and still commits and pushes to GitHub; and the next run points the `.git` file back.
+// A Unix shell's hooks and modes, and symbolic links: macOS and Linux.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_apps_git_runs_nothing_an_agent_wrote_in_a_worktree() {
     use std::os::unix::fs::PermissionsExt;
@@ -956,6 +958,8 @@ async fn the_apps_git_runs_nothing_an_agent_wrote_in_a_worktree() {
 
 /// A drive renamed: its clones move and its worktrees stay. The next run finds the worktree in
 /// the moved clone's own record and points its `.git` file there, as `git worktree repair` would.
+// Symbolic links: macOS and Linux.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_worktree_is_found_again_after_its_drive_is_renamed() {
     let Some(place) = place() else { return };

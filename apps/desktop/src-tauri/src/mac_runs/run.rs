@@ -3236,6 +3236,8 @@ pub mod tests {
     /// and the drive's agent files tell agents what to do: an agent's edit there is never one of
     /// the drive's or the worktree's, which run on their own under a Mac's defaults. It asks, and
     /// in the conversation's worktree Otterflo refuses it.
+    // Symbolic links: macOS and Linux.
+    #[cfg(unix)]
     #[tokio::test]
     async fn edits_to_gits_own_files_and_the_drives_agent_files_never_run_unasked() {
         let dir = tempfile::tempdir().unwrap();
@@ -3862,8 +3864,12 @@ pub mod tests {
         assert_eq!(cards(&h.recorded), 0);
         let denied: Vec<Value> = events(&h.recorded).into_iter().filter(|(kind, data)| kind == "step.finished" && data["status"] == "denied").map(|(_, d)| d).collect();
         assert_eq!(denied.len(), 2, "{denied:?}");
+    }
 
-        // Antigravity, titled like its own MCP calls but not quite: a card.
+    /// Antigravity (the Mac only), titled like its own MCP calls but not quite: a command, with a card.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn an_antigravity_command_titled_like_its_own_mcp_call_still_asks() {
         let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
         let session = h.session.clone();
         let running = tokio::spawn(async move { run_over(&session, read, write).await });

@@ -476,12 +476,15 @@ mod tests {
     }
 
     /// Plain git, as a person's terminal runs it.
+    #[cfg(unix)]
     fn plain_git(dir: &Path, args: &[&str]) -> std::process::Output {
         std::process::Command::new("git").args(args).current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap()
     }
 
     /// What a repo's own files can make git run (a file system monitor, hooks from a folder of the
     /// checkout, an `ext::` address) runs with plain git, and never with the app's.
+    // A Unix shell's hooks and modes: macOS and Linux.
+    #[cfg(unix)]
     #[tokio::test]
     async fn runs_nothing_a_repos_config_or_hooks_say_and_still_pushes() {
         use std::os::unix::fs::PermissionsExt;
@@ -529,6 +532,8 @@ mod tests {
 
     /// A worktree's `.git` file pointed at a folder the agent made: plain git reads that folder's
     /// config and runs it; git held to the worktree's own folder in the clone reads the clone's.
+    // Symbolic links: macOS and Linux.
+    #[cfg(unix)]
     #[tokio::test]
     async fn git_held_to_a_worktree_reads_its_folder_in_the_clone_not_its_git_file() {
         let Some(git) = git_for_tests() else { return };
