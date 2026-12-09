@@ -1,13 +1,10 @@
 /*
- * Memory through the product API (contracts/memory.md, "REST"). Every route is behind one client,
- * so the screens never know which they talk to: the API, or (in development only, until the API's
- * memory routes land) the local fake in ./dev/fake-client.ts, switched on with
- * `localStorage["otterflo.dev.fakes"] = "memory"`. Production builds leave the fake out.
+ * Memory through the product API (contracts/memory.md, "REST"). Every route is behind one client;
+ * tests and the dev galleries put the local fake (./dev/fake-client.ts) in its place with
+ * `setMemoryClient`.
  */
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { devFake } from "@/lib/dev-fakes";
-import { fakeMemoryClient } from "./dev/fake-client";
 import type {
   AddMemoryInput,
   EditMemoryInput,
@@ -72,7 +69,8 @@ export interface MemoryClient {
   workspaceVersions(workspaceId: string): Promise<WorkspaceMemoryVersion[]>;
   restoreWorkspace(workspaceId: string, version: number): Promise<WorkspaceMemoryFile>;
   chatNotes(chatId: string, since?: string): Promise<MemoryNote[]>;
-  taskNotes(taskId: string, since?: string): Promise<MemoryNote[]>;
+  /** Task IDs are unique within a workspace only, so the task's workspace goes with them. */
+  taskNotes(taskId: string, workspaceId: string, since?: string): Promise<MemoryNote[]>;
 }
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
@@ -109,7 +107,7 @@ export const httpMemoryClient: MemoryClient = {
   workspaceVersions: (w) => api.request("GET", `${ws(w)}/memory/workspace/versions${query({ limit: 50 })}`),
   restoreWorkspace: (w, version) => api.request("POST", `${ws(w)}/memory/workspace/restore`, { version }),
   chatNotes: (chatId, since) => api.request("GET", `/v1/chats/${id(chatId)}/memory-notes${query({ since })}`),
-  taskNotes: (taskId, since) => api.request("GET", `/v1/tasks/${id(taskId)}/memory-notes${query({ since })}`),
+  taskNotes: (taskId, workspaceId, since) => api.request("GET", `/v1/tasks/${id(taskId)}/memory-notes${query({ workspaceId, since })}`),
 };
 
 let override: MemoryClient | null = null;
@@ -121,9 +119,7 @@ export function setMemoryClient(client: MemoryClient | null): void {
 
 /** The client every screen uses. */
 export function memoryClient(): MemoryClient {
-  if (override) return override;
-  if (import.meta.env.DEV && devFake("memory")) return fakeMemoryClient();
-  return httpMemoryClient;
+  return override ?? httpMemoryClient;
 }
 
 // Queries ---------------------------------------------------------------------------------------
@@ -138,7 +134,7 @@ export const memoryKeys = {
   settings: (workspaceId: string) => [...memoryKeys.all(workspaceId), "settings"] as const,
   workspaceFile: (workspaceId: string) => [...memoryKeys.all(workspaceId), "workspace-file"] as const,
   chatNotes: (chatId: string) => ["chats", chatId, "memory-notes"] as const,
-  taskNotes: (taskId: string) => ["tasks", taskId, "memory-notes"] as const,
+  taskNotes: (taskId: string, workspaceId: string) => ["tasks", workspaceId, taskId, "memory-notes"] as const,
 };
 
 /** Every memory file the person can open, with Past filled in (the Guide collapses it). */
@@ -170,15 +166,15 @@ export const workspaceMemoryFileQuery = (workspaceId: string) =>
 export const chatMemoryNotesQuery = (chatId: string) =>
   queryOptions({ queryKey: memoryKeys.chatNotes(chatId), queryFn: () => memoryClient().chatNotes(chatId), staleTime: 10_000 });
 
-export const taskMemoryNotesQuery = (taskId: string) =>
-  queryOptions({ queryKey: memoryKeys.taskNotes(taskId), queryFn: () => memoryClient().taskNotes(taskId), staleTime: 10_000 });
+export const taskMemoryNotesQuery = (taskId: string, workspaceId: string) =>
+  queryOptions({ queryKey: memoryKeys.taskNotes(taskId, workspaceId), queryFn: () => memoryClient().taskNotes(taskId, workspaceId), staleTime: 10_000 });
 
 /** After any change: every list that shows memories reads again (the Guide, Recently remembered, the chat lines). */
 export function useMemorySettle(workspaceId: string) {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: memoryKeys.all(workspaceId) });
-    void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[2] === "memory-notes" });
+    void queryClient.invalidateQueries({ predicate: (query) => query.queryKey.at(-1) === "memory-notes" });
   };
 }
 

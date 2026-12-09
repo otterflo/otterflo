@@ -63,7 +63,7 @@ export interface SkillsClient {
   settings(workspaceId: string): Promise<SkillSettings>;
   patchSettings(workspaceId: string, patch: SkillSettingsPatch): Promise<SkillSettings>;
   chatNotes(chatId: string): Promise<SkillNote[]>;
-  taskNotes(taskId: string): Promise<SkillNote[]>;
+  taskNotes(taskId: string, workspaceId: string): Promise<SkillNote[]>;
 }
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
@@ -116,7 +116,7 @@ export const httpSkillsClient: SkillsClient = {
   settings: (w) => api.request("GET", `${ws(w)}/skills/settings`),
   patchSettings: (w, patch) => api.request("PATCH", `${ws(w)}/skills/settings`, patch),
   chatNotes: (chatId) => api.request("GET", `/v1/chats/${id(chatId)}/skill-notes`),
-  taskNotes: (taskId) => api.request("GET", `/v1/tasks/${id(taskId)}/skill-notes`),
+  taskNotes: (taskId, workspaceId) => api.request("GET", `/v1/tasks/${id(taskId)}/skill-notes${query({ workspaceId })}`),
 };
 
 let override: SkillsClient | null = null;
@@ -145,7 +145,7 @@ export const skillKeys = {
   settings: (workspaceId: string) => [...skillKeys.all(workspaceId), "settings"] as const,
   importStatus: (workspaceId: string, importId: string) => [...skillKeys.all(workspaceId), "import", importId] as const,
   chatNotes: (chatId: string) => ["chats", chatId, "skill-notes"] as const,
-  taskNotes: (taskId: string) => ["tasks", taskId, "skill-notes"] as const,
+  taskNotes: (taskId: string, workspaceId: string) => ["tasks", workspaceId, taskId, "skill-notes"] as const,
 };
 
 export const skillPartsQuery = (workspaceId: string, filter: SkillsFilter = {}) =>
@@ -169,15 +169,15 @@ export const skillSettingsQuery = (workspaceId: string) =>
 export const chatSkillNotesQuery = (chatId: string) =>
   queryOptions({ queryKey: skillKeys.chatNotes(chatId), queryFn: () => skillsClient().chatNotes(chatId), staleTime: 10_000 });
 
-export const taskSkillNotesQuery = (taskId: string) =>
-  queryOptions({ queryKey: skillKeys.taskNotes(taskId), queryFn: () => skillsClient().taskNotes(taskId), staleTime: 10_000 });
+export const taskSkillNotesQuery = (taskId: string, workspaceId: string) =>
+  queryOptions({ queryKey: skillKeys.taskNotes(taskId, workspaceId), queryFn: () => skillsClient().taskNotes(taskId, workspaceId), staleTime: 10_000 });
 
 /** After any change: every list that shows skills reads again (the Guide, the page, the chat lines). */
 export function useSkillsSettle(workspaceId: string) {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: skillKeys.all(workspaceId) });
-    void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[2] === "skill-notes" });
+    void queryClient.invalidateQueries({ predicate: (query) => query.queryKey.at(-1) === "skill-notes" });
   };
 }
 

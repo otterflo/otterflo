@@ -239,3 +239,54 @@ export function memoryFileText(part: Pick<MemoryPart, "facts" | "past">): string
   const past = part.past.length ? `\n\n## Past\n\n${part.past.map(line).join("\n")}` : "";
   return `${head}\n${part.facts.map(line).join("\n")}${past}\n`;
 }
+
+// Never stored, as a heads-up while typing ---------------------------------------------------
+
+/** The API's words for a fact it won't keep (contracts/memory.md, "Never stored"). */
+export const SECRET_WARNING = "That looks like a password or key, so Otterflo won't remember it. Keep secrets in Settings › Secrets.";
+
+/** Key and token shapes, the same the API refuses. */
+const KEY_SHAPES: readonly RegExp[] = [
+  /\bsk-[A-Za-z0-9_-]{16,}/,
+  /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  /\bxox[abpr]-[A-Za-z0-9-]{10,}/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bAIza[0-9A-Za-z_-]{20,}/,
+  /\bof[kdr]_[A-Za-z0-9_-]{8,}/,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i,
+];
+
+/** Bits per character: a long run above 3.5 that mixes cases and digits reads as generated. */
+function entropy(text: string): number {
+  const counts = new Map<string, number>();
+  for (const char of text) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) {
+    const share = count / text.length;
+    bits -= share * Math.log2(share);
+  }
+  return bits;
+}
+
+const NOT_A_VALUE = new Set("is was are in on at the a an kept stored saved managed shared set changed reset never not only always with by for to from here there".split(" "));
+const CREDENTIAL = /\b(pass(?:word|code|phrase)s?|pins?|recovery codes?|one[- ]time codes?|secrets?|tokens?|api[ _-]?keys?|access keys?|private keys?|credentials?)\b\s*(?:is|was|are|:|=)\s*["'`]?([^\s"'`]+)/gi;
+
+/**
+ * Whether a fact looks like it holds a password, key or token: a heads-up in the dialog before
+ * saving. The API's check (`memory_refused`) is the rule; this only warns sooner.
+ */
+export function looksLikeSecret(text: string): boolean {
+  if (KEY_SHAPES.some((shape) => shape.test(text))) return true;
+  for (const [run] of text.matchAll(/[A-Za-z0-9_-]{24,}/g)) {
+    if (/[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run) && entropy(run) > 3.5) return true;
+  }
+  for (const match of text.matchAll(CREDENTIAL)) {
+    const value = match[2]!.replace(/[.,;!?)]+$/, "");
+    if (value.length >= 3 && !NOT_A_VALUE.has(value.toLowerCase()) && (/\d/.test(value) || /[^A-Za-z]/.test(value) || value.length >= 8)) return true;
+  }
+  return false;
+}

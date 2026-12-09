@@ -29,19 +29,20 @@ export function knowledgeNotes(memory: readonly MemoryNote[] | undefined, skills
  * A chat's or a task's lines. They come after a run, so they're read again when a run ends, and
  * every half minute while the page is open (extraction saves after the chat goes quiet).
  */
-export function useKnowledgeNotes(where: { chatId: string } | { taskId: string } | null, running: boolean): KnowledgeNote[] {
+export function useKnowledgeNotes(where: { chatId: string } | { taskId: string; workspaceId: string } | null, running: boolean): KnowledgeNote[] {
   const task = where && "taskId" in where ? where.taskId : null;
+  const taskWorkspace = where && "taskId" in where ? where.workspaceId : "";
   const chat = where && "chatId" in where ? where.chatId : null;
   const memory = useQuery<MemoryNote[]>({
-    queryKey: task ? ["tasks", task, "memory-notes"] : ["chats", chat ?? "", "memory-notes"],
-    queryFn: () => (task ? memoryClient().taskNotes(task) : memoryClient().chatNotes(chat ?? "")),
+    queryKey: task ? ["tasks", taskWorkspace, task, "memory-notes"] : ["chats", chat ?? "", "memory-notes"],
+    queryFn: () => (task ? memoryClient().taskNotes(task, taskWorkspace) : memoryClient().chatNotes(chat ?? "")),
     enabled: Boolean(where),
     retry: false,
     refetchInterval: 30_000,
   });
   const skills = useQuery<SkillNote[]>({
-    queryKey: task ? ["tasks", task, "skill-notes"] : ["chats", chat ?? "", "skill-notes"],
-    queryFn: () => (task ? skillsClient().taskNotes(task) : skillsClient().chatNotes(chat ?? "")),
+    queryKey: task ? ["tasks", taskWorkspace, task, "skill-notes"] : ["chats", chat ?? "", "skill-notes"],
+    queryFn: () => (task ? skillsClient().taskNotes(task, taskWorkspace) : skillsClient().chatNotes(chat ?? "")),
     enabled: Boolean(where),
     retry: false,
     refetchInterval: 30_000,

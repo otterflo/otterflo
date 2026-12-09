@@ -106,6 +106,10 @@ export interface MemorySuggestion {
   status: SuggestionStatus;
   decidedBy: { userId: string; name: string } | null;
   memoryId: string | null;
+  /** The asker's one sentence why, when they gave one. */
+  reason?: string | null;
+  /** Whether the caller may Add or say Not now; the list also holds the caller's own asks. */
+  canAnswer?: boolean;
   createdAt: string;
   expiresAt: string;
   handledAt: string | null;

@@ -33,7 +33,8 @@ Saves are automatic. An owner or admin can switch a teamspace (with its projects
 
 - **Recently remembered,** at the top: what Otterflo saved in the last 7 days in files you can open, with **Undo**, **Edit** and **Keep**. Keep confirms a fact, and it shows "Confirmed by" your name.
 - **What Otterflo remembers,** under How we work, each teamspace's card (with its projects) and Just for you. Each fact shows since when it has been true, where it came from ("Launch timing", "FERN-8", "Launch plan.md", "Added by Sam Taylor"), and who confirmed it. Its **···** menu has **Edit** and **Forget**; your own add **Share with Fernway** and **Make it an instruction**.
-- **Edit** fixes the words in place. When a date or number changed, leave "It changed (keep the old one in Past)" checked: the old fact moves to Past.
+- **Remember something** opens a small window: pick where it goes (How we work, a teamspace or one of its projects, or Just for you), write the fact in one plain sentence, and save with ⌘↵. A member's fact for How we work goes to the owners and admins as a suggestion. Something that looks like a password or key is refused there and then: keep secrets in Settings › Secrets.
+- **Edit** opens the same window. When a date or number changed, leave "It changed (keep the old one in Past)" checked: the old fact moves to Past.
 - **Past** keeps facts that stopped being true, with when they were true ("Nov 2 to Dec 8"). Facts are never overwritten. **Restore** makes one current again.
 - **Forget** takes a fact out of the file and out of every agent's reads now, with **Undo** for a moment and **Restore** under "Forgotten in the last 30 days". Otterflo doesn't learn a forgotten fact again. The file's history still has it.
 - **For Agents** shows each `MEMORY.md` as agents read it, with the hidden details of each line.

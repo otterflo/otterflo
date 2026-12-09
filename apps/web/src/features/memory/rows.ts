@@ -68,9 +68,11 @@ export function inboxChip(item: Pick<MemorySuggestion, "scope" | "team" | "proje
   return `Remember for ${suggestionPlace(item)}?`;
 }
 
-/** The pending suggestions, newest first. */
+/** The pending suggestions the person may answer (not the ones they only asked), newest first. */
 export function pendingSuggestions(items: readonly MemorySuggestion[] | undefined): MemorySuggestion[] {
-  return (items ?? []).filter((item) => item.status === "pending").sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return (items ?? [])
+    .filter((item) => item.status === "pending" && item.canAnswer !== false)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
 /** The Inbox's memory rows: every pending suggestion needs the person; answered ones leave. */

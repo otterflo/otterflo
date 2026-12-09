@@ -138,7 +138,7 @@ export function waitingCards(input: {
   const cards = [
     ...input.inbox.map(inboxCard).filter((card): card is WaitingCard => card !== null),
     ...input.instructions.filter((request) => request.kind === "instructions_request" && request.status === "pending").map(instructionsCard),
-    ...(input.memory ?? []).filter((suggestion) => suggestion.status === "pending").map(memoryCard),
+    ...(input.memory ?? []).filter((suggestion) => suggestion.status === "pending" && suggestion.canAnswer !== false).map(memoryCard),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key));
   return { cards, total: cards.length + Math.max(0, input.otherCount) };
 }

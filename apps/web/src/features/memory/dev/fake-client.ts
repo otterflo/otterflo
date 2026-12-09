@@ -545,7 +545,7 @@ export function createFakeMemoryClient(loadWorld: (workspaceId: string) => Promi
       const state = await loadWorld("");
       return wait(notesFor(state, chatId));
     },
-    async taskNotes(taskId) {
+    async taskNotes(taskId, _workspaceId) {
       const state = await loadWorld("");
       return wait(notesFor(state, `task-${taskId}`));
     },

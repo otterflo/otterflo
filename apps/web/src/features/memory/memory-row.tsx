@@ -2,9 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
-import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { Input } from "@otterflo/ui/components/input";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -22,12 +20,12 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { initials } from "@/lib/api/use-workspace";
-import { isApiError } from "@/lib/http/errors";
 import { instructionKeys, instructionLayersQuery, instructionsApi } from "@/features/instructions/api";
 import type { OpenItem } from "@/shell/open-item";
 import { OpenLink } from "@/shell/open-link";
 import { memoryClient, useMemoryMutation, useMemorySettle } from "./api";
-import { confirmedLine, looksChanged, pastRange, placeLabel, rowPerson, shortDate, sinceLabel, sourceChip, type SourceIcon } from "./model";
+import { confirmedLine, pastRange, placeLabel, rowPerson, shortDate, sinceLabel, sourceChip, type SourceIcon } from "./model";
+import { MemoryDialog } from "./memory-dialog";
 import { withInstruction } from "./rows";
 import type { ForgottenMemory, Memory } from "./types";
 
@@ -158,75 +156,6 @@ export function useForget(workspaceId: string) {
       });
 }
 
-/**
- * The words, edited in place (board "Editing inline"): ⌘↵ or Enter saves, Esc cancels. When the
- * dates or numbers differ, "It changed" starts checked, so the old words move to Past.
- */
-export function MemoryEditor({
-  initial,
-  label = "Edit the memory",
-  saving,
-  withChanged = true,
-  onSave,
-  onCancel,
-}: {
-  initial: string;
-  label?: string;
-  saving: boolean;
-  withChanged?: boolean;
-  onSave: (text: string, changed: boolean) => void;
-  onCancel: () => void;
-}) {
-  const [draft, setDraft] = useState(initial);
-  const [changed, setChanged] = useState<boolean | null>(null);
-  const isChanged = changed ?? looksChanged(initial, draft);
-  const text = draft.trim();
-  const valid = text.length > 0 && text.length <= 280 && text !== initial.trim();
-  const save = () => {
-    if (valid && !saving) onSave(text, withChanged && isChanged);
-  };
-  return (
-    <div className="flex flex-col gap-1.5 rounded-xl border border-border p-2">
-      <div className="flex items-center gap-2 p-0.5">
-        <Input
-          autoFocus
-          aria-label={label}
-          value={draft}
-          maxLength={280}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              save();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              onCancel();
-            }
-          }}
-          className="h-8 flex-1 text-sm"
-        />
-        <Button variant="ghost" disabled={saving} onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button loading={saving} disabled={!valid} onClick={save}>
-          Save
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-1 pb-0.5 pl-3 text-xs text-muted-foreground">
-        {initial ? <span className="min-w-0 truncate">Was “{initial}”</span> : null}
-        {initial ? <span aria-hidden className="text-border-focus">·</span> : null}
-        <span>⌘↵ saves, Esc cancels</span>
-        {withChanged && initial ? (
-          <label className="ml-auto flex cursor-default items-center gap-1.5 text-foreground">
-            <Checkbox checked={isChanged} onCheckedChange={(next) => setChanged(next === true)} />
-            It changed (keep the old one in Past)
-          </label>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 /** A row's hover lane: words as quiet buttons, kept free so rows line up whether or not they show. */
 function Lane({ children, className }: { children: ReactNode; className?: string }) {
   return (
@@ -249,32 +178,9 @@ export function MemoryRow({ workspaceId, memory, size = "section", workspaceName
   const { ref, lit } = useAddressed(memory.id);
   const [editing, setEditing] = useState(false);
   const forget = useForget(workspaceId);
-  const edit = useMemoryMutation(workspaceId, (client, input: { text: string; changed: boolean }) => client.edit(workspaceId, memory.id, input));
   const personal = memory.scope === "personal";
-
-  if (editing) {
-    return (
-      <div id={`memory-${memory.id}`} ref={ref} className="py-1">
-        <MemoryEditor
-          initial={memory.text}
-          saving={edit.isPending}
-          onCancel={() => setEditing(false)}
-          onSave={(text, changed) =>
-            edit.mutate(
-              { text, changed },
-              {
-                onSuccess: () => {
-                  setEditing(false);
-                  toast.success(changed ? "Saved, and kept the old one in Past" : "Saved the new words");
-                },
-                onError: (error) => toast.error(isApiError(error, "conflict") ? "It changed while you edited" : "Couldn't save it", { description: error.message }),
-              },
-            )
-          }
-        />
-      </div>
-    );
-  }
+  // Edit memory: the same dialog as Remember something (./memory-dialog.tsx).
+  const editDialog = <MemoryDialog workspaceId={workspaceId} state={editing ? { kind: "edit", memory } : null} onClose={() => setEditing(false)} />;
 
   const actions = (
     <>
@@ -323,6 +229,7 @@ export function MemoryRow({ workspaceId, memory, size = "section", workspaceName
           <PersonMark memory={memory} />
         </div>
         {secret}
+        {editDialog}
       </div>
     );
   }
@@ -342,6 +249,7 @@ export function MemoryRow({ workspaceId, memory, size = "section", workspaceName
         <Lane className="w-28">{actions}</Lane>
       </div>
       {secret ? <div className="pb-1.5 pl-2.5">{secret}</div> : null}
+      {editDialog}
     </div>
   );
 }

@@ -461,7 +461,7 @@ export function createFakeSkillsClient(loadWorld: (workspaceId: string) => Promi
       }
       return wait(notes);
     },
-    async taskNotes(taskId) {
+    async taskNotes(taskId, _workspaceId) {
       return this.chatNotes(`task-${taskId}`);
     },
   };
