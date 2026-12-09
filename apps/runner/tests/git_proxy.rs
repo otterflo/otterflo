@@ -765,13 +765,22 @@ async fn pushes_go_to_the_runs_branch_only_and_a_no_leaves_github_as_it_was() {
         Some(ok(&repo, "git rev-parse HEAD").await)
     );
 
-    // The branch is the run's own: rewriting it is allowed, and the card says so.
+    // Rewriting the branch asks again, Always allow or not (rule `git_force_push`), and the card
+    // says so; once allowed, it goes.
     *s.person.answer.lock().unwrap() = answer(Decision::AllowOnce, None);
     ok(
         &repo,
         "git commit -q --amend -m 'Even more, reworded' && git push -q -f origin HEAD",
     )
     .await;
+    let asked = s.person.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[2].input["forced"], true);
+    assert!(
+        asked[2].details.ends_with(", rewriting it."),
+        "{}",
+        asked[2].details
+    );
     assert_eq!(
         s.upstream_tip(BRANCH).await,
         Some(ok(&repo, "git rev-parse HEAD").await)
@@ -957,6 +966,86 @@ async fn with_no_push_rule_the_runs_branch_goes_without_asking() {
         err.contains(&format!("pushes go to {BRANCH} only")),
         "{err}"
     );
+}
+
+/// A push that rewrites the run's branch asks even where pushes go without asking (rule
+/// `git_force_push`, Ask by default): an Always allow on its card counts once, a rule of Allowed
+/// lets it go, and Off refuses it while ordinary pushes still go.
+#[tokio::test]
+async fn a_push_that_rewrites_the_branch_asks_unless_its_own_rule_allows_it() {
+    let rewrite = "git commit -q --amend -m 'X, reworded' && git push -q -f origin HEAD";
+
+    // No rules: the push goes, the rewrite asks; Always allow on it doesn't cover the next one.
+    let s = setup_for(json!({}), &new_run(), None).await;
+    assert_eq!(s.check_out().await.0, 0);
+    let repo = s.repo();
+    ok(
+        &repo,
+        "printf 'x\\n' >> README.md && git commit -qam 'X' && git push -q origin HEAD",
+    )
+    .await;
+    assert!(s.person.asked.lock().unwrap().is_empty());
+    *s.person.answer.lock().unwrap() = answer(Decision::AlwaysAllow, None);
+    ok(&repo, rewrite).await;
+    ok(
+        &repo,
+        "git commit -q --amend -m 'X, again' && git push -q -f origin HEAD",
+    )
+    .await;
+    let asked = s.person.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked
+            .iter()
+            .all(|card| card.tool == "git_push" && card.input["forced"] == true)
+    );
+    // Ordinary pushes still go without asking.
+    ok(
+        &repo,
+        "printf 'y\\n' >> README.md && git commit -qam 'Y' && git push -q origin HEAD",
+    )
+    .await;
+    assert_eq!(s.person.asked.lock().unwrap().len(), 2);
+    assert_eq!(
+        s.upstream_tip(BRANCH).await,
+        Some(ok(&repo, "git rev-parse HEAD").await)
+    );
+
+    // A rule of Allowed: rewrites go too, asking nobody.
+    let open = setup_for(json!({ "git_force_push": "allowed" }), &new_run(), None).await;
+    assert_eq!(open.check_out().await.0, 0);
+    let repo = open.repo();
+    ok(
+        &repo,
+        "printf 'x\\n' >> README.md && git commit -qam 'X' && git push -q origin HEAD",
+    )
+    .await;
+    ok(&repo, rewrite).await;
+    assert!(open.person.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        open.api.pushes.lock().unwrap().last().unwrap()["forced"],
+        true
+    );
+
+    // Off: the rewrite is refused and GitHub keeps the branch; ordinary pushes go.
+    let off = setup_for(json!({ "git_force_push": "off" }), &new_run(), None).await;
+    assert_eq!(off.check_out().await.0, 0);
+    let repo = off.repo();
+    ok(
+        &repo,
+        "printf 'x\\n' >> README.md && git commit -qam 'X' && git push -q origin HEAD",
+    )
+    .await;
+    let before = off.upstream_tip(BRANCH).await;
+    assert!(before.is_some());
+    let (code, _, err) = sh(&repo, rewrite, &[]).await;
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("rewriting a pushed branch is turned off"),
+        "{err}"
+    );
+    assert!(off.person.asked.lock().unwrap().is_empty());
+    assert_eq!(off.upstream_tip(BRANCH).await, before);
 }
 
 #[tokio::test]

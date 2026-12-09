@@ -2,12 +2,18 @@
 //! "Rule keys", and what each harness makes of them.
 //!
 //! Rule keys a harness understands:
-//! - `*`: the default for every tool. Without it, tools ask.
+//! - `*`: the default for every tool. Without it, tools that only read run, so do the sandbox's
+//!   `shell`, `edit` and `git_push` (ALLOWED_BY_DEFAULT), and everything else asks.
 //! - Sandbox tools: `shell`, `edit` (also covers write and patch), `read`, `glob`, `grep`,
 //!   `skill` and `webfetch`. `glob`, `grep` and `skill` follow `read` unless set. `bash`,
 //!   `write` and `patch` are other names for `shell` and `edit`.
+//! - Pushes through the git proxy: `git_push`, and `git_force_push` for a push that rewrites the
+//!   branch, which follows the stricter of the two.
 //! - MCP tools: the tool's name (`write_file`, on every MCP server), or `<server>:<tool>`.
 //!   `<server>:*` covers a whole server.
+//!
+//! The API writes every sandbox tool's rule into a run's rules, so the defaults here only matter
+//! for an API that doesn't.
 
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
@@ -165,10 +171,16 @@ impl ToolRef {
     }
 }
 
-/// Sandbox tools that change something yet run when no rule is set: a push goes only to the
-/// conversation's own branch, and the person reviews it at the pull request
-/// (contracts/agent-runs.md, "Rule keys", decided 2026-12-03). A saved Ask or Off still holds.
-pub const ALLOWED_BY_DEFAULT: [&str; 1] = ["git_push"];
+/// Sandbox tools that change something yet run when no rule is set (contracts/agent-runs.md,
+/// "Rule keys"). Commands and edits stay in the sandbox, which is thrown away, and changed files
+/// come back as versions the person keeps or rewinds (decided 2026-12-08). A push goes only to the
+/// conversation's own branch, and the person reviews it at the pull request (decided 2026-12-03).
+/// A saved Ask or Off still holds, and so does a `*`.
+pub const ALLOWED_BY_DEFAULT: [&str; 3] = ["shell", "edit", "git_push"];
+
+/// The rule key for a push that rewrites the conversation's branch (not a fast-forward). It asks
+/// when no rule is set, and a rewrite follows the stricter of it and `git_push` (`forced_push_rule`).
+pub const GIT_FORCE_PUSH: &str = "git_force_push";
 
 fn reads_only(tool: &ToolRef) -> bool {
     if tool.server == "sandbox" {
@@ -183,7 +195,8 @@ fn allowed_by_default(tool: &ToolRef) -> bool {
 
 /// The rule for one tool: its own key (or another name for it), then `read` for glob, grep and
 /// skill, then the default. MCP tools look up `<server>:<tool>`, `<server>:*` and the bare name.
-/// A tool with no rule at all runs when it only reads (or is `git_push`), and asks otherwise.
+/// A tool with no rule at all runs when it only reads (or is in ALLOWED_BY_DEFAULT), and asks
+/// otherwise.
 pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
     let fallback = || {
         rules
@@ -217,6 +230,24 @@ pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
             .or_else(|| rules.get(&tool.name))
             .unwrap_or_else(fallback),
     }
+}
+
+/// The stricter of two rules: Off, then Ask, then Allowed.
+pub fn stricter(a: Rule, b: Rule) -> Rule {
+    match (a, b) {
+        (Rule::Off, _) | (_, Rule::Off) => Rule::Off,
+        (Rule::Ask, _) | (_, Rule::Ask) => Rule::Ask,
+        _ => Rule::Allowed,
+    }
+}
+
+/// The rule for a push that rewrites the branch: the stricter of `git_push` and `git_force_push`.
+/// With neither set, `git_push` runs and `git_force_push` asks, so a rewrite asks.
+pub fn forced_push_rule(rules: &Rules) -> Rule {
+    stricter(
+        rule_for(&ToolRef::sandbox("git_push", "git_push"), rules),
+        rule_for(&ToolRef::sandbox(GIT_FORCE_PUSH, GIT_FORCE_PUSH), rules),
+    )
 }
 
 /// Whether a rule key names a sandbox tool (or another name for one), rather than an MCP tool.
@@ -636,7 +667,10 @@ mod tests {
         assert_eq!(eval(&plan, "grep"), "allow");
         assert_eq!(eval(&plan, "otterflo_read_file"), "allow");
         assert_eq!(eval(&plan, "otterflo_write_file"), "ask");
-        assert_eq!(eval(&plan, "shell"), "ask");
+        // Commands and edits stay in the sandbox: they run too.
+        assert_eq!(eval(&plan, "shell"), "allow");
+        assert_eq!(eval(&plan, "edit"), "allow");
+        assert_eq!(eval(&plan, "webfetch"), "ask");
         // A default rule covers reads too.
         assert_eq!(
             eval(
@@ -718,7 +752,8 @@ mod tests {
             serde_json::from_str(r#"{"shell":"yes","*":"maybe","read":"allowed"}"#).unwrap();
         assert_eq!(parsed, rules(&[("read", Allowed)]));
         let plan = plan_permissions(&parsed, []);
-        assert_eq!(eval(&plan, "shell"), "ask");
+        assert_eq!(eval(&plan, "shell"), "allow");
+        assert_eq!(eval(&plan, "webfetch"), "ask");
         assert_eq!(plan.permissions[0], PermissionRule::new("*", "*", "ask"));
     }
 
@@ -806,6 +841,54 @@ mod tests {
             ),
             Ask
         );
+    }
+
+    #[test]
+    fn commands_and_edits_run_with_no_rule_but_a_saved_one_or_a_default_holds() {
+        for (name, key) in [("shell", "shell"), ("edit", "edit"), ("write", "edit")] {
+            let tool = ToolRef::sandbox(name, key);
+            assert_eq!(rule_for(&tool, &Rules::new()), Allowed, "{name}");
+            assert_eq!(rule_for(&tool, &rules(&[("*", Ask)])), Ask, "{name}");
+            assert_eq!(rule_for(&tool, &rules(&[("*", Off)])), Off, "{name}");
+            assert_eq!(rule_for(&tool, &rules(&[(key, Ask)])), Ask, "{name}");
+            assert_eq!(rule_for(&tool, &rules(&[(key, Off)])), Off, "{name}");
+        }
+        assert_eq!(
+            rule_for(
+                &ToolRef::sandbox("shell", "shell"),
+                &rules(&[("bash", Ask)])
+            ),
+            Ask
+        );
+        // Fetching stays off the default list.
+        assert_eq!(
+            rule_for(&ToolRef::sandbox("webfetch", "webfetch"), &Rules::new()),
+            Ask
+        );
+    }
+
+    #[test]
+    fn a_rewrite_follows_the_stricter_of_the_two_push_rules() {
+        // Nothing set: a push runs, a rewrite asks.
+        assert_eq!(forced_push_rule(&Rules::new()), Ask);
+        assert_eq!(
+            forced_push_rule(&rules(&[("git_force_push", Allowed)])),
+            Allowed
+        );
+        assert_eq!(forced_push_rule(&rules(&[("*", Allowed)])), Allowed);
+        assert_eq!(forced_push_rule(&rules(&[("*", Off)])), Off);
+        assert_eq!(
+            forced_push_rule(&rules(&[("git_push", Off), ("git_force_push", Allowed)])),
+            Off
+        );
+        assert_eq!(
+            forced_push_rule(&rules(&[("git_push", Ask), ("git_force_push", Allowed)])),
+            Ask
+        );
+        assert_eq!(forced_push_rule(&rules(&[("git_force_push", Off)])), Off);
+        assert_eq!(stricter(Allowed, Ask), Ask);
+        assert_eq!(stricter(Off, Allowed), Off);
+        assert_eq!(stricter(Allowed, Allowed), Allowed);
     }
 
     #[test]
