@@ -31,6 +31,7 @@ import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPri
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
+import { fitField, onWidthChange } from "./auto-grow";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
@@ -243,13 +244,15 @@ export function Composer({
 
   useEffect(() => setMentionIndex(0), [mention?.query, mention?.start]);
 
-  // The field grows with its text, up to about ten lines.
+  // The field grows with its text, up to about ten lines, and measures again when its width
+  // changes (the column appearing, resized, swapped, another chat's tab); empty, it is one line.
   useLayoutEffect(() => {
-    const element = textarea.current;
-    if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+    if (textarea.current) fitField(textarea.current);
   }, [text]);
+  useEffect(() => {
+    const element = textarea.current;
+    return element ? onWidthChange(element, () => fitField(element)) : undefined;
+  }, []);
 
   const syncCaret = () => setCaret(textarea.current?.selectionStart ?? 0);
 
