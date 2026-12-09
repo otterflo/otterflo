@@ -24,7 +24,8 @@ import { folderLabel, resultTitle } from "./search-state";
 import type { SearchResult } from "./api";
 
 /*
- * The preview pane (W140, right; idea 4): the selected result, or the source of a clicked chip,
+ * The preview pane (W140, right; idea 4), beside the ⌘K palette's rows in a wide window: the
+ * highlighted result, or the source of a picked citation,
  * as the thing reads — a Markdown file or a task's description rendered, other text as text, a
  * design by its preview (its artboards and facts), anything else by its passage — with the cited
  * passage (or the result's snippet) highlighted and scrolled to. Open (↵) opens it where it lives.
@@ -149,7 +150,11 @@ export function PreviewPane({
   const bodyRef = useRef<HTMLDivElement>(null);
   const item = target ? itemOf(target) : null;
   const passage = item?.passage ?? "";
-  const itemKey = target ? (target.kind === "source" ? `s:${target.source.n}:${target.source.nodeId ?? target.source.chatId ?? target.source.userId}` : `r:${target.result.nodeId ?? target.result.chatId}`) : "";
+  const itemKey = target
+    ? target.kind === "source"
+      ? `s:${target.source.n}:${target.source.nodeId ?? target.source.chatId ?? target.source.userId}`
+      : `r:${target.result.kind}:${target.result.taskId ?? target.result.nodeId ?? target.result.chatId}`
+    : "";
 
   // Highlight the passage once the body has drawn it, and again when it draws more (Markdown loads late).
   useEffect(() => {
@@ -179,7 +184,7 @@ export function PreviewPane({
   if (!item || !target) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
-        <p className="text-xs text-muted-foreground">Select a result to see it here.</p>
+        <p className="text-xs text-muted-foreground">Highlight a file, task or chat to see it here.</p>
       </div>
     );
   }
@@ -200,7 +205,7 @@ export function PreviewPane({
         {canOpen ? (
           <Button size="sm" onClick={onOpen} className={target.kind === "result" ? "pr-[5px]" : undefined}>
             Open
-            {/* ↵ in the search box opens the selected result, which is this one: the chip says so, without binding a second key. */}
+            {/* ↵ in the palette's field opens the highlighted row, which is this one: the chip says so, without binding a second key. */}
             {target.kind === "result" ? (
               <Kbd variant="inverse" size="xs" aria-hidden>
                 ↵

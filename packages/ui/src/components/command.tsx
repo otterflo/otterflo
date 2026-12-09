@@ -16,8 +16,9 @@ import { matchesShortcut, parseShortcut, type ParsedShortcut } from "@otterflo/u
  * 32px rows at radius 8 with the match in semibold, and a 32px footer of key hints.
  *
  * The palette only draws and steers: the app filters and orders the items. ↑ and ↓ move, ↵ picks
- * the highlighted row, and a row with `shortcut` (⌘↵ for "Ask about …, with sources") answers its key anywhere
- * in the palette.
+ * the highlighted row, and a row with `shortcut` (⇧↵ for "Ask: …") answers its key anywhere in the
+ * palette. The large size (up to 1000×720) is for search: an answer above the rows, a preview
+ * beside them.
  */
 
 export interface CommandSelectEvent {
@@ -50,11 +51,53 @@ function useCommand(): CommandContextValue {
 
 const ITEM_SELECTOR = '[data-slot="command-item"]:not([data-disabled])'
 
+/** The row highlighted until the person moves the highlight: the first that isn't passive, else the first. */
+function firstHighlight(rows: ReadonlyArray<{ value: string; passive?: boolean }>): string | null {
+  return (rows.find((row) => !row.passive) ?? rows[0])?.value ?? null
+}
+
+const rowsOf = (items: HTMLElement[]) => items.map((item) => ({ value: item.dataset.value ?? "", passive: "passive" in item.dataset }))
+
+type CommandKey = "next" | "previous" | "first" | "last" | "pick"
+
+/**
+ * What a key does to the rows. Keys pressed in the search field (or on the palette itself) move
+ * the highlight and pick; Home and End only outside a field. Anything else in the palette (a chip,
+ * a menu, a follow-up field) keeps its keys.
+ */
+function commandKey(key: string, from: "field" | "palette" | "elsewhere"): CommandKey | null {
+  if (from === "elsewhere") return null
+  switch (key) {
+    case "ArrowDown":
+      return "next"
+    case "ArrowUp":
+      return "previous"
+    case "Home":
+      return from === "palette" ? "first" : null
+    case "End":
+      return from === "palette" ? "last" : null
+    case "Enter":
+      return "pick"
+    default:
+      return null
+  }
+}
+
+/** The row after a move: ↑ and ↓ go round the ends; from no row, ↓ is the first and ↑ the last. */
+function moveHighlight(index: number, step: Exclude<CommandKey, "pick">, count: number): number {
+  if (count === 0) return -1
+  if (step === "first") return 0
+  if (step === "last") return count - 1
+  if (index === -1) return step === "next" ? 0 : count - 1
+  return (index + (step === "next" ? 1 : -1) + count) % count
+}
+
 /** The palette in a dialog. Esc closes it. */
 function CommandDialog({
   open,
   onOpenChange,
   title = "Command palette",
+  size = "default",
   className,
   children,
 }: {
@@ -62,6 +105,8 @@ function CommandDialog({
   onOpenChange: (open: boolean) => void
   /** For screen readers. */
   title?: string
+  /** `default`: 560 wide, as tall as its rows. `large`: up to 1000×720, for an answer or a preview. */
+  size?: "default" | "large"
   className?: string
   children?: React.ReactNode
 }) {
@@ -76,8 +121,12 @@ function CommandDialog({
         <DialogPrimitive.Popup
           data-slot="command-dialog"
           data-shortcut-scope="modal"
+          data-size={size}
           className={cn(
-            "fixed top-[16vh] left-1/2 z-50 flex max-h-[min(560px,72vh)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-dialog duration-100 outline-none sm:max-w-[560px] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "fixed left-1/2 z-50 flex w-full max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-dialog duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            size === "large"
+              ? "top-[max(1rem,calc((100vh-min(720px,88vh))/2))] h-[min(720px,88vh)] sm:max-w-[min(1000px,calc(100%-4rem))]"
+              : "top-[16vh] max-h-[min(560px,72vh)] sm:max-w-[560px]",
             className
           )}
         >
@@ -91,33 +140,48 @@ function CommandDialog({
 
 /**
  * The palette's body: holds the highlighted row and the keys. Change `resetKey` (the query) to
- * move the highlight back to the first row.
+ * move the highlight back to the first row (the first that isn't `passive`). ↑ ↓ and ↵ come from
+ * the search field; other fields and buttons in the palette keep their keys.
  */
 function Command({
   className,
   resetKey,
+  onActiveChange,
   children,
   onKeyDown,
   ...props
-}: React.ComponentProps<"div"> & { resetKey?: unknown }) {
+}: React.ComponentProps<"div"> & {
+  resetKey?: unknown
+  /** The highlighted row's `value`, whenever it changes. */
+  onActiveChange?: (value: string | null) => void
+}) {
   const listId = React.useId()
   const rootRef = React.useRef<HTMLDivElement>(null)
   const entries = React.useRef(new Map<string, CommandItemEntry>())
   const [activeValue, setActiveValue] = React.useState<string | null>(null)
+  // The person moved the highlight (keys or pointer) since the query changed.
+  const moved = React.useRef(false)
+  const choose = React.useCallback((value: string | null) => {
+    moved.current = true
+    setActiveValue(value)
+  }, [])
 
   const items = React.useCallback(
     () => Array.from(rootRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []),
     []
   )
 
-  // Highlight the first row whenever the query changes, or when the highlighted row is gone.
+  // Highlight the first row whenever the query changes.
   React.useLayoutEffect(() => {
-    setActiveValue(items()[0]?.dataset.value ?? null)
+    moved.current = false
+    setActiveValue(firstHighlight(rowsOf(items())))
   }, [resetKey, items])
 
+  // Until the person moves it, the highlight stays on the first row as rows come (results that
+  // answer late); after, it stays where they put it, or goes back to the first when that row goes.
   React.useLayoutEffect(() => {
-    if (activeValue !== null && entries.current.has(activeValue)) return
-    const first = items()[0]?.dataset.value ?? null
+    if (moved.current && activeValue !== null && entries.current.has(activeValue)) return
+    const first = firstHighlight(rowsOf(items()))
     if (first !== activeValue) setActiveValue(first)
   })
 
@@ -126,6 +190,14 @@ function Command({
     const element = items().find((item) => item.dataset.value === activeValue)
     element?.scrollIntoView({ block: "nearest" })
   }, [activeValue, items])
+
+  const onActiveChangeRef = React.useRef(onActiveChange)
+  React.useEffect(() => {
+    onActiveChangeRef.current = onActiveChange
+  })
+  React.useEffect(() => {
+    onActiveChangeRef.current?.(activeValue)
+  }, [activeValue])
 
   const register = React.useCallback((value: string, entry: CommandItemEntry) => {
     entries.current.set(value, entry)
@@ -138,22 +210,18 @@ function Command({
     () => ({
       listId,
       activeValue,
-      setActiveValue,
+      setActiveValue: choose,
       register,
       itemId: (value) => `${listId}-item-${value.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
     }),
-    [listId, activeValue, register]
+    [listId, activeValue, register, choose]
   )
 
-  function move(direction: 1 | -1 | "first" | "last") {
+  function move(step: Exclude<CommandKey, "pick">) {
     const list = items()
     if (list.length === 0) return
     const index = list.findIndex((item) => item.dataset.value === activeValue)
-    let next: number
-    if (direction === "first") next = 0
-    else if (direction === "last") next = list.length - 1
-    else next = index === -1 ? 0 : (index + direction + list.length) % list.length
-    setActiveValue(list[next]?.dataset.value ?? null)
+    choose(list[moveHighlight(index, step, list.length)]?.dataset.value ?? null)
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
@@ -165,7 +233,7 @@ function Command({
       ctrlKey: event.ctrlKey,
       shiftKey: event.shiftKey,
     }
-    // Rows with their own key ("Ask about …, with sources", ⌘↵) answer it from anywhere in the palette.
+    // Rows with their own key ("Ask: …", ⇧↵) answer it from anywhere in the palette.
     for (const [, entry] of entries.current) {
       if (entry.shortcut && matchesShortcut(event.nativeEvent, entry.shortcut)) {
         event.preventDefault()
@@ -173,34 +241,20 @@ function Command({
         return
       }
     }
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault()
-        move(1)
-        return
-      case "ArrowUp":
-        event.preventDefault()
-        move(-1)
-        return
-      case "Home":
-        if (event.target instanceof HTMLInputElement) return
-        event.preventDefault()
-        move("first")
-        return
-      case "End":
-        if (event.target instanceof HTMLInputElement) return
-        event.preventDefault()
-        move("last")
-        return
-      case "Enter": {
-        if (activeValue === null) return
-        const entry = entries.current.get(activeValue)
-        if (!entry) return
-        event.preventDefault()
-        entry.onSelect(modifiers)
-        return
-      }
+    const target = event.target as HTMLElement
+    const from = target === event.currentTarget ? "palette" : target.dataset.slot === "command-input" ? "field" : "elsewhere"
+    const action = commandKey(event.key, from)
+    if (action === null) return
+    if (action !== "pick") {
+      event.preventDefault()
+      move(action)
+      return
     }
+    if (activeValue === null) return
+    const entry = entries.current.get(activeValue)
+    if (!entry) return
+    event.preventDefault()
+    entry.onSelect(modifiers)
   }
 
   return (
@@ -297,7 +351,9 @@ function CommandItem({
   onSelect,
   icon,
   meta,
+  description,
   shortcut,
+  passive = false,
   disabled = false,
   children,
   ...props
@@ -309,8 +365,12 @@ function CommandItem({
   icon?: React.ReactNode
   /** Gray text at the right: a folder, "Channel", or a key hint. */
   meta?: React.ReactNode
+  /** A second line in gray, under the label: where a search matched. */
+  description?: React.ReactNode
   /** A key that picks this row from anywhere in the palette, such as `mod+enter`. Shown at the right. */
   shortcut?: string
+  /** Never highlighted on its own when the rows change: ↑ reaches it (the Ask row above the results). */
+  passive?: boolean
   disabled?: boolean
 }) {
   const { activeValue, setActiveValue, register, itemId } = useCommand()
@@ -338,6 +398,8 @@ function CommandItem({
       data-value={value}
       data-active={active ? "" : undefined}
       data-disabled={disabled ? "" : undefined}
+      data-passive={passive ? "" : undefined}
+      data-description={description ? "" : undefined}
       onMouseMove={() => {
         if (!disabled && !active) setActiveValue(value)
       }}
@@ -346,17 +408,26 @@ function CommandItem({
         onSelect({ altKey: event.altKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey })
       }}
       className={cn(
-        "flex h-8 shrink-0 cursor-default items-center gap-2.5 rounded-md pr-2.5 pl-2 text-sm text-foreground select-none data-active:bg-accent data-disabled:opacity-50 [&_svg:not([class*='size-'])]:size-4 [&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-muted-foreground data-active:[&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-foreground",
+        "flex h-8 shrink-0 cursor-default items-center gap-2.5 rounded-md pr-2.5 pl-2 text-sm text-foreground select-none data-active:bg-accent data-disabled:opacity-50 data-description:h-auto data-description:items-start data-description:py-1.5 [&_svg:not([class*='size-'])]:size-4 [&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-muted-foreground data-active:[&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-foreground",
         className
       )}
       {...props}
     >
       {icon ? (
-        <span data-slot="command-item-icon" className="flex w-4 shrink-0 items-center justify-center">
+        <span data-slot="command-item-icon" className="flex h-5 w-4 shrink-0 items-center justify-center">
           {icon}
         </span>
       ) : null}
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {description ? (
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate leading-5">{children}</span>
+          <span data-slot="command-item-description" className="truncate text-xs leading-4 text-muted-foreground">
+            {description}
+          </span>
+        </span>
+      ) : (
+        <span className="min-w-0 flex-1 truncate">{children}</span>
+      )}
       {meta ? <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{meta}</span> : null}
       {shortcut ? <CommandShortcut keys={shortcut} /> : null}
     </div>
@@ -424,6 +495,9 @@ function CommandHighlight({ text, ranges }: { text: string; ranges: ReadonlyArra
 }
 
 export {
+  commandKey,
+  firstHighlight,
+  moveHighlight,
   Command,
   CommandDialog,
   CommandEmpty,

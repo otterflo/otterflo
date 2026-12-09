@@ -99,6 +99,7 @@ export const taskCommands: CommandSource = {
             highlight: matchText(trimmed, task.title)?.ranges ?? [],
             icon: <TaskStatusIcon status={task.status!} className="size-3.5" />,
             meta: task.id!,
+            opens: { kind: "task", id: task.id!, title: task.title, file: taskFileOf(task, tree) },
             run: () => opener.open({ kind: "task", id: task.id!, title: task.title, file: taskFileOf(task, tree) }),
           }))
       : [];

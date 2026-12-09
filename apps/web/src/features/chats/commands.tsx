@@ -51,6 +51,7 @@ export const chatCommands: CommandSource = {
       highlight: match.ranges,
       icon: <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} />,
       meta: shortTimeAgo(item.updatedAt),
+      opens: { kind: "chat", chat: { id: item.id, title: item.title } },
       run: (event) => open(item, event.altKey),
     }));
 
@@ -63,7 +64,7 @@ export const chatCommands: CommandSource = {
           label: `Ask an agent about “${trimmed}”`,
           icon: <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.5} />,
           meta: agentName,
-          // ⌘↵ asks with sources in Search (W140b): this one is picked from the list.
+          // "Ask: …" (⇧↵) answers with sources in the palette (W140b); this one starts a chat, picked from the list.
           run: () => {
             void postChatMessage(
               { workspaceId: workspace.id, queryClient, store, me: { userId: me.user.id, name: me.user.name }, agentName },

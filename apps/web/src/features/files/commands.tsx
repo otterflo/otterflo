@@ -61,6 +61,7 @@ export const fileCommands: CommandSource = {
         highlight,
         icon: <ItemIcon nodeId={iconNodeId(item.node, item.kind)} fallback={<NodeIcon name={item.node.name} mediaType={item.node.mediaType} role={item.kind} />} />,
         meta: folderLabel({ node: item.kind === "project" && item.node.parentId ? (getNode(state, item.node.parentId) ?? item.node) : item.node, path: item.path }, state),
+        opens: { kind: "node", node: { id: item.node.id, name: item.node.name } },
         run: (event) => open(item.node.id, event.altKey),
       };
     };
@@ -80,6 +81,7 @@ export const fileCommands: CommandSource = {
           />
         ),
         meta: folderLabel(item, state),
+        opens: { kind: "node", node: { id: item.node.id, name: item.node.name } },
         run: (event) => {
           // A task's file is the task: Tasks shows its page there, Files its file (shell/open-item.ts).
           const task = role === "task" && !event.altKey ? taskFiles.taskOf(item.node) : undefined;

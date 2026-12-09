@@ -10,15 +10,16 @@ import { TASK_STATUSES, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { displayNameAt, fileRoleAt } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
-import { answerPieces, readSummary } from "./answer-text";
+import { answerPieces, citedSources, readSummary } from "./answer-text";
 import type { AnswerSource } from "./answers-api";
 import type { AnswerThread, AnswerTurn } from "./use-answer";
 
 /*
- * The answer above the results (W140, idea 1): Otterflo's name, the halftone sea while it reads
- * and writes, what it read when done, Open as chat, the text with a chip for each source it
- * cites, and Ask a follow-up, which continues in place. A chip previews its source with the
- * cited passage (idea 4).
+ * The answer at the top of the ⌘K palette (W140, idea 1; the Search page's until 2026-12-08):
+ * Otterflo's name, the halftone sea while it reads and writes, what it read when done, Open as
+ * chat, the text with a small number wherever it cites a source, the sources it cited as chips
+ * under it, and Ask a follow-up, which continues in place. A number or a chip picks its source:
+ * the preview shows it with the cited passage (idea 4), or, with no preview, it opens.
  */
 
 const isTaskStatus = (value: string | null): value is TaskStatus => value !== null && (TASK_STATUSES as readonly string[]).includes(value);
@@ -42,18 +43,44 @@ export function sourceLabel(source: AnswerSource): string {
   return source.title;
 }
 
+const isPicked = (selected: AnswerSource | null, source: AnswerSource) => selected !== null && selected.n === source.n && selected.title === source.title;
+
+/** Where the text cites a source: its number, small, in the line. */
+function CiteMark({ source, selected, onSelect }: { source: AnswerSource; selected: boolean; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      aria-label={`Source ${source.n}: ${sourceLabel(source)}`}
+      title={source.path ?? source.title}
+      // The cursor stays in the palette's field.
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onSelect}
+      className={cn(
+        "mx-px inline-flex h-4 min-w-4 translate-y-[-1px] items-center justify-center rounded-[4px] px-1 align-middle text-2xs leading-none font-medium tabular-nums outline-none transition-colors",
+        selected ? "bg-tint text-tint-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent",
+      )}
+    >
+      {source.n}
+    </button>
+  );
+}
+
+/** A source the answer cited, under its text: its number, its mark and its name. */
 function SourceChip({ source, selected, onSelect }: { source: AnswerSource; selected: boolean; onSelect: () => void }) {
   return (
     <button
       type="button"
       aria-pressed={selected}
       title={source.path ?? source.title}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={onSelect}
       className={cn(
-        "mx-0.5 inline-flex h-5 max-w-56 translate-y-[-1px] items-center gap-1 rounded-[5px] border pr-1.5 pl-1 align-middle text-xs leading-4 outline-none transition-colors",
+        "flex h-6 max-w-56 shrink-0 items-center gap-1.5 rounded-md border pr-2 pl-1.5 text-xs outline-none transition-colors",
         selected ? "border-tint-foreground/25 bg-tint text-tint-foreground" : "border-border bg-background text-foreground hover:bg-muted focus-visible:border-border-focus",
       )}
     >
+      <span className={cn("text-2xs font-medium tabular-nums", selected ? "text-tint-foreground" : "text-muted-foreground")}>{source.n}</span>
       <SourceIcon source={source} className={selected ? "text-tint-foreground" : undefined} />
       <span className="truncate">{sourceLabel(source)}</span>
     </button>
@@ -80,19 +107,28 @@ function TurnText({ turn, selected, onSelect }: { turn: AnswerTurn; selected: An
         ) : (
           piece.cites.map((n) => {
             const source = byNumber.get(n);
-            return source ? (
-              <SourceChip
-                key={`${index}-${n}`}
-                source={source}
-                selected={selected !== null && selected.n === source.n && selected.title === source.title}
-                onSelect={() => onSelect(source)}
-              />
-            ) : null;
+            return source ? <CiteMark key={`${index}-${n}`} source={source} selected={isPicked(selected, source)} onSelect={() => onSelect(source)} /> : null;
           })
         ),
       )}
       {turn.status === "stopped" ? <span className="text-muted-foreground"> Stopped.</span> : null}
     </p>
+  );
+}
+
+/** The sources a turn cited, once each, in the order it first cites them. */
+function CitedSources({ turn, selected, onSelect }: { turn: AnswerTurn; selected: AnswerSource | null; onSelect: (source: AnswerSource) => void }) {
+  const byNumber = new Map(turn.sources.map((source) => [source.n, source]));
+  const cited = citedSources(turn.text, Math.max(0, ...turn.sources.map((source) => source.n)))
+    .map((n) => byNumber.get(n))
+    .filter((source): source is AnswerSource => source !== undefined);
+  if (!cited.length) return null;
+  return (
+    <div role="group" aria-label="Sources" className="flex flex-wrap gap-1 pt-0.5">
+      {cited.map((source) => (
+        <SourceChip key={source.n} source={source} selected={isPicked(selected, source)} onSelect={() => onSelect(source)} />
+      ))}
+    </div>
   );
 }
 
@@ -121,7 +157,7 @@ function FollowUp({ onAsk }: { onAsk: (question: string) => void }) {
   return (
     <form
       onSubmit={submit}
-      className="flex h-7 shrink-0 items-center gap-2 rounded-md border border-border bg-muted pr-1.5 pl-2.5 transition-colors focus-within:border-border-focus"
+      className="flex h-7 shrink-0 items-center gap-2 rounded-md border border-border bg-field pr-1.5 pl-2.5 transition-colors focus-within:border-border-focus"
     >
       <input
         aria-label="Ask a follow-up"
@@ -160,7 +196,7 @@ export function AnswerPanel({
 }: {
   thread: AnswerThread;
   running: boolean;
-  /** The source the preview shows, when a chip was clicked. */
+  /** The source the preview shows, when its number or chip was picked. */
   selected: AnswerSource | null;
   opening: boolean;
   onSelectSource: (source: AnswerSource) => void;
@@ -173,7 +209,7 @@ export function AnswerPanel({
   const answered = thread.turns.some((turn) => turn.status === "done" && turn.answerId);
   const many = thread.turns.length > 1;
   return (
-    <section aria-label="Answer" aria-busy={running || undefined} className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-border bg-background px-3.5 pt-3 pb-3.5">
+    <section aria-label="Answer" aria-busy={running || undefined} className="flex shrink-0 flex-col gap-2 rounded-lg border border-border bg-background px-3 pt-2 pb-3">
       <div className="flex h-6 min-w-0 items-center gap-2.5">
         <span className="flex shrink-0 items-center gap-1.25 text-sm font-semibold text-foreground">
           <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
@@ -193,9 +229,10 @@ export function AnswerPanel({
         ) : null}
       </div>
       {thread.turns.map((turn) => (
-        <div key={turn.key} className="flex flex-col gap-1 px-0.5">
+        <div key={turn.key} className="flex flex-col gap-1.5 px-0.5">
           {many ? <p className="text-xs font-medium text-muted-foreground">{turn.question}</p> : null}
           <TurnText turn={turn} selected={selected} onSelect={onSelectSource} />
+          <CitedSources turn={turn} selected={selected} onSelect={onSelectSource} />
         </div>
       ))}
       {thread.notice ? <AnswerNotice message={thread.notice.message} /> : null}

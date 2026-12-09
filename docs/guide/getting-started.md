@@ -53,12 +53,11 @@ If someone at your company already has a workspace that people on your email dom
 
 ## Finding your way around
 
-The bar on the left has eight places, in this order. The one you're in is tinted blue, and clicking it again hides or shows its side panel, as ⌘B and the panel button at the top of the bar do. There's no bar across the top or the bottom: the search button at the top of the side panel, or ⌘K, searches files, chats and people from anywhere, and your workspace's name at the bottom left opens the workspace menu (switch workspace, settings, your account).
+The bar on the left has seven places, in this order. The one you're in is tinted blue, and clicking it again hides or shows its side panel, as ⌘B and the panel button at the top of the bar do. There's no bar across the top or the bottom: the search button at the top of the side panel, or ⌘K, searches from anywhere ([Search](#search) below), and your workspace's name at the bottom left opens the workspace menu (switch workspace, settings, your account).
 
 | Place | What's there |
 |---|---|
 | **Home** | Your workspace's files and folders, and Home when no file is open |
-| **Search** | Search across files, chats and people |
 | **Inbox** | What needs you: approvals, reviews, mentions |
 | **Chats** | Your chats with agents and people |
 | **Design** | Your designs, by teamspace and project |
@@ -67,6 +66,17 @@ The bar on the left has eight places, in this order. The one you're in is tinted
 | **Plugins** | Connected tools and accounts |
 
 Home's side panel has **+ New** and **Guide** at the top, then your Favorites, Teamspaces, Private files and latest Chats, in the order you choose. Design, Tasks, Routines, Chats, Inbox and Plugins have the same kind of side panel, with each teamspace and its projects ([The side panel](side-panel.md)).
+
+### Search
+
+⌘K opens search over whatever you're doing (⌘⇧F too, with the preview on). Type a few letters of a name and press ↵ to open it: files, tasks, chats, databases and places, then what matched inside files, tasks and chats, with the words that matched. With nothing typed it shows your recent searches.
+
+- **Narrow it** with the chips under the field: **Files**, **Chats** or **Tasks**, and one teamspace (chats aren't in a teamspace). **Show all files** at the end of a group does the same.
+- **Ask a question** and Otterflo answers at the top, from what you can open, with a small number wherever it cites a source and the sources it cited under the answer. A question asks on its own; for anything else, press ⇧↵ or pick **Ask:** at the top. Esc stops an answer that's still coming. **Open as chat** keeps it as a chat of yours, and **Ask a follow-up** continues it in place.
+- **Preview:** in a wide window the highlighted result shows on the right, with the passage that matched marked; the button at the right of the chips shows and hides it. With an answer showing, a source's number or chip previews that source.
+- A result opens where you are when that place can show it (a file in Home stays in Home), and it opens as a tab that stays, not as a preview tab.
+
+An old link to the Search page (`/search?q=…`) opens search over Home, with its words and filters filled in.
 
 Agents are blue in Otterflo: an agent shows as a blue four-point star, and its name stays in the normal text color. The blue moving dots mean an agent is working right now.
 
