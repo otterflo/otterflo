@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, LockIcon } from "@otterflo/ui/lib/icons";
 import { useSkillsMutation } from "./api";
-import { skillTarget } from "./model";
+import { skillTarget, theSkill } from "./model";
 import { SkillIcon } from "./skill-icon";
 import type { SkillNote } from "./types";
 
@@ -20,7 +20,7 @@ import type { SkillNote } from "./types";
 const ACTION = "shrink-0 font-medium text-link hover:underline disabled:opacity-60";
 
 export function skillNoteText(note: Pick<SkillNote, "action" | "skill" | "reason">): { lead: string; body: string } {
-  if (note.action === "improved") return { lead: `Improved the ${note.skill.title} skill`, body: note.reason?.trim() ?? "" };
+  if (note.action === "improved") return { lead: `Improved ${theSkill(note.skill.title)}`, body: note.reason?.trim() ?? "" };
   if (note.action === "saved_for_person") return { lead: "Saved a skill for you", body: note.skill.title };
   return { lead: "Saved a skill", body: note.skill.title };
 }

@@ -14,6 +14,7 @@ import {
   sourceLine,
   sourceWord,
   stateChip,
+  theSkill,
   uniqueSkillName,
   usageLine,
 } from "../model";
@@ -52,6 +53,15 @@ const skill = (over: Partial<Skill> = {}): Skill => ({
   canEdit: true,
   problem: null,
   ...over,
+});
+
+describe("theSkill", () => {
+  it("names a skill in a sentence, without saying skill twice", () => {
+    expect(theSkill("Launch email")).toBe("the Launch email skill");
+    expect(theSkill("Untitled skill")).toBe("the Untitled skill");
+    expect(theSkill(" Brand Skills ")).toBe("the Brand Skills");
+    expect(theSkill("Skillshare post")).toBe("the Skillshare post skill");
+  });
 });
 
 describe("skillName", () => {
