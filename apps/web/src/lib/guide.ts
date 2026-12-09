@@ -13,6 +13,7 @@ export const GUIDE_PAGES = [
   "side-panel",
   "guide",
   "memory",
+  "skills",
   "files-and-chats",
   "icons-and-designs",
   "sharing",
