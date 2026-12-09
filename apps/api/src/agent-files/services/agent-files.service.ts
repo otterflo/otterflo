@@ -14,7 +14,7 @@ import { renderMap } from '../../workspace-map/lib/render.js';
 import { TOP } from '../../workspace-map/lib/view.js';
 import { personIntro, WorkspaceMapService } from '../../workspace-map/services/workspace-map.service.js';
 import { primaryRole, WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { type AgentFile, compileAgentFiles } from '../lib/compile.js';
+import { type AgentFile, compileAgentFiles, compileGuide } from '../lib/compile.js';
 import { type InstructionSet, NO_INSTRUCTIONS } from '../lib/instructions.js';
 import { renderYourAccess } from '../lib/your-access.js';
 import { AccessFactsService, type FactsPerson } from './access-facts.service.js';
@@ -36,6 +36,17 @@ export interface RunAgentFiles {
   files: AgentFile[];
   generation: number;
 }
+
+/**
+ * What a run's context gets from one pass: its generated files, which coding agents read, and
+ * the built-in agent's `guide`, the same instruction sections without the sandbox's parts.
+ */
+export interface RunFilesAndGuide {
+  agentFiles: RunAgentFiles | null;
+  guide: string | null;
+}
+
+const NOTHING: RunFilesAndGuide = { agentFiles: null, guide: null };
 
 /** The ETag of an answer: the person's generation, and a hash of the files, which the map changes too. */
 export function etagOf(answer: Pick<AgentFilesAnswer, 'generation' | 'files'>): string {
@@ -67,7 +78,7 @@ export class AgentFilesService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.contextParts.set('agentFiles', (run, options) => this.forRun(run, options));
+    this.contextParts.setGroup((run, options) => this.forRun(run, options));
   }
 
   /** A person's files: what they can open, as their session shows it (a desktop session, or a browser's preview). */
@@ -96,10 +107,11 @@ export class AgentFilesService implements OnModuleInit {
 
   /**
    * A run's files, for its person and reach: a task run's is what everyone in its team can open, a
-   * shared chat's what every reader can. Null when its person left, or a task run has no folder.
-   * It never fails the run.
+   * shared chat's what every reader can; and its guide, the same instruction layers for the
+   * built-in agent, read at the run's start as the files are. Both null when its person left, or a
+   * task run has no folder. It never fails the run.
    */
-  async forRun(run: Run, options: { remote: boolean }): Promise<RunAgentFiles | null> {
+  async forRun(run: Run, options: { remote: boolean }): Promise<RunFilesAndGuide> {
     try {
       const rows: Array<{ name: string; email: string; role: string; workspace: string }> = await this.db.query(
         `SELECT u."name", u."email", m."role", w."name" AS "workspace"
@@ -108,10 +120,10 @@ export class AgentFilesService implements OnModuleInit {
         [run.workspaceId, run.startedBy],
       );
       const row = rows[0];
-      if (!row) return null;
+      if (!row) return NOTHING;
       const person: FactsPerson = { workspaceId: run.workspaceId, workspaceName: row.workspace, userId: run.startedBy, personName: displayName(row), role: primaryRole(row.role) };
       const folder = run.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
-      if (run.kind === 'task' && !folder) return null;
+      if (run.kind === 'task' && !folder) return NOTHING;
       const taskFolder = folder ? { path: folder.path, rootId: folder.rootId } : null;
       const [narrowing, rules, generation] = await Promise.all([
         this.runStorage.narrowingFor(run, taskFolder ?? undefined),
@@ -144,10 +156,10 @@ export class AgentFilesService implements OnModuleInit {
         instructions,
         map,
       });
-      return { files, generation };
+      return { agentFiles: { files, generation }, guide: compileGuide(instructions) };
     } catch (error) {
       this.logger.warn(`Agent files for run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
+      return NOTHING;
     }
   }
 }

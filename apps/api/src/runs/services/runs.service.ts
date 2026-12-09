@@ -302,6 +302,11 @@ export interface RunContext {
   /** The inline workspace map for the run's person (contracts/workspace-map.md, "The run context"), or null. */
   workspaceMap: string | null;
   /**
+   * The built-in agent's guide, from RunContextParts: the instruction sections of the run's
+   * AGENTS.md (contracts/builtin-agent.md, "Run file"), or null.
+   */
+  guide: RunContextExtras['guide'];
+  /**
    * The run's session, whose sandbox it works in (contracts/agent-runs.md, "Sessions"). A remote
    * runner's run has one only on a runner whose heartbeat says `sessions: true`.
    */

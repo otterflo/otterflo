@@ -56,7 +56,7 @@ export function registerInstructionTools(server: McpServer, toolset: () => Instr
     {
       title: 'Get instructions',
       description:
-        "The instructions agents are given here, as AGENTS.md carries them: the workspace's (for every agent), your teams' (each team folder's own AGENTS.md) " +
+        "The instructions agents are given here at their start (in AGENTS.md, or the built-in agent's guide), as they are now: the workspace's (for every agent), your teams' (each team folder's own AGENTS.md) " +
         "and your person's own. Each layer has its version (update_instructions' baseVersion), who changed it last, and `change`: now (applied at once), asks (an owner or admin approves) or off.",
       inputSchema: { scope: scope.optional().describe('One layer only'), team: team.optional().describe("One team's only") },
       annotations: { readOnlyHint: true, openWorldHint: false },
