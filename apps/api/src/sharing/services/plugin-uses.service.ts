@@ -96,9 +96,10 @@ export class PluginUsesService {
    * The accounts a task run may use (contracts/plugins.md, "Task runs"): those every one of
    * `members` (the run's person and its task's team's members) could use in a run of their own on
    * the task in `folder`, as the accounts and their entries are now. Disconnected ones count: each
-   * call checks status.
+   * call checks status. `personId` is the run's person, whose own accounts the team's Each person
+   * providers use: always named by the caller, never taken from the order of `members`.
    */
-  async forTaskRun(workspaceId: string, folder: { rootId: string; path: string }, members: readonly string[], personId: string | null = members[0] ?? null): Promise<string[]> {
+  async forTaskRun(workspaceId: string, folder: { rootId: string; path: string }, members: readonly string[], personId: string | null): Promise<string[]> {
     if (!isUuid(workspaceId)) return [];
     const rows: Array<{ id: string; owner_kind: string; owner_user_id: string | null; provider: string; entries: Array<{ rootId: string; team: string; subpath: string | null }> | null }> =
       await this.dataSource.query(
