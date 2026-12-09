@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use otterflo_desktop::folders::git::Git;
 use otterflo_desktop::mac_runs::client::Client;
 use otterflo_desktop::mac_runs::repos::{self, CaughtUp, GitOnly, PullRequest, PullRequests, RepoHome, RepoSetup, RunRepo, Verdict, WorktreeRecord, WorktreeStore};
+use otterflo_desktop::mac_runs::Harness;
 use otterflo_desktop::mac_runs::rules::tool_ref;
 use serde_json::{Value, json};
 
@@ -208,7 +209,7 @@ async fn keeps_a_drives_clone_out_of_reach_through_its_link_and_reads_pushes() {
     let judge = |call: Value| {
         let made = &made;
         let folder = folder.clone();
-        async move { made.judge(&tool_ref(&call), &call, &folder).await }
+        async move { made.judge(&tool_ref(&call, Harness::ClaudeCode), &call, &folder).await }
     };
     let work_in = Verdict::Refuse(format!("Work in {}: Otterflo keeps {} as you left it.", worktree.display(), link.display()));
 
@@ -533,7 +534,7 @@ async fn a_chat_starts_with_no_branch_and_makes_it_at_its_first_edit_telling_the
     let judge = |call: Value| {
         let made = &made;
         let folder = folder.clone();
-        async move { made.judge(&tool_ref(&call), &call, &folder).await }
+        async move { made.judge(&tool_ref(&call, Harness::ClaudeCode), &call, &folder).await }
     };
     // Reading, and a run's end with nothing changed: still no branch, nothing to push or tell.
     assert_eq!(judge(command("git status && git log -1", Some(&worktree))).await, Verdict::Usual);
@@ -589,7 +590,7 @@ async fn a_command_that_would_commit_or_push_makes_the_branch_first() {
         async move { repos::prepare(setup, conversation, &[unmade("/Engineering/app", "acme/app", branch)], 1).await }
     };
     async fn judge(made: &repos::RunRepos, call: Value) -> Verdict {
-        made.judge(&tool_ref(&call), &call, Path::new("/")).await
+        made.judge(&tool_ref(&call, Harness::ClaudeCode), &call, Path::new("/")).await
     }
 
     // A commit somewhere else: no branch.
@@ -659,11 +660,11 @@ async fn the_agent_cant_make_or_switch_branches_in_a_worktree() {
         ] {
             let cwd = (!step.contains(" -C ")).then_some(worktree.as_path());
             let call = command(&step, cwd);
-            assert_eq!(made.judge(&tool_ref(&call), &call, &folder).await, refuse, "{step}");
+            assert_eq!(made.judge(&tool_ref(&call, Harness::ClaudeCode), &call, &folder).await, refuse, "{step}");
         }
         for step in ["git branch --show-current", "git branch -a", "git checkout -- README.md", "git status"] {
             let call = command(step, Some(&worktree));
-            assert_eq!(made.judge(&tool_ref(&call), &call, &folder).await, Verdict::Usual, "{step}");
+            assert_eq!(made.judge(&tool_ref(&call, Harness::ClaudeCode), &call, &folder).await, Verdict::Usual, "{step}");
         }
     }
     assert_eq!(listed(&place, &own, "foo"), "");
