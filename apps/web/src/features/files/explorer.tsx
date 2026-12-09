@@ -74,7 +74,7 @@ import { checkMove, freeName, targetFolderId } from "./tree-ops";
 import { useFileActions } from "./use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "./use-teams";
 import { fromChatsStorage, FromChatsRows, MyFilesSquare } from "./from-chats";
-import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, isMyFilesRoot } from "./my-files";
+import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, isMyFilesRoot, isPrivateRootId } from "./my-files";
 import { ShareItemDialog } from "./share-item-dialog";
 import { TreeShared } from "./shared-with-you";
 import { peopleLosingShare, sharedByMeQuery, sharedPeopleByNode } from "./shares";
@@ -776,7 +776,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       <DeleteDialog
         node={confirmDelete}
         label={confirmDelete ? displayName(confirmDelete, state) : ""}
-        teamName={confirmDelete ? (byRoot.get(confirmDelete.rootId)?.name ?? getNode(state, confirmDelete.rootId)?.name ?? "") : ""}
+        teamName={confirmDelete && !isPrivateRootId(confirmDelete.rootId) ? (byRoot.get(confirmDelete.rootId)?.name ?? getNode(state, confirmDelete.rootId)?.name ?? "") : null}
         onClose={() => setConfirmDelete(null)}
         onDelete={async (node) => {
           const ok = await actions.remove(node.id);
@@ -1252,14 +1252,17 @@ function DeleteDialog({
   node: TreeNode | null;
   /** The name shown for it (W74). */
   label: string;
-  teamName: string;
+  /** Null in the person's Private: nobody else sees it. */
+  teamName: string | null;
   onClose: () => void;
   onDelete: (node: TreeNode) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  const shown = useRef<{ node: TreeNode; label: string } | null>(null);
-  if (node) shown.current = { node, label };
+  const shown = useRef<{ node: TreeNode; label: string; teamName: string | null } | null>(null);
+  if (node) shown.current = { node, label, teamName };
   const current = node ?? shown.current?.node ?? null;
+  // While it closes, the words stay those it opened with.
+  const where = (shown.current?.teamName ?? null) === null ? "from Private" : `for everyone in ${shown.current!.teamName}`;
   return (
     <AlertDialog open={node !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
@@ -1269,9 +1272,7 @@ function DeleteDialog({
           </AlertDialogMedia>
           <AlertDialogTitle>Delete “{node ? label : shown.current?.label}”?</AlertDialogTitle>
           <AlertDialogDescription>
-            {current?.kind === "folder"
-              ? `The folder and everything in it go away for everyone in ${teamName}.`
-              : `It goes away for everyone in ${teamName}.`}
+            {current?.kind === "folder" ? `The folder and everything in it go away ${where}.` : `It goes away ${where}.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
