@@ -20,12 +20,12 @@ import { activeActivityId } from "./activity";
 import { AppLinksProvider } from "./app-links";
 import { ActivityBar } from "./activity-bar";
 import { CommandPalette } from "./command-palette";
-import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
+import { CommandPaletteContext, paletteOpening, takePaletteRequest, usePaletteRequest, type CommandPaletteControls } from "./command-palette-state";
 import { HelpMenu } from "./help-menu";
 import { ShellFooter } from "./side-panel-footer";
 import { useRegisterSidePanel, type PanelControl } from "./layout-store";
 import { CurrentActivityContext } from "./open-item";
-import { activities, commandSources, slots, statusItems } from "./registry";
+import { activities, commandSources, paletteSearch, slots, statusItems } from "./registry";
 import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
 import { ShellSlotsContext } from "./slots";
 import { clampSidePanelWidth, SIDE_PANEL_WIDTH } from "./split-view";
@@ -34,8 +34,9 @@ import { DevTrafficLights, PaneEdgesProvider } from "./window-chrome";
 /**
  * The signed-in frame of `/w/{slug}` (every board from W03 on): the page, with no title bar (each
  * pane's top row is the window's top, ./window-chrome.tsx), the workspace's storage session and
- * live state, and the ⌘K palette. The workspace is the one in the URL
- * (contracts/web-addresses.md), so each tab acts in its own. ⌘K opens the palette and ⌘, settings.
+ * live state, and the ⌘K palette, which is search too (a `/search` link opens it over Home). The
+ * workspace is the one in the URL (contracts/web-addresses.md), so each tab acts in its own. ⌘K
+ * opens the palette and ⌘, settings.
  */
 export function AppFrame({ workspaceId }: { workspaceId: string }) {
   const { data: me } = useSuspenseQuery(meQuery());
@@ -89,13 +90,13 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
   const active = useMemo<ActiveWorkspace>(() => ({ me, workspace }), [me, workspace]);
   useWorkspaceInUrl(me, workspace);
   const navigate = useNavigate();
-  const [palette, setPalette] = useState({ open: false, query: "" });
+  const [palette, setPalette] = useState(() => ({ open: false, opening: paletteOpening() }));
   // The activity the tab shows: where chips, links, rows, ⌘K and notices open things (./open-item.ts).
   const activity = useRouterState({ select: (router) => activeActivityId(router.matches) });
 
   const controls = useMemo<CommandPaletteControls>(
     () => ({
-      open: (query = "") => setPalette({ open: true, query }),
+      open: (query, options) => setPalette({ open: true, opening: paletteOpening(query, options) }),
       close: () => setPalette((previous) => ({ ...previous, open: false })),
     }),
     [],
@@ -106,7 +107,7 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
       if (event.defaultPrevented) return;
       if (matchesShortcut(event, "mod+k")) {
         event.preventDefault();
-        setPalette((previous) => ({ open: !previous.open, query: "" }));
+        setPalette((previous) => ({ open: !previous.open, opening: previous.open ? previous.opening : paletteOpening() }));
       } else if (matchesShortcut(event, "mod+,")) {
         event.preventDefault();
         void navigate(at.settings());
@@ -115,6 +116,14 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate]);
+
+  // A `/search` link (features/search/route.ts) asked for the palette on its way to Home.
+  const request = usePaletteRequest();
+  useEffect(() => {
+    if (!request) return;
+    const opening = takePaletteRequest(workspace.slug);
+    if (opening) setPalette({ open: true, opening });
+  }, [request, workspace.slug]);
 
   return (
     <ActiveWorkspaceContext value={active}>
@@ -137,8 +146,9 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
                   <DevTrafficLights />
                   <CommandPalette
                     sources={commandSources}
+                    search={paletteSearch}
                     open={palette.open}
-                    initialQuery={palette.query}
+                    opening={palette.opening}
                     onOpenChange={(open) => setPalette((previous) => ({ ...previous, open }))}
                   />
                   {slots.overlays.map((Overlay, index) => (

@@ -1,11 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
-import { PanelGlyph, PanelToggle } from "./layout-controls";
+import { PanelToggle } from "./layout-controls";
 import type { PanelControl } from "./layout-store";
 import { hasTrafficLights, windowDragRegion } from "./window-chrome";
 
@@ -20,8 +19,8 @@ import { hasTrafficLights, windowDragRegion } from "./window-chrome";
  * The items start at the top (there's no title bar, and no otter). In the Mac app a 40 row comes
  * first, level with the panes' headers, for the traffic lights (it moves the window). The side
  * panel's show and hide button (⌘B) has the top slot (under the lights) on every screen, open or
- * hidden alike, so the items never move: muted, saying "No side panel here", where the activity
- * has none (Search, Design).
+ * hidden alike, so the items never move. Every activity in the bar has a side panel (Search, the
+ * one that didn't, is the ⌘K palette since 2026-12-08); outside any activity the slot is empty.
  */
 export function ActivityBar({
   activities,
@@ -33,7 +32,7 @@ export function ActivityBar({
   activities: readonly ActivityDefinition[];
   activeId: string | null;
   onToggleSidePanel: () => void;
-  /** The side panel's show and hide button (⌘B); null for an activity without one, which gets it muted. */
+  /** The side panel's show and hide button (⌘B); null outside an activity with one, which leaves its slot empty. */
   sidePanel?: PanelControl | null;
   footer?: ReactNode;
 }) {
@@ -56,33 +55,12 @@ export function ActivityBar({
         {/* The Mac app's traffic lights sit on this row, which moves the window; nothing is drawn on it. */}
         {lights ? <div {...windowDragRegion()} className="h-10 w-full shrink-0 select-none" /> : null}
         <div data-slot="side-panel-toggle" className="flex h-10 shrink-0 items-center justify-center">
-          {sidePanel ? <PanelToggle control={sidePanel} className="size-7" /> : <NoSidePanel />}
+          {sidePanel ? <PanelToggle control={sidePanel} className="size-7" /> : null}
         </div>
         <div className="flex flex-col items-center gap-1 pt-0.5">{top.map(item)}</div>
       </div>
       <div className="flex flex-col items-center gap-2">{footer}</div>
     </nav>
-  );
-}
-
-/** The side panel's button where the activity has no side panel: in its place, muted, doing nothing. */
-function NoSidePanel() {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="button"
-            aria-disabled="true"
-            aria-label="No side panel here"
-            className="flex size-7 cursor-default items-center justify-center rounded-md text-muted-foreground opacity-40"
-          />
-        }
-      >
-        <PanelGlyph place="side" on={false} />
-      </TooltipTrigger>
-      <TooltipContent side="right">No side panel here</TooltipContent>
-    </Tooltip>
   );
 }
 

@@ -23,6 +23,7 @@ import { recordLocation } from "@/lib/navigation-trail";
 import { ShellLayout } from "@/shell/app-frame";
 import { desktopBridge } from "@/features/desktop/bridge";
 import { desktopRoutes } from "@/features/desktop/routes";
+import { searchRoute } from "@/features/search/route";
 import { activities } from "@/shell/registry";
 import { activityRoutes } from "@/shell/routes";
 import { loadMe, safeRedirect } from "./routes/guards";
@@ -400,7 +401,8 @@ const routeTree = rootRoute.addChildren([
   runnerCodeRoute,
   // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
   ...desktopRoutes(rootRoute),
-  workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),
+  // `/search` was a page: it opens the ⌘K palette over Home now (features/search/route.ts).
+  workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page, searchRoute(workspaceRoute)]),
   ...devRoutes,
   legacyRoute,
 ]);
