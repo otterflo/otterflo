@@ -1,3 +1,4 @@
+import { isUuid } from '../../common/lib/ids.js';
 import type { StorageVersion } from './storage.types.js';
 
 /**
@@ -54,6 +55,26 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
     chunks.push(value);
   }
   return Buffer.concat(chunks);
+}
+
+/**
+ * One value as one segment of a storage path (`/v1/nodes/<segment>/content`): encoded, so a `/`,
+ * `?` or `#` in it stays in it; never `.` or `..`, which a URL reads as a step, nor empty. Those
+ * fail before any request, as not found.
+ */
+export function pathSegment(value: string, what = 'item'): string {
+  if (value === '' || value === '.' || value === '..') throw new StorageError(404, 'not_found', `There's no ${what} by that name.`);
+  return encodeURIComponent(value);
+}
+
+/**
+ * An id as one segment of a storage path. The storage service names workspaces, share roots and
+ * nodes by UUID, so anything else fails before any request, as not found: a value a caller passes
+ * never reaches another of the service's paths.
+ */
+export function idSegment(id: string, what = 'item'): string {
+  if (!isUuid(id)) throw new StorageError(404, 'not_found', `There's no ${what} with that id.`);
+  return pathSegment(id, what);
 }
 
 export interface StorageRequest {

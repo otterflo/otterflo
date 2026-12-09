@@ -17,7 +17,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import { oneLine, quoted } from '../../common/lib/quoted-text.js';
 import { CLOUD_MODEL_MESSAGES, CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
-import { storageJson } from '../../storage/lib/storage-http.js';
+import { idSegment, storageJson } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
@@ -1251,7 +1251,7 @@ export class RunsService {
       const { token } = await this.storageAccess.issue(actor, run.workspaceId, undefined, { runId: run.id });
       const files = await Promise.all(
         nodeIds.map((nodeId) =>
-          storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${nodeId}`, { token }).then(
+          storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${idSegment(nodeId)}`, { token }).then(
             (node): RunAttachment | null => (node.path ? { nodeId: node.id, path: node.path, mediaType: node.mediaType ?? null, size: node.size ?? null } : null),
             () => null,
           ),

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { StorageError, storageJson } from '../../storage/lib/storage-http.js';
+import { idSegment, StorageError, storageJson } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { type StorageSession, StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { accessTokenClaims, type ActingAgent } from '../../tokens/lib/access-token.js';
@@ -37,7 +37,7 @@ export class MemoryStorage {
   /** A node by id, or null when it's gone (or out of reach). */
   async node(nodeId: string): Promise<StorageNode | null> {
     try {
-      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${nodeId}`, { token: this.token });
+      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, { token: this.token });
     } catch (error) {
       if (error instanceof StorageError && (error.status === 404 || error.status === 403)) return null;
       throw error;

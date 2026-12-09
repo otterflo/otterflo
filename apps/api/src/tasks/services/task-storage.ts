@@ -7,7 +7,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
-import { StorageError, storageJson } from '../../storage/lib/storage-http.js';
+import { idSegment, StorageError, storageJson } from '../../storage/lib/storage-http.js';
 import { StoragePublicClient, type StorageSession } from '../../storage/services/storage-public.client.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { type ActingAgent, accessTokenClaims, OTTERFLO_SYSTEM, type RootGrants, type StorageAction } from '../../tokens/lib/access-token.js';
@@ -48,7 +48,7 @@ export class TaskStorage {
   /** A node by id, or null when it's gone (or out of reach). */
   async node(nodeId: string): Promise<StorageNode | null> {
     try {
-      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${nodeId}`, { token: this.token });
+      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, { token: this.token });
     } catch (error) {
       if (error instanceof StorageError && error.status === 404) return null;
       throw error;
@@ -56,8 +56,8 @@ export class TaskStorage {
   }
 
   /** Renames a file or folder (not a team folder). */
-  rename(nodeId: string, name: string): Promise<StorageNode> {
-    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${nodeId}`, {
+  async rename(nodeId: string, name: string): Promise<StorageNode> {
+    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, {
       method: 'PATCH',
       token: this.token,
       json: { name },
@@ -65,8 +65,8 @@ export class TaskStorage {
   }
 
   /** Moves a file or folder into another folder of the same share root, keeping its name. */
-  move(nodeId: string, parentId: string): Promise<StorageNode> {
-    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${nodeId}`, {
+  async move(nodeId: string, parentId: string): Promise<StorageNode> {
+    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, {
       method: 'PATCH',
       token: this.token,
       json: { parentId },

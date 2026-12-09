@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
-import { StorageError, storageFetch, storageJson } from '../lib/storage-http.js';
+import { idSegment, StorageError, storageFetch, storageJson } from '../lib/storage-http.js';
 import type { Author, StorageNode } from '../lib/storage.types.js';
 
 /**
@@ -39,7 +39,7 @@ export class StorageInternalClient {
     return this.run(
       'create the team folder',
       () =>
-        storageJson<StorageNode>(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/roots`, {
+        storageJson<StorageNode>(this.baseUrl, `/internal/v1/workspaces/${idSegment(workspaceId, 'workspace')}/roots`, {
           method: 'POST',
           token: this.token,
           json: root,
@@ -52,7 +52,7 @@ export class StorageInternalClient {
     return this.run(
       'rename the team folder',
       () =>
-        storageJson<StorageNode>(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/roots/${rootId}`, {
+        storageJson<StorageNode>(this.baseUrl, `/internal/v1/workspaces/${idSegment(workspaceId, 'workspace')}/roots/${idSegment(rootId, 'folder')}`, {
           method: 'PATCH',
           token: this.token,
           json: { name },
@@ -64,7 +64,7 @@ export class StorageInternalClient {
   /** Archives (soft-deletes) a share root. */
   async archiveRoot(workspaceId: string, rootId: string): Promise<void> {
     await this.run('archive the team folder', () =>
-      storageFetch(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/roots/${rootId}`, {
+      storageFetch(this.baseUrl, `/internal/v1/workspaces/${idSegment(workspaceId, 'workspace')}/roots/${idSegment(rootId, 'folder')}`, {
         method: 'DELETE',
         token: this.token,
       }),
@@ -77,7 +77,7 @@ export class StorageInternalClient {
    */
   async markRepoFolder(workspaceId: string, nodeId: string, repo: string): Promise<void> {
     await this.run('mark the repo folder', () =>
-      storageFetch(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/repo-folders/${nodeId}`, {
+      storageFetch(this.baseUrl, `/internal/v1/workspaces/${idSegment(workspaceId, 'workspace')}/repo-folders/${idSegment(nodeId, 'folder')}`, {
         method: 'PUT',
         token: this.token,
         json: { repo },
@@ -88,7 +88,7 @@ export class StorageInternalClient {
   /** Lets writes into a folder again, when its repo is unmounted. */
   async unmarkRepoFolder(workspaceId: string, nodeId: string): Promise<void> {
     await this.run('unmark the repo folder', () =>
-      storageFetch(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/repo-folders/${nodeId}`, {
+      storageFetch(this.baseUrl, `/internal/v1/workspaces/${idSegment(workspaceId, 'workspace')}/repo-folders/${idSegment(nodeId, 'folder')}`, {
         method: 'DELETE',
         token: this.token,
       }),

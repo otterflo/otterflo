@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { readCapped, StorageError, storageFetch, storageJson } from '../lib/storage-http.js';
+import { idSegment, readCapped, StorageError, storageFetch, storageJson } from '../lib/storage-http.js';
 import type { CommitResult, FileContent, StorageNode, StorageVersion, TreeListing, TreeQuery, TreeResponse } from '../lib/storage.types.js';
 
 /** The storage service's public API, as one person (or agent) with one access token. */
@@ -23,7 +23,7 @@ export class StorageSession {
   /** A node by id, or null when there is none (or the token can't see it). */
   async node(nodeId: string): Promise<StorageNode | null> {
     try {
-      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${encodeURIComponent(nodeId)}`, { token: this.token });
+      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, { token: this.token });
     } catch (error) {
       if (error instanceof StorageError && error.status === 404) return null;
       throw error;
@@ -60,8 +60,8 @@ export class StorageSession {
   }
 
   /** Saves new content. A stale `baseVersion` throws StorageError 409 with `current`. */
-  saveContent(nodeId: string, baseVersion: number, content: Buffer, mediaType: string): Promise<CommitResult> {
-    return storageJson<CommitResult>(this.baseUrl, `/v1/nodes/${nodeId}/content`, {
+  async saveContent(nodeId: string, baseVersion: number, content: Buffer, mediaType: string): Promise<CommitResult> {
+    return storageJson<CommitResult>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}/content`, {
       method: 'PUT',
       token: this.token,
       query: { baseVersion },
@@ -73,7 +73,7 @@ export class StorageSession {
 
   /** With `maxBytes`, a larger file throws FileTooLargeError and is never held in memory whole. */
   async readContent(nodeId: string, version?: number, options: { maxBytes?: number } = {}): Promise<FileContent> {
-    const response = await storageFetch(this.baseUrl, `/v1/nodes/${nodeId}/content`, {
+    const response = await storageFetch(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}/content`, {
       token: this.token,
       query: { version },
       headers: { accept: '*/*' },
@@ -90,14 +90,14 @@ export class StorageSession {
   async versions(nodeId: string): Promise<StorageVersion[]> {
     const { versions } = await storageJson<{ versions: StorageVersion[] }>(
       this.baseUrl,
-      `/v1/nodes/${nodeId}/versions`,
+      `/v1/nodes/${idSegment(nodeId)}/versions`,
       { token: this.token },
     );
     return versions;
   }
 
-  restore(nodeId: string, version: number): Promise<CommitResult> {
-    return storageJson<CommitResult>(this.baseUrl, `/v1/nodes/${nodeId}/restore`, {
+  async restore(nodeId: string, version: number): Promise<CommitResult> {
+    return storageJson<CommitResult>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}/restore`, {
       method: 'POST',
       token: this.token,
       json: { version },
@@ -105,13 +105,13 @@ export class StorageSession {
   }
 
   /** Renames a file or folder in its folder (not a team folder). A name in use is StorageError 409. */
-  rename(nodeId: string, name: string): Promise<StorageNode> {
-    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'PATCH', token: this.token, json: { name } });
+  async rename(nodeId: string, name: string): Promise<StorageNode> {
+    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, { method: 'PATCH', token: this.token, json: { name } });
   }
 
   /** Deletes (softly) a file, or a folder and everything in it. */
   async remove(nodeId: string): Promise<void> {
-    await storageFetch(this.baseUrl, `/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE', token: this.token });
+    await storageFetch(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, { method: 'DELETE', token: this.token });
   }
 }
 
