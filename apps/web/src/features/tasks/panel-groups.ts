@@ -1,5 +1,6 @@
 import { groupByTeamspace, type Grouped } from "@/features/side-panel/teamspace-groups";
 import { OPEN_STATUSES } from "./board";
+import type { TasksLocation } from "./task-paths";
 import type { Project, TaskSummary } from "./types";
 
 /*
@@ -39,4 +40,45 @@ export function tasksPanelGroups<T extends { id: string }>(teams: readonly T[], 
 /** "Your projects": the active ones the person leads, by name (every project is under its teamspace too). */
 export function yourProjects(projects: readonly Project[], userId: string): Project[] {
   return projects.filter((project) => isActiveProject(project) && project.lead?.id === userId).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The rows the page in view highlights, and the teamspace it opens in the panel. */
+export interface PanelSelection {
+  /** The project row (under Your projects and under its teamspace). */
+  projectId: string | null;
+  /** The teamspace whose own Tasks board row ("Not in a project") highlights. */
+  boardTeamId: string | null;
+  /** The teamspace in view. */
+  teamId: string | null;
+}
+
+const NOTHING: PanelSelection = { projectId: null, boardTeamId: null, teamId: null };
+
+/**
+ * What the panel highlights for the page in view: a board its row, a project its row, and a task
+ * the row it is listed under: its project's while the panel lists that project (an active one),
+ * else its teamspace's Tasks board, where the panel counts it. `viewedTask` is the task in view,
+ * null until it loads.
+ */
+export function panelSelection(
+  location: TasksLocation,
+  projects: readonly Project[],
+  viewedTask: Pick<TaskSummary, "teamId" | "projectId"> | null | undefined,
+): PanelSelection {
+  switch (location.view) {
+    case "team":
+      return { projectId: null, boardTeamId: location.teamId, teamId: location.teamId };
+    case "team-projects":
+      return { projectId: null, boardTeamId: null, teamId: location.teamId };
+    case "project":
+      return { projectId: location.projectId, boardTeamId: null, teamId: projects.find((project) => project.id === location.projectId)?.teamId ?? null };
+    case "task": {
+      if (!viewedTask) return NOTHING;
+      const listed = viewedTask.projectId ? projects.find((project) => project.id === viewedTask.projectId && isActiveProject(project)) : undefined;
+      if (listed) return { projectId: listed.id, boardTeamId: null, teamId: viewedTask.teamId ?? listed.teamId };
+      return { projectId: null, boardTeamId: viewedTask.teamId, teamId: viewedTask.teamId };
+    }
+    default:
+      return NOTHING;
+  }
 }

@@ -15,7 +15,7 @@ import type { Project, Task, TaskSummary } from "../types";
  * Overview is its project.md there, under an editable name and icon. No read-only views of their own.
  */
 
-const seen = vi.hoisted(() => ({ filePages: [] as FilePageProps[], params: {} as Record<string, string>, search: {} as Record<string, unknown>, activity: [] as Record<string, unknown>[] }));
+const seen = vi.hoisted(() => ({ filePages: [] as FilePageProps[], params: {} as Record<string, string>, search: {} as Record<string, unknown> }));
 
 // The editor itself is Home's (its own tests); here it shows what the page gave it.
 vi.mock("@/features/files/editor/file-page", () => ({
@@ -25,10 +25,7 @@ vi.mock("@/features/files/editor/file-page", () => ({
       "section",
       { "data-file-page": props.nodeId ?? "none" },
       props.bar?.(createElement("span", { "data-file-controls": "" })),
-      props.taskPage?.above,
       props.taskPage?.below,
-      props.taskPage?.activity?.({ current: null }),
-      props.taskPage?.footer,
     );
   },
 }));
@@ -58,19 +55,11 @@ vi.mock("@/lib/storage/workspace-storage", () => ({
 
 vi.mock("../task-activity", () => ({
   useActivityFeed: () => ({ activity: { data: [], isPending: false }, latest: null, followId: null, live: null }),
-  TaskActivity: (props: Record<string, unknown>) => {
-    seen.activity.push(props);
-    return createElement("div", { "data-activity": props.taskId });
-  },
 }));
 vi.mock("../agent-picker", () => ({ AgentPicker: ({ trigger }: { trigger: ReactNode }) => trigger }));
 vi.mock("@/features/sessions/session-marker", () => ({ useSession: () => null, SessionMarkerView: () => null }));
 vi.mock("@/features/sessions/start-fresh", () => ({ StartFreshDialog: () => null, StartFreshMenuItem: () => null }));
-vi.mock("@/features/swarms/task-lines", () => ({ AgentsItStarted: () => null }));
 vi.mock("@/features/swarms/stop-confirm", () => ({ useTaskStopConfirm: () => ({ request: () => undefined, dialog: null }) }));
-vi.mock("@/features/github/task-code", () => ({ TaskCodeCard: () => null }));
-vi.mock("@/features/design/review/design-review", () => ({ DesignReview: () => null, DesignReviewFooter: () => null }));
-vi.mock("../task-designs", () => ({ TaskDesigns: ({ canEdit }: { canEdit: boolean }) => createElement("div", { "data-designs": String(canEdit) }) }));
 
 const { TaskPage } = await import("../task-page");
 const { ProjectPage } = await import("../project-page");
@@ -153,7 +142,6 @@ function render(page: () => ReactNode): string {
 
 beforeEach(() => {
   seen.filePages.length = 0;
-  seen.activity.length = 0;
   seen.search = {};
 });
 
@@ -173,13 +161,15 @@ describe("a task's page in Tasks", () => {
     expect(html).not.toContain("Three emails to the waitlist.");
   });
 
-  it("adds what Tasks has around the description: designs to link, and the activity with the agent picker's actions", () => {
+  it("gives the page the run it follows, the agent picker's actions and the task file's place; the task's own parts are the page's", () => {
     seen.params = { taskId: "MKT-12" };
     const html = render(TaskPage);
-    expect(html).toContain('data-designs="true"');
-    expect(html).toContain('data-activity="MKT-12"');
-    expect(seen.activity[0]).toMatchObject({ taskId: "MKT-12", workspaceId: WS });
-    expect(typeof seen.activity[0]?.onRetry).toBe("function");
+    const slots = seen.filePages[0]?.taskPage;
+    expect(slots?.feed).toBeDefined();
+    expect(typeof slots?.activityActions?.onRetry).toBe("function");
+    expect(slots?.enterKeyTaken).toBe(true);
+    expect(html).toContain("tasks/MKT-12 Draft launch emails.md");
+    expect(Object.keys(slots ?? {}).sort()).toEqual(["activityActions", "below", "enterKeyTaken", "feed"]);
   });
 });
 

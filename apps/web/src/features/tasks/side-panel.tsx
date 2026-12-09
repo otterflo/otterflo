@@ -17,7 +17,7 @@ import type { SidePanelSection } from "@/features/side-panel/registry";
 import { defaultOpenKeys, projectKey, teamKey, teamspaceNodes } from "@/features/side-panel/teamspace-tree";
 import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 import { useMyTasks } from "./my-tasks-data";
-import { isActiveProject, tasksPanelGroups, yourProjects } from "./panel-groups";
+import { isActiveProject, panelSelection, tasksPanelGroups, yourProjects, type PanelSelection } from "./panel-groups";
 import { projectsQuery, taskQuery, useWorkspaceTasks } from "./queries";
 import { useTaskFiles } from "./task-files";
 import { useTaskTeams } from "./task-bits";
@@ -39,8 +39,8 @@ const OPEN = new Set<string>(OPEN_STATUSES);
 export function TasksSidePanel() {
   const { workspace } = useActiveWorkspace();
   const location = useTasksLocation();
-  const viewedTeamId = useViewedTeamId(location);
-  const nodes = useTeamspaceNodes(location, viewedTeamId);
+  const selection = usePanelSelection(location);
+  const nodes = useTeamspaceNodes(selection);
   const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
   const [, , setOpen] = usePanelOpen("tasks", workspace.id, defaults);
 
@@ -116,22 +116,15 @@ function useNewTaskDefaults(location: TasksLocation): ComposerDefaults {
   return newTaskDefaults(location, { project, task: viewedTask.data ?? null });
 }
 
-/** The team in view: the board's, the project's or the task's. */
-function useViewedTeamId(location: TasksLocation): string | null {
+/** The rows the page in view highlights (./panel-groups.ts): a task's is its project's, or its teamspace's board when it's in none. */
+function usePanelSelection(location: TasksLocation): PanelSelection {
   const { workspace } = useActiveWorkspace();
   const projects = useQuery(projectsQuery(workspace.id));
   const viewedTask = useQuery({ ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""), enabled: location.view === "task" });
-  switch (location.view) {
-    case "team":
-    case "team-projects":
-      return location.teamId;
-    case "project":
-      return projects.data?.find((project) => project.id === location.projectId)?.teamId ?? null;
-    case "task":
-      return viewedTask.data?.teamId ?? null;
-    default:
-      return null;
-  }
+  return useMemo(
+    () => panelSelection(location, projects.data ?? [], location.view === "task" ? viewedTask.data : null),
+    [location, projects.data, viewedTask.data],
+  );
 }
 
 function TasksPinnedRows({ location }: { location: TasksLocation }) {
@@ -173,18 +166,18 @@ function TasksPinnedRows({ location }: { location: TasksLocation }) {
   );
 }
 
-function projectRow(project: Project, location: TasksLocation, open: () => void): PanelNode {
+function projectRow(project: Project, selection: PanelSelection, open: () => void): PanelNode {
   return {
     key: projectKey(project.id),
     label: project.name,
     icon: <ItemIcon nodeId={project.nodeId} icon={project.icon} fallback={<ProjectIcon />} />,
     meta: project.progress.total > 0 ? <MetaCount value={`${project.progress.done}/${project.progress.total}`} /> : null,
-    selected: location.view === "project" && location.projectId === project.id,
+    selected: selection.projectId === project.id,
     onOpen: open,
   };
 }
 
-function useTeamspaceNodes(location: TasksLocation, viewedTeamId: string | null): PanelNode[] {
+function useTeamspaceNodes(selection: PanelSelection): PanelNode[] {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const { teams } = useTaskTeams();
@@ -198,7 +191,7 @@ function useTeamspaceNodes(location: TasksLocation, viewedTeamId: string | null)
         groups.teams.map((group) => ({ ...group, items: [] })),
         {
           item: () => ({ key: "", label: "", icon: null }),
-          project: ({ project }) => projectRow(project, location, () => void navigate(at.project(project))),
+          project: ({ project }) => projectRow(project, selection, () => void navigate(at.project(project))),
           teamMeta: (group) => (tasks.data ? <MetaCount value={group.count} /> : null),
           hasAny: (group) => group.count > 0 || group.projects.length > 0,
           extra: (group) => [
@@ -207,13 +200,13 @@ function useTeamspaceNodes(location: TasksLocation, viewedTeamId: string | null)
               label: "Tasks",
               icon: <TasksIcon />,
               meta: tasks.data ? <MetaCount value={groups.openOnBoard.get(group.team.id) ?? 0} /> : null,
-              selected: (location.view === "team" && location.teamId === group.team.id) || (location.view === "task" && viewedTeamId === group.team.id),
+              selected: selection.boardTeamId === group.team.id,
               onOpen: () => void navigate(at.team(group.team)),
             },
           ],
         },
       ),
-    [groups, location, viewedTeamId, tasks.data],
+    [groups, selection, tasks.data],
   );
 }
 
@@ -221,11 +214,12 @@ function TeamspacesRows() {
   const { workspace } = useActiveWorkspace();
   const { loading } = useTaskTeams();
   const location = useTasksLocation();
-  const viewedTeamId = useViewedTeamId(location);
-  const nodes = useTeamspaceNodes(location, viewedTeamId);
+  const selection = usePanelSelection(location);
+  const nodes = useTeamspaceNodes(selection);
   const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
   const [open, toggle] = usePanelOpen("tasks", workspace.id, defaults);
   // Opening a team's screen opens its teamspace in the panel.
+  const viewedTeamId = selection.teamId;
   useEffect(() => {
     if (viewedTeamId && !open.has(teamKey(viewedTeamId))) toggle(teamKey(viewedTeamId), true);
   }, [viewedTeamId]);
@@ -235,9 +229,9 @@ function TeamspacesRows() {
 function YourProjectsRows() {
   const { workspace, me } = useActiveWorkspace();
   const navigate = useNavigate();
-  const location = useTasksLocation();
+  const selection = usePanelSelection(useTasksLocation());
   const projects = useQuery(projectsQuery(workspace.id));
-  const nodes = yourProjects(projects.data ?? [], me.user.id).map((project) => projectRow(project, location, () => void navigate(at.project(project))));
+  const nodes = yourProjects(projects.data ?? [], me.user.id).map((project) => projectRow(project, selection, () => void navigate(at.project(project))));
   const [open, toggle] = usePanelOpen("tasks-yours", workspace.id, NONE);
   return <PanelTree label="Your projects" nodes={nodes} open={open} onToggle={toggle} />;
 }
