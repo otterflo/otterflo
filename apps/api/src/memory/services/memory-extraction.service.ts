@@ -9,7 +9,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { ModelHttpError, postStream } from '../../search-answers/lib/model-http.js';
-import { modelRequest, ModelStreamReader, type ModelTarget } from '../../search-answers/lib/model-stream.js';
+import { describeRefusal, modelRequest, ModelStreamReader, type ModelTarget } from '../../search-answers/lib/model-stream.js';
 import type { Prompt } from '../../search-answers/lib/prompt.js';
 import { type AnswerModel, AnswerModelsService } from '../../search-answers/services/answer-models.service.js';
 import { chargeFor, worstCase } from '../../search-answers/services/search-answers.service.js';
@@ -234,12 +234,21 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
   /** Reads one window. */
   private async fire(row: WindowRow, now: Date): Promise<Outcome> {
     const workspace = await this.settings.workspace(row.workspace_id);
-    if (!workspace.enabled || !workspace.learn) return 'gone';
+    if (!workspace.enabled || !workspace.learn) {
+      this.logger.debug(`Memory window ${row.key}: learning is off`);
+      return 'gone';
+    }
     if (await this.working(row)) return 'busy';
     const watermark = await this.watermark(row);
     const slice = row.chat_id ? await this.chatSlice(row.workspace_id, row.chat_id, watermark) : await this.taskSlice(row.workspace_id, row.task_id!, watermark);
-    if (!slice) return 'gone';
-    if (!slice.items.length) return 'done';
+    if (!slice) {
+      this.logger.debug(`Memory window ${row.key}: its chat or task is gone`);
+      return 'gone';
+    }
+    if (!slice.items.length) {
+      this.logger.debug(`Memory window ${row.key}: nothing new since it was last read`);
+      return 'done';
+    }
     const caps = { personal: PERSONAL_CAP, other: OTHER_CAP };
     let money = false;
     for (const person of slice.people) {
@@ -566,7 +575,10 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     const visible: SliceItem[] = [];
     for (const item of slice.items) if (await item.shownTo(person.userId)) visible.push(item);
     if (!visible.some((item) => item.role === 'person' || item.userId === person.userId)) return 'skipped';
-    if (await this.overDailyCap(person.userId, now)) return 'skipped';
+    if (await this.overDailyCap(person.userId, now)) {
+      this.logger.debug(`Memory window for ${person.userId}: today's extractions are used up`);
+      return 'skipped';
+    }
 
     let model: AnswerModel;
     try {
@@ -574,6 +586,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     } catch (error) {
       // No model (or none this person may use): learning is off for now; spend refusals wait for tomorrow.
       if (error instanceof AppError && (error.code === 'plan_limit' || error.code === 'unavailable')) return 'money';
+      this.logger.debug(`Memory window for ${person.userId}: no model (${error instanceof Error ? error.message : String(error)})`);
       return 'skipped';
     }
 
@@ -645,18 +658,23 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
       if (response.status < 200 || response.status >= 300) {
         refused = true;
         failed = true;
-        await response.text().catch(() => '');
+        // What the provider said, never a key: a refused call is otherwise invisible.
+        const body = await response.text().catch(() => '');
+        this.logger.warn(`Memory extraction ${id}: ${describeRefusal(model.label, target.model, response.status, body)}`);
       } else {
         for await (const chunk of response.chunks) {
           for (const item of reader.push(chunk)) {
-            if (item.type === 'error') failed = true;
-            else text += item.text;
+            if (item.type === 'error') {
+              if (!failed) this.logger.warn(`Memory extraction ${id}: the model stopped with an error: ${item.message}`);
+              failed = true;
+            } else text += item.text;
           }
         }
       }
     } catch (error) {
       if (error instanceof ModelHttpError && !error.sent) called = false;
       failed = true;
+      this.logger.warn(`Memory extraction ${id}: the call didn't go through (${error instanceof Error ? error.message : String(error)})`);
     } finally {
       clearTimeout(timer);
       controller.abort();

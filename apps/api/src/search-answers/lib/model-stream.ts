@@ -40,6 +40,33 @@ export interface RequestOptions {
   json?: { name: string; schema: Record<string, unknown> };
 }
 
+/**
+ * Keywords Anthropic's structured outputs refuse (with a 400): numbers' and strings' bounds, and
+ * array sizes beyond "at least one". They go from a schema sent there, as Anthropic's SDKs drop
+ * them; the caller checks what comes back (memory's parser caps its candidates itself).
+ */
+const UNSUPPORTED_SCHEMA_KEYS = new Set(['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength', 'maxItems', 'uniqueItems']);
+/** Keys whose values are named schemas, not keywords. */
+const NAMED_SCHEMAS = new Set(['properties', '$defs', 'definitions']);
+
+/** A JSON schema as Anthropic's structured outputs take it: the same, without the keywords they refuse. */
+export function anthropicSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(anthropicSchema);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (UNSUPPORTED_SCHEMA_KEYS.has(key) || (key === 'minItems' && typeof value === 'number' && value > 1)) continue;
+    if (NAMED_SCHEMAS.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, named]) => [name, anthropicSchema(named)]));
+    } else if (key === 'enum' || key === 'const' || key === 'required' || key === 'default' || key === 'examples') {
+      out[key] = value;
+    } else {
+      out[key] = anthropicSchema(value);
+    }
+  }
+  return out;
+}
+
 /** The HTTP request for a call: streamed, the model named, the output capped. */
 export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MAX_OUTPUT_TOKENS, options: RequestOptions = {}): ModelRequest {
   const temperature = options.temperature === undefined ? {} : { temperature: options.temperature };
@@ -57,7 +84,7 @@ export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MA
         system: prompt.system,
         messages: prompt.messages,
         stream: true,
-        ...(options.json ? { output_config: { format: { type: 'json_schema', schema: options.json.schema } } } : {}),
+        ...(options.json ? { output_config: { format: { type: 'json_schema', schema: anthropicSchema(options.json.schema) } } } : {}),
       }),
     };
   }

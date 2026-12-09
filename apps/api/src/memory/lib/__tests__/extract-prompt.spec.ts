@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { anthropicSchema } from '../../../search-answers/lib/model-stream.js';
 import { EXTRACTION_SCHEMA, extractInput, extractSystem, MAX_CANDIDATES, parseExtractOutput, PROMPT_VERSION } from '../extract-prompt.js';
 
 const refs = new Set(['m1', 'm2']);
@@ -14,6 +15,8 @@ describe('the extraction prompt', () => {
     expect(system).toContain('No ref, no candidate.');
     expect(system).toContain('Answer with JSON only');
     expect((EXTRACTION_SCHEMA.properties as Record<string, { maxItems: number }>).candidates.maxItems).toBe(MAX_CANDIDATES);
+    // Anthropic refuses maxItems: the schema sent there leaves it out, and the parser caps the candidates.
+    expect(JSON.stringify(anthropicSchema(EXTRACTION_SCHEMA))).not.toContain('maxItems');
   });
 
   it('marks the input off as data, escaping anything that could close a tag', () => {
