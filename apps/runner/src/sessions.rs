@@ -2675,6 +2675,7 @@ pub mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run("run-1", workspace::DEFAULT_RETRY),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(|sandbox| {
@@ -2705,6 +2706,7 @@ pub mod tests {
                     delay: Duration::from_millis(1),
                 },
             ),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(move |sandbox| {
@@ -2841,6 +2843,7 @@ pub mod tests {
                 "run-1",
                 "# Workspace map\n\n- /Engineering/\n- /Marketing/\n",
             ),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             done(),
@@ -2861,6 +2864,7 @@ pub mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run("run-2", "# Workspace map\n\n- /Engineering/\n"),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             done(),
@@ -3105,6 +3109,7 @@ pub mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(move |sandbox| {

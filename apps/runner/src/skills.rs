@@ -926,6 +926,7 @@ body\r\n"
                 "otterflo-sandbox:test",
                 "opencode",
                 &run,
+                &crate::workspace_view::tests::Heard::default(),
                 &CancellationToken::new(),
                 || Ok(()),
                 Box::new(move |sandbox| {

@@ -115,6 +115,10 @@ pub struct SaveResult {
     pub skipped: Vec<(String, String)>,
     /// What the run's summary says about the save, such as an icon line kept (icon_line.rs).
     pub notes: Vec<String>,
+    /// Files storage refused to save because the token can't write there (`403 forbidden`),
+    /// such as a run's after it used its person's own account: in `skipped` too, with storage's
+    /// reason.
+    pub refused: Vec<String>,
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -571,6 +575,8 @@ enum Failure {
     Fatal(String),
     Conflict(String),
     Skipped(String),
+    /// Storage refused the write: the token can't write there.
+    Refused(String),
 }
 
 fn storage_failure(error: StorageError) -> Failure {
@@ -578,6 +584,21 @@ fn storage_failure(error: StorageError) -> Failure {
         Failure::Fatal(error.message)
     } else {
         Failure::Skipped(error.message)
+    }
+}
+
+/// Whether storage refused a write because the token can't write there (`403 forbidden`), not
+/// for something about the file.
+pub fn refused_write(error: &StorageError) -> bool {
+    error.status == 403 && error.code == "forbidden"
+}
+
+/// A failed write (a save, a new file or folder): refused by the token, or as any request.
+fn write_failure(error: StorageError) -> Failure {
+    if refused_write(&error) {
+        Failure::Refused(error.message)
+    } else {
+        storage_failure(error)
     }
 }
 
@@ -640,7 +661,7 @@ fn ensure_folder<'a>(
                     _ => return Err(Failure::Skipped(format!("{path} is a file, not a folder."))),
                 }
             }
-            Err(error) => return Err(storage_failure(error)),
+            Err(error) => return Err(write_failure(error)),
         };
         snapshot.folders.insert(relative.to_string(), id.clone());
         Ok(id)
@@ -664,8 +685,10 @@ struct Change {
 ///
 /// It first stops the sandbox user's processes, so nothing the agent left running changes files
 /// while they are read. A file that can't be read or saved is reported in `skipped` with the
-/// reason, and the others are still saved; so are files past the run's limits. When the
-/// storage service or Docker stays out of reach, it returns what it did so far in the error.
+/// reason, and the others are still saved; so are files past the run's limits. A file storage
+/// refused because the token can't write there is named in `refused` too. The snapshot keeps
+/// what was saved, so another save-back after this one tries only what is still unsaved. When
+/// the storage service or Docker stays out of reach, it returns what it did so far in the error.
 // The error carries that partial result, as large as the success value.
 #[allow(clippy::result_large_err)]
 pub async fn save_back(
@@ -1006,7 +1029,7 @@ pub async fn save_back(
                     Err(error) if error.status == 404 => Err(Failure::Conflict(
                         "It was moved or deleted during the run.".into(),
                     )),
-                    Err(error) => Err(storage_failure(error)),
+                    Err(error) => Err(write_failure(error)),
                 }
             }
             .await;
@@ -1021,6 +1044,11 @@ pub async fn save_back(
                     continue;
                 }
                 Err(Failure::Skipped(reason)) => {
+                    result.skipped.push((path, reason));
+                    continue;
+                }
+                Err(Failure::Refused(reason)) => {
+                    result.refused.push(path.clone());
                     result.skipped.push((path, reason));
                     continue;
                 }
@@ -1049,7 +1077,10 @@ pub async fn save_back(
                     }
                 }
                 Err(Failure::Fatal(reason)) => fatal = Some(reason),
-                Err(Failure::Skipped(reason) | Failure::Conflict(reason)) => {
+                // A rename refused is no new content where others read: it isn't asked about.
+                Err(
+                    Failure::Skipped(reason) | Failure::Conflict(reason) | Failure::Refused(reason),
+                ) => {
                     result.skipped.push((
                         path.clone(),
                         format!(
@@ -1111,7 +1142,7 @@ pub async fn save_back(
                 Err(error) if error.status == 409 => Err(Failure::Conflict(
                     "Someone created a file with this name during the run.".into(),
                 )),
-                Err(error) => Err(storage_failure(error)),
+                Err(error) => Err(write_failure(error)),
             }
         }
         .await;
@@ -1124,6 +1155,10 @@ pub async fn save_back(
             }
             Err(Failure::Conflict(reason)) => result.conflicts.push((path, reason)),
             Err(Failure::Skipped(reason)) => result.skipped.push((path, reason)),
+            Err(Failure::Refused(reason)) => {
+                result.refused.push(path.clone());
+                result.skipped.push((path, reason));
+            }
             Err(Failure::Fatal(reason)) => fatal = Some(reason),
         }
     }
@@ -1633,6 +1668,98 @@ mod tests {
                     .any(|r| r.0 == "PUT" && r.1.ends_with("/content?baseVersion=1"))
             );
         });
+    }
+
+    /// A token that can't write somewhere (a run's, once it used its person's own account):
+    /// storage refuses each save there, and save-back names those files in `refused` beside
+    /// `skipped`. A later save-back with a token that writes saves only them: what the first
+    /// saved is in the snapshot, so it isn't saved twice.
+    #[tokio::test]
+    async fn names_the_files_storage_refused_and_a_later_save_back_saves_only_those() {
+        let (storage, client, sandbox) = setup().await;
+        let mut snapshot = copy_in(
+            &client,
+            sandbox.as_ref(),
+            "/Marketing/Spring launch",
+            "/workspace",
+            DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        sandbox.put("brief.md", "# Brief, by the agent");
+        sandbox.put("emails/announce.md", "Hello, by the agent");
+        sandbox.put("emails/drafts/follow-up.md", "Follow-up");
+        sandbox.put("notes.md", "Notes");
+        // This token writes everywhere but in emails/.
+        storage.with(|s| {
+            s.read_only
+                .push(("read-only".into(), "/Marketing/Spring launch/emails".into()))
+        });
+        let url = storage.serve().await;
+        let refusing = StorageClient::new(&url, tokens(&["read-only"]));
+        let first = save_back(
+            &refusing,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        let (announce, follow_up) = (
+            "/Marketing/Spring launch/emails/announce.md",
+            "/Marketing/Spring launch/emails/drafts/follow-up.md",
+        );
+        assert_eq!(first.saved, ["/Marketing/Spring launch/brief.md"]);
+        assert_eq!(first.created, ["/Marketing/Spring launch/notes.md"]);
+        assert_eq!(first.refused, [announce, follow_up]);
+        let refusal = "You can't change this team folder".to_string();
+        assert_eq!(
+            first.skipped,
+            [
+                (announce.to_string(), refusal.clone()),
+                (follow_up.to_string(), refusal)
+            ]
+        );
+
+        let writing = StorageClient::new(&url, tokens(&["writes"]));
+        let before = storage.with(|s| s.requests.len());
+        let again = save_back(
+            &writing,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        assert_eq!(again.saved, [announce]);
+        assert_eq!(again.created, [follow_up]);
+        assert!(again.refused.is_empty() && again.skipped.is_empty());
+        storage.with(|s| {
+            // Its save, its new folder and its new file: brief.md and notes.md aren't written again.
+            let writes: Vec<&str> = s.requests[before..]
+                .iter()
+                .filter(|r| r.0 != "GET")
+                .map(|r| r.1.as_str())
+                .collect();
+            assert_eq!(writes.len(), 3, "{writes:?}");
+            assert!(writes[2].ends_with("&name=follow-up.md"), "{writes:?}");
+            assert_eq!(s.version("/Marketing/Spring launch/brief.md"), Some(2));
+            assert_eq!(s.version("/Marketing/Spring launch/notes.md"), Some(1));
+            assert_eq!(s.text(announce).as_deref(), Some("Hello, by the agent"));
+            assert_eq!(s.text(follow_up).as_deref(), Some("Follow-up"));
+        });
+        let third = save_back(
+            &writing,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        assert_eq!(third, SaveResult::default(), "everything is saved");
     }
 
     /// contracts/icons-and-design-links.md, "Agents": a run's save-back keeps a task file's and a

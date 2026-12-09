@@ -3,16 +3,17 @@
 //! files back and remove the sandbox. The runner enforces budgets itself, so a harness keeps
 //! none.
 
+use crate::api::SharedWrites;
 use crate::protocol::Decision;
 use crate::rules::Rules;
 use crate::sandbox::{CreateOptions, Sandbox, SandboxNetwork, SandboxProvider};
 use crate::sessions::{self, Lease, SessionSpec};
 use crate::storage::{StorageClient, Tokens};
-use crate::workspace::{self, Snapshot};
+use crate::workspace::{self, SaveBackError, SaveResult, Snapshot};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -195,6 +196,10 @@ pub trait Callbacks: Send + Sync {
     fn event(&self, event: HarnessEvent);
     /// Asks the person. None: the run stopped first.
     async fn request_approval(&self, request: ApprovalRequest) -> Option<ApprovalDecision>;
+    /// The name of the run's person, for what the run tells them. None: not known.
+    fn person_name(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,6 +272,202 @@ pub trait Harness: Send + Sync {
 pub type Agent<'a> =
     Box<dyn FnOnce(Arc<dyn Sandbox>) -> BoxFuture<'a, Result<Outcome, String>> + Send + 'a>;
 
+/// The rule key of the card that asks a run's person before its changes are saved where others
+/// can read them, once the run used their own account (its storage token then can't write there).
+pub const SAVE_SHARED: &str = "save_shared";
+/// The most paths that card lists; its `fileCount` counts them all.
+const SAVE_SHARED_FILES: usize = 50;
+/// Why a file stays unsaved when nobody answered that card in time.
+const NOBODY_ANSWERED: &str = "Nobody answered in time, so it wasn't saved.";
+
+/// Why a file stays unsaved when the run's person said no to that card, or the run stopped
+/// before they answered.
+fn needs_their_ok(person: Option<&str>) -> String {
+    let whose = person.map_or_else(|| "its person's".to_string(), |name| format!("{name}'s"));
+    format!(
+        "Not saved: this run read {whose} own account, and saving it where others can read it needs their OK."
+    )
+}
+
+/// Where save-back saves a run's changes from.
+enum SaveFrom<'a> {
+    /// The view's draft, through its daemon.
+    View(&'a crate::workspace_view::Mounted),
+    /// The sandbox's copy of the run's folder.
+    Copy {
+        storage: &'a StorageClient,
+        sandbox: &'a dyn Sandbox,
+        snapshot: &'a mut Snapshot,
+        retry: workspace::Retry,
+    },
+}
+
+impl SaveFrom<'_> {
+    /// One save-back, with a storage token minted now, which knows what the run did until its
+    /// end (such as using its person's own account). `again`: after the person's OK, for what is
+    /// still unsaved.
+    #[allow(clippy::result_large_err)]
+    async fn pass(&mut self, again: bool) -> Result<SaveResult, SaveBackError> {
+        match self {
+            SaveFrom::View(view) if again => view.save_again().await,
+            SaveFrom::View(view) => view.save_back().await,
+            SaveFrom::Copy {
+                storage,
+                sandbox,
+                snapshot,
+                retry,
+            } => {
+                // The token kept since the copy came in may be from before the run used its
+                // person's own account, and could still write where others can read.
+                storage.forget_token().await;
+                workspace::save_back(
+                    storage,
+                    *sandbox,
+                    snapshot,
+                    workspace::DEFAULT_LIMITS,
+                    *retry,
+                )
+                .await
+            }
+        }
+    }
+
+    /// What the API said, with the last save-back's token, about the run's writes to places
+    /// others can read.
+    async fn shared_writes(&self) -> Option<SharedWrites> {
+        match self {
+            SaveFrom::View(view) => view.shared_writes(),
+            SaveFrom::Copy { storage, .. } => storage.shared_writes().await,
+        }
+    }
+}
+
+/// Save-back, asking the run's person once when their OK is needed: the API said so with the
+/// token (`sharedWrites`: the run used their own account) and storage refused files for it. One
+/// `save_shared` card names them; allowed, another save-back with a token minted after the OK
+/// saves what is left, and the two read as one. Otherwise those files stay unsaved, each saying
+/// why (a session's sandbox keeps them for its next save-back). Without `sharedWrites` nothing
+/// is asked, and one save-back is all.
+#[allow(clippy::result_large_err)]
+async fn save_asking(
+    mut from: SaveFrom<'_>,
+    callbacks: &dyn Callbacks,
+    run_id: &str,
+) -> Result<SaveResult, SaveBackError> {
+    let first = from.pass(false).await;
+    let refused = match &first {
+        Ok(saved) => saved.refused.clone(),
+        Err(error) => error.partial.refused.clone(),
+    };
+    if refused.is_empty() {
+        return first;
+    }
+    let Some(shared) = from.shared_writes().await else {
+        return first;
+    };
+    let person = callbacks
+        .person_name()
+        .filter(|name| !name.trim().is_empty());
+    let mut first = match first {
+        Ok(saved) => saved,
+        // Storage went out of reach: what isn't saved is kept for later anyway.
+        Err(mut error) => {
+            not_saved(
+                &mut error.partial,
+                &refused,
+                &needs_their_ok(person.as_deref()),
+            );
+            return Err(error);
+        }
+    };
+    let mut files = refused.clone();
+    files.sort();
+    tracing::info!(
+        "Run {run_id}: {} files wait for its person's OK to be saved where others can read them",
+        files.len()
+    );
+    let request = ApprovalRequest {
+        tool: SAVE_SHARED.into(),
+        title: crate::text::truncate(&shared.title, 80),
+        details: crate::text::truncate(&shared.details, 240),
+        input: serde_json::json!({
+            "files": files.iter().take(SAVE_SHARED_FILES).collect::<Vec<_>>(),
+            "fileCount": files.len(),
+        }),
+    };
+    let (reason, why) = match callbacks.request_approval(request).await {
+        Some(answer) if answer.decision != Decision::Deny => {
+            tracing::info!("Run {run_id}: its person allowed it; saving those files again");
+            return match from.pass(true).await {
+                Ok(again) => Ok(merged(first, again)),
+                Err(mut error) => {
+                    error.partial = merged(first, error.partial);
+                    Err(error)
+                }
+            };
+        }
+        Some(answer) if answer.expired => (NOBODY_ANSWERED.to_string(), "nobody answered in time"),
+        Some(_) => (needs_their_ok(person.as_deref()), "its person said no"),
+        None => (needs_their_ok(person.as_deref()), "the run stopped first"),
+    };
+    tracing::info!("Run {run_id}: those files are not saved ({why})");
+    not_saved(&mut first, &refused, &reason);
+    Ok(first)
+}
+
+/// Two save-backs as one: what either saved, and for each path the second names (it tried again
+/// what the first didn't save), the second's word.
+fn merged(first: SaveResult, again: SaveResult) -> SaveResult {
+    let named: HashSet<String> = again
+        .saved
+        .iter()
+        .chain(&again.created)
+        .chain(again.conflicts.iter().map(|(path, _)| path))
+        .chain(again.skipped.iter().map(|(path, _)| path))
+        .cloned()
+        .collect();
+    let both = |mut one: Vec<String>, other: Vec<String>| {
+        one.extend(other);
+        one.sort();
+        one.dedup();
+        one
+    };
+    let unnamed = |list: Vec<(String, String)>| -> Vec<(String, String)> {
+        list.into_iter()
+            .filter(|(path, _)| !named.contains(path))
+            .collect()
+    };
+    let mut conflicts = unnamed(first.conflicts);
+    conflicts.extend(again.conflicts);
+    let mut skipped = unnamed(first.skipped);
+    skipped.extend(again.skipped);
+    let mut notes = first.notes;
+    for note in again.notes {
+        if !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
+    SaveResult {
+        saved: both(first.saved, again.saved),
+        created: both(first.created, again.created),
+        deleted: both(first.deleted, again.deleted),
+        conflicts,
+        skipped,
+        notes,
+        refused: again.refused,
+    }
+}
+
+/// The files storage refused, still unsaved, with `reason` in place of storage's.
+fn not_saved(saved: &mut SaveResult, refused: &[String], reason: &str) {
+    let refused: HashSet<&str> = refused.iter().map(String::as_str).collect();
+    for (path, why) in &mut saved.skipped {
+        if refused.contains(path.as_str()) {
+            *why = reason.to_string();
+        }
+    }
+}
+
 /// The result with what save-back did: what it saved, and what it did not save and why.
 fn with_saved(result: &mut HarnessResult, saved: workspace::SaveResult) {
     let mut changed: Vec<String> = saved.saved.into_iter().chain(saved.created).collect();
@@ -285,12 +486,14 @@ fn with_saved(result: &mut HarnessResult, saved: workspace::SaveResult) {
 /// Runs `agent` in the run's session's sandbox (woken, its copy of the folder refreshed), or in
 /// a fresh one with the run's files, and always cleans up: a session's sandbox is given back to
 /// it, any other removed. `prepare` runs before anything is made, so a run that can't work fails
-/// without making a sandbox.
+/// without making a sandbox. `callbacks` asks the run's person when save-back needs their OK.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_in_sandbox(
     provider: &dyn SandboxProvider,
     image: &str,
     harness: &str,
     run: &HarnessRun,
+    callbacks: &dyn Callbacks,
     stop: &CancellationToken,
     prepare: impl FnOnce() -> Result<(), String>,
     agent: Agent<'_>,
@@ -576,16 +779,20 @@ pub async fn run_in_sandbox(
     }
 
     // A sandbox whose changed files could not be saved is kept for a while, not removed with them.
+    // Save-back asks the run's person first when the run used their own account and its changes
+    // go where others can read them (`save_asking`).
     let mut keep = false;
     let saved = match (&mounted, &storage, &mut snapshot) {
         // The view's daemon saves its draft back (contracts/workspace-view.md, "Runs").
         (Some(view), _, _) => {
             // On a person's cloud machine, files holding token-shaped text are never saved.
             let refused = crate::machines::refuse_token_files(&run.run_id, sandbox.as_ref()).await;
-            let saved = view.save_back().await.map(|mut saved| {
-                saved.skipped.extend(refused);
-                saved
-            });
+            let saved = save_asking(SaveFrom::View(view.as_ref()), callbacks, &run.run_id)
+                .await
+                .map(|mut saved| {
+                    saved.skipped.extend(refused);
+                    saved
+                });
             view.close().await;
             Some(saved)
         }
@@ -595,16 +802,13 @@ pub async fn run_in_sandbox(
                 .as_ref()
                 .map(|files| files.retry)
                 .unwrap_or(workspace::DEFAULT_RETRY);
-            Some(
-                workspace::save_back(
-                    storage,
-                    sandbox.as_ref(),
-                    snapshot,
-                    workspace::DEFAULT_LIMITS,
-                    retry,
-                )
-                .await,
-            )
+            let from = SaveFrom::Copy {
+                storage,
+                sandbox: sandbox.as_ref(),
+                snapshot,
+                retry,
+            };
+            Some(save_asking(from, callbacks, &run.run_id).await)
         }
         _ => None,
     };
@@ -693,8 +897,12 @@ pub async fn run_in_sandbox(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::StorageToken;
     use crate::sandbox::testing::FakeProvider;
     use crate::storage::testing::{FakeStorage, tokens};
+    use crate::workspace_view::tests::{Person, TokenApi, sam_taylors_gmail};
+    use serde_json::json;
+    use std::sync::atomic::Ordering;
 
     fn run(files: Option<HarnessFiles>) -> HarnessRun {
         HarnessRun {
@@ -746,6 +954,7 @@ mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(move |sandbox| {
@@ -870,6 +1079,7 @@ mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(|_| Box::pin(async { Err("not reached".to_string()) })),
@@ -938,6 +1148,7 @@ mod tests {
                 "otterflo-sandbox:test",
                 "opencode",
                 &run,
+                &crate::workspace_view::tests::Heard::default(),
                 &CancellationToken::new(),
                 || Ok(()),
                 Box::new(move |sandbox| {
@@ -996,6 +1207,7 @@ mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(move |sandbox| {
@@ -1055,6 +1267,7 @@ mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(|sandbox| {
@@ -1112,6 +1325,7 @@ mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(move |sandbox| {
@@ -1160,6 +1374,7 @@ mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run(None),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(move |sandbox| {
@@ -1185,6 +1400,7 @@ mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run(None),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(|_| Box::pin(async { Err("The agent closed the connection.".to_string()) })),
@@ -1202,6 +1418,7 @@ mod tests {
             "i",
             "h",
             &run(None),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Err("Bad model.".into()),
             Box::new(|_| Box::pin(async { unreachable!() })),
@@ -1219,6 +1436,7 @@ mod tests {
             "i",
             "h",
             &run(None),
+            &crate::workspace_view::tests::Heard::default(),
             &stop,
             || Ok(()),
             Box::new(|_| Box::pin(async { unreachable!() })),
@@ -1238,6 +1456,7 @@ mod tests {
             "i",
             "h",
             &run(None),
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(|_| Box::pin(async { Err("The agent closed the connection.".to_string()) })),
@@ -1251,5 +1470,293 @@ mod tests {
             )
         );
         assert!(provider.sandbox().is_stopped());
+    }
+
+    // --- Saving where others can read, once the run used its person's own account ----------
+
+    /// The run's storage token as the API answers it; `asking`: with `sharedWrites`, as once the
+    /// run used its person's own Gmail.
+    fn token(token: &str, asking: bool) -> StorageToken {
+        StorageToken {
+            token: token.into(),
+            expires_at: (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339(),
+            shared_writes: asking.then(sam_taylors_gmail),
+        }
+    }
+
+    /// A run on /Sales whose storage tokens come from `api`, the first being `token-before`, and
+    /// the storage it saves to, where `token-read` reads and can't write.
+    async fn sales_run(api: &Arc<TokenApi>) -> (FakeStorage, HarnessRun) {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file("/Sales/plan.md", "# Plan");
+            s.read_only.push(("token-read".into(), "/".into()));
+        });
+        *api.answer.lock().unwrap() = Ok(token("token-before", false));
+        let files = HarnessFiles {
+            storage_url: storage.serve().await,
+            folder: "/Sales".into(),
+            tokens: Arc::new(crate::coding::StorageTokens::new(api.clone(), "run-1")),
+            retry: workspace::DEFAULT_RETRY,
+        };
+        (storage, run(Some(files)))
+    }
+
+    /// The agent changes plan.md and writes notes/calls.md; meanwhile the run reads its person's
+    /// own Gmail, and the API's tokens are `then` from there on.
+    fn agent_then(api: &Arc<TokenApi>, then: StorageToken) -> Agent<'static> {
+        let api = api.clone();
+        Box::new(move |sandbox| {
+            Box::pin(async move {
+                sandbox
+                    .write_files(vec![
+                        crate::sandbox::SandboxFile::new("plan.md", "# Plan v2"),
+                        crate::sandbox::SandboxFile::new("notes/calls.md", "Calls"),
+                    ])
+                    .await
+                    .unwrap();
+                *api.answer.lock().unwrap() = Ok(then);
+                Ok(Outcome {
+                    status: Status::Finished,
+                    summary: "Planned.".into(),
+                    notes: Vec::new(),
+                })
+            })
+        })
+    }
+
+    /// The tokens storage got its writes with, in order.
+    fn write_tokens(storage: &FakeStorage) -> Vec<String> {
+        storage.with(|s| {
+            s.requests
+                .iter()
+                .filter(|r| r.0 != "GET")
+                .map(|r| r.2.clone().unwrap_or_default())
+                .collect()
+        })
+    }
+
+    /// The token at save time says the run's writes to places others can read wait for its
+    /// person's OK, and can't write: storage refuses the changed and the new file, one
+    /// `save_shared` card names them, the person allows, and a second save-back saves them with
+    /// the token minted after the OK.
+    #[tokio::test]
+    async fn asks_once_before_saving_where_others_can_read_and_saves_once_allowed() {
+        let api = TokenApi::new();
+        let (storage, run) = sales_run(&api).await;
+        let allowed = api.clone();
+        let person = Person::allowing(move || {
+            *allowed.answer.lock().unwrap() = Ok(token("token-write", false));
+        });
+        let provider = FakeProvider::default();
+        let result = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &person,
+            &CancellationToken::new(),
+            || Ok(()),
+            agent_then(&api, token("token-read", true)),
+        )
+        .await;
+        assert_eq!(result.status, Status::Finished);
+        assert_eq!(
+            result.changed_files,
+            ["/Sales/notes/calls.md", "/Sales/plan.md"]
+        );
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
+        assert_eq!(result.save_error, None);
+        let asked = person.asked();
+        assert_eq!(asked.len(), 1);
+        let shared = sam_taylors_gmail();
+        assert_eq!(asked[0].tool, SAVE_SHARED);
+        assert_eq!(
+            (asked[0].title.as_str(), asked[0].details.as_str()),
+            (shared.title.as_str(), shared.details.as_str())
+        );
+        assert_eq!(
+            asked[0].input,
+            json!({ "files": ["/Sales/notes/calls.md", "/Sales/plan.md"], "fileCount": 2 })
+        );
+        // The copy's token, the first save-back's (asked for when it began, so never the copy's)
+        // and the second's, after the OK.
+        assert_eq!(api.asked.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            write_tokens(&storage),
+            [
+                "token-read",
+                "token-read",
+                "token-write",
+                "token-write",
+                "token-write"
+            ]
+        );
+        storage.with(|s| {
+            assert_eq!(s.text("/Sales/plan.md").as_deref(), Some("# Plan v2"));
+            assert_eq!(s.text("/Sales/notes/calls.md").as_deref(), Some("Calls"));
+        });
+        assert!(provider.sandbox().is_stopped());
+    }
+
+    /// No, no answer in time, or a run stopped before one: nothing more is tried, and each file
+    /// says why it isn't saved.
+    #[tokio::test]
+    async fn leaves_the_files_unsaved_saying_why_without_the_persons_ok() {
+        let no = |expired| {
+            Some(ApprovalDecision {
+                decision: Decision::Deny,
+                message: Some("Not in Sales.".into()),
+                expired,
+            })
+        };
+        let needs_ok = "Not saved: this run read Sam Taylor's own account, and saving it where others can read it needs their OK.";
+        for (answer, reason) in [
+            (no(false), needs_ok),
+            (no(true), NOBODY_ANSWERED),
+            (None, needs_ok),
+        ] {
+            let api = TokenApi::new();
+            let (storage, run) = sales_run(&api).await;
+            let person = Person::answering(answer, || {});
+            let provider = FakeProvider::default();
+            let result = run_in_sandbox(
+                &provider,
+                "otterflo-sandbox:test",
+                "opencode",
+                &run,
+                &person,
+                &CancellationToken::new(),
+                || Ok(()),
+                agent_then(&api, token("token-read", true)),
+            )
+            .await;
+            assert_eq!(result.status, Status::Finished);
+            assert!(
+                result.changed_files.is_empty(),
+                "{:?}",
+                result.changed_files
+            );
+            assert_eq!(
+                result.skipped,
+                [
+                    ("/Sales/plan.md".to_string(), reason.to_string()),
+                    ("/Sales/notes/calls.md".to_string(), reason.to_string())
+                ]
+            );
+            assert_eq!(person.asked().len(), 1);
+            // No second save-back, so no token after the first's.
+            assert_eq!(api.asked.load(Ordering::SeqCst), 2);
+            assert_eq!(write_tokens(&storage), ["token-read", "token-read"]);
+            storage.with(|s| {
+                assert_eq!(s.text("/Sales/plan.md").as_deref(), Some("# Plan"));
+                assert!(!s.exists("/Sales/notes"));
+            });
+        }
+    }
+
+    /// A token without `sharedWrites` at save time: one save-back, with that token, as before; no
+    /// card, and storage's own reason for a file it refuses.
+    #[tokio::test]
+    async fn without_shared_writes_saves_once_with_the_token_of_the_moment_and_asks_nothing() {
+        let api = TokenApi::new();
+        let (storage, run) = sales_run(&api).await;
+        let person = Person::allowing(|| {});
+        let result = run_in_sandbox(
+            &FakeProvider::default(),
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &person,
+            &CancellationToken::new(),
+            || Ok(()),
+            agent_then(&api, token("token-now", false)),
+        )
+        .await;
+        assert_eq!(
+            result.changed_files,
+            ["/Sales/notes/calls.md", "/Sales/plan.md"]
+        );
+        assert!(person.asked().is_empty());
+        assert_eq!(api.asked.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            write_tokens(&storage),
+            ["token-now", "token-now", "token-now"]
+        );
+
+        // A token that can't write, without `sharedWrites`: storage's reason, and nothing asked.
+        let api = TokenApi::new();
+        let (_storage, run) = sales_run(&api).await;
+        let result = run_in_sandbox(
+            &FakeProvider::default(),
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &person,
+            &CancellationToken::new(),
+            || Ok(()),
+            agent_then(&api, token("token-read", false)),
+        )
+        .await;
+        assert!(result.changed_files.is_empty());
+        let refusal = "You can't change this team folder".to_string();
+        assert_eq!(
+            result.skipped,
+            [
+                ("/Sales/plan.md".to_string(), refusal.clone()),
+                ("/Sales/notes/calls.md".to_string(), refusal)
+            ]
+        );
+        assert!(person.asked().is_empty());
+        assert_eq!(api.asked.load(Ordering::SeqCst), 2);
+    }
+
+    /// The second save-back's word stands for each path it names; what either saved counts once.
+    #[test]
+    fn two_save_backs_read_as_one() {
+        let path = |name: &str| format!("/Sales/{name}");
+        let refused = "You can't change this team folder".to_string();
+        let link = (path("link"), "Symbolic links are not saved.".to_string());
+        let conflict = (
+            path("c.md"),
+            "Someone saved version 3 during the run.".to_string(),
+        );
+        let first = SaveResult {
+            saved: vec![path("a.md"), path("Brief.md")],
+            created: vec![path("new.md")],
+            deleted: vec![path("old.md")],
+            conflicts: vec![conflict.clone()],
+            skipped: vec![
+                (path("plan.md"), refused.clone()),
+                link.clone(),
+                (
+                    path("Brief.md"),
+                    format!("Kept as /Sales/brief.md, but not renamed: {refused}"),
+                ),
+            ],
+            notes: vec!["Kept the icon line.".into()],
+            refused: vec![path("plan.md")],
+        };
+        let again = SaveResult {
+            saved: vec![path("Brief.md"), path("plan.md")],
+            created: Vec::new(),
+            deleted: vec![path("old.md")],
+            conflicts: vec![conflict.clone()],
+            skipped: vec![link.clone()],
+            notes: vec!["Kept the icon line.".into()],
+            refused: Vec::new(),
+        };
+        assert_eq!(
+            merged(first, again),
+            SaveResult {
+                saved: vec![path("Brief.md"), path("a.md"), path("plan.md")],
+                created: vec![path("new.md")],
+                deleted: vec![path("old.md")],
+                conflicts: vec![conflict],
+                skipped: vec![link],
+                notes: vec!["Kept the icon line.".into()],
+                refused: Vec::new(),
+            }
+        );
     }
 }
