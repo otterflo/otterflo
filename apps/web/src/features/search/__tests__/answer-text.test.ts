@@ -28,6 +28,16 @@ describe("an answer's text", () => {
     expect(answerPieces("Launch day is Dec 25 [1", 4, false)).toEqual([{ text: "Launch day is Dec 25 [1" }]);
   });
 
+  it("shows a list's dashes as bullets, and leaves other dashes alone", () => {
+    expect(answerPieces("Three things:\n- Launch day [1]\n* Reviews on Tuesdays [2]", 2)).toEqual([
+      { text: "Three things:\n• Launch day " },
+      { cites: [1] },
+      { text: "\n• Reviews on Tuesdays " },
+      { cites: [2] },
+    ]);
+    expect(answerPieces("- First\nIt ships [1] - soon, -5 off and **bold**.", 1)).toEqual([{ text: "• First\nIt ships " }, { cites: [1] }, { text: " - soon, -5 off and bold." }]);
+  });
+
   it("says what it read", () => {
     expect(readSummary(["file", "file", "task", "file"], true)).toBe("Read 3 files and 1 task");
     expect(readSummary(["file", "chat", "person"], false)).toBe("Reading 1 file, 1 chat and 1 person");
