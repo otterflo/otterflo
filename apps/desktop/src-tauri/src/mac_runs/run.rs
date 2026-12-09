@@ -1789,25 +1789,37 @@ async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Resul
     outcome
 }
 
-/// The run's mode (`Harness::mode`): Claude Code's "default" (it asks before edits and commands),
-/// Codex's `read-only` or `workspace-write`. The adapter may start in another mode. A mode option's
-/// values may be flat, or in groups (Codex's sandbox modes and permission profiles).
+/// The session's mode option among `options` (by its category or id, `mode`).
+fn mode_option(options: Option<&Value>) -> Option<&Value> {
+    options
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|o| o.get("category").and_then(Value::as_str) == Some("mode") || o.get("id").and_then(Value::as_str) == Some("mode"))
+}
+
+/// The run's mode (`Harness::mode`): Claude Code's and Antigravity's `default` (they ask before
+/// edits and commands), Codex's `read-only` or `workspace-write`. The adapter may start in a mode
+/// of its own, which can run commands without asking Otterflo, so an adapter that doesn't offer the
+/// run's mode, or says it is still in another after the switch, ends the run. Each pinned adapter
+/// offers the run's modes: claude-agent-acp `default`, codex-acp `read-only` and `workspace-write`,
+/// agy `default`. A mode option's values may be flat, or in groups (Codex's sandbox modes and
+/// permission profiles).
 async fn set_mode(connection: &Connection, session_id: &str, created: &Value, mode: &str) -> Result<(), AcpError> {
-    let option = created.get("configOptions").and_then(Value::as_array).and_then(|options| {
-        options
-            .iter()
-            .find(|o| o.get("category").and_then(Value::as_str) == Some("mode") || o.get("id").and_then(Value::as_str) == Some("mode"))
-            .filter(|o| o.get("options").is_some_and(|values| offers_mode(values, mode)))
-            .cloned()
-    });
+    let option = mode_option(created.get("configOptions")).filter(|o| o.get("options").is_some_and(|values| offers_mode(values, mode)));
     if let Some(option) = option {
         if option.get("currentValue").and_then(Value::as_str) != Some(mode) {
-            connection
+            let answer = connection
                 .request(
                     "session/set_config_option",
                     json!({ "sessionId": session_id, "configId": option.get("id").cloned().unwrap_or_default(), "value": mode }),
                 )
                 .await?;
+            // The options as they are now, when the adapter says.
+            if let Some(now) = mode_option(answer.get("configOptions")).and_then(|o| o.get("currentValue")).and_then(Value::as_str)
+                && now != mode
+            {
+                return Err(AcpError::internal(format!("its ACP adapter stayed in its \"{now}\" mode, not \"{mode}\", so it can't keep to the run's rules.")));
+            }
         }
         return Ok(());
     }
@@ -1816,7 +1828,10 @@ async fn set_mode(connection: &Connection, session_id: &str, created: &Value, mo
         .and_then(|m| m.get("availableModes"))
         .and_then(Value::as_array)
         .is_some_and(|all| all.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(mode)));
-    if offered && modes.and_then(|m| m.get("currentModeId")).and_then(Value::as_str) != Some(mode) {
+    if !offered {
+        return Err(AcpError::internal(format!("its ACP adapter offers no \"{mode}\" mode, so it can't keep to the run's rules. Update it, then start the run again.")));
+    }
+    if modes.and_then(|m| m.get("currentModeId")).and_then(Value::as_str) != Some(mode) {
         connection.request("session/set_mode", json!({ "sessionId": session_id, "modeId": mode })).await?;
     }
     Ok(())
@@ -3891,6 +3906,69 @@ pub mod tests {
         assert!(fake.seen.iter().all(|message| message["method"] != "authenticate"));
     }
 
+    /// An adapter left in a mode of its own could run commands without asking Otterflo: one that
+    /// doesn't offer the run's mode, or says it is still in another after the switch, ends the run
+    /// before any prompt.
+    #[tokio::test]
+    async fn ends_the_run_when_the_adapter_wont_take_the_runs_mode() {
+        async fn opened(spec: RunSpec, new_answer: Value, set_answer: Option<Value>) -> (Outcome, Vec<Value>) {
+            let (h, mut fake, read, write) = harness_with(spec);
+            let session = h.session.clone();
+            let running = tokio::spawn(async move { run_over(&session, read, write).await });
+            let init = fake.next().await;
+            fake.answer(&init["id"], json!({ "protocolVersion": 1, "agentCapabilities": { "mcpCapabilities": { "http": true } } })).await;
+            let new = fake.next().await;
+            fake.answer(&new["id"], new_answer).await;
+            if let Some(answer) = set_answer {
+                let set = fake.next().await;
+                assert_eq!(set["method"], "session/set_config_option");
+                fake.answer(&set["id"], answer).await;
+            }
+            let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+            (outcome, fake.seen)
+        }
+        let codex = || spec_of("codex", "Write the notes", json!({}), 30.0);
+        let mode = |current: &str, values: &[&str]| json!({ "id": "mode", "category": "mode", "type": "select", "currentValue": current, "options": values.iter().map(|value| json!({ "value": value })).collect::<Vec<_>>() });
+
+        // Codex without its read-only mode: it would stay in its own, which runs commands.
+        let full = ["agent", "agent-full-access"];
+        let answer = json!({ "sessionId": "s1", "modes": { "currentModeId": "agent-full-access", "availableModes": full.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>() }, "configOptions": [mode("agent-full-access", &full)] });
+        let (outcome, seen) = opened(codex(), answer, None).await;
+        assert_eq!(
+            outcome,
+            Outcome::Failed("Codex on Alex’s Mac stopped: its ACP adapter offers no \"read-only\" mode, so it can't keep to the run's rules. Update it, then start the run again.".into())
+        );
+        assert!(seen.iter().all(|message| message["method"] != "session/prompt"));
+
+        // Codex that says it is still in its own mode after the switch.
+        let offered = ["read-only", "workspace-write", "agent", "agent-full-access"];
+        let answer = json!({ "sessionId": "s1", "configOptions": [mode("agent", &offered)] });
+        let (outcome, seen) = opened(codex(), answer, Some(json!({ "configOptions": [mode("agent", &offered)] }))).await;
+        assert_eq!(outcome, Outcome::Failed("Codex on Alex’s Mac stopped: its ACP adapter stayed in its \"agent\" mode, not \"read-only\", so it can't keep to the run's rules.".into()));
+        assert!(seen.iter().all(|message| message["method"] != "session/prompt"));
+
+        // Claude Code's adapter with no modes at all.
+        let (outcome, seen) = opened(spec(json!({}), 30.0), json!({ "sessionId": "s1" }), None).await;
+        assert!(matches!(&outcome, Outcome::Failed(why) if why.contains("offers no \"default\" mode")), "{outcome:?}");
+        assert!(seen.iter().all(|message| message["method"] != "session/prompt"));
+
+        // Switched as asked, and said so: the run goes on.
+        let answer = json!({ "sessionId": "s1", "configOptions": [mode("agent", &offered)] });
+        let (h, mut fake, read, write) = harness_with(codex());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let init = fake.next().await;
+        fake.answer(&init["id"], json!({ "protocolVersion": 1, "agentCapabilities": { "mcpCapabilities": { "http": true } } })).await;
+        let new = fake.next().await;
+        fake.answer(&new["id"], answer).await;
+        let set = fake.next().await;
+        fake.answer(&set["id"], json!({ "configOptions": [mode("read-only", &offered)] })).await;
+        let prompt = fake.next().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap(), Outcome::Finished(_)));
+    }
+
     #[tokio::test]
     async fn says_so_when_codex_isnt_signed_in() {
         let (h, mut fake, read, write) = harness_with(spec_of("codex", "Write the notes", json!({}), 30.0));
@@ -4029,7 +4107,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   if (m.method === "session/new") {
     const inherited = PARENT.filter((name) => name in process.env);
     fs.writeFileSync(process.env.SAW, JSON.stringify({ cwd: process.cwd(), claude: process.env.CLAUDE_CODE_EXECUTABLE, entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT || null, inherited, base: process.env.OTTERFLO_TEST_ADDED || null }));
-    send({ id: m.id, result: { sessionId: "s1" } });
+    // Its modes, as claude-agent-acp reports them: already in the run's.
+    send({ id: m.id, result: { sessionId: "s1", modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Manual" }, { id: "acceptEdits", name: "Accept edits" }, { id: "plan", name: "Plan" }] } } });
   }
   if (m.method === "session/prompt") {
     if (process.env.HANG) {

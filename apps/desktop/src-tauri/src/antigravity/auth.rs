@@ -321,9 +321,10 @@ pub mod tests {
     use super::*;
 
     /// A stand-in `agy` (a shell script): `acp --login` prints a sign-in link and takes the code
-    /// `4/0Ab-good`; `acp` answers `initialize` (as `version`), `authenticate`, `session/new` and
-    /// `logout`, unless the profile has no `signed-in` mark, when `authenticate` prints a link and
-    /// `session/new` says "Authentication required". It notes its arguments and environment.
+    /// `4/0Ab-good`; `acp` answers `initialize` (as `version`), `authenticate`, `session/new` (with
+    /// agy 1.5's modes) and `logout`, unless the profile has no `signed-in` mark, when
+    /// `authenticate` prints a link and `session/new` says "Authentication required". It notes its
+    /// arguments and environment.
     pub fn fake_agy(dir: &Path, version: &str) -> PathBuf {
         let path = dir.join("agy");
         let script = r#"#!/bin/sh
@@ -352,7 +353,7 @@ while IFS= read -r line; do
       if [ -f "$gemini/signed-in" ]; then printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id";
       else "$BROWSER" "https://accounts.google.com/o/oauth2/v2/auth?state=s2&response_type=code&redirect_uri=http://127.0.0.1:4567/"; fi;;
     *'"method":"session/new"'*)
-      if [ -f "$gemini/signed-in" ]; then printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s-1"}}\n' "$id";
+      if [ -f "$gemini/signed-in" ]; then printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s-1","configOptions":[{"id":"mode","category":"mode","type":"select","currentValue":"auto_edit","options":[{"value":"default"},{"value":"auto_edit"},{"value":"yolo"}]}]}}\n' "$id";
       else printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$id"; fi;;
     *'"method":"logout"'*) rm -f "$gemini/signed-in"; printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id";;
     *'"method":"session/set_mode"'*|*'"method":"session/set_config_option"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id";;
