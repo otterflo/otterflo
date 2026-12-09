@@ -291,10 +291,25 @@ interface FactEntry {
 type Entry = NoteEntry | FactEntry;
 
 const LIST_MARKER = /^(\s*)(?:[-*+]|\d{1,9}[.)])(?:\s+\[[ xX]\])?(?:\s+|$)/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
+/** A heading's hashes, then a space or the line's end; the title is read by headingTitle. */
+const HEADING = /^ {0,3}(#{1,6})(?=[ \t]|$)/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const SETEXT = /^ {0,3}=+[ \t]*$/;
+
+/**
+ * A heading's title from what follows its hashes: without the spaces around it, and without a
+ * closing run of `#`s after a space (`## Past ##`); only `#`s is no title. A scan, not a regular
+ * expression, so a line of many spaces or tabs takes no longer than its length.
+ */
+function headingTitle(rest: string): string {
+  const title = rest.trim();
+  let end = title.length;
+  while (end > 0 && title[end - 1] === '#') end--;
+  if (end === 0) return '';
+  if (end < title.length && (title[end - 1] === ' ' || title[end - 1] === '\t')) return title.slice(0, end).trim();
+  return title;
+}
 
 /** A fact's text, metadata and comment from its lines. */
 function readFact(lines: LineRec[], prefix: string): Pick<FactEntry, 'text' | 'meta' | 'hasComment' | 'comment'> {
@@ -363,7 +378,7 @@ function parseEntries(lines: LineRec[]): Entry[] {
     const heading = HEADING.exec(text);
     if (heading) {
       const level = heading[1]!.length;
-      const title = (heading[2] ?? '').replace(/[ \t]+#+$/, '').replace(/^#+$/, '').trim();
+      const title = headingTitle(text.slice(heading[0].length));
       note(line, { level, past: level <= 3 && title.toLowerCase() === 'past' });
       continue;
     }

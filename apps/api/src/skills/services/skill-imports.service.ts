@@ -25,9 +25,25 @@ interface Target {
   projectId?: string | null;
 }
 
+/** `text` without the `/`s at its start and its end. A scan, so a long run of them costs its length. */
+function trimSlashes(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === '/') start++;
+  while (end > start && text[end - 1] === '/') end--;
+  return text.slice(start, end);
+}
+
+/** `text` without the `/`s at its end. */
+function trimEndSlashes(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end--;
+  return text.slice(0, end);
+}
+
 /** GitHub's `owner/repo`, from that or a github.com address. */
 export function repoName(given: string): string | null {
-  const text = given.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  const text = trimEndSlashes(given.trim().replace(/\.git$/i, ''));
   const match = /^(?:https?:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(text);
   return match ? `${match[1]}/${match[2]}` : null;
 }
@@ -294,7 +310,7 @@ export class SkillImportsService {
     if (!repo) throw invalid('Name the repository as owner/repo, or its github.com address.');
     await this.skills.placeFor({ workspaceId: workspace.id, userId: actor.userId }, target);
     const { link, reads, defaultBranch } = await this.linkFor(actor, workspace.id, repo);
-    const path = (input.path ?? '').replace(/^\/+|\/+$/g, '');
+    const path = trimSlashes(input.path ?? '');
     const importId = await this.start(actor, workspace.id, { github: { repo, path, ref: input.ref ?? null } }, target);
     void (async () => {
       try {

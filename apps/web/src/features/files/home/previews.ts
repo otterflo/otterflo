@@ -63,9 +63,9 @@ export function pageLines(text: string, max = 12): PageLine[] {
     if (!line || fenced || /^(-{3,}|\*{3,}|_{3,})$/.test(line) || (line.startsWith("<!--") && line.endsWith("-->"))) continue;
     if (TABLE_DELIMITER.test(line)) continue;
     const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    const plain = tableCells(heading ? heading[1]! : line)
-      .replace(/<br\s*\/?>/gi, " ")
-      .replace(/<\/?[a-z][^>]*>/gi, "")
+    // A glance shows a few hundred characters of a line at most; a cut keeps the tag removal short.
+    const shown = (heading ? heading[1]! : line).slice(0, MAX_GLANCE_LINE);
+    const plain = withoutTags(tableCells(shown).replace(/<br\s*\/?>/gi, " "))
       .replace(/^>\s?/, "")
       .replace(/^\[![a-z]+\]\s*/i, "")
       .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
@@ -84,8 +84,21 @@ export function pageLines(text: string, max = 12): PageLine[] {
   return lines;
 }
 
+/** Text without HTML tags, removed until none is left: taking one out can join another (`<scr<b>ipt>`). */
+function withoutTags(text: string): string {
+  let previous: string;
+  do {
+    previous = text;
+    text = text.replace(/<\/?[a-z][^>]*>/gi, "");
+  } while (text !== previous);
+  return text;
+}
+
 /** A wrapped paragraph joins up to about this long: a glance shows a few lines of it at most. */
 const MAX_GLANCE_PARAGRAPH = 600;
+
+/** The most of one line a glance reads. */
+const MAX_GLANCE_LINE = 2000;
 
 /** A table's delimiter row: `| --- | :-: |`. */
 const TABLE_DELIMITER = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;

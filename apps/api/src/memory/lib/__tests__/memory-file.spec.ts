@@ -131,6 +131,21 @@ describe('parseMemoryFile', () => {
     const facts = parseMemoryFile(text).facts;
     expect(facts.map((fact) => fact.section)).toEqual(['current', 'past', 'past', 'current', 'current']);
   });
+
+  it('reads a heading with a closing run of #s or spaces around it, and a long line of tabs quickly', () => {
+    // `##Past`, with no space after the #s, is text, not a heading.
+    const text = '# Title\n- a\n##   Past ##  \n- b\n## ##\n- c\n##Past\n- d\n';
+    expect(parseMemoryFile(text).facts.map((fact) => [fact.text, fact.section])).toEqual([
+      ['a', 'current'],
+      ['b', 'past'],
+      ['c', 'current'],
+      ['##Past', 'current'],
+      ['d', 'current'],
+    ]);
+    const started = Date.now();
+    parseMemoryFile(`#${'\t'.repeat(100_000)}x\n- a\n`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe('renderFactLine', () => {

@@ -51,6 +51,11 @@ describe("pageLines", () => {
     ]);
   });
 
+  it("takes out tags until none is left, and reads a long line's start only", () => {
+    expect(pageLines("<<b>script>Hello</script> <i>there</i>")).toEqual([{ kind: "text", text: "Hello there" }]);
+    expect(pageLines(`Start ${"x".repeat(5000)}`)[0]!.text).toHaveLength(2000);
+  });
+
   it("stops at the most lines a glance shows", () => {
     expect(pageLines(Array.from({ length: 40 }, (_, index) => `Line ${index}`).join("\n\n"), 5)).toHaveLength(5);
     expect(pageLines(Array.from({ length: 40 }, (_, index) => `- Item ${index}`).join("\n"), 5)).toHaveLength(5);

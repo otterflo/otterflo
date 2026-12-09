@@ -63,16 +63,18 @@ function randomString(text: string): boolean {
   return false;
 }
 
-/** The Luhn check, on digits only. */
+/** The Luhn check, on digits only: every second digit from the right doubled. */
 export function luhn(digits: string): boolean {
   let sum = 0;
-  for (let i = 0; i < digits.length; i++) {
-    let digit = Number(digits[digits.length - 1 - i]);
-    if (i % 2 === 1) {
+  let double = false;
+  for (const char of [...digits].reverse()) {
+    let digit = Number(char);
+    if (double) {
       digit *= 2;
       if (digit > 9) digit -= 9;
     }
     sum += digit;
+    double = !double;
   }
   return sum % 10 === 0;
 }

@@ -203,7 +203,7 @@ export function memoryFilePlace(path: string): { team: string | null; private: b
 
 /** The `key=value` pairs of a fact's metadata comment ("The metadata"), forgiving as the API's reader. */
 export function readMetadata(comment: string): Record<string, string> {
-  const inner = comment.replace(/^<!--/, "").replace(/-->$/, "").trim();
+  const inner = comment.replace(/^<!--/, "").replace(/--!?>$/, "").trim();
   const pairs: Record<string, string> = {};
   for (const token of inner.split(/\s+/)) {
     const index = token.indexOf("=");
