@@ -101,7 +101,7 @@ export function accountRulesPatch(changes: ReadonlyArray<{ id: string; rule: Rul
 
 /** GitHub's tools that only read, and those that change something (contracts/plugins.md, "A plugin's page"). */
 export const GITHUB_READ_TOOLS = ["list_pull_requests", "get_pull_request", "get_checks"] as const;
-export const GITHUB_CHANGE_TOOLS = ["git_push", "open_pull_request", "comment_on_pull_request", "watch_pull_request"] as const;
+export const GITHUB_CHANGE_TOOLS = ["git_push", "git_force_push", "open_pull_request", "comment_on_pull_request", "watch_pull_request"] as const;
 /** A database's tools: all three only read, and their rules apply to every database. */
 export const DATABASE_READ_TOOLS = ["list_sources", "describe_source", "query_source"] as const;
 

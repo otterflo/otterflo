@@ -140,7 +140,7 @@ export class RunsStore {
       ...seed,
       model: { provider: "", id: "" },
       status: "queued",
-      mode: "ask_before_changes",
+      mode: "auto",
       budget: { maxCostCents: 0, maxMinutes: 0 },
       usage: { inputTokens: 0, outputTokens: 0, costCents: null },
       sandbox: null,

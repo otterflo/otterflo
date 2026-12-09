@@ -44,6 +44,7 @@ import {
   PencilEdit02Icon,
   PlayIcon,
   Shield01Icon,
+  MagicWand01Icon,
   DollarCircleIcon,
   UserSwitchIcon,
   Wallet01Icon,
@@ -960,7 +961,7 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
         </Fact>
         <Fact label="Mode">
           <span className="flex items-center gap-2">
-            <HugeiconsIcon icon={routine.mode === "ask_before_changes" ? Shield01Icon : routine.mode === "accept_edits" ? PencilEdit02Icon : TRIGGER_ICONS.event} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+            <HugeiconsIcon icon={routine.mode === "ask_before_changes" ? Shield01Icon : routine.mode === "accept_edits" ? PencilEdit02Icon : routine.mode === "auto" ? MagicWand01Icon : TRIGGER_ICONS.event} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
             {runModeLabels[routine.mode]}
           </span>
         </Fact>

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
-import { ArrowRight02Icon, BubbleChatIcon, CheckmarkSquare02Icon, DollarCircleIcon, FlashIcon, HugeiconsIcon, PencilEdit02Icon, Shield01Icon } from "@otterflo/ui/lib/icons";
+import { ArrowRight02Icon, BubbleChatIcon, CheckmarkSquare02Icon, DollarCircleIcon, FlashIcon, HugeiconsIcon, MagicWand01Icon, PencilEdit02Icon, Shield01Icon } from "@otterflo/ui/lib/icons";
 import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
@@ -74,7 +74,7 @@ export function RoutineProposalCard({ proposal, input, requestedFor }: { proposa
           Runs as {mine ? "you" : firstName(requestedFor.name)}
         </span>
         <span className={chip}>
-          <HugeiconsIcon icon={proposal.mode === "ask_before_changes" ? Shield01Icon : proposal.mode === "accept_edits" ? PencilEdit02Icon : FlashIcon} strokeWidth={2} aria-hidden className="size-3" />
+          <HugeiconsIcon icon={proposal.mode === "ask_before_changes" ? Shield01Icon : proposal.mode === "accept_edits" ? PencilEdit02Icon : proposal.mode === "auto" ? MagicWand01Icon : FlashIcon} strokeWidth={2} aria-hidden className="size-3" />
           {runModeLabels[proposal.mode]}
         </span>
         {perRun !== null ? (
