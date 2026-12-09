@@ -1,6 +1,7 @@
 //! The storage service's routes a run uses (contracts/storage-api.yaml), as the run's person and
 //! agent with the run's storage token.
 
+use crate::api::SharedWrites;
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -10,6 +11,14 @@ use std::time::Duration;
 #[async_trait]
 pub trait Tokens: Send + Sync {
     async fn token(&self) -> Result<String, String>;
+    /// Forgets the token kept for reuse: the next request asks for one minted then, which knows
+    /// what the run did until now (such as using its person's own account).
+    async fn forget(&self) {}
+    /// What the API said with the token in use about the run's writes to places others can read:
+    /// present while they wait for its person's OK, and the token can't write there.
+    async fn shared_writes(&self) -> Option<SharedWrites> {
+        None
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -153,6 +162,16 @@ impl StorageClient {
             tokens,
             http,
         }
+    }
+
+    /// Forgets the token kept for reuse: the next request goes with one minted then.
+    pub async fn forget_token(&self) {
+        self.tokens.forget().await
+    }
+
+    /// What the API said with the token in use about the run's writes to places others can read.
+    pub async fn shared_writes(&self) -> Option<SharedWrites> {
+        self.tokens.shared_writes().await
     }
 
     pub async fn tree(&self) -> Result<Vec<StorageNode>, StorageError> {
@@ -392,6 +411,9 @@ pub mod testing {
         pub requests: Vec<(String, String, Option<String>)>,
         /// Tokens it accepts. Empty means any.
         pub valid_tokens: Vec<String>,
+        /// (token, folder): that token reads, but its writes at or under the folder are refused
+        /// (`403 forbidden`), as for a token without `write` there.
+        pub read_only: Vec<(String, String)>,
         /// Answers this many more requests with 503, as a service that is down.
         pub down_for: usize,
         /// Goes down for good after answering this many more requests.
@@ -548,16 +570,40 @@ pub mod testing {
             .into_response()
     }
 
+    fn bearer(headers: &HeaderMap) -> Option<String> {
+        headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.trim_start_matches("Bearer ").to_string())
+    }
+
+    /// Storage's refusal of a write at `path` (a workspace path) with a token that can't write
+    /// there.
+    fn refuse_write(store: &Store, headers: &HeaderMap, path: &str) -> Option<Response> {
+        let token = bearer(headers)?;
+        store
+            .read_only
+            .iter()
+            .any(|(read_only, folder)| {
+                *read_only == token
+                    && (folder == "/" || path == folder || path.starts_with(&format!("{folder}/")))
+            })
+            .then(|| {
+                error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "You can't change this team folder",
+                )
+            })
+    }
+
     fn record(
         storage: &FakeStorage,
         method: &str,
         path: String,
         headers: &HeaderMap,
     ) -> Option<Response> {
-        let token = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.trim_start_matches("Bearer ").to_string());
+        let token = bearer(headers);
         let mut store = storage.store.lock().unwrap();
         store.requests.push((method.into(), path, token.clone()));
         match store.down_after {
@@ -681,6 +727,9 @@ pub mod testing {
         else {
             return error(StatusCode::NOT_FOUND, "not_found", "Nothing there.");
         };
+        if let Some(refused) = refuse_write(&store, &headers, &store.path(i)) {
+            return refused;
+        }
         let (version, _, media) = store.nodes[i].versions.last().cloned().unwrap();
         if base != version {
             let body = serde_json::json!({ "error": { "code": "conflict", "message": "Someone saved first." }, "current": { "version": version } });
@@ -716,8 +765,16 @@ pub mod testing {
             return refused;
         }
         let mut store = storage.store.lock().unwrap();
-        if !store.nodes.iter().any(|n| n.id == parent && !n.deleted) {
+        let Some(folder) = store
+            .nodes
+            .iter()
+            .position(|n| n.id == parent && !n.deleted)
+        else {
             return error(StatusCode::NOT_FOUND, "not_found", "No such folder.");
+        };
+        let path = format!("{}/{name}", store.path(folder));
+        if let Some(refused) = refuse_write(&store, &headers, &path) {
+            return refused;
         }
         if store.child(Some(&parent), &name).is_some() {
             return error(StatusCode::CONFLICT, "name_taken", "That name is taken.");
@@ -756,6 +813,12 @@ pub mod testing {
         let parent = input["parentId"].as_str().unwrap_or("").to_string();
         let name = input["name"].as_str().unwrap_or("").to_string();
         let mut store = storage.store.lock().unwrap();
+        if let Some(folder) = store.nodes.iter().position(|n| n.id == parent) {
+            let path = format!("{}/{name}", store.path(folder));
+            if let Some(refused) = refuse_write(&store, &headers, &path) {
+                return refused;
+            }
+        }
         if store.child(Some(&parent), &name).is_some() {
             return error(StatusCode::CONFLICT, "name_taken", "That name is taken.");
         }
@@ -787,6 +850,9 @@ pub mod testing {
         let Some(i) = store.nodes.iter().position(|n| n.id == id && !n.deleted) else {
             return error(StatusCode::NOT_FOUND, "not_found", "Nothing there.");
         };
+        if let Some(refused) = refuse_write(&store, &headers, &store.path(i)) {
+            return refused;
+        }
         let parent = store.nodes[i].parent.clone();
         if store
             .child(parent.as_deref(), &name)

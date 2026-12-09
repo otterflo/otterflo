@@ -15,7 +15,7 @@
 //! FUSE is in the coding agents' E2B templates (decided 2026-11-28), where `fuse` is the default;
 //! Docker sandboxes always copy, with no device and no capability.
 
-use crate::api::Api;
+use crate::api::{Api, SharedWrites};
 use crate::harness::{Callbacks, HarnessEvent, HarnessRun};
 use crate::sandbox::{ExecOptions, ExecResult, Sandbox, command};
 use crate::storage_proxy::{Renewed, StorageProxy};
@@ -645,6 +645,22 @@ struct SaveAnswer {
     error: Option<String>,
 }
 
+/// What storage says when a token can't write where a file goes (`403 forbidden`). The daemon's
+/// save-back answer passes on these words for a skipped file, without storage's code.
+const REFUSED_WRITES: [&str; 3] = [
+    "You can't change this team folder",
+    "This token can't upload",
+    "You can view this shared item, not change it",
+];
+
+/// Whether the daemon skipped a file because storage refused the write (`REFUSED_WRITES`).
+fn refused_write(reason: &str) -> bool {
+    let reason = reason.trim().trim_end_matches('.');
+    REFUSED_WRITES
+        .iter()
+        .any(|refusal| reason.eq_ignore_ascii_case(refusal))
+}
+
 /// The daemon's save-back answer as the run's.
 #[allow(clippy::result_large_err)]
 pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackError> {
@@ -652,6 +668,12 @@ pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackErr
         message: "The workspace view gave a save-back answer the runner can't read.".into(),
         partial: SaveResult::default(),
     })?;
+    let refused = parsed
+        .skipped
+        .iter()
+        .filter(|(_, reason)| refused_write(reason))
+        .map(|(path, _)| path.clone())
+        .collect();
     let result = SaveResult {
         saved: parsed.saved,
         created: parsed.created,
@@ -659,6 +681,7 @@ pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackErr
         conflicts: parsed.conflicts,
         skipped: parsed.skipped,
         notes: Vec::new(),
+        refused,
     };
     match parsed.error.filter(|e| !e.trim().is_empty()) {
         Some(error) => Err(SaveBackError {
@@ -666,6 +689,17 @@ pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackErr
             partial: result,
         }),
         None => Ok(result),
+    }
+}
+
+/// Save-back saved nothing: the run's storage token couldn't be had. The files stay in the draft.
+fn not_renewed(why: &str) -> SaveBackError {
+    SaveBackError {
+        message: format!(
+            "The run could not get a current storage token to save its files: {}.",
+            why.trim().trim_end_matches('.')
+        ),
+        partial: SaveResult::default(),
     }
 }
 
@@ -684,6 +718,9 @@ pub struct Mounted {
     died: CancellationToken,
     /// One roots request at a time.
     asking: tokio::sync::Mutex<()>,
+    /// What the API said, with the storage token save-back asked for, about the run's writes to
+    /// places others can read.
+    shared_writes: Mutex<Option<SharedWrites>>,
 }
 
 impl Mounted {
@@ -745,7 +782,10 @@ impl Mounted {
         }
     }
 
-    /// Saves the draft back: the agent's processes stopped first, the last roots reported.
+    /// Saves the draft back: the agent's processes stopped first, the last roots reported, and
+    /// the run's storage token on the proxy asked for again, so the save writes with a token
+    /// minted after everything the run did. The loop's last one may be from before the run used
+    /// its person's own account, and could still write where others can read.
     #[allow(clippy::result_large_err)]
     pub async fn save_back(&self) -> Result<SaveResult, SaveBackError> {
         self.loops.cancel();
@@ -757,6 +797,55 @@ impl Mounted {
                 partial: SaveResult::default(),
             });
         }
+        if let Err(why) = self.renew_to_save(false).await {
+            return Err(not_renewed(&why));
+        }
+        self.save().await
+    }
+
+    /// Saves what the draft still holds after a person allowed the run's writes to places others
+    /// can read: with a storage token asked for now, which writes there, on the proxy and in the
+    /// daemon's token file (its last view token may have run out while the card waited). The
+    /// daemon tries only what it hasn't saved: what the first save-back saved is settled.
+    #[allow(clippy::result_large_err)]
+    pub async fn save_again(&self) -> Result<SaveResult, SaveBackError> {
+        if let Err(why) = self.renew_to_save(true).await {
+            return Err(not_renewed(&why));
+        }
+        self.save().await
+    }
+
+    /// What the API said, with the storage token save-back asked for, about the run's writes to
+    /// places others can read: present while they wait for its person's OK.
+    pub fn shared_writes(&self) -> Option<SharedWrites> {
+        self.shared_writes.lock().unwrap().clone()
+    }
+
+    /// Asks the API for the run's storage token now and puts it on the proxy, noting what the API
+    /// said with it; `write_file`: the daemon's token file gets a view token from it too. Err: no
+    /// token to save with.
+    async fn renew_to_save(&self, write_file: bool) -> Result<(), String> {
+        let run = &self.run;
+        let fresh = match run.api.storage_token(&run.run_id).await {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                if !error.transient() {
+                    run.proxy.refused(&run.run_id);
+                }
+                return Err(error.message);
+            }
+        };
+        *self.shared_writes.lock().unwrap() = fresh.shared_writes.clone();
+        match run.proxy.renewed(&run.run_id, &fresh) {
+            Renewed::Token(view) if write_file => self.place.write_token(Some(&view)).await,
+            Renewed::Token(_) => Ok(()),
+            Renewed::Refused(why) | Renewed::Unreachable(why) => Err(why),
+        }
+    }
+
+    /// One save-back by the daemon, as the run's.
+    #[allow(clippy::result_large_err)]
+    async fn save(&self) -> Result<SaveResult, SaveBackError> {
         match self.place.control(&["save-back"], SAVE_TIMEOUT).await {
             Ok(answer) => save_result(&answer),
             Err(error) => Err(SaveBackError {
@@ -875,6 +964,7 @@ pub async fn mount(
         loops: CancellationToken::new(),
         died: CancellationToken::new(),
         asking: tokio::sync::Mutex::new(()),
+        shared_writes: Mutex::new(None),
     });
     spawn_loops(&mounted);
     Ok(mounted)
@@ -1008,6 +1098,10 @@ pub(crate) mod tests {
         pub dead: bool,
         pub roots: Vec<String>,
         pub save: Option<Value>,
+        /// Answers for the next save-backs, in order, before `save`.
+        pub saves_next: std::collections::VecDeque<Value>,
+        /// The token file as each save-back found it.
+        pub tokens_at_save: Vec<Vec<u8>>,
         /// Files written as root, by path.
         pub files: HashMap<String, Vec<u8>>,
         /// The mount command, once started.
@@ -1062,7 +1156,9 @@ pub(crate) mod tests {
                         }
                         "save-back" => {
                             d.saves += 1;
-                            let saved = d.save.clone().unwrap_or_else(|| json!({ "saved": [], "created": [], "deleted": [], "conflicts": [], "skipped": [], "error": null }));
+                            let token = d.files.get(TOKEN_FILE).cloned().unwrap_or_default();
+                            d.tokens_at_save.push(token);
+                            let saved = d.saves_next.pop_front().or_else(|| d.save.clone()).unwrap_or_else(|| json!({ "saved": [], "created": [], "deleted": [], "conflicts": [], "skipped": [], "error": null }));
                             answer(0, saved.to_string(), "")
                         }
                         "hole" => {
@@ -1113,6 +1209,7 @@ pub(crate) mod tests {
         StorageToken {
             token: format!("eyJhbGciOiJFZERTQSJ9.{body}.c2ln"),
             expires_at: String::new(),
+            shared_writes: None,
         }
     }
 
@@ -1177,6 +1274,63 @@ pub(crate) mod tests {
         }
         async fn request_approval(&self, _request: ApprovalRequest) -> Option<ApprovalDecision> {
             None
+        }
+    }
+
+    /// The run's person, Sam Taylor: answers each card as told (None: the run stopped first),
+    /// and what the answer does to the API's next token happens before the run hears it.
+    pub struct Person {
+        pub answer: Option<ApprovalDecision>,
+        pub asked: Mutex<Vec<ApprovalRequest>>,
+        pub then: Box<dyn Fn() + Send + Sync>,
+    }
+
+    impl Person {
+        pub fn answering(
+            answer: Option<ApprovalDecision>,
+            then: impl Fn() + Send + Sync + 'static,
+        ) -> Person {
+            Person {
+                answer,
+                asked: Mutex::new(Vec::new()),
+                then: Box::new(then),
+            }
+        }
+
+        pub fn allowing(then: impl Fn() + Send + Sync + 'static) -> Person {
+            Person::answering(
+                Some(ApprovalDecision {
+                    decision: crate::protocol::Decision::AllowOnce,
+                    message: None,
+                    expired: false,
+                }),
+                then,
+            )
+        }
+
+        pub fn asked(&self) -> Vec<ApprovalRequest> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl Callbacks for Person {
+        fn event(&self, _event: HarnessEvent) {}
+        async fn request_approval(&self, request: ApprovalRequest) -> Option<ApprovalDecision> {
+            self.asked.lock().unwrap().push(request);
+            (self.then)();
+            self.answer.clone()
+        }
+        fn person_name(&self) -> Option<String> {
+            Some("Sam Taylor".into())
+        }
+    }
+
+    /// The `sharedWrites` the API sends with a run's tokens once it used its person's own Gmail.
+    pub fn sam_taylors_gmail() -> SharedWrites {
+        SharedWrites {
+            title: "Save Claude Code's changes in Sales?".into(),
+            details: "This run read Sam Taylor's own Gmail (sam@acme.example). Saving its changes in /Sales would show that to everyone who can open it.".into(),
         }
     }
 
@@ -1653,6 +1807,268 @@ pub(crate) mod tests {
         assert!(save_result(&json!({ "saved": "nope" })).is_err());
     }
 
+    /// The daemon's answer has storage's words for a write storage refused, not its code: those
+    /// files are named in `refused`, and no other skipped file is (a refused rename isn't asked
+    /// about: no new content goes where others read).
+    #[test]
+    fn names_the_writes_storage_refused_in_the_daemons_answer() {
+        let saved = save_result(&json!({
+            "skipped": [
+                ["/Sales/plan.md", "You can't change this team folder"],
+                ["/Sales/notes/calls.md", "This token can't upload"],
+                ["/Sales/Rate card.md", "You can view this shared item, not change it."],
+                ["/Sales/link", "Symbolic links are not saved."],
+                ["/Sales/Brief.md", "Saved as /Sales/brief.md, but not renamed: You can't change this team folder"],
+            ],
+        }))
+        .unwrap();
+        assert_eq!(
+            saved.refused,
+            [
+                "/Sales/plan.md",
+                "/Sales/notes/calls.md",
+                "/Sales/Rate card.md"
+            ]
+        );
+        assert_eq!(saved.skipped.len(), 5);
+    }
+
+    /// A storage service that answers every request and keeps each one's Authorization header.
+    async fn recording_storage() -> (String, Arc<Mutex<Vec<String>>>) {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            let log = log.clone();
+            async move {
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                log.lock().unwrap().push(auth);
+                axum::Json(json!({ "nodes": [] }))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    /// The Authorization the proxy sends storage for a request with the token file's view token.
+    async fn sent_through(proxy: &StorageProxy, file: &[u8], seen: &Mutex<Vec<String>>) -> String {
+        let view: Value = serde_json::from_slice(file).unwrap();
+        let status = reqwest::Client::new()
+            .get(format!("{}/v1/tree", proxy.local_url()))
+            .bearer_auth(view["token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, 200);
+        seen.lock().unwrap().pop().unwrap()
+    }
+
+    /// Save-back asks the API for the run's token right then (one call) and puts it on the proxy,
+    /// noting the API's `sharedWrites`; after the person's OK, `save_again` asks again, puts the
+    /// new token on the proxy and, as a view token, in the daemon's token file, and the daemon
+    /// saves again.
+    #[tokio::test]
+    async fn save_back_saves_with_a_token_asked_for_then_and_save_again_with_the_next() {
+        let (storage_url, seen) = recording_storage().await;
+        let daemon = Arc::new(Mutex::new(Daemon::default()));
+        let (proxy, api, heard) = (proxy().await, TokenApi::new(), Arc::new(Heard::default()));
+        let view = ViewRun {
+            storage_url,
+            ..view_run(proxy.clone(), api.clone(), heard, Some("/Marketing"))
+        };
+        let mounted = mount(
+            sandbox_with(daemon.clone()),
+            view,
+            "opencode",
+            &harness_run(Some("/Marketing"), None),
+        )
+        .await
+        .unwrap();
+        // The run reads its person's own Gmail: the API's tokens can't write now, and say why.
+        let read_only = StorageToken {
+            shared_writes: Some(sam_taylors_gmail()),
+            ..storage_token(json!({ MARKETING: ["list", "read"] }))
+        };
+        *api.answer.lock().unwrap() = Ok(read_only.clone());
+        daemon.lock().unwrap().saves_next.push_back(
+            json!({ "skipped": [["/Marketing/plan.md", "You can't change this team folder"]] }),
+        );
+        let asked = api.asked.load(Ordering::SeqCst);
+        let first = mounted.save_back().await.unwrap();
+        assert_eq!(first.refused, ["/Marketing/plan.md"]);
+        assert_eq!(api.asked.load(Ordering::SeqCst), asked + 1);
+        assert_eq!(mounted.shared_writes(), Some(sam_taylors_gmail()));
+        let file = daemon.lock().unwrap().files[TOKEN_FILE].clone();
+        assert_eq!(
+            sent_through(&proxy, &file, &seen).await,
+            format!("Bearer {}", read_only.token)
+        );
+
+        // Allowed: the API's next token writes.
+        let writes = storage_token(json!({ MARKETING: ["list", "read", "write"] }));
+        *api.answer.lock().unwrap() = Ok(writes.clone());
+        daemon
+            .lock()
+            .unwrap()
+            .saves_next
+            .push_back(json!({ "saved": ["/Marketing/plan.md"] }));
+        let again = mounted.save_again().await.unwrap();
+        assert_eq!(again.saved, ["/Marketing/plan.md"]);
+        assert!(again.refused.is_empty());
+        assert_eq!(mounted.shared_writes(), None);
+        let file = {
+            let d = daemon.lock().unwrap();
+            assert_eq!(d.saves, 2);
+            let file = d.files[TOKEN_FILE].clone();
+            assert_eq!(
+                d.tokens_at_save[1], file,
+                "written before the second save-back"
+            );
+            file
+        };
+        assert_eq!(
+            token_roots(&file),
+            json!({ MARKETING: ["list", "read", "write"] })
+        );
+        assert_eq!(
+            sent_through(&proxy, &file, &seen).await,
+            format!("Bearer {}", writes.token)
+        );
+        mounted.close().await;
+    }
+
+    /// Without a token to save with, the view saves nothing: the files stay in its draft.
+    #[tokio::test]
+    async fn saves_nothing_when_the_runs_token_cant_be_had_at_save_time() {
+        let daemon = Arc::new(Mutex::new(Daemon::default()));
+        let (proxy, api, heard) = (proxy().await, TokenApi::new(), Arc::new(Heard::default()));
+        let view = view_run(proxy, api.clone(), heard, Some("/Marketing"));
+        let mounted = mount(
+            sandbox_with(daemon.clone()),
+            view,
+            "opencode",
+            &harness_run(Some("/Marketing"), None),
+        )
+        .await
+        .unwrap();
+        *api.answer.lock().unwrap() = Err(ApiError {
+            status: 0,
+            message: "The API at http://api:4302 is not reachable.".into(),
+        });
+        let error = mounted.save_back().await.unwrap_err();
+        assert_eq!(
+            error.message,
+            "The run could not get a current storage token to save its files: The API at http://api:4302 is not reachable."
+        );
+        assert_eq!(daemon.lock().unwrap().saves, 0);
+        mounted.close().await;
+    }
+
+    /// A view run that used its person's own account: the daemon's first save-back is refused,
+    /// one `save_shared` card names those files, the person allows, and the daemon saves them
+    /// with the token minted after the OK. The two save-backs read as one.
+    #[tokio::test]
+    async fn a_view_run_asks_before_saving_where_others_can_read_and_saves_again_once_allowed() {
+        use crate::harness::{Outcome, SAVE_SHARED, Status, run_in_sandbox};
+        use crate::sandbox::testing::FakeProvider;
+        let refused = json!({
+            "deleted": ["/Sales/old.md"],
+            "skipped": [
+                ["/Sales/plan.md", "You can't change this team folder"],
+                ["/Sales/notes/calls.md", "This token can't upload"],
+                ["/Sales/link", "Symbolic links are not saved."],
+            ],
+        });
+        let saved = json!({
+            "saved": ["/Sales/plan.md"],
+            "created": ["/Sales/notes/calls.md"],
+            "deleted": ["/Sales/old.md"],
+            "skipped": [["/Sales/link", "Symbolic links are not saved."]],
+        });
+        let daemon = Arc::new(Mutex::new(Daemon {
+            saves_next: [refused, saved].into(),
+            ..Default::default()
+        }));
+        let provider = FakeProvider::default();
+        let configured = daemon.clone();
+        *provider.configure.lock().unwrap() =
+            Box::new(move |sandbox| fake_daemon(sandbox, configured.clone()));
+        let (proxy, api, heard) = (proxy().await, TokenApi::new(), Arc::new(Heard::default()));
+        register(ViewRun {
+            run_id: "run-asks".into(),
+            ..view_run(proxy.clone(), api.clone(), heard, Some("/Sales"))
+        });
+        let run = run_with_view("run-asks", "/Sales");
+        let allowed = api.clone();
+        let person = Person::allowing(move || {
+            *allowed.answer.lock().unwrap() = Ok(storage_token(
+                json!({ MARKETING: ["list", "read", "write"] }),
+            ));
+        });
+        let reading = api.clone();
+        let result = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &person,
+            &CancellationToken::new(),
+            || Ok(()),
+            Box::new(move |_sandbox| {
+                Box::pin(async move {
+                    // The run reads its person's own Gmail: the API's tokens can't write now.
+                    *reading.answer.lock().unwrap() = Ok(StorageToken {
+                        shared_writes: Some(sam_taylors_gmail()),
+                        ..storage_token(json!({ MARKETING: ["list", "read"] }))
+                    });
+                    Ok(Outcome {
+                        status: Status::Finished,
+                        summary: "Planned.".into(),
+                        notes: Vec::new(),
+                    })
+                })
+            }),
+        )
+        .await;
+        forget("run-asks");
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(
+            result.changed_files,
+            ["/Sales/notes/calls.md", "/Sales/plan.md"]
+        );
+        assert_eq!(
+            result.skipped,
+            [(
+                "/Sales/link".to_string(),
+                "Symbolic links are not saved.".to_string()
+            )]
+        );
+        assert_eq!(result.deleted, ["/Sales/old.md"]);
+        let asked = person.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].tool, SAVE_SHARED);
+        assert_eq!(asked[0].title, "Save Claude Code's changes in Sales?");
+        assert_eq!(
+            asked[0].input,
+            json!({ "files": ["/Sales/notes/calls.md", "/Sales/plan.md"], "fileCount": 2 })
+        );
+        let d = daemon.lock().unwrap();
+        assert_eq!(d.saves, 2);
+        // The second save-back found the view token of the token minted after the OK.
+        assert_eq!(
+            token_roots(&d.tokens_at_save[1]),
+            json!({ MARKETING: ["list", "read", "write"] })
+        );
+        drop(d);
+        assert!(!proxy.is_open("run-asks"));
+    }
+
     fn run_with_view(run_id: &str, folder: &str) -> HarnessRun {
         let mut run = harness_run(Some(folder), Some("# Map"));
         run.run_id = run_id.into();
@@ -1690,6 +2106,7 @@ pub(crate) mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(|sandbox| {
@@ -1739,6 +2156,7 @@ pub(crate) mod tests {
             "otterflo-sandbox:test",
             "opencode",
             &run,
+            &crate::workspace_view::tests::Heard::default(),
             &CancellationToken::new(),
             || Ok(()),
             Box::new(move |_sandbox| {
