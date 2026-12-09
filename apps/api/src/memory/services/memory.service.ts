@@ -402,6 +402,14 @@ export class MemoryService {
     if (!this.views.canEditFile(ctx, row)) throw forbidden(`You can't change ${row.path}.`);
     const target = await this.targetOfRow(ctx.workspaceId, row);
     await this.files.write(target, (_state, facts) => (facts.some((fact) => fact.id === row.memory_id) ? [{ op: 'edit', id: row.memory_id, addConfirmedBy: userRef(ctx.userId) }] : []), this.author(actor));
+    // A line whose comment already named them (typed by someone else, so not counted: the index
+    // trusts only confirmations it saw made) leaves the file as it was: their Keep counts now.
+    await this.db.query(
+      `UPDATE "memory_facts" f SET "confirmed_by" = array_append(f."confirmed_by", $3)
+        FROM "memory_files" mf WHERE mf."id" = f."file_id" AND mf."workspace_id" = $1 AND f."memory_id" = $2 AND NOT ($3 = ANY(f."confirmed_by"))
+          AND f."file_id" = $4`,
+      [ctx.workspaceId, row.memory_id, userRef(ctx.userId), row.file_id],
+    );
     return this.viewAfterEdit(ctx, row, row.text);
   }
 
