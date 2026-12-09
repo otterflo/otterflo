@@ -51,9 +51,9 @@ export function chatsMoreKey(workspaceId: string): string {
 
 /**
  * Opens a chat in the chat column (a new one for `undefined`), showing the column if it was hidden.
- * The column is the workbench's: from the Guide or a teamspace's page (no workbench), a chat goes
- * to Home's address, where it shows. A new chat with no file in view would only show Home, so it
- * goes to Home's ask box (`?ask=1`), where a new chat starts.
+ * The column is the workbench's, beside the tab in view (a file, the Guide, a teamspace's page);
+ * from a page with no workbench, a chat goes to Home's address, where it shows. A new chat with no
+ * tab in view would only show Home, so it goes to Home's ask box (`?ask=1`), where a new chat starts.
  */
 export function useOpenChat(): (chatId: string | undefined) => void {
   const navigate = useNavigate();

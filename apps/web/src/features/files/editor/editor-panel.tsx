@@ -38,6 +38,8 @@ import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
 import { isCodeTab } from "@/features/github/format";
+import { isPageTab } from "../page-tabs";
+import { PageFileTab, PageTabView } from "./page-tab";
 import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
 import { CodeFileTab, RepoCodeView, RepoFolderView } from "@/features/github/repo-view";
@@ -233,6 +235,9 @@ export function EditorPanel({
           if (isTableTab(id)) {
             return wrap(<TableFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           }
+          // The Guide or a teamspace's page (../page-tabs.ts).
+          if (isPageTab(id))
+            return wrap(<PageFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           // A repo's file at a branch (W114b, features/github).
           if (isCodeTab(id))
             return wrap(<CodeFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
@@ -304,6 +309,9 @@ export function EditorPanel({
             <TableTabView key={activeId} id={activeId} />
           ) : activeId && isCodeTab(activeId) ? (
             <RepoCodeView key={activeId} id={activeId} />
+          ) : activeId && isPageTab(activeId) ? (
+            // The Guide or a teamspace's page, beside the chat (../page-tabs.ts).
+            <PageTabView key={activeId} id={activeId} />
           ) : node && session && repoMount ? (
             // A GitHub repo's folder (W113d, W114a): the repo, not a folder of Otterflo files.
             <RepoFolderView key={node.id} node={node} mount={repoMount} />

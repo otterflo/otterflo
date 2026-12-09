@@ -3,7 +3,6 @@ import { HomeActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { HomeSidePanel } from "@/features/side-panel/side-panel";
-import { validateAskSearch } from "@/features/home/ask";
 import { validateNewSkillSearch } from "@/features/skills/search";
 import { FilesWorkbench, validateFilesSearch } from "./workbench";
 
@@ -12,8 +11,8 @@ import { FilesWorkbench, validateFilesSearch } from "./workbench";
  * home (`/w/{ws}`). A file or a design is `/w/{ws}/files/{name}-{id}` and a database table
  * `/w/{ws}/tables/{source}-{id}/{table}` (contracts/web-addresses.md). The workbench is their
  * parent, so moving between them keeps it (and the chat beside the file) mounted; the addresses
- * have no view of their own. The Guide (`/guide`) and a teamspace's page (`/teamspaces/…`) are
- * pages of their own beside it.
+ * have no view of their own. So are the Guide (`/guide`) and a teamspace's page
+ * (`/teamspaces/{name}-{id}`): they open as tabs, the chat beside them (./page-tabs.ts).
  */
 export const filesActivity = defineActivity({
   id: "files",
@@ -37,10 +36,12 @@ export const filesActivity = defineActivity({
         // A design's preview address, from before designs opened in Files again (2026-12-06): it opens the design here.
         createRoute({ getParentRoute: () => workbench, path: "/files/$file/preview" }),
         createRoute({ getParentRoute: () => workbench, path: "/tables/$source/$table" }),
+        // The Guide (3R5Y-0, features/guide): what Otterflo reads before every task, in a tab.
+        createRoute({ getParentRoute: () => workbench, path: "/guide" }),
+        // A teamspace's page (3SGX-0, features/home), in a tab: `/teamspaces/{name}-{id}`.
+        createRoute({ getParentRoute: () => workbench, path: "/teamspaces/$teamspace" }),
       ]),
-      // The Guide (3R5Y-0, features/guide): what Otterflo reads before every task. The workspace
-      // map's old address goes there.
-      createRoute({ getParentRoute: () => parent, path: "/guide", component: lazyRouteComponent(() => import("@/features/guide/guide-page"), "GuidePage") }),
+      // The workspace map's old address goes to the Guide.
       createRoute({
         getParentRoute: () => parent,
         path: "/map",
@@ -57,13 +58,6 @@ export const filesActivity = defineActivity({
         component: lazyRouteComponent(() => import("@/features/skills/new-skill-page"), "NewSkillPage"),
       }),
       createRoute({ getParentRoute: () => parent, path: "/skills/$skill", component: lazyRouteComponent(() => import("@/features/skills/skill-page"), "SkillPage") }),
-      // A teamspace's page (3SGX-0, features/home): `/teamspaces/{name}-{id}`.
-      createRoute({
-        getParentRoute: () => parent,
-        path: "/teamspaces/$teamspace",
-        validateSearch: validateAskSearch,
-        component: lazyRouteComponent(() => import("@/features/home/teamspace-page"), "TeamspacePage"),
-      }),
     ];
   },
 });

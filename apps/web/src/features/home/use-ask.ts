@@ -9,6 +9,9 @@ import { chatsApi } from "@/features/chats/api";
 import { sendInNewChat } from "@/features/chats/new-chat-text";
 import { titleFromMessage } from "@/features/chats/timeline";
 import { useFileActions } from "@/features/files/use-file-actions";
+import { filesStore } from "@/features/files/files-store";
+import { isPageTab } from "@/features/files/page-tabs";
+import { useLayoutState } from "@/shell/layout-store";
 
 /*
  * What the ask box sends: a new chat whose first message is the person's words, through the chat
@@ -17,8 +20,9 @@ import { useFileActions } from "@/features/files/use-file-actions";
  * picked with + are uploaded to the person's Private folder first and attached too. The chat is
  * made first, named from the words, and opens in Home's center (`/w/{ws}?chat=`), so the person
  * stays in Home: a file opened from it opens in the panel beside it (the founder's rule,
- * 2026-12-07: something opens in the tab you're in when that tab can show it). It is listed in
- * Chats as any chat is.
+ * 2026-12-07: something opens in the tab you're in when that tab can show it). From a teamspace's
+ * page, a tab in Home's workbench, the chat opens beside that tab. It is listed in Chats as any
+ * chat is.
  */
 
 export interface AskState {
@@ -43,6 +47,7 @@ export function useAsk(uploadFolderId: string | null): AskState {
   const queryClient = useQueryClient();
   const { workspace } = useActiveWorkspace();
   const actions = useFileActions();
+  const chatPanel = useLayoutState().panels.find((panel) => panel.id === "chat");
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Array<{ id: string; name: string }>>([]);
   const [uploading, setUploading] = useState(false);
@@ -73,7 +78,11 @@ export function useAsk(uploadFolderId: string | null): AskState {
           setText("");
           setFiles([]);
           void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspace.id) });
-          void navigate({ ...at.home(), search: { chat: chat.id } as never });
+          if (isPageTab(filesStore(workspace.id).getSnapshot().tabs.active)) {
+            // A teamspace's tab: the chat beside it, the column shown if it was hidden.
+            if (chatPanel && !chatPanel.open) chatPanel.toggle();
+            void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, ask: undefined, chat: chat.id }) } as never);
+          } else void navigate({ ...at.home(), search: { chat: chat.id } as never });
         })
         .catch((error: unknown) => toast.error("Couldn't start the chat", { description: error instanceof Error ? error.message : undefined }))
         .finally(() => setStarting(false));

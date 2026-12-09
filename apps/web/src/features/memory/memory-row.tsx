@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
@@ -113,10 +114,14 @@ function PersonMark({ memory }: { memory: Pick<Memory, "confirmedBy" | "addedBy"
   );
 }
 
-/** Lights a row up once when the address names it (`#memory-<id>`), and scrolls to it. */
+/**
+ * Lights a row up once when the address names it (`#memory-<id>`), and scrolls to it: as the
+ * Guide opens, and when a link names it while the Guide's tab is already open.
+ */
 function useAddressed(id: string) {
   const ref = useRef<HTMLDivElement>(null);
   const [lit, setLit] = useState(false);
+  const hash = useRouterState({ select: (router) => router.location.hash });
   useEffect(() => {
     const check = () => {
       if (globalThis.location?.hash !== `#memory-${id}` || !ref.current) return;
@@ -127,7 +132,7 @@ function useAddressed(id: string) {
     check();
     window.addEventListener("hashchange", check);
     return () => window.removeEventListener("hashchange", check);
-  }, [id]);
+  }, [id, hash]);
   return { ref, lit };
 }
 

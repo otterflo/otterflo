@@ -4,12 +4,11 @@ import { BookOpen01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn, workspaceRelativePath } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
-import { isCodeTab } from "@/features/github/format";
-import { isTableTab } from "@/features/sources/table-tab";
 import { NewDesignHost } from "@/features/design/new-design/new-design-dialog";
 import { RepoDropHost } from "@/features/github/repo-drop-dialog";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { isHome, workbenchView } from "@/features/files/home/home-tab";
+import { tabStays } from "@/features/files/page-tabs";
 import "./builtin-sections";
 import { ActivitySidePanel, NewRow, PinnedRow, PinnedRows } from "./activity-side-panel";
 import { HomeViewMenuItems } from "./home-view-menu";
@@ -31,11 +30,11 @@ export function HomeSidePanel() {
   const sections = useSidePanelSections();
 
   // Files that were deleted or moved out of reach leave their tabs and selection, whichever
-  // sections are open. A database table's tab (W39) and Home (W139) aren't nodes: they stay. The
-  // map's old tab (W116) goes: the Guide replaced it.
+  // sections are open. A database table's tab (W39), Home (W139), the Guide's and a teamspace's
+  // aren't nodes: they stay. The map's old tab (W116) goes: the Guide replaced it.
   const tree = useTreeState();
   useEffect(() => {
-    if (tree.loaded) store.prune((id) => tree.nodes.has(id) || isTableTab(id) || isCodeTab(id) || isHome(id));
+    if (tree.loaded) store.prune((id) => tabStays(id, (each) => tree.nodes.has(each)));
   }, [tree, store]);
 
   return (
@@ -56,7 +55,8 @@ export function HomeSidePanel() {
 
 /**
  * + New and Guide, pinned above the sections. + New opens Home with its ask box focused
- * (`?ask=1`, read by Home); Guide opens the Guide page (`/guide`, 3R5Y-0).
+ * (`?ask=1`, read by Home), its tabs kept; Guide opens the Guide (`/guide`, 3R5Y-0) in a tab
+ * beside the chat (features/files/page-tabs.ts).
  */
 function HomePinnedRows() {
   const navigate = useNavigate();

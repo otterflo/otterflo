@@ -22,8 +22,8 @@ While the side panel is hidden, the bottom row is just your workspace's square, 
 
 Under the top row are two rows that always stay put:
 
-- **+ New** goes to Home with the ask box ready to type in.
-- **Guide** opens your workspace's guide.
+- **+ New** goes to Home with the ask box ready to type in. Your open tabs wait for you.
+- **Guide** opens your workspace's guide in a tab, beside your chat.
 
 Below them are the sections. Each is yours to arrange: the order you choose and which sections are folded follow you to every computer you sign in on.
 
