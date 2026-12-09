@@ -63,6 +63,7 @@ import { RunEventListeners } from './run-event-listeners.js';
 import { isActiveStatus, isGoingStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
 import { onMachine } from '../../machines/lib/anthropic-tokens.js';
 import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
+import { cleanActionDone } from '../lib/action-notices.js';
 
 /** Only the API instance holding this Postgres advisory lock reads the stream ("ofre"). */
 const LEADER_LOCK = 0x6f66_7265;
@@ -529,6 +530,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return {
           data: { messageId: saved.id, text: post.text, attachments: post.attachments, source: 'post', roots: saved.roots },
         };
+      }
+      case 'action.done': {
+        // A change a run made without a card, from the MCP server ("Done · Undo"): its line, kept as sent.
+        const done = cleanActionDone(data);
+        return done ? { data: { ...done } } : null;
       }
       case 'step.started': {
         const step = cleanStepStarted(data);

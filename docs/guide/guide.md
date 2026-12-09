@@ -11,6 +11,8 @@ Every agent reads it: Otterflo's own agent in chats and tasks, coding agents suc
 - **Teamspaces:** one card for each teamspace you're in, with its own notes: its voice, who approves what, where drafts go. Agents working in that teamspace read them: a task's agent reads its teamspace's notes only, and in a chat your agent reads the notes of each teamspace you're in (in a shared chat, only those of teamspaces everyone in the chat can open). **Edit** changes them in place (they are the teamspace's `AGENTS.md`, so Files keeps every version). A teamspace without notes shows **Write**. If you can only read a teamspace's folder, **Suggest a change** sends yours for approval.
 - **Just for you:** your own notes, with a lock. Only you and your agents see them: what to call you, how you like answers. Every run that works for you reads them, in shared chats and teamspace tasks too; nobody else's runs do.
 
+An agent can change a teamspace's notes, or the workspace's if its person is an owner or admin, without asking: the run then shows **Changed the Guide for Marketing · Undo**, and Undo brings back the version before.
+
 While you edit, ⌘↵ saves and Esc puts the text back as it was. If someone saved while you were editing, Otterflo says so and keeps your text.
 
 ## For Agents

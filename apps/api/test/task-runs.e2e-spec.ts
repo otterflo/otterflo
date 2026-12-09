@@ -138,7 +138,7 @@ describe('agents working on tasks (e2e)', () => {
       agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' },
       startedBy: { userId: alex.userId, name: 'Alex Morgan' },
       status: 'queued',
-      mode: 'ask_before_changes',
+      mode: 'auto',
       budget: { maxCostCents: 500, maxMinutes: 30 },
       sandbox: null,
     });
@@ -171,7 +171,10 @@ describe('agents working on tasks (e2e)', () => {
         "The task's file is /Marketing/Projects/Spring launch/Tasks/MKT-1 Draft launch emails.md. Work in the project folder /Marketing/Projects/Spring launch, " +
         "and save what you make there. Don't change the task's status: it moves to In review when you finish.",
     );
-    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'ask_before_changes' }, folder: '/Marketing/Projects/Spring launch', rules: {} });
+    // Auto: every sandbox tool's rule written out, and nothing else set.
+    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'auto' }, folder: '/Marketing/Projects/Spring launch' });
+    expect(ctx.rules).toEqual({ shell: 'allowed', edit: 'allowed', read: 'allowed', webfetch: 'off', git_push: 'allowed', git_force_push: 'ask' });
+    expect(ctx).not.toHaveProperty('driveEdits');
   });
 
   it('answers 409 while a run is on the task; other tasks can run at the same time', async () => {
@@ -458,15 +461,50 @@ describe('agents working on tasks (e2e)', () => {
     await alex.agent.put(rules).send({ tool: 'restore_version', rule: 'off' }).expect(200);
     const edits = (await start(sam, 'GEN-1', { agent: 'otterflo', mode: 'accept_edits', budget: { maxMinutes: 5 } }).expect(201)).body;
     expect(edits).toMatchObject({ mode: 'accept_edits', budget: { maxCostCents: 500, maxMinutes: 5 }, startedBy: { name: 'Sam Taylor' } });
-    // Accept edits covers the sandbox's edit tool too, but not its shell.
-    expect((await contextOf(edits.id)).rules).toEqual({ restore_version: 'off', write_file: 'allowed', convert_document: 'allowed', create_task: 'allowed', update_task: 'allowed', edit: 'allowed', webfetch: 'off' });
+    // Accept edits covers the sandbox's edit tool too, but not its shell, nor the other tools that became Auto.
+    // Every sandbox tool's rule is written out (contracts/agent-runs.md, "Rule keys").
+    expect((await contextOf(edits.id)).rules).toEqual({
+      restore_version: 'off',
+      write_file: 'allowed',
+      convert_document: 'allowed',
+      create_task: 'allowed',
+      update_task: 'allowed',
+      edit: 'allowed',
+      shell: 'ask',
+      query_source: 'ask',
+      start_helpers: 'ask',
+      create_routine: 'ask',
+      update_routine: 'ask',
+      update_instructions: 'ask',
+      comment_on_pull_request: 'ask',
+      read: 'allowed',
+      webfetch: 'off',
+      git_push: 'allowed',
+      git_force_push: 'ask',
+    });
     expect((await contextOf(edits.id)).instruction).toContain('Work in the team folder /General');
     await sam.agent.post(`/v1/runs/${edits.id}/stop`).expect(202);
     await waitForRun(edits.id, 'stopped');
 
     const full = (await start(sam, 'GEN-1', { agent: 'otterflo', mode: 'full_access' }).expect(201)).body;
-    expect((await contextOf(full.id)).rules).toEqual({ restore_version: 'off', '*': 'allowed' });
+    expect((await contextOf(full.id)).rules).toEqual({
+      restore_version: 'off',
+      '*': 'allowed',
+      shell: 'allowed',
+      edit: 'allowed',
+      read: 'allowed',
+      webfetch: 'allowed',
+      git_push: 'allowed',
+      git_force_push: 'allowed',
+    });
     await sam.agent.post(`/v1/runs/${full.id}/stop`).expect(202);
+    await waitForRun(full.id, 'stopped');
+    // With no mode, Auto: changes that can be undone run, a rewrite of a pushed branch asks.
+    const auto = (await start(sam, 'GEN-1', { agent: 'otterflo' }).expect(201)).body;
+    expect(auto.mode).toBe('auto');
+    expect((await contextOf(auto.id)).rules).toEqual({ restore_version: 'off', shell: 'allowed', edit: 'allowed', read: 'allowed', webfetch: 'off', git_push: 'allowed', git_force_push: 'ask' });
+    await sam.agent.post(`/v1/runs/${auto.id}/stop`).expect(202);
+    await waitForRun(auto.id, 'stopped');
     await alex.agent.delete(`${rules}/restore_version`).expect(204);
   });
 

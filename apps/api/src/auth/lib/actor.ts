@@ -40,7 +40,7 @@ export interface ConnectionContext {
   agent: ActingAgent;
   /** The device the connection is labeled with: "Alex's Mac". */
   device: string | null;
-  mode: 'ask_before_changes' | 'accept_edits' | 'full_access';
+  mode: 'ask_before_changes' | 'accept_edits' | 'auto' | 'full_access';
 }
 
 /** Who is calling: a person with a session cookie, or a person's workspace API key. */

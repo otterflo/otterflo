@@ -194,11 +194,12 @@ export function AccessTab({ source }: { source: Source }) {
               <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-3" />
             </span>
             <span>
-              Agents query as the person they work for, with the same masks. They ask before each query, since rows go to the agent's model provider.{" "}
+              Agents query as the person they work for, with the same masks. Their queries run without asking, and the rows go to the agent's model
+              provider.{" "}
               <Link {...at.settings("agent-rules")} className="text-link outline-none hover:underline focus-visible:underline">
                 Agent rules
               </Link>{" "}
-              can set Query data sources to Allowed.
+              can set Query data sources to Ask or Off.
             </span>
           </p>
         </Section>

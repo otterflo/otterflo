@@ -5,7 +5,7 @@ import { AgentSettingsService } from '../../agent-settings/services/agent-settin
 import { readMountEntries } from '../../github/lib/mount-entries.js';
 import { type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from '../../plugins/services/plugin-accounts.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
-import { cappedMode, rulesForMode } from '../../runs/lib/run-modes.js';
+import { cappedMode, runRules } from '../../runs/lib/run-modes.js';
 import type { RunStorageNarrowing } from '../../runs/lib/run-storage.js';
 import { DEFAULT_RUN_MODE } from '../../runs/lib/run-types.js';
 import { RunStorageService } from '../../runs/services/run-storage.service.js';
@@ -17,7 +17,7 @@ import { audienceFor, tableRulesFor } from '../../sources/lib/rules.js';
 import type { Audience, SourceCatalog, SourceRules } from '../../sources/lib/source-types.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { ruleForTool, settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
+import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { runInstructionTeams } from '../lib/instructions.js';
 import type { AccessFacts, AccessReach } from '../lib/your-access.js';
@@ -86,7 +86,7 @@ export class AccessFactsService {
     ]);
     const open = teams.filter((team) => access.all || access.roots.has(team.rootId));
     const mode = cappedMode(DEFAULT_RUN_MODE, settings.maxRunMode);
-    const applied = settleNoAskTools(rulesForMode(mode, rules));
+    const applied = runRules(mode, rules);
     const mine = teams.filter((team) => team.member);
     const [shared, plugins, secrets, monthly] = await Promise.all([
       this.sharedFacts(person, open, mine),

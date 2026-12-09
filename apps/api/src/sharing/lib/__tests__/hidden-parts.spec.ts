@@ -389,3 +389,16 @@ describe("a lead's helpers in its events", () => {
     expect(everyone.view(after).data).toEqual(after.data);
   });
 });
+
+describe('"Done · Undo" lines in a shared chat (contracts/chat-sharing.md, "Hidden parts")', () => {
+  it("hide a change to a file the reader can't open, its name and undo too; the workspace's Guide shows", () => {
+    const undo = { kind: 'restore', nodeId: '00000000-0000-4000-8000-0000000000b1', version: 3 };
+    const finance = event('action.done', { tool: 'update_task', text: 'Moved FIN-4 to Done', path: '/Finance/tasks/FIN-4.md', undo });
+    expect(new RunEventsView(member, []).view(finance).data).toEqual({ tool: 'update_task', hidden: true });
+    expect(new RunEventsView(owner, []).view(finance).data).toEqual(finance.data);
+    const general = event('action.done', { tool: 'restore_version', text: 'Restored plan.md to version 2', path: '/General/plan.md', undo });
+    expect(new RunEventsView(member, []).view(general).data).toEqual(general.data);
+    const guide = event('action.done', { tool: 'update_instructions', text: "Changed the workspace's Guide", path: null, undo: null });
+    expect(new RunEventsView(member, []).view(guide).data).toEqual(guide.data);
+  });
+});

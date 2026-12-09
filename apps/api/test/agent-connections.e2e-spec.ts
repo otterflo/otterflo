@@ -253,7 +253,7 @@ describe('Agents signing in (e2e)', () => {
         agent: { id: 'cursor', name: 'Cursor', logo: 'cursor' },
         device: DEVICE,
         client: { id: clientId, kind: 'registered', host: '127.0.0.1:52914' },
-        mode: 'ask_before_changes',
+        mode: 'auto',
         createdAt: expect.any(String),
         lastUsedAt: null,
         person: { userId: alex.userId, name: 'Alex Morgan' },

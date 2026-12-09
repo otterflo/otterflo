@@ -34,6 +34,9 @@ export const RUN_EVENT_TYPES = [
   'approval.resolved',
   // The MCP server's: an agent's post (contracts/agent-runs.md, "Posts and the session").
   'post.created',
+  // The MCP server's: a change a run made without a card, with what takes it back ("Done · Undo",
+  // contracts/agent-runs.md, "Events"; src/runs/lib/action-notices.ts).
+  'action.done',
   // The runner's: the share roots a run's workspace view touched. Recorded, never sent to clients.
   'view.roots',
   // The MCP server's: the app account a chat run's plugin call picked. Recorded, never sent to clients.

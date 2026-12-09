@@ -50,7 +50,7 @@ export const MCP_INSTRUCTIONS = [
   'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
   'workspace_map shows the layout of the folders you can open; describe_folder tells one folder in full.',
   'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
-  "Plugins are the accounts your person connected (email, chat, social, ads, analytics, commerce): list_plugins, find_plugin_apis, describe_plugin_api, then run_plugin_api; reads run, changes ask your person first.",
+  "Plugins are the accounts your person connected (email, chat, social, ads, analytics, commerce): list_plugins, find_plugin_apis, describe_plugin_api, then run_plugin_api; reads, drafts and organizing run, and other changes (sending, posting, deleting) ask your person first.",
   'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
   'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',

@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { abilitiesOf, abilitiesWithApis, abilityLabel, abilityOf, abilityTakes, defaultAbilityRule, groupOf, stricter } from '../abilities.js';
 
 describe('abilities (contracts/plugins.md, "Rules")', () => {
-  it('reads run and changes ask when nothing is set; ads spend only asks or is off', () => {
-    expect(defaultAbilityRule('read')).toBe('allowed');
-    for (const ability of ['draft', 'send', 'post', 'message', 'organize', 'delete', 'refund', 'spend', 'change'] as const) expect(defaultAbilityRule(ability)).toBe('ask');
+  it('reads, drafts and organizing run when nothing is set, and other changes ask; ads spend only asks or is off', () => {
+    for (const ability of ['read', 'draft', 'organize'] as const) expect(defaultAbilityRule(ability), ability).toBe('allowed');
+    for (const ability of ['send', 'post', 'message', 'delete', 'refund', 'spend', 'change'] as const) expect(defaultAbilityRule(ability), ability).toBe('ask');
+    // Ask before changes and Accept edits: every change asks, as before Auto.
+    expect(defaultAbilityRule('read', true)).toBe('allowed');
+    for (const ability of ['draft', 'organize', 'send'] as const) expect(defaultAbilityRule(ability, true), ability).toBe('ask');
     expect(abilityTakes('spend')).toEqual(['ask', 'off']);
     expect(abilityTakes('send')).toEqual(['allowed', 'ask', 'off']);
   });

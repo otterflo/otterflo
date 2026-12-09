@@ -17,8 +17,8 @@ import { ROUTINES_NEVER_ON_A_PLAN } from '../../machines/lib/machine-types.js';
 import { ROUTINES_NEVER_ON_A_SERVER } from '../../runners/lib/runner-heartbeat.js';
 import { RunLocationSettingsService } from '../../run-locations/services/run-location-settings.service.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
-import { modeRank } from '../../runs/lib/run-modes.js';
-import { DEFAULT_RUN_MODE, type RunMode } from '../../runs/lib/run-types.js';
+import { cappedMode, modeRank } from '../../runs/lib/run-modes.js';
+import { DEFAULT_RUN_MODE, MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { checkCap } from '../../spend/lib/role-caps.js';
 import { spendError } from '../../spend/lib/spend-errors.js';
@@ -58,12 +58,6 @@ export const ROUTINE_LOCK = 0x6f66_6166;
 
 export const lockRoutine = (manager: EntityManager, routineId: string) =>
   manager.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [ROUTINE_LOCK, routineId]);
-
-const MODE_NAMES: Record<RunMode, string> = {
-  ask_before_changes: 'Ask before changes',
-  accept_edits: 'Accept edits',
-  full_access: 'Full access',
-};
 
 /** Who is asking about one routine, in its workspace. */
 export interface RoutineView {
@@ -255,7 +249,8 @@ export class RoutinesService implements OnModuleInit {
     actor: Actor,
     workspaceId: string,
     input: CreateRoutineDto,
-    options: { inTransaction?: (tx: EntityManager, saved: Routine) => Promise<void> } = {},
+    /** `defaultMode`: the mode with none picked, instead of the default (an agent's own, for create_routine). */
+    options: { inTransaction?: (tx: EntityManager, saved: Routine) => Promise<void>; defaultMode?: RunMode } = {},
   ): Promise<RoutineDto> {
     const reach = await this.reachIn(actor, workspaceId);
     const id = randomUUID();
@@ -264,7 +259,8 @@ export class RoutinesService implements OnModuleInit {
     if (!this.folders.canRead(reach, folder.teamId)) throw forbidden(`You can't open ${folder.path}, so you can't make routines in it.`);
     const settings = await this.settings.resolved(workspaceId);
     const agent = await this.agentFor(workspaceId, input.agent, settings, null, reach.role);
-    const mode = this.modeFor(input.mode ?? DEFAULT_RUN_MODE, settings);
+    // With no mode picked, the default, lowered to what the workspace allows.
+    const mode = this.modeFor(input.mode ?? cappedMode(options.defaultMode ?? DEFAULT_RUN_MODE, settings.maxRunMode), settings);
     const budget = this.budgetFor(input.budget, reach, settings, { maxCostCents: null, maxMinutes: null });
     // Lanes run as tasks: with lanes and no action, a task in each lane's folder (contracts/routines.md, "Lanes").
     const action = this.actionFor(input.action ?? (input.lanes?.length ? { ...LANE_TASK_ACTION } : undefined), null);

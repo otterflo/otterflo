@@ -9,6 +9,7 @@ import { teamFileRefusal } from '../../instructions/lib/team-file.js';
 import { holdsIconLine, ICON_KEPT_NOTE, keepIcon } from '../../item-icons/lib/keep-icon.js';
 import { checkImage, MAX_IMAGE_BYTES, maybeImage, sizeText } from './images.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
+import { type ActionNotice, restoredNotice } from '../../runs/lib/action-notices.js';
 
 /** Files larger than this are described, not returned. */
 export const MAX_READ_BYTES = 1024 * 1024;
@@ -108,6 +109,9 @@ export class WorkspaceFiles {
    * folder its `url`. Set by the MCP controller; without it, answers have no `url`.
    */
   links: WorkspaceLinksSource | null = null;
+
+  /** Hears a restore, for a run's "Done · Undo" line (`action.done`). Set by the MCP controller for runs. */
+  onDone: ActionNotice | null = null;
 
   constructor(private readonly storage: StorageSession) {}
 
@@ -321,6 +325,8 @@ export class WorkspaceFiles {
     if (teamFile) throw new ToolError(teamFile);
     const node = await this.file(path);
     const restored = await this.storage.restore(node.id, input.version).catch((error) => explain(error, path));
+    // Undone by restoring the version this one replaced: both stay in the file's history.
+    this.onDone?.(restoredNotice(restored.node.path, input.version, { nodeId: node.id, version: node.version }));
     return {
       path: restored.node.path,
       version: restored.version.version,

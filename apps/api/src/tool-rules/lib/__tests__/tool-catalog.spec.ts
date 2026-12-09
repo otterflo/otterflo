@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALLOW_BY_DEFAULT,
   ASK_ONLY_TOOLS,
+  AUTO_BY_DEFAULT,
   BUTTON_TOOLS,
   DECISION_TOOLS,
   defaultRule,
@@ -11,10 +13,12 @@ import {
   ruleKeyOf,
   rulesTaken,
   settleNoAskTools,
+  stricterRule,
   TOOL_CATALOG,
   TOOL_GROUPS,
   type ToolInfo,
   toolsByGroup,
+  writeSandboxRules,
 } from '../tool-catalog.js';
 
 describe('tool groups for the agent rules page', () => {
@@ -91,6 +95,7 @@ describe('tool groups for the agent rules page', () => {
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
       ['git_push', 'GitHub'],
+      ['git_force_push', 'GitHub'],
       ['open_pull_request', 'GitHub'],
       ['comment_on_pull_request', 'GitHub'],
       ['watch_pull_request', 'GitHub'],
@@ -142,26 +147,29 @@ describe('tool groups for the agent rules page', () => {
     expect(TOOL_CATALOG.find((tool) => tool.tool === 'webfetch')?.group).toBe('web');
     expect(rulesTaken('webfetch')).toEqual(['allowed', 'off']);
     expect(rulesTaken('shell')).toEqual(['allowed', 'ask', 'off']);
-    expect([defaultRule('webfetch', false), defaultRule('shell', false), defaultRule('read', true)]).toEqual(['off', 'ask', 'allowed']);
+    // A sandbox's commands run; a person's Mac asks before them, with no sandbox of Otterflo's.
+    expect([defaultRule('webfetch', false), defaultRule('shell', false), defaultRule('read', true)]).toEqual(['off', 'allowed', 'allowed']);
+    expect([defaultRule('shell', false, 'mac'), defaultRule('edit', false, 'mac'), defaultRule('webfetch', false, 'mac')]).toEqual(['ask', 'allowed', 'off']);
     const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.default, tool.takes.join('/')]]));
     expect(shown.webfetch).toEqual(['off', 'allowed/off']);
-    expect(shown.write_file).toEqual(['ask', 'allowed/ask/off']);
+    expect(shown.write_file).toEqual(['allowed', 'allowed/ask/off']);
     expect(shown.list_files).toEqual(['allowed', 'allowed/ask/off']);
-    // Data sources: describing reads, querying asks, since rows go to the agent's model provider.
+    // Data sources: every one only reads, and runs; masking and audiences hold whatever the rule.
     expect([shown.list_sources, shown.describe_source]).toEqual([['allowed', 'allowed/ask/off'], ['allowed', 'allowed/ask/off']]);
-    expect(shown.query_source).toEqual(['ask', 'allowed/ask/off']);
-    expect(ruleForTool('query_source', {}, true)).toBe('ask');
-    expect(ruleForTool('query_source', { '*': 'allowed' }, true)).toBe('allowed');
+    expect(shown.query_source).toEqual(['allowed', 'allowed/ask/off']);
+    expect(ruleForTool('query_source', {}, true)).toBe('allowed');
+    expect(ruleForTool('query_source', { query_source: 'ask' }, true)).toBe('ask');
+    expect(ruleForTool('query_source', { '*': 'ask' }, true)).toBe('ask');
     // Search only reads: Allowed unless a rule says otherwise.
     expect(shown.search).toEqual(['allowed', 'allowed/ask/off']);
     expect(shown.grep_files).toEqual(['allowed', 'allowed/ask/off']);
     // The workspace map only reads: Allowed unless a rule says otherwise (contracts/workspace-map.md).
     expect([shown.workspace_map, shown.describe_folder]).toEqual([['allowed', 'allowed/ask/off'], ['allowed', 'allowed/ask/off']]);
-    // Routines: listing reads; making and changing one asks (contracts/routines.md).
+    // Routines: listing reads; making and changing one runs, at most in its maker's mode (contracts/routines.md).
     expect([shown.list_routines, shown.create_routine, shown.update_routine]).toEqual([
       ['allowed', 'allowed/ask/off'],
-      ['ask', 'allowed/ask/off'],
-      ['ask', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
     ]);
     // Chats (contracts/product-api.md, "Pin, archive and delete"): reading runs, pins and archives are the person's own, deleting asks.
     expect([shown.list_chats, shown.read_chat, shown.update_chat, shown.delete_chat]).toEqual([
@@ -209,20 +217,67 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('webfetch', {}, false)).toBe('off');
     expect(ruleForTool('webfetch', { '*': 'ask' }, false)).toBe('off');
     expect(ruleForTool('webfetch', { '*': 'allowed' }, false)).toBe('allowed');
-    expect(ruleForTool('shell', {}, false)).toBe('ask');
+    expect(ruleForTool('shell', {}, false)).toBe('allowed');
+    expect(ruleForTool('shell', {}, false, 'mac')).toBe('ask');
   });
 
-  it('lets pushes and watching run with no rule; opening and commenting on a pull request ask (contracts/github.md, "The push rule")', () => {
+  it('lets pushes and watching run with no rule; rewriting a pushed branch, opening and commenting on a pull request ask (contracts/github.md, "The push rule")', () => {
     const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, tool.default]));
-    expect(shown).toMatchObject({ git_push: 'allowed', watch_pull_request: 'allowed', open_pull_request: 'ask', comment_on_pull_request: 'ask' });
-    expect([...OWN_BRANCH_TOOLS]).toEqual(['open_pull_request']);
+    expect(shown).toMatchObject({ git_push: 'allowed', git_force_push: 'ask', watch_pull_request: 'allowed', open_pull_request: 'ask', comment_on_pull_request: 'ask' });
+    // Both run for the conversation's own branch and its pull request (the gate decides per call).
+    expect([...OWN_BRANCH_TOOLS]).toEqual(['open_pull_request', 'comment_on_pull_request']);
+    expect(toolsByGroup().find((tool) => tool.tool === 'git_force_push')).toMatchObject({ source: 'sandbox', title: 'Rewrite a pushed branch', takes: ['allowed', 'ask', 'off'] });
     expect(ruleForTool('git_push', {}, false)).toBe('allowed');
     // A rule a person or the workspace saved stays as it is.
     expect(ruleForTool('git_push', { git_push: 'ask' }, false)).toBe('ask');
     expect(ruleForTool('git_push', { git_push: 'off' }, false)).toBe('off');
     expect(ruleForTool('git_push', { '*': 'ask' }, false)).toBe('ask');
-    // Runs' rules don't write it out: the runner's default is the same (apps/runner/src/rules.rs).
-    expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+    expect(ruleForTool('git_force_push', { '*': 'allowed' }, false)).toBe('allowed');
+  });
+
+  it("writes every sandbox tool's rule out for a run, so the runner and a Mac never fall back on their own (contracts/agent-runs.md, \"Rule keys\")", () => {
+    const sandbox = { shell: 'allowed', edit: 'allowed', read: 'allowed', webfetch: 'off', git_push: 'allowed', git_force_push: 'ask' };
+    expect(writeSandboxRules({})).toEqual(sandbox);
+    // A person's Mac asks before commands.
+    expect(writeSandboxRules({}, 'mac')).toEqual({ ...sandbox, shell: 'ask' });
+    // What is set stays: its own rule, then `*`. glob, grep and skill keep following read.
+    expect(writeSandboxRules({ '*': 'ask', shell: 'off', write_file: 'allowed' })).toEqual({
+      '*': 'ask',
+      write_file: 'allowed',
+      shell: 'off',
+      edit: 'ask',
+      read: 'ask',
+      webfetch: 'off',
+      git_push: 'ask',
+      git_force_push: 'ask',
+    });
+    expect(writeSandboxRules({ read: 'off' })).not.toHaveProperty('grep');
+    expect(writeSandboxRules({ shell: 'allowed' }, 'mac').shell).toBe('allowed');
+    expect([stricterRule('allowed', 'ask'), stricterRule('off', 'ask'), stricterRule('allowed', 'allowed')]).toEqual(['ask', 'off', 'allowed']);
+  });
+
+  it('runs the changes that can be undone with no rule set; the rest still ask (decided 2026-12-08)', () => {
+    expect([...AUTO_BY_DEFAULT]).toEqual([
+      'write_file',
+      'convert_document',
+      'restore_version',
+      'create_task',
+      'update_task',
+      'shell',
+      'edit',
+      'query_source',
+      'start_helpers',
+      'create_routine',
+      'update_routine',
+      'update_instructions',
+      'comment_on_pull_request',
+    ]);
+    for (const tool of AUTO_BY_DEFAULT) if (tool !== 'comment_on_pull_request') expect(ALLOW_BY_DEFAULT.has(tool), tool).toBe(true);
+    // Destructive, outward, money and access stay Ask: deleting a chat, merging, secrets, other branches' pull requests,
+    // rewriting a pushed branch, and any tool the catalog doesn't know (another MCP server's writes).
+    for (const tool of ['delete_chat', 'merge_pull_request', 'use_secret', 'open_pull_request', 'comment_on_pull_request', 'git_force_push', 'linear_create_issue']) {
+      expect(ruleForTool(tool, {}, false), tool).toBe('ask');
+    }
   });
 
   it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {
@@ -248,15 +303,16 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('delete_chat', { delete_chat: 'off' }, false)).toBe('off');
     expect(toolsByGroup().find((tool) => tool.tool === 'delete_chat')).toMatchObject({ default: 'ask', takes: ['ask', 'off'] });
   });
-  it("starts agents only when asked; reads, messages and stops them by default (contracts/agent-swarms.md, \"The MCP tools\")", () => {
+  it("starts, reads, messages and stops agents by default (contracts/agent-swarms.md, \"The MCP tools\")", () => {
     const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.group.id, tool.default, tool.takes.join('/')]]));
-    expect(shown.start_helpers).toEqual(['helpers', 'ask', 'allowed/ask/off']);
+    expect(shown.start_helpers).toEqual(['helpers', 'allowed', 'allowed/ask/off']);
     for (const tool of ['list_helpers', 'get_helper', 'get_helper_result', 'wait_for_helpers', 'message_helper', 'stop_helper']) {
       expect(shown[tool], tool).toEqual(['helpers', 'allowed', 'allowed/ask/off']);
     }
-    // Accept edits doesn't cover a start; Full access does (a `*` of Allowed).
-    expect(ruleForTool('start_helpers', { write_file: 'allowed' }, false)).toBe('ask');
-    expect(ruleForTool('start_helpers', { '*': 'allowed' }, false)).toBe('allowed');
+    // A start runs within the lead's own budget and the spend guards; a saved Ask or a `*` of Ask holds.
+    expect(ruleForTool('start_helpers', {}, false)).toBe('allowed');
+    expect(ruleForTool('start_helpers', { start_helpers: 'ask' }, false)).toBe('ask');
+    expect(ruleForTool('start_helpers', { '*': 'ask' }, false)).toBe('ask');
     expect(ruleForTool('message_helper', { '*': 'ask' }, false)).toBe('ask');
     expect(HELPER_TOOLS.map((tool) => tool.title)).toEqual(['Start agents', 'List agents', 'Get an agent', "Get an agent's result", 'Wait for agents', 'Message an agent', 'Stop an agent']);
     // Screens say agents, never helpers.

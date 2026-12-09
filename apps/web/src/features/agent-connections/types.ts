@@ -1,7 +1,7 @@
 /** Agents signed in to the MCP server (contracts/agents-anywhere.md, "Connected agents", "The consent page"). */
 
 export type ClientKind = "app" | "metadata" | "registered";
-export type ConnectionMode = "ask_before_changes" | "accept_edits" | "full_access";
+export type ConnectionMode = "ask_before_changes" | "accept_edits" | "auto" | "full_access";
 
 export interface ConnectionAgent {
   /** The agent registry's id, or null for an agent it doesn't know. */

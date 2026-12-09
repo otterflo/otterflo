@@ -125,7 +125,7 @@ export class RunDto {
 
   @ApiProperty({
     enum: RUN_MODES,
-    description: 'How much the agent may do without asking, on top of the tool rules: Ask before changes, Accept edits or Full access.',
+    description: 'How much the agent may do without asking, on top of the tool rules: Ask before changes, Accept edits, Auto (the default) or Full access.',
   })
   mode: RunMode;
 

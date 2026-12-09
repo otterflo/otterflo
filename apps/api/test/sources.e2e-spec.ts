@@ -262,7 +262,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     await outsider.agent.get(`/v1/plugins/databases/${sourceId}`).expect(404);
   });
 
-  it("serves an agent run through the MCP tools as the run's person, and asks before a query", async () => {
+  it("serves an agent run through the MCP tools as the run's person, and runs a query, or asks first under an Ask", async () => {
     const chat = (await rowan.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Invoices' }).expect(201)).body as Json;
     const runId = (await rowan.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Who are our contacts?', agent: { id: 'otterflo' } }).expect(201)).body
       .runId as string;
@@ -279,13 +279,17 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
 
     const listed = text(await client.callTool({ name: 'list_sources', arguments: {} }));
     expect(listed.sources).toEqual([
-      { id: sourceId, name: demo.name, kind: 'postgres', folder: demo.folder, status: 'ready', tables: 6, audience: 'Finance' },
+      { id: sourceId, name: demo.name, kind: 'postgres', folder: demo.folder, status: 'ready', tables: 6, audience: 'Finance', url: expect.any(String) },
       expect.objectContaining({ name: 'Writer', status: 'warning' }),
     ]);
     const described = text(await client.callTool({ name: 'describe_source', arguments: { source: demo.name, table: 'contacts' } }));
     expect(described.table.columns.map((column: Json) => column.name)).not.toContain('phone');
 
-    // query_source asks by default: the card goes to Rowan, the run's person.
+    // query_source runs by default (Auto): it only reads, and the masks hold.
+    const ran = text(await client.callTool({ name: 'query_source', arguments: { source: demo.name, sql: 'SELECT id, email FROM contacts ORDER BY id LIMIT 1' } }));
+    expect(ran.rows).toEqual([[1, 'a•••@quillfeathersystems.example']]);
+    // With Rowan's own Ask for it, the card goes to Rowan, the run's person.
+    await rowan.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'query_source', rule: 'ask', personal: true }).expect(200);
     const held = client.callTool({ name: 'query_source', arguments: { source: demo.name, sql: 'SELECT id, email FROM contacts ORDER BY id LIMIT 1' } });
     const card = await eventually(async () =>
       ((await rowan.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((approval) => approval.runId === runId),
@@ -301,6 +305,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
       content: [{ type: 'text', text: 'No source named Somewhere else here. Use list_sources to see the ones you can query.' }],
     });
     await rowan.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await rowan.agent.delete(`/v1/workspaces/${ws}/tool-rules/query_source?personal=true`).expect(204);
   });
 
   it('adds the demo source to a workspace with the dev helper', async () => {

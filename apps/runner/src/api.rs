@@ -362,6 +362,10 @@ pub struct RemoteGitRun {
     /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None: no rule, so Allowed.
     #[serde(default)]
     pub git_push: Option<String>,
+    /// The run's rule for `git_force_push`, for a push that rewrites the branch: `allowed`, `ask`
+    /// or `off`; None: no rule, so Ask (an older API sends none).
+    #[serde(default)]
+    pub git_force_push: Option<String>,
     /// A helper's scope, as its context's `swarm.helper.scope` has it (contracts/github.md,
     /// "Agents a run starts"): the proxy holds its pushes to it. None for any other run.
     #[serde(default)]
@@ -386,6 +390,7 @@ impl std::fmt::Debug for RemoteGitRun {
             .field("run_id", &self.run_id)
             .field("runner_id", &self.runner_id)
             .field("git_push", &self.git_push)
+            .field("git_force_push", &self.git_force_push)
             .field("helper_scope", &self.helper_scope)
             .field("repos", &self.repos)
             .finish()

@@ -52,6 +52,7 @@ import { PlanLine, WorkLineView } from "./work-line";
 import { planText, runPieces, runStatusLine } from "./work-lines";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
+import { DoneLine } from "@/features/runs/done-line";
 import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
 import { startPieceIndex } from "@/features/swarms/reports";
@@ -220,6 +221,8 @@ export function RunView({
               if (block.hidden) return <HiddenAnswer key={piece.key} sources={block.hidden} dataSources={block.hiddenDataSources} plugins={block.hiddenPlugins} />;
               return <ChatMarkdown key={piece.key} text={block.text} />;
             }
+            // What it did on its own that can be undone: Undo is for the person it works for, as cards are.
+            if (piece.kind === "done") return <DoneLine key={piece.key} action={piece.action} canUndo={forViewer} />;
             const approval = run.approvals[piece.approvalId];
             if (!approval) return null;
             return (

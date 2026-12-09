@@ -11,8 +11,20 @@ export type PluginRule = (typeof PLUGIN_RULES)[number];
 export const isAbility = (value: unknown): value is AbilityId => typeof value === 'string' && (ABILITY_IDS as readonly string[]).includes(value);
 export const isPluginRule = (value: unknown): value is PluginRule => typeof value === 'string' && (PLUGIN_RULES as readonly string[]).includes(value);
 
-/** The rule an ability has with none set: reads run, changes ask. */
-export const defaultAbilityRule = (ability: AbilityId): PluginRule => (ability === 'read' ? 'allowed' : 'ask');
+/**
+ * Abilities that change an account but run with no rule set (decided 2026-12-08, contracts/plugins.md,
+ * "Rules"): a draft stays in the mailbox until a person sends it, and organizing (labels, archive,
+ * moves) can be put back. Sending, posting, messages, other changes, deletes, refunds and spend ask.
+ */
+export const AUTO_ABILITIES: ReadonlySet<AbilityId> = new Set(['draft', 'organize']);
+
+/**
+ * The rule an ability has with none set: reads run, drafts and organizing run, other changes ask.
+ * `strict`: the caller's mode is Ask before changes or Accept edits, where every change with no
+ * rule of its own asks, as it did before Auto.
+ */
+export const defaultAbilityRule = (ability: AbilityId, strict = false): PluginRule =>
+  ability === 'read' || (!strict && AUTO_ABILITIES.has(ability)) ? 'allowed' : 'ask';
 
 /** The rules an ability takes: money for ads never moves without a person. */
 export const abilityTakes = (ability: AbilityId): PluginRule[] => (ability === 'spend' ? ['ask', 'off'] : [...PLUGIN_RULES]);

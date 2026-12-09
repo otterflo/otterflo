@@ -110,13 +110,21 @@ export function macModelFor(harness: string | null | undefined): RunModel {
 }
 
 /**
- * How much a run may do without asking, on top of the workspace's tool rules: Ask before
- * changes (the default), Accept edits or Full access. The sandbox's approval presets
- * (apps/runner/src/rules.rs) use the same names with dashes.
+ * How much a run may do without asking, on top of the workspace's tool rules, from least to
+ * most: Ask before changes (asks before every change), Accept edits (file, task and code edits
+ * run), Auto (the default: changes that can be undone run, the rest asks) or Full access
+ * (contracts/agent-runs.md, "Run modes"). A workspace's cap compares modes in this order.
  */
-export const RUN_MODES = ['ask_before_changes', 'accept_edits', 'full_access'] as const;
+export const RUN_MODES = ['ask_before_changes', 'accept_edits', 'auto', 'full_access'] as const;
 export type RunMode = (typeof RUN_MODES)[number];
-export const DEFAULT_RUN_MODE: RunMode = 'ask_before_changes';
+export const DEFAULT_RUN_MODE: RunMode = 'auto';
+/** How screens and errors name each mode. */
+export const MODE_NAMES: Record<RunMode, string> = {
+  ask_before_changes: 'Ask before changes',
+  accept_edits: 'Accept edits',
+  auto: 'Auto',
+  full_access: 'Full access',
+};
 /** The highest mode a workspace allows unless an owner or admin lowers it (`maxRunMode`). */
 export const MAX_RUN_MODE: RunMode = 'full_access';
 
