@@ -97,6 +97,7 @@ export class SkillsService {
   async toDtos(reader: SkillReader, slug: string, rows: ReadSkill[]): Promise<SkillDto[]> {
     const sources = await this.sources(rows.map((row) => row.id));
     const former = await this.formerMembers(reader.workspaceId, [...sources.values()].map((source) => source.by?.userId ?? ''));
+    const canEdit = await this.reader.editor(reader);
     const out: SkillDto[] = [];
     for (const row of rows) {
       const source = sources.get(row.id);
@@ -128,7 +129,7 @@ export class SkillsService {
         updatedAt: new Date(row.updatedAt).toISOString(),
         updatedBy: row.updatedBy,
         url: this.url(slug, row),
-        canEdit: await this.reader.canEdit(reader, row),
+        canEdit: canEdit(row),
         problem: row.problem ?? (row.description ? null : 'No description: agents never see it in their list. Say the job and when it comes up.'),
       });
     }

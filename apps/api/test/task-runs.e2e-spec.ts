@@ -476,6 +476,9 @@ describe('agents working on tasks (e2e)', () => {
       create_routine: 'ask',
       update_routine: 'ask',
       update_instructions: 'ask',
+      // Memory's and skills' saves, Auto like every change that can be undone (contracts/memory.md, contracts/skills.md).
+      remember: 'ask',
+      save_skill: 'ask',
       comment_on_pull_request: 'ask',
       read: 'allowed',
       webfetch: 'off',

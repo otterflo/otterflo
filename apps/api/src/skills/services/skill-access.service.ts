@@ -134,6 +134,17 @@ export class SkillAccessService {
     return (await this.read(reader, { ...options, ids: [skillId] }))[0] ?? null;
   }
 
+  /** Whether the reader may change each skill, read once for many (a list's rows). */
+  async editor(reader: SkillReader): Promise<(skill: Pick<SkillRow, 'scope' | 'rootId' | 'userId'>) => boolean> {
+    const roles: Array<{ role: string }> = await this.db.query(`SELECT "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [reader.workspaceId, reader.userId]);
+    const role = roles[0]?.role ?? '';
+    if (!role) return () => false;
+    const admin = role.includes('owner') || role.includes('admin');
+    const access = await this.shareRoots.accessOf(reader.workspaceId, reader.userId);
+    return (skill) =>
+      skill.scope === 'workspace' ? admin : skill.scope === 'personal' ? skill.userId === reader.userId : !!skill.rootId && (access.all || access.roots.has(skill.rootId));
+  }
+
   /** Whether the reader may change a skill: who can edit its folder (owners and admins for the workspace's own). */
   async canEdit(reader: SkillReader, skill: Pick<SkillRow, 'scope' | 'rootId' | 'userId'>): Promise<boolean> {
     const roles: Array<{ role: string }> = await this.db.query(`SELECT "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [reader.workspaceId, reader.userId]);
