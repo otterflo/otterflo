@@ -4,6 +4,10 @@ import type { DataSource, Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { providerName } from '../../plugins/services/plugin-accounts.service.js';
+import { teamFolderOf } from '../../sharing/lib/step-places.js';
+import { ownAccountSentence, sharedWriteDetails } from '../../sharing/lib/shared-writes.js';
+import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
@@ -35,6 +39,12 @@ export interface RunPluginScope {
  * folder's share root. A task run's app accounts are worked out at the same moment and kept in
  * the same row (contracts/plugins.md, "Task runs").
  */
+/** A task run's save-back card, while its storage tokens can't write (RunStorageService.sharedWritesOf). */
+export interface SharedWrites {
+  title: string;
+  details: string;
+}
+
 @Injectable()
 export class RunStorageService {
   private readonly logger = new Logger(RunStorageService.name);
@@ -49,6 +59,7 @@ export class RunStorageService {
     private readonly storageAccess: StorageAccessService,
     private readonly shareRoots: ShareRootsService,
     private readonly pluginUses: PluginUsesService,
+    private readonly ownAccounts: OwnAccountUsesService,
   ) {}
 
   /**
@@ -59,7 +70,7 @@ export class RunStorageService {
    * (contracts/run-locations.md, "The workspace's files there"); any other copies a task run's
    * folder in: its share root only, and none for a chat run (`400`).
    */
-  async storageToken(runId: string, { remote = false }: { remote?: boolean } = {}): Promise<{ token: string; expiresAt: Date }> {
+  async storageToken(runId: string, { remote = false }: { remote?: boolean } = {}): Promise<{ token: string; expiresAt: Date; sharedWrites?: SharedWrites }> {
     const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
     if (!run) throw notFound('Run not found.');
     if (run.finishedAt) throw conflict('This run has ended, so it gets no more storage tokens.');
@@ -76,17 +87,37 @@ export class RunStorageService {
       if (!run.taskId) throw notFound('This run has no task, so it has no folder to work in.');
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
       if (!folder) throw notFound(`${run.taskId}'s file was not found, so the run has no folder to work in.`);
+      // A run that used its person's own account writes its folder only once they allow it (its save-back's card).
+      const sharedWrites = await this.sharedWritesOf(run, folder.path);
       const options = copies
-        ? { onlyRoots: [folder.rootId], writeRoots: [folder.rootId] }
-        : runTokenOptions(run, { taskRoot: folder.rootId, narrowing: await this.narrowingFor(run, folder) });
+        ? { onlyRoots: [folder.rootId], writeRoots: sharedWrites ? [] : [folder.rootId] }
+        : { ...runTokenOptions(run, { taskRoot: folder.rootId, narrowing: await this.narrowingFor(run, folder) }), ...(sharedWrites ? { writeRoots: [] } : {}) };
       const issued = await this.storageAccess.issue(actor, run.workspaceId, agent, { ...options, runId: run.id });
       if (!allows(issued.roots, folder.rootId, 'read')) throw forbidden(`${displayName(actor)} can no longer reach ${folder.path}.`);
-      return { token: issued.token, expiresAt: issued.expiresAt };
+      return { token: issued.token, expiresAt: issued.expiresAt, ...(sharedWrites ? { sharedWrites } : {}) };
     }
     const narrowing = await this.narrowingFor(run);
     const options = runTokenOptions(run, { narrowing });
     const issued = await this.storageAccess.issue(actor, run.workspaceId, agent, { ...options, runId: run.id });
     return { token: issued.token, expiresAt: issued.expiresAt };
+  }
+
+  /**
+   * The card's words when a task run used its person's own account and nobody has allowed its
+   * changes where others read them yet (decided 2026-12-08: sharing someone's private context with
+   * others asks first, sharing/lib/shared-writes.ts); null otherwise. While it is set, the run's
+   * storage tokens carry no `write`: the runner asks with these words before its save-back
+   * (`save_shared`), and a token after the person allows it writes again.
+   */
+  async sharedWritesOf(run: Pick<Run, 'id' | 'agent'>, folderPath: string): Promise<SharedWrites | null> {
+    const used = await this.ownAccounts.ofRun(run.id);
+    if (!used.length || (await this.ownAccounts.sharedWritesAllowed(run.id))) return null;
+    const place = teamFolderOf(folderPath) ?? folderPath;
+    const title = `Save ${run.agent.name}'s changes in ${place}?`;
+    return {
+      title: title.length > 80 ? `${title.slice(0, 79)}…` : title,
+      details: sharedWriteDetails(ownAccountSentence(used, providerName), `Saving them in ${folderPath} would show that to everyone who can open it.`),
+    };
   }
 
   private async mountsView(runnerId: string): Promise<boolean> {
