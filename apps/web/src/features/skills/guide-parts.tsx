@@ -25,7 +25,7 @@ import { canManageWorkspace } from "@/features/settings/permissions";
 import { recentSkillsQuery, skillPartsQuery, skillQuery, skillsClient, useSkillsSettle } from "./api";
 import { budgetLine, frontMatterLines, inList, LIST_MAX, listLine, tokensOf } from "./agents-list";
 import { ImportDialog } from "./import-dialog";
-import { authorName, lastUsed, skillsFor, usageLine } from "./model";
+import { authorName, lastUsed, skillsFor, skillTarget, usageLine } from "./model";
 import { SourceMark, StateChip } from "./skill-bits";
 import { SkillIcon } from "./skill-icon";
 import type { Skill, SkillChange, SkillPart, SkillTarget } from "./types";
@@ -131,7 +131,7 @@ export function PartSkills({
 /** One skill: its title, when agents use it, how often they did, where it came from, its state, and Edit. */
 function SkillRow({ skill, size }: { skill: Skill; size: GuideGroupSize }) {
   const edit = (
-    <Link {...at.skill(skill)} className="shrink-0 text-[13px] font-medium text-link outline-none hover:underline focus-visible:underline">
+    <Link {...skillTarget(skill)} className="shrink-0 text-[13px] font-medium text-link outline-none hover:underline focus-visible:underline">
       Edit
     </Link>
   );
@@ -139,7 +139,7 @@ function SkillRow({ skill, size }: { skill: Skill; size: GuideGroupSize }) {
     return (
       <div className="flex flex-col gap-0.5 rounded-md pt-1.5 pr-1.5 pb-2 pl-6.5">
         <div className="flex min-w-0 items-center gap-2">
-          <Link {...at.skill(skill)} className="min-w-0 truncate text-sm font-medium text-foreground outline-none hover:underline focus-visible:underline">
+          <Link {...skillTarget(skill)} className="min-w-0 truncate text-sm font-medium text-foreground outline-none hover:underline focus-visible:underline">
             {skill.title}
           </Link>
           <StateChip skill={skill} />
@@ -159,7 +159,7 @@ function SkillRow({ skill, size }: { skill: Skill; size: GuideGroupSize }) {
     <div className="flex min-w-0 items-center gap-3.5 rounded-md py-2 pr-2 pl-7 hover:bg-sidebar">
       <div className="flex min-w-0 flex-1 flex-col gap-px">
         <div className="flex min-w-0 items-center gap-2">
-          <Link {...at.skill(skill)} className="min-w-0 truncate text-sm font-medium text-foreground outline-none hover:underline focus-visible:underline">
+          <Link {...skillTarget(skill)} className="min-w-0 truncate text-sm font-medium text-foreground outline-none hover:underline focus-visible:underline">
             {skill.title}
           </Link>
           <StateChip skill={skill} />
@@ -209,7 +209,7 @@ function RecentlyChanged({ workspaceId, changes, size }: { workspaceId: string; 
             </>
           ) : null}
           <span className="text-xs text-muted-foreground">·</span>
-          <Link {...at.skill(change.skill)} className="text-[13px] font-medium text-link outline-none hover:underline focus-visible:underline">
+          <Link {...skillTarget(change.skill)} className="text-[13px] font-medium text-link outline-none hover:underline focus-visible:underline">
             Open
           </Link>
         </div>

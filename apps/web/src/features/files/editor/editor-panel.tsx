@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
   AlertDialog,
@@ -46,7 +46,7 @@ import { DesignView } from "@/features/design/design-view";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
-import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from "../display-name";
+import { currentPath, displayName, fileRole, isDesignNode, isSkillNode, isTaskFilePath } from "../display-name";
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { tabHints } from "../tabs";
@@ -85,6 +85,9 @@ import { cycleTab } from "../tabs";
 import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
+
+/** A skill's page in its tab (features/skills), loaded when one opens. */
+const SkillTab = lazy(() => import("@/features/skills/skill-tab").then((module) => ({ default: module.SkillTab })));
 
 // Autosave's timing lives in ./autosave, which the design canvas shares.
 export { retryDelay } from "./autosave";
@@ -249,7 +252,7 @@ export function EditorPanel({
           const hint = hints.get(id);
           const label = hint ? `${name} — ${hint}` : name;
           // Who else has it open (the live view): faces before the tab's own signal.
-          const faces = tab.kind === "file" || isDesignNode(tab, state) ? <NodeFaces nodeId={id} edgeClassName={id === activeId ? "border-background" : "border-sidebar"} /> : null;
+          const faces = tab.kind === "file" || isDesignNode(tab, state) || isSkillNode(tab, state) ? <NodeFaces nodeId={id} edgeClassName={id === activeId ? "border-background" : "border-sidebar"} /> : null;
           return wrap(
             <FileTab
               active={id === activeId}
@@ -307,6 +310,11 @@ export function EditorPanel({
           ) : node && session && isDesignNode(node, state) ? (
             // A design opens in its editor here, beside the tree; Open in Design shows it full width (contracts/design.md, "Where a design opens").
             <DesignView key={node.id} node={node} onOpenInDesign={() => void navigate(at.design(node))} />
+          ) : node && session && isSkillNode(node, state) ? (
+            // A skill opens as its page here, beside the chat (contracts/skills.md, "The skill page").
+            <Suspense fallback={<ContentSkeleton />}>
+              <SkillTab key={node.id} node={node} />
+            </Suspense>
           ) : node && session && node.kind === "folder" && !isDesignNode(node, state) ? (
             // A folder opens in a tab only as a brand kit: its Kit view (W107, features/design/brand-kit).
             <KitFolderView key={node.id} node={node} />

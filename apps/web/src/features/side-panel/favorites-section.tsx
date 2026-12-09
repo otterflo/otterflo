@@ -104,13 +104,9 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
     }
     const node = getNode(state, item.id);
     if (!node) return;
-    if (node.kind === "file" || fileRole(node, state) === "design") {
+    // A design and a skill open as one item, in a tab, as a file does.
+    if (node.kind === "file" || fileRole(node, state) === "design" || fileRole(node, state) === "skill") {
       fileActions.open(node.id);
-      return;
-    }
-    // A skill opens its page (contracts/skills.md, "The skill page").
-    if (fileRole(node, state) === "skill") {
-      void navigate(at.skill({ id: node.id, name: node.name }));
       return;
     }
     // A folder (a project too) opens in its teamspace's tree, shown and selected.

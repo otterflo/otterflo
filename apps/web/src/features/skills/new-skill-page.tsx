@@ -6,20 +6,23 @@ import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
+import { useTreeState } from "@/lib/storage/workspace-storage";
 import { skillsClient, useSkillsSettle } from "./api";
+import { markNewSkill } from "./new-skills";
 import { SKILL_TEMPLATE } from "./model";
 import { defaultPlace } from "./places";
 import type { NewSkillSearch } from "./search";
 import { useSkillPlaces } from "./skill-bits";
-import { SkillSkeleton } from "./skill-page";
+import { SkillSkeleton, skillTabTarget } from "./skill-page";
 import { untitledTitle } from "./start-from";
 import type { Skill } from "./types";
 
 /*
  * New skill (contracts/skills.md, "By hand"; the founder, 2026-12-08: "works like New doc"): it
  * makes "Untitled skill" at once, where the person started (a teamspace's Skills, How we work,
- * Private; else their first teamspace), with a light template, and opens its page with the title
- * selected. Everything after that is the skill page's: typing saves, as in a doc.
+ * Private; else their first teamspace), with a light template, and opens it as a tab in Home's
+ * workbench beside the chat, its title selected, once the tree has its folder. Everything after
+ * that is the skill page's: typing saves, as in a doc.
  */
 
 const ATTEMPTS = 8;
@@ -34,6 +37,21 @@ export function NewSkillPage() {
   const started = useRef(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const tree = useTreeState();
+  // The skill just made, waiting for the tree to show its folder.
+  const [made, setMade] = useState<Skill | null>(null);
+
+  useEffect(() => {
+    if (!made) return;
+    const tab = skillTabTarget(tree, made.id);
+    if (tab) {
+      void navigate({ ...tab, replace: true });
+      return;
+    }
+    // Its folder is on its way through the change feed; if it doesn't come, the skill's own page.
+    const late = setTimeout(() => void navigate({ ...at.skill(made), search: { new: 1 }, replace: true }), 6000);
+    return () => clearTimeout(late);
+  }, [made, tree, navigate]);
 
   useEffect(() => {
     // Once, when it knows where it can go (StrictMode runs effects twice: the ref keeps it to one skill).
@@ -54,7 +72,10 @@ export function NewSkillPage() {
       }
       if (!made) return setFailed("There are many untitled skills there already. Name one of them first.");
       settle();
-      void navigate({ ...at.skill(made), search: { new: 1 }, replace: true });
+      markNewSkill(made.id);
+      // The workspace's own skills have no folder: their own page. Others open as a tab (above).
+      if (made.scope === "workspace") void navigate({ ...at.skill(made), search: { new: 1 }, replace: true });
+      else setMade(made);
     })();
   }, [teams.data, places, search, workspace.id, navigate, settle, attempt]);
 

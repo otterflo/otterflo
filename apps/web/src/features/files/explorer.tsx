@@ -264,10 +264,9 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       actions.open(node.id, { preview });
       return;
     }
-    // A skill opens its page (contracts/skills.md, "The skill page"); its files are there.
+    // A skill is a folder that opens as one item too: its page, in a tab beside the chat (contracts/skills.md, "The skill page").
     if (isSkillNode(node, state)) {
-      store.select(node.id);
-      void navigate(at.skill({ id: node.id, name: node.name }));
+      actions.open(node.id, { preview });
       return;
     }
     if (node.kind === "folder") {

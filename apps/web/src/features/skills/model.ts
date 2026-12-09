@@ -3,6 +3,7 @@
  * name Otterflo makes from a title, where a skill lives, how often it was used, where it came
  * from, its state chip, and the SKILL.md a new skill becomes.
  */
+import { at, type Target } from "@/lib/links";
 import { timeAgo } from "@/features/chats/format";
 import type { Skill, SkillAuthor, SkillPart, SkillScope, SkillSource, SkillTarget } from "./types";
 
@@ -221,3 +222,12 @@ export function isUntitledTitle(title: string): boolean {
 
 /** A new skill's light start: the steps, and what to check before it goes out, as ordinary text. */
 export const SKILL_TEMPLATE = "## Steps\n\n1. Start from …\n2. Then …\n\n## Before it goes out\n\n- Check …\n";
+
+/**
+ * Where a skill opens: a skill in a folder (a teamspace's, a project's, Private's) is a tab in
+ * Home's workbench at its folder's file address, beside the chat, as a design is; the workspace's
+ * own skills, stored by Otterflo with no folder, open on their own page.
+ */
+export function skillTarget(skill: Pick<Skill, "id" | "name" | "scope"> & { title?: string | null }): Target {
+  return skill.scope === "workspace" ? at.skill(skill) : at.file({ id: skill.id, name: skill.title ?? skill.name });
+}

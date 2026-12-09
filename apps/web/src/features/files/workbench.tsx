@@ -16,7 +16,7 @@ import { isMapTab } from "@/features/workspace-map/map-tab";
 import { isCodeTab } from "@/features/github/format";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import { useDesignFocus } from "@/features/design/design-focus";
-import { isDesignNode } from "./display-name";
+import { isDesignNode, isSkillNode } from "./display-name";
 import type { ChatPanelFile } from "@/shell/slots";
 import { useRegisterLayout, type LayoutPreset, type PanelControl } from "@/shell/layout-store";
 import { useShellSlot } from "@/shell/slots";
@@ -283,7 +283,7 @@ export function FilesWorkbench() {
     }
     if (!first && linked === files.tabs.active) return;
     // A file or a design as itself: a file inside a design too, raw (the problem bar's link to a broken one).
-    if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state)) actions.show(linked);
+    if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state) || isSkillNode(linkedNode, state)) actions.show(linked);
     else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
@@ -308,7 +308,8 @@ export function FilesWorkbench() {
   const focus = useDesignFocus(active && isDesignNode(active, state) ? active.id : null);
   const activeFile = useMemo<ChatPanelFile | null>(
     () =>
-      active && (active.kind === "file" || isDesignNode(active, state))
+      // A skill's tab offers the skill as the chat's context, as a file's does ("Launch email").
+      active && (active.kind === "file" || isDesignNode(active, state) || isSkillNode(active, state))
         ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null, detail: focus?.label ?? null }
         : null,
     [active, state, focus?.label],

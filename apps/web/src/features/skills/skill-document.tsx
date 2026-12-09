@@ -34,7 +34,7 @@ import { isMyFilesRoot } from "@/features/files/my-files";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { skillsClient, skillUsesQuery, skillVersionsQuery, useSkillsSettle } from "./api";
 import { ImportDialog } from "./import-dialog";
-import { descriptionHint, droppedKeysLine, isUntitledTitle, lastUsed, sourceLine, usageLine } from "./model";
+import { descriptionHint, droppedKeysLine, isUntitledTitle, lastUsed, skillTarget, sourceLine, usageLine } from "./model";
 import { recentChats } from "./start-from";
 import { AuthorMark, useSkillPlaces, WhereMark } from "./skill-bits";
 import { SkillIcon } from "./skill-icon";
@@ -647,7 +647,7 @@ function StartFrom({ workspaceId, skill }: { workspaceId: string; skill: SkillDe
             .catch(() => undefined)
             .finally(() => {
               settle();
-              void navigate(at.skill(first));
+              void navigate(skillTarget(first));
             });
         }}
       />

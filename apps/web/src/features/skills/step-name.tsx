@@ -2,9 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { skillPartsQuery } from "./api";
-import { allSkills, skillForStep } from "./model";
+import { allSkills, skillForStep, skillTarget } from "./model";
 
 /*
  * A "Used the … skill" step (contracts/skills.md, '"Used skill" steps'): its name shows the
@@ -31,7 +30,7 @@ export function SkillStepName({ input, live, fallback }: { input: Record<string,
   return (
     <span>
       {live ? "Using the " : "Used the "}
-      <Link {...at.skill(skill)} className="font-medium text-link hover:underline">
+      <Link {...skillTarget(skill)} className="font-medium text-link hover:underline">
         {skill.title}
       </Link>
       {" skill"}
