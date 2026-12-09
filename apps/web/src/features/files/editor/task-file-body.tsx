@@ -33,7 +33,9 @@ import type { BodyMode, FileBodyProps } from "./file-body";
 import { MarkdownBody } from "./markdown-body";
 
 /*
- * A task file opened from Files is the task (Paper "Web app · Editing in place", W71a–c):
+ * A task file opened from Files is the task (Paper "Web app · Editing in place", W71a–c). The
+ * task's page in Tasks is this page too, in the same editor (features/tasks/task-page.tsx), with
+ * what Tasks adds around it (`TaskPageSlots`):
  *
  * - The page (W71a): an editable title and the description in the page editor, then the task's
  *   activity under it with the comment box at its end, as on the task page. The properties are a
@@ -53,6 +55,25 @@ import { MarkdownBody } from "./markdown-body";
 
 export type SaveState = "saved" | "saving" | "unsaved";
 
+/**
+ * What the task page in Tasks adds to this page (features/tasks/task-page.tsx), so the task edits
+ * the same there as in Home: an agent's work in review above the description, the task's code,
+ * designs and folder under it, the activity with the agent picker's actions, and a footer.
+ */
+export interface TaskPageSlots {
+  /** Under the title, above the description. */
+  above?: ReactNode;
+  /** Under the description, above the activity. */
+  below?: ReactNode;
+  /** The activity in place of this page's own, given the page's scroller to follow. */
+  activity?: (scroller: RefObject<HTMLDivElement | null>) => ReactNode;
+  /** At the end of the page's column, such as a sticky footer. */
+  footer?: ReactNode;
+}
+
+/** The column the title, the description and the activity share (the page editor's, page-editor.tsx). */
+export const TASK_FILE_COLUMN = "mx-auto w-full max-w-[880px] pr-16 pl-18";
+
 export interface TaskFileBodyProps extends FileBodyProps {
   mode: BodyMode;
   workspaceId: string;
@@ -64,6 +85,8 @@ export interface TaskFileBodyProps extends FileBodyProps {
   sourceLocked?: boolean;
   /** What says so, above the raw text. */
   sourceNotice?: ReactNode;
+  /** What the task page in Tasks adds to the page; none in Home. */
+  slots?: TaskPageSlots;
 }
 
 /** "MKT-12 Draft launch emails.md" → "Draft launch emails", for a file the API hasn't read yet. */
@@ -235,6 +258,7 @@ function TaskPage({
   ownsId,
   banner,
   onPropertyChange,
+  slots,
 }: TaskFileBodyProps & {
   task: TaskSummary | undefined;
   loading: boolean;
@@ -269,13 +293,15 @@ function TaskPage({
     <div className="@container flex min-h-0 flex-1">
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
         {/* The description's own column (page-editor.tsx), so the title lines up with it. */}
-        <div className="mx-auto flex w-full max-w-[880px] shrink-0 flex-col pt-8 pr-16 pl-18">
+        <div className={cn(TASK_FILE_COLUMN, "flex shrink-0 flex-col pt-8")}>
           {banner ? <div className="pb-4">{banner}</div> : null}
-          <TaskTitle
-            title={task?.title ?? titleFromName(node.name)}
-            disabled={!canChange || busy}
-            onSave={(title) => onPropertyChange({ title })}
-          />
+          <div className="flex pb-3">
+            <TitleInput
+              title={task?.title ?? titleFromName(node.name)}
+              disabled={!canChange || busy}
+              onSave={(title) => onPropertyChange({ title })}
+            />
+          </div>
           <div className="border-b border-border pb-3.5 @3xl:hidden">
             {task ? (
               <TaskPropertyRows task={task} disabled={!canChange || busy} onChange={onPropertyChange} />
@@ -283,9 +309,10 @@ function TaskPage({
               <PropertiesPlaceholder loading={loading} failed={failed} className="py-2" />
             )}
           </div>
+          {slots?.above ? <div className="flex flex-col gap-4 pt-2 pb-4">{slots.above}</div> : null}
         </div>
         {/* With the activity under it, the description is as tall as its text. */}
-        <div className={cn("flex shrink-0 flex-col", !activityOf && "grow")}>
+        <div className={cn("flex shrink-0 flex-col", !activityOf && !slots?.below && "grow")}>
           <MarkdownBody
             node={node}
             value={description}
@@ -299,11 +326,17 @@ function TaskPage({
             followed={Boolean(activityOf)}
           />
         </div>
+        {slots?.below ? <div className={cn(TASK_FILE_COLUMN, "flex shrink-0 flex-col gap-4 pb-6")}>{slots.below}</div> : null}
         {activityOf ? (
-          <div className="mx-auto w-full max-w-[880px] shrink-0 pr-16 pb-16 pl-18">
-            <TaskFileActivity workspaceId={workspaceId} taskId={activityOf.id} runningId={activityOf.runningId} scroller={scroller} />
+          <div className={cn(TASK_FILE_COLUMN, "shrink-0 pb-16")}>
+            {slots?.activity ? (
+              slots.activity(scroller)
+            ) : (
+              <TaskFileActivity workspaceId={workspaceId} taskId={activityOf.id} runningId={activityOf.runningId} scroller={scroller} />
+            )}
           </div>
         ) : null}
+        {slots?.footer}
       </div>
       <div className="hidden w-[240px] shrink-0 overflow-y-auto border-l border-border pt-6 @3xl:block">
         {task ? (
@@ -351,8 +384,25 @@ function TaskFileActivity({
   );
 }
 
-/** The title, 28 bold, edited in place: ↵ or leaving saves (and renames the file), Esc puts it back. */
-function TaskTitle({ title, disabled, onSave }: { title: string; disabled: boolean; onSave: (title: string) => void }) {
+/**
+ * A page's title, 28 bold, edited in place: ↵ or leaving saves (a task's title renames its file,
+ * a project's name its folder), Esc puts it back. `className` sets another size (a project's header).
+ */
+export function TitleInput({
+  title,
+  disabled,
+  onSave,
+  label = "Title",
+  maxLength = 200,
+  className,
+}: {
+  title: string;
+  disabled: boolean;
+  onSave: (title: string) => void;
+  label?: string;
+  maxLength?: number;
+  className?: string;
+}) {
   const [draft, setDraft] = useState(title);
   const editing = useRef(false);
   useEffect(() => {
@@ -367,32 +417,33 @@ function TaskTitle({ title, disabled, onSave }: { title: string; disabled: boole
   };
 
   return (
-    <div className="flex pb-3">
-      <input
-        aria-label="Title"
-        value={draft}
-        readOnly={disabled}
-        maxLength={200}
-        onFocus={() => {
-          editing.current = true;
-        }}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.currentTarget.blur();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            editing.current = false;
-            setDraft(title);
-            requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
-          }
-        }}
-        className="w-full min-w-0 rounded-md bg-transparent text-[28px] leading-9 font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground read-only:cursor-default"
-        placeholder="Untitled"
-      />
-    </div>
+    <input
+      aria-label={label}
+      value={draft}
+      readOnly={disabled}
+      maxLength={maxLength}
+      onFocus={() => {
+        editing.current = true;
+      }}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          editing.current = false;
+          setDraft(title);
+          requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
+        }
+      }}
+      className={cn(
+        "w-full min-w-0 rounded-md bg-transparent text-[28px] leading-9 font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground read-only:cursor-default",
+        className,
+      )}
+      placeholder="Untitled"
+    />
   );
 }
 
