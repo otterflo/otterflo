@@ -109,6 +109,8 @@ interface Applied {
 
 /** The `run_roots` ref of what a run's workspace view touched (`view.roots`). */
 export const VIEW_ROOTS_REF = 'workspace-view';
+/** The `run_roots` ref of what a run's `recall` returned (`recall.used`, contracts/memory.md, "Hidden parts"). */
+export const RECALL_USE_REF = 'recall';
 
 /** A chat run: its steps record the share roots they use, for its chat's hidden parts. */
 const isChatRun = (run: Run) => run.kind === 'chat' && !!run.chatId;
@@ -505,14 +507,16 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           // `source_uses`: the data sources it looked at, as which audience, at its steps and in its calls;
           // `plugin_uses`: the app accounts its calls picked and its write cards named (contracts/chat-sharing.md, "Plugins").
           const saved = await client.query<{ id: string }>(
-            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source_roots", "source_uses", "plugin_uses")
+            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source_roots", "source_uses", "plugin_uses", "source_chats")
              VALUES ($1, 'assistant', $2, '[]', $3, $4, $5, $6,
                (SELECT COALESCE(array_agg(DISTINCT u."root"), '{}') FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $6),
                (SELECT COALESCE(array_agg(DISTINCT k."key"), '{}') FROM (
                   SELECT unnest(rr."sources") AS "key" FROM "run_roots" rr WHERE rr."run_id" = $6
                   UNION SELECT c."source_id"::text || ':' || c."audience_key" || ':' || c."levels_id" FROM "run_source_calls" c WHERE c."run_id" = $6
                 ) k),
-               ${PLUGIN_USES_SQL.replaceAll('$RUN', '$6')})
+               ${PLUGIN_USES_SQL.replaceAll('$RUN', '$6')},
+               -- The chats a recall returned messages from, before this message (contracts/memory.md, "Hidden parts").
+               (SELECT COALESCE(array_agg(DISTINCT c."chat"), '{}') FROM "run_roots" rr, unnest(rr."chats") AS c("chat") WHERE rr."run_id" = $6))
              RETURNING "id"`,
             [run.chatId, text, person.name, JSON.stringify({ id: run.agent.id, name: run.agent.name }), run.startedBy, run.id],
           );
@@ -582,6 +586,18 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return {
           data: { accounts },
           after: (seq) => this.recordRoots(client, run.id, seq, 'step', PLUGIN_USE_REF, { roots: [], sources: null, plugins: { accounts, unplaced: false } }),
+        };
+      }
+      case 'recall.used': {
+        // What a run's `recall` returned, from the MCP server (contracts/memory.md, "Hidden parts"):
+        // the share roots of its memories and history, recorded as a step named `recall`, and the
+        // chats its messages came from, which the run's later messages record. Never sent to clients.
+        const roots = cleanViewRoots(data.roots) ?? [];
+        const chats = cleanChats(data.chats);
+        if (!roots.length && !chats.length) return null;
+        return {
+          data: { roots, chats },
+          after: (seq) => this.recordRoots(client, run.id, seq, 'step', RECALL_USE_REF, { roots, sources: null }, chats),
         };
       }
       case 'step.finished': {
@@ -810,13 +826,13 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   }
 
   /** Records the share roots, data sources and app accounts a chat run's step or approval card used (none: nothing recorded). */
-  private async recordRoots(client: pg.Client, runId: string, seq: number, kind: RunRootKind, ref: string, used: StepUse): Promise<void> {
+  private async recordRoots(client: pg.Client, runId: string, seq: number, kind: RunRootKind, ref: string, used: StepUse, chats: readonly string[] = []): Promise<void> {
     const sources = (used.sources?.uses ?? []).map(useKey);
     const plugins = used.plugins?.accounts ?? [];
-    if (!used.roots.length && !sources.length && !plugins.length) return;
+    if (!used.roots.length && !sources.length && !plugins.length && !chats.length) return;
     await client.query(
-      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots", "sources", "plugins") VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
-      [runId, seq, kind, ref, used.roots, sources, plugins],
+      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots", "sources", "plugins", "chats") VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
+      [runId, seq, kind, ref, used.roots, sources, plugins, chats],
     );
   }
 
@@ -833,7 +849,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     attachments: Array<{ nodeId: string; rootId: string }>,
   ): Promise<{ id: string; roots: string[] }> {
     const saved = await client.query<{ id: string; source_roots: string[] }>(
-      `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source", "model", "source_roots", "source_uses", "plugin_uses")
+      `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source", "model", "source_roots", "source_uses", "plugin_uses", "source_chats")
        VALUES ($1, 'assistant', $2, $3, $4, $5, $6, $7, $8, $9,
          (SELECT COALESCE(array_agg(DISTINCT x."root"), '{}') FROM (
             SELECT u."root" FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $7
@@ -844,7 +860,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
             UNION SELECT c."source_id"::text || ':' || c."audience_key" || ':' || c."levels_id" FROM "run_source_calls" c WHERE c."run_id" = $7
           ) k),
          -- The app accounts its run's calls picked before it, as an agent's message records them.
-         ${PLUGIN_USES_SQL.replaceAll('$RUN', '$7')})
+         ${PLUGIN_USES_SQL.replaceAll('$RUN', '$7')},
+         -- The chats a recall returned messages from, before this post (contracts/memory.md, "Hidden parts").
+         (SELECT COALESCE(array_agg(DISTINCT c."chat"), '{}') FROM "run_roots" rr, unnest(rr."chats") AS c("chat") WHERE rr."run_id" = $7))
        RETURNING "id", "source_roots"`,
       [
         run.chatId,
@@ -1134,6 +1152,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
  */
 const PLUGIN_USES_SQL = `(SELECT COALESCE(array_agg(DISTINCT p."account"), '{}') FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
    WHERE rr."run_id" = $RUN AND ${ACCOUNT_USE_ROWS})`;
+
+/** The chats of a `recall.used` event: at most 50 chat ids. */
+function cleanChats(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => isUuid(id)).map((id) => id.toLowerCase()))].slice(0, 50);
+}
 
 /** The accounts of a `plugin.used` event: 1 to 50 account ids. */
 function cleanAccounts(value: unknown): string[] | null {

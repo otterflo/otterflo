@@ -15,7 +15,7 @@ export const MAX_RESULTS = 50;
 export const DEFAULT_RESULTS = 20;
 
 /** Where the best hit of a result is. */
-export type MatchedIn = 'name' | 'path' | 'content' | 'title' | 'description' | 'comment' | 'message';
+export type MatchedIn = 'name' | 'path' | 'content' | 'title' | 'description' | 'comment' | 'message' | 'run';
 
 export interface SearchHit {
   kind: ResultKind;
@@ -45,6 +45,8 @@ export interface ResultText {
   hit: SearchHit;
   text: string;
   rootId: string | null;
+  /** A task run's summary: the run (contracts/memory.md, "recall"). */
+  runId?: string | null;
 }
 
 /** The best visible row of a result, as the query returns it. */
@@ -60,6 +62,7 @@ interface BestRow {
   message_id: string | null;
   comment_id: string | null;
   task_id: string | null;
+  source_id: string;
   title: string;
   path: string | null;
   body: string;
@@ -70,8 +73,8 @@ interface BestRow {
  * before anything is grouped, ranked or counted, so what a reader can't open never shapes what
  * they get:
  * - files and task files: their share root is one the reader can open;
- * - comments: the team folder their task's ID is bound to (`task_ids`), and only while a task
- *   file there holds that ID; the result is that task file;
+ * - comments and task runs' summaries: the team folder their task's ID is bound to (`task_ids`),
+ *   and only while a task file there holds that ID; the result is that task file;
  * - chat titles and messages: chats the reader created or that are shared with them. A message
  *   counts only when the reader would see it: a person's message, or an agent's message whose
  *   run used only folders the reader can open (one from before sharing, with no folders on
@@ -138,7 +141,7 @@ export class SearchQueryService {
            ORDER BY (t.node_id = ti.node_id) DESC NULLS LAST, t.node_id
            LIMIT 1
          ) own ON true
-         WHERE m.kind = 'comment' AND ($4::boolean OR ti.root_id = ANY($5::uuid[]))
+         WHERE m.kind IN ('comment', 'run') AND ($4::boolean OR ti.root_id = ANY($5::uuid[]))
          UNION ALL
          SELECT m.id, m.rank, m.updated_at, 'c:' || m.chat_id::text
          FROM matched m
@@ -170,7 +173,7 @@ export class SearchQueryService {
          SELECT DISTINCT ON (key) key, id, rank, updated_at FROM visible ORDER BY key, rank DESC, updated_at DESC, id
        )
        SELECT b.key, b.rank::text AS rank_text, to_jsonb(b.updated_at) #>> '{}' AS updated_at_text, b.updated_at,
-              d.kind, d.node_id, d.root_id, d.chat_id, d.message_id, d.comment_id, d.task_id, d.title, d.path, d.body
+              d.kind, d.node_id, d.root_id, d.chat_id, d.message_id, d.comment_id, d.task_id, d.source_id, d.title, d.path, d.body
        FROM best b JOIN search_documents d ON d.id = b.id
        WHERE $9::real IS NULL OR (b.rank, b.updated_at, b.key) < ($9::real, $10::timestamptz, $11::text)
        ORDER BY b.rank DESC, b.updated_at DESC, b.key DESC
@@ -202,7 +205,7 @@ export class SearchQueryService {
    */
   private async describe(workspaceId: string, rows: BestRow[], pattern: RegExp): Promise<ResultText[]> {
     if (!rows.length) return [];
-    const taskNodes = rows.filter((row) => row.kind === 'comment').map((row) => row.key.slice(2));
+    const taskNodes = rows.filter((row) => row.kind === 'comment' || row.kind === 'run').map((row) => row.key.slice(2));
     const nodeIds = [...new Set([...rows.map((row) => row.node_id).filter((id): id is string => !!id), ...taskNodes])];
     const chatIds = [...new Set(rows.map((row) => row.chat_id).filter((id): id is string => !!id))];
     const [tasks, teams, statuses, chats] = (await Promise.all([
@@ -260,7 +263,7 @@ export class SearchQueryService {
         );
       }
       // A file or a task file: the row itself, or for a comment the task file it is on.
-      const owner = row.kind === 'comment' ? taskByNode.get(row.key.slice(2)) : null;
+      const owner = row.kind === 'comment' || row.kind === 'run' ? taskByNode.get(row.key.slice(2)) : null;
       const nodeId = owner ? owner.node_id : row.node_id;
       const rootId = owner ? owner.root_id : row.root_id;
       const team = rootId ? teamByRoot.get(rootId) : undefined;
@@ -276,6 +279,9 @@ export class SearchQueryService {
         teamName: team?.name ?? null,
         status: kind === 'task' && nodeId ? (statusByNode.get(nodeId) ?? null) : null,
       };
+      if (row.kind === 'run') {
+        return { ...read({ ...shared, matchedIn: 'run', snippet: snippetOf(text, pattern) ?? plainSnippet(text) }, rootId), runId: row.source_id };
+      }
       if (row.kind === 'comment') {
         return read({ ...shared, commentId: row.comment_id, matchedIn: 'comment', snippet: snippetOf(text, pattern) ?? plainSnippet(text) }, rootId);
       }

@@ -87,7 +87,15 @@ export interface AnswerHold {
   worstCents: number;
   /** False for a model without a price: no budget may charge it. */
   priced: boolean;
+  /**
+   * A memory extraction's call (contracts/memory.md, "Cost"), held and settled as an answer is, in
+   * `memory_extractions`: also charged to its task's teamspace (`teamId`), as the task's runs are.
+   */
+  memory?: { teamId: string | null; chatId: string | null; taskId: string | null };
 }
+
+/** The tables background calls are held in: search answers, and memory's extraction calls. */
+export type HeldCallTable = 'search_answers' | 'memory_extractions';
 
 /** How a search answer ended, for settling it. */
 export interface AnswerOutcome {
@@ -914,7 +922,8 @@ export class LedgerService {
    */
   async holdAnswer(hold: AnswerHold): Promise<void> {
     const worst = cents(Math.max(0, hold.worstCents));
-    const charge = { userId: hold.userId, teamId: null };
+    const teamId = hold.memory?.teamId ?? null;
+    const charge = { userId: hold.userId, teamId };
     if (!hold.priced) {
       if (hold.included) {
         throw spendError('model_unpriced', `${hold.model.id} is one of this deployment's included models but has no price, so Otterflo can't keep answers inside the included allowance.`, 400, {
@@ -933,7 +942,7 @@ export class LedgerService {
     }
     const day = dayOf(new Date());
     const refused = await this.dataSource.transaction(async (tx) => {
-      const subjects = subjectsOf({ workspaceId: hold.workspaceId, userId: hold.userId, teamId: null });
+      const subjects = subjectsOf({ workspaceId: hold.workspaceId, userId: hold.userId, teamId });
       await this.lockTotals(tx, hold.workspaceId, hold.month, subjects);
       const budgets = await this.budgetsFor(hold.workspaceId, hold.month, charge, tx);
       const short = worst > 0 ? bindingBudget(budgets, worst) : null;
@@ -948,6 +957,14 @@ export class LedgerService {
         await this.addToIncluded(tx, hold.workspaceId, hold.month, day, 0, worst);
       }
       await this.addToTotals(tx, hold.workspaceId, hold.month, subjects, 0, worst);
+      if (hold.memory) {
+        await tx.query(
+          `INSERT INTO "memory_extractions" ("id", "workspace_id", "user_id", "team_id", "chat_id", "task_id", "model", "status", "month", "included", "included_day", "worst_cents", "held_cents", "priced")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'answering', $8, $9, $10, $11, $11, $12)`,
+          [hold.answerId, hold.workspaceId, hold.userId, teamId, hold.memory.chatId, hold.memory.taskId, JSON.stringify({ provider: hold.model.provider, id: hold.model.id }), hold.month, hold.included, hold.included ? day : null, worst, hold.priced],
+        );
+        return null;
+      }
       await tx.query(
         `INSERT INTO "search_answers" ("id", "workspace_id", "user_id", "parent_id", "model", "status", "month", "included", "included_day", "worst_cents", "held_cents", "priced")
          VALUES ($1, $2, $3, $4, $5, 'answering', $6, $7, $8, $9, $9, $10)`,
@@ -982,20 +999,20 @@ export class LedgerService {
    * Settles a search answer, once: charges `chargeCents` to every budget that charges it, lets go
    * of its hold, and records its counts. False when it was settled already.
    */
-  async settleAnswer(answerId: string, outcome: AnswerOutcome): Promise<boolean> {
+  async settleAnswer(answerId: string, outcome: AnswerOutcome, table: HeldCallTable = 'search_answers'): Promise<boolean> {
     if (!isUuid(answerId)) return false;
     const done = await this.dataSource.transaction(async (tx) => {
-      const rows: Array<{ workspace_id: string; user_id: string; month: string; included: boolean; included_day: string | null; held_cents: string; settled_at: Date | null }> =
+      const rows: Array<{ workspace_id: string; user_id: string; team_id: string | null; month: string; included: boolean; included_day: string | null; held_cents: string; settled_at: Date | null }> =
         await tx.query(
-          `SELECT "workspace_id", "user_id", "month"::text AS "month", "included", "included_day"::text AS "included_day", "held_cents", "settled_at"
-           FROM "search_answers" WHERE "id" = $1 FOR UPDATE`,
+          `SELECT "workspace_id", "user_id", ${table === 'memory_extractions' ? '"team_id"' : 'NULL::uuid AS "team_id"'}, "month"::text AS "month", "included", "included_day"::text AS "included_day", "held_cents", "settled_at"
+           FROM "${table}" WHERE "id" = $1 FOR UPDATE`,
           [answerId],
         );
       const row = rows[0];
       if (!row || row.settled_at) return null;
       const charge = cents(Math.max(0, outcome.chargeCents));
       const release = num(row.held_cents);
-      const subjects = subjectsOf({ workspaceId: row.workspace_id, userId: row.user_id, teamId: null });
+      const subjects = subjectsOf({ workspaceId: row.workspace_id, userId: row.user_id, teamId: row.team_id });
       if (charge > 0 || release > 0) {
         await this.lockTotals(tx, row.workspace_id, row.month, subjects);
         await this.addToTotals(tx, row.workspace_id, row.month, subjects, charge, -release);
@@ -1006,7 +1023,7 @@ export class LedgerService {
         }
       }
       await tx.query(
-        `UPDATE "search_answers" SET "status" = $2, "spent_cents" = $3, "held_cents" = 0, "cost_cents" = $4, "input_tokens" = $5, "output_tokens" = $6, "settled_at" = now()
+        `UPDATE "${table}" SET "status" = $2, "spent_cents" = $3, "held_cents" = 0, "cost_cents" = $4, "input_tokens" = $5, "output_tokens" = $6, "settled_at" = now()
          WHERE "id" = $1`,
         [answerId, outcome.status, charge, outcome.costCents === null ? null : cents(outcome.costCents), Math.max(0, Math.round(outcome.inputTokens)), Math.max(0, Math.round(outcome.outputTokens))],
       );
@@ -1014,7 +1031,7 @@ export class LedgerService {
     });
     if (!done) return false;
     if (done.charge > 0) {
-      const budgets = await this.budgetsFor(done.row.workspace_id, done.row.month, { userId: done.row.user_id, teamId: null });
+      const budgets = await this.budgetsFor(done.row.workspace_id, done.row.month, { userId: done.row.user_id, teamId: done.row.team_id });
       await this.notices.reached(done.row.workspace_id, done.row.month, budgets);
     }
     return true;
@@ -1024,17 +1041,17 @@ export class LedgerService {
    * Settles a workspace's answers left holding money (their API instance stopped while they ran):
    * those unsettled `minutes` after they started, each at its worst case. Returns how many.
    */
-  async settleStaleAnswers(workspaceId: string, minutes = 10): Promise<number> {
+  async settleStaleAnswers(workspaceId: string, minutes = 10, table: HeldCallTable = 'search_answers'): Promise<number> {
     if (!isUuid(workspaceId)) return 0;
     const rows: Array<{ id: string; worst_cents: string }> = await this.dataSource.query(
-      `SELECT "id", "worst_cents" FROM "search_answers"
+      `SELECT "id", "worst_cents" FROM "${table}"
        WHERE "workspace_id" = $1 AND "settled_at" IS NULL AND "created_at" < now() - make_interval(mins => $2)
        ORDER BY "created_at" LIMIT 50`,
       [workspaceId, minutes],
     );
     let settled = 0;
     for (const row of rows) {
-      const charged = await this.settleAnswer(row.id, { status: 'failed', chargeCents: num(row.worst_cents), costCents: null, inputTokens: 0, outputTokens: 0 });
+      const charged = await this.settleAnswer(row.id, { status: 'failed', chargeCents: num(row.worst_cents), costCents: null, inputTokens: 0, outputTokens: 0 }, table);
       if (charged) settled++;
     }
     return settled;

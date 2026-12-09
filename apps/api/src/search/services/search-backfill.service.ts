@@ -10,7 +10,7 @@ import { SearchIndexService } from './search-index.service.js';
  * The index format. A workspace backfilled with an older one is backfilled again when the API
  * starts: bump it when what is indexed, or how, changes.
  */
-export const INDEX_VERSION = 3;
+export const INDEX_VERSION = 4;
 /** The first format with the text of PDFs and Office files (contracts/documents.md, "Search"). */
 const DOCUMENTS_FROM = 2;
 /**
@@ -18,6 +18,8 @@ const DOCUMENTS_FROM = 2;
  * index"): grep_files narrows its search with the index once a workspace is backfilled with it.
  */
 export const GREP_FROM = 3;
+/** The first format with task runs' summaries, the kind `run` (contracts/memory.md, "recall"). */
+export const RUNS_FROM = 4;
 /** A backfill holds its workspace this long, and renews the lease while it works. */
 const LEASE = "interval '10 minutes'";
 const RENEW_EVERY_MS = 60_000;
@@ -35,6 +37,7 @@ export interface BackfillResult {
   messages: number;
   comments: number;
   chats: number;
+  runs: number;
 }
 
 /**
@@ -57,8 +60,15 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
     private readonly index: SearchIndexService,
     runs: RunsService,
   ) {
-    // An agent's messages are indexed when its run ends (at least once; repeating is harmless).
+    // An agent's messages are indexed when its run ends (at least once; repeating is harmless),
+    // and a task run's summary (contracts/memory.md, "recall").
     runs.onRunEnded(async (event) => {
+      if (event.kind === 'task' && isUuid(event.runId)) {
+        await this.index.indexRuns({ ids: [event.runId] }).catch((error: unknown) => {
+          if ((error as { driverError?: { code?: string } } | null)?.driverError?.code !== UNDEFINED_TABLE) throw error;
+        });
+        return;
+      }
       if (event.kind !== 'chat' || !isUuid(event.runId)) return;
       try {
         for (let after: string | null = null; ; ) {
@@ -189,6 +199,14 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
         after = page.last;
       }
 
+      let runs = 0;
+      for (let after: string | null = null; this.running; ) {
+        const page = await this.index.indexRuns({ workspaceId, after, missingOnly: !force && (state?.index_version ?? 0) >= RUNS_FROM });
+        runs += page.read;
+        if (!page.last) break;
+        after = page.last;
+      }
+
       // Stopped part way (the API is shutting down): the workspace isn't done, and is tried again.
       if (!this.running) throw new Error('The API stopped before the backfill finished.');
       await this.dataSource.query(
@@ -197,7 +215,7 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
       );
       // Every file is indexed as it was at the tree's cursor or later.
       await this.index.grepFloor(workspaceId, files.cursor, 'finish');
-      const result = { ...files, chats: chats.length, messages, comments };
+      const result = { ...files, chats: chats.length, messages, comments, runs };
       this.logger.log(
         `Search backfill of workspace ${workspaceId}: ${result.files} files (${result.failed} failed, ${result.removed} removed), ` +
           `${result.chats} chats, ${messages} messages, ${comments} comments`,

@@ -21,6 +21,8 @@ export const TOOL_GROUPS = [
   { id: 'routines', title: 'Routines' },
   { id: 'chats', title: 'Chats' },
   { id: 'instructions', title: 'Change agent instructions' },
+  // contracts/memory.md, "MCP tools".
+  { id: 'memory', title: 'Remember and recall' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
   // Pushes from runs, and pull requests from any agent (contracts/agents-anywhere.md, "GitHub tools").
@@ -127,6 +129,17 @@ export const ROUTINE_TOOLS: readonly ToolInfo[] = [
 export const INSTRUCTION_TOOLS: readonly ToolInfo[] = [
   { tool: 'get_instructions', title: 'Get instructions', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'update_instructions', title: 'Change instructions', source: 'otterflo', readOnly: false, group: 'instructions' },
+];
+
+/**
+ * The memory tools (src/memory/lib/memory-tools.ts, contracts/memory.md, "MCP tools"), for every
+ * caller. recall only reads; remember saves at once with Undo, so it runs by default too
+ * (AUTO_BY_DEFAULT: Ask before changes makes it ask, as every change). There is no forget tool:
+ * people forget.
+ */
+export const MEMORY_TOOLS: readonly ToolInfo[] = [
+  { tool: 'remember', title: 'Remember', source: 'otterflo', readOnly: false, group: 'memory' },
+  { tool: 'recall', title: 'Recall', source: 'otterflo', readOnly: true, group: 'memory' },
 ];
 
 /**
@@ -286,6 +299,7 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...ROUTINE_TOOLS,
   ...CHAT_TOOLS,
   ...INSTRUCTION_TOOLS,
+  ...MEMORY_TOOLS,
   ...SANDBOX_TOOLS,
   ...POST_TOOLS,
   ...COMMENT_TOOLS,
@@ -326,6 +340,8 @@ export const AUTO_BY_DEFAULT: readonly string[] = [
   'update_routine',
   // Each layer keeps its versions: "Changed the Guide · Undo".
   'update_instructions',
+  // Every save shows what happened, with Undo; only forgetting is destructive, and it is a person's (contracts/memory.md, "MCP tools").
+  'remember',
   'comment_on_pull_request',
 ];
 

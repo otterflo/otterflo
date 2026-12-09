@@ -135,6 +135,12 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `WORKSPACES_PER_PERSON` | unset (none) | unset: none, or `3` on hosted Otterflo. Workspaces one person may make; past it `403` with `reason: "workspace_limit"`. `0`: none |
 | `API_INSTANCE_URL` | unset (`API_INTERNAL_URL`) | unset (`API_INTERNAL_URL`). This API instance as the runner and the other API instances reach it, for the machines' sign-in terminals it holds: set it per instance when several run (no sticky routing needed: `contracts/agent-runs.md`, "Several API instances") |
 | `ROUTINE_JITTER_SECONDS` | unset (`120`) | unset (`120`). Scheduled routine firings start up to this many seconds after their slot, a fixed delay per routine (`contracts/routines.md`, "Jitter"). `0` turns it off |
+| `MEMORY_ENABLED` | unset (`true`) | unset (`true`). Memory on this server (`contracts/memory.md`, "Settings"): `false` turns off loading, the `remember` and `recall` tools, extraction and the screens; MEMORY.md files stay ordinary files |
+| `MEMORY_QUIET_MINUTES` | unset (`10`) | unset (`10`). How long a chat or task stays quiet before Otterflo reads it for memories |
+| `MEMORY_MAX_WAIT_MINUTES` | unset (`120`) | unset (`120`). The longest a chat or task waits for extraction while it keeps changing |
+| `MEMORY_LOAD_TOKENS` | unset (`1500`) | unset (`1500`). The run-start budget for memories, counted as characters ÷ 4 |
+| `MEMORY_EXTRACTIONS_PER_PERSON_PER_DAY` | unset (`40`) | unset (`40`). Extraction model calls one person's work may make a day |
+| `MEMORY_EMBEDDINGS` | unset (`off`) | unset (`off`). Embeddings for large workspaces (phase 2): `off`, `openai-compatible` or `otterflo-cloud`. Nothing reads it yet |
 | `DEV_VERIFIED_AGENTS` | unset | unset. Development only: coding agents to treat as verified, comma-separated (`codex`), so a run can start them before the registry marks them verified. Ignored when `NODE_ENV=production` |
 | `INCLUDED_MODELS_PROVIDER` | `openai-compatible` (the scripted model, below) | unset. Included models (`contracts/agent-runs.md`, "Model resolution and included models"): the provider (`anthropic`, `openai`, `google`, `mistral` or `openai-compatible`) of the models the deployment includes for workspaces without a provider of their own. Unset: none, as on a self-hosted install |
 | `INCLUDED_MODELS_API_KEY` | unset | unset. Their key. Required except for `openai-compatible`. Read from the environment only: never stored, returned, logged or sent to a remote runner |

@@ -121,6 +121,9 @@ describe('MCP server (e2e)', () => {
       // contracts/agents-anywhere.md, "Instructions": test/instructions.e2e-spec.ts covers these.
       'get_instructions',
       'update_instructions',
+      // contracts/memory.md, "MCP tools", while memory is on: test/memory-tools.e2e-spec.ts covers these.
+      'remember',
+      'recall',
       // contracts/agent-swarms.md, "The MCP tools", for a key while helpers are on: test/swarm-tools.e2e-spec.ts covers these.
       'start_helpers',
       'list_helpers',
