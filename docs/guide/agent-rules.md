@@ -37,6 +37,7 @@ Still asks you first:
 - Using a secret in a chat, and sharing a private chat's context with agents it starts.
 - An agent on your own Claude or ChatGPT plan, and anything that would cost money past a budget.
 - Tools from other MCP servers that Otterflo doesn't know.
+- Anything others can read, once the run has read one of your own accounts (your own mail or Notion, for instance, in a teamspace that uses each person's own). The card says why: "This run read Sam Taylor's own Notion. Saving /Sales/notes.md would show it to everyone who can open Sales." That covers files and designs in a teamspace, tasks and comments, a teamspace's or the workspace's Guide, shared skills, posts in a shared chat, routines, starting agents and GitHub. A coding agent's changes in its sandbox wait for your OK before they are saved. Your Private, your own memories and a chat only you read don't ask. A run that never read one of your own accounts asks for none of this.
 
 ## Done · Undo
 

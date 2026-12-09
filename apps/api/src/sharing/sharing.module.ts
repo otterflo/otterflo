@@ -12,6 +12,7 @@ import { ShareRootsService } from './services/share-roots.service.js';
 import { HelperUsesService } from './services/helper-uses.service.js';
 import { ChatUsesService } from './services/chat-uses.service.js';
 import { HelperShareCheckService } from './services/helper-share-check.service.js';
+import { OwnAccountUsesService } from './services/own-account-uses.service.js';
 import { PluginUsesService } from './services/plugin-uses.service.js';
 import { SkillStepPlaces } from './services/skill-step-places.service.js';
 import { SourceUsesService } from './services/source-uses.service.js';
@@ -26,7 +27,7 @@ import { SourceUsesService } from './services/source-uses.service.js';
 @Module({
   imports: [TypeOrmModule.forFeature([Chat, ChatMember, ChatAccessRequest]), TasksModule, WorkspacesModule],
   controllers: [AccessRequestsController],
-  providers: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService, SkillStepPlaces],
-  exports: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService, SkillStepPlaces],
+  providers: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService, SkillStepPlaces, OwnAccountUsesService],
+  exports: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService, SkillStepPlaces, OwnAccountUsesService],
 })
 export class SharingModule {}

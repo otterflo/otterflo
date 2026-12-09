@@ -20,6 +20,7 @@ import { User } from '../../users/entities/user.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { SessionDto, SessionStateReportDto } from '../dto/sessions.dto.js';
 import { AgentSession } from '../entities/agent-session.entity.js';
+import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
 import {
   expiresAt,
   keepsSessions,
@@ -65,6 +66,7 @@ export class SessionsService {
     private readonly access: WorkspaceAccessService,
     private readonly storageAccess: StorageAccessService,
     private readonly runners: RunnersService,
+    private readonly ownAccounts: OwnAccountUsesService,
     @InjectEnv() env: Env,
   ) {
     this.ttlMs = env.SESSION_TTL_HOURS * 3_600_000;
@@ -274,9 +276,13 @@ export class SessionsService {
       throw forbidden("The person this session works for is no longer a member of the workspace, so it can't act for them.");
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: session.workspaceId };
+    // Edits of a run that used its person's own account, which nobody allowed into the folder, stay
+    // unsaved here too (RunStorageService.sharedWritesOf): an eviction never writes them.
+    const held = session.lastRunId ? (await this.ownAccounts.ofRun(session.lastRunId)).length > 0 && !(await this.ownAccounts.sharedWritesAllowed(session.lastRunId)) : false;
     const access = await this.storageAccess.issue(actor, session.workspaceId, session.agent, {
       onlyRoots: [session.rootId],
       runId: session.lastRunId ?? undefined,
+      ...(held ? { writeRoots: [] } : {}),
     });
     if (!Object.keys(access.roots).length) throw forbidden(`${displayName(actor)} can no longer reach ${session.folder ?? 'the folder'}.`);
     return { token: access.token, expiresAt: access.expiresAt };

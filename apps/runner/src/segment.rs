@@ -697,6 +697,10 @@ impl Callbacks for Segment {
     async fn request_approval(&self, request: ApprovalRequest) -> Option<ApprovalDecision> {
         Segment::request_approval(self, request).await
     }
+
+    fn person_name(&self) -> Option<String> {
+        Some(self.ctx.person.name.clone())
+    }
 }
 
 #[cfg(test)]

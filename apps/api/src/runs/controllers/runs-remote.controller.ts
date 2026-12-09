@@ -12,7 +12,7 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { parseRemoteEvents, remoteEventData } from '../lib/remote-events.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
 import { type AppendedEvents, RemoteRunEventsService } from '../services/remote-run-events.service.js';
-import { RunStorageService } from '../services/run-storage.service.js';
+import { RunStorageService, type SharedWrites } from '../services/run-storage.service.js';
 import { RemoteEventMasks } from '../services/remote-event-masks.js';
 
 /**
@@ -67,8 +67,9 @@ export class RunsRemoteController {
   @Post(':runId/storage-token')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
-  storageToken(@CurrentLease() lease: LeaseContext): Promise<{ token: string; expiresAt: Date }> {
+  storageToken(@CurrentLease() lease: LeaseContext): Promise<{ token: string; expiresAt: Date; sharedWrites?: SharedWrites }> {
     // A task run's folder's root only, unless its runner mounts the workspace view (contracts/run-locations.md, "The workspace's files there").
+    // `sharedWrites` while it may not write there: the run used its person's own account (RunStorageService.sharedWritesOf).
     return this.runStorage.storageToken(lease.runId, { remote: true });
   }
 
