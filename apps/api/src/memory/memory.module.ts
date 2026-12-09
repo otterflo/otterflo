@@ -44,7 +44,10 @@ import { MemoryWriterService } from './services/memory-writer.service.js';
 
 /**
  * Memory (contracts/memory.md): the MEMORY.md files' index, kept in step with storage's change
- * events; the workspace's own file; Otterflo's saves with the audience rule; settings.
+ * events, and the workspace's own file; Otterflo's saves under the audience rule, Ask first's
+ * suggestions and the notes behind the chat lines; the REST routes; remember and recall for the
+ * MCP server; what a run loads at its start (through the agent files' MemoryLayers); and
+ * extraction, which reads chats and tasks after they go quiet.
  */
 @Module({
   imports: [
@@ -68,19 +71,14 @@ import { MemoryWriterService } from './services/memory-writer.service.js';
     TokensModule,
     MyFilesModule,
     SecretsModule,
-    // imports: rest (SharingModule, below, serves it too)
     SearchModule,
-    // imports: tools
     SharingModule,
-    // imports: loading
     // Extraction: run ends, task files, the fast model and the ledger (contracts/memory.md, "Extraction").
     RunsModule,
     TasksModule,
     SearchAnswersModule,
     SpendModule,
-    // imports: extraction
   ],
-  // controllers: rest
   controllers: [MemoryController, MemoryNotesController],
   providers: [
     MemoryStorageService,
@@ -94,14 +92,10 @@ import { MemoryWriterService } from './services/memory-writer.service.js';
     MemoryViewsService,
     MemorySuggestionsService,
     MemoryService,
-    // providers: rest
     MemoryToolsService,
-    // providers: tools
     MemoryLoadingService,
-    // providers: loading
     MemoryWindowsService,
     MemoryExtractionService,
-    // providers: extraction
   ],
   exports: [
     MemoryIndexService,
@@ -110,13 +104,9 @@ import { MemoryWriterService } from './services/memory-writer.service.js';
     MemoryWriterService,
     MemoryAudienceService,
     MemoryViewsService,
-    // exports: rest
     MemoryToolsService,
-    // exports: tools
     MemoryLoadingService,
-    // exports: loading
     MemoryExtractionService,
-    // exports: extraction
   ],
 })
 export class MemoryModule {}
