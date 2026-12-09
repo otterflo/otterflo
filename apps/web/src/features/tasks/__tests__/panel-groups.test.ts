@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tasksPanelGroups, yourProjects } from "../panel-groups";
+import { panelSelection, tasksPanelGroups, yourProjects } from "../panel-groups";
 import type { Project, TaskSummary } from "../types";
 
 const project = (id: string, teamId: string | null, name: string, extra: Partial<Project> = {}): Project => ({
@@ -47,5 +47,30 @@ describe("Tasks' side panel", () => {
   it("lists in Your projects only the active projects the person leads", () => {
     expect(yourProjects(projects, "u1").map((item) => item.id)).toEqual(["p1"]);
     expect(yourProjects(projects, "u2")).toEqual([]);
+  });
+
+  describe("highlights the row of what's in view", () => {
+    it("a task in a project: its project's row, not its teamspace's Tasks board", () => {
+      expect(panelSelection({ view: "task", taskId: "MKT-3" }, projects, { teamId: "mkt", projectId: "p1" })).toEqual({ projectId: "p1", boardTeamId: null, teamId: "mkt" });
+    });
+
+    it("a task in no project: its teamspace's Tasks board", () => {
+      expect(panelSelection({ view: "task", taskId: "MKT-1" }, projects, { teamId: "mkt", projectId: null })).toEqual({ projectId: null, boardTeamId: "mkt", teamId: "mkt" });
+    });
+
+    it("a task in a project the panel doesn't list (completed): the board, where the panel counts it", () => {
+      expect(panelSelection({ view: "task", taskId: "SAL-2" }, projects, { teamId: "sales", projectId: "p3" })).toEqual({ projectId: null, boardTeamId: "sales", teamId: "sales" });
+    });
+
+    it("nothing for a task until it loads", () => {
+      expect(panelSelection({ view: "task", taskId: "MKT-3" }, projects, null)).toEqual({ projectId: null, boardTeamId: null, teamId: null });
+    });
+
+    it("a project its row, a board its row, a teamspace's projects only its teamspace", () => {
+      expect(panelSelection({ view: "project", projectId: "p2" }, projects, null)).toEqual({ projectId: "p2", boardTeamId: null, teamId: "mkt" });
+      expect(panelSelection({ view: "team", teamId: "sales" }, projects, null)).toEqual({ projectId: null, boardTeamId: "sales", teamId: "sales" });
+      expect(panelSelection({ view: "team-projects", teamId: "sales" }, projects, null)).toEqual({ projectId: null, boardTeamId: null, teamId: "sales" });
+      expect(panelSelection({ view: "my-tasks" }, projects, null)).toEqual({ projectId: null, boardTeamId: null, teamId: null });
+    });
   });
 });

@@ -185,6 +185,9 @@ export function useActivityFeed(workspaceId: string, taskId: string | null, runn
   return { activity, latest, followId, live };
 }
 
+/** A task's activity and the run it follows (`useActivityFeed`). */
+export type ActivityFeed = ReturnType<typeof useActivityFeed>;
+
 /**
  * The activity under a task's description: "Activity", then what happened, oldest first, then
  * the comment box. It scrolls with the page: `scroller` is the page's column, kept at its end
