@@ -458,6 +458,24 @@ describe('skills (e2e)', () => {
     });
   });
 
+  // Security review 2026-12-08: the chat menu's Save as a skill counts as its person's Share only
+  // for the place it names, whole.
+  it('takes "Save what we did here as a skill for Fernway" as a Share for Fernway only, never for a team named Fern', async () => {
+    const fern = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Fern', color: 'magenta' }).expect(201)).body as Json;
+    for (const person of [dana, casey]) await alex.agent.post(`/v1/workspaces/${ws}/teams/${fern.id}/members`).send({ userId: person.userId }).expect(204);
+    // Dana's chat, read by Jordan too; Casey is in Fern and doesn't read it.
+    const chat = await newChat(dana, 'Trail notes');
+    await dana.agent.put(`/v1/chats/${chat}/members`).send({ people: [{ userId: jordan.userId, access: 'view' }] }).expect(200);
+    const runId = await say(dana, chat, 'Save what we did here as a skill for Fernway.');
+    await contextOf(runId);
+    await emit(runId, 'run.started', {});
+    const client = await mcpOf(runId);
+    const saved = await call(client, 'save_skill', { title: 'Trail notes', description: 'Use this when writing trail notes.', instructions: 'Short lines.', scope: 'team', team: 'Fern', reason: 'how we did it' });
+    expect(saved.json).toMatchObject({ status: 'saved_for_person' });
+    expect(JSON.stringify(await skillsOf(casey))).not.toContain('Trail notes');
+    await finish(runId);
+  });
+
   it("asks before delete_skill by default, and the folder goes to Files' trash (case 14)", async () => {
     const runId = await say(dana, await newChat(dana, 'Cleanup'), 'Delete the client report skill');
     await contextOf(runId);

@@ -308,8 +308,11 @@ export class SkillToolsService {
     // The person picked this place themselves (Save as a skill in the chat's menu): that is their Share.
     const asked = SAVE_ASKED.exec(run.instruction.trim());
     if (asked) {
-      const named = (asked[1] ?? '').toLowerCase();
-      if (named && (named.includes(place.label.toLowerCase().split(' · ')[0]!) || (place.scope === 'workspace' && named.includes('everyone')))) return { ok: true };
+      // The place it names, whole: "for Fernway" never counts for a team named "Fern" (security review 2026-12-08).
+      const named = (asked[1] ?? '').trim().toLowerCase();
+      const label = place.label.trim().toLowerCase();
+      const fits = named === label || named === label.split(' · ')[0] || (place.scope === 'workspace' && (named === 'everyone' || named.startsWith('everyone (')));
+      if (named && fits) return { ok: true };
     }
     return { ok: false, hidden: false };
   }
