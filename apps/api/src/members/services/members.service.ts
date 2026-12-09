@@ -7,6 +7,7 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { MemberActivityService } from './member-activity.service.js';
 import { forbidden, lastOwner, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { personalMemoryLock } from '../../memory/lib/memory-scope.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { primaryRole, WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -168,7 +169,9 @@ export class MembersService {
     const keyIds = keys.filter((key) => keyWorkspaceId(key.metadata)?.toLowerCase() === workspaceId.toLowerCase()).map((key) => key.id);
     if (keyIds.length) await tx.query(`DELETE FROM "api_keys" WHERE "id" = ANY($1::uuid[])`, [keyIds]);
     // Their personal memories go with their Private at once, and their tombstones (contracts/memory.md,
-    // "Leaving the workspace"); their settings and pending suggestions hang on the membership.
+    // "Leaving the workspace"); their settings and pending suggestions hang on the membership. The
+    // lock waits out an index of their file already under way, and holds off the next one.
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [personalMemoryLock(workspaceId, userId)]);
     await tx.query(`DELETE FROM "memory_files" WHERE "workspace_id" = $1 AND "scope" = 'personal' AND "user_id" = $2`, [workspaceId, userId]);
     await tx.query(`DELETE FROM "memory_forgotten" WHERE "workspace_id" = $1 AND "scope_key" = $2`, [workspaceId, `personal:${userId}`]);
     await tx.query(`DELETE FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [workspaceId, userId]);

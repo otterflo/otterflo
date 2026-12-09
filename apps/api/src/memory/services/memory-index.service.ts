@@ -11,7 +11,7 @@ import { folderKey } from '../../tasks/lib/task-paths.js';
 import { fingerprint } from '../lib/fingerprint.js';
 import { type ParsedFact, parseMemoryFile } from '../lib/memory-file.js';
 import { MAX_FILE_BYTES } from '../lib/memory-limits.js';
-import { isMemoryFileName, type MemoryScope, memoryPlace, parentPath, parseSource, type SourceRef } from '../lib/memory-scope.js';
+import { isMemoryFileName, type MemoryScope, memoryPlace, parentPath, parseSource, personalMemoryLock, type SourceRef } from '../lib/memory-scope.js';
 import { neverStore } from '../lib/never-store.js';
 import { MemoryStorageService } from './memory-storage.service.js';
 
@@ -255,6 +255,10 @@ export class MemoryIndexService {
     // One transaction: a reader never sees a file's facts half replaced, and two writers of the
     // same file take turns on its row.
     if (!manager) return this.db.transaction((tx) => this.indexText(place, text, info, tx));
+    // A person's file waits for their leaving to finish, or their leaving waits for it.
+    if (place.scope === 'personal' && place.userId) {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [personalMemoryLock(place.workspaceId, place.userId)]);
+    }
     const read = text === null ? null : firstBytes(text);
     const problem = text === null ? 'unreadable' : read!.truncated || info.bytes > MAX_FILE_BYTES ? 'over_limit' : null;
     const parsed = read ? parseMemoryFile(read.text).facts : [];

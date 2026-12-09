@@ -17,6 +17,13 @@ export interface ScopeRef {
 
 export const WORKSPACE_SCOPE: ScopeRef = { scope: 'workspace', teamId: null, projectId: null, userId: null };
 
+/**
+ * The transaction lock (`pg_advisory_xact_lock(hashtext(key))`) on one person's personal memory in
+ * a workspace. Indexing their file and their leaving both take it, so a file read as they leave is
+ * never indexed after the leave deleted it (contracts/memory.md, "Leaving the workspace").
+ */
+export const personalMemoryLock = (workspaceId: string, userId: string): string => `memory:personal:${workspaceId}:${userId}`;
+
 /** `workspace`, `team:<id>`, `project:<id>` or `personal:<userId>`: how the tables name a scope. */
 export function scopeKey(ref: Pick<ScopeRef, 'scope' | 'teamId' | 'projectId' | 'userId'>): string {
   switch (ref.scope) {
