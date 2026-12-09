@@ -33,6 +33,7 @@ import { baseName, codeTabId, commitDate, madeByText, parseCodeTab, pathParts, p
 import { ChecksState, ExternalMark, MadeByLabel, RepoChip, RepoFolderIcon, TaskIdChip } from "./github-bits";
 import { highlight } from "./highlight";
 import type { RepoBranch, RepoEntry, RepoMount } from "./types";
+import { usePreviewTabs } from "@/features/files/preview-tabs";
 
 const repoUrl = (mount: RepoMount, ref?: string | null) =>
   ref && ref !== mount.defaultBranch ? `https://github.com/${mount.repo}/tree/${encodeURIComponent(ref)}` : `https://github.com/${mount.repo}`;
@@ -346,7 +347,7 @@ function GettingFiles({ mount, branch }: { mount: RepoMount; branch: string }) {
     { label: "Folder made", state: "done" },
     { label: `Access set from ${team?.name ?? pathParts(mount.path)[0] ?? "the team"}`, state: "done" },
     { label: `Files on ${branch}`, state: "now" },
-    { label: "Added to the workspace map", state: "next" },
+    { label: "Added to what agents read", state: "next" },
   ];
   return (
     <section aria-label="Getting the files from GitHub" className="flex flex-col gap-3 rounded-xl border border-border px-5 py-4">
@@ -391,6 +392,7 @@ function RepoTreeLevel({ mount, depth, refName, path }: { mount: RepoMount; dept
   const { workspace } = useActiveWorkspace();
   const files = useFilesState(workspace.id);
   const store = filesStore(workspace.id);
+  const [previewTabs] = usePreviewTabs();
   const tree = useQuery(treeQuery(workspace.id, mount.id, refName, path));
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   if (tree.isPending) return <TreeRow depth={depth} icon={<Spinner className="size-3 text-muted-foreground" />} tabIndex={-1} aria-hidden><span className="text-xs text-muted-foreground">Loading</span></TreeRow>;
@@ -412,7 +414,9 @@ function RepoTreeLevel({ mount, depth, refName, path }: { mount: RepoMount; dept
               tabIndex={-1}
               title={entry.path}
               onToggle={() => setOpen((paths) => toggle(paths, entry.path))}
-              onClick={() => (entry.kind === "folder" ? setOpen((paths) => toggle(paths, entry.path)) : store.openFile(tabId))}
+              // A single click: the preview tab; a double click keeps it.
+              onClick={() => (entry.kind === "folder" ? setOpen((paths) => toggle(paths, entry.path)) : store.openFile(tabId, { preview: previewTabs }))}
+              onDoubleClick={() => (entry.kind === "file" ? store.keepTab(tabId) : undefined)}
             >
               <span className="truncate">{entry.name}</span>
               {entry.change ? (
@@ -439,12 +443,30 @@ function toggle(set: ReadonlySet<string>, value: string): ReadonlySet<string> {
 // --- a file of the repo at a branch (W114b) ----------------------------------------------------------
 
 /** The tab of a repo's file: its name and the file's mark. */
-export function CodeFileTab({ id, active, onSelect, onClose }: { id: string; active: boolean; onSelect: () => void; onClose: () => void }) {
+export function CodeFileTab({
+  id,
+  active,
+  preview = false,
+  onKeep,
+  onSelect,
+  onClose,
+}: {
+  id: string;
+  active: boolean;
+  /** The preview tab (italic, the next single click in a tree replaces it). */
+  preview?: boolean;
+  /** Double-click: the tab sticks. */
+  onKeep?: () => void;
+  onSelect: () => void;
+  onClose: () => void;
+}) {
   const tab = parseCodeTab(id);
   const name = tab ? baseName(tab.path) : "File";
   return (
     <FileTab
       active={active}
+      preview={preview}
+      onDoubleClick={onKeep}
       icon={<FileIcon name={name} />}
       label={name}
       title={tab ? `${tab.path} on ${tab.ref}` : undefined}

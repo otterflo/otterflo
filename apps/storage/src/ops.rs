@@ -17,6 +17,7 @@ use crate::AppState;
 use crate::auth::{Access, Action, Grants, MoveTicket, TokenError};
 use crate::db::{self, FileState, NewNode, NewVersion, NodeRow, Stamp, VersionRow};
 use crate::error::{ApiError, ApiResult};
+use crate::items;
 use crate::model::{self, Author, ChangeKind, CommitResult, Editor, Event, Node, NodeKind};
 use crate::names::{self, MAX_DEPTH};
 use crate::repo_folders;
@@ -54,7 +55,8 @@ impl<'a> Caller<'a> {
     }
 
     /// Nodes in roots the caller can't `list` don't exist for them (404); lacking the action
-    /// itself is a 403.
+    /// itself is a 403. Roots only: a node reached through an item (`items.rs`) needs
+    /// [`Caller::reach`].
     pub fn authorize(&self, node: &NodeRow, action: Action) -> ApiResult<()> {
         if node.workspace_id != self.workspace_id {
             return Err(ApiError::node_not_found());
@@ -66,13 +68,112 @@ impl<'a> Caller<'a> {
             return Err(ApiError::node_not_found());
         }
         if !grants.can(node.root_id, action) {
-            return Err(ApiError::forbidden(match action {
-                Action::Read => "You can't read files in this team folder",
-                Action::Write | Action::List => "You can't change this team folder",
-            }));
+            return Err(cant(action));
         }
         Ok(())
     }
+
+    /// How the caller may do `action` with `node`: through its root, or through an item shared
+    /// with them (`contracts/person-shares.md`). A node they reach neither way doesn't exist for
+    /// them (404); one they can list but not do `action` with is a 403.
+    pub async fn reach(
+        &self,
+        conn: &mut PgConnection,
+        node: &NodeRow,
+        action: Action,
+    ) -> ApiResult<Reached> {
+        if node.workspace_id != self.workspace_id {
+            return Err(ApiError::node_not_found());
+        }
+        let Some(grants) = self.grants else {
+            return Ok(Reached::Root);
+        };
+        if grants.can(node.root_id, action) && grants.can(node.root_id, Action::List) {
+            return Ok(Reached::Root);
+        }
+        let item = if grants.items_in(node.root_id).next().is_some() {
+            items::reach(conn, grants, node).await?
+        } else {
+            None
+        };
+        match item {
+            Some(item) if item.allows(action) => Ok(Reached::Item(item)),
+            Some(item) => Err(if action == Action::Write {
+                ApiError::forbidden("You can view this shared item, not change it")
+            } else {
+                let _ = item;
+                cant(action)
+            }),
+            None if grants.can(node.root_id, Action::List) => Err(cant(action)),
+            None => Err(ApiError::node_not_found()),
+        }
+    }
+
+    /// The path the caller sees `node` at when it isn't `path` (a node they reach only through
+    /// an item), for [`Written::shown`].
+    pub async fn shown_for(
+        &self,
+        conn: &mut PgConnection,
+        node: &NodeRow,
+        path: &str,
+    ) -> ApiResult<Option<String>> {
+        let shown = self.shown_path(conn, node, path.to_string()).await?;
+        Ok((shown != path).then_some(shown))
+    }
+
+    /// The path the caller sees `node` at: its own path, or `/Shared with you/<as>/…` for a
+    /// node they reach only through an item.
+    pub async fn shown_path(
+        &self,
+        conn: &mut PgConnection,
+        node: &NodeRow,
+        path: String,
+    ) -> ApiResult<String> {
+        match self.grants {
+            Some(grants) if !grants.can(node.root_id, Action::List) => {
+                Ok(match items::reach(conn, grants, node).await? {
+                    Some(item) => item.path,
+                    None => path,
+                })
+            }
+            _ => Ok(path),
+        }
+    }
+}
+
+/// How a caller reaches a node.
+#[derive(Debug, Clone)]
+pub enum Reached {
+    /// Through its share root (or the service token).
+    Root,
+    /// Only through items shared with the caller.
+    Item(items::ItemReach),
+}
+
+impl Reached {
+    pub fn item(&self) -> Option<&items::ItemReach> {
+        match self {
+            Reached::Root => None,
+            Reached::Item(item) => Some(item),
+        }
+    }
+}
+
+fn cant(action: Action) -> ApiError {
+    ApiError::forbidden(match action {
+        Action::Read => "You can't read files in this team folder",
+        Action::Write | Action::List => "You can't change this team folder",
+    })
+}
+
+/// Refused for a node reached through an item that is that item itself.
+fn not_the_item(reached: &Reached) -> ApiResult<()> {
+    if reached.item().is_some_and(|item| item.is_item) {
+        return Err(ApiError::forbidden(
+            "Only its owner can rename, move or delete a shared item.",
+        ));
+    }
+    Ok(())
 }
 
 /// A live node the caller may do `action` with.
@@ -82,11 +183,21 @@ pub async fn node_for(
     id: Uuid,
     action: Action,
 ) -> ApiResult<NodeRow> {
+    Ok(node_reached(conn, caller, id, action).await?.0)
+}
+
+/// A live node the caller may do `action` with, and how they reach it.
+pub async fn node_reached(
+    conn: &mut sqlx::PgConnection,
+    caller: &Caller<'_>,
+    id: Uuid,
+    action: Action,
+) -> ApiResult<(NodeRow, Reached)> {
     let node = db::live_node(conn, caller.workspace_id, id)
         .await?
         .ok_or_else(ApiError::node_not_found)?;
-    caller.authorize(&node, action)?;
-    Ok(node)
+    let reached = caller.reach(conn, &node, action).await?;
+    Ok((node, reached))
 }
 
 /// A live file the caller may do `action` with. Writing one inside a repo folder is refused
@@ -116,7 +227,7 @@ pub async fn folder_for(
     let node = db::live_node(conn, caller.workspace_id, id)
         .await?
         .ok_or_else(|| ApiError::not_found("Parent folder not found"))?;
-    caller.authorize(&node, Action::Write)?;
+    caller.reach(conn, &node, Action::Write).await?;
     if !node.is_folder() {
         return Err(ApiError::invalid("The parent is a file, not a folder"));
     }
@@ -147,13 +258,18 @@ async fn room_inside(conn: &mut PgConnection, folder: Uuid) -> ApiResult<Vec<Uui
 #[derive(Debug)]
 pub struct Written {
     pub node: NodeRow,
+    /// Its path in the workspace, as change events carry it.
     pub path: String,
     pub version: Option<VersionRow>,
+    /// The path the caller sees it at, when that isn't `path`: a node they reach only through an
+    /// item shared with them (`/Shared with you/<as>/…`).
+    pub shown: Option<String>,
 }
 
 impl Written {
     pub fn node_json(&self) -> Node {
-        self.node.to_node(self.path.clone())
+        self.node
+            .to_node(self.shown.clone().unwrap_or_else(|| self.path.clone()))
     }
 
     pub fn commit_result(&self) -> ApiResult<CommitResult> {
@@ -331,12 +447,14 @@ pub async fn create_child(
         None => None,
     };
     let path = names::join(&db::path_of(&mut change.tx, parent.id).await?, &node.name);
+    let shown = caller.shown_for(&mut change.tx, &node, &path).await?;
     let event = change.event(&node, ChangeKind::Create, &path, caller.author);
     change.commit(state, &event).await?;
     Ok(Written {
         node,
         path,
         version,
+        shown,
     })
 }
 
@@ -376,6 +494,7 @@ pub async fn create_root(
                 node: existing,
                 path,
                 version: None,
+                shown: None,
             },
             false,
         ));
@@ -411,6 +530,7 @@ pub async fn create_root(
             node,
             path,
             version: None,
+            shown: None,
         },
         true,
     ))
@@ -455,10 +575,12 @@ pub async fn save_version(
             .await?
             .ok_or_else(ApiError::internal)?;
         let path = db::path_of(&mut change.tx, node.id).await?;
+        let shown = caller.shown_for(&mut change.tx, &node, &path).await?;
         return Ok(Written {
             node,
             path,
             version: Some(latest),
+            shown,
         });
     }
     let stamp = change.stamp(caller.author);
@@ -495,12 +617,14 @@ pub async fn save_version(
     } else {
         ChangeKind::Update
     };
+    let shown = caller.shown_for(&mut change.tx, &node, &path).await?;
     let event = change.event(&node, kind, &path, caller.author);
     change.commit(state, &event).await?;
     Ok(Written {
         node,
         path,
         version: Some(version),
+        shown,
     })
 }
 
@@ -583,8 +707,9 @@ pub async fn rename(
         None => None,
     };
     let mut change = Change::begin(state, caller.workspace_id).await?;
-    let node = node_for(&mut change.tx, caller, node_id, Action::Write).await?;
+    let (node, reached) = node_reached(&mut change.tx, caller, node_id, Action::Write).await?;
     check_roots(&node, roots, "renamed")?;
+    not_the_item(&reached)?;
     // Not inside a repo folder, the repo folder itself, or a folder holding one.
     repo_folders::refuse_around(&mut change.tx, &node).await?;
     let new_name = name.unwrap_or(&node.name).to_string();
@@ -597,7 +722,27 @@ pub async fn rename(
             let parent = db::live_node(&mut change.tx, caller.workspace_id, target)
                 .await?
                 .ok_or_else(|| ApiError::not_found("Parent folder not found"))?;
-            caller.authorize(&parent, Action::List)?;
+            let into = caller.reach(&mut change.tx, &parent, Action::List).await?;
+            if reached.item().is_some() || into.item().is_some() {
+                // Through an item, things move only inside that item: never out of it, never into
+                // another root (`contracts/person-shares.md`).
+                let stays = parent.root_id == node.root_id
+                    && match (
+                        reached.item(),
+                        caller
+                            .reach(&mut change.tx, &parent, Action::Write)
+                            .await?
+                            .item(),
+                    ) {
+                        (Some(from), Some(to)) => from.shares_item_with(to),
+                        _ => false,
+                    };
+                if !stays {
+                    return Err(ApiError::forbidden(
+                        "Files in a shared item stay in it: move them inside it only.",
+                    ));
+                }
+            }
             if parent.root_id != node.root_id {
                 caller.authorize(&parent, Action::Write)?;
                 let ticket = ticket
@@ -640,10 +785,12 @@ pub async fn rename(
     if moved_to.is_none() && new_name == node.name {
         // Nothing changes.
         let path = db::path_of(&mut change.tx, node.id).await?;
+        let shown = caller.shown_for(&mut change.tx, &node, &path).await?;
         return Ok(Written {
             node,
             path,
             version: None,
+            shown,
         });
     }
 
@@ -679,6 +826,7 @@ pub async fn rename(
     } else {
         ChangeKind::Rename
     };
+    let shown = caller.shown_for(&mut change.tx, &node, &path).await?;
     let mut event = change.event(&node, kind, &path, caller.author);
     event.from_root_id = left_root;
     change.commit(state, &event).await?;
@@ -686,6 +834,7 @@ pub async fn rename(
         node,
         path,
         version: None,
+        shown,
     })
 }
 
@@ -697,8 +846,9 @@ pub async fn delete(
     roots: Roots,
 ) -> ApiResult<()> {
     let mut change = Change::begin(state, caller.workspace_id).await?;
-    let node = node_for(&mut change.tx, caller, node_id, Action::Write).await?;
+    let (node, reached) = node_reached(&mut change.tx, caller, node_id, Action::Write).await?;
     check_roots(&node, roots, "archived")?;
+    not_the_item(&reached)?;
     repo_folders::refuse_around(&mut change.tx, &node).await?;
     let path = db::path_of(&mut change.tx, node.id).await?;
     let stamp = change.stamp(caller.author);

@@ -152,7 +152,7 @@ const helperTask = (id: string, title: string, overrides: Partial<TaskSummary> =
   rank: null,
   teamId: "t-eng",
   projectId: null,
-  path: `/Engineering/tasks/${id} ${title}.md`,
+  path: `/Engineering/Tasks/${id} ${title}.md`,
   updatedAt: "2026-12-06T10:00:00.000Z",
   error: null,
   running: null,

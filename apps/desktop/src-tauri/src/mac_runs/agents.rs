@@ -130,12 +130,115 @@ pub const ENTRYPOINT: &str = "otterflo";
 /// `plan` updates. An environment variable of the run's process, never the person's settings.
 pub const ENABLE_TODO_TOOLS: (&str, &str) = ("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
 
-/// Claude Code's settings for a run, passed with the run's session (the adapter's
-/// `_meta.claudeCode.options.settings`, Claude Code's `--settings`), never written to the
-/// person's own settings files: its thinking summarized rather than left out
-/// (`showThinkingSummaries`), so the run passes it on as `thought.delta`.
-pub fn claude_run_settings() -> serde_json::Value {
-    serde_json::json!({ "showThinkingSummaries": true })
+/// Claude Code's own tools and the rule key each one follows, as the runner maps them.
+const CLAUDE_TOOLS: [(&str, &str); 11] = [
+    ("Bash", "shell"),
+    ("Edit", "edit"),
+    ("MultiEdit", "edit"),
+    ("Write", "edit"),
+    ("NotebookEdit", "edit"),
+    ("Read", "read"),
+    ("Glob", "glob"),
+    ("Grep", "grep"),
+    ("WebFetch", "webfetch"),
+    ("WebSearch", "websearch"),
+    ("Skill", "skill"),
+];
+
+/// Claude Code's name for an MCP server in its rules: anything but letters, digits, `_` and `-`
+/// becomes `_`.
+fn claude_server_name(server: &str) -> String {
+    server.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
+}
+
+/// The run's rules as Claude Code permission lists: (allow, ask, deny). Claude Code checks deny,
+/// then ask, then allow, and an ask or a deny from any settings layer beats an allow from any
+/// other, the person's own included. So every command and every edit asks Otterflo's permission
+/// handler, which rules on it (an edit by where it lands); a tool that is Off is denied outright;
+/// the read and web tools go by their rule; and every MCP tool asks the handler too, which allows
+/// Otterflo's own (its MCP server rules on them) and rules on the rest. An MCP server or tool
+/// the rules turn Off is denied.
+fn claude_permission_lists(rules: &Rules, drive_edits: Option<Rule>) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let (mut allow, mut ask, mut deny) = (Vec::new(), Vec::new(), Vec::new());
+    for (tool, key) in CLAUDE_TOOLS {
+        let rule = super::rules::rule_for(&ToolRef { rule_key: key.into(), name: key.into(), server: "sandbox".into() }, rules);
+        let rule = match key {
+            // Asked about whatever the rule, so the handler sees each one; Off holds here too.
+            "shell" if rule != Rule::Off => Rule::Ask,
+            "edit" if rule != Rule::Off || drive_edits.is_some_and(|drive| drive != Rule::Off) => Rule::Ask,
+            _ => rule,
+        };
+        match rule {
+            Rule::Allowed => allow.push(tool.to_string()),
+            Rule::Ask => ask.push(tool.to_string()),
+            Rule::Off => deny.push(tool.to_string()),
+        }
+    }
+    ask.push("mcp__*".to_string());
+    let mut off: Vec<String> = rules
+        .iter()
+        .filter(|(_, rule)| *rule == Rule::Off)
+        .filter_map(|(key, _)| {
+            let (server, tool) = key.split_once(':')?;
+            if server.is_empty() || tool.is_empty() || server.eq_ignore_ascii_case(super::rules::OTTERFLO_SERVER) {
+                return None;
+            }
+            Some(format!("mcp__{}__{}", claude_server_name(server), if tool == "*" { "*".to_string() } else { claude_server_name(tool) }))
+        })
+        .collect();
+    off.sort();
+    off.dedup();
+    deny.extend(off);
+    (allow, ask, deny)
+}
+
+/// What a Mac's Claude Code run gets with its session (the adapter's `_meta.claudeCode.options`,
+/// passed to Claude Code as it starts), never written to the person's own settings files.
+///
+/// Otterflo's rules hold whatever the person's own settings say, as a sandbox's managed settings
+/// make them hold there (contracts/agent-runs.md, "A person's Mac"):
+/// - `managedSettings`: the rules as the policy tier, where only they count
+///   (`allowManagedPermissionRulesOnly`) and only its hooks run (`allowManagedHooksOnly`). Claude
+///   Code leaves this tier out on a Mac whose admin deployed managed settings of their own, so:
+/// - `settings` (Claude Code's `--settings`): the same asks and denies, which beat any allow rule
+///   of the person's or a repo's; every hook off for the run (`disableAllHooks`), so none can
+///   approve a call; its own sandbox never approving commands by itself; no bypass or auto mode.
+///   Its thinking summarized rather than left out (`showThinkingSummaries`), so the run passes it
+///   on as `thought.delta`.
+/// - `allowDangerouslySkipPermissions: false`: the adapter never starts or switches to bypass,
+///   whatever the person's `defaultMode`.
+///
+/// `drive_edits`: the context's `driveEdits`, the rule for edits in the drive or the
+/// conversation's worktree.
+pub fn claude_session_options(rules: &Rules, drive_edits: Option<Rule>) -> serde_json::Value {
+    let (allow, ask, deny) = claude_permission_lists(rules, drive_edits);
+    serde_json::json!({
+        "settings": {
+            "showThinkingSummaries": true,
+            "disableAllHooks": true,
+            "sandbox": { "autoAllowBashIfSandboxed": false },
+            "permissions": {
+                "ask": ask,
+                "deny": deny,
+                "defaultMode": "default",
+                "disableBypassPermissionsMode": "disable",
+                "disableAutoMode": "disable",
+            },
+        },
+        "managedSettings": {
+            "permissions": {
+                "allow": allow,
+                "ask": ask,
+                "deny": deny,
+                "defaultMode": "default",
+                "disableBypassPermissionsMode": "disable",
+                "disableAutoMode": "disable",
+            },
+            "allowManagedPermissionRulesOnly": true,
+            "allowManagedHooksOnly": true,
+        },
+        "allowDangerouslySkipPermissions": false,
+    })
 }
 
 impl Harness {
@@ -241,15 +344,16 @@ impl Harness {
     }
 
     /// The mode a run asks the adapter for, from the run's rules: Claude Code's `default` (it asks
-    /// before edits and commands); Codex's `workspace-write` when shell, edit and web fetch are all
-    /// Allowed, else `read-only`, as the runner's `codex_mode` picks it.
+    /// before edits and commands); Codex's `workspace-write` when commands and edits (anywhere:
+    /// the rule `edit`) are both Allowed, else `read-only`, as the runner's `codex_mode` picks it.
+    /// The web isn't part of it: Codex's own sandbox keeps commands off the network in either.
     pub fn mode(self, rules: &Rules) -> &'static str {
         match self {
             // Antigravity's `default` asks before edits and commands, as Claude Code's does.
             Harness::ClaudeCode | Harness::Antigravity => "default",
             Harness::Codex => {
                 let sandbox = |name: &str| ToolRef { rule_key: name.into(), name: name.into(), server: "sandbox".into() };
-                let all = ["shell", "edit", "webfetch"].iter().all(|name| super::rules::rule_for(&sandbox(name), rules) == Rule::Allowed);
+                let all = ["shell", "edit"].iter().all(|name| super::rules::rule_for(&sandbox(name), rules) == Rule::Allowed);
                 if all { "workspace-write" } else { "read-only" }
             }
         }
@@ -354,10 +458,74 @@ mod tests {
     fn picks_codexs_mode_from_the_runs_rules_as_the_runner_does() {
         let rules = |value: serde_json::Value| Rules::from_context(&value);
         assert_eq!(Harness::Codex.mode(&rules(json!({}))), "read-only");
-        assert_eq!(Harness::Codex.mode(&rules(json!({ "shell": "allowed", "edit": "allowed" }))), "read-only");
-        assert_eq!(Harness::Codex.mode(&rules(json!({ "shell": "allowed", "edit": "allowed", "webfetch": "allowed" }))), "workspace-write");
+        // A Mac's defaults: commands and edits outside the drive ask.
+        assert_eq!(Harness::Codex.mode(&rules(json!({ "shell": "ask", "edit": "ask", "webfetch": "off" }))), "read-only");
+        assert_eq!(Harness::Codex.mode(&rules(json!({ "shell": "allowed", "edit": "ask" }))), "read-only");
+        // The web stays off: commands and edits still run.
+        assert_eq!(Harness::Codex.mode(&rules(json!({ "shell": "allowed", "edit": "allowed", "webfetch": "off" }))), "workspace-write");
         assert_eq!(Harness::Codex.mode(&rules(json!({ "*": "allowed" }))), "workspace-write");
         assert_eq!(Harness::ClaudeCode.mode(&rules(json!({ "*": "allowed" }))), "default");
+    }
+
+    /// The tool lists in both layers, by rule. `settings` holds asks and denies only: an allow of
+    /// its own would add nothing the person's settings don't.
+    fn lists(options: &serde_json::Value, layer: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let list = |name: &str| -> Vec<String> {
+            options[layer]["permissions"][name].as_array().map(|items| items.iter().map(|item| item.as_str().unwrap().to_string()).collect()).unwrap_or_default()
+        };
+        (list("allow"), list("ask"), list("deny"))
+    }
+
+    #[test]
+    fn a_macs_claude_code_run_holds_otterflos_rules_whatever_the_persons_settings_say() {
+        let rules = |value: serde_json::Value| Rules::from_context(&value);
+        // A Mac's defaults, as the API writes them: commands and edits outside the drive ask, the
+        // drive's edits run, the web is off.
+        let options = claude_session_options(&rules(json!({ "shell": "ask", "edit": "ask", "read": "allowed", "webfetch": "off", "git_push": "allowed", "git_force_push": "ask" })), Some(Rule::Allowed));
+        let (allow, ask, deny) = lists(&options, "managedSettings");
+        assert_eq!(allow, ["Read", "Glob", "Grep", "Skill"]);
+        assert_eq!(ask, ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebSearch", "mcp__*"]);
+        assert_eq!(deny, ["WebFetch"]);
+        assert_eq!(lists(&options, "settings"), (Vec::new(), ask.clone(), deny.clone()));
+        // Only Otterflo's rules count, and only its hooks run: the person's allow rules and hooks don't.
+        assert_eq!(options["managedSettings"]["allowManagedPermissionRulesOnly"], true);
+        assert_eq!(options["managedSettings"]["allowManagedHooksOnly"], true);
+        // Where an admin's own managed settings leave that tier out, the flag layer still holds.
+        assert_eq!(options["settings"]["disableAllHooks"], true);
+        assert_eq!(options["settings"]["sandbox"]["autoAllowBashIfSandboxed"], false);
+        for layer in ["settings", "managedSettings"] {
+            assert_eq!(options[layer]["permissions"]["disableBypassPermissionsMode"], "disable", "{layer}");
+            assert_eq!(options[layer]["permissions"]["disableAutoMode"], "disable", "{layer}");
+            assert_eq!(options[layer]["permissions"]["defaultMode"], "default", "{layer}");
+        }
+        assert_eq!(options["allowDangerouslySkipPermissions"], false);
+        assert_eq!(options["settings"]["showThinkingSummaries"], true);
+
+        // Full access: commands and edits still come to the handler, which allows them; reads and
+        // the web are allowed outright.
+        let open = claude_session_options(&rules(json!({ "*": "allowed", "shell": "allowed", "edit": "allowed", "webfetch": "allowed" })), Some(Rule::Allowed));
+        let (allow, ask, deny) = lists(&open, "managedSettings");
+        assert_eq!(allow, ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "Skill"]);
+        assert_eq!(ask, ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "mcp__*"]);
+        assert!(deny.is_empty());
+
+        // Everything off: Claude Code's own tools are denied; MCP tools still reach the handler,
+        // which allows Otterflo's own (its server rules on them) and refuses the rest.
+        let off = claude_session_options(&rules(json!({ "*": "off" })), None);
+        let (allow, ask, deny) = lists(&off, "managedSettings");
+        assert!(allow.is_empty());
+        assert_eq!(ask, ["mcp__*"]);
+        assert_eq!(deny, ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "Skill"]);
+        // Edits off everywhere but the drive still reach the handler.
+        let (_, ask, deny) = lists(&claude_session_options(&rules(json!({ "edit": "off" })), Some(Rule::Allowed)), "settings");
+        assert!(ask.contains(&"Edit".to_string()) && !deny.contains(&"Edit".to_string()));
+        let (_, _, deny) = lists(&claude_session_options(&rules(json!({ "edit": "off" })), Some(Rule::Off)), "settings");
+        assert!(deny.contains(&"Edit".to_string()));
+
+        // An MCP server or tool turned off is denied by name; Otterflo's own is left to its server.
+        let mcp = claude_session_options(&rules(json!({ "linear:*": "off", "my.server:create_issue": "off", "github:*": "allowed", "otterflo:write_file": "off", "write_file": "off" })), None);
+        let (_, _, deny) = lists(&mcp, "settings");
+        assert_eq!(deny.iter().filter(|name| name.starts_with("mcp__")).collect::<Vec<_>>(), ["mcp__linear__*", "mcp__my_server__create_issue"]);
     }
 
     #[test]

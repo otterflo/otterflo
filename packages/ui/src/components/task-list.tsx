@@ -93,6 +93,8 @@ type TaskListRowProps = useRender.ComponentProps<"div"> & {
   title: string
   taskId: string
   status: TaskStatus
+  /** The task's own icon, after the status (the status stays first): contracts/icons-and-design-links.md. */
+  icon?: React.ReactNode
   /** Lists show only urgent. */
   priority?: TaskPriority
   /** Already formatted, such as `Dec 4`. */
@@ -103,9 +105,9 @@ type TaskListRowProps = useRender.ComponentProps<"div"> & {
   project?: TaskListRowProject | null
   assignee?: TaskAssignee | null
   avatarUrl?: string
-  /** An agent working on it: an indigo chip after the title, with the halftone sea. */
+  /** An agent working on it: a blue chip after the title, with the halftone sea. */
   running?: TaskListRowRun | null
-  /** Waiting for review: an indigo chip after the title, such as "Alex to review · 3 files". */
+  /** Waiting for review: a blue chip after the title, such as "Alex to review · 3 files". */
   review?: { label: string } | null
   selected?: boolean
 }
@@ -115,6 +117,7 @@ function TaskListRow({
   title,
   taskId,
   status,
+  icon,
   priority,
   due,
   overdue = false,
@@ -142,6 +145,7 @@ function TaskListRow({
             <span className="flex w-4 shrink-0 justify-center">
               <TaskStatusIcon status={status} label className="size-3.5" />
             </span>
+            {icon ? <span className="-ml-1 flex w-4 shrink-0 justify-center">{icon}</span> : null}
             <span className="w-[52px] shrink-0 truncate text-xs text-muted-foreground">{taskId}</span>
             <span className="flex min-w-0 flex-1 items-center gap-2">
               <span
@@ -158,7 +162,7 @@ function TaskListRow({
                   data-waiting={running.waiting ? "" : undefined}
                   className={cn(
                     "flex h-[18px] shrink-0 items-center gap-[5px] rounded-sm pr-1.5 pl-1 text-2xs font-medium whitespace-nowrap",
-                    running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground"
+                    running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-foreground"
                   )}
                 >
                   {/* Waiting for a person keeps the sea; the words turn amber. */}

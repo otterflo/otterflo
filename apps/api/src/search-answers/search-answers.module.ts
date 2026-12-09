@@ -36,5 +36,7 @@ import { SearchAnswersService } from './services/search-answers.service.js';
   ],
   controllers: [SearchAnswersController],
   providers: [SearchAnswersService, AnswerSourcesService, AnswerModelsService, AnswerChatsService, KeptAnswersService],
+  // AnswerModelsService: memory's extraction calls the same fast model (contracts/memory.md, "The model and the call").
+  exports: [AnswerModelsService],
 })
 export class SearchAnswersModule {}

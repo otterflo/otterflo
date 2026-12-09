@@ -10,7 +10,7 @@ import type { Firing, FiringKind, LastFiring, PausedReason, Routine, SkipReason,
  */
 
 /**
- * Gray, green, an agent at work (the halftone sea, indigo words), an agent's run waiting for the
+ * Gray, green, an agent at work (the halftone sea, blue words), an agent's run waiting for the
  * person (the sea, amber words), red, or the warning yellow.
  */
 export type Tone = "muted" | "success" | "agent" | "waiting" | "destructive" | "warning";

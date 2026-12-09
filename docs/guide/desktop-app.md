@@ -4,7 +4,7 @@ The Otterflo app for Mac, Windows and Linux keeps your workspaces on your comput
 
 ## Download
 
-In Otterflo, in a browser: the Help menu (the **?** at the bottom of the activity bar) › **Get the Mac app**, **Get the Windows app** or **Get the Linux app**, for the computer you are on (**Get the desktop app** on any other). It is also in Settings › Account › Devices, and on Files Home while a workspace has no files. Every file is also on each release's GitHub page, https://github.com/otterflo/otterflo/releases/latest.
+In Otterflo, in a browser: the Help menu (the **?** at the right end of the bottom row, or at the bottom of the bar on the left while the side panel is hidden) › **Get the Mac app**, **Get the Windows app** or **Get the Linux app**, for the computer you are on (**Get the desktop app** on any other). It is also in Settings › Account › Devices, and on Home while a workspace has no files. Every file is also on each release's GitHub page, https://github.com/otterflo/otterflo/releases/latest.
 
 | Computer | File | Latest |
 |---|---|---|
@@ -78,7 +78,28 @@ Right-click a file or folder for:
 | **Remove download** | Frees the space. It stays in Otterflo |
 | **Copy Otterflo link** | Copies its link |
 
-A team's `tasks` and `projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive.
+Beside your team folders, **Private** holds your own files: only you see it (it was called My files before December 2026). A team's `Tasks` and `Projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive.
+
+## Favorites
+
+On a Mac and on Linux, while you have starred something in Otterflo, the drive and the workspace folder show a **Favorites** folder at the top. It holds a link to each file and folder you starred, at its real place: opening `Favorites/plan.md` opens `Marketing/plan.md` itself, and a change there is a change to that file. Chats and routines stay in the app. On Windows there is no Favorites folder yet.
+
+- Finder lists the links by name. Two starred items with the same name show as `plan.md` and `plan 2.md`, in your favorites order.
+- Delete a link to unstar the item. The file itself stays where it is. Deleting the whole folder unstars nothing: it comes back.
+- Star things in Otterflo. Putting a file in Favorites doesn't star it: the file stays on this computer only, and a file moved there leaves its folder in Otterflo (restore it from its history).
+- Something you can no longer open leaves Favorites within a minute. The folder goes when nothing is starred.
+- Favorites never syncs: it is this computer's view of your stars, and agents on this computer are told to skip it.
+
+A team folder named **Favorites**, **Shared with you** or **Skills** from before those names were kept shows as `Favorites (team)` (and so on) on your computer, and keeps its name in Otterflo.
+
+## Shared with you
+
+While someone has shared something from their Private with you ([Share a private file with people](sharing.md)), the drive and the workspace folder have a **Shared with you** folder at the top, beside the team folders. Each item in it is the shared item itself, not a copy, under the name you see in the app (`Offsite plan (Sam Taylor).md` when two have the same name).
+
+- **Can edit:** your changes sync to its owner like any change. Inside a shared folder you can add, rename, move and delete.
+- **Can view:** it is read only, and a change made anyway is put back.
+- The items themselves can't be renamed, moved or deleted here, and nothing can be added at the top of **Shared with you**.
+- When sharing ends, the item leaves the folder, and the folder goes with the last one. Changes from others arrive within a couple of minutes.
 
 ## A workspace folder
 
@@ -100,7 +121,8 @@ A workspace folder also never syncs:
 - `node_modules` and other generated folders, such as `.next`, `.venv` and `__pycache__`;
 - build output beside its project file, such as `target`, `dist` and `build`, and virtual environments;
 - anything a `.gitignore` covers;
-- team folders you leave out on this computer, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents.
+- team folders you leave out on this computer, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents;
+- the **Favorites** folder (on a drive too).
 
 **Names Windows can't hold.** A name with `< > : " \ | ? *` in it, one that ends in a dot or a space, or a name Windows keeps for itself, such as `CON` or `aux.txt`, shows on Windows with a look-alike character: `Q1: plan.md` is `Q1꞉ plan.md`, `CON.txt` is `ＣON.txt`. It keeps its own name in Otterflo and on other computers. Two files whose names differ only in capital letters, such as `Plan.md` and `plan.md`, can't share a folder on Windows (or on most Macs): the second shows as `Plan (2).md` here, and keeps its own name in Otterflo. Nothing is overwritten.
 
@@ -109,7 +131,7 @@ A workspace folder also never syncs:
 ## Agents on this computer
 
 - **Agents**, in Settings › This computer: a switch for each agent, such as Claude Code, Codex and Cursor. On, Otterflo writes the agent's settings file in the drive or folder, read only, and the agent reaches Otterflo through the app with your account, with nothing to sign in to. The row says what to do once, such as "Start claude in ~/Code/acme and allow otterflo".
-- **Run my tasks on this computer**, in Settings › This computer: tasks and chats you start yourself can run here, in your own Claude Code or Codex, on your own plan. Only you can send work here: routines and teammates' requests never come. Otterflo never sees your Claude login. It needs the workspace on this computer, and offers **Install** when an agent's adapter is missing. Antigravity is on the Mac only.
+- **Run my tasks on this computer**, in Settings › This computer: tasks and chats you start yourself can run here, in your own Claude Code or Codex, on your own plan. Only you can send work here: routines and teammates' requests never come. Otterflo never sees your Claude login. It needs the workspace on this computer, and offers **Install** when an agent's adapter is missing. With no sandbox here, commands and edits outside the drive or folder ask you first; edits in it, or in the conversation's own copy of a repo, run on their own ([What agents do on their own](agent-rules.md#on-your-own-computer)). Your own Claude Code allow rules and hooks don't apply to these runs. Antigravity is on the Mac only.
 - Runs that Otterflo starts itself, such as routines and teammates' requests, use the workspace's model keys, never your Claude Code.
 
 ## Zoom

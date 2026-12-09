@@ -23,6 +23,9 @@ export function openNewDesign(folderId: string): void {
   set({ folderId });
 }
 
+/** The folder the dialog is open for, or null: for tests and code outside React. */
+export const newDesignFolder = (): string | null => state.folderId;
+
 export function closeNewDesign(): void {
   if (state.folderId !== null) set({ folderId: null });
 }

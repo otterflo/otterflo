@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
 import { cn } from "cn"
@@ -11,7 +12,7 @@ import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons"
 import { initials, type TaskAssignee, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks"
 
-/** The assignee at the right of a card or row: an avatar for a person, a wand tile for an agent. */
+/** The assignee at the right of a card or row: an avatar for a person, a sparkle tile for an agent. */
 function TaskAssigneeMark({
   assignee,
   avatarUrl,
@@ -54,6 +55,8 @@ interface TaskCardReview {
 
 type TaskCardProps = useRender.ComponentProps<"div"> & {
   title: string
+  /** The task's own icon, before the title: contracts/icons-and-design-links.md. */
+  icon?: ReactNode
   /** The readable ID, such as `MKT-12`. */
   taskId: string
   status?: TaskStatus
@@ -64,21 +67,22 @@ type TaskCardProps = useRender.ComponentProps<"div"> & {
   labels?: readonly string[]
   assignee?: TaskAssignee | null
   avatarUrl?: string
-  /** An agent working on it: the indigo strip with the halftone sea and "<agent> for <person>". */
+  /** An agent working on it: the tinted strip with the halftone sea and "<agent> for <person>". */
   running?: TaskCardRun | null
-  /** In review: the indigo strip with who reviews and what changed. */
+  /** In review: the tinted strip with who reviews and what changed. */
   review?: TaskCardReview | null
 }
 
 /*
  * Task card (Paper board 07): radius 12, a 10% ink line, no shadow. Title first, then the ID
  * and date. The column carries the status, so cards don't repeat it. A running agent adds a strip
- * with the halftone sea, indigo (amber words while the run waits for a person); a task waiting
- * for review adds an indigo one with the review mark. Done titles step back.
+ * with the halftone sea, blue (amber words while the run waits for a person); a task waiting
+ * for review adds a blue one with the review mark. Done titles step back.
  */
 function TaskCard({
   className,
   title,
+  icon,
   taskId,
   status,
   priority,
@@ -105,6 +109,7 @@ function TaskCard({
           <>
             <div className={cn("flex flex-col gap-1 px-3 pt-2.5", strip ? "pb-2.5" : "pb-3")}>
               <div className="flex items-start gap-2">
+                {icon ? <span className="flex h-5 w-4 shrink-0 items-center justify-center">{icon}</span> : null}
                 <div
                   className={cn(
                     "min-w-0 flex-1 text-sm font-medium",
@@ -133,7 +138,7 @@ function TaskCard({
                 data-waiting={running.waiting ? "" : undefined}
                 className={cn(
                   "flex h-7 items-center gap-2 px-3 text-xs",
-                  running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground"
+                  running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-foreground"
                 )}
               >
                 <HalftoneSea state="working" size="row" />

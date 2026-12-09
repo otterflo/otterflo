@@ -28,6 +28,7 @@ describe('parseTaskFile', () => {
     expect(parseTaskFile(SPEC_FILE, 'MKT-12 Draft launch emails.md')).toEqual({
       id: 'MKT-12',
       title: 'Draft launch emails',
+      icon: null,
       status: 'in_progress',
       priority: 'high',
       assignee: 'agent:claude-code',
@@ -358,6 +359,17 @@ describe('task file names', () => {
     expect(readTaskFileName('MKT-12 Draft launch emails.md')).toEqual({ id: 'MKT-12', title: 'Draft launch emails' });
     expect(readTaskFileName('mkt-7.md')).toEqual({ id: 'MKT-7', title: 'mkt-7' });
     expect(readTaskFileName('Ideas.md')).toEqual({ id: null, title: 'Ideas' });
+    // Any spaces after the ID, a tab or a line break too; then a title of one line.
+    expect(readTaskFileName('DEV-3\tFix the login.md')).toEqual({ id: 'DEV-3', title: 'Fix the login' });
+    expect(readTaskFileName('DEV-3\n Fix.md')).toEqual({ id: 'DEV-3', title: 'Fix' });
+    expect(readTaskFileName('DEV-3x Fix.md')).toEqual({ id: null, title: 'DEV-3x Fix' });
+    expect(readTaskFileName('DEV-3 Fix\nthe login.md')).toEqual({ id: null, title: 'DEV-3 Fix\nthe login' });
+    expect(readTaskFileName('DEV-1234567890 Fix.md')).toEqual({ id: null, title: 'DEV-1234567890 Fix' });
+    // A long run of tabs reads at once.
+    const started = Date.now();
+    expect(readTaskFileName(`DEV-3${'\t'.repeat(100_000)}x\ny.md`).id).toBeNull();
+    expect(readTaskFileName(`DEV-3${'\t'.repeat(100_000)}x.md`)).toEqual({ id: 'DEV-3', title: 'x' });
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 
@@ -365,7 +377,7 @@ describe('project.md', () => {
   it('reads, writes and updates project files', () => {
     const text = renderProjectFile('Spring launch', { status: 'planned', lead: 'user:abc', targetDate: '2026-12-15' });
     expect(text).toBe('---\nname: Spring launch\nstatus: planned\nlead: user:abc\ntarget_date: 2026-12-15\n---\n');
-    expect(parseProjectFile(text)).toEqual({ name: 'Spring launch', status: 'planned', lead: 'user:abc', targetDate: '2026-12-15', error: null });
+    expect(parseProjectFile(text)).toEqual({ name: 'Spring launch', icon: null, status: 'planned', lead: 'user:abc', targetDate: '2026-12-15', error: null });
 
     const custom = `${text.slice(0, -4)}owner_notes: keep me\n---\n\nWhy this project matters.\n`;
     const next = updateProjectFile(custom, { name: 'Summer launch', status: 'in_progress', lead: null });
@@ -383,5 +395,37 @@ describe('project.md', () => {
     expect(parseProjectFile('---\nname: Spring launch\nstatus paused\n---\n')).toMatchObject({ status: null, error: expect.stringMatching(/the line "status paused"/) });
     const next = updateProjectFile('---\nname: Launch: spring\nnotes: keep\n---\nWhy.\n', { status: 'completed' });
     expect(next).toBe('---\nname: "Launch: spring"\nstatus: completed\nnotes: keep\n---\nWhy.\n');
+  });
+});
+
+describe('icons in task files and project.md (contracts/icons-and-design-links.md)', () => {
+  it('reads an icon, and a value that is not one as none, never as an error', () => {
+    expect(parseTaskFile('---\nid: MKT-1\ntitle: A\nicon: 📣\n---\n', 'MKT-1 A.md')).toMatchObject({ icon: '📣', error: null });
+    expect(parseTaskFile('---\nid: MKT-1\ntitle: A\nicon: icon:star:red\n---\n', 'MKT-1 A.md')).toMatchObject({ icon: 'icon:star:red', error: null });
+    expect(parseTaskFile('---\nid: MKT-1\ntitle: A\nicon: hello\n---\n', 'MKT-1 A.md')).toMatchObject({ icon: null, error: null, recovered: false });
+    expect(parseProjectFile('---\nname: Spring\nicon: 🌱\n---\n')).toMatchObject({ icon: '🌱', error: null });
+    expect(parseProjectFile('---\nname: Spring\nicon: [1, 2]\n---\n')).toMatchObject({ icon: null, error: null });
+  });
+
+  it('adds an icon line without touching the others (after the title in a new file), and removes it with null', () => {
+    const text = '---\nid: MKT-1\ntitle: A\nstatus: todo\nnotes: keep\n---\n\nBody.\n';
+    const set = updateTaskFile(text, { icon: '🎄' }, 'MKT-1 A.md');
+    expect(set).toBe('---\nid: MKT-1\ntitle: A\nstatus: todo\nnotes: keep\nicon: 🎄\n---\n\nBody.\n');
+    expect(updateTaskFile(set, { icon: null }, 'MKT-1 A.md')).toBe(text);
+    expect(updateTaskFile(set, { icon: '🎄' }, 'MKT-1 A.md')).toBe(set);
+    expect(renderTaskFile({ id: 'MKT-2', title: 'B', icon: 'icon:star:red', status: 'todo', priority: 'none', assignee: null, reviewer: null, startedBy: null, labels: [], due: null, design: null, parent: null, rank: null })).toContain(
+      'title: B\nicon: icon:star:red\nstatus: todo',
+    );
+    const project = updateProjectFile('---\nname: Spring\nstatus: planned\n---\n', { icon: '🌱' });
+    expect(project).toBe('---\nname: Spring\nstatus: planned\nicon: 🌱\n---\n');
+    expect(updateProjectFile(project, { icon: null })).toBe('---\nname: Spring\nstatus: planned\n---\n');
+  });
+
+  it('keeps an icon when a recovered file is rewritten or repaired', () => {
+    const recovered = '---\nid: MKT-1\ntitle: Fix: login\nicon: 🔥\nstatus: doing\n---\n';
+    const next = updateTaskFile(recovered, { priority: 'high' }, 'MKT-1 Fix.md');
+    expect(parseTaskFile(next, 'MKT-1 Fix.md')).toMatchObject({ icon: '🔥', priority: 'high', status: 'in_progress' });
+    const parsed = parseTaskFile(recovered, 'MKT-1 Fix.md');
+    expect(parseTaskFile(repairTaskFile(recovered, { ...parsed, id: 'MKT-1' }), 'MKT-1 Fix.md').icon).toBe('🔥');
   });
 });

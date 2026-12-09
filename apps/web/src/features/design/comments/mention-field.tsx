@@ -189,7 +189,7 @@ export function MentionField({
                 pick(option);
               }}
               onMouseEnter={() => setHighlight(index)}
-              className={cn("flex h-[26px] cursor-default items-center gap-2 rounded-sm px-1.5 text-sm", index === highlight && "bg-accent")}
+              className={cn("flex h-[30px] cursor-default items-center gap-2 rounded-sm px-1.5 text-sm", index === highlight && "bg-accent")}
             >
               {option.kind === "agent" ? <AgentTile size="xs" /> : <PersonMark name={option.name} />}
               <span className="min-w-0 flex-1 truncate">{option.name}</span>

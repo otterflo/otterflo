@@ -236,7 +236,7 @@ function PlanSection({
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-[14px] leading-5 font-semibold text-foreground">{planHeadline(plan)}</h2>
+              <h2 className="truncate text-[15px] leading-[22px] font-semibold text-foreground">{planHeadline(plan)}</h2>
               <StatusWord tone={word.tone}>{word.text}</StatusWord>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -337,7 +337,7 @@ function MeterCard({ entry }: { entry: AllowanceMeter }) {
         <span className="text-sm font-medium text-foreground">{entry.label}</span>
         {entry.tone === "full" ? <span className="ml-auto text-2xs font-medium text-destructive">Used up</span> : null}
       </span>
-      <span className="text-[15px] leading-5 font-semibold text-foreground tabular-nums">{meterFigure(entry)}</span>
+      <span className="text-md font-semibold text-foreground tabular-nums">{meterFigure(entry)}</span>
       {entry.percent !== null ? (
         <span
           role="meter"

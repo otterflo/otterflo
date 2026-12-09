@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { forgetPerson, storagePerson } from "@/lib/person-storage";
 import { authClient, authErrorMessage } from "@/lib/auth/auth-client";
 import { isApiError } from "@/lib/http/errors";
 import { api } from "./index";
@@ -34,9 +35,9 @@ export const queryKeys = {
 
 export const meQuery = () => queryOptions({ queryKey: queryKeys.me, queryFn: () => api.me(), staleTime: 60_000 });
 
-const NO_PROVIDERS: AuthProviders = { google: false };
+const NO_PROVIDERS: AuthProviders = { google: false, microsoft: false };
 
-/** Google and other providers the API has turned on. An API without the endpoint offers none. */
+/** Google, Microsoft and other providers the API has turned on. An API without the endpoint offers none. */
 export const authProvidersQuery = () =>
   queryOptions({
     queryKey: queryKeys.authProviders,
@@ -113,7 +114,11 @@ export function useSignOut() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => unwrap(authClient.signOut()),
-    onSettled: () => queryClient.clear(),
+    onSettled: () => {
+      queryClient.clear();
+      // What this device kept for them (open tabs and the like) goes with them.
+      forgetPerson(storagePerson());
+    },
   });
 }
 
@@ -145,17 +150,22 @@ export function useSignUp() {
   });
 }
 
+/** The sign-in providers besides email: each shows a "Continue with …" button when the API has it on. */
+export type SocialProvider = "google" | "microsoft";
+
 /**
- * Starts Google sign-in. The browser leaves the app and comes back to `callbackURL`; one that didn't
- * finish comes back to this page with `?error=`, which it shows (the invite-only refusal among them).
+ * Starts Google or Microsoft sign-in. The browser leaves the app and comes back to `callbackURL`; one
+ * that didn't finish comes back to this page with `?error=` (the invite-only refusal among them) and
+ * `?via=` naming the provider, which it shows.
  */
-export function useGoogleSignIn() {
+export function useSocialSignIn() {
   return useMutation({
-    mutationFn: (callbackURL: string) => {
+    mutationFn: ({ provider, callbackURL }: { provider: SocialProvider; callbackURL: string }) => {
       const here = new URL(window.location.href);
       here.searchParams.delete("error");
       here.searchParams.delete("error_description");
-      return unwrap(authClient.signIn.social({ provider: "google", callbackURL, errorCallbackURL: here.toString() }));
+      here.searchParams.set("via", provider);
+      return unwrap(authClient.signIn.social({ provider, callbackURL, errorCallbackURL: here.toString() }));
     },
   });
 }

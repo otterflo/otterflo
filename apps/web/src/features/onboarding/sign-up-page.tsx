@@ -10,7 +10,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { AlertCircleIcon, ArrowRight02Icon, Globe02Icon, HugeiconsIcon, InformationCircleIcon, Tick02Icon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { InviteOnlyNotice, isInviteOnly } from "@/features/auth/invite-only";
-import { GoogleButton, googleErrorMessage, SignUpPage } from "@/features/auth/sign-in";
+import { SocialButtons, signInErrorMessage, SignUpPage } from "@/features/auth/sign-in";
 import { queryKeys } from "@/lib/api/queries";
 import { capabilitiesQuery, lookupQuery, onboardingApi, onboardingKeys, sendCode, signInWithCode } from "./api";
 import { addressKind, codeDigits, emailDomain, websiteDomain, websiteProblem } from "./email";
@@ -30,7 +30,7 @@ export function SignUpRoute() {
 }
 
 /**
- * W54, "Create your workspace": Google, or a work email and the code sent to it. While the person
+ * W54, "Create your workspace": Google or Microsoft, or a work email and the code sent to it. While the person
  * checks their inbox the right card shows the lookup reading their company's site: progress only,
  * since its findings are held until the code is checked. A personal address (W63) asks for the
  * company's website instead, or goes on without one.
@@ -38,7 +38,7 @@ export function SignUpRoute() {
 export function OnboardingSignUpPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const search = useSearch({ strict: false }) as { error?: string; redirect?: string };
+  const search = useSearch({ strict: false }) as { error?: string; redirect?: string; via?: "google" | "microsoft" };
   // From an invite (/invite/:id): an account, then back to the invite. No workspace of their own, no lookup.
   const invite = search.redirect?.startsWith("/invite/") ? search.redirect : null;
   const capabilities = useQuery(capabilitiesQuery());
@@ -47,10 +47,10 @@ export function OnboardingSignUpPage() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"send" | "verify" | null>(null);
   const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>(() => {
-    const form = googleErrorMessage(search.error);
+    const form = signInErrorMessage(search.error, search.via);
     return form ? { form } : {};
   });
-  // Refused on an invite-only server (contracts/product-api.md, "Sign-ups"): the address, or "" for a Google account.
+  // Refused on an invite-only server (contracts/product-api.md, "Sign-ups"): the address, or "" for a Google or Microsoft account.
   const [refused, setRefused] = useState<string | null>(() => (isInviteOnly(search.error) ? "" : null));
   const lookup = useQuery(lookupQuery(pending?.lookupId ?? null));
   const turnstile = useTurnstile();
@@ -169,7 +169,7 @@ export function OnboardingSignUpPage() {
               }}
               className="flex w-full flex-col gap-4 rounded-xl border border-foreground/10 bg-background p-5"
             >
-              <GoogleButton redirect={invite ?? "/onboarding"} />
+              <SocialButtons redirect={invite ?? "/onboarding"} />
               {errors.form ? (
                 <Alert variant="destructive" icon={<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.5} aria-hidden />}>
                   <AlertDescription className="text-destructive">{errors.form}</AlertDescription>

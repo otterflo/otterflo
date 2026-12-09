@@ -1030,20 +1030,20 @@ async fn the_view_reports_each_root_it_touched_once_and_open_files_every_time() 
     assert!(h.view.take_roots().is_empty());
 
     h.view.list_path("/Marketing").await.unwrap();
-    assert_eq!(h.view.take_roots(), [marketing.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&marketing));
     assert!(h.view.take_roots().is_empty(), "each root once");
 
     // A read touches its root, even when it comes from what was listed before.
     h.view.read_path("/Finance/q4.csv").await.unwrap();
-    assert_eq!(h.view.take_roots(), [finance.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&finance));
     h.view.read_path("/Marketing/plan.md").await.unwrap();
-    assert_eq!(h.view.take_roots(), [marketing.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&marketing));
 
     // A file kept open counts at every ask: the kernel can read it again without the view.
     let q4 = h.view.resolve("/Finance/q4.csv").await.unwrap();
     let opened = h.view.open_file(q4, OpenMode::Read).await.unwrap();
-    assert_eq!(h.view.take_roots(), [finance.clone()]);
-    assert_eq!(h.view.take_roots(), [finance.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&finance));
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&finance));
     h.view.release(opened.fh);
     assert!(h.view.take_roots().is_empty());
 
@@ -1052,7 +1052,7 @@ async fn the_view_reports_each_root_it_touched_once_and_open_files_every_time() 
         .write_path("/Marketing/launch/notes.md", b"more notes\n")
         .await
         .unwrap();
-    assert_eq!(h.view.take_roots(), [marketing.clone()]);
+    assert_eq!(h.view.take_roots(), std::slice::from_ref(&marketing));
 }
 
 #[tokio::test]
@@ -1065,7 +1065,11 @@ async fn a_refused_check_touches_nothing() {
         .set_roots(Some(json!({ marketing.clone(): ["list"] })));
     let view = h.remount().await;
     let plan = view.resolve("/Marketing/plan.md").await.unwrap();
-    assert_eq!(view.take_roots(), [marketing.clone()], "the lookup in it");
+    assert_eq!(
+        view.take_roots(),
+        std::slice::from_ref(&marketing),
+        "the lookup in it"
+    );
     assert_eq!(
         view.open_file(plan, OpenMode::Read)
             .await
@@ -1146,5 +1150,88 @@ async fn a_write_scope_keeps_changes_in_the_runs_folder() {
     assert_eq!(
         h.storage.with(|s| s.content("/Marketing/plan.md")).unwrap(),
         b"# Plan\n"
+    );
+}
+
+#[tokio::test]
+async fn tasks_and_projects_are_found_in_any_case_and_never_made_twice() {
+    let h = Harness::new(|s| {
+        s.file("/Marketing/Tasks/MKT-1 Plan.md", b"---\nid: MKT-1\n---\n");
+        s.file(
+            "/Marketing/Projects/Spring launch/project.md",
+            b"---\nname: Spring launch\n---\n",
+        );
+        s.folder("/Marketing/Projects/Spring launch/Tasks");
+        s.file("/Marketing/Notes/a.md", b"a");
+    })
+    .await;
+    // An agent that remembers the old names reaches the folders as they are now.
+    assert_eq!(
+        h.view
+            .read_path("/Marketing/tasks/MKT-1 Plan.md")
+            .await
+            .unwrap(),
+        b"---\nid: MKT-1\n---\n"
+    );
+    assert_eq!(
+        h.view.resolve("/Marketing/projects").await.unwrap(),
+        h.view.resolve("/Marketing/Projects").await.unwrap()
+    );
+    // It can't make a second one beside it.
+    let marketing = h.view.resolve("/Marketing").await.unwrap();
+    for name in ["tasks", "TASKS", "projects"] {
+        assert_eq!(
+            h.view
+                .mkdir(marketing, name, 0o755)
+                .await
+                .unwrap_err()
+                .errno(),
+            libc::EEXIST,
+            "{name}"
+        );
+    }
+    // A file written under the old name lands in the folder there is.
+    h.view
+        .write_path("/Marketing/tasks/MKT-2 Draft.md", b"---\nid: MKT-2\n---\n")
+        .await
+        .unwrap();
+    h.view
+        .write_path(
+            "/Marketing/projects/Spring launch/tasks/MKT-3 Banner.md",
+            b"x",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        h.view.list_path("/Marketing").await.unwrap(),
+        ["Notes", "Projects", "Tasks"]
+    );
+    let result = h.view.save_back().await;
+    assert_eq!(
+        result.created,
+        [
+            "/Marketing/Projects/Spring launch/Tasks/MKT-3 Banner.md",
+            "/Marketing/Tasks/MKT-2 Draft.md"
+        ]
+    );
+    assert!(
+        result.conflicts.is_empty() && result.skipped.is_empty(),
+        "{result:?}"
+    );
+    h.storage.with(|s| {
+        assert_eq!(
+            s.find("/Marketing/Tasks/MKT-2 Draft.md").unwrap().name,
+            "MKT-2 Draft.md"
+        );
+        assert_eq!(s.find("/Marketing/Tasks").unwrap().name, "Tasks");
+    });
+    // Every other name compares exactly, as on Linux.
+    assert_eq!(
+        h.view
+            .resolve("/Marketing/notes")
+            .await
+            .unwrap_err()
+            .errno(),
+        libc::ENOENT
     );
 }

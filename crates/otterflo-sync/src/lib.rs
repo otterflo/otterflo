@@ -10,6 +10,8 @@
 //! - [`DriveEngine`]: the same for Swift, through UniFFI (`scripts/swift-bindings.sh`).
 //! - [`Mirror`]: a two-way mirror into a plain folder, for testing without File Provider and as
 //!   the CLI's start (`otterflo-sync-demo`).
+//! - [`shared`]: "Shared with you", the items others shared with the person, as a folder at the
+//!   drive's root.
 //! - [`never_synced`]: the "Never synced" list, in one place.
 //! - [`marks`]: the folders a drive draws with Otterflo's glyphs, and what is Otterflo's own
 //!   (locked on a drive and in a workspace folder).
@@ -38,6 +40,7 @@ pub mod mirror;
 mod model;
 pub mod names;
 pub mod never_synced;
+pub mod shared;
 mod state;
 mod token;
 

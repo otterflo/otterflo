@@ -3,7 +3,7 @@ import { IsString, Length } from 'class-validator';
 
 export class StartFixDto {
   @ApiProperty({
-    example: '/Marketing/tasks/MKT-12 Draft launch emails.md',
+    example: '/Marketing/Tasks/MKT-12 Draft launch emails.md',
     maxLength: 4096,
     description: 'The file that reads as broken: a task file, project.md, a design\'s design.json, or an artboard.',
   })

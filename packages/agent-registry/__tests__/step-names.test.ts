@@ -205,11 +205,45 @@ describe("anything else", () => {
 
   it("reads MCP prefixes as the tool they stand for", () => {
     expect(stepKind({ name: "mcp__otterflo__get_task", server: "agent" })).toBe("get_task");
+    // The server's name runs to its first `__`; the tool keeps any after it.
+    expect(stepLine({ tool: { name: "mcp__acme_weather__get__today", server: "agent" }, title: "x" })).toBe(stepLine({ tool: { name: "get__today", server: "acme_weather" }, title: "x" }));
+    // Not a prefix: no tool after it, or a server's name that starts with `_`.
+    expect(stepKind({ name: "mcp__acme__", server: "agent" })).toBe(stepKind({ name: "mcp__acme__", server: "agent" }));
+    expect(stepLine({ tool: { name: "mcp___x__y", server: "agent" }, title: "mcp___x__y" })).not.toBe("Y");
+    // A long name of `__`s reads at once.
+    const started = Date.now();
+    stepLine({ tool: { name: `mcp__^${"__a".repeat(50_000)}`, server: "agent" }, title: "x" });
+    expect(Date.now() - started).toBeLessThan(1000);
     expect(stepKind({ name: "otterflo_read_file", server: "opencode" })).toBe("read");
     expect(stepLine({ tool: { name: "mcp__otterflo__get_task", server: "agent" }, title: "x", input: { id: "MKT-2" } })).toBe("Opening MKT-2");
   });
 
+  it("reads a runner's title of many spaces at once", () => {
+    const started = Date.now();
+    stepLine(otterflo("create_task", `Create task${"\t".repeat(50_000)}x`), "done");
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("joins parts back into words", () => {
     expect(partsText(["Read ", { text: "brand.md", path: "/Marketing/brand.md" }])).toBe("Read brand.md");
+  });
+});
+
+describe("memory and skills", () => {
+  it("names recall by what it looked for, and remember by the fact", () => {
+    expect(names(otterflo("recall", "recall", { input: { query: "launch day" } }))).toEqual(['Recalling what Otterflo knows about "launch day"', 'Recalled what Otterflo knows about "launch day"']);
+    expect(names(otterflo("remember", "remember", { input: { text: "Launch day is December 29, 2026.", scope: "team" } }))).toEqual([
+      'Remembering "Launch day is December 29, 2026"',
+      'Remembered "Launch day is December 29, 2026"',
+    ]);
+    expect(many(otterflo("remember", "remember"), 2)).toBe("Remembered 2 things");
+  });
+
+  it("names use_skill as Claude Code's Skill, and the skill tools by the skill", () => {
+    expect(names(otterflo("use_skill", "use_skill", { input: { skill: "launch-email" } }))).toEqual(["Using the launch-email skill", "Used the launch-email skill"]);
+    expect(names(otterflo("list_skills", "list_skills"))).toEqual(["Looking through the skills", "Looked through the skills"]);
+    expect(names(otterflo("save_skill", "save_skill", { input: { skill: "launch-email", reason: "added an alt-text check" } }))).toEqual(["Saving the launch-email skill", "Saved the launch-email skill"]);
+    expect(names(otterflo("save_skill", "save_skill", { input: { title: "Launch email" } }))).toEqual(["Saving the Launch email skill", "Saved the Launch email skill"]);
+    expect(names(otterflo("delete_skill", "delete_skill", { input: { skill: "launch-email" } }))).toEqual(["Deleting the launch-email skill", "Deleted the launch-email skill"]);
   });
 });

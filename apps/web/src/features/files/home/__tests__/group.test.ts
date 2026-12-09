@@ -227,6 +227,15 @@ describe("filterRows", () => {
     // An agent's comment counts as the agent's.
     expect(filterRows(rows, "agents").map((row) => row.key)).toEqual(["comment:n-p1", "run:run-1"]);
   });
+
+  it("counts Otterflo's own services (an otterflo-… actor) as Otterflo, an agent", () => {
+    const moved = homeRows(
+      { changes: [change("n-plan", { at: at(12), by: { userId: "otterflo-projects-mover", name: "Otterflo", agent: null, runId: null, device: null } })], runs: [], comments: [] },
+      tree,
+    );
+    expect(filterRows(moved, "agents").map((row) => row.actor)).toEqual([{ kind: "agent", agent: { id: "otterflo", name: "Otterflo" }, userId: "otterflo-projects-mover", name: "Otterflo" }]);
+    expect(filterRows(moved, "people")).toEqual([]);
+  });
 });
 
 describe("homeCards", () => {
@@ -251,6 +260,15 @@ describe("homeCards", () => {
       ["d-social", "design", "commented"],
     ]);
     expect(cards[0]).toMatchObject({ version: 2, size: 100, file: { name: "plan.md", path: "/Marketing/plan.md" } });
+  });
+
+  it("gives a project.md its folder's icon, and other files their own", () => {
+    const withProject = loadTree(tree, { full: false, cursor: "41", removed: [], nodes: [file("n-project", "f-launch", "project.md", "r-mkt")] });
+    const cards = homeCards([suggestion("n-project", "edited", at(9)), suggestion("n-plan", "edited", at(8))], withProject, { me: ALEX.userId, minimum: 0 });
+    expect(cards.map((card) => [card.file.nodeId, card.file.iconId ?? null])).toEqual([
+      ["n-project", "f-launch"],
+      ["n-plan", null],
+    ]);
   });
 
   it("leaves out files the tree doesn't have", () => {

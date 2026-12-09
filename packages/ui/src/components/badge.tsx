@@ -8,7 +8,7 @@ import { Alert02Icon } from "@hugeicons/core-free-icons"
 /*
  * Badges (Paper board 02): 18 high, radius 6, 11px medium text. Status badges are for
  * exceptions, not every row. Success and agent badges lead with a 6px dot; warnings lead with
- * a warning triangle, so they never read as agent orange.
+ * a warning triangle, so they never read as an agent mark.
  */
 const badgeVariants = cva(
   "group/badge inline-flex w-fit shrink-0 items-center justify-center gap-[5px] overflow-hidden border border-transparent font-medium whitespace-nowrap transition-colors [&>svg]:pointer-events-none [&>svg]:size-3!",

@@ -149,7 +149,7 @@ function RunnerDetails({ runner, workspaceId }: { runner: Runner; workspaceId: s
         <Stat label="Last seen">{runner.lastSeenAt ? agoText(runner.lastSeenAt, now) : "Never"}</Stat>
         <Stat label="Version">{runner.version ?? "None yet"}</Stat>
         <Stat label="Token">
-          <span className="font-mono text-[13px] font-normal">{tokenPreview(runner.tokenStart)}</span>
+          <span className="font-mono text-sm font-normal">{tokenPreview(runner.tokenStart)}</span>
         </Stat>
         <Stat label="Added">
           {runner.createdBy ? `${runner.createdBy.name.split(" ")[0]} · ` : ""}
@@ -405,7 +405,7 @@ function RunLine({ run, workspaceId, now }: { run: Run; workspaceId: string; now
     failed: "Failed",
     stopped: "Stopped",
   };
-  // Beside the halftone sea: indigo while it works, amber while it asks the person.
+  // Beside the halftone sea: blue while it works, amber while it asks the person.
   const tone =
     status === "failed"
       ? "text-destructive"

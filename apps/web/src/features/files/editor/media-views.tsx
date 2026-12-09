@@ -1,15 +1,21 @@
+import { useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Download04Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useObjectUrl } from "../content";
 import { fileIcon } from "../file-icon";
 import { PDF_MEDIA_TYPE, type PdfBlob } from "../preview";
 
-/** An image, scaled to fit. An `<img>` never runs scripts, whatever the blob holds. */
-export function ImagePreview({ blob, name }: { blob: Blob; name: string }) {
+/**
+ * An image, scaled to fit. An `<img>` never runs scripts, whatever the blob holds. One the browser
+ * can't draw (a broken file, a type it doesn't know) shows `fallback` rather than an empty panel.
+ */
+export function ImagePreview({ blob, name, fallback = null }: { blob: Blob; name: string; fallback?: ReactNode }) {
   const url = useObjectUrl(blob);
+  const [failed, setFailed] = useState<Blob | null>(null);
+  if (failed === blob && fallback) return <>{fallback}</>;
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/40 p-6">
-      {url ? <img src={url} alt={name} className="max-h-full max-w-full rounded-md border border-border object-contain" /> : null}
+      {url ? <img src={url} alt={name} onError={() => setFailed(blob)} className="max-h-full max-w-full rounded-md border border-border object-contain" /> : null}
     </div>
   );
 }

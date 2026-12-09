@@ -1998,6 +1998,8 @@ impl Harness for AcpHarness {
         let session_run = run.clone();
         let stop_for_agent = stop.clone();
         let files_ref = &files;
+        // Save-back asks the run's person through the callbacks too, once the agent is done.
+        let asks = callbacks.clone();
         let worker: crate::harness::Agent<'_> = Box::new(move |sandbox| {
             Box::pin(async move {
                 // The run-token proxies' addresses under the sandbox's own label, when it has one
@@ -2134,6 +2136,7 @@ impl Harness for AcpHarness {
             &agent.image,
             agent.id,
             &run,
+            asks.as_ref(),
             &stop,
             prepare,
             worker,

@@ -78,7 +78,7 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
 
   /** Every step, each on its own: one that fails leaves the others to run. */
   async sweep(now: Date = new Date()): Promise<SweepResult> {
-    const result: SweepResult = { sessions: 0, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0, pluginAsks: 0 };
+    const result: SweepResult = { sessions: 0, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0, pluginAsks: 0, memory: 0, skills: 0 };
     try {
       result.sessions = await this.deleteEndedSessions(now);
     } catch (error) {
@@ -99,9 +99,19 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
     } catch (error) {
       this.logger.warn(`Retention sweep, plugin asks and requests: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (result.sessions || result.lookupsDeleted || result.lookupsCleared || result.pluginActions || result.pluginAsks) {
+    try {
+      result.memory = await this.deleteMemoryRecords(now);
+    } catch (error) {
+      this.logger.warn(`Retention sweep, memory: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      result.skills = await this.deleteSkillRecords(now);
+    } catch (error) {
+      this.logger.warn(`Retention sweep, skills: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (result.sessions || result.lookupsDeleted || result.lookupsCleared || result.pluginActions || result.pluginAsks || result.memory || result.skills) {
       this.logger.log(
-        `Retention sweep: ${result.sessions} sessions deleted, ${result.lookupsDeleted} lookups deleted, ${result.lookupsCleared} lookups cleared, ${result.pluginActions} plugin actions deleted, ${result.pluginAsks} plugin asks and requests deleted.`,
+        `Retention sweep: ${result.sessions} sessions deleted, ${result.lookupsDeleted} lookups deleted, ${result.lookupsCleared} lookups cleared, ${result.pluginActions} plugin actions deleted, ${result.pluginAsks} plugin asks and requests deleted, ${result.memory} memory records deleted, ${result.skills} skill records deleted.`,
       );
     }
     return result;
@@ -187,6 +197,52 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
       ),
     );
     return asks + requests;
+  }
+
+  /**
+   * Memory's records past their time (contracts/memory.md, "What is stored"): notes 90 days, Not
+   * nows 90, tombstones 180 (their fingerprints; Restore needs only 30), answered and expired
+   * suggestions 90. Extraction calls are kept as search answers are.
+   */
+  async deleteMemoryRecords(now: Date): Promise<number> {
+    const older = (days: number) => cutoff(now, days - SWEEP_MARGIN_DAYS);
+    const steps: Array<[string, string, number]> = [
+      ['memory_notes', `"created_at" < $1`, RETENTION.memoryNoteDays],
+      ['memory_declined', `"declined_at" < $1`, RETENTION.memoryDeclinedDays],
+      ['memory_forgotten', `"forgotten_at" < $1`, RETENTION.memoryForgottenDays],
+      ['memory_suggestions', `"status" IN ('added', 'dismissed', 'expired') AND COALESCE("handled_at", "created_at") < $1`, RETENTION.memorySuggestionDays],
+    ];
+    let total = 0;
+    for (const [table, where, days] of steps) {
+      total += await this.inBatches(() =>
+        this.dataSource.query(`DELETE FROM "${table}" WHERE "id" IN (SELECT "id" FROM "${table}" WHERE ${where} LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING 1`, [older(days), BATCH]),
+      );
+    }
+    return total;
+  }
+
+  /**
+   * Skills' records past their time (contracts/skills.md, "What is stored"): uses 13 months,
+   * changes and imports 90 days, and the state and source of a skill gone for 30 days. Ask first's
+   * cards past their 14 days are marked expired first.
+   */
+  async deleteSkillRecords(now: Date): Promise<number> {
+    const older = (days: number) => cutoff(now, days - SWEEP_MARGIN_DAYS);
+    await this.dataSource.query(`UPDATE "skill_changes" SET "status" = 'expired' WHERE "status" = 'pending' AND "expires_at" < $1`, [now]);
+    const steps: Array<[string, string, string, number]> = [
+      ['skill_uses', 'id', `"at" < $1`, RETENTION.skillUseDays],
+      ['skill_changes', 'id', `"created_at" < $1`, RETENTION.skillChangeDays],
+      ['skill_imports', 'id', `"created_at" < $1`, RETENTION.skillImportDays],
+      ['skill_states', 'skill_id', `"gone_at" < $1`, RETENTION.skillGoneDays],
+      ['skill_sources', 'skill_id', `"gone_at" < $1`, RETENTION.skillGoneDays],
+    ];
+    let total = 0;
+    for (const [table, key, where, days] of steps) {
+      total += await this.inBatches(() =>
+        this.dataSource.query(`DELETE FROM "${table}" WHERE "${key}" IN (SELECT "${key}" FROM "${table}" WHERE ${where} LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING 1`, [older(days), BATCH]),
+      );
+    }
+    return total;
   }
 
   /** Runs a statement until it changes fewer than BATCH rows; the rows it changed in all. */

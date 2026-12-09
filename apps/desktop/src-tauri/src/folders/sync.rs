@@ -20,6 +20,7 @@ use super::repos::{self, Layout, Repo, RepoSet};
 use super::tree::{MapAnswer, MapFolder};
 use super::{FolderRecord, Shared};
 use crate::api::RepoMount;
+use crate::favorites::{self, FavoritesKeeper};
 
 const MOUNTS_EVERY: Duration = Duration::from_secs(5 * 60);
 const MAP_AT_MOST: Duration = Duration::from_secs(60);
@@ -50,13 +51,16 @@ pub struct Live {
 
 impl Live {
     /// Changes the pending count leaves out: the folder's top (team folders themselves, and
-    /// files there, which never sync), the engine's and the map's folders, repo folders, and
-    /// what never syncs by name.
+    /// files there, which never sync), the engine's and the map's folders, the Favorites
+    /// folder's links, the copies of the person's skills, repo folders, and what never syncs by name.
     fn ignores(&self, path: &str) -> bool {
         let lower = path.to_lowercase();
         let depth = path.split('/').filter(|part| !part.is_empty()).count();
         depth <= 1
             || lower.starts_with("/.otterflo")
+            || lower.starts_with("/.claude/skills/")
+            || lower.starts_with("/.agents/skills/")
+            || lower.starts_with(&format!("/{}/", favorites::FOLDER.to_lowercase()))
             || self.repo_paths.iter().any(|repo| lower == *repo || lower.starts_with(&format!("{repo}/")))
             || path.split('/').any(|part| {
                 otterflo_sync::folder_rules::GENERATED_FOLDERS.contains(&part)
@@ -192,6 +196,10 @@ impl MirrorListener for Listener {
         {
             self.left_out(&report.left_out);
         }
+        // A skill whose synced files just came down is copied again (src/agent_files/skills.rs).
+        if let Ok(report) = result {
+            self.shared.agent_files.synced(&self.id, &report.downloaded);
+        }
         self.tell(true);
     }
 }
@@ -216,6 +224,8 @@ pub struct FolderSync {
     /// Asked of the housekeeping task: read the mounts and check every repo now.
     asked: Mutex<Asked>,
     space: Mutex<Option<(Instant, Space)>>,
+    /// The folder's Favorites folder: links to what the person starred (`crate::favorites`).
+    favorites: FavoritesKeeper,
 }
 
 /// What is in the folder on this Mac, counted at most every 5 minutes.
@@ -277,6 +287,7 @@ impl FolderSync {
             poke: Notify::new(),
             asked: Mutex::new(Asked { refresh: true, retry: Vec::new() }),
             space: Mutex::new(None),
+            favorites: FavoritesKeeper::default(),
         });
         let listener = Arc::new(Listener { id: record.id.clone(), root: record.path.clone(), live, shared, last_told: Mutex::new(None) });
         let id = folder.id.clone();
@@ -342,6 +353,7 @@ impl FolderSync {
     /// Asks for the mounts and every repo's state now (D18b opened), and a fetch when the last
     /// one is over a minute old.
     pub fn refresh(&self) {
+        self.favorites.refresh();
         self.asked.lock().unwrap().refresh = true;
         self.poke.notify_one();
     }
@@ -409,6 +421,12 @@ impl FolderSync {
                     self.live.lock().unwrap().map_due = true;
                 }
             }
+            // The Favorites folder: links to what the person starred, except in team folders
+            // left out here (nothing to point at).
+            let token = self.shared.token(&self.user_id);
+            let rules = self.rules();
+            let skip = |path: &str| rules.is_left_out(&team_of(path)) || rules.is_leaving(&team_of(path));
+            self.favorites.check(&self.shared.api, token.as_deref(), &self.workspace_id, &self.root, asked.refresh, &skip).await;
             let map_due = self.live.lock().unwrap().map_due;
             let map_ready = map_written.is_none_or(|at| at.elapsed() > MAP_AT_MOST);
             if (map_due && map_ready) || map_written.is_none_or(|at| at.elapsed() > MAP_EVERY) {
@@ -451,6 +469,11 @@ impl FolderSync {
         }
         self.shared.agent_files.refresh(&self.id, true).await.is_ok()
     }
+}
+
+/// `/Marketing` for `/Marketing/plan.md`.
+fn team_of(path: &str) -> String {
+    format!("/{}", path.trim_start_matches('/').split('/').next().unwrap_or_default())
 }
 
 /// Bytes of every file under `root`, leaving out the engine's own folder, in all and by team
@@ -520,9 +543,14 @@ mod tests {
         assert!(live.ignores("/Marketing/.DS_Store"));
         assert!(live.ignores("/.otterflo/MAP.md"));
         assert!(live.ignores("/CLAUDE.md"));
+        assert!(live.ignores("/.claude/skills/launch-email/SKILL.md"), "a skill's copy");
+        assert!(live.ignores("/.agents/skills/launch-email/template.md"));
         assert!(!live.ignores("/Marketing/plan.md"));
         assert!(!live.ignores("/Development/website/a.md"));
         assert!(live.ignores("/Marketing"), "a team folder itself");
+        assert!(live.ignores("/Favorites/plan.md"), "the Favorites folder's links");
+        assert_eq!(team_of("/Marketing/plan.md"), "/Marketing");
+        assert_eq!(team_of("/Marketing"), "/Marketing");
     }
 
     #[test]

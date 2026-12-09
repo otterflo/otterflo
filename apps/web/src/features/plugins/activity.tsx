@@ -1,5 +1,5 @@
 import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
-import { ConnectIcon } from "@otterflo/ui/lib/icons";
+import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { defineActivity } from "@/shell/activity";
 import { validateSourceSearch } from "@/features/sources/search";
 import { isCategory } from "./home";
@@ -13,6 +13,8 @@ export interface PluginsHomeSearch {
   q?: string;
   /** Starts connecting this provider once the catalog loads: the Inbox's Connect on a request. */
   connect?: string;
+  /** With `connect`: the person's own account ("Only me"), for a team that uses it each person's way. */
+  owner?: "me";
 }
 
 export function validatePluginsHomeSearch(search: Record<string, unknown>): PluginsHomeSearch {
@@ -20,6 +22,7 @@ export function validatePluginsHomeSearch(search: Record<string, unknown>): Plug
     ...(isCategory(search.category) || search.category === "all" ? { category: search.category } : {}),
     ...(typeof search.q === "string" && search.q.trim() ? { q: search.q.slice(0, 100) } : {}),
     ...(typeof search.connect === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(search.connect) ? { connect: search.connect } : {}),
+    ...(search.owner === "me" ? { owner: "me" as const } : {}),
   };
 }
 
@@ -31,7 +34,7 @@ export function validatePluginsHomeSearch(search: Record<string, unknown>): Plug
 export const pluginsActivity = defineActivity({
   id: "plugins",
   label: "Plugins",
-  icon: ConnectIcon,
+  icon: PluginsActivityIcon,
   path: "/plugins",
   sidePanel: PluginsSidePanel,
   routes: (parent: AnyRoute) => [

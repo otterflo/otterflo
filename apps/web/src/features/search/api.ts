@@ -17,6 +17,13 @@ export interface TextPart {
 
 export interface SearchResult {
   kind: SearchKind;
+  /**
+   * Set here, not by the API: a file result that stands for its design or its skill, a project.md
+   * for its project, a memory file for its place's memory (./result-items.ts).
+   */
+  item?: "design" | "skill" | "project" | "memory";
+  /** Set with `item`: the node whose icon it shows (a project's folder). */
+  iconNode?: string;
   /** A file's name, a task's or chat's title; null for a chat without one ("New chat"). */
   title: string | null;
   /** Files and tasks: `/Marketing/plan.md`. */

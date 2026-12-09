@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import {
   Analytics01Icon,
   ArrowLeft01Icon,
+  Bookmark01Icon,
   ChartColumnIcon,
   CloudIcon,
   ConnectIcon,
@@ -13,6 +14,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   Key01Icon,
+  MagicWand01Icon,
   NoteEditIcon,
   SecurityCheckIcon,
   Route01Icon,
@@ -31,6 +33,7 @@ import { useDesktopSettingsNav } from "@/features/desktop/settings-nav";
 import { cloudLinkQuery } from "@/features/cloud/api";
 import { useMachinesOffered } from "@/features/machines/api";
 import { canManageWorkspace } from "./permissions";
+import { hasTrafficLights, windowDragRegion } from "@/shell/window-chrome";
 
 export interface NavItem {
   page: SettingsPage;
@@ -72,7 +75,7 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
     items: [
       { page: "workspace", label: "General", icon: FilterHorizontalIcon },
       { page: "members", label: "Members", icon: UserMultipleIcon },
-      { page: "teams", label: "Teams", icon: Folder01Icon },
+      { page: "teams", label: "Teamspaces", icon: Folder01Icon },
     ],
   },
   {
@@ -87,6 +90,9 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
       { page: "runners", label: "Runners", icon: ServerStack01Icon, admins: true },
       { page: "agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
       { page: "agents", label: "Agent instructions", icon: NoteEditIcon },
+      // contracts/memory.md and contracts/skills.md: after Agent instructions, in this order.
+      { page: "memory", label: "Memory", icon: Bookmark01Icon },
+      { page: "skills", label: "Skills", icon: MagicWand01Icon },
     ],
   },
   // W42 and W43 (features/spend).
@@ -140,9 +146,11 @@ export function SettingsLayout() {
         aria-label="Settings"
         className="flex w-60 shrink-0 flex-col gap-px overflow-y-auto border-r border-border bg-sidebar px-2 pt-2.5 pb-4 text-sidebar-foreground"
       >
+        {/* In the Mac app the traffic lights sit at the top left, on a row that moves the window. */}
+        {hasTrafficLights() ? <div {...windowDragRegion()} aria-hidden className="-mx-2 -mt-2.5 mb-1 h-10 shrink-0" /> : null}
         <Link
           {...at.home()}
-          className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
+          className="flex h-[30px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
         >
           <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
           <span className="truncate">Back to {workspace.name}</span>
@@ -175,24 +183,28 @@ export function SettingsLayout() {
   );
 }
 
-/** A 26 row: a 16px muted icon and 13px text; the open page is indigo on the tint. */
+/** A navigation row's look; the open page (`data-status="active"`) is blue on the tint. */
+export const SETTINGS_NAV_ROW =
+  "group/nav flex h-[30px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-selected-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover";
+
+/** A 30 row: a 16px muted icon and 14px text; the open page is blue on the tint. */
 function NavLink({ item, count }: { item: NavItem; count?: number }) {
   return (
     <Link
       {...at.settings(item.page)}
       activeOptions={item.exact ? { exact: true } : undefined}
-      className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover"
+      className={SETTINGS_NAV_ROW}
     >
       {item.logo ?? (
         <HugeiconsIcon
           icon={item.icon}
           strokeWidth={1.5}
           aria-hidden
-          className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-tint-foreground"
+          className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-selected-foreground"
         />
       )}
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
-      {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-tint-foreground">{count}</span> : null}
+      {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-selected-foreground">{count}</span> : null}
     </Link>
   );
 }

@@ -1938,6 +1938,44 @@ mod tests {
         assert!(deny.contains(&"AskUserQuestion"));
     }
 
+    /// contracts/skills.md, "Delivery": on a person's cloud machine the skills go in Claude Code's
+    /// managed skills folder beside the managed settings, never in the person's own folder.
+    #[test]
+    fn a_machine_runs_skills_are_in_the_managed_skills_folder() {
+        use crate::agents::tests::{model, run, skill_files, with_skills};
+        let mut harness_run = with_skills(run(
+            model("anthropic", "claude-opus-5-5", None, None),
+            crate::rules::Rules::new(),
+        ));
+        harness_run.run_id = "run-machine-skills".into();
+        RUNS.lock()
+            .unwrap()
+            .insert(harness_run.run_id.clone(), RunState::default());
+        let files = (crate::agents::claude_code().files)(&harness_run).unwrap();
+        forget(&harness_run.run_id);
+        let managed = skill_files(&files, "/etc/claude-code/.claude/skills");
+        assert_eq!(
+            managed.keys().collect::<Vec<_>>(),
+            [
+                "/etc/claude-code/.claude/skills/launch-email/SKILL.md",
+                "/etc/claude-code/.claude/skills/launch-email/template.md",
+                "/etc/claude-code/.claude/skills/weekly-update/SKILL.md",
+            ]
+        );
+        assert!(managed.values().all(|(read_only, _)| *read_only));
+        assert!(
+            !managed["/etc/claude-code/.claude/skills/launch-email/SKILL.md"]
+                .1
+                .contains("allowed-tools")
+        );
+        assert!(
+            files
+                .iter()
+                .all(|file| !file.path.starts_with("/home/agent/")),
+            "nothing in the person's own folder"
+        );
+    }
+
     #[test]
     fn says_the_plan_limit_and_a_sign_out_in_the_persons_words() {
         let run = "run-limit";

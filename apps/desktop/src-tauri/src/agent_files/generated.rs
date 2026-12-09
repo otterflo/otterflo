@@ -4,9 +4,13 @@
 //! in the engine's own folder, never synced). A file at a generated path that the record doesn't
 //! name is the person's own: it moves to `.otterflo/your-files/` first ("Upgrading a folder"),
 //! never deleted. Each file is rewritten only when its text changed.
+//!
+//! The person's skills copied beside them (`skills.rs`, kind `skill`) share the record, but `apply`
+//! here leaves them alone: `skills::apply` keeps them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -33,25 +37,56 @@ pub enum Kind {
     Claude,
     Map,
     Pointer,
+    /// A copy of one of the person's skills (`skills.rs`).
+    Skill,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub sha256: String,
     pub kind: Kind,
+    /// A skill copy's size and modification time as written: while they hold and it is locked,
+    /// it is as written without reading it again (a root can have thousands).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<Stamp>,
 }
 
-/// `{ version: 1, files: { <path>: { sha256, kind } } }`.
+/// A file's size and modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stamp {
+    pub size: u64,
+    pub mtime_ns: u64,
+}
+
+impl Stamp {
+    /// A regular file's stamp, without following a link.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(Self { size: meta.len(), mtime_ns: u64::try_from(mtime.as_nanos()).ok()? })
+    }
+}
+
+/// `{ version: 1, files: { <path>: { sha256, kind, stamp? } }, gone?: [<path>] }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub version: u32,
     #[serde(default)]
     pub files: BTreeMap<String, Entry>,
+    /// Skill copies removed lately, files and the folders they left empty, newest last: a drive's
+    /// extension reports them gone even when it started after it listed them
+    /// (`GeneratedItems.swift`). A path written again leaves the list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<String>,
 }
 
 impl Default for Record {
     fn default() -> Self {
-        Self { version: 1, files: BTreeMap::new() }
+        Self { version: 1, files: BTreeMap::new(), gone: Vec::new() }
     }
 }
 
@@ -85,12 +120,21 @@ pub struct Applied {
     pub moved: Vec<(String, String)>,
 }
 
+impl Applied {
+    /// What another step did, after this one's.
+    pub fn absorb(&mut self, other: Applied) {
+        self.written.extend(other.written);
+        self.removed.extend(other.removed);
+        self.moved.extend(other.moved);
+    }
+}
+
 pub fn sha256(text: &str) -> String {
-    Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    sha256_bytes(text.as_bytes())
 }
 
 /// A generated path, as a path under the root: never `..`, never absolute.
-fn under(root: &Path, relative: &str) -> Option<PathBuf> {
+pub(super) fn under(root: &Path, relative: &str) -> Option<PathBuf> {
     let parts: Vec<&str> = relative.split('/').filter(|part| !part.is_empty()).collect();
     if parts.is_empty() || parts.iter().any(|part| *part == "." || *part == "..") {
         return None;
@@ -104,8 +148,8 @@ fn old_generated(path: &Path) -> bool {
 }
 
 /// Moves the person's own file at `relative` to `.otterflo/your-files/`, keeping its path there,
-/// with " (2)" and so on when one is there already. Returns where it went.
-fn move_aside(root: &Path, relative: &str) -> anyhow::Result<String> {
+/// with " (2)" and so on when one is there already. Returns where it went. A folder moves whole.
+pub(super) fn move_aside(root: &Path, relative: &str) -> anyhow::Result<String> {
     let from = under(root, relative).ok_or_else(|| anyhow::anyhow!("{relative} isn't a path in the folder"))?;
     let base = format!("{YOUR_FILES}/{}", relative.trim_start_matches('/'));
     let mut target = base.clone();
@@ -135,8 +179,13 @@ fn numbered(path: &str, n: u32) -> String {
 /// Writes one file: its flag off first (the app's own lock), through a temporary file, then
 /// locked.
 pub fn write_locked(path: &Path, content: &str) -> anyhow::Result<()> {
+    write_locked_bytes(path, content.as_bytes())
+}
+
+/// [`write_locked`], for any bytes (a skill's files).
+pub fn write_locked_bytes(path: &Path, content: &[u8]) -> anyhow::Result<()> {
     lock::unlock(path)?;
-    crate::files::write_atomic(path, content.as_bytes(), Some(0o644))?;
+    crate::files::write_atomic(path, content, Some(0o644))?;
     lock::lock(path)?;
     Ok(())
 }
@@ -153,7 +202,7 @@ pub fn remove_locked(path: &Path) -> anyhow::Result<()> {
 
 /// Brings the root to `planned`: each file written (locked) when its text or its lock isn't
 /// right, the person's own files moved aside first, and generated files no longer planned
-/// removed. The record says what is Otterflo's afterwards.
+/// removed. The record says what is Otterflo's afterwards. Skill copies are `skills::apply`'s.
 pub fn apply(root: &Path, planned: &[Planned]) -> anyhow::Result<Applied> {
     let mut record = Record::load(root);
     let mut applied = Applied::default();
@@ -172,9 +221,14 @@ pub fn apply(root: &Path, planned: &[Planned]) -> anyhow::Result<Applied> {
                 applied.written.push(file.path.clone());
             }
         }
-        record.files.insert(file.path.clone(), Entry { sha256: hash, kind: file.kind });
+        record.files.insert(file.path.clone(), Entry { sha256: hash, kind: file.kind, stamp: None });
     }
-    let gone: Vec<String> = record.files.keys().filter(|path| !planned.iter().any(|file| &file.path == *path)).cloned().collect();
+    let gone: Vec<String> = record
+        .files
+        .iter()
+        .filter(|(path, entry)| entry.kind != Kind::Skill && !planned.iter().any(|file| &file.path == *path))
+        .map(|(path, _)| path.clone())
+        .collect();
     for relative in gone {
         if let Some(path) = under(root, &relative) {
             remove_locked(&path)?;
@@ -192,7 +246,19 @@ pub fn apply(root: &Path, planned: &[Planned]) -> anyhow::Result<Applied> {
 pub fn remove_all(root: &Path) -> anyhow::Result<Vec<String>> {
     let record = Record::load(root);
     let mut removed = Vec::new();
-    for relative in record.files.keys() {
+    for (relative, entry) in &record.files {
+        if entry.kind == Kind::Skill {
+            // A skill copy only where nothing on the way is a link (it may lead out of the root),
+            // and never a folder someone put at its path. One that can't go now stays.
+            let Some(path) = real_under(root, relative).filter(|path| path.symlink_metadata().is_ok_and(|meta| !meta.is_dir())) else { continue };
+            if let Err(error) = remove_locked(&path) {
+                tracing::warn!("skill copy {relative}: {error}");
+                continue;
+            }
+            remove_empty_parents(root, &path);
+            removed.push(relative.clone());
+            continue;
+        }
         if let Some(path) = under(root, relative) {
             remove_locked(&path)?;
             remove_empty_parents(root, &path);
@@ -212,8 +278,25 @@ pub fn remove_all(root: &Path) -> anyhow::Result<Vec<String>> {
     Ok(removed)
 }
 
+/// `relative` under the root when every folder on the way that is there is a real folder: never
+/// a link, which could lead out of the root, or a file.
+pub(super) fn real_under(root: &Path, relative: &str) -> Option<PathBuf> {
+    let path = under(root, relative)?;
+    let mut at = path.parent();
+    while let Some(folder) = at {
+        if folder == root || !folder.starts_with(root) {
+            break;
+        }
+        if folder.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+            return None;
+        }
+        at = folder.parent();
+    }
+    Some(path)
+}
+
 /// A generated file's folders (`.codex`, `.kiro/settings`) go when they are left empty. The root stays.
-fn remove_empty_parents(root: &Path, path: &Path) {
+pub(super) fn remove_empty_parents(root: &Path, path: &Path) {
     let mut dir = path.parent();
     while let Some(folder) = dir {
         if folder == root || !folder.starts_with(root) || std::fs::remove_dir(folder).is_err() {
@@ -233,10 +316,25 @@ pub enum Drift {
 
 /// The recorded files that aren't as the app left them: gone, changed, or their lock taken off.
 pub fn drifted(root: &Path) -> Vec<(String, Drift)> {
+    drifted_where(root, |_| true)
+}
+
+/// [`drifted`], for the recorded files `include` takes.
+pub fn drifted_where(root: &Path, include: impl Fn(&Entry) -> bool) -> Vec<(String, Drift)> {
     let record = Record::load(root);
     let mut out = Vec::new();
     for (relative, entry) in &record.files {
+        if !include(entry) {
+            continue;
+        }
         let Some(path) = under(root, relative) else { continue };
+        // Written and untouched since: the same size and time, and still locked.
+        if entry.stamp.is_some_and(|stamp| Stamp::of(&path) == Some(stamp)) {
+            if !lock::is_locked(&path) {
+                out.push((relative.clone(), Drift::Unlocked));
+            }
+            continue;
+        }
         let drift = match std::fs::read(&path) {
             Err(_) => Some(Drift::Missing),
             Ok(bytes) if sha256_bytes(&bytes) != entry.sha256 => Some(Drift::Changed),
@@ -250,7 +348,7 @@ pub fn drifted(root: &Path) -> Vec<(String, Drift)> {
     out
 }
 
-fn sha256_bytes(bytes: &[u8]) -> String {
+pub fn sha256_bytes(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -278,7 +376,7 @@ mod tests {
         assert!(lock::is_locked(&root.join(".codex/config.toml")));
         let record = Record::load(root);
         assert_eq!(record.version, 1);
-        assert_eq!(record.files["AGENTS.md"], Entry { sha256: sha256(&agents("one")), kind: Kind::Agents });
+        assert_eq!(record.files["AGENTS.md"], Entry { sha256: sha256(&agents("one")), kind: Kind::Agents, stamp: None });
         // Nothing changed: nothing written.
         assert_eq!(apply(root, &first).unwrap(), Applied::default());
 

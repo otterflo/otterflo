@@ -1,3 +1,4 @@
+import { isApiError } from "@/lib/http/errors";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -21,8 +22,14 @@ export function FirstResultAside() {
   const { workspace } = useActiveWorkspace();
   const search = useSearch({ strict: false }) as { chat?: string };
   const params = useParams({ strict: false }) as { chat?: string };
-  // Onboarding is the owners' and admins' (members get 403), and only theirs to see.
-  const state = useQuery({ ...onboardingStateQuery(workspace.role === "member" ? null : workspace.id), retry: false, staleTime: 10_000 });
+  // Onboarding is the owners' and admins' (members get 403), and only theirs to see. A workspace
+  // made without it (a demo, an invited one) answers 404 for good: remembered, so it isn't asked
+  // on every load.
+  const [noOnboarding, setNoOnboarding] = useStoredState(`otterflo.onboarding.none.${workspace.id}`, false, isBoolean);
+  const state = useQuery({ ...onboardingStateQuery(workspace.role === "member" || noOnboarding ? null : workspace.id), retry: false, staleTime: 10_000 });
+  useEffect(() => {
+    if (isApiError(state.error, "not_found")) setNoOnboarding(true);
+  }, [state.error, setNoOnboarding]);
   const [closed, setClosed] = useStoredState(`otterflo.onboarding.first-result.${workspace.id}.closed`, false, isBoolean);
   const now = useNow(Boolean(state.data && !state.data.timer.firstAnswerAt && state.data.firstResult.chatId));
 

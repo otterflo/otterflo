@@ -1,27 +1,42 @@
+import { BUILT_IN_AGENT_ID } from "@/lib/agents/agents";
 import { designDisplayName } from "@otterflo/design";
 import type { AgentRef } from "@/lib/storage/types";
 import { ancestorsOf, getNode, nodeAtPath, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
-import { displayName, displayNameOfPath, isDesignNode } from "../display-name";
+import { displayNameOfPath, findSkillFile, isDesignNode, isMemoryFile, isSkillNode } from "../display-name";
+import { itemTitleOf, markerTitle, skillTitleOf } from "../item-titles";
+import { itemTitle } from "@/features/home/words";
 import type { FilesHome, HomeChange, HomeComment, HomePerson, HomeRun, HomeSuggestion, SuggestionReason } from "./api";
 
 /*
  * Since you were here, as rows (contracts/product-api.md, "Files Home", "In the web app"): an
  * agent's changes one row per run, people's one row per file, three or more files one person added
- * to one folder one row, comments one row per file. Files inside a design count as the design. A
- * file made and deleted since the last visit isn't shown, and nor is one that left the person's
- * view. Plain TypeScript over the tree, so each rule is tested on its own.
+ * to one folder one row, comments one row per file. Files inside a design count as the design, and
+ * a skill's files as the skill. A file made and deleted since the last visit isn't shown, and nor
+ * is one that left the person's view. Each shows by its title (../item-titles.ts): a skill's, a
+ * project's, a memory file's place. Plain TypeScript over the tree, so each rule is tested on its own.
  */
 
-/** A file on a row or a card: as the tree has it now, or as its last change left it once deleted. */
+/**
+ * What a row or a card is about: a file, a design or a skill as one item, or a memory file, as the
+ * tree has it now, or as its last change left it once deleted.
+ */
 export interface HomeFile {
+  /** The node it opens: the file, the design's folder or the skill's. */
   nodeId: string;
+  /** Its name in the tree, which its icon and kind go by. */
   name: string;
+  /** What it is called on screen: a skill's title, a project.md's project, "Fernway memory" (../item-titles.ts). */
+  title: string;
   path: string;
   rootId: string;
   mediaType: string | null;
-  kind: "file" | "design";
+  kind: "file" | "design" | "skill" | "memory";
   /** Deleted since. */
   gone: boolean;
+  /** The node its icon is kept on, when not its own: a project.md's folder (features/icons). */
+  iconId?: string;
+  /** A skill's SKILL.md: what its card previews and reads its title from. */
+  pageId?: string;
 }
 
 export type HomeActor =
@@ -65,9 +80,11 @@ const parentPath = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/"
 const newer = (a: string, b: string) => (Date.parse(a) >= Date.parse(b) ? a : b);
 
 function designFile(design: TreeNode, state: TreeState): HomeFile {
+  const name = designDisplayName(design.name);
   return {
     nodeId: design.id,
-    name: designDisplayName(design.name),
+    name,
+    title: name,
     path: pathOf(state, design.id) ?? design.path,
     rootId: design.rootId,
     mediaType: null,
@@ -76,17 +93,36 @@ function designFile(design: TreeNode, state: TreeState): HomeFile {
   };
 }
 
-/** The design a node sits in, if any. */
-function designAround(state: TreeState, node: TreeNode): TreeNode | null {
-  return ancestorsOf(state, node.id).find((ancestor) => isDesignNode(ancestor, state)) ?? null;
+/** A skill as one item: its folder, by its title; its card previews its SKILL.md. */
+function skillFile(skill: TreeNode, state: TreeState): HomeFile {
+  const page = findSkillFile(state, skill.id);
+  return {
+    nodeId: skill.id,
+    name: skill.name,
+    title: skillTitleOf(skill, state),
+    path: pathOf(state, skill.id) ?? skill.path,
+    rootId: skill.rootId,
+    mediaType: null,
+    kind: "skill",
+    gone: false,
+    ...(page ? { pageId: page.id } : {}),
+  };
 }
 
-/** The design a path sits in, for a file that is gone: its folders as the tree has them now. */
-function designAtPath(state: TreeState, path: string): TreeNode | null {
+/** The nearest folder above a node (or the node) that is one item: a design or a skill. */
+function itemAround(state: TreeState, node: TreeNode): TreeNode | null {
+  if (isDesignNode(node, state) || isSkillNode(node, state)) return node;
+  return ancestorsOf(state, node.id).find((ancestor) => isDesignNode(ancestor, state) || isSkillNode(ancestor, state)) ?? null;
+}
+
+const oneItem = (item: TreeNode, state: TreeState): HomeFile => (isDesignNode(item, state) ? designFile(item, state) : skillFile(item, state));
+
+/** The design or skill a path sits in, for a file that is gone: its folders as the tree has them now. */
+function itemAtPath(state: TreeState, path: string): TreeNode | null {
   let folder = parentPath(path);
   while (folder !== "/") {
     const node = nodeAtPath(state, folder);
-    if (node && isDesignNode(node, state)) return node;
+    if (node && (isDesignNode(node, state) || isSkillNode(node, state))) return node;
     folder = parentPath(folder);
   }
   return null;
@@ -96,9 +132,9 @@ function designAtPath(state: TreeState, path: string): TreeNode | null {
 export const isHiddenPath = (path: string) => path.split("/").some((segment) => segment.startsWith("."));
 
 /**
- * What a change or a comment is about, as a row shows it: the file, or the design it is in. Null
- * for a plain folder, for a hidden file (`isHiddenPath`), and for a node the tree doesn't have
- * that `deleted` doesn't name (it left the person's view, or went with its folder).
+ * What a change or a comment is about, as a row shows it: the file, or the design or skill it is
+ * in. Null for a plain folder, for a hidden file (`isHiddenPath`), and for a node the tree doesn't
+ * have that `deleted` doesn't name (it left the person's view, or went with its folder).
  */
 export function homeFileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<string> = new Set()): HomeFile | null {
   const file = fileOf(state, ref, deleted);
@@ -108,29 +144,49 @@ export function homeFileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<
 function fileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<string>): HomeFile | null {
   const node = getNode(state, ref.nodeId);
   if (node) {
-    const design = isDesignNode(node, state) ? node : designAround(state, node);
-    if (design) return designFile(design, state);
+    const item = itemAround(state, node);
+    if (item) return oneItem(item, state);
     if (node.kind !== "file") return null;
     return {
       nodeId: node.id,
-      name: displayName(node, state),
+      name: node.name,
+      title: itemTitleOf(node, state),
       path: pathOf(state, node.id) ?? node.path,
       rootId: node.rootId,
       mediaType: node.mediaType ?? null,
-      kind: "file",
+      kind: isMemoryFile(node, state) ? "memory" : "file",
       gone: false,
+      ...(node.name.toLowerCase() === "project.md" && node.parentId ? { iconId: node.parentId } : {}),
     };
   }
-  const design = designAtPath(state, ref.path);
-  if (design) return designFile(design, state);
+  const item = itemAtPath(state, ref.path);
+  if (item) return oneItem(item, state);
   if (ref.nodeKind !== "file" || !deleted.has(ref.nodeId)) return null;
-  return { nodeId: ref.nodeId, name: displayNameOfPath(ref.path) || ref.name, path: ref.path, rootId: ref.rootId, mediaType: ref.mediaType, kind: "file", gone: true };
+  const name = displayNameOfPath(ref.path) || ref.name;
+  return {
+    nodeId: ref.nodeId,
+    name,
+    title: markerTitle({ name, path: ref.path }) ?? name,
+    path: ref.path,
+    rootId: ref.rootId,
+    mediaType: ref.mediaType,
+    kind: name.toLowerCase() === "memory.md" ? "memory" : "file",
+    gone: true,
+  };
 }
+
+/**
+ * Otterflo's own services write as `otterflo-…` actors (the projects mover, the tasks index), not
+ * people: their changes are Otterflo's, an agent's, with its sparkle.
+ */
+export const isOtterfloActor = (userId: string | null | undefined): boolean => typeof userId === "string" && userId.startsWith("otterflo-");
 
 const agentOf = (change: HomeChange): HomeActor =>
   change.by.agent
     ? { kind: "agent", agent: change.by.agent, userId: change.by.userId, name: change.by.name }
-    : { kind: "person", userId: change.by.userId, name: change.by.name };
+    : isOtterfloActor(change.by.userId)
+      ? { kind: "agent", agent: { id: BUILT_IN_AGENT_ID, name: "Otterflo" }, userId: change.by.userId, name: "Otterflo" }
+      : { kind: "person", userId: change.by.userId, name: change.by.name };
 
 interface AgentGroup {
   key: string;
@@ -171,8 +227,8 @@ export function homeRows(home: Pick<FilesHome, "changes" | "runs" | "comments">,
     const file = homeFileOf(state, change, deleted);
     if (!file) continue;
     const createdHere = change.kind === "create" && change.nodeId === file.nodeId;
-    if (change.by.agent) {
-      const key = change.by.runId ? `run:${change.by.runId}` : `agent:${change.by.agent.id}:${change.by.userId}`;
+    if (change.by.agent || isOtterfloActor(change.by.userId)) {
+      const key = change.by.runId ? `run:${change.by.runId}` : `agent:${change.by.agent?.id ?? BUILT_IN_AGENT_ID}:${change.by.userId}`;
       let group = agents.get(key);
       if (!group) {
         group = { key, actor: agentOf(change), runId: change.by.runId, at: change.at, files: new Map(), created: new Set() };
@@ -280,17 +336,19 @@ export interface HomeCard {
 
 /**
  * Jump back in's cards: the API's suggestions as the tree has their files now (a design's file as
- * the design), one per file, then the newest files someone else changed until there are `minimum`.
- * Files the tree doesn't have are left out. At most `limit`.
+ * the design, a skill's as the skill), one per item, then the newest files someone else changed
+ * until there are `minimum`. Files the tree doesn't have are left out, and so are memory files:
+ * what Otterflo remembers is the Guide's, not a document to pick up again. At most `limit`.
  */
 export function homeCards(suggestions: readonly HomeSuggestion[], state: TreeState, options: { me: string; minimum?: number; limit?: number }): HomeCard[] {
   const { minimum = 4, limit = 8 } = options;
   const cards: HomeCard[] = [];
   const seen = new Set<string>();
   const add = (file: HomeFile | null, card: Omit<HomeCard, "file" | "version" | "size">) => {
-    if (!file || file.gone || seen.has(file.nodeId) || cards.length >= limit) return;
+    if (!file || file.gone || file.kind === "memory" || seen.has(file.nodeId) || cards.length >= limit) return;
     seen.add(file.nodeId);
-    const node = getNode(state, file.nodeId);
+    // A skill's card previews its SKILL.md.
+    const node = getNode(state, file.pageId ?? file.nodeId);
     cards.push({ ...card, file, version: node?.version ?? null, size: node?.size ?? null });
   };
   for (const suggestion of suggestions) {
@@ -304,6 +362,30 @@ export function homeCards(suggestions: readonly HomeSuggestion[], state: TreeSta
     }
   }
   return cards;
+}
+
+/**
+ * What the ask box's "Pick up where I left off in …" may name, newest first: Jump back in's
+ * suggestions as items (a design's or a skill's file as the design or the skill), each once, by
+ * its title: a skill's, a project.md's project, a page's first heading's stand-in (its name without
+ * `.md`). Never a memory file (what Otterflo remembers isn't a document to pick up), a hidden
+ * file, or one that's gone. Before the tree loads, the API's own files by their paths.
+ */
+export function askDocuments(suggestions: readonly HomeSuggestion[], state: TreeState): Array<{ title: string; rootId: string }> {
+  const out: Array<{ title: string; rootId: string }> = [];
+  const seen = new Set<string>();
+  for (const suggestion of suggestions) {
+    if (!state.loaded) {
+      if (isHiddenPath(suggestion.path) || suggestion.name.toLowerCase() === "memory.md") continue;
+      out.push({ title: itemTitle(suggestion), rootId: suggestion.rootId });
+      continue;
+    }
+    const item = homeFileOf(state, suggestion);
+    if (!item || item.gone || item.kind === "memory" || seen.has(item.nodeId)) continue;
+    seen.add(item.nodeId);
+    out.push({ title: item.kind === "file" ? itemTitle(item) : item.title, rootId: item.rootId });
+  }
+  return out;
 }
 
 /** The newest files someone else (or an agent) changed, newest first, at most `count`. */

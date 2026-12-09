@@ -381,7 +381,7 @@ function SeaBoard() {
   return (
     <div className="flex flex-col gap-6">
       {(["working", "done"] as const).map((state) => (
-        <Specimen key={state} label={state === "working" ? "Working: indigo, moving" : "Done: flat, still, gray"}>
+        <Specimen key={state} label={state === "working" ? "Working: blue, moving" : "Done: flat, still, gray"}>
           <div className="flex items-end gap-6">
             {sizes.map((size) => (
               <div key={size} className="flex flex-col items-start gap-1.5 text-xs text-muted-foreground">

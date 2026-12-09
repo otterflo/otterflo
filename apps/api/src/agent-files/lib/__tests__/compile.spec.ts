@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUDGETS, type CompileInput, compileAgentFiles, cut, FILE_CHARS, folderNote, MAP_PATH, MARKER, teamSections } from '../compile.js';
+import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, cut, FAVORITES_NOTE, FILE_CHARS, folderNote, instructionSections, MAP_PATH, MARKER, SKILLS_CLAUDE_LINE, teamSections } from '../compile.js';
 import { NO_INSTRUCTIONS } from '../instructions.js';
 
 const MAP = '# Workspace map\n\nAcme, as Alex Morgan can open it, at 2026-11-28 10:04 UTC. Paths are workspace paths.\n\n- /General/ · team General (GEN) · 2 files\n';
@@ -101,6 +101,52 @@ describe('compileAgentFiles', () => {
   });
 });
 
+describe('compileGuide', () => {
+  const layers = {
+    workspace: 'Write in American English.',
+    teams: [
+      { teamId: 't1', name: 'General', path: '/General/AGENTS.md', content: 'Be kind.' },
+      { teamId: 't2', name: 'Marketing', path: '/Marketing/AGENTS.md', content: 'Write for people, not search engines.' },
+    ],
+    personal: 'Call me Alex.',
+  };
+  const long = (n: number, word = 'x') => Array.from({ length: n }, (_, i) => `Line ${i}: ${word.repeat(70)}`).join('\n');
+
+  it("is the run's AGENTS.md instruction sections, by the same code, without the folder note, Your access or the map", () => {
+    const guide = compileGuide(layers)!;
+    expect(headings(guide)).toEqual(['## Instructions for every agent', "## Your teams' instructions", '### General', '### Marketing', '## Your own instructions']);
+    expect(guide).toBe(`${instructionSections(layers).join('\n\n')}\n`);
+    // The very text coding agents get in their sandbox's AGENTS.md.
+    const agents = fileOf(compileAgentFiles(input({ for: { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null }, instructions: layers })), 'AGENTS.md');
+    expect(agents).toContain(guide.trim());
+    for (const left of ['How this folder works', 'Your access', 'workspace map', MARKER]) expect(guide).not.toContain(left);
+  });
+
+  it('carries each layer alone, and is null when every layer is empty', () => {
+    expect(compileGuide({ ...NO_INSTRUCTIONS, workspace: 'Cite sources.' })).toBe('## Instructions for every agent\n\nCite sources.\n');
+    expect(compileGuide({ ...NO_INSTRUCTIONS, teams: [layers.teams[1]!] })).toBe("## Your teams' instructions\n\n### Marketing\n\nWrite for people, not search engines.\n");
+    expect(compileGuide({ ...NO_INSTRUCTIONS, personal: 'Call me Alex.' })).toBe('## Your own instructions\n\nCall me Alex.\n');
+    expect(compileGuide(NO_INSTRUCTIONS)).toBeNull();
+    expect(compileGuide({ workspace: '  \n', teams: [{ ...layers.teams[0]!, content: ' ' }], personal: '' })).toBeNull();
+  });
+
+  it("keeps each layer to AGENTS.md's budget: workspace 8,000, a team 4,000 and teams 12,000, personal 4,000", () => {
+    const guide = compileGuide({
+      workspace: long(200, 'w'),
+      teams: ['General', 'Marketing', 'Development', 'Finance'].map((name, i) => ({ teamId: `t${i}`, name, path: `/${name}/AGENTS.md`, content: long(80, 't') })),
+      personal: long(80, 'p'),
+    })!;
+    const [workspace, teams, personal] = guide.split(/\n(?=## )/);
+    expect(workspace!.length).toBeLessThanOrEqual(BUDGETS.workspace + '## Instructions for every agent\n\n'.length);
+    expect(workspace).toContain('… (the rest: get_instructions with scope workspace)');
+    expect(teams!.length).toBeLessThanOrEqual(BUDGETS.teams + "## Your teams' instructions\n\n".length);
+    expect(teams).toContain('The rest is in /General/AGENTS.md.');
+    expect(personal!.length).toBeLessThanOrEqual(BUDGETS.personal + '## Your own instructions\n\n'.length + 1);
+    expect(personal).toContain('… (the rest: get_instructions with scope personal)');
+    expect(guide.length).toBeLessThanOrEqual(BUDGETS.workspace + BUDGETS.teams + BUDGETS.personal + 200);
+  });
+});
+
 describe('folderNote', () => {
   it('fits its budget for each place, and names the device', () => {
     const places = [
@@ -112,6 +158,15 @@ describe('folderNote', () => {
     for (const place of [...places, task]) expect(folderNote('Acme Software', place).length).toBeLessThanOrEqual(BUDGETS.note);
     expect(folderNote('Acme', places[1]!)).toContain('This drive is the Acme workspace in Otterflo, kept by the Otterflo app on this computer.');
     expect(folderNote('Acme', places[2]!)).toContain("change workspace files with Otterflo's tools (write_file)");
+  });
+
+  it("tells local agents to skip the Favorites folder's links, and runs nothing about it", () => {
+    const folder = { kind: 'device' as const, personName: 'Alex Morgan', device: "Alex's Mac", target: 'folder' as const };
+    const drive = { kind: 'device' as const, personName: 'Alex Morgan', device: null, target: 'drive' as const };
+    const run = { kind: 'run' as const, personName: 'Alex Morgan', agentName: 'Codex', run: 'chat' as const, folder: null };
+    expect(folderNote('Acme', folder)).toContain(FAVORITES_NOTE);
+    expect(folderNote('Acme', drive)).toContain(FAVORITES_NOTE);
+    expect(folderNote('Acme', run)).not.toContain('Favorites');
   });
 
   it('tells agents how designs are laid out, everywhere (contracts/design.md, "Marked by design.json")', () => {
@@ -152,5 +207,27 @@ describe('cut', () => {
     const short = cut(text, 15, 'rest');
     expect(short.length).toBeLessThanOrEqual(15);
     expect(short).toBe('one\ntwo\n\nrest');
+  });
+});
+
+describe('sections other modules write (skills)', () => {
+  const skills = '## Skills\n\nSkills are how this workspace does particular jobs.\n\n- launch-email · Fernway · Use this when writing a launch email.';
+
+  it('puts them after the instructions and before the map, in AGENTS.md and the guide alike', () => {
+    const instructions = { ...NO_INSTRUCTIONS, workspace: 'Write in American English.' };
+    const agents = fileOf(compileAgentFiles(input({ for: { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null }, instructions, sections: { skills } })), 'AGENTS.md');
+    const order = ['## Instructions for every agent', '## Skills', '## The workspace map'].map((heading) => agents.indexOf(heading));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const guide = compileGuide(instructions, null, { skills })!;
+    expect(guide).toContain(skills);
+    expect(guide.indexOf('## Instructions for every agent')).toBeLessThan(guide.indexOf('## Skills'));
+    expect(compileGuide(NO_INSTRUCTIONS, null, { skills })).toBe(`${skills}\n`);
+  });
+
+  it('tells Claude Code the skills folder holds copies, only when there are skills', () => {
+    const run = { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null } as const;
+    expect(fileOf(compileAgentFiles(input({ for: run, sections: { skills } })), 'CLAUDE.md')).toContain(SKILLS_CLAUDE_LINE);
+    expect(fileOf(compileAgentFiles(input({ for: run })), 'CLAUDE.md')).not.toContain('.claude/skills');
   });
 });

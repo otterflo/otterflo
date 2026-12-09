@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Team } from "@/lib/api/types";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { StorageClient } from "@/lib/storage/client";
@@ -9,6 +9,7 @@ import { BoardPair, Specimen, ThemePanel, type GalleryTheme } from "@/routes/dev
 import type { FilesHome, HomeChange, HomeComment, HomeRun, HomeSuggestion } from "./api";
 import type { HomeWho } from "./group";
 import { FilesHomeView, type FilesHomeViewProps } from "./home-page";
+import { HomeTopSample, TeamspacePluginsSample } from "@/features/home/dev-samples";
 
 /*
  * Development only (`/dev/files-home`, registered only in dev builds): Files Home (W139) with
@@ -168,13 +169,15 @@ const STORAGE = {
   },
 } as unknown as StorageClient;
 
-function Board({
+/** One Home with the gallery's fixtures (also the shell gallery's Home, routes/dev/shell-gallery.tsx). */
+export function Board({
   home = HOME,
   state = TREE,
   loading = false,
   error = false,
   who = "everyone",
   width,
+  top = false,
   height = 860,
 }: {
   home?: FilesHome | null;
@@ -184,10 +187,13 @@ function Board({
   who?: HomeWho;
   /** A fixed width, for a narrow Home; else the board's. */
   width?: number;
-  height?: number;
+  /** Home's top half (the ask box, Waiting on you, Your teamspaces). */
+  top?: boolean;
+  height?: number | string;
 }) {
   const [current, setWho] = useState<HomeWho>(who);
   const props: FilesHomeViewProps = {
+    top: top ? <HomeTopSample /> : undefined,
     workspaceName: "Acme",
     me: ALEX.userId,
     state,
@@ -201,7 +207,6 @@ function Board({
     now: NOW,
     who: current,
     onWho: setWho,
-    onNewChat: () => undefined,
     onSeen: () => undefined,
     onOpen: () => undefined,
     onReview: () => undefined,
@@ -231,12 +236,26 @@ function NarrowPanel({ theme }: { theme: GalleryTheme }) {
 }
 
 const Loaded = () => <Board />;
+const WithTop = () => <Board top height={1900} />;
+const WithTopSolo = () => <Board top height="calc(100vh - 60px)" />;
 const People = () => <Board who="people" />;
 const Agents = () => <Board who="agents" />;
 const NothingNew = () => <Board home={{ ...HOME, changes: [], runs: [], comments: [] }} />;
 const Loading = () => <Board loading home={null} />;
 const Failed = () => <Board error home={null} />;
 const NewWorkspace = () => <Board home={{ since: null, suggestions: [], changes: [], runs: [], comments: [], more: false }} state={NEW_WORKSPACE} />;
+
+/** The workspace, queries and runtime the boards need, with nothing behind them. */
+export function HomeGalleryProviders({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } }));
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ActiveWorkspaceContext value={ACTIVE}>
+        <WorkspaceRuntimeProvider workspaceId="ws-gallery">{children}</WorkspaceRuntimeProvider>
+      </ActiveWorkspaceContext>
+    </QueryClientProvider>
+  );
+}
 
 export function FilesHomeGallery() {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } }));
@@ -247,6 +266,19 @@ export function FilesHomeGallery() {
           <div className="min-h-svh bg-muted/40 px-8 py-8">
             <div className="mx-auto flex max-w-[2400px] flex-col gap-10">
               <h1 className="text-lg font-semibold">Files Home: every state</h1>
+              {/* Home as the window shows it: 320 for the activity bar and side panel, 60 for the title and status bars. */}
+              <div data-shot="home-solo" className="-mx-8 flex w-screen bg-background light">
+                <div aria-hidden className="w-[320px] shrink-0 border-r border-border bg-sidebar" />
+                <div className="min-w-0 flex-1">
+                  <WithTopSolo />
+                </div>
+              </div>
+              <div data-shot="home">
+                <BoardPair id="home" number="00" title="Home: the ask box, Waiting on you, Your teamspaces" board={WithTop} />
+              </div>
+              <div data-shot="teamspace-plugins">
+                <BoardPair id="teamspace-plugins" number="00b" title="A teamspace's plugins" board={TeamspacePluginsSample} />
+              </div>
               <div data-shot="loaded">
                 <BoardPair id="loaded" number="01" title="Jump back in and Since you were here" board={Loaded} />
               </div>

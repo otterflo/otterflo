@@ -25,7 +25,7 @@ describe("an agent's proposed routine", () => {
       name: "Morning brief",
       team: "Development",
       agent: "claude-code",
-      mode: "ask_before_changes",
+      mode: "auto",
       action: { kind: "chat" },
       budget: { maxCostCents: 200, maxMinutes: null },
       maxRunsPerDay: 24,
@@ -33,7 +33,8 @@ describe("an agent's proposed routine", () => {
     expect(proposalTriggerWords(proposal!.triggers[0]!)).toBe("Weekdays at 8:00, London");
     expect(readProposal({ ...input, triggers: [{ kind: "nope" }] })).toBeNull();
     expect(readProposal({ ...input, name: "" })).toBeNull();
-    expect(readProposal({ ...input, mode: "root" })).toMatchObject({ mode: "ask_before_changes" });
+    expect(readProposal({ ...input, mode: "root" })).toMatchObject({ mode: "auto" });
+    expect(readProposal({ ...input, mode: "auto" })).toMatchObject({ mode: "auto" });
     expect(readProposal({ ...input, maxRunsPerDay: 10_000 })).toMatchObject({ maxRunsPerDay: 24 });
     expect(readProposal("not an object")).toBeNull();
   });

@@ -145,6 +145,10 @@ async fn a_workspace_folder_syncs_documents_and_leaves_repos_to_git() {
         b"documents, no project file",
     );
     put(&root, "CLAUDE.md", b"generated, at the root");
+    // The app's Favorites folder: links to starred files, on this computer only (macOS and Linux).
+    std::fs::create_dir_all(root.join("Favorites")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../Marketing/plan.md", root.join("Favorites/plan.md")).unwrap();
     let up = pass(&a).await;
     for path in [
         "/Marketing/plan.md",
@@ -170,14 +174,15 @@ async fn a_workspace_folder_syncs_documents_and_leaves_repos_to_git() {
         "/Marketing/tool/env",
         "/Marketing/scratch",
         "/CLAUDE.md",
+        "/Favorites",
     ] {
         assert!(storage.resolve(path).await.is_none(), "{path} stays here");
     }
     assert!(
         up.skipped
             .iter()
-            .all(|note| !note.starts_with("/CLAUDE.md")),
-        "files at the root stay quietly: {:?}",
+            .all(|note| !note.starts_with("/CLAUDE.md") && !note.starts_with("/Favorites")),
+        "files at the root and the Favorites folder stay quietly: {:?}",
         up.skipped
     );
     assert!(pass(&a).await.is_quiet());

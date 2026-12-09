@@ -1,11 +1,12 @@
 /*
  * Color themes (docs/design.md, "Themes"): each one is a palette with a light and a dark side, chosen
  * apart from Light, Dark or System. `data-theme` on the root picks it; without one, Otterflo's own
- * indigo look applies. An element with `data-theme` and its own `light` or `dark` class shows that
- * theme by itself (the theme picker's previews); a `light` or `dark` element without one shows
- * Otterflo's. Surfaces, text, the accent, selection and the file icons' colors change (each
- * file kind keeps a color of its own); agent orange, the halftone sea's indigo (`--sea`, set only in
- * globals.css), success, warning, destructive and team colors stay the same in every theme.
+ * blue look applies (the default theme, in globals.css). An element with `data-theme` and its own
+ * `light` or `dark` class shows that theme by itself (the theme picker's previews); a `light` or
+ * `dark` element without one shows Otterflo's. Surfaces, text, the accent, selection and the file
+ * icons' colors change (each file kind keeps a color of its own). Agents follow the accent: the
+ * agent tokens and the halftone sea alias `--primary` in globals.css, so a theme never sets them.
+ * Success, warning, destructive, the callouts and team colors stay the same in every theme.
  */
 
 /* Kelp: Sea green, like a kelp forest. */

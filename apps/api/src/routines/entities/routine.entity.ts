@@ -75,7 +75,7 @@ export class Routine {
   @Column({ type: 'jsonb' })
   agent: RoutineAgent;
 
-  @Column({ type: 'text', default: 'ask_before_changes' })
+  @Column({ type: 'text', default: 'auto' })
   mode: RunMode;
 
   /** As set; null fields take the workspace's default at each firing. */

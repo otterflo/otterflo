@@ -1,20 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Link } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
-import { TeamSquare, type TeamSquareSize } from "@otterflo/ui/components/team-square";
+import type { TeamSquareSize } from "@otterflo/ui/components/team-square";
 import { ArrowRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { initials } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { teamIconFor } from "@/lib/teams/team-icons";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * Small pieces the task screens share: the page header and its breadcrumb, people's marks, the
- * agents' wand, team squares, the board icon and the teams the person can work in. Agents' real
+ * agents' sparkle, team squares, the board icon and the teams the person can work in. Agents' real
  * logos are lib/agents' AgentLogo.
  */
 
@@ -41,19 +42,20 @@ export function TaskTeamSquare({
   size = 16,
   className,
 }: {
-  team: Pick<TaskTeam, "color" | "icon" | "isGeneral"> | null | undefined;
+  team: (Pick<TaskTeam, "color" | "icon" | "isGeneral"> & Partial<Pick<TaskTeam, "name" | "customIcon">>) | null | undefined;
   size?: TeamSquareSize;
   className?: string;
 }) {
-  return <TeamSquare color={team?.color} icon={teamIconFor(team)} size={size} className={className} />;
+  return <TeamFolderSquare team={team} size={size} className={className} />;
 }
 
-/** The page header (W13–W20): 44 high, breadcrumb or title at the left, actions at the right. */
+/** The page header (W13–W20): 40 high, as every pane's top row, breadcrumb or title at the left, actions at the right. It moves the window in the Otterflo app. */
 export function PageHeader({ children, actions, className }: { children: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <header className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4", className)}>
+    <header {...windowDragRegion()} className={cn("flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4", className)}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
       {actions}
+      <WindowControlsSlot />
     </header>
   );
 }
@@ -108,7 +110,7 @@ export function PersonMark({ name, size = 16, className }: { name: string; size?
   );
 }
 
-/** An agent's wand tile, as on cards and in activity (never a robot). */
+/** An agent's sparkle tile, as on cards and in activity (never a robot). */
 export { AgentTile };
 
 /** The board view's icon (W13): two lanes, one fuller than the other. */

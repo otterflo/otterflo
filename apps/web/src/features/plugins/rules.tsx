@@ -27,7 +27,7 @@ import type { Ability, Account, Rule } from "./types";
 
 /*
  * "What agents may do" (W121c, W122): one 48 row per ability, its icon on a gray tile, and its
- * rule as a chip that opens a menu: Runs (green), Asks first (agent orange), Off (gray). Who
+ * rule as a chip that opens a menu: Runs (green), Asks first (agent blue), Off (gray). Who
  * rules the account changes it here; everyone else sees the chips without the menu.
  */
 

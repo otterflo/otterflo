@@ -15,8 +15,8 @@
  * A `<meta>` policy can't set `frame-ancestors`; the host serving the bundle sends that header.
  */
 /**
- * Where profile pictures come from for people who sign in with Google, the only sign-in provider.
- * A new provider's picture host goes here too, or its people show initials instead.
+ * Where profile pictures come from for people who sign in with Google. Microsoft sign-in stores
+ * no picture. A new provider's picture host goes here too, or its people show initials instead.
  */
 /** Cloudflare Turnstile's script and frame (features/auth/turnstile-client.ts). */
 export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";

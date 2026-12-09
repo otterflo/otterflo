@@ -65,12 +65,12 @@ export function TeamsPage() {
 
   return (
     <SettingsPage
-      title="Teams"
+      title="Teamspaces"
       action={
         manage ? (
           <Button shortcut="mod+enter" onClick={() => setDialog({ mode: "create" })}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-            Create team
+            New teamspace
           </Button>
         ) : null
       }
@@ -80,10 +80,10 @@ export function TeamsPage() {
       ) : teams.isError ? (
         <LoadError error={teams.error} onRetry={() => void teams.refetch()} />
       ) : list.length === 0 ? (
-        <EmptyBox icon={Folder01Icon}>No teams yet.</EmptyBox>
+        <EmptyBox icon={Folder01Icon}>No teamspaces yet.</EmptyBox>
       ) : (
         <div className="flex items-start gap-6">
-          <nav aria-label="Teams" className="flex w-[340px] shrink-0 flex-col gap-0.5">
+          <nav aria-label="Teamspaces" className="flex w-[340px] shrink-0 flex-col gap-0.5">
             {list.map((team) => (
               <TeamListRow key={team.id} team={team} selected={team.id === selected?.id} />
             ))}
@@ -243,7 +243,7 @@ function TeamCard({
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>Add to {team.name}</DropdownMenuLabel>
                   {others.length === 0 ? (
-                    <DropdownMenuItem disabled>Everyone is in this team</DropdownMenuItem>
+                    <DropdownMenuItem disabled>Everyone is in this teamspace</DropdownMenuItem>
                   ) : (
                     others.map((member) => (
                       <DropdownMenuItem
@@ -268,9 +268,9 @@ function TeamCard({
         ) : members === null ? (
           <SkeletonRows rows={2} height="h-11" />
         ) : !listable ? (
-          <p className="py-3 text-xs text-muted-foreground">This team's member list isn't available yet.</p>
+          <p className="py-3 text-xs text-muted-foreground">This teamspace's member list isn't available yet.</p>
         ) : people.length === 0 ? (
-          <p className="py-3 text-xs text-muted-foreground">Nobody is in this team yet.</p>
+          <p className="py-3 text-xs text-muted-foreground">Nobody is in this teamspace yet.</p>
         ) : (
           <ul className="flex flex-col">
             {people.map((member) => (

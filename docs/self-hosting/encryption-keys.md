@@ -16,7 +16,7 @@ Sealed in the database (AES-256-GCM, each value bound to its row):
 
 Signed (HMAC): run tokens (`ofr_…`), the GitHub install link's state, and the MCP server's approval cards. The design data cache in Redis is sealed with it too.
 
-Better Auth's own keys stay on `BETTER_AUTH_SECRET`: sessions, Google sign-in's stored tokens and the agent connections' signing keys. Better Auth rotates those itself with `BETTER_AUTH_SECRETS`, a list of `<version>:<secret>` entries, newest first.
+Better Auth's own keys stay on `BETTER_AUTH_SECRET`: sessions, Google's and Microsoft's stored sign-in tokens and the agent connections' signing keys. Better Auth rotates those itself with `BETTER_AUTH_SECRETS`, a list of `<version>:<secret>` entries, newest first.
 
 People's connected accounts at Otterflo Cloud are tied to an owner tag the API keeps in its database (`plugin_owner_tags`), so no key rotation touches them. Tags made before that table keep their value: the API stores them when it starts.
 

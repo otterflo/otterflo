@@ -108,7 +108,7 @@ export function RunsOnMenuGroup({
               closeOnClick={false}
               title={option.reason?.full}
               className={cn(
-                "h-[30px] pr-2 pl-2 text-[13px] data-disabled:opacity-55 [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden",
+                "h-[30px] pr-2 pl-2 text-sm data-disabled:opacity-55 [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden",
                 segmentClass(option.where === value, Boolean(option.reason)),
                 option.where === value ? "data-highlighted:bg-background" : "data-highlighted:bg-transparent data-highlighted:text-foreground",
               )}

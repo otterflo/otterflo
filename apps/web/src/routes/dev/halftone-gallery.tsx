@@ -1,19 +1,13 @@
 import type { ReactNode } from "react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { Button } from "@otterflo/ui/components/button";
 import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { RunList, RunRow } from "@otterflo/ui/components/run-row";
-import { SidebarMenu, SidebarProvider } from "@otterflo/ui/components/sidebar";
-import { StatusBar, StatusBarGroup, StatusItem } from "@otterflo/ui/components/status-bar";
 import { TaskCard } from "@otterflo/ui/components/task-card";
 import { TaskList, TaskListRow } from "@otterflo/ui/components/task-list";
 import { Tree, TreeAgentDot, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
-import { CloudSavingDone01Icon, File02Icon, HistoryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { Chat } from "@/lib/api/types";
-import { ChatRow } from "@/features/chats/activity";
-import { HistoryItem } from "@/features/chats/chat-header";
 import { applyRunEvents, emptyRunState, type RunState } from "@/features/chats/run-state";
 import { parseRunEvent, type Run as ChatRun, type RunEvent } from "@/features/chats/run-types";
 import { RunView } from "@/features/chats/run-view";
@@ -21,18 +15,17 @@ import { runSteps } from "@/features/chats/session/posts";
 import { PostsRunBody } from "@/features/chats/session/posts-run";
 import { SessionPanelBody } from "@/features/chats/session/session-panel";
 import { ToolSteps } from "@/features/chats/tool-steps";
-import { ChatRow as FilesChatRow } from "@/features/files/chats-section";
+import { ChatRow as FilesChatRow } from "@/features/side-panel/chat-row";
 import { runningSummary } from "@/features/runs/running";
 import { RunningItemView } from "@/features/runs/running-popover";
 import { RunCard } from "@/features/tasks/run-card";
 import { emptyRunView, type RunView as TaskRunView } from "@/features/tasks/run-events";
 import type { Run as TaskRun } from "@/features/tasks/types";
-import { AgentStatusView } from "@/shell/status-items";
 import { BoardPair, Specimen } from "./gallery-kit";
 
 /*
  * Development only (`/dev/halftone`, registered only in dev builds): every place the halftone sea
- * says an agent is working, swapped in for the orange spinner, each working and waiting for the
+ * says an agent is working, swapped in for the agent spinner, each working and waiting for the
  * person (the sea stays, its words turn amber), light and dark, with made-up runs. The design
  * canvas's frame loader and build are at `/dev/design-build`; the Running item and its popover at
  * `/dev/running`.
@@ -41,8 +34,6 @@ import { BoardPair, Specimen } from "./gallery-kit";
 const NOW = Date.parse("2026-12-03T10:00:00.000Z");
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
 const ALEX = { userId: "u-alex", name: "Alex Morgan" };
-const SAM = { userId: "u-sam", name: "Sam Taylor" };
-const OTTERFLO = { id: "otterflo", name: "Otterflo" };
 const CLAUDE = { id: "claude-code", name: "Claude Code" };
 const noop = () => {};
 
@@ -221,13 +212,11 @@ function ListsBoard() {
     <div className="flex flex-wrap items-start gap-6">
       <Specimen label="The Chats side panel">
         <div className="w-[260px] rounded-xl border border-border bg-sidebar p-2">
-          <SidebarProvider className="min-h-0">
-            <SidebarMenu aria-label="Chats">
-              {CHATS.map((each, index) => (
-                <ChatRow key={each.id} chat={each} active={index === 1} />
-              ))}
-            </SidebarMenu>
-          </SidebarProvider>
+          <ul aria-label="Chats" className="flex flex-col gap-px">
+            {CHATS.map((each, index) => (
+              <FilesChatRow key={each.id} chat={each} selected={index === 1} onOpen={noop} />
+            ))}
+          </ul>
         </div>
       </Specimen>
       <Specimen label="Chats in Files">
@@ -236,23 +225,6 @@ function ListsBoard() {
             <FilesChatRow key={each.id} chat={each} selected={false} onOpen={noop} />
           ))}
         </ul>
-      </Specimen>
-      <Specimen label="The chat header's history">
-        <div className="h-[230px] w-[300px]">
-          <DropdownMenu open modal={false}>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Chat history" />}>
-              <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Recent chats</DropdownMenuLabel>
-                {CHATS.map((each) => (
-                  <HistoryItem key={each.id} chat={each} current={false} onOpen={noop} />
-                ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
       </Specimen>
     </div>
   );
@@ -357,31 +329,6 @@ function ShellBoard() {
   const file = <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />;
   return (
     <div className="flex flex-col gap-6">
-      <Specimen label="The status bar: working, then waiting for you (amber, as in the Running list)">
-        <div className="flex w-[640px] flex-col gap-2">
-          {[
-            [{ agent: CLAUDE, userId: ALEX.userId, userName: ALEX.name, runId: "r-1" }],
-            [
-              { agent: CLAUDE, userId: ALEX.userId, userName: ALEX.name, runId: "r-1", waiting: true },
-              { agent: OTTERFLO, userId: SAM.userId, userName: SAM.name, runId: "r-2" },
-            ],
-          ].map((agents, index) => (
-            <div key={index} className="overflow-hidden rounded-md border border-border">
-              <StatusBar>
-                <StatusBarGroup>
-                  <StatusItem>
-                    <HugeiconsIcon icon={CloudSavingDone01Icon} strokeWidth={1.75} />
-                    All files synced
-                  </StatusItem>
-                </StatusBarGroup>
-                <StatusBarGroup>
-                  <AgentStatusView agents={agents} viewerId={ALEX.userId} onOpenInbox={noop} />
-                </StatusBarGroup>
-              </StatusBar>
-            </div>
-          ))}
-        </div>
-      </Specimen>
       <div className="flex flex-wrap items-start gap-6">
         <Specimen label="An editor tab while an agent writes the file">
           <div className="w-[420px] overflow-hidden rounded-xl border border-border bg-background">

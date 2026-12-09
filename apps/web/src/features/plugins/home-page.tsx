@@ -26,7 +26,7 @@ import {
   FlashIcon,
   HugeiconsIcon,
   LockIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Message01Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
@@ -42,7 +42,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { CloudBanners } from "@/features/cloud/banners";
 import type { PluginsHomeSearch } from "./activity";
-import { activityQuery, askedQuery, catalogQuery, pluginsQuery, useDisconnectAccount } from "./api";
+import { activityQuery, askedQuery, catalogQuery, nudgesQuery, pluginsQuery, useDisconnectAccount } from "./api";
+import { isSnoozed } from "./nudges";
+import { PluginNudge } from "./teamspace-plugins";
 import { useAskAdmin, useConnecting } from "./connecting";
 import { canOpen, connectAction, groupTitle, rowSubtitle, rowTitle, serverNotLinked, statusNote, type Role } from "./format";
 import { askedCount, askedPlace, catalogEntries, entryOffer, pluginMatches, pluginTarget, type EntryOffer } from "./home";
@@ -50,6 +52,7 @@ import { latelyLine } from "./lately";
 import { WeekBars } from "./plugin-page";
 import { ProviderTile } from "./provider-tile";
 import type { AbilityCounts, AskedProvider, CatalogEntry, Plugin, PluginLately } from "./types";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * The Plugins home (W142; contracts/plugins.md, "The home"): what is connected, with its health,
@@ -65,7 +68,10 @@ export function PluginsHomePage() {
   const catalog = useQuery(catalogQuery(workspace.id));
   const activity = useQuery(activityQuery(workspace.id));
   const asked = useQuery(askedQuery(workspace.id));
+  const nudges = useQuery(nudgesQuery(workspace.id));
   const { start, dialogs } = useConnecting();
+  // A provider one of the person's teams uses each person's way connects as their own (contracts/plugins.md, "Teamspace plugins").
+  const ownFor = (provider: string, asked = false) => (asked || nudges.data?.some((nudge) => nudge.provider === provider) ? { owner: "me" as const } : {});
   const askAdmin = useAskAdmin();
   const [query, setQuery] = useState(search.q ?? "");
   const category = search.category ?? null;
@@ -74,8 +80,8 @@ export function PluginsHomePage() {
   useEffect(() => {
     if (!search.connect || !catalog.data) return;
     const entry = catalog.data.entries.find((candidate) => candidate.provider === search.connect);
-    if (entry && (connectAction(entry, role) || (entry.kind === "github" && entry.connected > 0))) start(entry);
-    void navigate({ to: ".", search: (previous: PluginsHomeSearch) => ({ ...previous, connect: undefined }), replace: true });
+    if (entry && (connectAction(entry, role) || (entry.kind === "github" && entry.connected > 0))) start(entry, ownFor(entry.provider, search.owner === "me"));
+    void navigate({ to: ".", search: (previous: PluginsHomeSearch) => ({ ...previous, connect: undefined, owner: undefined }), replace: true });
     // Once per address.
   }, [search.connect, catalog.data]);
 
@@ -91,12 +97,12 @@ export function PluginsHomePage() {
     if (offer.kind === "ask") askAdmin.ask(entry);
     else if (offer.kind === "open") void navigate(at.githubPlugin());
     else if (offer.kind === "link") void navigate(at.settings("otterflo-cloud"));
-    else if (offer.kind === "connect") start(entry);
+    else if (offer.kind === "connect") start(entry, ownFor(entry.provider));
   };
 
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-border pr-3 pl-6">
+      <div {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-3 border-b border-border pr-3 pl-6">
         <h1 className="shrink-0 text-sm font-semibold text-foreground">{title}</h1>
         <InputGroup className="ml-2 h-7 w-85 max-w-full">
           <InputGroupAddon>
@@ -109,10 +115,19 @@ export function PluginsHomePage() {
           <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.75} data-icon="inline-start" />
           Agent rules
         </Link>
+        <WindowControlsSlot />
       </div>
       <div className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-w-0 flex-col gap-8 px-6 pt-5 pb-16">
           <CloudBanners place="plugins" />
+          {category
+            ? null
+            : (nudges.data ?? [])
+                .filter((nudge) => !isSnoozed(workspace.id, nudge))
+                .map((nudge) => {
+                  const entry = entries.find((candidate) => candidate.provider === nudge.provider);
+                  return entry ? <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => start(entry, { owner: "me", only: "me" })} /> : null;
+                })}
           {category ? null : (
             <ConnectedSection
               plugins={connected}
@@ -288,7 +303,7 @@ function LatelyLine({ text, tone }: { text: string; tone: string }) {
   }
   return (
     <>
-      <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-agent" />
+      <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-agent" />
       <span className="truncate text-xs text-muted-foreground">{text}</span>
     </>
   );
@@ -361,7 +376,7 @@ function AskedShelf({
   return (
     <section aria-label="Agents asked for" className="flex min-w-0 flex-col gap-2">
       <div className="flex h-5 items-center gap-1.5 pl-px">
-        <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
+        <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
         <h2 className="text-sm font-semibold text-foreground">Agents asked for</h2>
         <span className="text-xs text-muted-foreground">in the last 30 days</span>
       </div>
@@ -379,7 +394,7 @@ function AskedShelf({
                   <span className="truncate text-xs text-muted-foreground">{groupTitle(entry?.group ?? row.group)}</span>
                 </span>
                 <span className="flex h-5 shrink-0 items-center gap-1 rounded-[6px] bg-agent-tint px-1.75 text-xs font-semibold text-agent-foreground">
-                  <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="size-2.75" />
+                  <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-2.75" />
                   {askedCount(row.runs)}
                 </span>
               </div>

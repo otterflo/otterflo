@@ -1,250 +1,324 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
-import { Button } from "@otterflo/ui/components/button";
-import {
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarMenu,
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSkeleton,
-  SidebarTitle,
-} from "@otterflo/ui/components/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import {
-  Add01Icon,
-  ArrowDown01Icon,
-  ArrowRight01Icon,
-  CheckmarkSquare02Icon,
-  HugeiconsIcon,
-} from "@otterflo/ui/lib/icons";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
+import { CheckmarkSquare02Icon, Folder01Icon, FolderOpenIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { at } from "@/lib/links";
-import { OPEN_STATUSES } from "./board";
+import { useTreeState } from "@/lib/storage/workspace-storage";
+import { getNode, pathOf } from "@/lib/tree/tree-state";
+import { fileRole } from "@/features/files/display-name";
+import { ItemIcon } from "@/features/icons";
+import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { FavoritesRows, type FavoritesFilter } from "@/features/side-panel/favorites-section";
+import { useFavorites, type Favorite } from "@/features/side-panel/favorites";
+import { expandableKeys, PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
+import type { SidePanelSection } from "@/features/side-panel/registry";
+import { defaultOpenKeys, projectKey, teamKey, teamspaceNodes } from "@/features/side-panel/teamspace-tree";
+import { RefreshMenuItem } from "@/shell/refresh-menu-item";
 import { useMyTasks } from "./my-tasks-data";
-import { projectsQuery, taskQuery, tasksQuery, useWorkspaceTasks } from "./queries";
-import { TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
-import { ProjectIcon, TasksIcon } from "./work-icons";
+import { isActiveProject, panelSelection, tasksPanelGroups, yourProjects, type PanelSelection } from "./panel-groups";
+import { projectsQuery, taskQuery, useWorkspaceTasks } from "./queries";
+import { useTaskFiles } from "./task-files";
+import { useTaskTeams } from "./task-bits";
 import { parseTasksPath, type TasksLocation } from "./task-paths";
-import { tasksUi } from "./tasks-ui";
+import { tasksUi, type ComposerDefaults } from "./tasks-ui";
 import type { Project } from "./types";
+import { ProjectIcon, TasksIcon } from "./work-icons";
+import { OPEN_STATUSES } from "./board";
 
 const OPEN = new Set<string>(OPEN_STATUSES);
 
 /**
- * The Work side panel (W13; the activity was "Tasks"): My tasks, All tasks and All projects across the workspace, then
- * the person's projects, then each team with its board and projects. Teams open and close like folders, remembered on this device.
+ * Tasks' side panel (W13; 2026-12-08 the frame every activity has): + New task, + New project, My
+ * tasks, All tasks and All projects pinned (the last three with their counts), then Your projects (those the person leads), Favorites (starred
+ * projects and tasks) and Teamspaces: each teamspace's projects under a "Projects" label, each
+ * opening its board, then under "Not in a project" its own Tasks board. Rows are boards and
+ * projects, never single tasks.
  */
 export function TasksSidePanel() {
-  const { me, workspace } = useActiveWorkspace();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const location = parseTasksPath(pathname);
-  const { teams, loading: teamsLoading } = useTaskTeams();
-  const projects = useQuery(projectsQuery(workspace.id));
-  const mine = useMyTasks(workspace.id);
-  // Every task the person can see: the same query My tasks and the files tree keep current.
-  const allTasks = useWorkspaceTasks(workspace.id);
-  const allOpen = (allTasks.data ?? []).filter((task) => task.status && OPEN.has(task.status)).length;
-  const viewedTask = useQuery({
-    ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""),
-    enabled: location.view === "task",
-  });
-  const [expanded, setExpanded] = useStoredState<string[]>(`otterflo.tasks.${workspace.id}.teams-open`, [], isStringArray);
-
-  // The team in view: the board's, the project's or the task's.
-  const projectsById = useMemo(() => new Map((projects.data ?? []).map((project) => [project.id, project])), [projects.data]);
-  const currentTeamId = teamOf(location, projectsById, viewedTask.data?.teamId ?? null);
-
-  // Opening a team's screen opens its folder in the panel.
-  useEffect(() => {
-    if (currentTeamId && !expanded.includes(currentTeamId)) setExpanded((open) => [...open, currentTeamId]);
-  }, [currentTeamId]);
-
-  const activeProjects = (projects.data ?? []).filter((project) => project.status !== "completed" && project.status !== "canceled" && !project.error).length;
-
-  const yourProjects = useMemo(() => {
-    const active = (projects.data ?? []).filter((project) => project.status !== "completed" && project.status !== "canceled" && !project.error);
-    return active.sort(
-      (a, b) => Number(b.lead?.id === me.user.id) - Number(a.lead?.id === me.user.id) || a.name.localeCompare(b.name),
-    );
-  }, [projects.data, me.user.id]);
-
-  const toggle = (teamId: string) =>
-    setExpanded((open) => (open.includes(teamId) ? open.filter((id) => id !== teamId) : [...open, teamId]));
+  const { workspace } = useActiveWorkspace();
+  const location = useTasksLocation();
+  const selection = usePanelSelection(location);
+  const nodes = useTeamspaceNodes(selection);
+  const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
+  const [, , setOpen] = usePanelOpen("tasks", workspace.id, defaults);
 
   return (
-    <>
-      <SidebarHeader>
-        <SidebarTitle>
-          Work
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="New task"
-                  onClick={() => tasksUi.openQuickCreate({ teamId: currentTeamId ?? undefined })}
-                />
-              }
-            >
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-            </TooltipTrigger>
-            <TooltipContent>New task · C</TooltipContent>
-          </Tooltip>
-        </SidebarTitle>
-      </SidebarHeader>
-
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton isActive={location.view === "my-tasks"} className="font-medium" render={<Link {...at.tasks()} />}>
-                <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.5} />
-                <span>My tasks</span>
-              </SidebarMenuButton>
-              {mine.count > 0 ? <SidebarMenuBadge>{mine.count}</SidebarMenuBadge> : null}
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton isActive={location.view === "all-tasks"} className="font-medium" render={<Link {...at.allTasks()} />}>
-                <TasksIcon />
-                <span>All tasks</span>
-              </SidebarMenuButton>
-              {allTasks.data ? <SidebarMenuBadge>{allOpen}</SidebarMenuBadge> : null}
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton isActive={location.view === "all-projects"} className="font-medium" render={<Link {...at.allProjects()} />}>
-                <ProjectIcon />
-                <span>All projects</span>
-              </SidebarMenuButton>
-              {projects.data ? <SidebarMenuBadge>{activeProjects}</SidebarMenuBadge> : null}
-            </SidebarMenuItem>
-          </SidebarMenu>
-
-          {yourProjects.length > 0 ? (
-            <>
-              <SidebarGroupLabel>Your projects</SidebarGroupLabel>
-              <SidebarMenu>
-                {yourProjects.map((project) => (
-                  <SidebarMenuItem key={project.id}>
-                    <SidebarMenuButton
-                      isActive={location.view === "project" && location.projectId === project.id}
-                      className="font-medium"
-                      render={<Link {...at.project(project)} />}
-                    >
-                      <ProjectIcon />
-                      <span>{project.name}</span>
-                    </SidebarMenuButton>
-                    <SidebarMenuBadge>
-                      {project.progress.done}/{project.progress.total}
-                    </SidebarMenuBadge>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </>
-          ) : null}
-
-          <SidebarGroupLabel>Teams</SidebarGroupLabel>
-          <SidebarMenu>
-            {teamsLoading
-              ? Array.from({ length: 3 }, (_, index) => <SidebarMenuSkeleton key={index} showIcon />)
-              : teams.map((team) => (
-                  <TeamRows
-                    key={team.id}
-                    team={team}
-                    open={expanded.includes(team.id)}
-                    location={location}
-                    viewedTeamId={location.view === "task" ? (viewedTask.data?.teamId ?? null) : null}
-                    projectCount={(projects.data ?? []).filter((project) => project.teamId === team.id).length}
-                    onToggle={() => toggle(team.id)}
-                  />
-                ))}
-          </SidebarMenu>
-        </SidebarGroup>
-      </SidebarContent>
-    </>
+    <ActivitySidePanel
+      activity="tasks"
+      title={<span className="truncate">Tasks</span>}
+      menu={(sectionItems) => (
+        <>
+          <DropdownMenuItem onClick={() => setOpen(expandableKeys(nodes))}>
+            <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
+            Expand all teamspaces
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setOpen([])}>
+            <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
+            Collapse all teamspaces
+          </DropdownMenuItem>
+          {sectionItems}
+          <DropdownMenuSeparator />
+          <RefreshMenuItem />
+        </>
+      )}
+      pinned={<TasksPinnedRows location={location} />}
+      sections={TASKS_SECTIONS}
+    />
   );
 }
 
-function teamOf(location: TasksLocation, projects: ReadonlyMap<string, Project>, taskTeamId: string | null): string | null {
+function useTasksLocation(): TasksLocation {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  return parseTasksPath(pathname);
+}
+
+/**
+ * What + New task starts with: the teamspace and project in view (a board's teamspace, a project
+ * and its teamspace, a task's), as C does on these pages. Nothing elsewhere: the composer asks.
+ */
+export function newTaskDefaults(
+  location: TasksLocation,
+  known: { project?: Pick<Project, "id" | "teamId"> | null; task?: { teamId: string | null; projectId: string | null } | null },
+): ComposerDefaults {
+  const from = (teamId: string | null | undefined, projectId?: string | null): ComposerDefaults => ({
+    ...(teamId ? { teamId } : {}),
+    ...(projectId ? { projectId } : {}),
+  });
   switch (location.view) {
     case "team":
     case "team-projects":
-      return location.teamId;
+      return from(location.teamId);
     case "project":
-      return projects.get(location.projectId)?.teamId ?? null;
+      return from(known.project?.teamId, location.projectId);
     case "task":
-      return taskTeamId;
+      return from(known.task?.teamId, known.task?.projectId);
     default:
-      return null;
+      return {};
   }
 }
 
-/** A team folder row and, while open, its board and projects. */
-function TeamRows({
-  team,
-  open,
-  location,
-  viewedTeamId,
-  projectCount,
-  onToggle,
-}: {
-  team: TaskTeam;
-  open: boolean;
-  location: TasksLocation;
-  viewedTeamId: string | null;
-  projectCount: number;
-  onToggle: () => void;
-}) {
-  const { workspace } = useActiveWorkspace();
-  const tasks = useQuery({ ...tasksQuery(workspace.id, { teamId: team.id }), enabled: open });
-  const openCount = (tasks.data ?? []).filter((task) => task.status && OPEN.has(task.status)).length;
-  const boardActive = (location.view === "team" && location.teamId === team.id) || viewedTeamId === team.id;
-  const projectsActive = location.view === "team-projects" && location.teamId === team.id;
+/** + New task and + New project open the composer and the new project dialog, in the teamspace and project in view. */
+export function openNewTask(defaults: ComposerDefaults): void {
+  tasksUi.openQuickCreate(defaults);
+}
 
-  return (
-    <>
-      <SidebarMenuItem>
-        <SidebarMenuButton className="pr-1.5 pl-1 font-medium" aria-expanded={open} onClick={onToggle}>
-          <span className="flex w-4 shrink-0 justify-center">
-            <HugeiconsIcon
-              icon={open ? ArrowDown01Icon : ArrowRight01Icon}
-              strokeWidth={1.75}
-              aria-hidden
-              className="size-3.5 text-muted-foreground"
-            />
-          </span>
-          <TaskTeamSquare team={team} size={16} />
-          <span>{team.name}</span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-      {open ? (
-        <>
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={boardActive} className="pl-6.5 font-medium" render={<Link {...at.team(team)} />}>
-              <TasksIcon />
-              <span>Tasks</span>
-            </SidebarMenuButton>
-            {tasks.data ? <SidebarMenuBadge>{openCount}</SidebarMenuBadge> : null}
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={projectsActive}
-              className="pl-6.5 font-medium"
-              render={<Link {...at.teamProjects(team)} />}
-            >
-              <ProjectIcon />
-              <span>Projects</span>
-            </SidebarMenuButton>
-            <SidebarMenuBadge>{projectCount}</SidebarMenuBadge>
-          </SidebarMenuItem>
-        </>
-      ) : null}
-    </>
+export function openNewProject(defaults: ComposerDefaults): void {
+  tasksUi.openCreateProject(defaults.teamId ? { teamId: defaults.teamId } : {});
+}
+
+function useNewTaskDefaults(location: TasksLocation): ComposerDefaults {
+  const { workspace } = useActiveWorkspace();
+  const projects = useQuery(projectsQuery(workspace.id));
+  const viewedTask = useQuery({ ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""), enabled: location.view === "task" });
+  const project = location.view === "project" ? projects.data?.find((candidate) => candidate.id === location.projectId) : null;
+  return newTaskDefaults(location, { project, task: viewedTask.data ?? null });
+}
+
+/** The rows the page in view highlights (./panel-groups.ts): a task's is its project's, or its teamspace's board when it's in none. */
+function usePanelSelection(location: TasksLocation): PanelSelection {
+  const { workspace } = useActiveWorkspace();
+  const projects = useQuery(projectsQuery(workspace.id));
+  const viewedTask = useQuery({ ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""), enabled: location.view === "task" });
+  return useMemo(
+    () => panelSelection(location, projects.data ?? [], location.view === "task" ? viewedTask.data : null),
+    [location, projects.data, viewedTask.data],
   );
 }
+
+function TasksPinnedRows({ location }: { location: TasksLocation }) {
+  const { workspace } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const mine = useMyTasks(workspace.id);
+  const allTasks = useWorkspaceTasks(workspace.id);
+  const projects = useQuery(projectsQuery(workspace.id));
+  const allOpen = (allTasks.data ?? []).filter((task) => task.status && OPEN.has(task.status)).length;
+  const activeProjects = (projects.data ?? []).filter(isActiveProject).length;
+  const defaults = useNewTaskDefaults(location);
+  return (
+    <PinnedRows>
+      {/* C does the same on any page. */}
+      <NewRow label="New task" onOpen={() => openNewTask(defaults)} />
+      <NewRow label="New project" onOpen={() => openNewProject(defaults)} />
+      <PinnedRow
+        label="My tasks"
+        icon={CheckmarkSquare02Icon}
+        selected={location.view === "my-tasks"}
+        trailing={mine.count > 0 ? <MetaCount value={mine.count} /> : null}
+        onOpen={() => void navigate(at.tasks())}
+      />
+      <PinnedRow
+        label="All tasks"
+        icon={<TasksIcon />}
+        selected={location.view === "all-tasks"}
+        trailing={allTasks.data ? <MetaCount value={allOpen} /> : null}
+        onOpen={() => void navigate(at.allTasks())}
+      />
+      <PinnedRow
+        label="All projects"
+        icon={<ProjectIcon />}
+        selected={location.view === "all-projects"}
+        trailing={projects.data ? <MetaCount value={activeProjects} /> : null}
+        onOpen={() => void navigate(at.allProjects())}
+      />
+    </PinnedRows>
+  );
+}
+
+function projectRow(project: Project, selection: PanelSelection, open: () => void): PanelNode {
+  return {
+    key: projectKey(project.id),
+    label: project.name,
+    icon: <ItemIcon nodeId={project.nodeId} icon={project.icon} fallback={<ProjectIcon />} />,
+    meta: project.progress.total > 0 ? <MetaCount value={`${project.progress.done}/${project.progress.total}`} /> : null,
+    selected: selection.projectId === project.id,
+    onOpen: open,
+  };
+}
+
+function useTeamspaceNodes(selection: PanelSelection): PanelNode[] {
+  const { workspace } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const { teams } = useTaskTeams();
+  const projects = useQuery(projectsQuery(workspace.id));
+  const tasks = useWorkspaceTasks(workspace.id);
+  const groups = useMemo(() => tasksPanelGroups(teams, projects.data ?? [], tasks.data ?? []), [teams, projects.data, tasks.data]);
+  return useMemo(
+    () =>
+      teamspaceNodes(
+        // Rows are boards and projects: the open tasks only count.
+        groups.teams.map((group) => ({ ...group, items: [] })),
+        {
+          item: () => ({ key: "", label: "", icon: null }),
+          project: ({ project }) => projectRow(project, selection, () => void navigate(at.project(project))),
+          teamMeta: (group) => (tasks.data ? <MetaCount value={group.count} /> : null),
+          hasAny: (group) => group.count > 0 || group.projects.length > 0,
+          extra: (group) => [
+            {
+              key: `board:${group.team.id}`,
+              label: "Tasks",
+              icon: <TasksIcon />,
+              meta: tasks.data ? <MetaCount value={groups.openOnBoard.get(group.team.id) ?? 0} /> : null,
+              selected: selection.boardTeamId === group.team.id,
+              onOpen: () => void navigate(at.team(group.team)),
+            },
+          ],
+        },
+      ),
+    [groups, selection, tasks.data],
+  );
+}
+
+function TeamspacesRows() {
+  const { workspace } = useActiveWorkspace();
+  const { loading } = useTaskTeams();
+  const location = useTasksLocation();
+  const selection = usePanelSelection(location);
+  const nodes = useTeamspaceNodes(selection);
+  const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
+  const [open, toggle] = usePanelOpen("tasks", workspace.id, defaults);
+  // Opening a team's screen opens its teamspace in the panel.
+  const viewedTeamId = selection.teamId;
+  useEffect(() => {
+    if (viewedTeamId && !open.has(teamKey(viewedTeamId))) toggle(teamKey(viewedTeamId), true);
+  }, [viewedTeamId]);
+  return <PanelTree label="Teamspaces" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
+}
+
+function YourProjectsRows() {
+  const { workspace, me } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const selection = usePanelSelection(useTasksLocation());
+  const projects = useQuery(projectsQuery(workspace.id));
+  const nodes = yourProjects(projects.data ?? [], me.user.id).map((project) => projectRow(project, selection, () => void navigate(at.project(project))));
+  const [open, toggle] = usePanelOpen("tasks-yours", workspace.id, NONE);
+  return <PanelTree label="Your projects" nodes={nodes} open={open} onToggle={toggle} />;
+}
+
+const NONE: readonly string[] = [];
+
+/** Favorites of Tasks' kind: projects (their folders or project.md) and task files. */
+function isTasksFavorite(item: Favorite, role: string | null): boolean {
+  return item.kind === "node" && (role === "projectFolder" || role === "project" || role === "task");
+}
+
+function useTasksFavorites(): FavoritesFilter {
+  const { workspace } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const state = useTreeState();
+  const taskFiles = useTaskFiles();
+  const projects = useQuery(projectsQuery(workspace.id));
+  const location = useTasksLocation();
+  const projectAt = (nodeId: string) => {
+    const node = getNode(state, nodeId);
+    const folderId = node && fileRole(node, state) === "project" ? node.parentId : nodeId;
+    const path = folderId ? pathOf(state, folderId)?.toLowerCase() : undefined;
+    return path ? projects.data?.find((project) => project.path.toLowerCase() === path) : undefined;
+  };
+  return {
+    only: (item, node, tree) => isTasksFavorite(item, node ? fileRole(node, tree) : null),
+    openItem: (item, node) => {
+      if (!node) return false;
+      const project = projectAt(node.id);
+      if (project) {
+        void navigate(at.project(project));
+        return true;
+      }
+      const task = taskFiles.taskOf(node);
+      if (task?.id) {
+        void navigate(at.task({ id: task.id, title: task.title }));
+        return true;
+      }
+      return false;
+    },
+    isSelected: (item) => {
+      if (location.view === "project") return projectAt(item.id)?.id === location.projectId;
+      if (location.view === "task") {
+        const node = getNode(state, item.id);
+        return Boolean(node && taskFiles.taskOf(node)?.id?.toUpperCase() === location.taskId.toUpperCase());
+      }
+      return false;
+    },
+  };
+}
+
+function TasksFavorites() {
+  return <FavoritesRows {...useTasksFavorites()} />;
+}
+
+const TASKS_SECTIONS: readonly SidePanelSection[] = [
+  {
+    id: "yours",
+    label: "Your projects",
+    Body: YourProjectsRows,
+    useVisible: () => {
+      const { workspace, me } = useActiveWorkspace();
+      const projects = useQuery(projectsQuery(workspace.id));
+      return yourProjects(projects.data ?? [], me.user.id).length > 0;
+    },
+  },
+  {
+    id: "favorites",
+    label: "Favorites",
+    Body: TasksFavorites,
+    useVisible: () => {
+      const { workspace } = useActiveWorkspace();
+      const state = useTreeState();
+      return useFavorites(workspace.id).items.some((item) => {
+        const node = item.kind === "node" ? getNode(state, item.id) : undefined;
+        return isTasksFavorite(item, node ? fileRole(node, state) : null);
+      });
+    },
+  },
+  {
+    id: "teamspaces",
+    label: "Teamspaces",
+    Body: TeamspacesRows,
+    useLatest: () => {
+      const { workspace } = useActiveWorkspace();
+      const tasks = useWorkspaceTasks(workspace.id);
+      return (tasks.data ?? []).reduce<number | null>((latest, task) => Math.max(latest ?? 0, Date.parse(task.updatedAt) || 0), null);
+    },
+  },
+];

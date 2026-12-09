@@ -203,7 +203,7 @@ function StorageKeyCard({ storageKey }: { storageKey: StorageKey }) {
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <h2 className="text-[14px] leading-5 font-semibold text-foreground">Storage key</h2>
+            <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">Storage key</h2>
             <StatusWord tone={backedUp ? "success" : "warning"}>{backedUp ? "Backed up" : "No backup yet"}</StatusWord>
           </div>
           <p className="text-xs text-muted-foreground">{reauth ? "Sign in again to download the storage key: it’s given only within 10 minutes of signing in." : keptLine(storageKey)}</p>

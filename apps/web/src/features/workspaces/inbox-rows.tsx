@@ -172,7 +172,7 @@ function JoinRequestCard({ row, onAnswered }: { row: JoinRequestRow; onAnswered:
           <PersonLine entry={row.entry} />
         </div>
         <div className="flex items-center gap-2">
-          <span className="min-w-0 truncate text-xs text-muted-foreground">They join as a member, in General. Add them to teams in Members.</span>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">They join as a member, in General. Add them to teamspaces in Members.</span>
           <span className="flex-1" />
           <Button variant="ghost" shortcut="mod+backspace" disabled={busy} loading={busy && answer.variables === "deny"} onClick={() => answer.mutate("deny")}>
             Deny

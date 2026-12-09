@@ -19,6 +19,7 @@ import { GENERAL_TEAM_ICON } from '../../teams/lib/team-icons.js';
 import { GENERAL_TEAM_KEY } from '../../teams/lib/team-key.js';
 import { API_KEY_LENGTH, API_KEY_PREFIX, API_KEY_START_LENGTH } from './api-key-header.js';
 import { CLIENT_IP_HEADER } from './client-ip.js';
+import { hasUnprovenMicrosoft, microsoftAccountKeys, microsoftProvider } from './microsoft-sign-in.js';
 import { sealIdToken } from './oauth-tokens.js';
 import { currentWorkspaceProvisioning } from './provisioning.js';
 import { INVITE_ONLY_CODE, poolLookups, type SignupGate, type SignupLookups } from './signup-gate.js';
@@ -220,6 +221,16 @@ const RESEND_VERIFICATION = '/send-verification-email';
 /** The routes that start an account from a typed address: a code to an inbox, or a password sign-up. */
 const SIGN_UP_STARTS: ReadonlySet<string> = new Set(['/email-otp/send-verification-otp', '/sign-up/email']);
 
+/** An account made with Microsoft whose email Microsoft didn't prove: only an email code verifies it. */
+export const EMAIL_CODE_REQUIRED = 'EMAIL_CODE_REQUIRED';
+
+function emailCodeRequired(): APIError {
+  return new APIError('FORBIDDEN', {
+    code: EMAIL_CODE_REQUIRED,
+    message: "Microsoft didn't confirm this email address. Sign in with an email code to confirm it.",
+  });
+}
+
 function inviteOnly(gate: SignupGate): APIError {
   return new APIError('FORBIDDEN', { code: INVITE_ONLY_CODE, message: gate.message });
 }
@@ -251,8 +262,12 @@ const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | nu
     }
     // Sending the verification link again (contracts/product-api.md, "Verifying an address"): for a
     // person signed in, to their own address. Signed out, nobody can make the API mail an address.
-    if (ctx.path === RESEND_VERIFICATION && !(await getSessionFromCtx(ctx))) {
-      throw new APIError('UNAUTHORIZED', { code: 'UNAUTHORIZED', message: 'Sign in to have the verification email sent again.' });
+    if (ctx.path === RESEND_VERIFICATION) {
+      const session = await getSessionFromCtx(ctx);
+      if (!session) throw new APIError('UNAUTHORIZED', { code: 'UNAUTHORIZED', message: 'Sign in to have the verification email sent again.' });
+      // An account made with Microsoft and an unproven email proves it with an email code only
+      // (microsoft-sign-in.ts): a link would keep that Microsoft sign-in on the account.
+      if (await hasUnprovenMicrosoft(pool, session.user.id)) throw emailCodeRequired();
     }
     // Sign-ups (contracts/product-api.md, "Sign-ups"): an address that may not make an account gets
     // no code, no email and no account. One with an account always signs in. Google's are checked as
@@ -340,6 +355,16 @@ export async function latestWorkspaceId(
   return rows[0]?.workspace_id ?? null;
 }
 
+/**
+ * After an emailed link proves an unverified account's address: every sign-in other than the
+ * password just set goes, as Better Auth's email-code sign-in drops them, and the address counts
+ * as verified. Its sessions already ended (revokeSessionsOnPasswordReset).
+ */
+async function dropUnprovenSignIns(pool: Pool, userId: string): Promise<void> {
+  await pool.query(`DELETE FROM "${AUTH_TABLES.account}" WHERE "user_id" = $1 AND "provider_id" <> 'credential'`, [userId]);
+  await pool.query(`UPDATE "${AUTH_TABLES.user}" SET "email_verified" = true WHERE "id" = $1`, [userId]);
+}
+
 /** How long an email code works, and how many wrong tries spend it. */
 export const SIGN_IN_CODE = { length: 6, expiresInSeconds: 600, attempts: 5 } as const;
 
@@ -352,6 +377,7 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, ga
     env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
       ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
       : undefined;
+  const microsoft = microsoftProvider(env, pool);
 
   return {
     appName: 'Otterflo',
@@ -376,8 +402,10 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, ga
     account: {
       modelName: AUTH_TABLES.account,
       fields: columns.account,
+      // Google proves the addresses it signs in. Microsoft never counts as trusted: its email is
+      // whatever the person's directory says, so it links only when proven (microsoft-sign-in.ts).
       accountLinking: { enabled: true, trustedProviders: ['google'] },
-      // Google's access and refresh tokens are stored encrypted with the secret (decided
+      // Google's and Microsoft's access and refresh tokens are stored encrypted with the secret (decided
       // 2026-11-25). Better Auth reads back what doesn't look encrypted as it is, so tokens stored
       // before stay readable; migration 1795413300300 clears them, since nothing uses them.
       encryptOAuthTokens: true,
@@ -404,6 +432,9 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, ga
       // A reset password ends the person's agent connections too (contracts/agents-anywhere.md).
       onPasswordReset: async ({ user }) => {
         await endConnectionsOfPerson(pool, user.id);
+        // The emailed link proves the address. An unverified account (one made with Microsoft and
+        // an unproven email) keeps no sign-in it had before that proof, as an email code does.
+        if (!user.emailVerified) await dropUnprovenSignIns(pool, user.id);
       },
       sendResetPassword: async ({ user, url }) => {
         void mailer.sendResetPassword(user.email, { name: user.name, url });
@@ -413,15 +444,25 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, ga
       sendOnSignUp: production,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
+        // Never a link for an account made with Microsoft and an unproven email: an email code
+        // proves it, and drops that Microsoft sign-in (microsoft-sign-in.ts).
+        if (await hasUnprovenMicrosoft(pool, user.id)) return;
         void mailer.sendVerifyEmail(user.email, { name: user.name, url });
       },
+      // The same for a link sent before: it would verify the address and keep the Microsoft sign-in.
+      beforeEmailVerification: async (user) => {
+        if (await hasUnprovenMicrosoft(pool, user.id)) throw emailCodeRequired();
+      },
     },
-    socialProviders: google ? { google: { ...google, prompt: 'select_account' as const } } : {},
+    socialProviders: {
+      ...(google ? { google: { ...google, prompt: 'select_account' as const } } : {}),
+      ...(microsoft ? { microsoft } : {}),
+    },
 
     databaseHooks: {
-      // Names and pictures from elsewhere (a Google profile) are made to fit what people may set
+      // Names and pictures from elsewhere (a Google or Microsoft profile) are made to fit what people may set
       // themselves: browsers' own requests are checked before they get here (guardrails).
-      // Sign-ups (signup-gate.ts): every way an account is made, Google's and email codes' included.
+      // Sign-ups (signup-gate.ts): every way an account is made, Google's, Microsoft's and email codes' included.
       user: {
         create: {
           before: async (user, ctx) => {
@@ -434,7 +475,7 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, ga
         update: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
       },
       // Better Auth stores the id token as given, even with encryptOAuthTokens: it is encrypted
-      // here, the same way, so every token Google sign-in stores is (oauth-tokens.ts).
+      // here, the same way, so every token Google and Microsoft sign-in store is (oauth-tokens.ts).
       account: {
         create: {
           before: async (account, ctx) => ({
@@ -467,6 +508,9 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, ga
     plugins: [
       // Desktop sign-in's sessions as bearer tokens, and only those (contracts/desktop.md).
       desktopBearer(),
+
+      // Microsoft accounts keyed on tenant and object id, never on email (microsoft-sign-in.ts).
+      microsoftAccountKeys(),
 
       // The OAuth server for agents signing in to the MCP server (contracts/agents-anywhere.md).
       ...oauthServerPlugins({ apiPublicUrl: env.API_PUBLIC_URL, webUrl: env.WEB_URL, pool }),

@@ -19,6 +19,6 @@ import { StorageTokenController } from './controllers/storage-token.controller.j
   imports: [TypeOrmModule.forFeature([SigningKey]), WorkspacesModule, TeamsModule, MyFilesModule],
   controllers: [JwksController, StorageTokenController, MoveTicketsController],
   providers: [SigningKeysService, AccessTokensService, StorageAccessService, MoveTicketsService, SystemStorageService, StorageTokenHooks],
-  exports: [SigningKeysService, StorageAccessService, SystemStorageService, StorageTokenHooks],
+  exports: [SigningKeysService, StorageAccessService, SystemStorageService, StorageTokenHooks, AccessTokensService],
 })
 export class TokensModule {}

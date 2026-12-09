@@ -58,7 +58,7 @@ export function ItemCard({ href, icon, ownTile = false, facts, onOpen }: ItemLin
           </span>
         )}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5 text-sm leading-[18px] font-medium text-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 text-sm leading-5 font-medium text-foreground">
             {facts.prefix ? <span className="shrink-0 font-normal text-muted-foreground">{facts.prefix}</span> : null}
             <span className="truncate">{facts.title}</span>
           </span>

@@ -308,7 +308,7 @@ const toolOf = (value: unknown): { name: string; server: string } | null => {
  * - reading what the agents the run started brought back (`run.woken`, a `get_helper_result` step)
  *   counts as using what they used: what follows is hidden as after a step that used it;
  * - changed files the reader can't open are left out.
- * `roots`, `sourceUses` and `pluginUses` (recorded by the API) never reach a client, nor does `plugin.used`.
+ * `roots`, `sourceUses` and `pluginUses` (recorded by the API) never reach a client, nor do `plugin.used` and `recall.used`.
  */
 export class RunEventsView {
   private readonly used: string[] = [];
@@ -515,9 +515,22 @@ export class RunEventsView {
         const attachments = (Array.isArray(data.attachments) ? data.attachments : []) as MessageAttachment[];
         return { ...event, data: { ...withoutRoots(data), attachments: attachments.map((attachment) => attachmentFor(attachment, this.reader, false)) } };
       }
+      case 'action.done': {
+        // "Done · Undo" (contracts/chat-sharing.md, "Hidden parts"): a change to a file in a folder the
+        // reader can't open is hidden, its name and undo included; the workspace's Guide shows to anyone.
+        const path = typeof data.path === 'string' ? data.path : null;
+        if (path && !canOpenPath(path, this.reader)) return { ...event, data: { tool: data.tool, hidden: true } };
+        return event;
+      }
       case 'view.roots': {
         // What the run's workspace view touched counts as used from here on, as a step that
         // touched those folders (contracts/chat-sharing.md, "The workspace view"). Never sent.
+        this.use(recordedRoots(data, []));
+        return { ...event, data: {} };
+      }
+      case 'recall.used': {
+        // What a recall returned counts as used from here on, as a step that touched those folders
+        // (contracts/memory.md, "Hidden parts"). Never sent.
         this.use(recordedRoots(data, []));
         return { ...event, data: {} };
       }

@@ -93,11 +93,18 @@ pub struct PushCommand {
     /// It pushes more than branches it names, or removes something: `--all`, `--branches`,
     /// `--mirror`, `--tags`, `--follow-tags`, `--delete`, `-d`, `--prune`.
     pub beyond_branches: bool,
+    /// It may rewrite what it pushes to: `-f`, `--force`, `--force-with-lease`,
+    /// `--force-if-includes`, or a refspec that starts with `+`. Whether it does depends on the
+    /// branch on GitHub (`repos::RunRepos::judge`).
+    pub forces: bool,
     /// Its folder is sure: every change of folder before it is joined with `&&`. After `cd x; git
     /// push` (PowerShell's usual form), a `cd` that fails leaves the push in the folder before: such
     /// a push is still read, to refuse what it pushes, but never let go without the shell rule.
     pub folder_sure: bool,
 }
+
+/// Options of `git push` that let it rewrite a branch.
+const FORCE_OPTIONS: [&str; 4] = ["-f", "--force", "--force-with-lease", "--force-if-includes"];
 
 /// Options of `git push` that change nothing about what it pushes.
 const PLAIN_OPTIONS: [&str; 21] = [
@@ -166,7 +173,7 @@ pub fn parse_as(command: &str, cwd: Option<&Path>, dialect: Dialect) -> Option<P
             _ => return None,
         }
     }
-    let mut push = PushCommand { dir, remote: None, refspecs: Vec::new(), beyond_branches: false, folder_sure: !loose };
+    let mut push = PushCommand { dir, remote: None, refspecs: Vec::new(), beyond_branches: false, forces: false, folder_sure: !loose };
     let mut positional = Vec::new();
     let mut only_positional = false;
     let mut rest = args[at..].iter();
@@ -180,6 +187,7 @@ pub fn parse_as(command: &str, cwd: Option<&Path>, dialect: Dialect) -> Option<P
             continue;
         }
         let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        push.forces |= FORCE_OPTIONS.contains(&name);
         if BEYOND_OPTIONS.contains(&name) {
             push.beyond_branches = true;
         } else if name == "-o" || name == "--push-option" {
@@ -190,6 +198,7 @@ pub fn parse_as(command: &str, cwd: Option<&Path>, dialect: Dialect) -> Option<P
         } else if !arg.starts_with("--") && arg[1..].chars().all(|flag| "qvufnd".contains(flag)) {
             // Short flags together (`-fu`).
             push.beyond_branches |= arg.contains('d');
+            push.forces |= arg.contains('f');
         } else {
             // `--repo`, `--recurse-submodules`, `--signed` and the rest: not read here.
             return None;
@@ -198,6 +207,7 @@ pub fn parse_as(command: &str, cwd: Option<&Path>, dialect: Dialect) -> Option<P
     let mut positional = positional.into_iter();
     push.remote = positional.next();
     push.refspecs = positional.collect();
+    push.forces |= push.refspecs.iter().any(|refspec| refspec.starts_with('+'));
     Some(push)
 }
 
@@ -569,8 +579,13 @@ mod tests {
             remote: remote.map(str::to_string),
             refspecs: refspecs.iter().map(|refspec| refspec.to_string()).collect(),
             beyond_branches: beyond,
+            forces: false,
             folder_sure: true,
         })
+    }
+
+    fn forced(push: Option<PushCommand>) -> Option<PushCommand> {
+        push.map(|push| PushCommand { forces: true, ..push })
     }
 
     #[test]
@@ -578,14 +593,34 @@ mod tests {
         let cwd = Some(Path::new("/w/app"));
         assert_eq!(parse("git push origin otterflo/DEV-12-fix", cwd), push(Some("/w/app"), Some("origin"), &["otterflo/DEV-12-fix"], false));
         assert_eq!(parse("git push -u origin HEAD", cwd), push(Some("/w/app"), Some("origin"), &["HEAD"], false));
-        assert_eq!(parse("git -C /w/web push --force-with-lease origin HEAD:refs/heads/b", None), push(Some("/w/web"), Some("origin"), &["HEAD:refs/heads/b"], false));
+        assert_eq!(parse("git -C /w/web push --force-with-lease origin HEAD:refs/heads/b", None), forced(push(Some("/w/web"), Some("origin"), &["HEAD:refs/heads/b"], false)));
         assert_eq!(parse("git -C sub push origin b", cwd), push(Some("/w/app/sub"), Some("origin"), &["b"], false));
         assert_eq!(parse("git -C sub push origin b", None), push(None, Some("origin"), &["b"], false));
         assert_eq!(parse("cd /w/web && git push origin b", None), push(Some("/w/web"), Some("origin"), &["b"], false));
         assert_eq!(parse("cd '/w/my web' && /usr/bin/git --no-pager push -q origin b", None), push(Some("/w/my web"), Some("origin"), &["b"], false));
         assert_eq!(parse("git push", cwd), push(Some("/w/app"), None, &[], false));
-        assert_eq!(parse("git push -fu origin +b", cwd), push(Some("/w/app"), Some("origin"), &["+b"], false));
+        assert_eq!(parse("git push -fu origin +b", cwd), forced(push(Some("/w/app"), Some("origin"), &["+b"], false)));
         assert_eq!(parse("git push -o ci.skip origin b", cwd), push(Some("/w/app"), Some("origin"), &["b"], false));
+    }
+
+    #[test]
+    fn knows_a_push_that_may_rewrite_the_branch() {
+        let cwd = Some(Path::new("/w/app"));
+        for command in [
+            "git push -f origin b",
+            "git push --force origin b",
+            "git push --force-with-lease origin b",
+            "git push --force-with-lease=b:abc origin b",
+            "git push --force-if-includes origin b",
+            "git push -uf origin b",
+            "git push origin +b",
+            "git push origin +HEAD:refs/heads/b",
+        ] {
+            assert!(parse(command, cwd).unwrap().forces, "{command}");
+        }
+        for command in ["git push origin b", "git push -u origin HEAD", "git push --no-force-with-lease origin b"] {
+            assert!(!parse(command, cwd).unwrap().forces, "{command}");
+        }
     }
 
     #[test]

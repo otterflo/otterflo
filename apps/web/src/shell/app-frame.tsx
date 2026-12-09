@@ -1,9 +1,9 @@
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { setStoragePerson } from "@/lib/person-storage";
 import { Navigate, Outlet, useMatches, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { SidebarProvider } from "@otterflo/ui/components/sidebar";
-import { StatusBar, StatusBarGroup } from "@otterflo/ui/components/status-bar";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { rememberWorkspace } from "@/features/workspaces/last-workspace";
 import { SuspendedBanner } from "@/features/workspaces/suspended-banner";
@@ -15,28 +15,28 @@ import { authClient } from "@/lib/auth/auth-client";
 import { at } from "@/lib/links";
 import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
 import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
-import { DesktopAccountMenu } from "@/features/desktop/account-menu";
-import { isDesktop } from "@/features/desktop/bridge";
 import { RunningActivityItem } from "@/features/runs/running-popover";
-import { AccountMenu } from "./account-menu";
 import { activeActivityId } from "./activity";
 import { AppLinksProvider } from "./app-links";
 import { ActivityBar } from "./activity-bar";
 import { CommandPalette } from "./command-palette";
-import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
+import { CommandPaletteContext, paletteOpening, takePaletteRequest, usePaletteRequest, type CommandPaletteControls } from "./command-palette-state";
 import { HelpMenu } from "./help-menu";
-import { useRegisterSidePanel } from "./layout-store";
+import { ShellFooter } from "./side-panel-footer";
+import { useRegisterSidePanel, type PanelControl } from "./layout-store";
 import { CurrentActivityContext } from "./open-item";
-import { activities, commandSources, slots, statusItems } from "./registry";
+import { activities, commandSources, paletteSearch, slots, statusItems } from "./registry";
 import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
 import { ShellSlotsContext } from "./slots";
 import { clampSidePanelWidth, SIDE_PANEL_WIDTH } from "./split-view";
-import { TitleBar } from "./title-bar";
+import { DevTrafficLights, PaneEdgesProvider } from "./window-chrome";
 
 /**
- * The signed-in frame of `/w/{slug}` (every board from W03 on): the title bar over the page, the
- * workspace's storage session and live state, and the ⌘K palette. The workspace is the one in the
- * URL (contracts/web-addresses.md), so each tab acts in its own. ⌘K opens the palette and ⌘, settings.
+ * The signed-in frame of `/w/{slug}` (every board from W03 on): the page, with no title bar (each
+ * pane's top row is the window's top, ./window-chrome.tsx), the workspace's storage session and
+ * live state, and the ⌘K palette, which is search too (a `/search` link opens it over Home). The
+ * workspace is the one in the URL (contracts/web-addresses.md), so each tab acts in its own. ⌘K
+ * opens the palette and ⌘, settings.
  */
 export function AppFrame({ workspaceId }: { workspaceId: string }) {
   const { data: me } = useSuspenseQuery(meQuery());
@@ -84,17 +84,19 @@ function useWorkspaceInUrl(me: Me, workspace: WorkspaceSummary): void {
 }
 
 function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary }) {
+  // Before any screen reads what this device kept: it's kept per person (lib/person-storage.ts).
+  setStoragePerson(me.user.id);
   // One choice of workspace per render, shared by the storage session and every screen.
   const active = useMemo<ActiveWorkspace>(() => ({ me, workspace }), [me, workspace]);
   useWorkspaceInUrl(me, workspace);
   const navigate = useNavigate();
-  const [palette, setPalette] = useState({ open: false, query: "" });
+  const [palette, setPalette] = useState(() => ({ open: false, opening: paletteOpening() }));
   // The activity the tab shows: where chips, links, rows, ⌘K and notices open things (./open-item.ts).
   const activity = useRouterState({ select: (router) => activeActivityId(router.matches) });
 
   const controls = useMemo<CommandPaletteControls>(
     () => ({
-      open: (query = "") => setPalette({ open: true, query }),
+      open: (query, options) => setPalette({ open: true, opening: paletteOpening(query, options) }),
       close: () => setPalette((previous) => ({ ...previous, open: false })),
     }),
     [],
@@ -105,7 +107,7 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
       if (event.defaultPrevented) return;
       if (matchesShortcut(event, "mod+k")) {
         event.preventDefault();
-        setPalette((previous) => ({ open: !previous.open, query: "" }));
+        setPalette((previous) => ({ open: !previous.open, opening: previous.open ? previous.opening : paletteOpening() }));
       } else if (matchesShortcut(event, "mod+,")) {
         event.preventDefault();
         void navigate(at.settings());
@@ -115,6 +117,14 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate]);
 
+  // A `/search` link (features/search/route.ts) asked for the palette on its way to Home.
+  const request = usePaletteRequest();
+  useEffect(() => {
+    if (!request) return;
+    const opening = takePaletteRequest(workspace.slug);
+    if (opening) setPalette({ open: true, opening });
+  }, [request, workspace.slug]);
+
   return (
     <ActiveWorkspaceContext value={active}>
       <WorkspaceStorageProvider workspaceId={workspace.id}>
@@ -123,17 +133,22 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
             <CurrentActivityContext value={activity}>
               <AppLinksProvider>
                 <CommandPaletteContext value={controls}>
-                  <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
-                    <TitleBar />
+                  {/* Clipped, not hidden: nothing (a tab scrolled into view, a wide pane for a moment) can scroll the frame sideways. */}
+                  <div className="flex h-svh flex-col overflow-clip bg-background text-foreground">
                     {workspace.suspended ? <SuspendedBanner name={workspace.name} /> : null}
                     <div className="flex min-h-0 flex-1 flex-col">
-                      <Outlet />
+                      {/* A page in place of the shell (Settings) touches the window's right edge. */}
+                      <PaneEdgesProvider left={false} right>
+                        <Outlet />
+                      </PaneEdgesProvider>
                     </div>
                   </div>
+                  <DevTrafficLights />
                   <CommandPalette
                     sources={commandSources}
+                    search={paletteSearch}
                     open={palette.open}
-                    initialQuery={palette.query}
+                    opening={palette.opening}
                     onOpenChange={(open) => setPalette((previous) => ({ ...previous, open }))}
                   />
                   {slots.overlays.map((Overlay, index) => (
@@ -150,10 +165,12 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
 }
 
 /**
- * The shell (W04): the activity bar, the open activity's side panel, its main view and the
- * status bar. ⌘B, or clicking the open activity again, hides and shows the side panel. Its right
- * edge drags to resize it (one width for every activity, kept on this device); a double-click
- * puts it back to 260px.
+ * The shell (W04): the activity bar and the open activity's side panel over one footer row
+ * across both (the workspace menu, statuses and help), and the main view, from the window's top
+ * to its bottom (there's no title bar or status bar). ⌘B, or clicking the open activity
+ * again, hides and shows the side panel. Its right edge drags to resize it (one width for every
+ * activity, kept on this device); a double-click puts it back to 280px (wide enough for file names
+ * at 14px).
  */
 export function ShellLayout() {
   const matches = useMatches();
@@ -164,66 +181,73 @@ export function ShellLayout() {
   const [storedWidth, setStoredWidth] = useStoredState("otterflo.shell.side-panel-width", SIDE_PANEL_WIDTH.default, isNumber);
   const sidePanelWidth = clampSidePanelWidth(storedWidth);
   const toggleSidePanel = useCallback(() => setSidePanelOpen((open) => !open), [setSidePanelOpen]);
-  // The title bar's side panel button (W78), for activities with a side panel.
-  useRegisterSidePanel(
-    SidePanel ? { id: "side", label: "Side panel", place: "side", open: sidePanelOpen, toggle: toggleSidePanel, shortcut: "mod+b" } : null,
+  // The side panel's button (W78), for activities with a side panel: at the top of the activity bar.
+  const sidePanelControl = useMemo<PanelControl | null>(
+    () => (SidePanel ? { id: "side", label: "Side panel", place: "side", open: sidePanelOpen, toggle: toggleSidePanel, shortcut: "mod+b" } : null),
+    [Boolean(SidePanel), sidePanelOpen, toggleSidePanel],
   );
+  useRegisterSidePanel(sidePanelControl);
+  const sidePanelShown = Boolean(SidePanel && sidePanelOpen);
 
   return (
     <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1">
-        <ActivityBar
-          activities={activities}
-          activeId={activeId}
-          onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
-          footer={
-            <>
-              {/* Every agent at work and every change waiting for Keep (features/runs). */}
-              <RunningActivityItem />
-              <HelpMenu />
-              {/* In the Otterflo app: every signed-in account (D11). */}
-              {isDesktop() ? <DesktopAccountMenu /> : <AccountMenu />}
-            </>
-          }
-        />
-        {SidePanel && sidePanelOpen ? (
-          <>
-            <aside
-              aria-label={active.label}
-              className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
-              style={{ width: sidePanelWidth }}
-            >
-              <SidePanel />
-            </aside>
-            <ResizeHandle
-              label="Resize the side panel"
-              value={sidePanelWidth}
-              min={SIDE_PANEL_WIDTH.min}
-              max={SIDE_PANEL_WIDTH.max}
-              onResize={(delta) => setStoredWidth((previous) => clampSidePanelWidth(clampSidePanelWidth(previous) + delta))}
-              onReset={() => setStoredWidth(SIDE_PANEL_WIDTH.default)}
+      <div className="flex min-h-0 flex-1 overflow-clip">
+        {/* The left column: the activity bar and the side panel, over one footer row across both. */}
+        <div className="flex min-h-0 shrink-0 flex-col bg-sidebar">
+          <div className="flex min-h-0 flex-1">
+            <ActivityBar
+              activities={activities}
+              activeId={activeId}
+              onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
+              sidePanel={sidePanelControl}
+              footer={
+                <>
+                  {/* Every agent at work and every change waiting for Keep (features/runs). */}
+                  <RunningActivityItem />
+                  {/* The footer row has these at its right while the side panel shows; with it hidden, they're here. */}
+                  {sidePanelShown ? null : (
+                    <>
+                      {statusItems.map((Item, index) => (
+                        <Item key={index} />
+                      ))}
+                      <HelpMenu />
+                    </>
+                  )}
+                </>
+              }
             />
-          </>
+            {SidePanel && sidePanelOpen ? (
+              <aside
+                aria-label={active.label}
+                className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
+                style={{ width: sidePanelWidth }}
+              >
+                <SidePanel />
+              </aside>
+            ) : null}
+          </div>
+          <ShellFooter expanded={sidePanelShown} statusItems={statusItems} />
+        </div>
+        {sidePanelShown ? (
+          <ResizeHandle
+            label="Resize the side panel"
+            value={sidePanelWidth}
+            min={SIDE_PANEL_WIDTH.min}
+            max={SIDE_PANEL_WIDTH.max}
+            onResize={(delta) => setStoredWidth((previous) => clampSidePanelWidth(clampSidePanelWidth(previous) + delta))}
+            onReset={() => setStoredWidth(SIDE_PANEL_WIDTH.default)}
+          />
         ) : null}
         <main className="flex min-w-0 flex-1 flex-col">
-          <Outlet />
+          {/* With the side panel hidden, the page's top row is beside the activity bar (and the Mac's traffic lights). */}
+          <PaneEdgesProvider left={!sidePanelShown} right>
+            <Outlet />
+          </PaneEdgesProvider>
         </main>
         {slots.asides?.map((Aside, index) => (
           <Aside key={index} />
         ))}
       </div>
-      <StatusBar>
-        <StatusBarGroup>
-          {statusItems.start.map((Item, index) => (
-            <Item key={index} />
-          ))}
-        </StatusBarGroup>
-        <StatusBarGroup>
-          {statusItems.end.map((Item, index) => (
-            <Item key={index} />
-          ))}
-        </StatusBarGroup>
-      </StatusBar>
     </SidebarProvider>
   );
 }

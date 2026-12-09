@@ -72,7 +72,7 @@ describe("an agent's state, as screens say it", () => {
     expect(readyForReview(EVERY_STATE).map((row) => row.helper)).toEqual(["DEV-15"]);
   });
 
-  it("tones each state: the working words indigo, needing the person amber, failures red", () => {
+  it("tones each state: the working words blue, needing the person amber, failures red", () => {
     expect(rowWords(WORKING).tone).toBe("working");
     expect(rowWords(NEEDS_YOU).tone).toBe("waiting");
     expect(rowWords(PR_FAILING).tone).toBe("failing");

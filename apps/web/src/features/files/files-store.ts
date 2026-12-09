@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { personKey, storagePerson } from "@/lib/person-storage";
 import { isBoolean, isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { keepVersion, keepVersions, parseKept, type KeptVersions } from "./review";
 import { HOME_ID } from "./home/home-tab";
@@ -8,12 +9,14 @@ import {
   closeTab,
   deactivateTabs,
   emptyTabs,
+  keepTab,
   moveTab,
   openTab,
   parseTabs,
   retainTabs,
   type TabsState,
 } from "./tabs";
+import { recordTabUse } from "@/lib/tab-usage";
 
 /** Naming a new file or folder, or renaming one, in place in the tree. */
 export type EditIntent =
@@ -63,13 +66,17 @@ export class FilesStore {
   readonly #listeners = new Set<() => void>();
   #state: FilesState;
 
+  readonly #workspaceId: string;
+
   constructor(workspaceId: string) {
+    this.#workspaceId = workspaceId;
     const prefix = `otterflo.files.${workspaceId}`;
+    // Per person too: tabs and folders name their items (lib/person-storage.ts).
     this.#keys = {
-      tabs: `${prefix}.tabs`,
-      expanded: `${prefix}.expanded`,
-      kept: `${prefix}.kept`,
-      history: `${prefix}.history`,
+      tabs: personKey(`${prefix}.tabs`),
+      expanded: personKey(`${prefix}.expanded`),
+      kept: personKey(`${prefix}.kept`),
+      history: personKey(`${prefix}.history`),
     };
     const tabs = parseTabs(readStored<unknown>(this.#keys.tabs, emptyTabs, (value): value is unknown => true));
     this.#state = {
@@ -104,9 +111,13 @@ export class FilesStore {
     for (const listener of this.#listeners) listener();
   }
 
-  /** Opens a file in a tab and selects it; `reveal` opens the folders above it. */
-  openFile(id: string, options: { background?: boolean; reveal?: readonly string[] } = {}): void {
-    const tabs = openTab(this.#state.tabs, id, { background: options.background });
+  /**
+   * Opens a file in a tab and selects it; `reveal` opens the folders above it. `preview`: in the
+   * preview tab (a single click in the tree, ./tabs.ts); without it the tab sticks.
+   */
+  openFile(id: string, options: { background?: boolean; reveal?: readonly string[]; preview?: boolean } = {}): void {
+    const tabs = openTab(this.#state.tabs, id, { background: options.background, preview: options.preview });
+    if (!options.background) recordTabUse("files", this.#workspaceId, id);
     const expanded = options.reveal?.length ? this.#expand(options.reveal) : this.#state.expanded;
     this.#set({ tabs, expanded, selectedId: options.background ? this.#state.selectedId : id });
   }
@@ -132,7 +143,14 @@ export class FilesStore {
     });
   }
 
+  /** Makes a preview tab stick (double-click, Keep open, the first edit). */
+  keepTab(id: string): void {
+    const tabs = keepTab(this.#state.tabs, id);
+    if (tabs !== this.#state.tabs) this.#set({ tabs });
+  }
+
   activate(id: string): void {
+    recordTabUse("files", this.#workspaceId, id);
     this.#set({ tabs: activateTab(this.#state.tabs, id), selectedId: id });
   }
 
@@ -224,7 +242,8 @@ export class FilesStore {
 
   setDraft(id: string, draft: Draft | null): void {
     if (draft === null) this.#set({ drafts: without(this.#state.drafts, id) });
-    else this.#set({ drafts: { ...this.#state.drafts, [id]: draft } });
+    // The first change to a file in the preview tab makes it stick.
+    else this.#set({ drafts: { ...this.#state.drafts, [id]: draft }, tabs: keepTab(this.#state.tabs, id) });
   }
 
   keep(id: string, version: number): void {
@@ -241,12 +260,13 @@ export class FilesStore {
 
 const stores = new Map<string, FilesStore>();
 
-/** The files store of a workspace; one per workspace for the life of the page. */
+/** The files store of a workspace for the signed-in person; one each for the life of the page. */
 export function filesStore(workspaceId: string): FilesStore {
-  let store = stores.get(workspaceId);
+  const key = `${storagePerson() ?? ""}:${workspaceId}`;
+  let store = stores.get(key);
   if (!store) {
     store = new FilesStore(workspaceId);
-    stores.set(workspaceId, store);
+    stores.set(key, store);
   }
   return store;
 }

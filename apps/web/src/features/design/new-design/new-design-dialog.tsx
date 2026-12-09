@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { PRESETS, TEMPLATES, type BrandKit, type Preset, type Template } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
@@ -34,7 +34,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useOpenItem } from "@/shell/use-open-item";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { childrenOf, getNode, pathOf, type TreeState } from "@/lib/tree/tree-state";
+import { childrenOf, getNode, nodeAtPath, pathOf, type TreeState } from "@/lib/tree/tree-state";
 import { chatAgents } from "@/features/chats/picker";
 import { postChatMessage } from "@/features/chats/send";
 import { useRunsStore } from "@/features/chats/use-runs";
@@ -46,7 +46,7 @@ import { useCanWrite, useTeamsByRoot } from "@/features/files/use-teams";
 import { errorMessage, tasksApi } from "@/features/tasks/api";
 import { budgetChoices, budgetKey, initialPickerState, pickerAgents, startRunInput, type PickerContext } from "@/features/tasks/picker-state";
 import { pickerQueries, useCreateTask } from "@/features/tasks/queries";
-import { DEFAULT_KIT_PATH } from "../brand-kit/kit-folder";
+import { nearestKitPath, TOKENS_FILE } from "../brand-kit/kit-folder";
 import { useBrandKit } from "../brand-kit/kit-data";
 import { KitMark } from "../brand-kit/kit-mark";
 import { createDesign } from "./api";
@@ -63,6 +63,35 @@ import { TemplateCard } from "./template-card";
 
 /** Mounted once by the Files side panel: the dialog, and ⌥⌘D for the selected folder. */
 export function NewDesignHost() {
+  // Several screens keep a host (Home's and Design's side panels, the Designs page): the first one mounted draws the dialog.
+  return useFirstHost() ? <NewDesignDialogHost /> : null;
+}
+
+const hosts: object[] = [];
+const hostListeners = new Set<() => void>();
+const notifyHosts = () => hostListeners.forEach((listener) => listener());
+
+function useFirstHost(): boolean {
+  const [me] = useState(() => ({}));
+  useEffect(() => {
+    hosts.push(me);
+    notifyHosts();
+    return () => {
+      hosts.splice(hosts.indexOf(me), 1);
+      notifyHosts();
+    };
+  }, [me]);
+  return useSyncExternalStore(
+    (listener) => {
+      hostListeners.add(listener);
+      return () => hostListeners.delete(listener);
+    },
+    () => hosts[0] === me,
+    () => hosts[0] === me,
+  );
+}
+
+function NewDesignDialogHost() {
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const files = useFilesState(workspace.id);
@@ -121,7 +150,8 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   const folderPath = pathOf(state, folderId) ?? folder.path;
   const team = byRoot.get(folder.rootId) ?? null;
   const writable = canWrite(folder.rootId);
-  const kit = useBrandKit(DEFAULT_KIT_PATH);
+  // The kit the API gives the design: its project's or teamspace's, else the workspace's.
+  const kit = useBrandKit(nearestKitPath(folderPath, (kitPath) => nodeAtPath(state, `${kitPath}/${TOKENS_FILE}`)?.kind === "file"));
 
   const taken = useMemo(() => new Set(childrenOf(state, folderId).map((node) => node.name.normalize("NFC").toLowerCase())), [state, folderId]);
   const isTaken = (name: string) => taken.has(name.normalize("NFC").toLowerCase());
@@ -240,12 +270,12 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
           const input = startRunInput(initialPickerState(pickerContext, { agentId: agent.id }), pickerContext);
           if (input) {
             await tasksApi.startRun(workspace.id, task.id, input).catch((error: unknown) => {
-              toast.error(`${agent.name} couldn't start`, { description: `The design request ${task.id} is in ${team.name} Work. ${errorMessage(error, "")}`.trim() });
+              toast.error(`${agent.name} couldn't start`, { description: `The design request ${task.id} is in ${team.name} tasks. ${errorMessage(error, "")}`.trim() });
             });
           }
         }
       } catch (error) {
-        toast.error("The design is made, but the design request isn't", { description: errorMessage(error, "Try again from Work.") });
+        toast.error("The design is made, but the design request isn't", { description: errorMessage(error, "Try again from Tasks.") });
       }
     } else if (filling && agent.kind === "runner") {
       try {
@@ -289,7 +319,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   return (
     <DialogContent showCloseButton={false} className="w-[620px] gap-0 p-0 sm:max-w-[620px]" initialFocus={nameInput}>
       <div className="flex items-center gap-2 px-4 pt-3.5 pb-2.5">
-        <DialogTitle className="text-[14px] leading-5">New design</DialogTitle>
+        <DialogTitle className="text-[15px] leading-[22px]">New design</DialogTitle>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">in {folderTrail(folderPath)}</span>
         <KitChip kit={kit.kit} loading={kit.loading} />
       </div>
@@ -362,7 +392,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
             <label htmlFor="new-design-track" className="cursor-pointer text-sm text-foreground select-none">
               Track as a design request
             </label>
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{team.name} Work</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{team.name} tasks</span>
             {track ? <ReviewerPicker reviewer={reviewer} members={members.data ?? []} onPick={setReviewerId} /> : null}
           </div>
         ) : null}
@@ -404,7 +434,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
         {track && team ? (
           <>
             <HugeiconsIcon icon={KanbanIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 text-xs text-muted-foreground">Also in Work</span>
+            <span className="shrink-0 text-xs text-muted-foreground">Also in Tasks</span>
             <Trail parts={[team.name, taskStatusLabels[status], requestTitle(designName(typed) || templateId)]} />
           </>
         ) : filling ? (

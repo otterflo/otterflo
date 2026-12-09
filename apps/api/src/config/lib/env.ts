@@ -166,6 +166,22 @@ export const envSchema = z
      */
     ROUTINE_JITTER_SECONDS: z.coerce.number().int().min(0).max(3600).default(120),
     /**
+     * Memory (contracts/memory.md, "Settings"): the feature on this server; how long a chat or task
+     * stays quiet before extraction reads it, and the longest a window waits; the run-start budget
+     * in tokens; extraction calls a person's work may make a day; embeddings (phase 2, off).
+     */
+    MEMORY_ENABLED: flag(true),
+    MEMORY_QUIET_MINUTES: z.coerce.number().min(0).max(24 * 60).default(10),
+    MEMORY_MAX_WAIT_MINUTES: z.coerce.number().min(0).max(7 * 24 * 60).default(120),
+    MEMORY_LOAD_TOKENS: z.coerce.number().int().min(0).max(20_000).default(1500),
+    MEMORY_EXTRACTIONS_PER_PERSON_PER_DAY: z.coerce.number().int().min(0).max(10_000).default(40),
+    MEMORY_EMBEDDINGS: z.enum(['off', 'openai-compatible', 'otterflo-cloud']).default('off'),
+    // Skills (contracts/skills.md, "Settings").
+    SKILLS_ENABLED: flag(true),
+    SKILLS_LIST_TOKENS: z.coerce.number().int().min(0).max(20_000).default(1000),
+    SKILLS_MATERIALIZE_MAX: z.coerce.number().int().min(0).max(500).default(60),
+    SKILLS_IMPORTS: z.string().trim().toLowerCase().regex(/^(none|github|upload|github,upload|upload,github)$/).default('github,upload'),
+    /**
      * Development only: coding agent ids to treat as verified, comma-separated (`codex`), to try
      * an agent end to end before the registry marks it verified. Ignored when NODE_ENV is production.
      */
@@ -213,6 +229,17 @@ export const envSchema = z
     MAIL_DAILY_LIMIT: z.coerce.number().int().min(0).max(10_000_000).optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    /** Sign in with Microsoft (auth/lib/microsoft-sign-in.ts): an app registration in Microsoft Entra. */
+    MICROSOFT_CLIENT_ID: z.string().optional(),
+    MICROSOFT_CLIENT_SECRET: z.string().optional(),
+    /**
+     * Who may sign in with Microsoft: `common` (the default: work, school and personal accounts),
+     * `organizations` (work and school only), `consumers` (personal only), or one tenant's id or domain.
+     */
+    MICROSOFT_TENANT_ID: z
+      .string()
+      .regex(/^[A-Za-z0-9.-]{1,253}$/, 'MICROSOFT_TENANT_ID is common, organizations, consumers, or a tenant id or domain')
+      .optional(),
     /**
      * What talks to GitHub for Otterflo (contracts/github.md, "Providers"): `auto` (the default),
      * `direct` when this server has a GitHub App of its own (GITHUB_APP_ID), else `cloud`;
@@ -333,6 +360,10 @@ export const envSchema = z
   .refine((env) => !!env.GOOGLE_CLIENT_ID === !!env.GOOGLE_CLIENT_SECRET, {
     message: 'Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither',
     path: ['GOOGLE_CLIENT_SECRET'],
+  })
+  .refine((env) => !!env.MICROSOFT_CLIENT_ID === !!env.MICROSOFT_CLIENT_SECRET, {
+    message: 'Set both MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET, or neither',
+    path: ['MICROSOFT_CLIENT_SECRET'],
   })
   .refine((env) => !env.INCLUDED_MODELS_PROVIDER || env.INCLUDED_MODELS.length > 0, {
     message: 'list the included models (INCLUDED_MODELS) for INCLUDED_MODELS_PROVIDER',

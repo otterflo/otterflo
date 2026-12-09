@@ -1,17 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Clock01Icon, FileAddIcon, FolderOpenIcon, HugeiconsIcon, LockIcon, MessageEdit01Icon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { at } from "@/lib/links";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { timeAgo } from "@/features/chats/format";
 import { filesStore } from "@/features/files/files-store";
 import { useCanWrite } from "@/features/files/use-teams";
@@ -56,7 +55,7 @@ export function TeamInstructionsSection({ workspaceId }: { workspaceId: string }
       {mine.map((team) => (
         <TeamRow key={team.id} workspaceId={workspaceId} team={team} onSuggest={setSuggesting} />
       ))}
-      {mine.length === 0 ? <p className="px-3.5 py-3 text-sm text-muted-foreground">You aren't on a team yet.</p> : null}
+      {mine.length === 0 ? <p className="px-3.5 py-3 text-sm text-muted-foreground">You aren't in a teamspace yet.</p> : null}
       <SuggestDialog workspaceId={workspaceId} target={suggesting} onClose={() => setSuggesting(null)} />
     </div>
   );
@@ -90,7 +89,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
   return (
     <div className="flex flex-col gap-2 border-b border-border px-3.5 py-3 last:border-b-0">
       <div className="flex items-center gap-2.5">
-        <TeamSquare color={team.color} icon={teamIconFor(team)} size={20} />
+        <TeamFolderSquare team={team} size={20} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex items-center gap-2 text-sm font-medium">
             {team.name}
@@ -105,7 +104,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
           <span className="truncate text-xs text-muted-foreground">
             {file
               ? `Version ${file.version ?? 1}${file.updatedBy ? ` · ${authorLine({ name: file.updatedBy.name, agent: file.updatedBy.agent ?? null, device: file.updatedBy.device ?? null })}` : ""} · ${within(timeAgo(file.updatedAt))}`
-              : "No AGENTS.md yet: agents on this team read only the workspace's instructions and their own"}
+              : "No AGENTS.md yet: agents in this teamspace read only the workspace's instructions and their own"}
           </span>
         </div>
         {file ? (
@@ -143,7 +142,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
         text.isPending ? (
           <Skeleton className="ml-[30px] h-10" />
         ) : preview ? (
-          <pre className="ml-[30px] rounded-md bg-sidebar px-2.5 py-2 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-muted-foreground">{preview}</pre>
+          <pre className="ml-[30px] rounded-md bg-sidebar px-2.5 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">{preview}</pre>
         ) : null
       ) : null}
     </div>
@@ -159,7 +158,7 @@ export function TeamInstructionsLine({ workspaceId, team }: { workspaceId: strin
   return (
     <div className="flex items-center gap-2 rounded-lg border border-border bg-sidebar px-3 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[13px] font-medium">Team instructions</span>
+        <span className="text-sm font-medium">Team instructions</span>
         <code className="truncate font-mono text-[11.5px] text-muted-foreground">{file ? teamFilePath(team.name) : `No ${teamFilePath(team.name)} yet`}</code>
       </div>
       {file ? (

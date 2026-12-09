@@ -3,7 +3,7 @@
  * and the Inbox's `routine_paused` notices. Times are ISO 8601 strings.
  */
 
-export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+export type RunMode = "ask_before_changes" | "accept_edits" | "auto" | "full_access";
 
 export interface PersonRef {
   userId: string;

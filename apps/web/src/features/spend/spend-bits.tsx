@@ -12,7 +12,7 @@ import type { BudgetLevel } from "./usage";
 
 /**
  * A budget's state as a 16px mark: a rounded square that fills from the bottom as the month's
- * spend grows (indigo, yellow from 80%), and a solid red square with a bar once it is spent.
+ * spend grows (blue, yellow from 80%), and a solid red square with a bar once it is spent.
  */
 export function BudgetGauge({ percent, level, className }: { percent: number; level: BudgetLevel; className?: string }) {
   if (level === "spent") {

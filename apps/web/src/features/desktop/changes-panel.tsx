@@ -41,7 +41,7 @@ function ChangesFromThisMac({ activeFile, openFile }: ChatPanelProps) {
 
   return (
     <section aria-label="Changes from this computer" className="flex h-full min-h-0 flex-col">
-      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-4">
+      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-4">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Changes from this computer</h2>
         <span className="text-xs text-muted-foreground">Today</span>
         <Tooltip>
@@ -55,7 +55,7 @@ function ChangesFromThisMac({ activeFile, openFile }: ChatPanelProps) {
         <div className="flex items-start gap-2.5 rounded-lg border border-agent/30 bg-agent-tint px-3 py-3">
           <ClaudeCodeMark size={28} />
           <div className="flex min-w-0 flex-col">
-            <span className="text-sm font-semibold text-agent-foreground">Claude Code on {device}</span>
+            <span className="text-sm font-semibold text-foreground">Claude Code on {device}</span>
             <span className="text-xs text-foreground">
               {person}’s own Claude Code, in the {drive?.name ?? workspace.name} drive
             </span>

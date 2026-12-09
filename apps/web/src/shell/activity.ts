@@ -12,7 +12,7 @@ export interface ActivityDefinition {
   id: string;
   /** Sentence case. The activity bar tooltip and the command palette use it. */
   label: string;
-  /** An 18px Hugeicons icon. */
+  /** The left-bar icon: one of our own (`@otterflo/ui/lib/activity-icons`), in Hugeicons' shape, so the palette can draw it too. */
   icon: IconSvgElement;
   /** Where the activity bar item goes, such as `/chats`. */
   path: string;
@@ -20,12 +20,12 @@ export interface ActivityDefinition {
   position?: "top" | "bottom";
   /**
    * `shell` (default): the main view sits between the activity bar, the side panel and the
-   * status bar. `page`: the main view fills the window under the title bar, as Settings does.
+   * status bar. `page`: the main view fills the window, as Settings does.
    */
   placement?: "shell" | "page";
   /** A count on the activity bar item, such as the Inbox's pending approvals. */
   useBadge?: () => number | null | undefined;
-  /** The side panel (260 wide), shown while one of the activity's routes is open. */
+  /** The side panel (280 wide by default), shown while one of the activity's routes is open. */
   sidePanel?: ComponentType;
   /**
    * The main views. `parent` is the activity's own pathless layout route; give each route

@@ -1,0 +1,64 @@
+# What agents do on their own
+
+Agents in Otterflo go ahead with changes you can undo, and ask you first before anything you can't take back: deleting, sending, spending money or sharing access. You decide how far that goes with a run's **mode** and your workspace's **Agent rules** (Settings › Agent rules).
+
+## Modes
+
+Every chat, task run, routine and connected agent works in one mode. **Auto** is where they start.
+
+| Mode | What runs without asking |
+|---|---|
+| **Ask before changes** | Reading only. Every change asks first, even one you could undo |
+| **Accept edits** | Reading, and file, task and code edits. Restores, commands and other changes ask |
+| **Auto** (the default) | Every change you can undo, below. Deleting, sending, spending and sharing access ask |
+| **Full access** | Everything that isn't turned off |
+
+Pick a mode when you start a task ("Start with an agent"), in a routine's editor, or for a connected agent in Settings › API keys and agents. Owners and admins can set the highest mode anyone in the workspace may use; a run never goes above it.
+
+## What runs in Auto, and what still asks
+
+Runs on its own, because you can undo it:
+
+- Writing and converting files, and restoring an older version: every save is a new version, with **Keep** and **Rewind**.
+- Making and changing tasks.
+- Querying a database: it only reads, and masked columns stay masked.
+- Commands and code edits in Otterflo's sandbox. The sandbox is thrown away after the run, and changed files come back as versions.
+- Starting agents to help, within the run's own budget and your spend limits.
+- Making, changing and pausing routines (see below).
+- Changing a teamspace's or the workspace's [Guide](guide.md). A member's change to the workspace's own notes still waits for an owner or admin.
+- Pushing the conversation's own branch, opening its pull request and commenting on it.
+- In plugins: reading, saving drafts and organizing (labels, archive).
+
+Still asks you first:
+
+- Deleting a chat, merging a pull request, and rewriting a branch that was already pushed (a force push).
+- Pull requests and comments on any other branch.
+- In plugins: sending email, posting, direct messages, deleting, refunds, ad spend and other changes.
+- Using a secret in a chat, and sharing a private chat's context with agents it starts.
+- An agent on your own Claude or ChatGPT plan, and anything that would cost money past a budget.
+- Tools from other MCP servers that Otterflo doesn't know.
+- Anything others can read, once the run has read one of your own accounts (your own mail or Notion, for instance, in a teamspace that uses each person's own). The card says why: "This run read Sam Taylor's own Notion. Saving /Sales/notes.md would show it to everyone who can open Sales." That covers files and designs in a teamspace, tasks and comments, a teamspace's or the workspace's Guide, shared skills, posts in a shared chat, routines, starting agents and GitHub. A coding agent's changes in its sandbox wait for your OK before they are saved. Your Private, your own memories and a chat only you read don't ask. A run that never read one of your own accounts asks for none of this.
+
+## Done · Undo
+
+When an agent restores a version, makes or changes a task, or changes the Guide without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo** or **Changed the Guide for Marketing · Undo**. Undo puts it back: the version before, or no task at all for one the agent made. Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.
+
+## On your own computer
+
+A run on your own computer ("Run my tasks on this computer", see [The desktop app](desktop-app.md)) has no sandbox, so it asks more:
+
+- Commands ask first: they run on your computer, as you.
+- Edits inside the drive or workspace folder, or in the conversation's own copy of a repo, run on their own: Otterflo keeps versions, and a repo's changes go to the conversation's branch for review.
+- Edits anywhere else on your computer ask first: nothing can undo them.
+
+Your own Claude Code settings can't let a run skip these: Otterflo's rules decide for its runs, whatever allow rules or hooks your settings have.
+
+## Routines
+
+A routine runs in its own mode, and an agent that makes or changes one can give it at most the mode the agent works in. An agent in Auto can pause any routine, but changes only routines in Auto or a lower mode.
+
+## Changing the rules
+
+Settings › Agent rules lists every tool with its rule: **Allowed** runs, **Ask** asks first, **Off** isn't offered at all. Owners and admins set the workspace's rules; anyone can set their own on top, except that the workspace's Off always holds. A tool with no rule follows the defaults above.
+
+On December 8, 2026, Auto became the default. Routines and connected agents still in Ask before changes moved to Auto where the workspace allows it, and rules saved as Ask for the tools that became Auto went back to their default. Anything set to Off, and any rule stricter than the old default, stayed as it was.

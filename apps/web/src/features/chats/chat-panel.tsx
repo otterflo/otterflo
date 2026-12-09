@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { personKey } from "@/lib/person-storage";
 import { useNavigate } from "@tanstack/react-router";
 import {
   useCallback,
@@ -55,7 +56,7 @@ import { NoAccess, NoAccessHeader } from "./no-access";
 import { shownRefusal } from "./no-access-view";
 import { PeopleDialog } from "./people-dialog";
 import { Composer, type ComposerSubmit } from "./composer";
-import { takeNewChatText } from "./new-chat-text";
+import { takeNewChatSend, takeNewChatText, type NewChatSend } from "./new-chat-text";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
 import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
@@ -67,7 +68,8 @@ import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, t
 import { SendRefusalNote, sendRefusalOf } from "./send-refusal";
 import { ShareDialog } from "./share-dialog";
 import { SharedChatContext } from "./shared-chat";
-import { chatRunId, chatTimeline, titleFromMessage } from "./timeline";
+import { KnowledgeNoteLine, useKnowledgeNotes, type KnowledgeNote } from "./knowledge-notes";
+import { chatRunId, chatTimeline, titleFromMessage, withNotes } from "./timeline";
 import { useChatSharing } from "./use-chat-sharing";
 import { useRun, useRunsStore } from "./use-runs";
 import { ViewOnlyBar } from "./view-only-bar";
@@ -92,6 +94,9 @@ export function ChatPanel({
   chatId,
   setChatId,
   where = "files",
+  tabs,
+  onChatGone,
+  onSent,
 }: ChatPanelProps & {
   /** Beside the files (the workbench's column) or on the Chats page, wider and with a page scope. */
   where?: "files" | "chats";
@@ -136,7 +141,7 @@ export function ChatPanel({
   const agents = useMemo(() => chatAgents(agentList.data), [agentList.data]);
   const [picked, setPicked] = useState<{ chatId: string | null; agentId: string } | null>(null);
   const [lastAgent, setLastAgent] = useStoredState<string | null>(
-    `otterflo.chats.agent.${workspaceId}`,
+    personKey(`otterflo.chats.agent.${workspaceId}`),
     null,
     (value): value is string | null => value === null || isString(value),
   );
@@ -144,10 +149,10 @@ export function ChatPanel({
   const agent = pickAgent(agents, [pickedHere, chat.data?.agentId, chatId ? null : lastAgent, settings.data?.defaultAgent], canStart);
   const agentName = agent ? agentDisplayName(agent) : "the agent";
   const models = useMemo(() => modelChoices(agent, providers.data, settings.data?.defaultModel), [agent, providers.data, settings.data]);
-  const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(`otterflo.chats.models.${workspaceId}`, {}, isModelMemory);
+  const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(personKey(`otterflo.chats.models.${workspaceId}`), {}, isModelMemory);
   const model = (agent && models.find((choice) => choice.key === modelMemory[agent.id])) || models[0] || null;
   // Where the message's run goes (W102): the place picked last, while it can take this agent and model.
-  const [wantedWhere, setWantedWhere] = useStoredState<string>(`otterflo.chats.where.${workspaceId}`, "cloud", isString);
+  const [wantedWhere, setWantedWhere] = useStoredState<string>(personKey(`otterflo.chats.where.${workspaceId}`), "cloud", isString);
   const whereChoices = useMemo(
     () => whereOptions(runners, { agent, model: model?.model, providers: providers.data, kind: "chat" }, macs),
     [runners, agent, model, providers.data, macs],
@@ -157,7 +162,7 @@ export function ChatPanel({
   // person's run order replace those: Automatic by default once the order holds more than Otterflo
   // cloud, and the chat keeps the last pick, as it keeps its agent.
   const [wantedPlace, setWantedPlace] = useStoredState<string | null>(
-    `otterflo.chats.place.${workspaceId}`,
+    personKey(`otterflo.chats.place.${workspaceId}`),
     null,
     (value): value is string | null => value === null || isString(value),
   );
@@ -188,6 +193,13 @@ export function ChatPanel({
     if (chatId) return;
     const text = takeNewChatText();
     if (text) setRestore({ key: Date.now(), text });
+  }, [chatId]);
+  // A message Home's or a teamspace's ask box sent (features/home): taken once, sent as soon as an agent is picked.
+  // Taken in an effect, not the state's initializer: a strict-mode double call would drop it.
+  const [askedSend, setAskedSend] = useState<NewChatSend | null>(null);
+  useEffect(() => {
+    const message = takeNewChatSend(chatId);
+    if (message) setAskedSend(message);
   }, [chatId]);
   // A refused message asked about (W44) leaves the composer and waits above it until it is sent.
   const [release, setRelease] = useState<{ key: number; content: string } | null>(null);
@@ -222,6 +234,8 @@ export function ChatPanel({
   useEffect(() => setDenyingId(null), [chatId]);
 
   const send = async ({ content, attachments }: ComposerSubmit) => {
+    // Writing in a chat makes its preview tab stick (./chat-tabs.ts).
+    if (chatId) onSent?.(chatId);
     if (!agent) {
       toast.error("No agent can answer here yet", { description: "An owner or admin can set one up in Settings." });
       throw new Error("No agent");
@@ -236,6 +250,20 @@ export function ChatPanel({
     };
     await sendInput(input);
   };
+
+  // The ask box's message goes out once the agent and its places are known; if it can't, it waits in the composer.
+  useEffect(() => {
+    if (!askedSend || askedSend.chatId !== chatId) return;
+    if (!agentList.isFetched || !settings.isFetched || !runnersLoaded || !macsLoaded) return;
+    const message = askedSend;
+    setAskedSend(null);
+    if (!agent) {
+      setRestore({ key: Date.now(), text: message.text });
+      return;
+    }
+    void send({ content: message.text, attachments: message.attachments }).catch(() => setRestore({ key: Date.now(), text: message.text }));
+    // `send` reads the current agent, model and place.
+  }, [askedSend, chatId, agentList.isFetched, settings.isFetched, runnersLoaded, macsLoaded, agent]);
 
   // A file pasted or dropped into a new chat's composer needs the chat to hold it (its own files,
   // contracts/product-api.md, "Pasting and dropping files into a message"): the chat is made then,
@@ -380,6 +408,8 @@ export function ChatPanel({
       .catch((error: unknown) => toast.error("Couldn't answer", { description: errorText(error) }));
   };
 
+  // What Otterflo remembered and the skills agents saved here, as lines in the timeline (./knowledge-notes.tsx).
+  const notes = useKnowledgeNotes(chatId ? { chatId } : null, running);
   const firstMessage = history.find((message) => message.role === "user");
   const title = chat.data?.title ?? (firstMessage ? titleFromMessage(firstMessage.content) : chatId ? "" : "New chat");
   const wide = where === "chats";
@@ -390,7 +420,7 @@ export function ChatPanel({
   const content = (
     <>
       {refusal ? (
-        <NoAccessHeader notFound={isApiError(refusal.error, "not_found")} />
+        <NoAccessHeader notFound={isApiError(refusal.error, "not_found")} tabs={where === "files" ? tabs : undefined} />
       ) : (
         <ChatHeader
           workspaceId={workspaceId}
@@ -404,11 +434,11 @@ export function ChatPanel({
           onPeople={(chat.data?.access ?? "owner") === "owner" ? () => setSharing(true) : () => setPeople(true)}
           rename={chatSharing.rename}
           onNewChat={() => setChatId(null)}
-          onOpenChat={(id) => setChatId(id)}
           runActivity={`${latest ?? ""}:${running ? "on" : "off"}`}
           working={running}
           chat={chat.data ?? null}
-          onDeleted={() => setChatId(null)}
+          onDeleted={() => (onChatGone && chatId ? onChatGone(chatId) : setChatId(null))}
+          tabs={where === "files" ? tabs : undefined}
         />
       )}
 
@@ -427,7 +457,14 @@ export function ChatPanel({
               {messages.isError ? (
                 <p className="text-xs text-destructive">Couldn't load this chat. {errorText(messages.error)}</p>
               ) : null}
-              {chatTimeline(history).map((item) => {
+              {withNotes(chatTimeline(history), notes).map((item, index, items) => {
+                // Lines in a row sit together, as one group under what they came from.
+                if (item.kind === "note")
+                  return (
+                    <div key={item.key} className={cn(items[index - 1]?.kind === "note" && "-mt-4")}>
+                      <KnowledgeNoteLine workspaceId={workspaceId} item={item.note as KnowledgeNote} />
+                    </div>
+                  );
                 if (item.kind === "user") {
                   // A routine's own message (its instruction and what fired it), posted for its owner.
                   if (isRoutineMessage(item.message.author)) return <RoutineMessage key={item.key} message={item.message} viewerId={me.user.id} />;
@@ -601,7 +638,7 @@ export function ChatPanel({
       {split}
     </ShortcutScope>
   ) : (
-    <section aria-label="Chat" tabIndex={-1} onKeyDown={onKeyDown} className={className}>
+    <section aria-label="Chat" data-pane="chat" tabIndex={-1} onKeyDown={onKeyDown} className={className}>
       {split}
     </section>
   );
@@ -668,7 +705,7 @@ function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: s
   const attachments = message.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string; chatFile?: ChatFile }>;
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[440px] rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-[18px] break-words whitespace-pre-wrap text-foreground">
+      <div className="max-w-[440px] rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
         {message.content}
       </div>
       {attachments.length > 0 ? (
@@ -724,7 +761,7 @@ function QueuedMessage({
 }) {
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-[18px] break-words whitespace-pre-wrap text-muted-foreground">
+      <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-muted-foreground">
         {content}
       </div>
       <div className="flex items-center gap-1.5 text-xs">
@@ -751,7 +788,7 @@ function QueuedMessage({
 
 /** The chats of a workspace with "Use My files" on, on this device. */
 function useMyFilesChats(workspaceId: string) {
-  const key = `otterflo.chats.myFiles.${workspaceId}`;
+  const key = personKey(`otterflo.chats.myFiles.${workspaceId}`);
   const [ids, setIds] = useState<string[]>(() => readStored(key, [], isStringArray));
   useEffect(() => setIds(readStored(key, [], isStringArray)), [key]);
   return useMemo(

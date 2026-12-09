@@ -38,6 +38,70 @@ describe('an answer’s model call', () => {
     expect(JSON.parse(local.body).max_tokens).toBe(1024);
   });
 
+  it('never sends Anthropic a temperature (its current models refuse one), and keeps it for Chat Completions', () => {
+    const json = { name: 'memory_candidates', schema: { type: 'object', properties: {}, additionalProperties: false } };
+    for (const model of ['claude-sonnet-5-5', 'claude-haiku-5-5']) {
+      const anthropic = JSON.parse(
+        modelRequest({ api: 'anthropic', provider: 'anthropic', model, baseUrl: 'https://api.anthropic.com', apiKey: 'sk-test' }, prompt, 2048, { temperature: 0, json }).body,
+      );
+      expect(anthropic).not.toHaveProperty('temperature');
+      expect(anthropic).not.toHaveProperty('top_p');
+      expect(anthropic).not.toHaveProperty('top_k');
+      expect(anthropic.output_config).toEqual({ format: { type: 'json_schema', schema: json.schema } });
+      expect(anthropic.max_tokens).toBe(2048);
+    }
+    const chat = JSON.parse(modelRequest({ api: 'chat', provider: 'openai-compatible', model: 'llama', baseUrl: 'http://localhost:11434/v1', apiKey: null }, prompt, 2048, { temperature: 0, json }).body);
+    expect(chat.temperature).toBe(0);
+    expect(chat.response_format).toEqual({ type: 'json_schema', json_schema: { name: json.name, schema: json.schema, strict: true } });
+  });
+
+  it('sends Anthropic a schema without the keywords its structured outputs refuse, and Chat Completions the schema as given', () => {
+    const schema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['candidates'],
+      properties: {
+        candidates: {
+          type: 'array',
+          maxItems: 8,
+          minItems: 1,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['text'],
+            // Property names that look like keywords stay.
+            properties: { text: { type: 'string', maxLength: 200 }, maximum: { type: 'integer', minimum: 0, maximum: 9 }, op: { type: 'string', enum: ['add', 'replace'] } },
+          },
+        },
+        tags: { type: 'array', minItems: 2, uniqueItems: true, items: { type: 'string' } },
+      },
+    };
+    const json = { name: 'memory_candidates', schema };
+    const anthropic = JSON.parse(modelRequest({ api: 'anthropic', provider: 'anthropic', model: 'claude-sonnet-5-5', baseUrl: 'https://api.anthropic.com', apiKey: 'sk-test' }, prompt, 2048, { json }).body);
+    expect(anthropic.output_config.format.schema).toEqual({
+      type: 'object',
+      additionalProperties: false,
+      required: ['candidates'],
+      properties: {
+        candidates: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['text'],
+            properties: { text: { type: 'string' }, maximum: { type: 'integer' }, op: { type: 'string', enum: ['add', 'replace'] } },
+          },
+        },
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+    });
+    // The caller's schema is left as it was.
+    expect(schema.properties.candidates.maxItems).toBe(8);
+    const chat = JSON.parse(modelRequest({ api: 'chat', provider: 'openai-compatible', model: 'llama', baseUrl: 'http://localhost:11434/v1', apiKey: null }, prompt, 2048, { json }).body);
+    expect(chat.response_format.json_schema.schema).toEqual(schema);
+  });
+
   it('reads Anthropic’s stream: text, then the counts', () => {
     const reader = new ModelStreamReader('anthropic');
     const stream = [

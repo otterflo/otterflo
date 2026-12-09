@@ -3,6 +3,8 @@ import { ActivityModule } from './activity/activity.module.js';
 import { AgentConnectionsModule } from './agent-connections/agent-connections.module.js';
 import { AgentFilesModule } from './agent-files/agent-files.module.js';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
+import { DesignLinksModule } from './design-links/design-links.module.js';
+import { ItemIconsModule } from './item-icons/item-icons.module.js';
 import { ApiKeysModule } from './api-keys/api-keys.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
 import { RoutinesModule } from './routines/routines.module.js';
@@ -21,6 +23,7 @@ import { DesktopModule } from './desktop/desktop.module.js';
 import { FeedbackModule } from './feedback/feedback.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { FilesHomeModule } from './files-home/files-home.module.js';
+import { PersonSharesModule } from './person-shares/person-shares.module.js';
 import { FixesModule } from './fixes/fixes.module.js';
 import { GithubModule } from './github/github.module.js';
 import { HealthModule } from './health/health.module.js';
@@ -36,6 +39,8 @@ import { ModelProvidersModule } from './model-providers/model-providers.module.j
 import { RedisModule } from './redis/redis.module.js';
 import { MacRunsModule } from './mac-runs/mac-runs.module.js';
 import { InstructionsModule } from './instructions/instructions.module.js';
+import { MemoryModule } from './memory/memory.module.js';
+import { SkillsModule } from './skills/skills.module.js';
 import { MachinesModule } from './machines/machines.module.js';
 import { RunLocationsModule } from './run-locations/run-locations.module.js';
 import { RunMovesModule } from './run-locations/moves/run-moves.module.js';
@@ -52,6 +57,7 @@ import { SearchModule } from './search/search.module.js';
 import { SearchAnswersModule } from './search-answers/search-answers.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
+import { SidePanelModule } from './side-panel/side-panel.module.js';
 import { ScoreboardModule } from './scoreboard/scoreboard.module.js';
 import { SignupsModule } from './signups/signups.module.js';
 import { SourcesModule } from './sources/sources.module.js';
@@ -97,6 +103,10 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     FileReviewsModule,
     // Files Home: Jump back in and Since you were here, and each person's visits (contracts/product-api.md, "Files Home").
     FilesHomeModule,
+    // Each person's UI settings and favorites in a workspace: the side panel (contracts/side-panel.md).
+    SidePanelModule,
+    // Sharing a private item with people (contracts/person-shares.md).
+    PersonSharesModule,
     // Chats, and who they are shared with (contracts/chat-sharing.md).
     SharingModule,
     ChatsModule,
@@ -121,6 +131,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     WorkspaceMapModule,
     ActivityModule,
     TasksModule,
+    ItemIconsModule,
+    DesignLinksModule,
     // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
     RunsModule,
     // Runs that start runs: a lead's helpers, supervised from the database (contracts/agent-swarms.md).
@@ -156,6 +168,9 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     MachinesModule,
     // Agent instructions: the workspace's, each team's and each person's own, and requests to change them (contracts/agents-anywhere.md).
     InstructionsModule,
+    MemoryModule,
+    // Skills (contracts/skills.md).
+    SkillsModule,
     // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
     RoutinesModule,
     // GitHub: repos mounted in the tree, task runs' branches and pull requests, webhooks (contracts/github.md).

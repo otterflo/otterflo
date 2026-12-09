@@ -17,6 +17,7 @@ import { TEAM_COLORS, teamGradient, type TeamColor } from "@otterflo/ui/lib/team
 import { cn } from "@otterflo/ui/lib/utils";
 import { isApiError } from "@/lib/http/errors";
 import { TeamInstructionsLine } from "@/features/instructions/team-instructions";
+import { TeamMemoryLine } from "@/features/memory/team-memory-line";
 import { useCreateTeam, useUpdateTeam, type SettingsTeam } from "./api";
 import { normalizeTeamKey, suggestTeamKey, teamKeyProblem, teamNameProblem } from "./team-form";
 
@@ -132,9 +133,9 @@ function TeamDialogContent({
       initialFocus={state.mode === "edit" && state.focus === "key" ? keyInput : undefined}
     >
       <DialogHeader>
-        <DialogTitle>{editing ? `Edit ${editing.name}` : "Create team"}</DialogTitle>
+        <DialogTitle>{editing ? `Edit ${editing.name}` : "New teamspace"}</DialogTitle>
         <DialogDescription>
-          {editing ? "Renaming the team renames its folder too." : "A team gets its own folder, shared with its members."}
+          {editing ? "Renaming the teamspace renames its folder too." : "A teamspace gets its own folder, shared with its members."}
         </DialogDescription>
       </DialogHeader>
       <form
@@ -218,11 +219,12 @@ function TeamDialogContent({
         )}
         {errors.form ? <FieldError>{errors.form}</FieldError> : null}
         {editing ? <TeamInstructionsLine workspaceId={workspaceId} team={editing} /> : null}
+        {editing ? <TeamMemoryLine workspaceId={workspaceId} team={editing} /> : null}
       </form>
       <DialogFooter>
         <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
         <Button type="submit" form="team-form" shortcut="mod+enter" loading={busy}>
-          {editing ? "Save" : "Create team"}
+          {editing ? "Save" : "Create teamspace"}
         </Button>
       </DialogFooter>
     </DialogContent>

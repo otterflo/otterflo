@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Button } from "@otterflo/ui/components/button";
 import {
   Dialog,
@@ -19,7 +20,6 @@ import { FieldError } from "@otterflo/ui/components/field";
 import { Label } from "@otterflo/ui/components/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Cancel01Icon, HugeiconsIcon, UnfoldMoreIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { InvitationRole } from "@/lib/api/types";
@@ -216,7 +216,7 @@ export function InviteDialog({
               </Select>
             </div>
             <div className="flex min-w-0 flex-col gap-2">
-              <Label id="invite-teams-label">Teams</Label>
+              <Label id="invite-teams-label">Teamspaces</Label>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-labelledby="invite-teams-label"
@@ -235,7 +235,7 @@ export function InviteDialog({
                         setTeamIds((ids) => (checked ? [...ids, team.id] : ids.filter((id) => id !== team.id)))
                       }
                     >
-                      <TeamSquare color={team.color} size={12} />
+                      <TeamFolderSquare team={team} size={12} plain />
                       <span className="truncate">{team.name}</span>
                     </DropdownMenuCheckboxItem>
                   ))}

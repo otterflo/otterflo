@@ -1,8 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -18,7 +18,6 @@ import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { at } from "@/lib/links";
 import { chatsListQuery } from "@/features/chats/api";
 import { settingsTeamsQuery, workspaceAgentsQuery, type SettingsTeam } from "@/features/settings/api";
@@ -315,9 +314,9 @@ function Note({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 function TeamsSection({ rows, teams, own, manager }: { rows: TeamRow[]; teams: readonly SettingsTeam[]; own: boolean; manager: boolean }) {
   const byId = new Map(teams.map((team) => [team.id, team]));
   return (
-    <section aria-label="By team" className="flex flex-col gap-2">
+    <section aria-label="By teamspace" className="flex flex-col gap-2">
       <div className="flex items-baseline gap-2 px-1">
-        <h2 className="text-sm font-semibold">By team</h2>
+        <h2 className="text-sm font-semibold">By teamspace</h2>
         <span className="truncate text-xs text-muted-foreground">{own ? "your runs, and each team's budget" : "against each team's budget"}</span>
         <span className="grow" />
         {manager ? (
@@ -333,7 +332,7 @@ function TeamsSection({ rows, teams, own, manager }: { rows: TeamRow[]; teams: r
             <div key={row.key} className="flex h-11 shrink-0 items-center gap-4 border-b border-border px-3.5 last:border-b-0">
               <span className="flex w-45 min-w-0 shrink-0 items-center gap-2.5">
                 {row.team ? (
-                  <TeamSquare color={team?.color} icon={teamIconFor(team)} size={20} />
+                  <TeamFolderSquare team={team} size={20} />
                 ) : (
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] border border-border bg-muted">
                     <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} aria-hidden className="size-3" />
@@ -350,7 +349,7 @@ function TeamsSection({ rows, teams, own, manager }: { rows: TeamRow[]; teams: r
                   label={`${row.team?.name ?? ""} budget`}
                 />
               ) : (
-                <span className="w-90 text-xs text-muted-foreground max-md:hidden">{row.team ? "No budget" : "Chats belong to no team"}</span>
+                <span className="w-90 text-xs text-muted-foreground max-md:hidden">{row.team ? "No budget" : "Chats belong to no teamspace"}</span>
               )}
               <span className="grow" />
               <span className="w-37.5 shrink-0 text-right text-sm tabular-nums">
@@ -464,7 +463,7 @@ function AgentRows({ usage }: { usage: Usage }) {
         groups={usage.byAgent.map((group) => ({
           key: group.agent.id,
           costCents: group.costCents,
-          mark: <AgentLogo agent={entry(group.agent.id)} size={20} builtInMark="wand" />,
+          mark: <AgentLogo agent={entry(group.agent.id)} size={20} builtInMark="sparkle" />,
           label: agentDisplayName({ id: group.agent.id, name: group.agent.name }, { list: true }),
         }))}
       />
@@ -635,7 +634,7 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
                 {treeCostLine(run) ? <span className="shrink-0 truncate text-xs text-muted-foreground tabular-nums">{treeCostLine(run)}</span> : null}
               </span>
               <span role="cell" className="flex w-47.5 min-w-0 shrink-0 items-center gap-1.5 text-xs max-md:hidden">
-                <AgentLogo agent={agents.data?.find((agent) => agent.id === run.agent.id) ?? { id: run.agent.id }} size={16} builtInMark="wand" />
+                <AgentLogo agent={agents.data?.find((agent) => agent.id === run.agent.id) ?? { id: run.agent.id }} size={16} builtInMark="sparkle" />
                 <span className="truncate">
                   {agentDisplayName({ id: run.agent.id, name: run.agent.name }, { list: true })}{" "}
                   <span className="text-muted-foreground">{forPerson(run.person.name)}</span>
@@ -644,11 +643,11 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
               <span role="cell" className="flex w-32.5 min-w-0 shrink-0 items-center gap-1.5 text-xs max-md:hidden">
                 {run.team ? (
                   <>
-                    <TeamSquare color={team?.color} size={12} />
+                    <TeamFolderSquare team={team} size={12} plain />
                     <span className="truncate">{run.team.name}</span>
                   </>
                 ) : (
-                  <span className="text-muted-foreground">No team</span>
+                  <span className="text-muted-foreground">No teamspace</span>
                 )}
               </span>
               <span role="cell" className="w-16 shrink-0 text-right text-sm font-medium tabular-nums">

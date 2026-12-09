@@ -394,10 +394,12 @@ pub fn claude_managed_settings(rules: &Rules, servers: &[&str]) -> Value {
     })
 }
 
-/// Codex's modes are coarse: `read-only` asks before edits and network access, and
-/// `workspace-write` edits and runs commands without asking.
+/// Codex's modes are coarse: `read-only` asks before edits and commands, and `workspace-write`
+/// edits and runs commands without asking. It is `workspace-write` when commands and edits are
+/// both Allowed, whatever `webfetch` says: what the sandbox reaches on the network is the
+/// sandbox's own matter, not Codex's mode.
 pub fn codex_mode(rules: &Rules) -> &'static str {
-    let all = ["shell", "edit", "webfetch"]
+    let all = ["shell", "edit"]
         .iter()
         .all(|name| rule_for(&ToolRef::sandbox(name, name), rules) == Rule::Allowed);
     if all { "workspace-write" } else { "read-only" }
@@ -412,13 +414,16 @@ fn opencode_env(_: &HarnessRun) -> BTreeMap<String, String> {
 
 fn opencode_files(run: &HarnessRun) -> Result<Vec<SandboxFile>, String> {
     let config = opencode_config(run)?;
-    Ok(vec![
+    let mut files = vec![
         SandboxFile::read_only(
             OPENCODE_CONFIG_PATH,
             serde_json::to_vec_pretty(&config).unwrap_or_default(),
         ),
         SandboxFile::read_only(OPENCODE_INSTRUCTIONS_PATH, instructions(run)),
-    ])
+    ];
+    // In Claude Code's skills folder, which OpenCode reads (contracts/skills.md, "Delivery").
+    files.extend(crate::skills::agent_files(run, "opencode"));
+    Ok(files)
 }
 
 /// What every run of Claude Code's gets in its environment, on a person's cloud machine too:
@@ -481,25 +486,32 @@ fn claude_run_settings(rules: &Rules, servers: &[&str]) -> Value {
 
 fn claude_files(run: &HarnessRun) -> Result<Vec<SandboxFile>, String> {
     let mut settings = claude_run_settings(&run.rules, &servers(run));
+    // The run's skills, in its user skills folder; on a person's cloud machine in the managed
+    // one (contracts/skills.md, "Delivery").
+    let skills = crate::skills::agent_files(run, "claude-code");
     // On a person's cloud machine the instructions are managed too, so nothing is written in the
     // person's Claude Code folder, and the settings keep the folder and other boxes out.
     if crate::machines::is_machine_run(&run.run_id) {
         crate::machines::harden_settings(&mut settings);
-        return Ok(vec![
+        let mut files = vec![
             SandboxFile::read_only(
                 CLAUDE_MANAGED_SETTINGS_PATH,
                 serde_json::to_vec_pretty(&settings).unwrap_or_default(),
             ),
             SandboxFile::read_only("/etc/claude-code/CLAUDE.md", instructions(run)),
-        ]);
+        ];
+        files.extend(skills);
+        return Ok(files);
     }
-    Ok(vec![
+    let mut files = vec![
         SandboxFile::read_only(
             CLAUDE_MANAGED_SETTINGS_PATH,
             serde_json::to_vec_pretty(&settings).unwrap_or_default(),
         ),
         SandboxFile::new("/home/agent/.claude/CLAUDE.md", instructions(run)),
-    ])
+    ];
+    files.extend(skills);
+    Ok(files)
 }
 
 fn codex_env(run: &HarnessRun) -> BTreeMap<String, String> {
@@ -569,10 +581,13 @@ pub fn codex() -> AcpAgent {
         providers: &["openai"],
         env: codex_env,
         files: |run| {
-            Ok(vec![SandboxFile::new(
+            let mut files = vec![SandboxFile::new(
                 "/home/agent/.codex/AGENTS.md",
                 instructions(run),
-            )])
+            )];
+            // In its own skills folder (contracts/skills.md, "Delivery").
+            files.extend(crate::skills::agent_files(run, "codex"));
+            Ok(files)
         },
         auth_method: Some("api-key"),
         mode: |run| Some(codex_mode(&run.rules).into()),
@@ -646,6 +661,7 @@ pub(crate) mod tests {
             run_file: None,
             workspace_map: None,
             agent_files: None,
+            skills: None,
             session: None,
             images: Vec::new(),
             swarm: None,
@@ -927,6 +943,12 @@ pub(crate) mod tests {
                 .contains(&json!("mcp__otterflo__read_file"))
         );
         let none = claude_managed_settings(&Rules::new(), &[]);
+        // With no rules, commands and edits run in the sandbox; fetching asks.
+        let allow = none["permissions"]["allow"].as_array().unwrap();
+        for tool in ["Bash", "Edit", "Write", "NotebookEdit", "Read"] {
+            assert!(allow.contains(&json!(tool)), "{tool}");
+        }
+        assert_eq!(none["permissions"]["ask"], json!(["WebFetch", "WebSearch"]));
         assert_eq!(none["permissions"]["defaultMode"], "default");
         assert_eq!(
             none["permissions"]["disableBypassPermissionsMode"],
@@ -937,20 +959,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn asks_before_codex_edits_unless_commands_edits_and_the_web_are_all_allowed() {
+    fn asks_before_codex_edits_unless_commands_and_edits_are_both_allowed() {
         assert_eq!(codex_mode(&rules(&[("*", Ask)])), "read-only");
         assert_eq!(
             codex_mode(&rules(&[("*", Allowed), ("shell", Ask)])),
             "read-only"
         );
         assert_eq!(
+            codex_mode(&rules(&[("shell", Allowed), ("edit", Off)])),
+            "read-only"
+        );
+        // The web stays off, as it is by default: edits and commands still run.
+        assert_eq!(
             codex_mode(&rules(&[
                 ("shell", Allowed),
                 ("edit", Allowed),
-                ("webfetch", Allowed)
+                ("webfetch", Off)
             ])),
             "workspace-write"
         );
+        // No rules: the sandbox's defaults.
+        assert_eq!(codex_mode(&Rules::new()), "workspace-write");
     }
 
     #[test]
@@ -976,6 +1005,129 @@ pub(crate) mod tests {
         assert_eq!(env["ENABLE_TOOL_SEARCH"], "false");
         // Its to-do tools on every model, for the run's plan.
         assert_eq!(env["CLAUDE_CODE_ENABLE_TODO_TOOLS"], "1");
+    }
+
+    /// The run with two skills' copies: Launch email, whose SKILL.md has a key to cut, and
+    /// Weekly update.
+    pub fn with_skills(mut run: HarnessRun) -> HarnessRun {
+        let skill = |name: &str, files: &[(&str, &str)]| crate::skills::ContextSkill {
+            name: name.into(),
+            files: files
+                .iter()
+                .map(|(path, text)| crate::skills::ContextSkillFile {
+                    path: path.to_string(),
+                    size: text.len() as u64,
+                    content: Some(base64::Engine::encode(
+                        &base64::engine::general_purpose::STANDARD,
+                        text,
+                    )),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        run.skills = Some(crate::skills::copies(
+            &run.run_id,
+            &[
+                skill(
+                    "launch-email",
+                    &[
+                        (
+                            "SKILL.md",
+                            "---\nname: launch-email\nallowed-tools: Bash\n---\n# Launch\n",
+                        ),
+                        ("template.md", "Subject: {{title}}\n"),
+                    ],
+                ),
+                skill("weekly-update", &[("SKILL.md", "# Weekly\n")]),
+            ],
+        ));
+        run
+    }
+
+    /// The skills' copies among an agent's files: path → (read only, text).
+    pub fn skill_files(files: &[SandboxFile], base: &str) -> BTreeMap<String, (bool, String)> {
+        files
+            .iter()
+            .filter(|file| file.path.starts_with(&format!("{base}/")))
+            .map(|file| {
+                (
+                    file.path.clone(),
+                    (
+                        file.read_only,
+                        String::from_utf8(file.content.clone()).unwrap(),
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    /// contracts/skills.md, "Delivery": each coding agent gets the copies in its own skills
+    /// folder, read only; the built-in agent none, and nothing in its run file.
+    #[test]
+    fn writes_each_coding_agents_skills_in_its_own_folder_read_only() {
+        let run = with_skills(run(model("anthropic", "m", None, None), Rules::new()));
+        let expected = |base: &str| {
+            BTreeMap::from([
+                (
+                    format!("{base}/launch-email/SKILL.md"),
+                    (true, "---\nname: launch-email\n---\n# Launch\n".to_string()),
+                ),
+                (
+                    format!("{base}/launch-email/template.md"),
+                    (true, "Subject: {{title}}\n".to_string()),
+                ),
+                (
+                    format!("{base}/weekly-update/SKILL.md"),
+                    (true, "# Weekly\n".to_string()),
+                ),
+            ])
+        };
+        let from_claude = (claude_code().files)(&run).unwrap();
+        assert_eq!(
+            skill_files(&from_claude, "/home/agent/.claude/skills"),
+            expected("/home/agent/.claude/skills")
+        );
+        // Beside its settings and instructions, which stay as they were.
+        assert!(
+            from_claude
+                .iter()
+                .any(|file| file.path == CLAUDE_MANAGED_SETTINGS_PATH)
+        );
+        assert!(
+            from_claude
+                .iter()
+                .any(|file| file.path == "/home/agent/.claude/CLAUDE.md")
+        );
+        let from_opencode = (opencode().files)(&run).unwrap();
+        assert_eq!(
+            skill_files(&from_opencode, "/home/agent/.claude/skills"),
+            expected("/home/agent/.claude/skills")
+        );
+        assert_eq!(from_opencode.len(), 5);
+        let from_codex = (codex().files)(&run).unwrap();
+        assert_eq!(
+            skill_files(&from_codex, "/home/agent/.agents/skills"),
+            expected("/home/agent/.agents/skills")
+        );
+        assert!(skill_files(&from_codex, "/home/agent/.claude/skills").is_empty());
+        assert_eq!(from_codex.len(), 4);
+
+        // The built-in agent: only its run file, whatever the run says.
+        let mut built_in = run.clone();
+        built_in.run_file = Some(json!({ "version": 1, "instruction": "Hi" }));
+        let files = (otterflo_agent().files)(&built_in).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, BUILT_IN_RUN_FILE);
+        assert!(!String::from_utf8_lossy(&files[0].content).contains("skills"));
+
+        // An API from before skills, or none this run: no copies.
+        for skills in [None, Some(Vec::new())] {
+            let mut plain = run.clone();
+            plain.skills = skills;
+            assert_eq!((claude_code().files)(&plain).unwrap().len(), 2);
+            assert_eq!((opencode().files)(&plain).unwrap().len(), 2);
+            assert_eq!((codex().files)(&plain).unwrap().len(), 1);
+        }
     }
 
     #[test]

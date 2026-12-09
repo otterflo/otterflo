@@ -1,30 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Add01Icon,
   ArrowDown01Icon,
+  Cancel01Icon,
   Edit02Icon,
-  HistoryIcon,
   HugeiconsIcon,
+  MoreHorizontalIcon,
   Link01Icon,
   MessageMultiple01Icon,
   SidebarLeftIcon,
-  Tick02Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
 import type { Chat } from "@/lib/api/types";
@@ -32,17 +29,32 @@ import { SessionMarkerView, useSession } from "@/features/sessions/session-marke
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { chatMembersQuery, chatsListQuery, renameChange } from "./api";
-import { byActivity } from "./chat-actions";
+import { chatMembersQuery, renameChange } from "./api";
 import { ChatMenuItems, useChatActions } from "./chat-menu";
-import { firstName, timeAgo } from "./format";
+import { SaveAsSkillDialog } from "@/features/skills/save-as-skill";
+import { SkillIcon } from "@/features/skills/skill-icon";
+import { firstName } from "./format";
 import { copyChatLink } from "./share-dialog";
+import { FileTabs } from "@otterflo/ui/components/file-tabs";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { useChatRenameRequests } from "./chat-tab-strip";
+import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
+import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * The chat header (W04 to W07, W28 to W36): the chat's title with its menu (Rename, for its
  * creator; Pin, Archive, and Delete for whoever may), who shared it, the people in it, Share, the
- * chat history and a new chat. 32 high, like the editor's tab bar beside it.
+ * chat history and a new chat. 40 high, like the editor's tab bar beside it. With no title bar
+ * (2026-12-08) it is the window's top: it holds the layout's buttons for the chat (✕ beside a
+ * file, ⌘J; Show file panel while that's hidden, ⌥⌘B; the session on Chats, ⌘⇧S), and in the
+ * Otterflo app it moves the window.
  */
+
+/**
+ * Closes the chat beside an open file (3T06-0): the workbench provides it, and the header shows ✕
+ * after New chat. Elsewhere (Chats, the chat alone) there is nothing to close it into.
+ */
+export const ChatCloseContext = createContext<(() => void) | null>(null);
 export function ChatHeader({
   workspaceId,
   chatId,
@@ -55,11 +67,11 @@ export function ChatHeader({
   onPeople,
   rename,
   onNewChat,
-  onOpenChat,
   runActivity,
   working = false,
   chat,
   onDeleted,
+  tabs,
 }: {
   workspaceId: string;
   chatId: string | null;
@@ -77,7 +89,6 @@ export function ChatHeader({
   /** Renaming, for the chat's creator (W33, W36). */
   rename?: ChatRename | null;
   onNewChat: () => void;
-  onOpenChat: (chatId: string) => void;
   /** Changes when a run starts or ends in the chat, so the session's marker asks again (W118). */
   runActivity?: string | null;
   /** A run is working in the chat: the session marker doesn't say Ready. */
@@ -86,6 +97,8 @@ export function ChatHeader({
   chat?: Chat | null;
   /** The chat was deleted: show a new chat. */
   onDeleted?: () => void;
+  /** Beside the files: the open chats' tabs (./chat-tab-strip.tsx), in place of the title. */
+  tabs?: ReactNode;
 }) {
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
@@ -94,10 +107,22 @@ export function ChatHeader({
   // The reader's own session in the chat (W118): its marker, and Start fresh in the menu.
   const session = useSession(chatId ? { kind: "chat", chatId } : null, runActivity);
   const [startingFresh, setStartingFresh] = useState(false);
+  // Save as a skill (contracts/skills.md, "Save as a skill"): the chat's agent drafts it.
+  const [savingSkill, setSavingSkill] = useState(false);
   const actions = useChatActions(workspaceId, { onDeleted: () => onDeleted?.() });
+  const close = useContext(ChatCloseContext);
+  // A tab's Rename (./chat-tab-strip.tsx) asks for the field here.
+  const startEditing = useCallback(() => setEditing(true), []);
+  useChatRenameRequests(rename ? chatId : null, startEditing);
+  // The file panel's button while it's hidden beside this chat, and the session's on Chats.
+  const filePanel = usePanelControl("file");
+  const sessionPanel = usePanelControl("session:");
+  const panelToggle = where === "files" ? (filePanel && !filePanel.open ? filePanel : null) : sessionPanel;
+  const inset = useLeadingInset();
+  const drag = windowDragRegion();
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
-      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5">
+      <header {...drag} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5" style={inset ? { paddingLeft: inset } : undefined}>
         <RenameField
           initial={rename.saving ?? storedTitle ?? ""}
           saving={rename.saving !== null}
@@ -111,57 +136,124 @@ export function ChatHeader({
         <span className="truncate text-xs text-muted-foreground">Clear it to go back to New chat</span>
         <span className="flex-1" />
         <ChatMembersStack chatId={chatId} onOpen={onPeople} />
+        <WindowControlsSlot />
       </header>
     );
   }
-  return (
-    <header className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4">
-      {chatId ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none focus-visible:bg-accent">
-            <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
-            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          </DropdownMenuTrigger>
-          {/* As wide as Start fresh's second line needs (W118). */}
-          <DropdownMenuContent className={session ? "w-auto min-w-66" : "w-56"}>
-            {where === "files" ? (
-              <DropdownMenuItem onClick={() => void navigate(at.chat({ id: chatId, title: storedTitle }))}>
-                <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
-                Open in Chats
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onClick={() => void navigate({ ...at.home(), search: { chat: chatId } })}>
-                <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={1.5} />
-                Open beside the files
-              </DropdownMenuItem>
-            )}
-            {rename ? (
-              <DropdownMenuItem onClick={() => setEditing(true)}>
-                <HugeiconsIcon icon={Edit02Icon} strokeWidth={1.5} />
-                Rename
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem onClick={() => copyChatLink(workspaceSlug, { id: chatId, title: storedTitle })}>
-              <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
-              Copy link
-            </DropdownMenuItem>
-            {session ? (
-              <>
-                <DropdownMenuSeparator />
-                <StartFreshMenuItem kind="chat" onSelect={() => setStartingFresh(true)} />
-              </>
-            ) : null}
-            {chat && chat.id === chatId ? (
-              <>
-                <DropdownMenuSeparator />
-                <ChatMenuItems chat={chat} onAction={actions.run} />
-              </>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
+  // The chat's menu (Open in Chats, Rename, Copy link, Start fresh, Pin, Archive, Delete): from
+  // its title, or from ··· beside the tabs.
+  const chatMenu = chatId ? (
+    <DropdownMenu>
+      {tabs ? (
+        <Tooltip>
+          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Chat options" />} />}>
+            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent>Chat options</TooltipContent>
+        </Tooltip>
       ) : (
-        <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
+        <DropdownMenuTrigger className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none focus-visible:bg-accent">
+          <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
+          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </DropdownMenuTrigger>
       )}
+      {/* As wide as Start fresh's second line needs (W118). */}
+      <DropdownMenuContent className={session ? "w-auto min-w-66" : "w-56"}>
+        {where === "files" ? (
+          <DropdownMenuItem onClick={() => void navigate(at.chat({ id: chatId, title: storedTitle }))}>
+            <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
+            Open in Chats
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem onClick={() => void navigate({ ...at.home(), search: { chat: chatId } })}>
+            <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={1.5} />
+            Open beside the files
+          </DropdownMenuItem>
+        )}
+        {rename ? (
+          <DropdownMenuItem onClick={() => setEditing(true)}>
+            <HugeiconsIcon icon={Edit02Icon} strokeWidth={1.5} />
+            Rename
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem onClick={() => copyChatLink(workspaceSlug, { id: chatId, title: storedTitle })}>
+          <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
+          Copy link
+        </DropdownMenuItem>
+        {chat && chat.id === chatId && chat.access !== "view" ? (
+          <DropdownMenuItem onClick={() => setSavingSkill(true)}>
+            <SkillIcon tone="plain" />
+            Save as a skill
+          </DropdownMenuItem>
+        ) : null}
+        {session ? (
+          <>
+            <DropdownMenuSeparator />
+            <StartFreshMenuItem kind="chat" onSelect={() => setStartingFresh(true)} />
+          </>
+        ) : null}
+        {chat && chat.id === chatId ? (
+          <>
+            <DropdownMenuSeparator />
+            <ChatMenuItems chat={chat} onAction={actions.run} />
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : null;
+  if (tabs) {
+    // Beside the files: the open chats as tabs (./chat-tab-strip.tsx), this chat's buttons at the right.
+    return (
+      <FileTabs
+        {...drag}
+        leadingInset={inset}
+        actions={
+          <>
+            {chatId && sharedBy ? (
+              <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm border border-border pr-1.5 pl-0.75">
+                <Avatar className="size-3.5 after:hidden" aria-hidden>
+                  <AvatarFallback className="text-[7px] leading-2">{initials(sharedBy)}</AvatarFallback>
+                </Avatar>
+                <span className="text-2xs font-medium text-foreground">Shared by {firstName(sharedBy)}</span>
+              </span>
+            ) : null}
+            {chatMenu}
+            {chatId ? <ChatMembersStack chatId={chatId} onOpen={onPeople} /> : null}
+            {chatId && canShare ? (
+              <Tooltip>
+                <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Share" onClick={onShare} />}>
+                  <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} />
+                </TooltipTrigger>
+                <TooltipContent>Share</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <SessionMarkerView session={session} working={working} compact />
+            {close && where === "files" ? (
+              <Tooltip>
+                <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Close the chat" onClick={close} />}>
+                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
+                </TooltipTrigger>
+                <TooltipContent className="flex items-center gap-2">
+                  Close the chat
+                  <Kbd keys="mod+j" size="xs" variant="quiet" />
+                </TooltipContent>
+              </Tooltip>
+            ) : null}
+            {panelToggle ? <PanelToggle control={panelToggle} /> : null}
+            <WindowControlsSlot />
+            {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
+            {actions.dialog}
+            {chatId ? <SaveAsSkillDialog chatId={chatId} agentId={chat?.agentId ?? null} open={savingSkill} onOpenChange={setSavingSkill} /> : null}
+          </>
+        }
+      >
+        {tabs}
+      </FileTabs>
+    );
+  }
+  return (
+    <header {...drag} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
+      {chatMenu ?? <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>}
       {chatId && sharedBy ? (
         <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm border border-border pr-1.5 pl-0.75">
           <Avatar className="size-3.5 after:hidden" aria-hidden>
@@ -173,21 +265,36 @@ export function ChatHeader({
       <span className="flex-1" />
       {chatId ? <ChatMembersStack chatId={chatId} onOpen={onPeople} /> : null}
       {chatId && canShare ? (
-        <Button variant="ghost" size="sm" onClick={onShare} className="pl-1.5">
-          <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} data-icon="inline-start" />
-          Share
-        </Button>
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Share" onClick={onShare} />}>
+            <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent>Share</TooltipContent>
+        </Tooltip>
       ) : null}
-      <SessionMarkerView session={session} working={working} />
-      <ChatHistoryMenu workspaceId={workspaceId} chatId={chatId} onOpenChat={onOpenChat} />
+      <SessionMarkerView session={session} working={working} compact />
       <Tooltip>
-        <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={onNewChat} />}>
+        <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="New chat" onClick={onNewChat} />}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
         </TooltipTrigger>
         <TooltipContent>New chat</TooltipContent>
       </Tooltip>
+      {close && where === "files" ? (
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Close the chat" onClick={close} />}>
+            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent className="flex items-center gap-2">
+            Close the chat
+            <Kbd keys="mod+j" size="xs" variant="quiet" />
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+      {panelToggle ? <PanelToggle control={panelToggle} /> : null}
+      <WindowControlsSlot />
       {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
       {actions.dialog}
+            {chatId ? <SaveAsSkillDialog chatId={chatId} agentId={chat?.agentId ?? null} open={savingSkill} onOpenChange={setSavingSkill} /> : null}
     </header>
   );
 }
@@ -273,7 +380,7 @@ function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => v
             aria-label={`${people.length} people: ${people.map((person) => person.name).join(", ")}`}
             onClick={onOpen}
             disabled={!onOpen}
-            className="gap-1.5 pr-2 pl-1"
+            className="h-7 gap-1.5 px-1"
           />
         }
       >
@@ -285,71 +392,10 @@ function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => v
             </Avatar>
           ))}
         </AvatarGroup>
-        {people.length} people
       </TooltipTrigger>
-      <TooltipContent>{people.map((person) => person.name).join(", ")}</TooltipContent>
+      <TooltipContent>
+        {people.length} people: {people.map((person) => person.name).join(", ")}
+      </TooltipContent>
     </Tooltip>
-  );
-}
-
-/**
- * Recent chats, most recently active first (pinned or not); the halftone sea where an agent is at
- * work, "Waiting" in amber where one waits for the person.
- */
-function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: string; chatId: string | null; onOpenChat: (chatId: string) => void }) {
-  const navigate = useNavigate();
-  const chats = useQuery(chatsListQuery(workspaceId));
-  const recent = byActivity(chats.data ?? []).slice(0, 12);
-  return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Chat history" />} />}>
-          <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
-        </TooltipTrigger>
-        <TooltipContent>Chat history</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Recent chats</DropdownMenuLabel>
-          {recent.length === 0 ? (
-            <DropdownMenuItem disabled>{chats.isLoading ? "Loading" : "No chats yet"}</DropdownMenuItem>
-          ) : (
-            recent.map((chat) => <HistoryItem key={chat.id} chat={chat} current={chat.id === chatId} onOpen={() => onOpenChat(chat.id)} />)
-          )}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void navigate(at.chats())}>
-          <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
-          All chats
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-export function HistoryItem({ chat, current, onOpen }: { chat: Chat; current: boolean; onOpen: () => void }) {
-  const run = chat.activeRun;
-  const waiting = run?.status === "waiting_approval";
-  return (
-    <DropdownMenuItem onClick={onOpen} className="gap-2">
-      <span className="flex w-4 shrink-0 justify-center">
-        {current ? (
-          <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} className="text-foreground" />
-        ) : run ? (
-          // An agent at work keeps its sea while it waits for the person; "Waiting" in amber says so. Queued: flat.
-          <HalftoneSea
-            state={run.status === "queued" ? "done" : "working"}
-            size="glyph"
-            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
-          />
-        ) : null}
-      </span>
-      <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-      {waiting ? (
-        <span className="shrink-0 text-xs font-medium text-warning">Waiting</span>
-      ) : (
-        <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
-      )}
-    </DropdownMenuItem>
   );
 }

@@ -11,7 +11,7 @@ export class SecretScopeInputDto {
   @IsIn(SCOPE_KINDS)
   kind: ScopeKind;
 
-  @ApiPropertyOptional({ example: '/Development/projects/billing', description: 'For `folder`: a workspace path that starts with a team folder.' })
+  @ApiPropertyOptional({ example: '/Development/Projects/billing', description: 'For `folder`: a workspace path that starts with a team folder.' })
   @IsOptional()
   @Trim()
   @IsString()

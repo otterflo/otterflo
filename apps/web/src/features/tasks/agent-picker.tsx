@@ -26,6 +26,7 @@ import {
   assignInput,
   budgetChoices,
   budgetKey,
+  DEFAULT_RUN_MODE,
   filterAgents,
   initialPickerState,
   modeAllowed,
@@ -34,6 +35,7 @@ import {
   pickerReducer,
   pickerRows,
   pickerWhereOptions,
+  PICKER_MEMORY_VERSION,
   primaryAction,
   RUN_MODES,
   runModeHints,
@@ -264,6 +266,7 @@ function PickerBody({
       budgetKey: state.budgetKey ?? undefined,
       modelKey: state.modelKey ?? undefined,
       where: context.places ? (state.place ?? undefined) : state.where === "docker" ? undefined : state.where,
+      v: PICKER_MEMORY_VERSION,
     } satisfies PickerMemory);
   }
 
@@ -449,7 +452,7 @@ function PickerBody({
           <SettingRow label="Approvals">
             <Select value={state.mode} onValueChange={(value) => value && dispatch({ type: "mode", mode: value as RunMode })}>
               <SelectTrigger className="w-full" aria-label="Approvals">
-                <SelectValue>{(value: RunMode) => runModeLabels[value] ?? "Ask before changes"}</SelectValue>
+                <SelectValue>{(value: RunMode) => runModeLabels[value] ?? runModeLabels[DEFAULT_RUN_MODE]}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {RUN_MODES.map((mode) => {

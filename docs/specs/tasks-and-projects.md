@@ -8,12 +8,12 @@ Each team gets a task board. Projects group tasks and own a folder. A task can b
 
 | Concept | What it is | Where it lives |
 |---|---|---|
-| Project | A goal with a lead, a status, a target date and a folder | A folder in the team folder's `projects/` folder, such as `/Marketing/projects/Spring launch/`, with its details in `project.md` |
-| Task | Title, description, status, assignee (a person or an agent), priority, labels, due date | A Markdown file in the project's `tasks/` folder, such as `/Marketing/projects/Spring launch/tasks/MKT-12 Draft launch emails.md` |
+| Project | A goal with a lead, a status, a target date and a folder | A folder in the team folder's `Projects/` folder, such as `/Marketing/Projects/Spring launch/`, with its details in `project.md` |
+| Task | Title, description, status, assignee (a person or an agent), priority, labels, due date | A Markdown file in the project's `Tasks/` folder, such as `/Marketing/Projects/Spring launch/Tasks/MKT-12 Draft launch emails.md` |
 | Board | Board and list views over tasks, by team, by project, or "My tasks" | Built by the product API from an index of task files |
 | Run | One agent working on one task | The product API's `runs`, shown in the task's activity |
 
-Tasks without a project live in the team folder's `tasks/` folder.
+Tasks without a project live in the team folder's `Tasks/` folder. Folders made before 2026-12-08 were `tasks` and `projects`: they are renamed once, and either case reads the same.
 
 ### Task file
 
@@ -28,7 +28,7 @@ reviewer: user:alex       # optional: who approves
 started_by: user:alex
 labels: [email, launch]
 due: 2026-12-04
-design: /Marketing/projects/Spring launch/social-posts.design # optional: the design it tracks
+design: /Marketing/Projects/Spring launch/Social posts # optional: the design it tracks
 rank: a0V                  # order within its column
 ---
 
@@ -67,7 +67,7 @@ Use the dates in ../Q4 roadmap.md.
    - It posts progress to the task's activity.
    - It asks for approval before sensitive actions (approval cards).
 4. **Review.** When it finishes, the task moves to In review with a summary and the list of changed files. The person keeps or rewinds the changes, then marks the task Done or sends it back with a comment.
-5. **On the board.** A running task shows the orange agent spinner and "Claude Code for Alex". Several tasks can run at once. Stop is ⌘.
+5. **On the board.** A running task shows the blue agent spinner and "Claude Code for Alex". Several tasks can run at once. Stop is ⌘.
 
 Each run has a budget (time and spend) and a full log.
 

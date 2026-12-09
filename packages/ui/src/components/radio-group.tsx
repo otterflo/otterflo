@@ -16,7 +16,7 @@ function RadioGroup({ className, ...props }: RadioGroupPrimitive.Props) {
 
 /*
  * Radio (Paper board 01): 16px. Empty radios have the darker field line; the chosen one fills
- * indigo with a 6px white dot. Keyboard focus darkens the line or the fill.
+ * blue with a 6px white dot. Keyboard focus darkens the line or the fill.
  */
 function RadioGroupItem({ className, ...props }: RadioPrimitive.Root.Props) {
   return (

@@ -128,6 +128,10 @@ export type SettingsPage =
   | "agent-rules"
   // Agent instructions (contracts/agents-anywhere.md, "Instructions"): features/instructions.
   | "agents"
+  // Settings › Memory (contracts/memory.md, "Settings › Memory"): features/memory.
+  | "memory"
+  // Settings › Skills (contracts/skills.md, "Settings › Skills"): features/skills.
+  | "skills"
   // Where runs go (contracts/run-locations.md): the person's run order, and the workspace's bounds.
   | "runs"
   // A person's cloud machine (contracts/agent-runs.md): features/machines.
@@ -154,8 +158,24 @@ export const at = {
   file: (file: FileRef) => page("/files/$file", { file: fileParam(file) }),
   /** A data source's table, open in Files (`tableId`: `public.contacts`). */
   table: (source: NamedRef, tableId: string) => page("/tables/$source/$table", { source: namedParam(source), table: tableId }),
-  /** The workspace map, open in Files (W116, contracts/workspace-map.md). */
+  /** The workspace map's old address (W116): it goes to the Guide now. */
   map: () => page("/map"),
+  /**
+   * The Guide (Paper "Guide to Acme Studio", 3R5Y-0): what Otterflo reads before every task, the
+   * workspace's, each teamspace's and the person's own instructions. It replaced the map.
+   */
+  guide: () => page("/guide"),
+  /**
+   * A memory on the Guide, scrolled to and highlighted (contracts/memory.md, "Web addresses"):
+   * `/guide#memory-m_7q2x9k4d1w`.
+   */
+  memory: (memoryId: string) => ({ ...page("/guide"), hash: `memory-${memoryId}` }),
+  /** A skill's page (contracts/skills.md, "The skill page"): `/skills/launch-email-1b77…`. */
+  skill: (skill: { id: string; name?: string | null }) => page("/skills/$skill", { skill: slugWithId(skill.name, skill.id) }),
+  /** New skill, in a place when the search says (features/skills/new-skill-page.tsx). */
+  newSkill: () => page("/skills/new"),
+  /** A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0): `/teamspaces/sales-4f0e…`. */
+  teamspace: (team: NamedRef) => page("/teamspaces/$teamspace", { teamspace: namedParam(team) }),
   /** Design: every design the person can open. */
   designs: () => page("/design"),
   /**
@@ -177,6 +197,10 @@ export const at = {
   team: (team: NamedRef) => page("/tasks/teams/$team", { team: namedParam(team) }),
   teamProjects: (team: NamedRef) => page("/tasks/teams/$team/projects", { team: namedParam(team) }),
   project: (project: NamedRef) => page("/projects/$project", { project: namedParam(project) }),
+  /**
+   * A search to link to (`search: { q, kind, team }`): it opens the ⌘K palette over Home with the
+   * query and filters filled in (features/search/route.ts). Search has no page of its own.
+   */
   search: () => page("/search"),
   inbox: () => page("/inbox"),
   /** Routines (W48): the person's own, across teams. */
@@ -256,7 +280,7 @@ export function onRoutinesPage(pathname: string): boolean {
 /** Whether a path shows the Files workbench: the workspace's home, a file, a table or the map. */
 export function onFilesPage(pathname: string): boolean {
   const rest = workspaceRelativePath(pathname);
-  return pathname.startsWith("/w/") && (rest === "/" || rest === "/map" || rest.startsWith("/files/") || rest.startsWith("/tables/"));
+  return pathname.startsWith("/w/") && (rest === "/" || rest.startsWith("/files/") || rest.startsWith("/tables/"));
 }
 
 // Old links -----------------------------------------------------------------------------------

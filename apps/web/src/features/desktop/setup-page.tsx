@@ -1,4 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button } from "@otterflo/ui/components/button";
@@ -7,21 +8,19 @@ import { OtterLockup } from "@otterflo/ui/components/otter-lockup";
 import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   Add01Icon,
   CloudIcon,
   HugeiconsIcon,
   LaptopIcon,
   SourceCodeIcon,
-  SparklesIcon,
+  AgentSparkleIcon,
   Tick02Icon,
   UserMultipleIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { roleLabel } from "@/lib/api/use-workspace";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { accountInitials } from "./accounts";
 import { bridgeErrorMessage, type DesktopAccount, type DesktopPlatform, type DesktopWorkspace } from "./bridge";
@@ -152,7 +151,7 @@ function Step({
         {done ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} className="size-[13px]" /> : number}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-0.5">
-        <h2 className="text-[14px] leading-5 font-semibold">{title}</h2>
+        <h2 className="text-[15px] leading-[22px] font-semibold">{title}</h2>
         {children}
       </div>
     </section>
@@ -217,7 +216,7 @@ function SignInStep({ waiting, drives, onSignIn }: { waiting: boolean; drives: b
     <ShortcutScope page className="flex w-full max-w-[520px] flex-col gap-6">
       <div className="flex flex-col gap-1.5">
         <h2 className="text-2xl leading-[30px] font-semibold tracking-[-0.015em]">Sign in to Otterflo</h2>
-        <p className="text-[14px] leading-5 text-muted-foreground">
+        <p className="text-[15px] leading-[22px] text-muted-foreground">
           Your browser opens to sign in, then brings you back here. Each workspace then becomes {drives ? "a drive in Finder" : "a folder on this computer"}.
         </p>
       </div>
@@ -275,7 +274,7 @@ function KeepStep({ account, chosen, onBack }: { account: DesktopAccount; chosen
     <ShortcutScope page className="flex w-full max-w-[680px] flex-col gap-6">
       <div className="flex flex-col gap-1.5">
         <h2 className="text-2xl leading-[30px] font-semibold tracking-[-0.015em]">Your workspaces are now drives</h2>
-        <p className="text-[14px] leading-5 text-muted-foreground">Each one shows in Finder under Locations. Files match Otterflo, both ways.</p>
+        <p className="text-[15px] leading-[22px] text-muted-foreground">Each one shows in Finder under Locations. Files match Otterflo, both ways.</p>
       </div>
       <div role="radiogroup" aria-label="Keep files on this computer?" className="flex gap-2.5">
         <Choice
@@ -301,7 +300,7 @@ function KeepStep({ account, chosen, onBack }: { account: DesktopAccount; chosen
                 <span aria-hidden className="flex size-4 items-center justify-center rounded-[4px] bg-primary text-primary-foreground">
                   <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-2.5" />
                 </span>
-                <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} className="size-[18px] rounded-[5px]" />
+                <TeamFolderSquare team={team} size={16} className="size-[18px] rounded-[5px]" />
                 {team.name}
               </span>
             ))}
@@ -327,7 +326,7 @@ function NoWorkspace({ becomes }: { becomes: string }) {
   return (
     <div className="flex w-full max-w-[520px] flex-col gap-4">
       <h2 className="text-2xl leading-[30px] font-semibold tracking-[-0.015em]">No workspace yet</h2>
-      <p className="text-[14px] leading-5 text-muted-foreground">Make one in Otterflo. It becomes {becomes}.</p>
+      <p className="text-[15px] leading-[22px] text-muted-foreground">Make one in Otterflo. It becomes {becomes}.</p>
       <div>
         <Button size="lg" onClick={() => window.location.assign("/onboarding")}>
           Make a workspace
@@ -405,7 +404,7 @@ function FolderStep({
     <ShortcutScope page className="flex w-full max-w-[680px] flex-col gap-6">
       <div className="flex flex-col gap-1.5">
         <h2 className="text-2xl leading-[30px] font-semibold tracking-[-0.015em]">Your workspaces as folders</h2>
-        <p className="text-[14px] leading-5 text-muted-foreground">
+        <p className="text-[15px] leading-[22px] text-muted-foreground">
           Each one is a real folder on this computer. Documents match Otterflo both ways; repos are cloned by git.
         </p>
       </div>
@@ -557,7 +556,7 @@ function Diagram({
         </div>
         <div className="flex items-center gap-1.5 pt-1">
           <Chip icon={<HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.75} className="size-[13px] text-muted-foreground" />}>Teammates</Chip>
-          <Chip agent icon={<HugeiconsIcon icon={SparklesIcon} strokeWidth={1.75} className="size-[13px] text-agent" />}>
+          <Chip icon={<HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-[13px] text-agent" />}>
             Agents
           </Chip>
         </div>
@@ -566,12 +565,12 @@ function Diagram({
   );
 }
 
-function Chip({ icon, agent = false, children }: { icon: ReactNode; agent?: boolean; children: ReactNode }) {
+function Chip({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <span
       className={cn(
         "flex h-6 shrink-0 items-center gap-[5px] rounded-sm border pr-2 pl-1.5 text-2xs font-medium",
-        agent ? "border-agent/30 bg-agent-tint text-agent-foreground" : "border-border bg-background",
+        "border-border bg-background",
       )}
     >
       {icon}

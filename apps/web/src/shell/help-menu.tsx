@@ -29,6 +29,7 @@ import {
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { cn } from "@otterflo/ui/lib/utils";
 import { guideUrl } from "@/lib/guide";
 import { DesktopAppDownloadItems, useDesktopAppOffer } from "@/features/desktop/get-mac-app";
 import { cloudLinkQuery } from "@/features/cloud/api";
@@ -36,9 +37,10 @@ import type { FeedbackKind } from "@/features/feedback/api";
 import { FeedbackDialog } from "@/features/feedback/feedback-dialog";
 
 /*
- * The ? at the bottom of the activity bar (Paper "Web app · Account and help", W76): keyboard
- * shortcuts, links out (the user guide, and the desktop app for the browser's OS), and the app's
- * version.
+ * The ? (Paper "Web app · Account and help", W76), at the right of the footer row, or at
+ * the bottom of the activity bar while the side panel is hidden: keyboard shortcuts, links out
+ * (the user guide, and the desktop app for the browser's OS), and the app's version. No dot on
+ * it: the app has no "something new for you" signal yet.
  */
 
 const REPOSITORY = "https://github.com/otterflo/otterflo";
@@ -82,8 +84,9 @@ export function versionLabel(version: string | undefined, dev: boolean): string 
 
 const SHORTCUTS_KEY = "mod+/";
 
-export function HelpMenu() {
+export function HelpMenu({ place = "bar" }: { place?: "bar" | "footer" }) {
   const platform = useKbdPlatform();
+  const footer = place === "footer";
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [form, setForm] = useState<{ open: boolean; kind: FeedbackKind }>({ open: false, kind: "feedback" });
   const links = helpLinks(import.meta.env as Record<string, string | undefined>);
@@ -113,15 +116,18 @@ export function HelpMenu() {
             render={
               <DropdownMenuTrigger
                 aria-label="Help"
-                className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground aria-expanded:bg-sidebar-accent aria-expanded:text-foreground"
+                className={cn(
+                  "flex items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground aria-expanded:bg-sidebar-accent aria-expanded:text-foreground",
+                  "size-8",
+                )}
               />
             }
           >
-            <HugeiconsIcon icon={HelpCircleIcon} strokeWidth={1.5} aria-hidden className="size-6" />
+            <HugeiconsIcon icon={HelpCircleIcon} strokeWidth={1.5} aria-hidden className={footer ? "size-[18px]" : "size-6"} />
           </TooltipTrigger>
-          <TooltipContent side="right">Help</TooltipContent>
+          <TooltipContent side={footer ? "top" : "right"}>Help</TooltipContent>
         </Tooltip>
-        <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-64">
+        <DropdownMenuContent side={footer ? "top" : "right"} align="end" sideOffset={footer ? 6 : 8} className="w-64">
           <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>
             <HugeiconsIcon icon={KeyboardIcon} strokeWidth={1.5} />
             Keyboard shortcuts
@@ -188,6 +194,8 @@ const SECTIONS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [str
       ["Search files, chats and people", "mod+k"],
       ["Settings", "mod+,"],
       ["Show or hide the side panel", "mod+b"],
+      ["Close the tab (chat or file)", "mod+w"],
+      ["Next tab, previous tab", "ctrl+tab"],
       ["Keyboard shortcuts", SHORTCUTS_KEY],
     ],
   },

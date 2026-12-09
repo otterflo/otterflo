@@ -1,25 +1,31 @@
 # Web shell
 
-How a screen joins the web app (`apps/web`). The shell draws the frame from the Paper boards (W03 to W05): the title bar, the activity bar, a side panel, the main view and the status bar. Screens plug into it through one registry list, `apps/web/src/shell/registry.ts`, and never edit the shell's own files.
+How a screen joins the web app (`apps/web`). The shell draws the frame from the Paper boards (W03 to W05): the activity bar and a side panel over one footer row, and the main view. There's no title bar or status bar: each pane's own header is the window's top row (`shell/window-chrome.tsx`), and the footer row across the activity bar and the side panel holds the workspace menu, the statuses and help. Screens plug into it through one registry list, `apps/web/src/shell/registry.ts`, and never edit the shell's own files.
 
 ## The frame
 
 ```
-┌ Title bar: workspace switcher · ⌘K search · user menu ─────────────────────┐
-│ Activity │ Side panel │ Main view                                          │
-│ bar      │ (260)      │                                                    │
-│ (44)     │            │                                                    │
-├ Status bar: sync · runner                          agent at work · presence ┤
+┌──────────┬─ Side panel header ─┬─ Pane headers (chat, tab bar, page) ──────┐
+│ ▯ (⌘B)   │ Title · 🔍          │                                           │
+│ Activity │ Side panel (280)    │ Main view                                 │
+│ bar (60) │                     │                                           │
+│ Running  │                     │                                           │
+├──────────┴─────────────────────┤                                           │
+│  ⓐ  Workspace ⌄          ⟳  ? │                                           │
+└─ Footer row (60 + side panel) ─┴───────────────────────────────────────────┘
 ```
 
 | Part | Where it comes from |
 |---|---|
-| Title bar, ⌘K palette, workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
-| Activity bar, side panel, status bar | `shell/app-frame.tsx` (`ShellLayout`): activities with `placement: "shell"` |
+| ⌘K palette (search too: there is no Search page), workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
+| A side panel's header: the activity's name and actions, then search (⌘K); the side panel's hide and show button (⌘B) is the activity bar's top slot, on every screen, so the items never move (every activity in the bar has a side panel) | `shell/side-panel-header.tsx` (`SidePanelHeader`): every side panel uses it |
+| Show and hide buttons for panels, the Layout submenu | `shell/layout-controls.tsx`, from what pages register in `shell/layout-store.ts` |
+| Window chrome in the Otterflo app: drag regions, room for the Mac's traffic lights, Windows and Linux window buttons (`slots.windowControls`) | `shell/window-chrome.tsx` |
+| Activity bar, side panel and the footer row under both | `shell/app-frame.tsx` (`ShellLayout`), `shell/side-panel-footer.tsx` (`ShellFooter`): activities with `placement: "shell"` |
 | Side panel | The open activity's `sidePanel` component |
 | Main view | The open activity's routes |
 
-Activities with `placement: "page"` (Settings, W09) fill the window under the title bar, with no activity bar, side panel or status bar. They still get an activity bar item.
+Activities with `placement: "page"` (Settings, W09) fill the window, with no activity bar or side panel. They still get an activity bar item.
 
 ## Adding an activity
 
@@ -27,13 +33,13 @@ Activities with `placement: "page"` (Settings, W09) fill the window under the ti
 
    ```tsx
    import { createRoute, type AnyRoute } from "@tanstack/react-router";
-   import { MessageCircleIcon } from "@otterflo/ui/lib/icons";
+   import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
    import { defineActivity } from "@/shell/activity";
 
    export const chatsActivity = defineActivity({
      id: "chats",
      label: "Chats",
-     icon: MessageCircleIcon,
+     icon: ChatsActivityIcon, // the left bar draws our own icons (docs/design.md, "Left-bar icons")
      path: "/chats",
      sidePanel: ChatsSidePanel,
      useBadge: undefined, // or a hook returning a count, as the Inbox does
@@ -60,7 +66,7 @@ An item opens in the activity the person is in when that activity can show it, o
 
 ### Side panels
 
-The side panel is a 260px column on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
+The side panel is a 280px column (by default; people resize it) on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
 
 ```tsx
 <SidebarHeader>
@@ -91,11 +97,15 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 ## Command palette
 
-`commandSources` in the registry is what ⌘K searches. A source is `{ id, order, useGroups(query) }`, where `useGroups` is a hook returning `[{ heading, entries }]`. Files are `order` 10, so they come first; chats should be 20. Entries have a `label`, optional `highlight` ranges (use `rankByMatch` from `shell/commands.ts`), an `icon`, gray `meta`, and `run(event)`; `event.altKey` means "open to the side".
+`commandSources` in the registry is what ⌘K searches. A source is `{ id, order, useGroups(query) }`, where `useGroups` is a hook returning `[{ heading, entries }]`. Files are `order` 10, so they come first; chats should be 20. Entries have a `label`, optional `highlight` ranges (use `rankByMatch` from `shell/commands.ts`), an `icon`, gray `meta`, and `run(event)`; `event.altKey` means "open to the side". Optional: `opens` (the item the row opens, `OpenItem`: the search preview shows it, and opening it keeps the query as a recent search), `description` (a second line), `keepOpen` (runs with the palette left open) and `passive` (never highlighted on its own).
 
-## Status bar
+Search is part of the palette since the Search page went (2026-12-08): the registry's `paletteSearch` (`features/search/palette.tsx`) adds the filter chips under the field (a kind and a teamspace), the results the API finds (they join the sources' groups by heading, so "Files" results land in Files; a row listed already keeps its place), Otterflo's answer above the rows, recent searches, and the preview of the highlighted row in a wide window. With a filter chip on, only search's rows show. `/w/{slug}/search?q=&kind=&team=` (`features/search/route.ts`) opens the palette over Home with those filled in.
 
-`statusItems` in the registry lists the items, `start` (left) and `end` (right). Each is a component that renders a kit `StatusItem`, or nothing when it has nothing to say. The runner item renders nothing until the API serves runners. The presence item ("3 here") shows everyone else in the workspace from the live view (`features/live`, `contracts/live.md`) and opens who's here; it renders nothing while you're alone or live is off.
+## Statuses and the workspace menu
+
+There's no status bar. `statusItems` in the registry lists the statuses in the footer row, left of help (at the bottom of the activity bar while the side panel is hidden, when the footer row is only the workspace's square). Each is a small icon with its words in the tooltip (`StatusIcon`, `shell/status-icon.tsx`), or nothing when it has nothing to say: sync shows nothing while every file is synced. The presence item shows everyone else in the workspace from the live view (`features/live`, `contracts/live.md`) as tiny faces and opens who's here; it renders nothing while you're alone or live is off. Agents at work are the activity bar's Running item.
+
+`slots.workspaceMenuItems` adds a feature's own items to the workspace menu (the footer row's workspace button): Refresh files, Close all folders, Layout.
 
 ## What the shell provides
 
@@ -106,7 +116,7 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 | Opening anything | `useOpenItem()` (`shell/use-open-item.ts`): where it opens from the activity the tab shows ("Opening things" above); `useFileActions().open(nodeId)` in the files feature does the same for nodes |
 | Agents at work, writes in flight | `useAgentActivity()`, `useSyncActivity()` (`shell/runtime/workspace-runtime.tsx`); report run activity with `useWorkspaceRuntime().agentActivity.report(...)` |
 | Who's here, and following | `usePresence()`, `useNodePresence(nodeId)`, `useFollow()` (`features/live/hooks.ts`); `<DocPresence nodeId />` puts the faces and the follow chip in a file's header. Empty while live is off |
-| Opening the palette | `useCommandPalette().open(query)` |
+| Opening the palette | `useCommandPalette().open(query, { filters, search })`; a link to a search: `at.search()` with `search: { q, kind, team }` |
 
 ## Checks
 

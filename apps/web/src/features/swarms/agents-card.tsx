@@ -141,7 +141,7 @@ export function AgentRow({ row, logoFor, person, onOpenTask, onReview, trailing,
   return (
     <li className="flex flex-col border-b border-border last:border-b-0" data-agent-state={row.state}>
       <div className="flex h-9 items-center gap-2.5 px-3">
-        <AgentLogo agent={logoFor(row.agent.id)} size={18} builtInMark="wand" />
+        <AgentLogo agent={logoFor(row.agent.id)} size={18} builtInMark="sparkle" />
         <span className="w-16 shrink-0 truncate text-xs text-muted-foreground tabular-nums">{row.task.id}</span>
         {onOpenTask ? (
           <button

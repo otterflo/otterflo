@@ -69,6 +69,8 @@ describe("the use_secret card", () => {
   it("is the only kind of card that asks every time", () => {
     expect(offersAlwaysAllow({ tool: "use_secret" })).toBe(false);
     expect(offersAlwaysAllow({ tool: "otterflo:use_secret" })).toBe(false);
+    // A save-back after the run read its person's own account: that run's changes only.
+    expect(offersAlwaysAllow({ tool: "save_shared" })).toBe(false);
     expect(offersAlwaysAllow({ tool: "git_push" })).toBe(true);
     expect(offersAlwaysAllow({ tool: "write_file" })).toBe(true);
   });

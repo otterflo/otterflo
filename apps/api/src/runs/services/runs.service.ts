@@ -5,6 +5,7 @@ import { AgentAvailabilityService } from '../../agent-settings/services/agent-av
 import { AgentSettingsService, fastModelFor, includedFastModel } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { MY_FILES_NOTE } from '../../my-files/lib/my-files.js';
+import { SHARED_WITH_YOU_NOTE } from '../../person-shares/lib/person-shares.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
@@ -16,7 +17,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import { oneLine, quoted } from '../../common/lib/quoted-text.js';
 import { CLOUD_MODEL_MESSAGES, CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
-import { storageJson } from '../../storage/lib/storage-http.js';
+import { idSegment, storageJson } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
@@ -69,20 +70,23 @@ import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
 import { RunCascades, type StopKind } from './run-cascades.js';
 import { RunFields } from './run-fields.js';
-import { ruleForTool, settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
-import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
+import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
+import { cappedMode, macRules, modeRank, runRules } from '../lib/run-modes.js';
+import type { ActionDone } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
 import {
   BUDGET_LIMITS,
   DEFAULT_RUN_MODE,
   GOING_RUN_STATUSES,
   isGoingStatus,
+  MODE_NAMES,
   type PersonRef,
   RUN_STATUSES,
   type RunBudget,
   type RunKind,
   type RunMode,
   type RunModel,
+  type RunSandbox,
   type RunStatus,
   type RunTree,
   type RunWhere,
@@ -108,12 +112,6 @@ import type { RunFixesCheck } from '../lib/check-fix.js';
 import { SeatsService } from '../../seats/services/seats.service.js';
 
 /** Plain names for run modes, for messages. */
-const MODE_NAMES: Record<RunMode, string> = {
-  ask_before_changes: 'Ask before changes',
-  accept_edits: 'Accept edits',
-  full_access: 'Full access',
-};
-
 /** A task run: it hides only what it drew from someone's own account (contracts/plugins.md, "Task runs"). */
 const isTaskRun = (run: Pick<Run, 'kind' | 'taskId'>) => run.kind === 'task' && !!run.taskId;
 
@@ -282,8 +280,14 @@ export interface RunContext {
   /** `prices`: the workspace's prices for the provider's models the runner's table doesn't have. */
   model: ModelCredentials & { prices: CustomPrice[] };
   mcp: { url: string; token: string; expiresAt: Date };
-  /** The person's tool rules, with the run's mode on top. */
+  /**
+   * The person's tool rules, with the run's mode on top and every sandbox tool's rule written out
+   * (`shell`, `edit`, `read`, `webfetch`, `git_push`, `git_force_push`). On a person's Mac, `edit`
+   * is the rule for edits outside the drive and the conversation's worktree (macRules).
+   */
   rules: Record<string, ToolRuleValue>;
+  /** A person's Mac only: the rule for edits inside the drive or the conversation's own worktree (macRules). */
+  driveEdits?: ToolRuleValue;
   budget: RunBudget;
   /** The run borrows its money from the workspace's budgets in slices (contracts/spend.md). Null: it spends none, or it predates budgets. */
   spend: { borrow: true; sliceCents: number } | null;
@@ -300,6 +304,13 @@ export interface RunContext {
   approvalTimeoutSeconds: number;
   /** The inline workspace map for the run's person (contracts/workspace-map.md, "The run context"), or null. */
   workspaceMap: string | null;
+  /**
+   * The built-in agent's guide, from RunContextParts: the instruction sections of the run's
+   * AGENTS.md (contracts/builtin-agent.md, "Run file"), or null.
+   */
+  guide: RunContextExtras['guide'];
+  /** The skills copied into a coding agent's own skills folder (contracts/skills.md, "In a sandbox"), from RunContextParts. */
+  skills: RunContextExtras['skills'];
   /**
    * The run's session, whose sandbox it works in (contracts/agent-runs.md, "Sessions"). A remote
    * runner's run has one only on a runner whose heartbeat says `sessions: true`.
@@ -476,7 +487,8 @@ export class RunsService {
     if (agent.builtIn && input.where && !runner) {
       throw invalid(`${agent.name} runs on the server's own runner, or on a remote runner (runner:<id>), so it takes no other where.`);
     }
-    const mode = input.mode ?? DEFAULT_RUN_MODE;
+    // With no mode picked, the default, lowered to what the workspace allows: a picked mode above it answers 403.
+    const mode = input.mode ?? cappedMode(DEFAULT_RUN_MODE, settings.maxRunMode);
     if (modeRank(mode) > modeRank(settings.maxRunMode)) {
       throw forbidden(
         `This workspace lets runs go up to ${MODE_NAMES[settings.maxRunMode]}, so a run can't start in ${MODE_NAMES[mode]}. ` +
@@ -702,7 +714,8 @@ export class RunsService {
             // `view.roots`: what its workspace view touched (contracts/chat-sharing.md, "The workspace view").
             // `plugin.used`: the app accounts its calls picked (contracts/chat-sharing.md, "Plugins").
             // `run.woken`: what the agents it started used, carried in their results (contracts/chat-sharing.md, "Hidden parts").
-            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used', 'run.woken']) },
+            // `recall.used`: what its recall returned (contracts/memory.md, "Hidden parts").
+            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used', 'recall.used', 'run.woken']) },
             order: { seq: 'ASC' },
           })
         : Promise.resolve([]),
@@ -1086,7 +1099,12 @@ export class RunsService {
       attached.map((file) => file.path),
     );
     // Their own files, when they let the run reach them (contracts/product-api.md, "Runs and My files").
-    if (run.myFiles && run.kind === 'chat') parts.notes.push(MY_FILES_NOTE);
+    if (run.myFiles && run.kind === 'chat') {
+      parts.notes.push(MY_FILES_NOTE);
+      // And what others shared with them, read only (contracts/person-shares.md, "Agents").
+      const shared: unknown[] = await this.runs.query(`SELECT 1 FROM "person_shares" WHERE "workspace_id" = $1 AND "user_id" = $2 LIMIT 1`, [run.workspaceId, run.startedBy]);
+      if (shared.length) parts.notes.push(SHARED_WITH_YOU_NOTE);
+    }
     const extras = await this.contextParts.for(run, { remote });
     // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
     const fullHistory = await this.contextParts.history(run, history);
@@ -1102,7 +1120,7 @@ export class RunsService {
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
       // a remote runner's sandbox reaches the public relay path through its runner.
       mcp: { url: remote ? this.remoteMcpUrl : this.sandboxMcpUrl, token, expiresAt },
-      rules,
+      ...macRules(run, rules),
       budget: run.budget,
       spend: spend?.money ? { borrow: true, sliceCents: SLICE_CENTS } : null,
       person: { userId: user.id, name: personName },
@@ -1122,12 +1140,27 @@ export class RunsService {
   }
 
   /**
+   * A change the run made that a person may want to take back (`action.done`, "Done · Undo").
+   * Never fails the tool call that made it: a notice that can't be stored is only logged.
+   */
+  actionDone(runId: string, notice: ActionDone): void {
+    void this.streams.appendEvent(runId, 'action.done', { ...notice }).catch((error: unknown) => {
+      this.logger.warn(`Run ${runId}: its action.done wasn't stored: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  /** The mode a run in `mode` works in now: lowered to the workspace's highest mode. */
+  async modeIn(workspaceId: string, mode: RunMode | null | undefined): Promise<RunMode> {
+    return cappedMode(mode ?? DEFAULT_RUN_MODE, await this.settings.maxRunMode(workspaceId));
+  }
+
+  /**
    * The rules a run follows now: the person's rules (the workspace's and their own), with the
    * run's mode on top, capped at the workspace's highest mode. The runner's context and the MCP
    * server both use it, so they agree.
    */
   async rulesFor(
-    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null },
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
   ): Promise<Record<string, ToolRuleValue>> {
     const [rules, cap, egress] = await Promise.all([
       this.toolRules.rulesFor(run.workspaceId, run.startedBy),
@@ -1135,8 +1168,9 @@ export class RunsService {
       // On this server's own runners, only the workspaces SANDBOX_EGRESS_WORKSPACES names reach the web.
       run.runnerId ? Promise.resolve(true) : this.lists.egressFor(run.workspaceId),
     ]);
-    // webfetch is Allowed or Off, never Ask: settled after the mode, which can open it.
-    const settled = settleNoAskTools(rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules));
+    // The mode, webfetch settled (Allowed or Off, never Ask), and every sandbox tool's rule written
+    // out for where the run works: a person's Mac asks before commands, a sandbox doesn't.
+    const settled = runRules(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules, run.sandbox?.kind === 'mac' ? 'mac' : 'sandbox');
     const reach = egress ? settled : { ...settled, webfetch: 'off' as ToolRuleValue };
     // A run kept to one folder can't write anything else or reach the web, whatever its rules say;
     // a fix run, kept to one file, reaches nothing past it either.
@@ -1217,7 +1251,7 @@ export class RunsService {
       const { token } = await this.storageAccess.issue(actor, run.workspaceId, undefined, { runId: run.id });
       const files = await Promise.all(
         nodeIds.map((nodeId) =>
-          storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${nodeId}`, { token }).then(
+          storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${idSegment(nodeId)}`, { token }).then(
             (node): RunAttachment | null => (node.path ? { nodeId: node.id, path: node.path, mediaType: node.mediaType ?? null, size: node.size ?? null } : null),
             () => null,
           ),
@@ -1362,3 +1396,4 @@ function parseStatuses(value: string | undefined): RunStatus[] | null {
   if (unknown.length) throw invalid(`status must be active, all, or one or more of ${RUN_STATUSES.join(', ')}.`);
   return statuses as RunStatus[];
 }
+

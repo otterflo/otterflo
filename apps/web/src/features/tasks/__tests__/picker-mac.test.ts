@@ -86,7 +86,7 @@ describe("Runs on: Otterflo cloud | Alex's Mac (W119)", () => {
     const onMac = pickerReducer(state, { type: "where", where: "mac:mac-1" }, ctx);
     expect(onMac.where).toBe("mac:mac-1");
     expect(pickerRows(onMac, ctx.agents, ctx.runners, ctx.macs)).toEqual({ settings: true, model: false, where: false, runsOn: true, budget: false });
-    expect(startRunInput(onMac, ctx)).toEqual({ agent: "claude-code", where: "mac:mac-1", mode: "ask_before_changes" });
+    expect(startRunInput(onMac, ctx)).toEqual({ agent: "claude-code", where: "mac:mac-1", mode: "auto" });
     expect(primaryAction(onMac, ctx.agents)).toEqual({ kind: "start", label: "Start", disabled: false });
   });
 

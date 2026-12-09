@@ -7,6 +7,8 @@
 //! removed when the folder is turned off or the account signs out.
 //!
 //! - `generated`: the files on disk, their record, moving the person's own aside.
+//! - `skills`: the person's skills, copied into `.claude/skills/`, `.agents/skills/` and, for the
+//!   workspace's own, `Skills/` (contracts/skills.md, "On a Mac").
 //! - `lock`: `0444` and `chflags uchg`.
 //! - `pointers`: each agent's pointer file.
 //! - `client`: the API's calls and the event stream's parser.
@@ -25,6 +27,7 @@ pub mod generated;
 pub mod local_mcp;
 pub mod lock;
 pub mod pointers;
+pub mod skills;
 pub mod upgrade;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -37,7 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use otterflo_mcp::{Grant, TokenAnswer, TokenRequest};
 
-use self::client::{ApiFile, AppClient, Fetched, FilesClient, IssuedToken, SseEvent, SseParser};
+use self::client::{ApiFile, ApiSkill, AppClient, Fetched, FilesClient, IssuedToken, SseEvent, SseParser};
 use self::generated::{Kind, Planned};
 use self::local_mcp::{ClaudeLocalMcp, LocalMcp};
 use self::pointers::Pointer;
@@ -87,6 +90,10 @@ pub struct PlaceSpec {
     pub workspace_id: String,
     pub root: PathBuf,
     pub target: Target,
+    /// The workspace's own files on this Mac, which skills are copied from: a folder's root; a
+    /// drive's folder (`~/Otterflo/<name>`), whose files download as they are read. None: not
+    /// known yet, and a skill's files keep the copies they have.
+    pub source: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -96,6 +103,11 @@ struct Place {
     generation: u64,
     /// The API's files as last fetched: what a restore writes back.
     files: Vec<ApiFile>,
+    /// The person's skills as last fetched. None until an answer has them (an API from before
+    /// skills): the copies there are stay as they are.
+    skills: Option<Arc<Vec<ApiSkill>>>,
+    /// Copying the skills again is waiting to run (`synced`).
+    recopy: bool,
     built: Option<Instant>,
     /// A rebuild waits for the 5 seconds to pass.
     scheduled: bool,
@@ -127,7 +139,8 @@ impl Place {
             }
             if times.len() >= MAX_RESTORES {
                 self.stuck.insert(path.clone());
-                let name = path.rsplit('/').next().unwrap_or(path);
+                // A skill's copies all have the same file names: the message names the whole path.
+                let name = if skills::is_skill_path(path) { path.as_str() } else { path.rsplit('/').next().unwrap_or(path) };
                 self.problem = Some(format!("Something keeps changing {name} on this computer."));
                 newly_stuck = true;
                 continue;
@@ -292,6 +305,9 @@ pub struct AgentFiles {
     tokens_from: Mutex<Arc<dyn TokenSource>>,
     /// One change to the clones' entries at a time.
     mcp_gate: tokio::sync::Mutex<()>,
+    /// One write of the roots' files at a time: a restore, a rebuild and a skill's copying again
+    /// never interleave over one record.
+    writing: tokio::sync::Mutex<()>,
 }
 
 type DriveSignal = Arc<dyn Fn(&str) + Send + Sync>;
@@ -417,6 +433,7 @@ impl AgentFiles {
             clone_folders: Mutex::new(HashMap::new()),
             local_mcp: Mutex::new(Arc::new(ClaudeLocalMcp { home: home.to_path_buf() })),
             mcp_gate: tokio::sync::Mutex::new(()),
+            writing: tokio::sync::Mutex::new(()),
             mcp_helper: Mutex::new(mcp_helper_path()),
             tokens: Mutex::new(HashMap::new()),
         }))
@@ -489,15 +506,18 @@ impl AgentFiles {
     }
 
     /// A root starts being kept: its files are read now, and the account's event stream runs.
+    /// Only where its files are copied from changed (a drive's link came): kept as it is.
     pub fn register(self: &Arc<Self>, spec: PlaceSpec) {
         let fresh = {
             let mut places = self.places.lock().unwrap();
             let place = places.entry(spec.id.clone()).or_default();
-            let fresh = place.spec.as_ref() != Some(&spec);
-            if fresh {
+            let same_place = place.spec.as_ref().is_some_and(|known| PlaceSpec { source: spec.source.clone(), ..known.clone() } == spec);
+            if same_place {
+                place.spec = Some(spec.clone());
+            } else {
                 *place = Place { spec: Some(spec.clone()), ..Place::default() };
             }
-            fresh
+            !same_place
         };
         self.ensure_watching();
         self.ensure_stream(&spec.user_id);
@@ -639,12 +659,16 @@ impl AgentFiles {
         let etag = self.places.lock().unwrap().get(id).and_then(|place| place.etag.clone());
         let fetched = self.client.agent_files(&token, &spec.workspace_id, spec.target.as_str(), &self.device, etag.as_deref()).await;
         match fetched {
-            Ok(Fetched::Files { etag, generation, files }) => {
+            Ok(Fetched::Files { etag, generation, files, skills }) => {
                 if let Some(place) = self.places.lock().unwrap().get_mut(id) {
                     place.etag = etag;
                     place.generation = generation;
                     place.files = files;
                     place.gone = false;
+                    // An answer without skills (an API from before them) leaves the copies as they are.
+                    if let Some(skills) = skills {
+                        place.skills = Some(Arc::new(skills));
+                    }
                 }
             }
             Ok(Fetched::NotModified) => {}
@@ -653,6 +677,7 @@ impl AgentFiles {
                 if let Some(place) = self.places.lock().unwrap().get_mut(id) {
                     place.gone = true;
                     place.files.clear();
+                    place.skills = None;
                     place.etag = None;
                 }
                 let root = spec.root.clone();
@@ -685,16 +710,25 @@ impl AgentFiles {
         self.write(id, &spec).await
     }
 
-    /// Writes the root's planned files (the API's as last read, and the pointer files).
+    /// Writes the root's planned files (the API's as last read, and the pointer files), then the
+    /// skills' copies.
     async fn write(&self, id: &str, spec: &PlaceSpec) -> anyhow::Result<()> {
-        let files = self.places.lock().unwrap().get(id).map(|place| place.files.clone()).unwrap_or_default();
+        let _turn = self.writing.lock().await;
+        let (files, skills) = self.places.lock().unwrap().get(id).map(|place| (place.files.clone(), place.skills.clone())).unwrap_or_default();
         if files.is_empty() {
             return Ok(());
         }
         let planned = plan(&files, &self.switches_of(id), &self.mcp_helper(), &spec.user_id, &spec.workspace_id);
         self.write_clone_root(id, &planned).await;
         let root = spec.root.clone();
-        let applied = tokio::task::spawn_blocking(move || generated::apply(&root, &planned)).await??;
+        let source = spec.source.clone();
+        let applied = tokio::task::spawn_blocking(move || {
+            let mut applied = generated::apply(&root, &planned)?;
+            let copies = skills.map(|skills| skills::plan(&skills, source.as_deref()));
+            applied.absorb(skills::apply(&root, copies.as_ref())?);
+            anyhow::Ok(applied)
+        })
+        .await??;
         {
             let mut places = self.places.lock().unwrap();
             if let Some(place) = places.get_mut(id) {
@@ -747,8 +781,11 @@ impl AgentFiles {
         }
         let root = spec.root.clone();
         let clone_root = self.clone_roots.lock().unwrap().get(id).cloned();
+        // Skill copies are put back only from an answer that has skills.
+        let skills_known = self.places.lock().unwrap().get(id).is_some_and(|place| place.skills.is_some());
         let Ok(drifted) = tokio::task::spawn_blocking(move || {
-            let mut drifted: Vec<String> = generated::drifted(&root).into_iter().map(|(path, _)| path).collect();
+            let mut drifted: Vec<String> =
+                generated::drifted_where(&root, |entry| skills_known || entry.kind != Kind::Skill).into_iter().map(|(path, _)| path).collect();
             // The clones' copies are counted apart, so each file has its own restores.
             if let Some(clone_root) = clone_root {
                 drifted.extend(generated::drifted(&clone_root).into_iter().map(|(path, _)| format!("{CLONES_TAG}{path}")));
@@ -784,6 +821,43 @@ impl AgentFiles {
         {
             place.problem = Some(problem);
         }
+    }
+
+    /// Files a workspace folder's mirror just downloaded (storage paths, `/Fernway/Skills/Launch
+    /// email/template.md`): a skill copied from one of them is copied again, so its copies follow
+    /// the synced files, not only the API's events. Quick: the copying runs on its own task.
+    pub fn synced(self: &Arc<Self>, id: &str, paths: &[String]) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        if paths.is_empty() {
+            return;
+        }
+        let due = {
+            let mut places = self.places.lock().unwrap();
+            let Some(place) = places.get_mut(id) else { return };
+            let ours = place.skills.as_ref().is_some_and(|skills| {
+                skills.iter().filter(|skill| !skill.workspace && !skill.path.is_empty()).any(|skill| {
+                    let folder = skill.path.trim_end_matches('/').to_lowercase();
+                    paths.iter().any(|path| path.to_lowercase().strip_prefix(&folder).is_some_and(|rest| rest.starts_with('/')))
+                })
+            });
+            let due = ours && !place.recopy && place.built.is_some();
+            place.recopy |= due;
+            due
+        };
+        if !due {
+            return;
+        }
+        let me = self.clone();
+        let id = id.to_string();
+        runtime.spawn(async move {
+            if let Some(place) = me.places.lock().unwrap().get_mut(&id) {
+                place.recopy = false;
+            }
+            let Some(spec) = me.spec(&id) else { return };
+            if let Err(error) = me.write(&id, &spec).await {
+                tracing::warn!("agent files of {id}: copying skills again: {error}");
+            }
+        });
     }
 
     fn has_places_for(&self, user_id: &str) -> bool {
@@ -953,6 +1027,8 @@ impl AgentFiles {
                 let instructions = matches!(moved.path.as_str(), "AGENTS.md" | "CLAUDE.md");
                 let message = if instructions {
                     format!("Otterflo writes {} here now. Yours is kept in .otterflo/your-files. Add it to your instructions?", moved.path)
+                } else if skills::is_skill_path(&moved.path) {
+                    format!("Otterflo keeps a copy of a skill at {} now. Yours is kept in {}.", moved.path, moved.to)
                 } else {
                     let agent = pointers::readers(&moved.path).next().map(|entry| entry.name).unwrap_or("the agent");
                     let hint = if moved.path == ".mcp.json" { " Add them in Claude Code with claude mcp add --scope user." } else { "" };
@@ -1392,7 +1468,7 @@ mod tests {
         let recorded = Arc::new(local_mcp::Recorded::default());
         files.set_local_mcp(recorded.clone());
         let root = dir.join("Drives/u1.w1/generated");
-        let spec = PlaceSpec { id: "u1.w1".into(), user_id: "u1".into(), workspace_id: "w1".into(), root, target: Target::Drive };
+        let spec = PlaceSpec { id: "u1.w1".into(), user_id: "u1".into(), workspace_id: "w1".into(), root, target: Target::Drive, source: None };
         let api_files = vec![
             file("AGENTS.md", &format!("{}\n# Acme Software\n", generated::MARKER)),
             file("CLAUDE.md", &format!("{}\n@AGENTS.md\n", generated::MARKER)),
@@ -1640,6 +1716,104 @@ mod tests {
         // The card shows it waiting: no token went out.
         let view = files.agents("u1", "w1").await;
         assert_eq!(view.agents.iter().find(|row| row.id == "claude-code").unwrap().state, "waiting");
+    }
+
+    /// A workspace folder's place with the API's files and Fernway's Launch email read, its
+    /// template synced in the folder.
+    fn folder_with_skills(dir: &Path) -> (Arc<AgentFiles>, PathBuf) {
+        let api_url = url::Url::parse("http://api.otterflo.localhost:4300").unwrap();
+        let files = AgentFiles::new(&api_url, "test", "Alex’s Mac", dir, dir, Arc::new(crate::accounts::keychain::MemoryStore::default())).unwrap();
+        files.set_mcp_helper(PathBuf::from(HELPER));
+        let root = dir.join("Acme Studio");
+        std::fs::create_dir_all(root.join("Fernway/Skills/Launch email")).unwrap();
+        std::fs::create_dir_all(root.join(".otterflo-sync")).unwrap();
+        std::fs::write(root.join("Fernway/Skills/Launch email/template.md"), "Hi {name},\n").unwrap();
+        let spec = PlaceSpec { id: "u1.w1".into(), user_id: "u1".into(), workspace_id: "w1".into(), root: root.clone(), target: Target::Folder, source: Some(root.clone()) };
+        let launch = ApiSkill {
+            id: "s1".into(),
+            name: "launch-email".into(),
+            title: "Launch email".into(),
+            scope: "team".into(),
+            path: "/Fernway/Skills/Launch email".into(),
+            workspace: false,
+            skill_md: "---\nname: launch-email\ndescription: Use this when writing a launch email.\n---\n".into(),
+            files: vec![client::ApiSkillFile { path: "template.md".into(), size: Some(11), content: None }],
+        };
+        let place = Place {
+            spec: Some(spec),
+            files: vec![file("AGENTS.md", &format!("{}\n# Acme Studio\n", generated::MARKER)), file("CLAUDE.md", &format!("{}\n@AGENTS.md\n", generated::MARKER))],
+            skills: Some(Arc::new(vec![launch])),
+            ..Place::default()
+        };
+        files.places.lock().unwrap().insert("u1.w1".into(), place);
+        (files, root)
+    }
+
+    #[tokio::test]
+    async fn a_folders_skills_are_copied_put_back_and_follow_its_synced_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, root) = folder_with_skills(dir.path());
+        std::fs::create_dir_all(root.join(".claude/skills/launch-email")).unwrap();
+        std::fs::write(root.join(".claude/skills/launch-email/SKILL.md"), "my own\n").unwrap();
+        let spec = files.spec("u1.w1").unwrap();
+        files.write("u1.w1", &spec).await.unwrap();
+        let copy = root.join(".claude/skills/launch-email/template.md");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "Hi {name},\n");
+        assert!(lock::is_locked(&copy));
+        assert!(root.join(".agents/skills/launch-email/SKILL.md").is_file());
+        assert!(root.join("AGENTS.md").is_file());
+
+        // The person's own skill of that name was moved aside, and the card says so.
+        let view = files.agents("u1", "w1").await;
+        let moved = view.moved.iter().find(|moved| moved.path == ".claude/skills/launch-email").unwrap();
+        assert_eq!(moved.message, "Otterflo keeps a copy of a skill at .claude/skills/launch-email now. Yours is kept in .otterflo/your-files/.claude/skills/launch-email.");
+        assert!(!moved.instructions);
+
+        // Deleted: the next check puts it back.
+        lock::unlock(&copy).unwrap();
+        std::fs::remove_file(&copy).unwrap();
+        files.places.lock().unwrap().get_mut("u1.w1").unwrap().built = Some(Instant::now());
+        files.check("u1.w1").await;
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "Hi {name},\n");
+
+        // The mirror downloads a new template: the copies follow. Another folder's files don't count.
+        std::fs::write(root.join("Fernway/Skills/Launch email/template.md"), "Hello {name},\n").unwrap();
+        files.synced("u1.w1", &["/Studio/notes.md".into()]);
+        assert!(!files.places.lock().unwrap()["u1.w1"].recopy);
+        files.synced("u1.w1", &["/fernway/skills/launch email/template.md".into()]);
+        let agents_copy = root.join(".agents/skills/launch-email/template.md");
+        let copied = || [&copy, &agents_copy].iter().all(|path| std::fs::read_to_string(path).is_ok_and(|text| text == "Hello {name},\n"));
+        for _ in 0..500 {
+            if copied() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(copied(), "both copies follow the synced file");
+
+        // Only where its files come from changed: the place keeps what it read.
+        let moved_source = PlaceSpec { source: Some(dir.path().join("elsewhere")), ..spec.clone() };
+        files.register(moved_source.clone());
+        assert_eq!(files.spec("u1.w1"), Some(moved_source));
+        assert!(files.places.lock().unwrap()["u1.w1"].skills.is_some());
+
+        // Without skills from the API (from before them), a changed copy is left as it is; the
+        // other files are still put back.
+        files.places.lock().unwrap().get_mut("u1.w1").unwrap().skills = None;
+        lock::unlock(&copy).unwrap();
+        std::fs::write(&copy, "edited").unwrap();
+        lock::unlock(&root.join("AGENTS.md")).unwrap();
+        files.places.lock().unwrap().get_mut("u1.w1").unwrap().built = Some(Instant::now());
+        files.check("u1.w1").await;
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "edited");
+        assert!(lock::is_locked(&root.join("AGENTS.md")));
+
+        // The folder turned off: every copy goes; the synced skill stays.
+        files.forget("u1.w1");
+        assert!(!root.join(".claude/skills").exists());
+        assert!(!root.join(".agents").exists());
+        assert!(root.join("Fernway/Skills/Launch email/template.md").is_file());
+        assert!(root.join(".otterflo/your-files/.claude/skills/launch-email/SKILL.md").is_file());
     }
 
     #[tokio::test]

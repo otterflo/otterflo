@@ -40,7 +40,7 @@ const suggested: SuggestedTeam[] = [
 describe("teams (W57)", () => {
   it("toggles, renames and creates only the teams that are on", () => {
     let rows = rowsFromSuggestions(suggested);
-    expect(createLabel(rows)).toBe("Create 2 teams");
+    expect(createLabel(rows)).toBe("Create 2 teamspaces");
     rows = toggleTeam(rows, "customer-success", true);
     rows = renameTeam(rows, "sales", "Clinic sales");
     expect(teamsInput(rows).teams).toEqual([
@@ -69,8 +69,8 @@ describe("teams (W57)", () => {
   it("reads starters and titles the step by business type", () => {
     expect(starterKind("incidents/")).toBe("folder");
     expect(starterKind("roadmap.md")).toBe("file");
-    expect(teamsHeading("software")).toBe("Teams for a software company");
-    expect(teamsHeading("other")).toBe("Teams to start with");
+    expect(teamsHeading("software")).toBe("Teamspaces for a software company");
+    expect(teamsHeading("other")).toBe("Teamspaces to start with");
   });
 });
 

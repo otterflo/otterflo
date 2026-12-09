@@ -2,7 +2,7 @@
 // each with its reason. Files an agent changed for them that wait for their Keep come first; then
 // the rest, newest first: someone commented, someone shared it with them, or they edited it.
 // Framework-free.
-import type { ChangeEvent } from './changes.js';
+import { type ChangeEvent, isHiddenPath } from './changes.js';
 
 export const SUGGESTION_REASONS = ['agent_changed', 'commented', 'shared', 'edited'] as const;
 export type SuggestionReason = (typeof SUGGESTION_REASONS)[number];
@@ -116,4 +116,30 @@ export function rankSuggestions(candidates: readonly Suggestion[], limit = MAX_S
     ranked.push(suggestion);
   }
   return ranked;
+}
+
+/** A suggested file as the storage service has it now, for the reader. */
+export interface LiveFile {
+  rootId: string;
+  name: string;
+  path: string;
+  version?: number | null;
+}
+
+/**
+ * The suggestions whose files are still there for the reader, at most `limit`. A file that's gone
+ * (deleted itself, or with the folder it was in, which leaves no change of its own), that moved
+ * where the reader can't open it, or that is now hidden has no entry in `live` (or a hidden path
+ * there), and goes. `live` is null when the storage service didn't answer: then nothing is
+ * dropped, rather than everything.
+ */
+export function stillThere(suggestions: readonly Suggestion[], live: ReadonlyMap<string, LiveFile> | null, limit = MAX_SUGGESTIONS): Suggestion[] {
+  if (!live) return suggestions.slice(0, limit);
+  const kept: Suggestion[] = [];
+  for (const suggestion of suggestions) {
+    if (kept.length === limit) break;
+    const file = live.get(suggestion.nodeId);
+    if (file && !isHiddenPath(file.path)) kept.push(suggestion);
+  }
+  return kept;
 }

@@ -2,7 +2,7 @@
 //! and token, the harness run with the sandbox's network, the run's MCP server and rules, the
 //! files, and how the run ends.
 
-use crate::api::{Api, ApiLender};
+use crate::api::{Api, ApiLender, SharedWrites};
 use crate::endpoints::private_endpoint_problem;
 use crate::events::{EventSink, EventWriter};
 use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
@@ -378,11 +378,14 @@ pub async fn attached_images(
     images
 }
 
-/// The run's storage tokens, one at a time: reused until two minutes before they expire.
+/// The run's storage tokens, one at a time: reused until two minutes before they expire, or
+/// until save-back forgets the one it has (`Tokens::forget`).
 pub struct StorageTokens {
     api: Arc<dyn Api>,
     run_id: String,
-    current: AsyncMutex<Option<(String, i64)>>,
+    /// The token, until when it is reused, and what the API said with it about the run's writes
+    /// to places others can read.
+    current: AsyncMutex<Option<(String, i64, Option<SharedWrites>)>>,
 }
 
 impl StorageTokens {
@@ -402,7 +405,7 @@ impl Tokens for StorageTokens {
     async fn token(&self) -> Result<String, String> {
         let mut current = self.current.lock().await;
         let now = chrono::Utc::now().timestamp_millis();
-        if let Some((token, until)) = current.as_ref()
+        if let Some((token, until, _)) = current.as_ref()
             && until - now > TOKEN_MARGIN_MS
         {
             return Ok(token.clone());
@@ -415,8 +418,20 @@ impl Tokens for StorageTokens {
         let until = chrono::DateTime::parse_from_rfc3339(&fresh.expires_at)
             .map(|t| t.timestamp_millis())
             .unwrap_or(now + 2 * TOKEN_MARGIN_MS);
-        *current = Some((fresh.token.clone(), until));
+        *current = Some((fresh.token.clone(), until, fresh.shared_writes));
         Ok(fresh.token)
+    }
+
+    async fn forget(&self) {
+        *self.current.lock().await = None;
+    }
+
+    async fn shared_writes(&self) -> Option<SharedWrites> {
+        self.current
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|(_, _, shared)| shared.clone())
     }
 }
 
@@ -1122,6 +1137,13 @@ impl Coding {
                 None
             } else {
                 ctx.agent_files.clone()
+            },
+            // A coding agent's copies of the run's skills (contracts/skills.md, "In a sandbox");
+            // the built-in agent's guide lists them instead.
+            skills: if built_in {
+                None
+            } else {
+                crate::skills::for_run(&ctx.run.id, &ctx.skills)
             },
             // A machine's run works in its conversation's box there, not a session's sandbox.
             session: match (&self.sessions, &ctx.session) {
@@ -2380,6 +2402,8 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         );
         // Written into the workdir after the copy (contracts/workspace-map.md).
         assert_eq!(run.workspace_map.as_deref(), Some("# Workspace map\n"));
+        // A context without `skills`: an API from before them, so none written and none removed.
+        assert_eq!(run.skills, None);
         assert_eq!(run.network, SandboxNetwork::Internal);
         assert_eq!(run.model.fast_id.as_deref(), Some("gpt-6-luna"));
         assert_eq!(
@@ -2458,8 +2482,12 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "workspace": { "id": "w", "name": "Acme" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "approvalTimeoutSeconds": 300,
+            "guide": "## Instructions for every agent\n\nWrite in American English.\n",
             "workspaceMap": "# Workspace map\n\n- /Marketing/ · team Marketing (MKT)\n",
             "swarm": { "role": "lead", "depth": 0, "canStartHelpers": true },
+            "skills": [{ "id": "s-1", "name": "launch-email", "title": "Launch email", "scope": "team",
+                         "where": "Fernway", "path": "/Fernway/Skills/Launch email",
+                         "files": [{ "path": "SKILL.md", "size": 5, "content": "IyBIaQo=" }] }],
         });
         let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
         let approvals = Arc::new(TestApprovals {
@@ -2473,7 +2501,10 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         assert_eq!(run.workdir, "/home/agent");
         assert!(run.files.is_none());
         assert_eq!(run.network, SandboxNetwork::Internal);
+        // No copies of skills: its guide lists them (contracts/skills.md, "Delivery").
+        assert!(run.skills.is_none());
         let file = run.run_file.unwrap();
+        assert!(file.get("skills").is_none(), "{file}");
         assert_eq!(file["version"], 1);
         assert_eq!(file["run"]["taskId"], "MKT-1");
         assert_eq!(file["instruction"], "Tidy the launch notes.");
@@ -2507,6 +2538,12 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 .contains("/Marketing/")
         );
         assert!(run.workspace_map.is_none());
+        // The workspace's guide: the instruction sections coding agents read in their AGENTS.md
+        // (contracts/builtin-agent.md, "Run file").
+        assert_eq!(
+            file["guide"],
+            "## Instructions for every agent\n\nWrite in American English.\n"
+        );
         // Google through the proxy, as Chat Completions, with the run's token.
         let model = &file["model"];
         assert_eq!(

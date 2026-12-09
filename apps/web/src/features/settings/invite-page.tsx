@@ -269,7 +269,7 @@ export function ReadyCard({
               <span className="flex items-center gap-2 font-normal">
                 <span className="flex items-center gap-1">
                   {preview.agents.sample.slice(0, 4).map((agent) => (
-                    <AgentLogo key={agent.id} agent={agent} size={18} builtInMark="wand" />
+                    <AgentLogo key={agent.id} agent={agent} size={18} builtInMark="sparkle" />
                   ))}
                 </span>
                 {preview.agents.count === 1 ? "1 agent" : `${preview.agents.count} agents`}

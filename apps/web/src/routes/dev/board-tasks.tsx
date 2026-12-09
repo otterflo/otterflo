@@ -268,11 +268,11 @@ export function TasksBoard() {
     <BoardBody>
       <Group
         title="Status and priority"
-        note="Rounded squares that fill up: gray before work starts, indigo while it moves, green when done. A flag: ink for urgent and high, gray for medium, a smaller light flag for low."
+        note="Rounded squares that fill up: gray before work starts, blue while it moves, green when done. A flag: ink for urgent and high, gray for medium, a smaller light flag for low."
       >
         <IconLegend />
       </Group>
-      <Group title="Task cards" note="Radius 12, a 10% ink line, no shadow. A running agent adds an orange strip; a task waiting for review adds an indigo one.">
+      <Group title="Task cards" note="Radius 12, a 10% ink line, no shadow. A running agent adds a strip with the halftone sea; a task waiting for review adds one with who reviews.">
         <Cards />
       </Group>
       <Group title="Board column" note="A gray lane with a 1px line, radius 12, 6 inside. The header carries status, name, count and + to add a task in that status.">
@@ -287,7 +287,7 @@ export function TasksBoard() {
       <Group title="Run rows" note="One agent on one task, named with whose access it works. Queued and failed are not on the board yet.">
         <Runs />
       </Group>
-      <Group title="Project header" note="A project is a folder in its team folder. Title 20, one line of purpose, the lead and target as pills. Progress splits done (green) from in progress (indigo).">
+      <Group title="Project header" note="A project is a folder in its team folder. Title 20, one line of purpose, the lead and target as pills. Progress splits done (green) from in progress (blue).">
         <Project />
       </Group>
     </BoardBody>

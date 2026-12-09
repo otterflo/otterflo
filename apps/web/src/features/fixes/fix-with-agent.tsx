@@ -3,7 +3,7 @@ import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { HugeiconsIcon, InformationCircleIcon, MagicWand01Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, InformationCircleIcon, AgentSparkleIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useRun } from "@/features/chats/use-runs";
@@ -72,7 +72,7 @@ export function FixWithAgentView({
   }
   return (
     <Button variant={variant} size={size} className={className} onClick={onFix}>
-      <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
+      <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
       Fix with agent
     </Button>
   );

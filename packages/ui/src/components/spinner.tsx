@@ -3,7 +3,7 @@ import { cn } from "cn"
 
 type SpinnerProps = Omit<React.ComponentProps<"svg">, "children"> & {
   /**
-   * `agent` (the default) is the orange arc that marks agent activity, in both themes.
+   * `agent` (the default) is the blue arc that marks agent activity (the primary), in both themes.
    * `current` is the busy spinner inside buttons, in the text color.
    */
   variant?: "agent" | "current"

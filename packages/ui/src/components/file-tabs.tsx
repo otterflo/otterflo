@@ -8,10 +8,14 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { moveRovingFocus } from "@otterflo/ui/lib/roving"
 
 /*
- * File tabs (Paper board 05, File tabs; W04 and W05): a 32 bar on the sidebar gray. The open tab
- * is white with a 2px indigo line on top; the others are gray text over a hairline. An orange
- * dot means an agent changed the file, the orange spinner that one is writing it now. Panel
- * actions sit at the right end of the bar.
+ * File tabs (Paper board 05, File tabs; W04 and W05; browser-style since 2026-12-08): a 40 bar on
+ * the sidebar gray with a hairline at its bottom. Tabs, 34 high, sit 6px below its top and 8px in
+ * from its left, 2px apart, with rounded tops (8) and square bottoms. The open tab is a card in the
+ * content's color with a hairline on its top and sides, and no line under it, so it runs into the
+ * page below; the others are gray text with no fill, a muted fill on hover. Every tab has the same
+ * box (border, padding, weight, room for ✕), so opening one moves nothing; only colors change. A
+ * blue dot means an agent changed the file, the blue spinner that one is writing it
+ * now. Panel actions sit at the right end of the bar, centered on it.
  *
  * Keys: Tab reaches the open tab; the left and right arrows, Home and End move between tabs;
  * Enter or Space opens the focused one, and Delete closes it.
@@ -21,18 +25,30 @@ function FileTabs({
   className,
   children,
   actions,
+  leadingInset = 0,
   ...props
 }: React.ComponentProps<"div"> & {
   /** Ghost icon buttons at the right end (history, swap, expand, close). */
   actions?: React.ReactNode
+  /** Empty room before the first tab, over the hairline (the Mac app's traffic lights). */
+  leadingInset?: number
 }) {
   return (
-    <div data-slot="file-tabs" className={cn("flex h-8 shrink-0 bg-sidebar", className)} {...props}>
+    <div
+      data-slot="file-tabs"
+      className={cn(
+        // The hairline along the bar's bottom, which the open tab covers.
+        "relative flex h-10 shrink-0 bg-sidebar after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border",
+        className
+      )}
+      {...props}
+    >
+      {leadingInset > 0 ? <div aria-hidden className="shrink-0" style={{ width: leadingInset }} /> : null}
       {/* Tabs scroll sideways when they don't fit; the actions never shrink. */}
       <div
         role="tablist"
         aria-orientation="horizontal"
-        className="no-scrollbar flex min-w-0 overflow-x-auto"
+        className="no-scrollbar flex min-w-0 items-end gap-0.5 overflow-x-auto pt-1.5 pl-2"
         onKeyDown={(event) => {
           const moved = moveRovingFocus(event.currentTarget, "[role=tab]", event.nativeEvent, {
             orientation: "horizontal",
@@ -46,9 +62,9 @@ function FileTabs({
       >
         {children}
       </div>
-      <div aria-hidden className="min-w-6 flex-1 border-b border-border" />
+      <div aria-hidden className="min-w-6 flex-1" />
       {actions ? (
-        <div data-slot="file-tabs-actions" className="flex shrink-0 items-center gap-0.5 border-b border-border pr-1.5">
+        <div data-slot="file-tabs-actions" className="flex shrink-0 items-center gap-0.5 pr-1.5">
           {actions}
         </div>
       ) : null}
@@ -61,6 +77,7 @@ function FileTab({
   active = false,
   icon,
   label,
+  preview = false,
   signal,
   onSelect,
   onClose,
@@ -72,6 +89,12 @@ function FileTab({
   /** The file's 14px icon. */
   icon?: React.ReactNode
   label: React.ReactNode
+  /**
+   * The preview tab (opened by a single click in a tree; the next one replaces it): its name in
+   * italic. The name's room is the wider of its upright and italic widths, so the tab's box is the
+   * same either way.
+   */
+  preview?: boolean
   /** A 6px dot or the 12px-high halftone sea after the name (agent changed it, unsaved, agent writing). */
   signal?: React.ReactNode
   onSelect?: () => void
@@ -124,10 +147,13 @@ function FileTab({
         }
       }}
       className={cn(
-        "group/file-tab relative flex h-8 max-w-60 shrink-0 cursor-default items-center gap-2 border-r border-border text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
+                // One box for every tab, open or not (no layout shift on selecting one): the same border,
+        // padding and weight, and room kept for ✕. Only colors change.
+        "group/file-tab relative flex h-[34px] max-w-60 shrink-0 cursor-default items-center gap-2 rounded-t-lg border border-b-0 pr-2 pl-3 text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
         active
-          ? "bg-background pr-2 pl-3 text-foreground shadow-[inset_0_2px_0_var(--primary)] focus-visible:bg-accent [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"
-          : "border-b px-3 text-muted-foreground hover:text-foreground focus-visible:text-foreground [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-muted-foreground",
+          ? // Above the bar's hairline, which it hides: the card runs into the page below.
+            "z-[1] border-border bg-background text-foreground focus-visible:bg-accent [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"
+          : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-muted-foreground",
         className
       )}
       {...props}
@@ -137,7 +163,14 @@ function FileTab({
           {icon}
         </span>
       ) : null}
-      <span className="min-w-0 truncate">{label}</span>
+      {/* Both styles laid in one cell, the unused one hidden: the cell is as wide as the wider. The
+          end padding leaves room for an italic last letter's slant, which truncate would clip. */}
+      <span data-slot="file-tab-label" data-preview={preview ? "" : undefined} className="grid min-w-0">
+        <span className={cn("col-start-1 row-start-1 min-w-0 truncate pr-[0.15em]", preview && "italic")}>{label}</span>
+        <span aria-hidden className={cn("invisible col-start-1 row-start-1 min-w-0 truncate pr-[0.15em]", !preview && "italic")}>
+          {label}
+        </span>
+      </span>
       {signal ? (
         <span data-slot="file-tab-signal" className="flex shrink-0 items-center">
           {signal}
@@ -155,9 +188,8 @@ function FileTab({
           }}
           className={cn(
             "flex size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground",
-            // Other tabs show their close button on hover, over the end of the name, so tabs keep their width.
-            !active &&
-              "absolute right-1.5 bg-sidebar opacity-0 group-hover/file-tab:opacity-100 group-focus-visible/file-tab:opacity-100"
+            // Other tabs keep its room and show it on hover or focus, so no tab changes size when it opens.
+            !active && "opacity-0 group-hover/file-tab:opacity-100 group-focus-visible/file-tab:opacity-100"
           )}
         >
           <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} className="size-3.5" />
@@ -167,7 +199,7 @@ function FileTab({
   )
 }
 
-/** The 6px dot after a tab's name: orange when an agent changed the file, gray when you have unsaved changes. */
+/** The 6px dot after a tab's name: blue when an agent changed the file, gray when you have unsaved changes. */
 function FileTabDot({
   className,
   variant = "agent",

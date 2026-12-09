@@ -138,7 +138,7 @@ describe('agents working on tasks (e2e)', () => {
       agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' },
       startedBy: { userId: alex.userId, name: 'Alex Morgan' },
       status: 'queued',
-      mode: 'ask_before_changes',
+      mode: 'auto',
       budget: { maxCostCents: 500, maxMinutes: 30 },
       sandbox: null,
     });
@@ -168,10 +168,13 @@ describe('agents working on tasks (e2e)', () => {
     expect(ctx.instruction).toBe(
       'Work on the task MKT-1: Draft launch emails\n\n' +
         'Three emails: announcement, reminder, last call.\n\n' +
-        "The task's file is /Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md. Work in the project folder /Marketing/projects/Spring launch, " +
+        "The task's file is /Marketing/Projects/Spring launch/Tasks/MKT-1 Draft launch emails.md. Work in the project folder /Marketing/Projects/Spring launch, " +
         "and save what you make there. Don't change the task's status: it moves to In review when you finish.",
     );
-    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'ask_before_changes' }, folder: '/Marketing/projects/Spring launch', rules: {} });
+    // Auto: every sandbox tool's rule written out, and nothing else set.
+    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'auto' }, folder: '/Marketing/Projects/Spring launch' });
+    expect(ctx.rules).toEqual({ shell: 'allowed', edit: 'allowed', read: 'allowed', webfetch: 'off', git_push: 'allowed', git_force_push: 'ask' });
+    expect(ctx).not.toHaveProperty('driveEdits');
   });
 
   it('answers 409 while a run is on the task; other tasks can run at the same time', async () => {
@@ -231,7 +234,7 @@ describe('agents working on tasks (e2e)', () => {
       status: 'finished',
       summary: 'Drafted the three emails.',
       usage: { inputTokens: 900, outputTokens: 300, costCents: 0.5 },
-      changedFiles: ['/Marketing/projects/Spring launch/Launch emails.md'],
+      changedFiles: ['/Marketing/Projects/Spring launch/Launch emails.md'],
     });
     await waitForTask('MKT-1', 'in_review');
     const reviewed = await task('MKT-1');
@@ -268,7 +271,7 @@ describe('agents working on tasks (e2e)', () => {
           id: first.id,
           status: 'finished',
           summary: 'Drafted the three emails.',
-          changedFiles: ['/Marketing/projects/Spring launch/Launch emails.md'],
+          changedFiles: ['/Marketing/Projects/Spring launch/Launch emails.md'],
           usage: { inputTokens: 900, outputTokens: 300, costCents: 0.5 },
         }),
       },
@@ -348,7 +351,7 @@ describe('agents working on tasks (e2e)', () => {
     await emit(watched.id, 'run.started');
     const approvalId = randomUUID();
     await emit(watched.id, 'approval.requested', {
-      approval: { id: approvalId, tool: 'write_file', title: 'Save banner.md', details: 'Otterflo wants to save /Marketing/projects/Spring launch/banner.md.', input: {} },
+      approval: { id: approvalId, tool: 'write_file', title: 'Save banner.md', details: 'Otterflo wants to save /Marketing/Projects/Spring launch/banner.md.', input: {} },
     });
     await waitForRun(watched.id, 'waiting_approval');
 
@@ -394,7 +397,7 @@ describe('agents working on tasks (e2e)', () => {
     try {
       await alex.agent.post(`/v1/tasks/MKT-1/comments?workspaceId=${ws}`).send({ content: 'Only for Marketing.' }).expect(201);
       // Sam writes a file into General's tasks/ that claims MKT-1, which lives in Marketing.
-      await storageCall(sam, 'POST', `/v1/files?parentId=${nodeAt('/General/tasks')!.id}&name=${encodeURIComponent('MKT-1 copy.md')}`, '---\nid: MKT-1\ntitle: A copy\nstatus: todo\n---\n');
+      await storageCall(sam, 'POST', `/v1/files?parentId=${nodeAt('/General/Tasks')!.id}&name=${encodeURIComponent('MKT-1 copy.md')}`, '---\nid: MKT-1\ntitle: A copy\nstatus: todo\n---\n');
       const copy = await eventually(async () => {
         const found = ((await sam.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((item) => item.title === 'A copy');
         return found?.error ? found : undefined;
@@ -429,16 +432,16 @@ describe('agents working on tasks (e2e)', () => {
     // Both claim the task's ID, then move into a tasks/ folder.
     const claim = `---\nid: ${taskId}\ntitle: Claimed late\nstatus: todo\n---\n`;
     await storageCall(sam, 'PUT', `/v1/nodes/${notes.id}/content?baseVersion=1`, claim);
-    await storageCall(sam, 'PATCH', `/v1/nodes/${notes.id}`, { parentId: nodeAt('/General/tasks')!.id });
+    await storageCall(sam, 'PATCH', `/v1/nodes/${notes.id}`, { parentId: nodeAt('/General/Tasks')!.id });
     await storageCall(casey, 'PUT', `/v1/nodes/${draft.id}/content?baseVersion=1`, claim);
-    await storageCall(casey, 'PATCH', `/v1/nodes/${draft.id}`, { parentId: nodeAt('/Marketing/tasks')!.id });
+    await storageCall(casey, 'PATCH', `/v1/nodes/${draft.id}`, { parentId: nodeAt('/Marketing/Tasks')!.id });
     const claimed = await eventually(async () => {
       const rows = ((await alex.agent.get(`/v1/workspaces/${ws}/tasks?q=${encodeURIComponent('Claimed late')}`).expect(200)).body as Json[]).filter((row) => row.id === taskId);
       return rows.length === 2 ? rows : undefined;
     });
     expect(claimed.map((row) => [row.path, row.error]).sort()).toEqual([
-      ['/General/tasks/old notes.md', `${taskId} belongs to a task in another team folder. Give this file another id.`],
-      ['/Marketing/tasks/old draft.md', `${taskId} is also the ID of ${original.path}. Give this file another id.`],
+      ['/General/Tasks/old notes.md', `${taskId} belongs to a task in another team folder. Give this file another id.`],
+      ['/Marketing/Tasks/old draft.md', `${taskId} is also the ID of ${original.path}. Give this file another id.`],
     ]);
     // The task keeps its file, and its runs stay in Marketing.
     expect(await task(taskId)).toMatchObject({ title: 'Bound to Marketing', path: original.path, error: null });
@@ -458,15 +461,53 @@ describe('agents working on tasks (e2e)', () => {
     await alex.agent.put(rules).send({ tool: 'restore_version', rule: 'off' }).expect(200);
     const edits = (await start(sam, 'GEN-1', { agent: 'otterflo', mode: 'accept_edits', budget: { maxMinutes: 5 } }).expect(201)).body;
     expect(edits).toMatchObject({ mode: 'accept_edits', budget: { maxCostCents: 500, maxMinutes: 5 }, startedBy: { name: 'Sam Taylor' } });
-    // Accept edits covers the sandbox's edit tool too, but not its shell.
-    expect((await contextOf(edits.id)).rules).toEqual({ restore_version: 'off', write_file: 'allowed', convert_document: 'allowed', create_task: 'allowed', update_task: 'allowed', edit: 'allowed', webfetch: 'off' });
+    // Accept edits covers the sandbox's edit tool too, but not its shell, nor the other tools that became Auto.
+    // Every sandbox tool's rule is written out (contracts/agent-runs.md, "Rule keys").
+    expect((await contextOf(edits.id)).rules).toEqual({
+      restore_version: 'off',
+      write_file: 'allowed',
+      convert_document: 'allowed',
+      create_task: 'allowed',
+      update_task: 'allowed',
+      edit: 'allowed',
+      shell: 'ask',
+      query_source: 'ask',
+      start_helpers: 'ask',
+      create_routine: 'ask',
+      update_routine: 'ask',
+      update_instructions: 'ask',
+      // Memory's and skills' saves, Auto like every change that can be undone (contracts/memory.md, contracts/skills.md).
+      remember: 'ask',
+      save_skill: 'ask',
+      comment_on_pull_request: 'ask',
+      read: 'allowed',
+      webfetch: 'off',
+      git_push: 'allowed',
+      git_force_push: 'ask',
+    });
     expect((await contextOf(edits.id)).instruction).toContain('Work in the team folder /General');
     await sam.agent.post(`/v1/runs/${edits.id}/stop`).expect(202);
     await waitForRun(edits.id, 'stopped');
 
     const full = (await start(sam, 'GEN-1', { agent: 'otterflo', mode: 'full_access' }).expect(201)).body;
-    expect((await contextOf(full.id)).rules).toEqual({ restore_version: 'off', '*': 'allowed' });
+    expect((await contextOf(full.id)).rules).toEqual({
+      restore_version: 'off',
+      '*': 'allowed',
+      shell: 'allowed',
+      edit: 'allowed',
+      read: 'allowed',
+      webfetch: 'allowed',
+      git_push: 'allowed',
+      git_force_push: 'allowed',
+    });
     await sam.agent.post(`/v1/runs/${full.id}/stop`).expect(202);
+    await waitForRun(full.id, 'stopped');
+    // With no mode, Auto: changes that can be undone run, a rewrite of a pushed branch asks.
+    const auto = (await start(sam, 'GEN-1', { agent: 'otterflo' }).expect(201)).body;
+    expect(auto.mode).toBe('auto');
+    expect((await contextOf(auto.id)).rules).toEqual({ restore_version: 'off', shell: 'allowed', edit: 'allowed', read: 'allowed', webfetch: 'off', git_push: 'allowed', git_force_push: 'ask' });
+    await sam.agent.post(`/v1/runs/${auto.id}/stop`).expect(202);
+    await waitForRun(auto.id, 'stopped');
     await alex.agent.delete(`${rules}/restore_version`).expect(204);
   });
 

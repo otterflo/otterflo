@@ -121,6 +121,9 @@ describe('MCP server (e2e)', () => {
       // contracts/agents-anywhere.md, "Instructions": test/instructions.e2e-spec.ts covers these.
       'get_instructions',
       'update_instructions',
+      // contracts/memory.md, "MCP tools", while memory is on: test/memory-tools.e2e-spec.ts covers these.
+      'remember',
+      'recall',
       // contracts/agent-swarms.md, "The MCP tools", for a key while helpers are on: test/swarm-tools.e2e-spec.ts covers these.
       'start_helpers',
       'list_helpers',
@@ -129,6 +132,11 @@ describe('MCP server (e2e)', () => {
       'wait_for_helpers',
       'message_helper',
       'stop_helper',
+      // contracts/skills.md, "Using a skill".
+      'list_skills',
+      'use_skill',
+      'save_skill',
+      'delete_skill',
       // contracts/agents-anywhere.md, "Waiting": a key's or a connection's, test/mcp-local-sessions.e2e-spec.ts covers it.
       'check_approval',
     ]);

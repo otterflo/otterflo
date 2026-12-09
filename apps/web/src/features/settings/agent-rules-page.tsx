@@ -26,6 +26,8 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import {
   alwaysAllowedByAny,
+  DEFAULT_RUN_MODE,
+  DEFAULT_RUN_MODE_TEXT,
   groupRuleChanges,
   RUN_MODES,
   taskAgentRows,
@@ -66,11 +68,7 @@ const GROUP_ICONS: Record<string, IconSvgElement> = {
   post: Message01Icon,
 };
 
-const MODE_LABEL: Record<RunMode, string> = {
-  ask_before_changes: "Ask before changes",
-  accept_edits: "Accept edits",
-  full_access: "Full access",
-};
+const MODE_LABEL = Object.fromEntries(RUN_MODES.map((mode) => [mode.value, mode.label])) as Record<RunMode, string>;
 
 /**
  * W23, Agent rules: the highest run mode people may pick, Allowed / Ask / Off for each tool
@@ -98,7 +96,9 @@ export function AgentRulesPage() {
             <div className="flex min-h-14 items-center gap-3 px-3.5 py-2">
               <div className="flex min-w-0 flex-1 flex-col gap-px">
                 <span id="max-run-mode-label">Highest mode people can pick</span>
-                <span className="text-xs text-muted-foreground">Runs start in {MODE_LABEL.ask_before_changes}</span>
+                <span className="text-xs text-muted-foreground">
+                  Runs start in {MODE_LABEL[DEFAULT_RUN_MODE]}. {DEFAULT_RUN_MODE_TEXT}
+                </span>
               </div>
               <Segmented
                 label="Highest mode people can pick"

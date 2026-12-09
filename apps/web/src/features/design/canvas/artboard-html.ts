@@ -28,10 +28,10 @@ export const BUILD_RADIUS_PROPERTY = "--otterflo-build-r";
 /**
  * The halftone build, on the canvas only: present mode (features/design/present) and exports (the
  * renderer) draw artboards their own way and never get it. A layer the agent is writing shows as
- * an indigo dot screen: its own fill, color, borders and shadows give way to dots on a 10px grid,
+ * a blue dot screen: its own fill, color, borders and shadows give way to dots on a 10px grid,
  * and its children are hidden but keep their room, so nothing moves and measuring still works.
  * Settling, it resolves through a dot mask whose dots grow from nothing until they cover it. The
- * indigo is the app's, from `--otterflo-build-ink` on the host. Under reduced motion neither
+ * blue is the app's, from `--otterflo-build-ink` on the host. Under reduced motion neither
  * applies: layers simply appear.
  */
 export const BUILD_CSS = `
@@ -39,7 +39,7 @@ export const BUILD_CSS = `
 @keyframes otterflo-build-settle { from { ${BUILD_RADIUS_PROPERTY}: 0px; } to { ${BUILD_RADIUS_PROPERTY}: 8px; } }
 @media (prefers-reduced-motion: no-preference) {
   [${BUILD_ATTRIBUTE}="writing"] {
-    background: radial-gradient(circle, color-mix(in srgb, var(--otterflo-build-ink, #4a12e0) 75%, transparent) 1.7px, transparent 2.3px) 0 0 / 10px 10px !important;
+    background: radial-gradient(circle, color-mix(in srgb, var(--otterflo-build-ink, #1559e8) 75%, transparent) 1.7px, transparent 2.3px) 0 0 / 10px 10px !important;
     -webkit-background-clip: border-box !important;
     background-clip: border-box !important;
     color: transparent !important;

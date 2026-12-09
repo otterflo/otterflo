@@ -100,7 +100,7 @@ function RunOrderSections({ order, places, workspaceId, workspaceName }: { order
             <div className="flex items-center gap-2 border-t border-border px-3.5 py-2.5">
               <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-muted-foreground" />
               <Select value="" items={Object.fromEntries(addable.map((place) => [place.where, place.name]))} onValueChange={(next) => next && save({ order: [...wheres, String(next)].map((where) => ({ where })) })}>
-                <SelectTrigger aria-label="Add a place" className="h-[26px] w-64 rounded-sm text-[13px]">
+                <SelectTrigger aria-label="Add a place" className="h-[26px] w-64 rounded-sm text-sm">
                   <SelectValue placeholder="Add a place" />
                 </SelectTrigger>
                 <SelectContent>

@@ -1,8 +1,9 @@
 import { type BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import type { Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import type { DataSource, Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { saveIconRow } from '../../item-icons/lib/icon-rows.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { Author, StorageNode } from '../../storage/lib/storage.types.js';
 import { type StorageSession, StoragePublicClient } from '../../storage/services/storage-public.client.js';
@@ -51,6 +52,7 @@ export class DesignIndexService implements BeforeApplicationShutdown {
 
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectDataSource() private readonly dataSource: DataSource,
     private readonly storageAccess: StorageAccessService,
     private readonly system: SystemStorageService,
     private readonly storage: StoragePublicClient,
@@ -150,11 +152,23 @@ export class DesignIndexService implements BeforeApplicationShutdown {
         ? await refreshDesign(new DesignFiles(otterflo), design.node.id, { renamer, kitReader: systemKitReader(this.system, workspaceId, rootId) })
         : await refreshDesign(new DesignFiles(session), design.node.id, { renamer });
       this.remember([refreshed.manifest, refreshed.index], refreshed.renamed);
+      // design.json is the truth for a design's icon; lists read this copy (contracts/icons-and-design-links.md).
+      await this.copyIcon(workspaceId, refreshed);
       return refreshed;
     } catch (error) {
       // Not a design (any more), or gone: nothing to keep.
       if (error instanceof DesignError && (error.status === 400 || error.status === 403 || error.status === 404)) return null;
       throw error;
+    }
+  }
+
+  /** Keeps item_icons' copy of the design's icon in step with its design.json. Never throws. */
+  async copyIcon(workspaceId: string, refreshed: Pick<Refreshed, 'design' | 'icon'>): Promise<void> {
+    const { node } = refreshed.design;
+    try {
+      await saveIconRow((sql, params) => this.dataSource.query(sql, params), workspaceId, { id: node.id, rootId: node.rootId, path: refreshed.design.path }, refreshed.icon, 'design', null);
+    } catch (error) {
+      this.logger.warn(`Could not keep the icon of the design ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

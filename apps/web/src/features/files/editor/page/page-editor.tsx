@@ -2,20 +2,23 @@ import { Extension, type Editor } from "@tiptap/core";
 import { isChangeOrigin } from "@tiptap/extension-collaboration";
 import type { Transaction } from "@tiptap/pm/state";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { HugeiconsIcon, PropertyViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { childrenOf, listFiles, nodeAtPath, pathOf } from "@/lib/tree/tree-state";
+import { childrenOf, listFiles, nodeAtPath, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useOpenItem } from "@/shell/use-open-item";
 import { itemFromHref } from "@/features/chats/item-cards/item-links";
 import { LivePageLayer, liveExtensions } from "@/features/live/page-presence";
-import { displayName } from "../../display-name";
+import { useMemoryPageActions } from "@/features/memory/page-actions";
+import { memoryFileExtension } from "@/features/memory/page-plugins";
+import { displayName, fileRole } from "../../display-name";
 import { fileKind } from "../../file-kinds";
 import { useFileActions } from "../../use-file-actions";
 import type { FileBodyProps } from "../file-body";
+import { AgentChangePill } from "./agent-change-pill";
 import { AgentReview, reviewDecorations, reviewKey, reviewMarks } from "./agent-review";
 import { BlockHandle } from "./block-handle";
 import { createPageKit, pageExtensions } from "./extensions";
@@ -40,6 +43,14 @@ import "./page.css";
 
 /** One parser and serializer for every page: they hold no state of their own. */
 let sharedKit: ReturnType<typeof createPageKit> | null = null;
+
+/**
+ * The page's column: 720 of text with room for the block handle and the agent sparkle in the left
+ * margin. A pane narrower than 720 (the 500 file panel beside a chat) keeps 32 at the left and 24
+ * at the right, so the text has the room; the handle shows only its ⋮⋮ there (block-handle.tsx).
+ * The scroll area is the container (`@container/page`).
+ */
+export const PAGE_SURFACE = "relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-6 pl-8 @min-[720px]/page:pr-16 @min-[720px]/page:pl-18";
 const pageKit = () => (sharedKit ??= createPageKit());
 
 export interface PageEditorProps extends FileBodyProps {
@@ -47,6 +58,10 @@ export interface PageEditorProps extends FileBodyProps {
   onOpenSource: () => void;
   /** Something follows the page in its column (a task's activity): less room after its last block. */
   followed?: boolean;
+  /** Above the page's first block, in its column and its scroll: a skill's properties. */
+  header?: ReactNode;
+  /** The empty first block's hint, when not a page's "Untitled". */
+  placeholderText?: { heading?: string; paragraph?: string };
 }
 
 function placeholder({ node, pos }: { node: { type: { name: string }; attrs: Record<string, unknown> }; pos: number }): string {
@@ -61,16 +76,34 @@ export default function PageEditor(props: PageEditorProps) {
   return <PageEditorView key={live ? `live:${live.room.node}:${live.snapshot.docKey}` : "versions"} {...props} />;
 }
 
-function PageEditorView({ node, value, onChange, onSaveNow, editable, review, reviewing, onOpenSource, live = null, followed = false }: PageEditorProps) {
+function PageEditorView({
+  node,
+  value,
+  onChange,
+  onSaveNow,
+  editable,
+  review,
+  reviewing,
+  reviewControls,
+  onOpenSource,
+  live = null,
+  followed = false,
+  header,
+  placeholderText,
+}: PageEditorProps) {
   const tree = useTreeState();
   const actions = useFileActions();
   const opener = useOpenItem();
   const { workspace } = useActiveWorkspace();
+  const memoryPage = useMemoryPageActions(workspace.id);
+  // A memory file (contracts/memory.md, "In the editor"): facts as bullets, their comments as
+  // chips, a fact taken out forgotten through the API, Past folded. Decided when the page opens.
+  const [memoryFile] = useState(() => fileRole(node, tree) === "memory");
   const filePath = pathOf(tree, node.id) ?? node.path;
   const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug });
-  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug };
+  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText });
+  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText };
 
   const [sync] = useState(() => new PageSync(pageKit(), value));
   // The room this editor was made for (it never changes for one editor: see PageEditor).
@@ -88,6 +121,26 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
           .filter((child) => child.kind === "file" && fileKind(child.name, child.mediaType) === "image")
           .map((child) => ({ node: child, path: pathOf(state, child.id) ?? child.path }));
       },
+      // An image picked from the computer goes beside the page, then into it.
+      upload: () =>
+        new Promise((resolve) => {
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = "image/*";
+          input.onchange = () => {
+            const file = input.files?.[0];
+            const { node: page, actions: files } = latest.current;
+            if (!file || !page.parentId) return resolve(null);
+            void files.upload(page.parentId, [file]).then(
+              (created) => {
+                const made = created[0];
+                resolve(made ? { node: made as unknown as TreeNode, path: made.path } : null);
+              },
+              () => resolve(null),
+            );
+          };
+          input.click();
+        }),
     });
     const mention = new MentionMenu({
       files: () => listFiles(latest.current.tree),
@@ -109,10 +162,16 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
             rawInline: ReactNodeViewRenderer(RawInlineView, { as: "span" }),
             image: ReactNodeViewRenderer(ImageView, { as: "span" }),
           },
-          placeholder,
+          placeholder: (props) => {
+            const own = latest.current.placeholderText;
+            if (own?.heading && props.node.type.name === "heading" && props.pos === 0) return own.heading;
+            if (own?.paragraph && props.node.type.name === "paragraph") return own.paragraph;
+            return placeholder(props);
+          },
           collaboration: room !== null,
         }),
         ...(room ? liveExtensions(room) : []),
+        ...(memoryFile ? [memoryFileExtension({ onForget: (facts) => void latest.current.memoryPage.forget(facts, () => latest.current.onSaveNow()) })] : []),
         slashExtension(menus.slash),
         mentionExtension(menus.mention),
         AgentReview,
@@ -241,26 +300,32 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
   }, [editor, sync, review, reviewing, value, room]);
 
   const context = useMemo<PageContextValue>(
-    () => ({ node, filePath, editable: editable && !locked, openSource: () => latest.current.onOpenSource() }),
+    () => ({ node, filePath, editable: editable && !locked, openSource: () => latest.current.onOpenSource(), saveNow: () => latest.current.onSaveNow() }),
     [node, filePath, editable, locked],
   );
   const canEdit = editable && !locked;
 
   return (
     <PageContext value={context}>
-      <div ref={scroller} className="otterflo-page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
+      <div ref={scroller} className="otterflo-page @container/page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div
           ref={surface}
-          className={cn("relative mx-auto flex w-full max-w-[880px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
+          className={cn(PAGE_SURFACE, followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
           onMouseDown={(event) => {
-            // A click below the last block puts the caret at the end, as in a page.
+            // A click below the last block puts the caret at the end, as in a page. Below a table
+            // (or a divider, an image), whose end isn't a place to type on, it's on a new line.
             if (event.target === event.currentTarget && editor && canEdit) {
               event.preventDefault();
-              editor.commands.focus("end");
+              const last = editor.state.doc.lastChild;
+              if (last && (last.type.name === "table" || last.isAtom) && event.clientY > editor.view.dom.getBoundingClientRect().bottom) {
+                const end = editor.state.doc.content.size;
+                editor.chain().insertContentAt(end, { type: "paragraph" }).focus("end").run();
+              } else editor.commands.focus("end");
             }
           }}
         >
-          {frontMatter !== null ? (
+          {header}
+          {frontMatter !== null && !header ? (
             <div className="pb-2">
               <Button
                 variant="ghost"
@@ -281,6 +346,9 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
               <BlockHandle editor={editor} page={surface} />
               <TableControls editor={editor} page={surface} />
             </>
+          ) : null}
+          {editor && review && reviewing && reviewControls ? (
+            <AgentChangePill editor={editor} surface={surface} review={review} controls={reviewControls} />
           ) : null}
           {editor && room ? <LivePageLayer editor={editor} room={room} nodeId={node.id} scroller={scroller} surface={surface} /> : null}
         </div>

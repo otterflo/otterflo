@@ -12,7 +12,7 @@ import {
   CheckmarkCircle02Icon,
   Clock01Icon,
   HugeiconsIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Message01Icon,
   Tick02Icon,
   TickDouble02Icon,
@@ -37,11 +37,13 @@ import { reviewOutcomeParts, type InboxReview } from "./api";
 import { useRegisteredRows, type RegisteredRow } from "./row-registry";
 import { inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter } from "./rows";
 import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
+import { JUST_YOU, matchesTeam, useInboxTeamContext } from "./teams";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 import { inLeadGroup } from "@/features/swarms/group";
 import { isReadableDecision } from "@/features/swarms/decision-card";
 import { InboxDecisionItem } from "@/features/swarms/inbox-rows";
 import { InboxReviewAll } from "@/features/swarms/review-all";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * The Inbox (W24): what agents need from the person, newest first. "Needs you" holds pending
@@ -73,13 +75,17 @@ export function InboxPage() {
   const registered = useRegisteredRows({ handled: filter === "done" ? "all" : "today", live: true });
   // A kind with a "From" entry of its own (Routines) shows there too.
   const fromKind = (row: RegisteredRow) => !search.from || row.kind.from?.id === search.from;
-  const registeredNeedsYou = filter === "all" ? registered.needsYou.filter(fromKind) : [];
-  const registeredHandled = filter === "all" || filter === "done" ? registered.handled.filter((row) => fromKind(row) && (filter === "done" || isToday(row.at))) : [];
+  // A teamspace's items (`?team=`, the side panel's Teamspaces): registered rows have none, so they stay out.
+  const teamContext = useInboxTeamContext();
+  const inTeam = (item: InboxItem) => matchesTeam(item, search.team, teamContext);
+  const teamLabel = search.team === JUST_YOU ? "Just you" : search.team ? (teamContext.teams.find((team) => team.id === search.team)?.name ?? null) : null;
+  const registeredNeedsYou = filter === "all" && !search.team ? registered.needsYou.filter(fromKind) : [];
+  const registeredHandled = (filter === "all" || filter === "done") && !search.team ? registered.handled.filter((row) => fromKind(row) && (filter === "done" || isToday(row.at))) : [];
 
   // Under All, an agent's card sits in its lead's group (features/swarms/inbox-rows.tsx); filters list it on its own.
-  const grouped = (item: InboxItem) => filter === "all" && !search.from && item.kind === "approval" && inLeadGroup(item.approval);
-  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from) && !grouped(item));
-  const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));
+  const grouped = (item: InboxItem) => filter === "all" && !search.from && !search.team && item.kind === "approval" && inLeadGroup(item.approval);
+  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from) && inTeam(item) && !grouped(item));
+  const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && inTeam(item) && (filter === "done" || isToday(item.at)));
   const showHandled = inbox.historyAvailable && (filter === "all" || filter === "done");
   // One list by time, whatever kind each row is.
   const needsYou = useMemo(
@@ -252,9 +258,11 @@ export function InboxPage() {
 
   return (
     <ShortcutScope page onKeyDown={onKeyDown} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         <h1 className="text-sm font-semibold">Inbox</h1>
-        <span className="truncate text-xs text-muted-foreground">What your agents need from you, newest first</span>
+        {teamLabel ? <span className="shrink-0 text-sm text-muted-foreground">· {teamLabel}</span> : null}
+        <span className="flex-1 truncate text-xs text-muted-foreground">What your agents need from you, newest first</span>
+        <WindowControlsSlot />
       </header>
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" role="list" aria-label="Inbox">
         {filter !== "done" ? (
@@ -379,7 +387,7 @@ function RoutineKeep({ routine, handled }: { routine: NonNullable<InboxReview["r
 function ItemMark({ item, dim }: { item: InboxItem; dim?: boolean }) {
   return (
     <span className={cn("shrink-0", dim && "opacity-60")}>
-      <AgentLogo agent={item.agent} size={28} builtInMark="wand" />
+      <AgentLogo agent={item.agent} size={28} builtInMark="sparkle" />
     </span>
   );
 }
@@ -424,7 +432,7 @@ function CollapsedRow({
             {item.review.kind === "chat" ? (
               <HugeiconsIcon icon={Message01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
             ) : item.review.kind === "fix" ? (
-              <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
             ) : null}
             {item.context?.id ? <span className="shrink-0 text-muted-foreground">{item.context.id}</span> : null}
             <button type="button" onClick={onOpen} className={cn("truncate text-left font-semibold outline-none hover:underline focus-visible:underline", handled && "font-medium text-muted-foreground")}>

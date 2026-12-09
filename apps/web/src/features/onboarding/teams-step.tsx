@@ -62,7 +62,7 @@ export function TeamsStep({ state, onRowsChange, onBack }: { state: OnboardingSt
     <>
       <StepHeading
         title={teamsHeading(suggested.data?.businessType ?? state.company.businessType)}
-        subtitle="Each team gets a folder and its own agents. Toggle, rename or add."
+        subtitle="Each teamspace gets a folder and its own agents. Toggle, rename or add."
         chip={<HeadingChip icon={Briefcase01Icon}>From business type</HeadingChip>}
       />
 
@@ -116,7 +116,7 @@ export function TeamsStep({ state, onRowsChange, onBack }: { state: OnboardingSt
           <span className="flex w-8 shrink-0 justify-center text-link">
             <HugeiconsIcon icon={Add01Icon} strokeWidth={2} aria-hidden className="size-3.5" />
           </span>
-          <span className="text-sm font-medium text-link">Add a team</span>
+          <span className="text-sm font-medium text-link">Add a teamspace</span>
           <span className="flex-1" />
           <span className="text-xs text-muted-foreground max-sm:hidden">Finance, Ops, Legal…</span>
         </button>
@@ -128,7 +128,7 @@ export function TeamsStep({ state, onRowsChange, onBack }: { state: OnboardingSt
         icon={Folder01Icon}
         note={
           <>
-            Change later in <span className="font-medium text-link">Settings / Teams</span>
+            Change later in <span className="font-medium text-link">Settings / Teamspaces</span>
           </>
         }
       >
@@ -137,7 +137,7 @@ export function TeamsStep({ state, onRowsChange, onBack }: { state: OnboardingSt
           Skip
         </Button>
         <Button size="lg" shortcut="mod+enter" disabled={!rows || count === 0 || skip.isPending} loading={create.isPending} onClick={submit}>
-          {rows ? createLabel(rows) : "Create teams"}
+          {rows ? createLabel(rows) : "Create teamspaces"}
         </Button>
       </StepFooter>
     </>

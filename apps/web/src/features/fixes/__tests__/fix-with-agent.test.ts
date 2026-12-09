@@ -27,7 +27,7 @@ const view = (state: Parameters<typeof FixWithAgentView>[0]["state"]) => renderT
 const off = { tool: "fix_file", rule: "off" as const, personal: false, updatedAt: "2026-12-03T10:00:00Z" };
 
 describe("the Fix with agent button", () => {
-  it("is a button with the wand while idle", () => {
+  it("is a button with the sparkle while idle", () => {
     const markup = view({ phase: "idle" });
     expect(markup).toContain("<button");
     expect(markup).toContain("Fix with agent");

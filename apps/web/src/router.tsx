@@ -23,6 +23,7 @@ import { recordLocation } from "@/lib/navigation-trail";
 import { ShellLayout } from "@/shell/app-frame";
 import { desktopBridge } from "@/features/desktop/bridge";
 import { desktopRoutes } from "@/features/desktop/routes";
+import { searchRoute } from "@/features/search/route";
 import { activities } from "@/shell/registry";
 import { activityRoutes } from "@/shell/routes";
 import { loadMe, safeRedirect } from "./routes/guards";
@@ -51,13 +52,16 @@ async function requireWorkspaces(queryClient: QueryClient, href: string): Promis
 interface AuthSearch {
   /** Where to go after signing in. */
   redirect?: string;
-  /** A Google sign-in that didn't finish comes back with Better Auth's code, such as `SIGNUP_INVITE_ONLY`. */
+  /** A Google or Microsoft sign-in that didn't finish comes back with Better Auth's code, such as `SIGNUP_INVITE_ONLY`. */
   error?: string;
+  /** Which of them: `google` or `microsoft`. */
+  via?: "google" | "microsoft";
 }
 
 const validateAuthSearch = (search: Record<string, unknown>): AuthSearch => ({
   redirect: safeRedirect(search.redirect),
   error: typeof search.error === "string" && /^[A-Za-z0-9_]{1,64}$/.test(search.error) ? search.error : undefined,
+  via: search.via === "google" || search.via === "microsoft" ? search.via : undefined,
 });
 
 /** People who are already signed in skip the sign-in and sign-up pages. */
@@ -284,6 +288,18 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-locations",
         component: lazyRouteComponent(() => import("@/features/run-locations/dev-gallery"), "RunLocationsGallery"),
       }),
+      // The shell at 1280×800 on fixtures: Home, a doc, the file panel at 500, Settings (routes/dev/shell-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/shell",
+        component: lazyRouteComponent(() => import("./routes/dev/shell-gallery"), "ShellGallery"),
+      }),
+      // Every document block, light and dark, with an agent's change and its pill (features/files/editor/page/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/documents",
+        component: lazyRouteComponent(() => import("@/features/files/editor/page/dev-gallery"), "DocumentsGallery"),
+      }),
       // The activity bar with each kind of item open, for review (shell/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
@@ -362,6 +378,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/files-home",
         component: lazyRouteComponent(() => import("@/features/files/home/dev-gallery"), "FilesHomeGallery"),
       }),
+      // Skills and memory files in Files: the tree, the bars, a memory file's chips (features/memory/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/memory-skills",
+        component: lazyRouteComponent(() => import("@/features/memory/dev-gallery"), "MemorySkillsGallery"),
+      }),
     ]
   : [];
 
@@ -382,7 +404,8 @@ const routeTree = rootRoute.addChildren([
   runnerCodeRoute,
   // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
   ...desktopRoutes(rootRoute),
-  workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),
+  // `/search` was a page: it opens the ⌘K palette over Home now (features/search/route.ts).
+  workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page, searchRoute(workspaceRoute)]),
   ...devRoutes,
   legacyRoute,
 ]);

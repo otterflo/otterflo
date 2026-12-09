@@ -96,7 +96,7 @@ export function TeamRoutinesPage() {
   const team = byId.get(teamId);
   useCanonicalAddress(team ? at.teamRoutines(team) : null, team ? params.team === namedParam(team) : true);
   if (!team && !loading) {
-    return <EmptyState title="This team folder isn't here" note="It may have been removed, or you can't open it." />;
+    return <EmptyState title="This teamspace isn't here" note="It may have been removed, or you can't open it." />;
   }
   return <RoutinesList scope={{ kind: "team", team, teamId }} />;
 }
@@ -487,7 +487,7 @@ function TemplateCard({ template, number, teamId }: { template: ReturnType<typeo
         <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", look.tile)}>
           <HugeiconsIcon icon={look.icon} strokeWidth={1.6} aria-hidden className="size-5" />
         </span>
-        <span className="flex-1 text-[14px] leading-5 font-semibold text-foreground">{template.name}</span>
+        <span className="flex-1 text-[15px] leading-[22px] font-semibold text-foreground">{template.name}</span>
         <Kbd aria-hidden variant="quiet" size="sm">
           {number}
         </Kbd>
@@ -537,10 +537,10 @@ function HowItWorks({ ownerName }: { ownerName: string }) {
           <AgentTile size="xs" className="bg-transparent" />
         </span>
         <span className="flex flex-col">
-          <span className="text-xs font-semibold text-agent-foreground">Agent</span>
+          <span className="text-xs font-semibold text-foreground">Agent</span>
           <span className="flex items-center gap-1">
             <span className="flex size-3 items-center justify-center rounded-full border border-border bg-background text-[6px] leading-2 font-semibold text-foreground">{initials(ownerName)}</span>
-            <span className="text-2xs text-agent-foreground">as you</span>
+            <span className="text-2xs text-muted-foreground">as you</span>
           </span>
         </span>
       </div>

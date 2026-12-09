@@ -141,12 +141,12 @@ function ChatFolderRows({ folder, storage, depth, open, onToggle }: { folder: Fr
         title={chat.folderName}
         onToggle={onToggle}
         onClick={onToggle}
-        trailing={
+        actions={
           <button
             type="button"
             aria-label={`Open the chat ${chat.folderName}`}
             title="Open chat"
-            className="hidden size-4 items-center justify-center rounded-[4px] text-muted-foreground outline-none group-hover/tree-row:flex hover:text-foreground focus-visible:flex"
+            className="flex size-5 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:text-foreground"
             onClick={(event) => {
               event.stopPropagation();
               // Beside the files, here in Files (shell/open-item.ts).

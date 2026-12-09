@@ -22,6 +22,8 @@ export class MenuStore<T> {
   #state: MenuState<T> = closed;
   #listeners = new Set<() => void>();
   #pick: ((item: T) => void) | null = null;
+  /** The trigger the menu is open for: its editor and the typed range. */
+  protected trigger: Pick<SuggestionProps<T, T>, "editor" | "range"> | null = null;
 
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
@@ -37,6 +39,7 @@ export class MenuStore<T> {
 
   show(props: SuggestionProps<T, T>, keepIndex: boolean) {
     this.#pick = (item) => props.command(item);
+    this.trigger = { editor: props.editor, range: props.range };
     const index = keepIndex && props.query === this.#state.query ? Math.min(this.#state.index, Math.max(0, props.items.length - 1)) : 0;
     this.#set({ open: true, items: props.items, query: props.query, index, rect: props.clientRect?.() ?? null });
   }
@@ -48,6 +51,7 @@ export class MenuStore<T> {
 
   hide() {
     this.#pick = null;
+    this.trigger = null;
     if (this.#state.open) this.#set(closed);
   }
 

@@ -10,7 +10,7 @@ import {
   GridTableIcon,
   HugeiconsIcon,
   Image01Icon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Upload01Icon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
@@ -119,8 +119,8 @@ export function FirstRun({ folder, team, title, macApp = false }: { folder: Tree
         <StartCard
           illustration={
             <>
-              <span className="flex size-7 items-center justify-center rounded-[7px] bg-agent-tint text-agent">
-                <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} aria-hidden className="size-4" />
+              <span className="flex size-7 items-center justify-center rounded-[7px] bg-agent text-primary-foreground">
+                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-4" />
               </span>
               <HugeiconsIcon
                 icon={ArrowDataTransferHorizontalIcon}

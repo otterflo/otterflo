@@ -29,7 +29,7 @@ export class ProjectIndexRow {
   @Column({ type: 'uuid', nullable: true })
   folderNodeId: string | null;
 
-  /** The folder's path, "/Marketing/projects/Spring launch". */
+  /** The folder's path, "/Marketing/Projects/Spring launch". */
   @Column({ type: 'text' })
   path: string;
 
@@ -59,6 +59,10 @@ export class ProjectIndexRow {
   /** Why project.md could not be read, or null. */
   @Column({ type: 'text', nullable: true })
   error: string | null;
+
+  /** project.md's `icon` (contracts/icons-and-design-links.md). */
+  @Column({ type: 'text', nullable: true })
+  icon: string | null;
 
   @Column({ type: 'timestamptz' })
   updatedAt: Date;

@@ -267,13 +267,13 @@ export function DataBoard() {
       <Group title="Badges" note="18 high, radius 6, 11px text. Status badges are for exceptions, not every row. Warnings carry a triangle.">
         <Badges />
       </Group>
-      <Group title="Avatars and presence" note="People are circles. Agents are wand tiles, so the two never get confused.">
+      <Group title="Avatars and presence" note="People are circles. Agents are sparkle tiles, so the two never get confused.">
         <Avatars />
       </Group>
       <Group title="Cards" note="Radius 12, a 10% ink line, no shadow. Prefer plain surfaces; use a card only to group a thing you act on.">
         <Cards />
       </Group>
-      <Group title="Table" note="36 rows, 32 header, hairlines between. Hover fills, selection tints indigo. Numbers right-aligned.">
+      <Group title="Table" note="36 rows, 32 header, hairlines between. Hover fills, selection tints blue. Numbers right-aligned.">
         <AccountsTable />
       </Group>
       <Group title="Empty state and skeleton" note="Empty: a dashed box, one line, one button. Loading: skeletons in the shape of what's coming.">

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
@@ -27,6 +28,7 @@ import {
   PencilEdit02Icon,
   RepeatIcon,
   Shield01Icon,
+  MagicWand01Icon,
   Wallet01Icon,
   FlashIcon,
 } from "@otterflo/ui/lib/icons";
@@ -35,12 +37,11 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { at, idFromSlug } from "@/lib/links";
 import type { AgentSettings } from "@/features/settings/api";
 import { budgetsQuery } from "@/features/spend/api";
 import { formatCents, monthLabel } from "@/features/spend/money";
-import { modeAllowed, pickerAgents, RUN_MODES, runModeHints, runModeLabels, type PickerAgent } from "@/features/tasks/picker-state";
+import { modeAllowed, pickerAgents, RUN_MODES, runModeDescriptions, runModeLabels, type PickerAgent } from "@/features/tasks/picker-state";
 import { useRunners } from "@/features/runners/api";
 import { runnerIdOf, settleWhere, whereOptions, type WhereOption } from "@/features/runners/where";
 import { showsWhere, WhereSelect } from "@/features/runners/where-picker";
@@ -144,7 +145,7 @@ export function EditRoutinePage() {
 function FormSkeleton() {
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-busy="true" aria-label="Loading">
-      <div className="flex h-11 items-center border-b border-border px-4">
+      <div className="flex h-10 items-center border-b border-border px-4">
         <Skeleton className="h-4 w-56" />
       </div>
       <div className="flex flex-col gap-4 px-10 pt-6">
@@ -465,7 +466,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
 
             <Section title="Limits">
               <div className="flex flex-col rounded-lg border border-border">
-                <LimitRow title="Mode" note={runModeHints[draft.mode]}>
+                <LimitRow title="Mode" note={runModeDescriptions[draft.mode]}>
                   <Segmented
                     label="Mode"
                     value={draft.mode}
@@ -474,7 +475,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                       value: mode,
                       label: (
                         <>
-                          <HugeiconsIcon icon={mode === "ask_before_changes" ? Shield01Icon : mode === "accept_edits" ? PencilEdit02Icon : FlashIcon} strokeWidth={1.75} />
+                          <HugeiconsIcon icon={mode === "ask_before_changes" ? Shield01Icon : mode === "accept_edits" ? PencilEdit02Icon : mode === "auto" ? MagicWand01Icon : FlashIcon} strokeWidth={1.75} />
                           {runModeLabels[mode]}
                         </>
                       ),
@@ -637,7 +638,7 @@ function FolderPicker({
           {(key: string | null) =>
             key ? (
               <span className="flex min-w-0 items-center gap-2">
-                <TeamSquare color={team?.color} icon={teamIconOf(team)} size={16} />
+                <TeamFolderSquare team={team} size={16} />
                 <span className="truncate">{items[key]}</span>
               </span>
             ) : (
@@ -648,7 +649,7 @@ function FolderPicker({
       </SelectTrigger>
       <SelectContent align="end" className="min-w-56">
         <SelectGroup>
-          <SelectLabel>Team folders</SelectLabel>
+          <SelectLabel>Teamspaces</SelectLabel>
           {teams.map((entry) => (
             <FolderItems key={entry.id} team={entry} projects={open.filter((item) => item.teamId === entry.id)} />
           ))}
@@ -658,13 +659,12 @@ function FolderPicker({
   );
 }
 
-const teamIconOf = (team: TaskTeam | undefined) => (team ? teamIconFor(team) : undefined);
 
 function FolderItems({ team, projects }: { team: TaskTeam; projects: ReadonlyArray<{ id: string; name: string }> }) {
   return (
     <>
       <SelectItem value={team.id}>
-        <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} />
+        <TeamFolderSquare team={team} size={16} />
         {team.name}
       </SelectItem>
       {projects.map((project) => (
@@ -714,7 +714,7 @@ function AgentAndModel({
               const entry = runners.find((candidate) => candidate.id === id);
               return entry ? (
                 <span className="flex min-w-0 items-center gap-2">
-                  <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="wand" />
+                  <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="sparkle" />
                   <span className="truncate">{entry.name}</span>
                 </span>
               ) : (
@@ -726,7 +726,7 @@ function AgentAndModel({
         <SelectContent>
           {runners.map((entry) => (
             <SelectItem key={entry.id} value={entry.id} disabled={!entry.available}>
-              <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="wand" />
+              <AgentLogo agent={{ id: entry.id, logo: entry.logo, kind: entry.kind === "builtin" ? "builtin" : entry.kind }} size={16} builtInMark="sparkle" />
               <span className="min-w-0 flex-1 truncate">{entry.name}</span>
               {entry.reason ? <span className="shrink-0 text-xs text-muted-foreground">{entry.reason.short}</span> : null}
             </SelectItem>
@@ -1007,7 +1007,7 @@ function Summary({
       ),
       name: me.user.name,
     },
-    ...(draft.action === "task" && team ? [{ key: "team", mark: <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} />, name: team.name }] : []),
+    ...(draft.action === "task" && team ? [{ key: "team", mark: <TeamFolderSquare team={team} size={16} />, name: team.name }] : []),
     { key: "workspace", mark: <TeamSquare color="indigo" icon={Wallet01Icon} size={16} />, name: workspace.name },
   ];
   return (
@@ -1026,8 +1026,8 @@ function Summary({
               <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} className="size-3.5" />
               Your access
             </span>
-            <span className="flex h-6.5 items-center gap-1.5 rounded-sm border border-agent/25 bg-agent-tint px-1.5 text-xs font-medium text-agent-foreground">
-              {agent ? <AgentLogo agent={{ id: agent.id, logo: agent.logo, kind: agent.kind === "builtin" ? "builtin" : agent.kind }} size={14} builtInMark="wand" /> : null}
+            <span className="flex h-6.5 items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 text-xs font-medium text-foreground">
+              {agent ? <AgentLogo agent={{ id: agent.id, logo: agent.logo, kind: agent.kind === "builtin" ? "builtin" : agent.kind }} size={14} builtInMark="sparkle" /> : null}
               <span className="truncate">{agent?.name ?? "Its agent"}</span>
             </span>
           </div>

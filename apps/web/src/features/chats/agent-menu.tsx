@@ -43,7 +43,7 @@ export interface WhereChoice {
 /*
  * The composer's agent menu (board 05, Composer; W21 for the agents' look): the agents that can
  * answer in a chat, each with its real logo, the built-in one marked "Built in", and the model
- * where the agent takes one. The trigger names the agent with the wand (W04). With runners, a
+ * where the agent takes one. The trigger names the agent with the sparkle (W04). With runners, a
  * "Where" group says where the message's run goes (W102), and the trigger names the runner. With
  * run locations it is their group (Automatic, then each place), and the trigger names the place.
  */
@@ -75,7 +75,7 @@ export function AgentMenu({
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   /**
-   * "Use My files" (contracts/product-api.md, "Runs and My files"): let this chat's runs read the
+   * "Use Private files" (contracts/product-api.md, "Runs and Private"): let this chat's runs read the
    * person's own files, read-only. Left out where runs can't (no My files yet).
    */
   myFiles?: { on: boolean; onChange: (on: boolean) => void } | null;
@@ -211,7 +211,7 @@ export function AgentMenu({
                 <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.5} />
               </span>
               <span className="flex min-w-0 flex-col">
-                <span>Use My files</span>
+                <span>Use Private files</span>
                 <span className="text-xs text-muted-foreground">The agent can read your own files. Only you see them.</span>
               </span>
             </DropdownMenuCheckboxItem>

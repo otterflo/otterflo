@@ -1,27 +1,36 @@
 // Which files are tasks and projects. Framework-free.
 //
-// - Task files: any Markdown file directly in a folder named tasks/, below a team folder:
-//   /Marketing/tasks/MKT-3 Plan.md, /Marketing/projects/Spring launch/tasks/MKT-12 Draft.md.
+// - Task files: any Markdown file directly in a folder named Tasks/, below a team folder:
+//   /Marketing/Tasks/MKT-3 Plan.md, /Marketing/Projects/Spring launch/Tasks/MKT-12 Draft.md.
 // - Projects: a folder inside a team folder with a project.md. The API makes them in the team's
-//   projects/ folder (/Marketing/projects/Spring launch/project.md), and one anywhere else in the
+//   Projects/ folder (/Marketing/Projects/Spring launch/project.md), and one anywhere else in the
 //   team folder counts too (contracts/tasks-api.md, "The projects folder").
-// Names compare regardless of case, like the storage service compares them.
+// Names compare regardless of case, like the storage service compares them: folders made before
+// 2026-12-08 are `Tasks` and `Projects` until their one-time rename, and read the same.
 import { PROJECT_FILE_NAME } from './project-file.js';
 
-/** The folder that holds a team's own tasks, and a project's. */
-export const TASKS_FOLDER = 'tasks';
+/** The folder that holds a team's own tasks, and a project's (capitalized since 2026-12-08). */
+export const TASKS_FOLDER = 'Tasks';
 /** The folder in a team folder that holds its projects (contracts/tasks-api.md, "The projects folder"). */
-export const PROJECTS_FOLDER = 'projects';
+export const PROJECTS_FOLDER = 'Projects';
+/** The two folder names, as compared: in lower case. */
+const TASKS_KEY = TASKS_FOLDER.toLowerCase();
+const PROJECTS_KEY = PROJECTS_FOLDER.toLowerCase();
 
-/** `tasks` and `projects`, in any case, are the team's own folders: no project takes their name. */
+/** Whether a folder name is the tasks folder's, in any case (`tasks` from before 2026-12-08 too). */
+export const isTasksFolderName = (name: string): boolean => name.toLowerCase() === TASKS_KEY;
+/** Whether a folder name is the projects folder's, in any case. */
+export const isProjectsFolderName = (name: string): boolean => name.toLowerCase() === PROJECTS_KEY;
+
+/** `Tasks` and `Projects`, in any case, are the team's own folders: no project takes their name. */
 export function isReservedProjectName(name: string): boolean {
   const key = name.trim().toLowerCase();
-  return key === TASKS_FOLDER || key === PROJECTS_FOLDER;
+  return key === TASKS_KEY || key === PROJECTS_KEY;
 }
 
 /** Why a reserved name can't be a project's. */
 export const reservedProjectNameMessage = (name: string) =>
-  `"${name.trim()}" isn't a project name: tasks and projects are the team's own folders. Pick another name.`;
+  `"${name.trim()}" isn't a project name: Tasks and Projects are the team's own folders. Pick another name.`;
 
 /** Why no project can be made while a file takes the projects folder's place. */
 export const projectsFolderIsFileMessage = (path: string) =>
@@ -53,7 +62,7 @@ export function isTaskPath(path: string): boolean {
   const segments = segmentsOf(path);
   if (segments.length < 3) return false;
   const name = segments.at(-1)!;
-  return segments.at(-2)!.toLowerCase() === TASKS_FOLDER && /\.md$/i.test(name) && name.length > 3;
+  return isTasksFolderName(segments.at(-2)!) && /\.md$/i.test(name) && name.length > 3;
 }
 
 export function isProjectFilePath(path: string): boolean {
@@ -64,7 +73,7 @@ export function isProjectFilePath(path: string): boolean {
 /** Whether the index keeps a row for the file at `path`. */
 export const isIndexedPath = (path: string) => isTaskPath(path) || isProjectFilePath(path);
 
-/** The key that joins a task to its project: the folder that holds its tasks/ folder, in lower case. */
+/** The key that joins a task to its project: the folder that holds its Tasks/ folder, in lower case. */
 export const projectKeyOfTask = (taskPath: string) => dirname(dirname(taskPath)).toLowerCase();
 
 export const folderKey = (folderPath: string) => folderPath.toLowerCase();
@@ -86,7 +95,7 @@ export interface TopLevelProject {
 
 /**
  * The project folders right in the team folder at `rootPath` (`/<Team>/<Project>/project.md`),
- * from a listing of its first two levels: the projects that move into its projects folder once
+ * from a listing of its first two levels: the projects that move into its Projects folder once
  * (contracts/tasks-api.md, "The projects folder"). By path.
  */
 export function topLevelProjects(

@@ -213,7 +213,7 @@ export function LoadEarlier({ loading, onLoad }: { loading: boolean; onLoad: () 
       <span className="h-px flex-1 bg-border" />
       {loading ? (
         <span className="flex h-6 shrink-0 items-center gap-1.5 text-xs text-muted-foreground" role="status">
-          {/* Loading history isn't agent activity: the plain spinner, not the orange one. */}
+          {/* Loading history isn't agent activity: the plain spinner, not the agent one. */}
           <Spinner variant="current" className="size-3" />
           Loading earlier messages
         </span>

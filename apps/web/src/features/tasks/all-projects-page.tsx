@@ -45,7 +45,7 @@ export function AllProjectsPage() {
         <EmptyState
           icon={<ProjectIcon className="size-[18px]" />}
           title="No projects yet"
-          note="A project is a folder in a team's folder, with its tasks inside."
+          note="A project is a folder in a teamspace's Projects folder, with its tasks inside."
           action={
             <Button size="sm" variant="outline" onClick={() => tasksUi.openCreateProject()}>
               New project

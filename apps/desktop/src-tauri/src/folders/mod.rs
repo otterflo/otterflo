@@ -7,6 +7,7 @@
 //! - `sync`: one running folder: the mirror, the repos, the map.
 //! - `git`, `repos`: the person's git, and each repo folder's state.
 //! - The root's generated `AGENTS.md`, `CLAUDE.md` and pointer files: `crate::agent_files`.
+//! - The root's Favorites folder, links to what the person starred: `crate::favorites`.
 //! - `tree`: D18a's preview and D18b's rows.
 //! - `picker`: the macOS folder picker.
 //!
@@ -284,7 +285,15 @@ impl Folders {
         let token = self.shared.token(&record.user_id).ok_or_else(|| anyhow::anyhow!("This account is signed out. Sign in again."))?;
         let folder = FolderSync::start(record, workspace_name, &token, self.shared.clone())?;
         self.running.lock().unwrap().insert(record.id.clone(), folder);
-        let place = PlaceSpec { id: record.id.clone(), user_id: record.user_id.clone(), workspace_id: record.workspace_id.clone(), root: record.path.clone(), target: Target::Folder };
+        let place = PlaceSpec {
+            id: record.id.clone(),
+            user_id: record.user_id.clone(),
+            workspace_id: record.workspace_id.clone(),
+            root: record.path.clone(),
+            target: Target::Folder,
+            // Skills are copied from the folder's own synced files.
+            source: Some(record.path.clone()),
+        };
         self.shared.agent_files.register(place);
         Ok(())
     }
@@ -297,6 +306,7 @@ impl Folders {
             }
             self.shared.agent_files.forget(&old.id);
             let _ = crate::agent_files::generated::remove_all(&old.path);
+            crate::favorites::remove_folder(&old.path);
             release_locks(old.path.clone());
         }
         self.store.update(|list| {
@@ -318,6 +328,8 @@ impl Folders {
             // Its generated files go, its switches turn off and the app's clients for it are deleted.
             self.shared.agent_files.forget(&record.id);
             let _ = crate::agent_files::generated::remove_all(&record.path);
+            // The Favorites folder's links go; what they point at stays.
+            crate::favorites::remove_folder(&record.path);
             release_locks(record.path.clone());
         }
         Ok(record)
@@ -506,11 +518,11 @@ struct DiskLook(PathBuf);
 
 impl otterflo_sync::folder_rules::Look for DiskLook {
     fn exists(&self, path: &str) -> bool {
-        self.0.join(otterflo_sync::NameRules::for_this_os().local_relative(path)).symlink_metadata().is_ok()
+        self.0.join(otterflo_sync::NameRules::for_this_os().local_top_relative(path)).symlink_metadata().is_ok()
     }
 
     fn gitignore(&self, folder: &str) -> Option<String> {
-        let file = self.0.join(otterflo_sync::NameRules::for_this_os().local_relative(folder)).join(".gitignore");
+        let file = self.0.join(otterflo_sync::NameRules::for_this_os().local_top_relative(folder)).join(".gitignore");
         let meta = file.metadata().ok()?;
         (meta.is_file() && meta.len() <= 1024 * 1024).then(|| std::fs::read_to_string(file).ok()).flatten()
     }

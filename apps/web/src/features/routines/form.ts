@@ -83,7 +83,7 @@ export function emptyDraft(options: { teamId?: string | null; projectId?: string
     taskTitle: "{{routine}} {{date}}",
     taskDescription: "",
     taskStatus: "todo",
-    mode: "ask_before_changes",
+    mode: "auto",
     budget: "",
     maxMinutes: null,
     maxRunsPerDay: LIMITS.defaultRunsPerDay,

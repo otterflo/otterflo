@@ -4,6 +4,8 @@ import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { linksFrom, type WorkspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { modeRank } from '../../runs/lib/run-modes.js';
+import { DEFAULT_RUN_MODE, MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import type { RoutineDto, CreateRoutineDto, UpdateRoutineDto } from '../dto/routines.dto.js';
 import {
   RoutineToolError,
@@ -23,6 +25,18 @@ export interface ToolTeamScope {
 }
 
 export const NO_ROUTINES_FROM_ROUTINES = 'This run was started by a routine, so it can\'t create or change routines. Routines can\'t start routines.';
+
+/**
+ * A routine an agent makes or changes runs at most in its caller's own mode (contracts/routines.md,
+ * "MCP tools"): a run's, a connected agent's, or the default for a key. The workspace's highest
+ * mode holds too (RoutinesService). Without it, a run in Auto could make a routine in Full access.
+ */
+export function aboveCallerMode(routineMode: RunMode, callerMode: RunMode, made: boolean): string | null {
+  if (modeRank(routineMode) <= modeRank(callerMode)) return null;
+  return made
+    ? `You work in ${MODE_NAMES[callerMode]}, so a routine you make can run in ${MODE_NAMES[callerMode]} at most. Pick that or a lower mode.`
+    : `This routine runs in ${MODE_NAMES[routineMode]}, more than ${MODE_NAMES[callerMode]}, the mode you work in, so you can only pause it. Lower its mode to ${MODE_NAMES[callerMode]} or less to change it, or ask its owner.`;
+}
 
 /** What an agent sees of a routine, with its page in the app (`url`): never a webhook secret. */
 export function routineForAgent(dto: RoutineDto, links: WorkspaceLinks | null) {
@@ -89,6 +103,8 @@ export class RoutineToolsService {
     const notFromRoutines = async () => {
       if (run && (await run()).routineId) throw new RoutineToolError(NO_ROUTINES_FROM_ROUTINES);
     };
+    /** The caller's own mode: its run's, its connection's, or a key's default. */
+    const callerMode = async (): Promise<RunMode> => (run ? ((await run()).mode ?? DEFAULT_RUN_MODE) : (actor.connection?.mode ?? DEFAULT_RUN_MODE));
     /** A team the agent named, kept to the run's team for a task run. */
     const teamNamed = async (given: string | undefined): Promise<TeamFolder | null> => {
       const scope = await team();
@@ -130,6 +146,10 @@ export class RoutineToolsService {
         await notFromRoutines();
         const folder = await teamNamed(input.team);
         if (!folder) throw new RoutineToolError('Name the team folder the routine lives in.');
+        // With no mode named, the caller's own (the routines service lowers it to the workspace's highest).
+        const mine = await callerMode();
+        const refused = input.mode ? aboveCallerMode(input.mode, mine, true) : null;
+        if (refused) throw new RoutineToolError(refused);
         const body: CreateRoutineDto = {
           name: input.name,
           ...(input.description !== undefined ? { description: input.description } : {}),
@@ -144,12 +164,18 @@ export class RoutineToolsService {
         };
         // An agent named only by its model keeps the default agent.
         if (body.agent && !body.agent.id) delete (body.agent as { id?: string }).id;
-        const created = await this.routines.create(actor, workspaceId, body);
+        const created = await this.routines.create(actor, workspaceId, body, { defaultMode: mine });
         return { routine: await summary(created) };
       },
       update: async (input: UpdateRoutineInput) => {
         await notFromRoutines();
         const current = await inScope(input.id);
+        // Pausing is always fine; anything else keeps the routine at most in the caller's own mode.
+        const onlyPauses = input.state === 'paused' && Object.entries(input).every(([key, value]) => key === 'id' || key === 'state' || value === undefined);
+        if (!onlyPauses) {
+          const refused = aboveCallerMode(input.mode ?? current.mode, await callerMode(), false);
+          if (refused) throw new RoutineToolError(refused);
+        }
         const changes: UpdateRoutineDto = {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),

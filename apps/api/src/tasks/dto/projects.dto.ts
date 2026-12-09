@@ -12,7 +12,7 @@ export class CreateProjectDto {
   @IsUUID()
   teamId: string;
 
-  @ApiProperty({ example: 'Spring launch', maxLength: 100, description: "Also the name of its folder, in the team's projects/ folder. Not `tasks` or `projects`." })
+  @ApiProperty({ example: 'Spring launch', maxLength: 100, description: "Also the name of its folder, in the team's Projects/ folder. Not `Tasks` or `Projects`." })
   @Trim()
   @IsString()
   @Length(1, 100)
@@ -36,7 +36,7 @@ export class CreateProjectDto {
 }
 
 export class UpdateProjectDto {
-  @ApiPropertyOptional({ example: 'Summer launch', maxLength: 100, description: 'Renames its folder too, where it is. Not `tasks` or `projects`.' })
+  @ApiPropertyOptional({ example: 'Summer launch', maxLength: 100, description: 'Renames its folder too, where it is. Not `Tasks` or `Projects`.' })
   @IsOptional()
   @Trim()
   @IsString()
@@ -94,7 +94,7 @@ export class ProjectDto {
   @ApiProperty({ type: String, nullable: true, example: '2026-12-15' })
   targetDate: string | null;
 
-  @ApiProperty({ example: '/Marketing/projects/Spring launch', description: "The project's folder." })
+  @ApiProperty({ example: '/Marketing/Projects/Spring launch', description: "The project's folder." })
   path: string;
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The project's folder in the storage service." })
@@ -105,4 +105,7 @@ export class ProjectDto {
 
   @ApiProperty({ type: String, nullable: true, description: 'Why project.md could not be read.' })
   error: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '🌱', description: "The project's icon from project.md (contracts/icons-and-design-links.md), or null." })
+  icon: string | null;
 }

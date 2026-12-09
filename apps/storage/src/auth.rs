@@ -75,7 +75,7 @@ impl Actions {
         }
     }
 
-    fn union(self, other: Self) -> Self {
+    pub fn union(self, other: Self) -> Self {
         Self {
             list: self.list || other.list,
             read: self.read || other.read,
@@ -92,11 +92,86 @@ pub fn is_private_root(root: &Uuid) -> bool {
     root.get_version_num() == 8
 }
 
-/// The `roots` claim: share root id → allowed actions, with `"*"` for every root but private ones.
+/// The most items one token may name (`contracts/access-token.md`, "Items"); more are ignored.
+pub const MAX_ITEMS: usize = 100;
+
+/// The top folder that items shared with a person are under, for them, their clients and their
+/// agents (`contracts/person-shares.md`): `/Shared with you/<as>/…`.
+pub const SHARED_WITH_YOU: &str = "Shared with you";
+
+/// One item of a private root shared with the token's person (`contracts/person-shares.md`): the
+/// node and everything in it, while the node is live in `root`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemGrant {
+    pub node: Uuid,
+    pub root: Uuid,
+    pub actions: Actions,
+    /// Its name for this person: paths through it are `/Shared with you/<as>/…`.
+    pub name: String,
+}
+
+/// The `roots` claim: share root id → allowed actions, with `"*"` for every root but private ones;
+/// and the `items` claim: single items shared with the person.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grants {
     pub every_root: Actions,
     pub roots: HashMap<Uuid, Actions>,
+    pub items: Vec<ItemGrant>,
+}
+
+/// One entry of the `items` claim, as sent. Entries that don't fit are dropped, never guessed at.
+#[derive(Debug, Deserialize)]
+struct ItemClaim {
+    node: Uuid,
+    root: Uuid,
+    #[serde(default)]
+    actions: Vec<String>,
+    #[serde(rename = "as")]
+    name: String,
+}
+
+/// Whether `name` may stand for an item in its paths: a node name (1 to 255 bytes, no `/`, no
+/// control characters, not `.` or `..`).
+fn valid_item_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= crate::names::MAX_NAME_BYTES
+        && !name.contains('/')
+        && !name.chars().any(char::is_control)
+        && name != "."
+        && name != ".."
+}
+
+/// The `items` claim's entries that fit, at most [`MAX_ITEMS`]. Each needs a node, a root, at
+/// least `list`, and a name that fits; two entries with the same name (compared as names are)
+/// keep the first.
+fn parse_items(value: Option<serde_json::Value>) -> Vec<ItemGrant> {
+    let Some(serde_json::Value::Array(entries)) = value else {
+        return Vec::new();
+    };
+    let mut items: Vec<ItemGrant> = Vec::new();
+    let mut names = std::collections::HashSet::new();
+    for entry in entries {
+        if items.len() >= MAX_ITEMS {
+            break;
+        }
+        let Ok(claim) = serde_json::from_value::<ItemClaim>(entry) else {
+            continue;
+        };
+        let actions = Actions::parse(&claim.actions);
+        if !actions.list || !valid_item_name(&claim.name) {
+            continue;
+        }
+        if !names.insert(crate::names::name_key(&claim.name)) {
+            continue;
+        }
+        items.push(ItemGrant {
+            node: claim.node,
+            root: claim.root,
+            actions,
+            name: claim.name,
+        });
+    }
+    items
 }
 
 /// Which roots a query may see.
@@ -136,11 +211,23 @@ impl Grants {
         grants
     }
 
+    /// The grants with the `items` claim's entries added.
+    pub fn with_items(mut self, items: Vec<ItemGrant>) -> Self {
+        self.items = items;
+        self
+    }
+
     pub fn full() -> Self {
         Self {
             every_root: Actions::ALL,
             roots: HashMap::new(),
+            items: Vec::new(),
         }
+    }
+
+    /// The items whose node is in `root`: the only ones that can reach a node there.
+    pub fn items_in(&self, root: Uuid) -> impl Iterator<Item = &ItemGrant> {
+        self.items.iter().filter(move |item| item.root == root)
     }
 
     pub fn can(&self, root: Uuid, action: Action) -> bool {
@@ -150,7 +237,9 @@ impl Grants {
 
     /// Whether the token may do `action` in at least one root.
     pub fn can_anywhere(&self, action: Action) -> bool {
-        self.every_root.allows(action) || self.roots.values().any(|a| a.allows(action))
+        self.every_root.allows(action)
+            || self.roots.values().any(|a| a.allows(action))
+            || self.items.iter().any(|item| item.actions.allows(action))
     }
 
     /// The roots a query may see. [`RootFilter::All`] is every root but private ones (queries leave
@@ -219,6 +308,10 @@ struct Claims {
     dev: Option<String>,
     #[serde(default)]
     roots: HashMap<String, Vec<String>>,
+    /// Single items shared with the person (`contracts/access-token.md`, "Items"). Read loosely:
+    /// an entry that doesn't fit is dropped, the token stays valid.
+    #[serde(default)]
+    items: Option<serde_json::Value>,
     exp: u64,
 }
 
@@ -500,7 +593,7 @@ impl TokenVerifier {
                 run_id,
                 device: claims.dev,
             },
-            grants: Grants::from_claim(&claims.roots),
+            grants: Grants::from_claim(&claims.roots).with_items(parse_items(claims.items)),
             expires_at: claims.exp,
         })
     }
@@ -751,6 +844,67 @@ mod tests {
         assert!(!both.can(mine, Action::Read));
         assert_eq!(both.roots_with(Action::List), RootFilter::All(vec![mine]));
         assert_eq!(both.roots_with(Action::Read), RootFilter::All(vec![]));
+    }
+
+    #[test]
+    fn items_claim() {
+        let (node, root, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let items = parse_items(Some(serde_json::json!([
+            { "node": node, "root": root, "actions": ["list", "read", "fly"], "as": "Pitch" },
+            // The same name again (as names compare): dropped.
+            { "node": other, "root": root, "actions": ["list"], "as": "PITCH" },
+            // No `list`, a slash, control characters, a dot, no name, not a UUID: dropped.
+            { "node": other, "root": root, "actions": ["read"], "as": "a" },
+            { "node": other, "root": root, "actions": ["list"], "as": "a/b" },
+            { "node": other, "root": root, "actions": ["list"], "as": "a\u{0007}" },
+            { "node": other, "root": root, "actions": ["list"], "as": ".." },
+            { "node": other, "root": root, "actions": ["list"] },
+            { "node": "nope", "root": root, "actions": ["list"], "as": "b" },
+            { "node": other, "root": other, "actions": ["list", "write"], "as": "Rate card.md" },
+        ])));
+        assert_eq!(
+            items,
+            vec![
+                ItemGrant {
+                    node,
+                    root,
+                    actions: Actions {
+                        list: true,
+                        read: true,
+                        write: false
+                    },
+                    name: "Pitch".into(),
+                },
+                ItemGrant {
+                    node: other,
+                    root: other,
+                    actions: Actions {
+                        list: true,
+                        read: false,
+                        write: true
+                    },
+                    name: "Rate card.md".into(),
+                },
+            ]
+        );
+        // Not an array: none. At most MAX_ITEMS.
+        assert!(parse_items(Some(serde_json::json!({ "node": node }))).is_empty());
+        assert!(parse_items(None).is_empty());
+        let many: Vec<serde_json::Value> = (0..MAX_ITEMS + 5)
+            .map(|i| serde_json::json!({ "node": Uuid::new_v4(), "root": root, "actions": ["list"], "as": format!("item {i}") }))
+            .collect();
+        assert_eq!(
+            parse_items(Some(serde_json::Value::Array(many))).len(),
+            MAX_ITEMS
+        );
+
+        // Items never reach a root, but writing through one is writing somewhere.
+        let grants = Grants::default().with_items(items);
+        assert!(!grants.can(root, Action::List));
+        assert_eq!(grants.roots_with(Action::List), RootFilter::Only(vec![]));
+        assert!(grants.can_anywhere(Action::Write));
+        assert_eq!(grants.items_in(root).count(), 1);
+        assert_eq!(grants.items_in(Uuid::new_v4()).count(), 0);
     }
 
     #[tokio::test]

@@ -20,6 +20,11 @@ pub const NEVER_SYNCED: &[&str] = &[
     "Thumbs.db",
 ];
 
+/// The Favorites folder the desktop app keeps at the top of a drive or workspace folder: links to
+/// the person's starred files, on this computer only (contracts/side-panel.md, "Favorites"). A team
+/// folder of that name in Otterflo syncs as any other.
+pub const FAVORITES_FOLDER: &str = "Favorites";
+
 /// Names that never sync wherever they are. `desktop.ini` and `Thumbs.db` are what Windows'
 /// Explorer writes into folders (their look and thumbnails), as `.DS_Store` is the Finder's.
 const EXACT: &[&str] = &[

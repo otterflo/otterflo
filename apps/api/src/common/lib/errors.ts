@@ -39,7 +39,11 @@ export type ErrorCode =
   // Runs that start runs (contracts/agent-swarms.md, "Errors"): the helper tools' codes, also on REST.
   | 'helpers_off' | 'depth' | 'limit_total' | 'limit_retries' | 'helper_budget'
   | 'scope_overlap' | 'scope_outside' | 'scope_held' | 'agent_unavailable' | 'agent_off' | 'mode_above_lead'
-  | 'team' | 'place' | 'plan_not_allowed' | 'ended' | 'stopped_by_person' | 'busy';
+  | 'team' | 'place' | 'plan_not_allowed' | 'ended' | 'stopped_by_person' | 'busy'
+  // Memory (contracts/memory.md, "REST"): a file with no room for another fact, and a fact Otterflo never stores.
+  | 'memory_full' | 'memory_refused'
+  // Skills (contracts/skills.md, "REST"): a use of a skill the scan holds, and a skill past its limits.
+  | 'skill_held' | 'skill_too_large';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
 export class AppError extends HttpException {

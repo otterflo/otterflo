@@ -4,9 +4,10 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, QueryFailedError, type Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { conflict, invalid, notFound } from '../../common/lib/errors.js';
+import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { iconToSave, requirePerson } from '../../item-icons/lib/icon-rules.js';
 import { isUuid } from '../../common/lib/ids.js';
-import { isReservedRootName } from '../../my-files/lib/my-files.js';
+import { isReservedRootName, RESERVED_ROOT_NAME_MESSAGE } from '../../my-files/lib/my-files.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { TeamMember } from '../entities/team-member.entity.js';
@@ -21,6 +22,7 @@ interface TeamRow {
   key: string;
   color: TeamDto['color'];
   icon: TeamDto['icon'];
+  custom_icon: string | null;
   root_id: string;
   is_general: boolean;
   member_count: string;
@@ -110,8 +112,12 @@ export class TeamsService {
 
   /** Renames (its folder too), recolors, re-icons or re-keys a team. */
   async update(actor: Actor, workspaceId: string, teamId: string, input: UpdateTeamDto): Promise<TeamDto> {
+    const settings = input.name !== undefined || input.color !== undefined || input.icon !== undefined || input.key !== undefined;
+    // The teamspace's icon alone: anyone who can open it (contracts/icons-and-design-links.md, "Teamspaces").
+    if (input.customIcon !== undefined && !settings) return this.setCustomIcon(actor, workspaceId, teamId, input.customIcon);
     await this.access.requireAdmin(actor, workspaceId, 'change teams');
     const team = await this.find(workspaceId, teamId);
+    const customIcon = input.customIcon === undefined ? undefined : await this.customIconFor(actor, workspaceId, input.customIcon);
     const rename = input.name !== undefined && input.name !== team.name;
     const rekey = input.key !== undefined && input.key !== team.key;
     if (rekey) await this.assertKeyFree(workspaceId, input.key!, team.id);
@@ -128,6 +134,7 @@ export class TeamsService {
           ...(rekey ? { key: input.key } : {}),
           ...(input.color ? { color: input.color } : {}),
           ...(input.icon ? { icon: input.icon } : {}),
+          ...(customIcon !== undefined ? { customIcon } : {}),
           updatedAt: new Date(),
         },
       );
@@ -144,6 +151,33 @@ export class TeamsService {
     }
     await this.agentFiles.touch(workspaceId, { teams: [team.id] }, 'team_changed');
     return this.view(workspaceId, team.id, actor.userId);
+  }
+
+  /**
+   * Sets or clears (null) a teamspace's icon. Anyone who can open the teamspace may (its members,
+   * everyone for General, owners and admins), as a person: never an API key, a run or a connected agent.
+   */
+  async setCustomIcon(actor: Actor, workspaceId: string, teamId: string, value: string | null): Promise<TeamDto> {
+    requirePerson(actor);
+    const { role } = await this.access.membership(actor, workspaceId);
+    const team = await this.find(workspaceId, teamId);
+    if (role === 'member' && !team.isGeneral && !(await this.memberRootIds(workspaceId, actor.userId)).includes(team.rootId)) {
+      throw forbidden(`Join the ${team.name} team to change its icon.`);
+    }
+    const customIcon = await this.customIconFor(actor, workspaceId, value);
+    await this.teams.update({ id: team.id }, { customIcon, updatedAt: new Date() });
+    return this.view(workspaceId, team.id, actor.userId);
+  }
+
+  /** The team for a root node (a team folder), or null. */
+  async byRoot(workspaceId: string, rootId: string): Promise<{ id: string } | null> {
+    const team = await this.teams.findOne({ where: { workspaceId, rootId }, select: { id: true } });
+    return team ? { id: team.id } : null;
+  }
+
+  private async customIconFor(actor: Actor, workspaceId: string, value: string | null): Promise<string | null> {
+    requirePerson(actor);
+    return iconToSave((sql, params) => this.dataSource.query(sql, params), workspaceId, value);
   }
 
   async addMember(actor: Actor, workspaceId: string, teamId: string, userId: string): Promise<void> {
@@ -215,7 +249,7 @@ export class TeamsService {
    * chats" are everyone's own (contracts/product-api.md, "My files and From chats").
    */
   private async assertNameFree(workspaceId: string, name: string, exceptTeamId?: string): Promise<void> {
-    if (isReservedRootName(name)) throw invalid("That name is kept for everyone's own files.");
+    if (isReservedRootName(name)) throw invalid(RESERVED_ROOT_NAME_MESSAGE);
     const rows: Array<{ id: string }> = await this.dataSource.query(
       `SELECT id FROM teams
        WHERE workspace_id = $1 AND lower(name) = lower($2) AND ($3::uuid IS NULL OR id <> $3::uuid)`,
@@ -266,7 +300,7 @@ export class TeamsService {
   /** Teams as the caller sees them: General first, then by name. */
   private async views(workspaceId: string, userId: string, teamId?: string): Promise<TeamDto[]> {
     const rows: TeamRow[] = await this.dataSource.query(
-      `SELECT t.id, t.name, t.key, t.color, t.icon, t.root_id, t.is_general,
+      `SELECT t.id, t.name, t.key, t.color, t.icon, t.custom_icon, t.root_id, t.is_general,
          CASE WHEN t.is_general
            THEN (SELECT count(*) FROM workspace_members m WHERE m.workspace_id = t.workspace_id)
            ELSE (SELECT count(*) FROM team_members tm
@@ -285,6 +319,7 @@ export class TeamsService {
       key: row.key,
       color: row.color,
       icon: row.icon,
+      customIcon: row.custom_icon ?? null,
       rootId: row.root_id,
       isGeneral: row.is_general,
       memberCount: Number(row.member_count),

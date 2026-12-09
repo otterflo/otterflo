@@ -25,11 +25,15 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
 import { rankByMatch } from "@/shell/commands";
 import type { ChatPanelFile } from "@/shell/slots";
-import { displayName, displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
+import { displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
 import { fromChatsStorage } from "@/features/files/from-chats";
+import { itemTitleOf } from "@/features/files/item-titles";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
 import { NodeIcon } from "@/features/files/node-icon";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
+import { fitField, onWidthChange } from "./auto-grow";
+import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
@@ -192,6 +196,21 @@ export function Composer({
     element?.setSelectionRange(element.value.length, element.value.length);
   }, [restoredKey]);
 
+  // Files asked in from elsewhere (a file tab's "Add to chat"): chips here, and the field focused.
+  useEffect(() => {
+    if (disabled) return;
+    const take = () => {
+      const ids = takeAttachRequests();
+      if (!ids.length) return;
+      setPicked((previous) => [...new Set([...previous, ...ids])]);
+      setDismissed((previous) => (previous !== null && ids.includes(previous) ? null : previous));
+      // After the menu that asked has closed and let go of the focus.
+      window.setTimeout(() => textarea.current?.focus(), 0);
+    };
+    take();
+    return subscribeAttachRequests(take);
+  }, [disabled]);
+
   const riding = activeFile && activeFile.nodeId !== dismissed ? activeFile : null;
   const attachments = useMemo(() => {
     const ids = [...(riding ? [riding.nodeId] : []), ...picked];
@@ -226,13 +245,15 @@ export function Composer({
 
   useEffect(() => setMentionIndex(0), [mention?.query, mention?.start]);
 
-  // The field grows with its text, up to about ten lines.
+  // The field grows with its text, up to about ten lines, and measures again when its width
+  // changes (the column appearing, resized, swapped, another chat's tab); empty, it is one line.
   useLayoutEffect(() => {
-    const element = textarea.current;
-    if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+    if (textarea.current) fitField(textarea.current);
   }, [text]);
+  useEffect(() => {
+    const element = textarea.current;
+    return element ? onWidthChange(element, () => fitField(element)) : undefined;
+  }, []);
 
   const syncCaret = () => setCaret(textarea.current?.selectionStart ?? 0);
 
@@ -384,18 +405,25 @@ export function Composer({
   const canSend = text.trim() !== "" && !sending && !disabled && !uploading;
   const chips: ReactNode[] = attachments.map((nodeId) => {
     const node = getNode(tree, nodeId);
-    const name = node ? displayName(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
+    // By what it is, as its tab says: a project.md its project, a MEMORY.md "Fernway memory" (features/files/item-titles.ts).
+    const name = node ? itemTitleOf(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
     return (
       <span
         key={nodeId}
         className="flex h-[22px] max-w-60 items-center gap-1.5 rounded-sm border border-border bg-muted pr-1 pl-1.5 text-sm text-foreground"
       >
-        <NodeIcon
-          name={node?.name ?? name}
-          mediaType={node?.mediaType}
-          role={node ? fileRole(node, tree) : "page"}
-          strokeWidth={1.75}
-          className="size-3.5 shrink-0"
+        <ItemIcon
+          nodeId={node ? iconNodeId(node, fileRole(node, tree)) : nodeId}
+          size="xs"
+          fallback={
+            <NodeIcon
+              name={node?.name ?? name}
+              mediaType={node?.mediaType}
+              role={node ? fileRole(node, tree) : "page"}
+              strokeWidth={1.75}
+              className="size-3.5 shrink-0"
+            />
+          }
         />
         <span className="truncate">{riding?.nodeId === nodeId && riding.detail ? `${name} › ${riding.detail}` : name}</span>
         <button
@@ -500,11 +528,11 @@ export function Composer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button variant="ghost" size="sm" className="gap-1 px-1.5 text-xs text-muted-foreground" aria-label="Stop using My files" onClick={() => myFiles.onChange(false)} />
+                <Button variant="ghost" size="sm" className="gap-1 px-1.5 text-xs text-muted-foreground" aria-label="Stop using Private files" onClick={() => myFiles.onChange(false)} />
               }
             >
               <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} data-icon="inline-start" />
-              My files
+              Private
               <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
             </TooltipTrigger>
             <TooltipContent>The agent can read your own files. Click to stop.</TooltipContent>

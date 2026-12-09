@@ -122,21 +122,22 @@ describe('team keys, projects and tasks (e2e)', () => {
         status: 'planned',
         lead: { type: 'user', id: owner.userId, name: 'Alex Morgan' },
         targetDate: '2026-12-15',
-        path: '/Marketing/projects/Spring launch',
-        nodeId: nodeAt(workspaceId, '/Marketing/projects/Spring launch')!.id,
+        path: '/Marketing/Projects/Spring launch',
+        nodeId: nodeAt(workspaceId, '/Marketing/Projects/Spring launch')!.id,
         progress: { done: 0, total: 0 },
         error: null,
+        icon: null,
       });
       project = res.body;
 
       // In the team's projects folder, made for it (contracts/tasks-api.md, "The projects folder").
-      expect(nodeAt(workspaceId, '/Marketing/projects')?.kind).toBe('folder');
+      expect(nodeAt(workspaceId, '/Marketing/Projects')?.kind).toBe('folder');
       expect(nodeAt(workspaceId, '/Marketing/Spring launch')).toBeUndefined();
-      expect(nodeAt(workspaceId, '/Marketing/projects/Spring launch/tasks')?.kind).toBe('folder');
-      expect(textAt(workspaceId, '/Marketing/projects/Spring launch/project.md')).toBe(
+      expect(nodeAt(workspaceId, '/Marketing/Projects/Spring launch/Tasks')?.kind).toBe('folder');
+      expect(textAt(workspaceId, '/Marketing/Projects/Spring launch/project.md')).toBe(
         `---\nname: Spring launch\nstatus: planned\nlead: user:${owner.userId}\ntarget_date: 2026-12-15\n---\n`,
       );
-      expect(nodeAt(workspaceId, '/Marketing/projects/Spring launch/project.md')!.versions[0]!.createdBy).toEqual({
+      expect(nodeAt(workspaceId, '/Marketing/Projects/Spring launch/project.md')!.versions[0]!.createdBy).toEqual({
         userId: owner.userId,
         name: 'Alex Morgan',
         agent: null,
@@ -169,10 +170,11 @@ describe('team keys, projects and tasks (e2e)', () => {
         labels: ['email', 'launch'],
         due: '2026-12-04',
         design: null,
+        icon: null,
         rank: 'a0',
         teamId: marketing.id,
         projectId: project.id,
-        path: '/Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md',
+        path: '/Marketing/Projects/Spring launch/Tasks/MKT-1 Draft launch emails.md',
         nodeId: expect.any(String),
         updatedAt: expect.any(String),
         error: null,
@@ -197,9 +199,9 @@ describe('team keys, projects and tasks (e2e)', () => {
 
       // Without a project, the task goes in the team folder's tasks/ (made on first use).
       const second = await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: 'Plan the webinar' }).expect(201);
-      expect(second.body).toMatchObject({ id: 'MKT-2', projectId: null, path: '/Marketing/tasks/MKT-2 Plan the webinar.md', rank: 'a1' });
+      expect(second.body).toMatchObject({ id: 'MKT-2', projectId: null, path: '/Marketing/Tasks/MKT-2 Plan the webinar.md', rank: 'a1' });
       const inGeneral = await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: general.id, title: 'Order team lunch' }).expect(201);
-      expect(inGeneral.body).toMatchObject({ id: 'GEN-1', path: '/General/tasks/GEN-1 Order team lunch.md' });
+      expect(inGeneral.body).toMatchObject({ id: 'GEN-1', path: '/General/Tasks/GEN-1 Order team lunch.md' });
 
       // Readable IDs, in the person's only workspace or the one named.
       expect((await owner.agent.get('/v1/tasks/MKT-1').expect(200)).body).toEqual({ ...first.body, updatedAt: expect.any(String) });
@@ -235,7 +237,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Alex Morgan' });
       expect(Object.keys(board[0]!).sort()).toEqual(
         [
-          'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'helperOf', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'parent', 'path', 'priority',
+          'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'helperOf', 'icon', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'parent', 'path', 'priority',
           'projectId', 'rank', 'recovered', 'reviewer', 'running', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
         ].sort(),
       );
@@ -260,7 +262,7 @@ describe('team keys, projects and tasks (e2e)', () => {
     });
 
     it('changes a task by rewriting its file; a stale baseVersion gets 409 with the current task', async () => {
-      const path = '/Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md';
+      const path = '/Marketing/Projects/Spring launch/Tasks/MKT-1 Draft launch emails.md';
       const before = textAt(workspaceId, path)!;
 
       const moved = await owner.agent.patch('/v1/tasks/MKT-1').send({ status: 'in_progress', baseVersion: 1 }).expect(200);
@@ -278,7 +280,7 @@ describe('team keys, projects and tasks (e2e)', () => {
 
       // A new title renames the file too.
       const retitled = await owner.agent.patch('/v1/tasks/MKT-1').send({ title: 'Draft the launch emails', baseVersion: 2 }).expect(200);
-      expect(retitled.body).toMatchObject({ version: 3, path: '/Marketing/projects/Spring launch/tasks/MKT-1 Draft the launch emails.md' });
+      expect(retitled.body).toMatchObject({ version: 3, path: '/Marketing/Projects/Spring launch/Tasks/MKT-1 Draft the launch emails.md' });
       expect(nodeAt(workspaceId, path)).toBeUndefined();
 
       // Ranks order a column: put MKT-1 before MKT-3.
@@ -326,12 +328,12 @@ describe('team keys, projects and tasks (e2e)', () => {
           { field: 'rank', from: 'a1', to: expect.any(String) },
         ],
       });
-      expect(textAt(workspaceId, '/Marketing/tasks/MKT-2 Plan the webinar.md')).not.toContain('Thursday');
+      expect(textAt(workspaceId, '/Marketing/Tasks/MKT-2 Plan the webinar.md')).not.toContain('Thursday');
     });
 
     it('indexes task files that anyone writes, and lists files it cannot read with an error', async () => {
       const token = await storageToken(owner.agent, workspaceId);
-      const tasksFolder = nodeAt(workspaceId, '/Marketing/projects/Spring launch/tasks')!;
+      const tasksFolder = nodeAt(workspaceId, '/Marketing/Projects/Spring launch/Tasks')!;
       const written = await writeFile(
         token,
         tasksFolder.id,
@@ -344,14 +346,14 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect((await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: 'After the gap' }).expect(201)).body.id).toBe('MKT-51');
 
       // A file that isn't a valid task stays listed, with an error (its title reads, line by line).
-      const teamTasks = nodeAt(workspaceId, '/Marketing/tasks')!;
+      const teamTasks = nodeAt(workspaceId, '/Marketing/Tasks')!;
       await writeFile(token, teamTasks.id, 'Notes.md', '---\ntitle: [unclosed\n---\nIdeas');
       const broken = await eventually(async () => (await tasksOf()).find((task) => String(task.path).endsWith('/Notes.md')));
       expect(broken).toMatchObject({ id: null, title: '[unclosed', status: 'todo', recovered: true, error: expect.stringMatching(/This task has no id/) });
       // A copy that claims an ID another file has is flagged.
       await writeFile(token, teamTasks.id, 'MKT-2 copy.md', '---\nid: MKT-2\ntitle: A copy\n---\n');
       const copy = await eventually(async () => (await tasksOf()).find((task) => String(task.path).endsWith('/MKT-2 copy.md')));
-      expect(copy!.error).toMatch(/MKT-2 is also the ID of \/Marketing\/tasks\/MKT-2 Plan the webinar\.md/);
+      expect(copy!.error).toMatch(/MKT-2 is also the ID of \/Marketing\/Tasks\/MKT-2 Plan the webinar\.md/);
       expect((await owner.agent.get('/v1/tasks/MKT-2').expect(200)).body.title).toBe('Plan the webinar');
 
       // Deleting a file takes it off the board.
@@ -362,11 +364,11 @@ describe('team keys, projects and tasks (e2e)', () => {
     it('follows renamed folders: a project rename renames its folder and keeps its tasks', async () => {
       const mark = t.storage.treeQueries.length;
       const renamed = await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'Summer launch', status: 'in_progress' }).expect(200);
-      expect(renamed.body).toMatchObject({ id: project.id, name: 'Summer launch', status: 'in_progress', path: '/Marketing/projects/Summer launch' });
-      expect(textAt(workspaceId, '/Marketing/projects/Summer launch/project.md')).toContain('name: Summer launch\nstatus: in_progress\n');
-      expect(nodeAt(workspaceId, '/Marketing/projects/Spring launch')).toBeUndefined();
+      expect(renamed.body).toMatchObject({ id: project.id, name: 'Summer launch', status: 'in_progress', path: '/Marketing/Projects/Summer launch' });
+      expect(textAt(workspaceId, '/Marketing/Projects/Summer launch/project.md')).toContain('name: Summer launch\nstatus: in_progress\n');
+      expect(nodeAt(workspaceId, '/Marketing/Projects/Spring launch')).toBeUndefined();
       expect(await idsOf(`?projectId=${project.id}`)).toEqual(['MKT-4', 'MKT-1']);
-      expect((await owner.agent.get('/v1/tasks/MKT-4').expect(200)).body.path).toBe('/Marketing/projects/Summer launch/tasks/MKT-4 Design the banner.md');
+      expect((await owner.agent.get('/v1/tasks/MKT-4').expect(200)).body.path).toBe('/Marketing/Projects/Summer launch/Tasks/MKT-4 Design the banner.md');
       expect(renamed.body.progress).toEqual({ done: 0, total: 2 });
 
       // Renaming the team folder moves every path in it (from the folder's change event).
@@ -375,7 +377,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         const paths = (await tasksOf(`?teamId=${marketing.id}`)).map((task) => String(task.path));
         return paths.length && paths.every((path) => path.startsWith('/Growth/')) ? true : undefined;
       });
-      expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.path).toBe('/Growth/projects/Summer launch');
+      expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.path).toBe('/Growth/Projects/Summer launch');
       // Each folder event read only that folder's subtree, never the whole tree.
       await eventually(async () => (t.storage.treeQueries.slice(mark).includes(`under=${project.nodeId}`) ? true : undefined));
       expect(t.storage.treeQueries.slice(mark)).toEqual(expect.arrayContaining([`under=${project.nodeId}`, `under=${marketing.rootId}`]));
@@ -441,7 +443,7 @@ describe('team keys, projects and tasks (e2e)', () => {
 
     // --- review fixes: the index -------------------------------------------------------------------
 
-    const generalTasks = () => nodeAt(workspaceId, '/General/tasks')!;
+    const generalTasks = () => nodeAt(workspaceId, '/General/Tasks')!;
     const indexService = async () => {
       const { TaskIndexService } = await import('../src/tasks/services/task-index.service.js');
       return t.app.get(TaskIndexService);
@@ -456,7 +458,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(listed).toMatchObject({ title: 'Huge', status: null, error: tooLarge });
       expect((await owner.agent.get('/v1/tasks/GEN-90').expect(200)).body).toMatchObject({ id: 'GEN-90', error: tooLarge, description: '' });
       const refused = await owner.agent.patch('/v1/tasks/GEN-90').send({ status: 'done' }).expect(400);
-      expect(refused.body.error.message).toBe("/General/tasks/GEN-90 Huge.md is larger than 512 KB, so Otterflo doesn't read it. Make it smaller.");
+      expect(refused.body.error.message).toBe("/General/Tasks/GEN-90 Huge.md is larger than 512 KB, so Otterflo doesn't read it. Make it smaller.");
 
       const folder = await storageCallJson(token, 'POST', '/v1/nodes', { parentId: general.rootId, name: 'Big plans', kind: 'folder' });
       await writeFile(token, folder.id, 'project.md', `---\nname: Big plans\n---\n${big}`);
@@ -479,14 +481,14 @@ describe('team keys, projects and tasks (e2e)', () => {
 
     it("keeps the team's own folders, tasks and projects, out of project names", async () => {
       const refused = await owner.agent.post(`/v1/workspaces/${workspaceId}/projects`).send({ teamId: general.id, name: 'Tasks' }).expect(400);
-      expect(refused.body.error.message).toBe(`"Tasks" isn't a project name: tasks and projects are the team's own folders. Pick another name.`);
+      expect(refused.body.error.message).toBe(`"Tasks" isn't a project name: Tasks and Projects are the team's own folders. Pick another name.`);
       const projects = await owner.agent.post(`/v1/workspaces/${workspaceId}/projects`).send({ teamId: general.id, name: 'PROJECTS' }).expect(400);
-      expect(projects.body.error.message).toBe(`"PROJECTS" isn't a project name: tasks and projects are the team's own folders. Pick another name.`);
+      expect(projects.body.error.message).toBe(`"PROJECTS" isn't a project name: Tasks and Projects are the team's own folders. Pick another name.`);
       await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'tasks' }).expect(400);
       await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'Projects' }).expect(400);
       expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.name).toBe('Summer launch');
       // Nothing was made for them.
-      expect(nodeAt(workspaceId, '/General/projects')).toBeUndefined();
+      expect(nodeAt(workspaceId, '/General/Projects')).toBeUndefined();
     });
 
     it('ignores a change event older than the last one a row took', async () => {
@@ -495,7 +497,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       const index = await indexService();
       const stale = { seq: 1, workspaceId, nodeId: row.node_id, rootId: row.root_id, parentId: null, nodeKind: 'file' as const, version: row.version };
       await index.applyEvent({ ...stale, kind: 'delete', path: row.path });
-      await index.applyEvent({ ...stale, kind: 'move', path: '/General/Old place/tasks/GEN-91 Nul.md' });
+      await index.applyEvent({ ...stale, kind: 'move', path: '/General/Old place/Tasks/GEN-91 Nul.md' });
       expect((await t.db.query(`SELECT path FROM task_index WHERE node_id = $1`, [row.node_id])).rows).toEqual([{ path: row.path }]);
     });
 

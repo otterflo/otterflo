@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { personKey } from "@/lib/person-storage";
 import { isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { addRecent } from "./search-state";
 
@@ -8,7 +9,7 @@ import { addRecent } from "./search-state";
  */
 
 const MAX_RECENT = 5;
-const keyFor = (workspaceId: string) => `otterflo.search.recent.${workspaceId}`;
+const keyFor = (workspaceId: string) => personKey(`otterflo.search.recent.${workspaceId}`);
 
 type Listener = () => void;
 

@@ -40,8 +40,8 @@ const CHIPS = [
 ].join("\n\n");
 
 const FALLBACKS =
-  "It's MKT-1, in `/Marketing/tasks/MKT-1 Find 10 social media videos for marketing inspiration.md`. " +
-  "The project is `/Marketing/projects/Spring launch`, its design `/Marketing/projects/Spring launch/Social posts`, and the plan `/Marketing/campaigns/Launch plan.md`.";
+  "It's MKT-1, in `/Marketing/Tasks/MKT-1 Find 10 social media videos for marketing inspiration.md`. " +
+  "The project is `/Marketing/Projects/Spring launch`, its design `/Marketing/Projects/Spring launch/Social posts`, and the plan `/Marketing/campaigns/Launch plan.md`.";
 
 const MISSING =
   `[MKT-404 Gone](${URLS.missing}) and [Old notes.md](${URLS.missingFile}) aren't there, so they stay links. ` +

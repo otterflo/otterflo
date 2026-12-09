@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { PAGE_HEADER_GROUP, PageHeaderIcon } from "@/features/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -31,11 +33,13 @@ import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-stora
 import { descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
 import { useOpenItem } from "@/shell/use-open-item";
 import { fileTextQuery } from "@/features/files/content";
-import { Markdown } from "@/lib/markdown";
+import { FilePage } from "@/features/files/editor/file-page";
+import { TitleInput } from "@/features/files/editor/task-file-body";
+import { useCanWrite } from "@/features/files/use-teams";
 import { errorMessage } from "./api";
 import { formatDay } from "./format";
 import { ListView } from "./list-view";
-import { bodyAfterBlurb, projectBlurb, ProjectFiles, splitFrontMatter } from "./project-files";
+import { projectBlurb, ProjectFiles, splitFrontMatter } from "./project-files";
 import { ProjectProblemBanner } from "./project-problem";
 import { projectsQuery, tasksQuery, useUpdateProject } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, useTaskTeams } from "./task-bits";
@@ -53,7 +57,11 @@ const projectStatusLabels: Record<ProjectStatus, string> = {
   canceled: "Canceled",
 };
 
-/** A project (W15): its header with lead, target and progress, then Overview, Tasks and Files. */
+/**
+ * A project (W15): its header with icon, name, lead, target and progress, then Overview, Tasks and
+ * Files. The name and the icon change in place; Overview is its project.md in Home's editor
+ * (features/files/editor/file-page.tsx), and a file picked in Files opens in the same editor.
+ */
 export function ProjectPage() {
   const { workspace } = useActiveWorkspace();
   const params = useParams({ strict: false }) as { project: string };
@@ -75,7 +83,7 @@ export function ProjectPage() {
       <EmptyState
         icon={<ProjectIcon className="size-[18px]" />}
         title="This project isn't here"
-        note={projects.isError ? errorMessage(projects.error) : "It may have been renamed into another team, or you aren't in its team."}
+        note={projects.isError ? errorMessage(projects.error) : "It may have moved to another teamspace, or you aren't in its teamspace."}
       />
     );
   }
@@ -105,6 +113,9 @@ function ProjectView({ project }: { project: Project }) {
   const blurb = parts ? projectBlurb(parts.body) : null;
 
   const folder = nodeAtPath(tree, project.path);
+  // Who can write the project's folder can rename it and change its icon (the server checks too).
+  const canWrite = useCanWrite();
+  const canEdit = folder ? canWrite(folder.rootId, folder.id) : false;
   const fileCount = useMemo(
     () => (folder ? descendantIds(tree, folder.id).filter((id) => tree.nodes.get(id)?.kind === "file").length : null),
     [tree, folder],
@@ -124,6 +135,24 @@ function ProjectView({ project }: { project: Project }) {
 
   // Where a file or a folder opens from Tasks (shell/open-item.ts): in Files, a design in Design.
   const openInFiles = (nodeId: string) => opener.openNode(nodeId);
+
+  // Overview, Tasks and Files; on Overview, project.md's controls at the right (FilePage's bar).
+  const tabsRow = (controls: ReactNode) => (
+    <div className="flex shrink-0 items-center gap-2 border-b border-border pt-3 pr-3 pl-6">
+      <Tabs value={tab} onValueChange={(value) => setTab(value as ProjectTab)} className="min-w-0 flex-1">
+        <TabsList variant="line" className="h-9 border-b-0 group-data-horizontal/tabs:h-9 group-data-horizontal/tabs:border-b-0">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="tasks">
+            Tasks {tasks.data ? <span className="text-xs font-normal text-muted-foreground">{taskCount}</span> : null}
+          </TabsTrigger>
+          <TabsTrigger value="files">
+            Files {fileCount !== null ? <span className="text-xs font-normal text-muted-foreground">{fileCount}</span> : null}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {controls}
+    </div>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -198,10 +227,20 @@ function ProjectView({ project }: { project: Project }) {
         />
       </PageHeader>
 
-      <div className="flex shrink-0 flex-col gap-3 border-b border-border px-6 pt-5">
+      <div className={cn("flex shrink-0 flex-col gap-3 px-6 pt-5", PAGE_HEADER_GROUP)}>
         <div className="flex flex-col gap-1">
-          <h1 className="text-xl leading-7 font-semibold tracking-[-0.01em] text-foreground">{project.name}</h1>
-          {blurb ? <p className="text-sm text-muted-foreground">{blurb}</p> : null}
+          <PageHeaderIcon nodeId={project.nodeId} icon={project.icon} canEdit={canEdit} />
+          {/* The project's name is its folder's: a new name renames the folder. */}
+          <TitleInput
+            title={project.name}
+            label="Project name"
+            maxLength={100}
+            disabled={!canEdit || update.isPending}
+            onSave={(name) => update.mutate({ projectId: project.id, input: { name } })}
+            className="text-xl leading-7 font-semibold tracking-[-0.01em]"
+          />
+          {/* Overview edits project.md, its first paragraph too. */}
+          {blurb && tab !== "overview" ? <p className="text-sm text-muted-foreground">{blurb}</p> : null}
         </div>
         {project.error ? (
           <ProjectProblemBanner
@@ -220,19 +259,9 @@ function ProjectView({ project }: { project: Project }) {
             inProgress={inProgress}
           />
         </div>
-        <Tabs value={tab} onValueChange={(value) => setTab(value as ProjectTab)}>
-          <TabsList variant="line" className="h-9 border-b-0 group-data-horizontal/tabs:h-9 group-data-horizontal/tabs:border-b-0">
-            <TabsTrigger value="overview">Overview</TabsTrigger>
-            <TabsTrigger value="tasks">
-              Tasks {tasks.data ? <span className="text-xs font-normal text-muted-foreground">{taskCount}</span> : null}
-            </TabsTrigger>
-            <TabsTrigger value="files">
-              Files {fileCount !== null ? <span className="text-xs font-normal text-muted-foreground">{fileCount}</span> : null}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
       </div>
 
+      {tab !== "overview" ? tabsRow(null) : null}
       {tab === "files" ? (
         <ProjectFiles
           project={project}
@@ -266,29 +295,13 @@ function ProjectView({ project }: { project: Project }) {
           )}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="flex max-w-[680px] flex-col gap-4 px-6 pt-5 pb-10">
-            {!projectFile ? (
-              <p className="text-sm text-muted-foreground">There's no project.md in {project.path}.</p>
-            ) : brief.isPending ? (
-              <div className="flex flex-col gap-2">
-                <Skeleton className="h-3 w-72" />
-                <Skeleton className="h-3 w-64" />
-              </div>
-            ) : parts && parts.body.trim() ? (
-              <Markdown text={bodyAfterBlurb(parts.body)} className="max-w-[600px]" />
-            ) : (
-              <p className="text-sm text-muted-foreground">Say what this project is for, what done means and what agents should know, in project.md.</p>
-            )}
-            {projectFile ? (
-              <div>
-                <Button size="sm" variant="outline" onClick={() => openInFiles(projectFile.id)}>
-                  Edit project.md
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        </div>
+        // project.md in Home's editor: the tabs are its bar, with its save state and Markdown switch.
+        <FilePage
+          nodeId={projectFile?.id}
+          bar={tabsRow}
+          iconButton={false}
+          missing={<p className="px-6 pt-5 text-sm text-muted-foreground">There's no project.md in {project.path}.</p>}
+        />
       )}
     </div>
   );

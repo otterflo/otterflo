@@ -316,7 +316,7 @@ export function CreateWorkspacePage() {
   );
 }
 
-/** One numbered step: a 22px marker (indigo while open, a check when done) and its content. */
+/** One numbered step: a 22px marker (blue while open, a check when done) and its content. */
 function Step({
   marker,
   active = true,

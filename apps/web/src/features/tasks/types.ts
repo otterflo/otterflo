@@ -12,7 +12,7 @@ export type { RunStatus, TaskPriority, TaskStatus };
 export type ProjectStatus = "backlog" | "planned" | "in_progress" | "paused" | "completed" | "canceled";
 
 /** How much a run may do without asking. */
-export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+export type RunMode = "ask_before_changes" | "accept_edits" | "auto" | "full_access";
 
 /** Where a coding agent runs. The built-in agent always runs on the server's own runner and takes none. */
 /** `mac`: the person's own Mac, with their own Claude Code (contracts/remote-runners.md, "A person's Mac"). */
@@ -58,6 +58,8 @@ export interface TaskSummary {
   /** `MKT-12`. Null only for a file without an ID (see `error`). */
   id: string | null;
   title: string;
+  /** The task's own icon (front matter `icon`: contracts/icons-and-design-links.md), or null. Older servers leave it out. */
+  icon?: string | null;
   status: TaskStatus | null;
   priority: TaskPriority | null;
   assignee: Ref | null;
@@ -115,6 +117,8 @@ export interface Project {
   /** The project's folder, such as `/Marketing/Spring launch`. */
   path: string;
   nodeId: string | null;
+  /** The project's own icon (project.md's `icon`), or null. Older servers leave it out. */
+  icon?: string | null;
   /** `done` counts tasks in Done; `total` every task but canceled ones. */
   progress: { done: number; total: number };
   error: string | null;

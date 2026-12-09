@@ -611,10 +611,11 @@ impl Workspace {
     /// Hands a committed change to the rooms and the people list.
     async fn dispatch(&self, state: &AppState, event: Arc<Event>) {
         let rooms = self.rooms();
-        // A folder deleted or moved to another root takes the files inside with it, with no
-        // event of their own: every room checks its file again.
+        // A folder deleted or moved takes the files inside with it, with no event of their own:
+        // every room checks its file again. A move inside one root counts too, since it can take
+        // a file out of an item shared with someone (`contracts/person-shares.md`).
         let wide = event.node_kind == NodeKind::Folder
-            && (event.kind == ChangeKind::Delete || event.from_root_id.is_some());
+            && matches!(event.kind, ChangeKind::Delete | ChangeKind::Move);
         // A move or a delete is never lost: the room is told to look its file up again, by a
         // flag it checks on every tick when its inbox is full. A room too busy to take a new
         // version within the wait misses it; it reaches the room anyway, as the conflict on its

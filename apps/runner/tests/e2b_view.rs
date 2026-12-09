@@ -538,6 +538,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
             run_file: None,
             workspace_map: Some(format!("# Acme\n\n- {folder}: where this task's run works\n")),
             agent_files: None,
+            skills: None,
             session: None,
             images: Vec::new(),
             swarm: None,

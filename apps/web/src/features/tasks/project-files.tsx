@@ -1,31 +1,26 @@
-import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { Tree, TreeAgentDot, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
-import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
-import { fileTextQuery } from "@/features/files/content";
 import { displayName, fileRole } from "@/features/files/display-name";
+import { FilePage } from "@/features/files/editor/file-page";
 import { FolderIcon } from "@/features/files/file-icon";
 import { NodeIcon } from "@/features/files/node-icon";
-import { fileKind } from "@/features/files/file-kinds";
 import { useFilesState } from "@/features/files/files-store";
 import { useOpenItem } from "@/shell/use-open-item";
 import { showsAgentEdit } from "@/features/files/review";
-import { Markdown } from "@/lib/markdown";
-import { authorLabel } from "@/lib/storage/authors";
-import { folderLabel, formatDay } from "./format";
+import { folderLabel } from "./format";
 import type { Project, TaskSummary } from "./types";
 
 /*
  * A project's files (W15, Files tab): the explorer's rows on the project's folder at the left,
- * the file in view at the right. Task files show their status instead of a file icon.
+ * the file in view at the right, in Home's editor. Task files show their status instead of a file icon.
  */
 
 /** `project.md` front matter and body. */
@@ -37,13 +32,6 @@ export function splitFrontMatter(text: string): { front: string | null; body: st
 /** A project's one line of purpose: the first paragraph of `project.md`'s body. */
 export function projectBlurb(body: string): string | null {
   return blurbBlock(body)?.text ?? null;
-}
-
-/** The body without its first paragraph, when that paragraph is the blurb a header shows already. */
-export function bodyAfterBlurb(body: string): string {
-  const blurb = blurbBlock(body);
-  if (!blurb || blurb.index !== 0) return body;
-  return body.split(/\n\s*\n/).slice(1).join("\n\n");
 }
 
 function blurbBlock(body: string): { text: string; index: number } | null {
@@ -173,9 +161,10 @@ export function ProjectFiles({
           })}
         </Tree>
       </div>
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* The file in Home's editor, as Home shows it: edited in place, saved the same way. */}
         {selected && selected.kind === "file" ? (
-          <FilePreview node={selected} onEdit={() => openInFiles(selected)} />
+          <FilePage nodeId={selected.id} />
         ) : (
           <p className="p-6 text-sm text-muted-foreground">Pick a file to see it here.</p>
         )}
@@ -217,53 +206,4 @@ function projectRows(tree: TreeState, folderId: string, open: ReadonlySet<string
   };
   visit(folderId, 0);
   return rows;
-}
-
-/** The file in view (W15): its name, who changed it last, then a Markdown or text preview. */
-function FilePreview({ node, onEdit }: { node: TreeNode; onEdit: () => void }) {
-  const { workspace } = useActiveWorkspace();
-  const session = useWorkspaceStorage();
-  const kind = fileKind(node.name, node.mediaType);
-  const readable = kind === "markdown" || kind === "text" || kind === "csv" || kind === "tsv";
-  const text = useQuery({
-    ...fileTextQuery(session?.storage as NonNullable<typeof session>["storage"], workspace.id, node.id, node.version ?? null),
-    enabled: Boolean(session) && readable,
-  });
-  const parts = useMemo(() => (text.data ? splitFrontMatter(text.data.text) : null), [text.data]);
-  const by = node.updatedBy;
-  return (
-    <div className="flex flex-col gap-4 px-6 pt-3 pb-10">
-      <div className="flex h-8 items-center gap-2">
-        <span className="truncate text-sm font-medium text-foreground">{node.name}</span>
-        <span className="truncate text-xs text-muted-foreground">
-          {authorLabel(by)} · {formatDay(node.updatedAt.slice(0, 10))}
-        </span>
-        <span className="flex-1" />
-        <Button size="sm" variant="outline" onClick={onEdit}>
-          Edit
-        </Button>
-      </div>
-      {!readable ? (
-        <p className="text-sm text-muted-foreground">Open it in Files to see it.</p>
-      ) : text.isPending ? (
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-3 w-64" />
-          <Skeleton className="h-3 w-80" />
-        </div>
-      ) : text.isError || !parts ? (
-        <p className="text-sm text-muted-foreground">Couldn't open the file.</p>
-      ) : kind === "markdown" ? (
-        <div className="flex max-w-[600px] flex-col gap-4">
-          {parts.front !== null ? (
-            <pre className="overflow-x-auto rounded-lg border border-border bg-muted px-3.5 py-3 font-mono text-xs leading-5 text-foreground">
-              {parts.front}
-            </pre>
-          ) : null}
-          <Markdown text={parts.body} />
-        </div>
-      ) : (
-        <pre className="max-w-full overflow-x-auto font-mono text-xs leading-5 whitespace-pre text-foreground">{text.data?.text}</pre>
-      )}
-    </div>
-  );
 }

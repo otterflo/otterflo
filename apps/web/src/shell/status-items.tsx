@@ -1,158 +1,91 @@
-import { useNavigate } from "@tanstack/react-router";
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { StatusItem } from "@otterflo/ui/components/status-bar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import {
-  AlertCircleIcon,
-  ArrowReloadHorizontalIcon,
-  CloudOffIcon,
-  CloudSavingDone01Icon,
-  HugeiconsIcon,
-} from "@otterflo/ui/lib/icons";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { authorLabel, firstName } from "@/lib/storage/authors";
+import { AlertCircleIcon, ArrowReloadHorizontalIcon, CloudOffIcon } from "@otterflo/ui/lib/icons";
 import { useTreeSyncStatus } from "@/lib/storage/workspace-storage";
-import { at } from "@/lib/links";
 import { LivePresenceStatus } from "@/features/live/presence-status";
-import type { AgentActivityEntry } from "./runtime/agent-activity";
-import { useAgentActivity, useSyncActivity } from "./runtime/workspace-runtime";
+import { useSyncActivity } from "./runtime/workspace-runtime";
+import { StatusIcon } from "./status-icon";
 
 /*
- * The status bar's items (W04). Each renders nothing when it has nothing to say, so the bar
- * reads "All files synced" on a quiet day and grows only for exceptions.
+ * The status items (W04), now in the footer row, left of help, or at the bottom of the
+ * activity bar while the side panel is hidden (2026-12-08: there's no status bar). Each is a
+ * small icon with its words in the tooltip, and renders nothing when it has nothing to say: all
+ * files synced shows nothing at all.
  */
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** File sync: synced, syncing N files, N files didn't sync, reconnecting. */
-export function SyncStatus() {
-  const tree = useTreeSyncStatus();
-  const sync = useSyncActivity();
+/** What file sync has to say, or null while every file is synced. */
+export type SyncState =
+  | { kind: "failed"; count: number }
+  | { kind: "syncing"; count: number }
+  | { kind: "unreachable" }
+  | { kind: "loading" }
+  | { kind: "offline" }
+  | null;
 
-  if (sync.failed.length > 0) {
-    const count = sync.failed.length;
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <StatusItem
-              tone="destructive"
-              render={<button type="button" />}
-              onClick={() => {
-                for (const task of sync.failed) task.retry?.();
-              }}
-            />
-          }
-        >
-          <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden />
-          {plural(count, "file didn't sync", "files didn't sync")}
-        </TooltipTrigger>
-        <TooltipContent side="top">Try again</TooltipContent>
-      </Tooltip>
-    );
-  }
-  if (sync.running > 0) {
-    return (
-      <StatusItem>
-        <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.75} aria-hidden />
-        Syncing {plural(sync.running, "file", "files")}
-      </StatusItem>
-    );
-  }
-  if (tree.status === "error") {
-    return (
-      <StatusItem tone="destructive">
-        <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden />
-        Can't reach file storage
-      </StatusItem>
-    );
-  }
-  if (tree.status === "loading" || tree.status === "idle" || tree.feed === "connecting") {
-    return (
-      <StatusItem>
-        <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.75} aria-hidden />
-        Loading files
-      </StatusItem>
-    );
-  }
-  if (tree.feed === "reconnecting") {
-    return (
-      <StatusItem>
-        <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.75} aria-hidden />
-        Offline, reconnecting
-      </StatusItem>
-    );
-  }
-  return (
-    <StatusItem>
-      <HugeiconsIcon icon={CloudSavingDone01Icon} strokeWidth={1.75} aria-hidden />
-      All files synced
-    </StatusItem>
-  );
-}
-
-/**
- * The runner that reaches the company's own tools (green dot and name). Runners aren't served
- * by the API yet, so this shows nothing.
- */
-export function RunnerStatus() {
+/** The sync state from the tree's status and the writes in flight; null is all synced. */
+export function syncState(
+  tree: { status: string; feed?: string },
+  sync: { failed: readonly unknown[]; running: number },
+): SyncState {
+  if (sync.failed.length > 0) return { kind: "failed", count: sync.failed.length };
+  if (sync.running > 0) return { kind: "syncing", count: sync.running };
+  if (tree.status === "error") return { kind: "unreachable" };
+  if (tree.status === "loading" || tree.status === "idle" || tree.feed === "connecting") return { kind: "loading" };
+  if (tree.feed === "reconnecting") return { kind: "offline" };
   return null;
 }
 
-/**
- * Agents at work (W04, W24): the halftone sea and "Claude Code for Alex", or "2 agents for Alex",
- * in indigo. A run waiting for the person's answer comes first (W06): it keeps its sea, and
- * "Claude Code is waiting for you" is amber, as in the Running list; it opens the Inbox.
- */
-export function AgentStatus() {
-  const { agents } = useAgentActivity();
-  const { me } = useActiveWorkspace();
-  const navigate = useNavigate();
-  return <AgentStatusView agents={agents} viewerId={me.user.id} onOpenInbox={() => void navigate(at.inbox())} />;
+/** The words for a sync state, as the tooltip says them. */
+export function syncLabel(state: NonNullable<SyncState>): string {
+  switch (state.kind) {
+    case "failed":
+      return `${plural(state.count, "file didn't sync", "files didn't sync")}. Try again`;
+    case "syncing":
+      return `Syncing ${plural(state.count, "file", "files")}`;
+    case "unreachable":
+      return "Can't reach file storage";
+    case "loading":
+      return "Loading files";
+    case "offline":
+      return "Offline, reconnecting";
+  }
 }
 
-/** What AgentStatus shows, from the agents at work: no data of its own, so the dev gallery can draw it. */
-export function AgentStatusView({
-  agents,
-  viewerId,
-  onOpenInbox,
-}: {
-  agents: readonly Pick<AgentActivityEntry, "agent" | "userId" | "userName" | "waiting">[];
-  viewerId: string;
-  onOpenInbox: () => void;
-}) {
-  const waiting = agents.find((entry) => entry.waiting && entry.userId === viewerId);
-  if (waiting) {
-    return (
-      <Tooltip>
-        <TooltipTrigger render={<StatusItem tone="warning" render={<button type="button" />} onClick={onOpenInbox} />}>
-          <HalftoneSea state="working" size="row" />
-          {waiting.agent.name} is waiting for you
-        </TooltipTrigger>
-        <TooltipContent side="top">Open the Inbox</TooltipContent>
-      </Tooltip>
-    );
-  }
-  const first = agents[0];
-  if (!first) return null;
-  const onePerson = agents.length > 1 && agents.every((entry) => entry.userName === first.userName);
-  const label = onePerson
-    ? `${agents.length} agents for ${firstName(first.userName)}`
-    : authorLabel({ name: first.userName, agent: first.agent });
+/** File sync, while it isn't all synced: syncing, loading, offline, or files that didn't sync (click: try again). */
+export function SyncStatus() {
+  const tree = useTreeSyncStatus();
+  const sync = useSyncActivity();
   return (
-    <StatusItem tone="working">
-      <HalftoneSea state="working" size="row" label="Working" />
-      {label}
-      {agents.length > 1 && !onePerson ? <span className="text-muted-foreground">+{agents.length - 1}</span> : null}
-    </StatusItem>
+    <SyncStatusView
+      state={syncState(tree, sync)}
+      onRetry={() => {
+        for (const task of sync.failed) task.retry?.();
+      }}
+    />
   );
 }
 
+/** What SyncStatus draws, from its state alone, so the dev gallery and tests can draw each. */
+export function SyncStatusView({ state, onRetry }: { state: SyncState; onRetry?: () => void }) {
+  if (!state) return null;
+  const label = syncLabel(state);
+  switch (state.kind) {
+    case "failed":
+      return <StatusIcon icon={AlertCircleIcon} label={label} tone="destructive" onClick={onRetry} />;
+    case "unreachable":
+      return <StatusIcon icon={AlertCircleIcon} label={label} tone="destructive" />;
+    case "offline":
+      return <StatusIcon icon={CloudOffIcon} label={label} />;
+    default:
+      return <StatusIcon icon={ArrowReloadHorizontalIcon} label={label} spin />;
+  }
+}
+
 /**
- * Who else is here ("3 here", W143): everyone else in the workspace now, people and agents, as
- * tiny faces that open who's here (features/live). Nothing while you're alone or live is off.
+ * Who else is here (W143): everyone else in the workspace now, people and agents, as tiny faces
+ * that open who's here (features/live). Nothing while you're alone or live is off.
  */
 export function PresenceStatus() {
   return <LivePresenceStatus />;

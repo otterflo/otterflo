@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
@@ -35,7 +36,6 @@ import { AgentLogo } from "@/lib/agents";
 import type { WorkspaceRole } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import {
   agentSettingsQuery,
   modelProvidersQuery,
@@ -148,7 +148,7 @@ function HowCharged({ workspaceName }: { workspaceName: string }) {
     <section aria-label="How a run is charged" className="flex items-center gap-5 rounded-xl border border-border bg-sidebar px-4 py-3.5">
       <div aria-hidden className="flex shrink-0 items-center max-md:hidden">
         <span className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-background pr-2 pl-1 text-xs font-medium">
-          <AgentLogo agent={{ id: "otterflo" }} size={18} builtInMark="wand" />
+          <AgentLogo agent={{ id: "otterflo" }} size={18} builtInMark="sparkle" />
           One run
         </span>
         <svg width="40" height="84" viewBox="0 0 40 84" className="shrink-0">
@@ -335,7 +335,7 @@ function TeamsSection({ budgets, month, manager }: { budgets: readonly Budget[];
           {shown.map(({ id, name, team, budget }) => (
             <div key={id} role="row" className="flex min-h-11 shrink-0 items-center gap-4 border-b border-border px-3.5 py-1.5 last:border-b-0">
               <span role="cell" className="flex min-w-0 grow items-center gap-2.5">
-                <TeamSquare color={team?.color} icon={teamIconFor(team)} size={20} />
+                <TeamFolderSquare team={team} size={20} />
                 <span className="truncate text-sm font-medium">{name}</span>
               </span>
               <span role="cell" className="w-37.5 shrink-0">

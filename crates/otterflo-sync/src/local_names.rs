@@ -6,6 +6,10 @@
 //!   look-alike (`a:b.md` is `a꞉b.md` there); `Plain` (Linux and macOS) keeps names as they are.
 //! - [`LocalNames`]: the rules plus the aliases a mirror gave things that clash only in letter
 //!   case (`plan.md` is `plan (2).md` here), kept in `<root>/.otterflo-sync/local-names.json`.
+//! - [`TopFolders`]: the top of the folder, where Otterflo keeps names for its own folders
+//!   (`names.rs`, [`crate::names::KEPT_TOP_NAMES`]): the team `Favorites` is `Favorites (team)`
+//!   here. That comes first, then the rules: `/Favorites/a:b.md` is `Favorites (team)/a꞉b.md` on
+//!   Windows.
 //!
 //! The mapping, Windows side ([`to_local`] and [`to_storage`] undo each other for every name):
 //!
@@ -32,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::error::{Result, SyncError};
+use crate::shared::SHARED_FOLDER_NAME;
 
 /// Marks a look-alike that is in the name in Otterflo: U+2060, the word joiner. It is invisible
 /// and almost never typed.
@@ -105,6 +110,19 @@ impl NameRules {
             .map(|part| self.local_name(part))
             .collect::<Vec<_>>()
             .join("/")
+    }
+
+    /// A storage path as a path relative to a drive or workspace folder, `/` separated: its team
+    /// folder by the name it has there ([`crate::names::local_top_path`]: `Favorites (team)` for
+    /// the team `Favorites`), then name by name by these rules ([`Self::local_relative`]).
+    pub fn local_top_relative(self, storage_path: &str) -> String {
+        self.local_relative(&crate::names::local_top_path(storage_path))
+    }
+
+    /// [`Self::local_top_relative`] read back, given name by name. `None` for no names, an empty,
+    /// `.` or `..` one, or a path in Otterflo's own folders at the top (`Favorites/…`).
+    pub fn storage_top_relative(self, local_components: &[&str]) -> Option<String> {
+        crate::names::storage_top_path(&self.storage_relative(local_components)?)
     }
 
     /// The storage path (`/Marketing/a:b.md`) of a path relative to the folder, given name by
@@ -345,11 +363,49 @@ struct LocalNamesFile {
     aliases: BTreeMap<String, String>,
 }
 
-/// A mirror's names: its [`NameRules`] and the aliases it gave things that clash only in case.
+/// The top of a drive or workspace folder. Otterflo keeps some names there for its own folders
+/// ([`crate::names::KEPT_TOP_NAMES`]): a team folder named like one is `<name> (team)` here
+/// ([`crate::names::local_top_name`]), and the name itself is Otterflo's own folder, never
+/// synced; except Shared with you, which syncs what others share with this person.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TopFolders {
+    /// Something is shared with this person, so `Shared with you` here is Otterflo's Shared with
+    /// you (`/Shared with you/…`), which syncs.
+    pub shared_view: bool,
+    /// A team folder is named `Shared with you`, from before the name was kept, so `/Shared with
+    /// you/…` is that team's, `Shared with you (team)` here. Without one, `/Shared with you/…` is
+    /// always Otterflo's Shared with you, also once nothing is shared any more, so what was in it
+    /// can go.
+    pub team_named_shared: bool,
+}
+
+impl TopFolders {
+    /// The name a folder at the top has here, before the rules: `Favorites (team)` for the team
+    /// `Favorites`.
+    pub fn local_name(self, storage_name: &str) -> String {
+        if !self.team_named_shared && storage_name.eq_ignore_ascii_case(SHARED_FOLDER_NAME) {
+            return storage_name.to_string();
+        }
+        crate::names::local_top_name(storage_name)
+    }
+
+    /// The storage name of a name at the top here (after the rules), [`Self::local_name`] read
+    /// back. `None` for Otterflo's own folders (`Favorites`), which never sync.
+    pub fn storage_name(self, name: &str) -> Option<String> {
+        if self.shared_view && name.eq_ignore_ascii_case(SHARED_FOLDER_NAME) {
+            return Some(name.to_string());
+        }
+        crate::names::storage_top_name(name)
+    }
+}
+
+/// A mirror's names: its [`NameRules`], the top of the folder ([`TopFolders`]) and the aliases it
+/// gave things that clash only in case.
 #[derive(Debug, Clone)]
 pub struct LocalNames {
     rules: NameRules,
     ignores_case: bool,
+    top: TopFolders,
     /// Storage path (`/Marketing/plan.md`) → path relative to the folder (`Marketing/plan (2).md`).
     aliases: BTreeMap<String, String>,
     /// [`LocalNames::fold`] of each alias's local path → its storage path.
@@ -361,6 +417,7 @@ impl LocalNames {
         Self {
             rules,
             ignores_case,
+            top: TopFolders::default(),
             aliases: BTreeMap::new(),
             reverse: HashMap::new(),
         }
@@ -409,6 +466,14 @@ impl LocalNames {
 
     pub fn set_rules(&mut self, rules: NameRules) {
         self.rules = rules;
+    }
+
+    pub fn top(&self) -> TopFolders {
+        self.top
+    }
+
+    pub fn set_top(&mut self, top: TopFolders) {
+        self.top = top;
     }
 
     /// Whether the disk ignores letter case, so aliases are needed.
@@ -506,7 +571,8 @@ impl LocalNames {
     }
 
     /// Where a storage path is, relative to the folder: the alias of it or of the nearest folder
-    /// above it that has one, then the rules for the rest.
+    /// above it that has one, then the rules for the rest, its team folder by its name here
+    /// ([`TopFolders::local_name`]).
     pub fn local_relative(&self, storage_path: &str) -> String {
         let names: Vec<&str> = parts(storage_path).collect();
         if !self.aliases.is_empty() {
@@ -524,13 +590,18 @@ impl LocalNames {
         }
         names
             .iter()
-            .map(|name| self.rules.local_name(name))
+            .enumerate()
+            .map(|(at, name)| match at {
+                0 => self.rules.local_name(&self.top.local_name(name)),
+                _ => self.rules.local_name(name),
+            })
             .collect::<Vec<_>>()
             .join("/")
     }
 
     /// The storage path of a path relative to the folder, given name by name: [`Self::local_relative`]
-    /// read back. `None` for no names, or an empty, `.` or `..` one.
+    /// read back. `None` for no names, an empty, `.` or `..` one, or a path in Otterflo's own
+    /// folders at the top (`Favorites/…`).
     pub fn storage_path(&self, local_components: &[&str]) -> Option<String> {
         if !self.aliases.is_empty() {
             for end in (1..=local_components.len()).rev() {
@@ -543,18 +614,35 @@ impl LocalNames {
                 }
             }
         }
-        self.rules.storage_relative(local_components)
+        let path = self.rules.storage_relative(local_components)?;
+        let rest = path.trim_start_matches('/');
+        let (top, below) = rest.split_once('/').unwrap_or((rest, ""));
+        let top = self.top.storage_name(top)?;
+        Some(match below {
+            "" => format!("/{top}"),
+            below => format!("/{top}/{below}"),
+        })
     }
 
     /// The storage path of `name` found in the folder at `local_relative`'s parent, whose storage
-    /// path is `storage_parent` (`""` at the top): for walking a folder top down.
-    pub fn storage_child(&self, storage_parent: &str, local_relative: &str, name: &str) -> String {
+    /// path is `storage_parent` (`""` at the top): for walking a folder top down. `None` for
+    /// Otterflo's own folders at the top (`Favorites`), which never sync.
+    pub fn storage_child(
+        &self,
+        storage_parent: &str,
+        local_relative: &str,
+        name: &str,
+    ) -> Option<String> {
         if !self.aliases.is_empty()
             && let Some(storage) = self.aliased_to(local_relative)
         {
-            return storage.to_string();
+            return Some(storage.to_string());
         }
-        format!("{storage_parent}/{}", self.rules.storage_name(name))
+        let name = self.rules.storage_name(name);
+        if storage_parent.is_empty() {
+            return self.top.storage_name(&name).map(|top| format!("/{top}"));
+        }
+        Some(format!("{storage_parent}/{name}"))
     }
 }
 
@@ -765,6 +853,93 @@ mod tests {
     }
 
     #[test]
+    fn team_folders_named_like_otterflos_own_take_their_suffix_before_the_rules() {
+        let mut names = LocalNames::new(NameRules::Windows, true);
+        // The team `Favorites` is `Favorites (team)`; names in it follow Windows' rules.
+        assert_eq!(
+            names.local_relative("/Favorites/a:b.md"),
+            "Favorites (team)/a\u{A789}b.md"
+        );
+        assert_eq!(
+            names.storage_path(&["Favorites (team)", "a\u{A789}b.md"]),
+            Some("/Favorites/a:b.md".to_string())
+        );
+        assert_eq!(
+            names.storage_child("", "Favorites (team)", "Favorites (team)"),
+            Some("/Favorites".to_string())
+        );
+        // The rules come after: a team `Favorites.` is not Otterflo's `Favorites` on Windows,
+        // which would drop the dot.
+        assert_eq!(names.local_relative("/Favorites."), "Favorites\u{2024}");
+        assert_eq!(
+            names.storage_path(&["Favorites\u{2024}"]),
+            Some("/Favorites.".to_string())
+        );
+        assert_eq!(
+            names.local_relative("/Favorites (team)"),
+            "Favorites (team) (team)"
+        );
+        // Otterflo's own folders at the top never sync.
+        assert_eq!(names.storage_path(&["Favorites", "link.md"]), None);
+        assert_eq!(names.storage_child("", "Favorites", "Favorites"), None);
+        assert_eq!(names.storage_child("", "Skills", "Skills"), None);
+        // Below the top, those names are any names.
+        assert_eq!(
+            names.local_relative("/Marketing/Favorites"),
+            "Marketing/Favorites"
+        );
+        assert_eq!(
+            names.storage_child("/Marketing", "Marketing/Favorites", "Favorites"),
+            Some("/Marketing/Favorites".to_string())
+        );
+
+        // Shared with you keeps its name here, and syncs while something is shared.
+        assert_eq!(
+            names.local_relative("/Shared with you/Plan.md"),
+            "Shared with you/Plan.md"
+        );
+        assert_eq!(names.storage_path(&["Shared with you", "Plan.md"]), None);
+        names.set_top(TopFolders {
+            shared_view: true,
+            team_named_shared: false,
+        });
+        assert_eq!(
+            names.storage_path(&["Shared with you", "Plan.md"]),
+            Some("/Shared with you/Plan.md".to_string())
+        );
+        assert_eq!(
+            names.storage_child("", "Shared with you", "Shared with you"),
+            Some("/Shared with you".to_string())
+        );
+        // A team folder of that name from before keeps the path, suffixed here.
+        names.set_top(TopFolders {
+            shared_view: false,
+            team_named_shared: true,
+        });
+        assert_eq!(
+            names.local_relative("/Shared with you/Plan.md"),
+            "Shared with you (team)/Plan.md"
+        );
+        assert_eq!(
+            names.storage_path(&["Shared with you (team)", "Plan.md"]),
+            Some("/Shared with you/Plan.md".to_string())
+        );
+
+        // Without a mirror: always the suffix, then the rules.
+        let rules = NameRules::Windows;
+        assert_eq!(
+            rules.local_top_relative("/Favorites/CON.md"),
+            "Favorites (team)/\u{FF23}ON.md"
+        );
+        assert_eq!(
+            rules.storage_top_relative(&["Favorites (team)", "\u{FF23}ON.md"]),
+            Some("/Favorites/CON.md".to_string())
+        );
+        assert_eq!(rules.storage_top_relative(&["Favorites", "x.md"]), None);
+        assert_eq!(rules.local_top_relative("/"), "");
+    }
+
+    #[test]
     fn numbered_names_keep_the_extension() {
         let plain = NameRules::Plain;
         assert_eq!(numbered_name("plan.md", 2, plain), "plan (2).md");
@@ -816,12 +991,16 @@ mod tests {
             Some("/Team/plan.md".to_string())
         );
         assert_eq!(
-            names.storage_child("/Team", "Team/plan (2).md", "plan (2).md"),
-            "/Team/plan.md"
+            names
+                .storage_child("/Team", "Team/plan (2).md", "plan (2).md")
+                .as_deref(),
+            Some("/Team/plan.md")
         );
         assert_eq!(
-            names.storage_child("/Team", "Team/a\u{A789}", "a\u{A789}"),
-            "/Team/a:"
+            names
+                .storage_child("/Team", "Team/a\u{A789}", "a\u{A789}")
+                .as_deref(),
+            Some("/Team/a:")
         );
         assert_eq!(names.aliased_to("team/docs (2)"), Some("/Team/docs"));
 

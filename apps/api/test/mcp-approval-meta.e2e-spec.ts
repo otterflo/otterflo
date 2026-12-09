@@ -37,10 +37,10 @@ describe('why a held MCP call did not run (e2e)', () => {
     t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
-  /** The built-in agent's task run, started, with an MCP client on its run token. */
+  /** The built-in agent's task run, started in Ask before changes (so write_file asks), with an MCP client on its run token. */
   const startedRun = async () => {
     const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: `Task ${randomUUID().slice(0, 6)}` }).expect(201)).body.id;
-    const run = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+    const run = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', mode: 'ask_before_changes' }).expect(201)).body;
     await emit(run.id, 'run.started', { run });
     await eventually(async () => ((await alex.agent.get(`/v1/runs/${run.id}`).expect(200)).body.status === 'running' ? true : undefined));
     const client = new Client({ name: 'otterflo-agent', version: '1' });

@@ -29,6 +29,7 @@ import { inFlightSections, runsByPlace, type InFlightSections, type PlaceGroup }
 import { leadsProgress, liveLeads, liveRuns } from "./in-flight-live";
 import { isHiddenHelper, type Helper, type InFlightLead, type InFlightPullRequest } from "./types";
 import { goingCount, needsYouCount, needsYouText, placesLine, poolLine, waitingLine } from "./words";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * In flight ("In flight"): one page per person, beside the Inbox, with everything their agents
@@ -60,7 +61,7 @@ function CardRow({ card, logoFor, onOpen }: { card: Approval; logoFor: LogoFor; 
   const where = card.run?.taskId ?? (card.lead?.title ? `for ${agentDisplayName(card.lead.agent)}` : null);
   return (
     <li className="flex h-11 items-center gap-3 border-b border-border px-4">
-      <AgentLogo agent={logoFor(agentId)} size={20} builtInMark="wand" />
+      <AgentLogo agent={logoFor(agentId)} size={20} builtInMark="sparkle" />
       <button type="button" onClick={() => onOpen(card)} className="min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none hover:underline focus-visible:underline">
         {approvalLabel(card)}
       </button>
@@ -158,7 +159,7 @@ function PlaceBlock({ group, logoFor, onOpenRun }: { group: PlaceGroup; logoFor:
       <ul className="flex flex-col pb-1.5">
         {group.runs.map((run) => (
           <li key={run.id} className="flex h-9 items-center gap-3 pr-4 pl-9.5">
-            <AgentLogo agent={logoFor(run.agent.id)} size={18} builtInMark="wand" />
+            <AgentLogo agent={logoFor(run.agent.id)} size={18} builtInMark="sparkle" />
             <button type="button" onClick={() => onOpenRun(run)} className="min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none hover:underline focus-visible:underline">
               {run.target.taskId ? <span className="text-muted-foreground tabular-nums">{run.target.taskId} </span> : null}
               {run.title}
@@ -301,10 +302,11 @@ export function InFlightPage() {
   };
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         <HugeiconsIcon icon={AirplaneTakeOff01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-muted-foreground" />
         <h1 className="text-sm font-semibold">In flight</h1>
-        <span className="truncate text-xs text-muted-foreground">Everything your agents are carrying, across chats, tasks and places</span>
+        <span className="flex-1 truncate text-xs text-muted-foreground">Everything your agents are carrying, across chats, tasks and places</span>
+        <WindowControlsSlot />
       </header>
       {inFlight.isError ? (
         <p className="px-4 py-3 text-xs text-muted-foreground">Can't load what's in flight.</p>

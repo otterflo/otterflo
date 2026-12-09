@@ -157,7 +157,7 @@ pub fn check(path: &Path, cx: &Context) -> Result<Fit, Refusal> {
     let mut merge = false;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if is_never_synced_name(&name) || name == ".otterflo" || name.eq_ignore_ascii_case("CLAUDE.md") || name.eq_ignore_ascii_case("AGENTS.md") {
+        if is_never_synced_name(&name) || name == ".otterflo" || name.eq_ignore_ascii_case("CLAUDE.md") || name.eq_ignore_ascii_case("AGENTS.md") || name.eq_ignore_ascii_case("MEMORY.md") {
             continue;
         }
         let is_team_folder = entry.file_type().is_ok_and(|kind| kind.is_dir()) && cx.team_folders.iter().any(|team| team.eq_ignore_ascii_case(&name));

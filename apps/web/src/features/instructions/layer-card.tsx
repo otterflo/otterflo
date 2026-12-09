@@ -116,7 +116,7 @@ export function LayerCard({
                 setDraft(null);
               }
             }}
-            className="max-h-[420px] min-h-[160px] border-none bg-transparent px-1.5 font-mono text-[13px] leading-5 focus-visible:border-none"
+            className="max-h-[420px] min-h-[160px] border-none bg-transparent px-1.5 font-mono text-sm leading-5 focus-visible:border-none"
           />
           <div className="flex items-center gap-2 px-1">
             <span className={cn("text-xs tabular-nums", count.over ? "font-medium text-destructive" : "text-muted-foreground")}>{count.text}</span>
@@ -130,7 +130,7 @@ export function LayerCard({
           </div>
         </div>
       ) : layer.content.trim() ? (
-        <pre className="max-h-[260px] overflow-auto px-3.5 py-3 font-mono text-[13px] leading-5 whitespace-pre-wrap text-foreground">{layer.content}</pre>
+        <pre className="max-h-[260px] overflow-auto px-3.5 py-3 font-mono text-sm leading-5 whitespace-pre-wrap text-foreground">{layer.content}</pre>
       ) : (
         <p className="px-3.5 py-3 text-sm text-muted-foreground">{EMPTY[scope]}</p>
       )}

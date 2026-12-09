@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_KIT_PATH, isBrandKitFolder, kitFilePath, kitLogos, kitPathOf } from "../kit-folder";
+import { DEFAULT_KIT_PATH, isBrandKitFolder, kitFilePath, kitLogos, kitPathOf, nearestKitPath } from "../kit-folder";
 
 describe("brand kit folders", () => {
   it("knows the workspace's kit and any folder with tokens.json", () => {
@@ -25,5 +25,16 @@ describe("brand kit folders", () => {
     expect(kitFilePath("/General/Company/brand/", "logos/mark.svg")).toBe("/General/Company/brand/logos/mark.svg");
     expect(kitFilePath("/General/Company/brand", "../secret.md")).toBeNull();
     expect(kitFilePath("/General/Company/brand", "")).toBeNull();
+  });
+});
+
+describe("nearestKitPath", () => {
+  const kits = new Set(["/Fernway/brand", "/Coppervale/Projects/Website refresh/brand"]);
+  const hasTokens = (path: string) => kits.has(path);
+
+  it("takes a project's own kit, else its teamspace's, else the workspace's", () => {
+    expect(nearestKitPath("/Coppervale/Projects/Website refresh", hasTokens)).toBe("/Coppervale/Projects/Website refresh/brand");
+    expect(nearestKitPath("/Fernway/Projects/Spring launch", hasTokens)).toBe("/Fernway/brand");
+    expect(nearestKitPath("/Studio/docs", hasTokens)).toBe("/General/Company/brand");
   });
 });

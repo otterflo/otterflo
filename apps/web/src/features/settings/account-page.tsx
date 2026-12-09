@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import {
@@ -23,11 +23,12 @@ import { api } from "@/lib/api";
 import { authProvidersQuery, queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authClient } from "@/lib/auth/auth-client";
-import { GoogleMark } from "@/features/auth/auth-layout";
+import { GoogleMark, MicrosoftMark } from "@/features/auth/auth-layout";
 import { DesktopAppLinks, GetDesktopAppButton, useDesktopAppOffer } from "@/features/desktop/get-mac-app";
 import { ColorThemeRow } from "./color-theme-picker";
-import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
+import { AuthError, authCall, connectProblem, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
+import { usePreviewTabs } from "@/features/files/preview-tabs";
 
 const accountKeys = {
   accounts: ["account", "accounts"] as const,
@@ -41,9 +42,9 @@ const MODES = [
 ] as const;
 
 /**
- * W27, Account: the person's name and email, how they sign in (password, Google), the theme and
- * mode, and the devices they're signed in on, with the Mac app in a browser. All through the
- * Better Auth client; the theme and mode are this device's.
+ * W27, Account: the person's name and email, how they sign in (password, Google, Microsoft), the
+ * theme and mode, and the devices they're signed in on, with the desktop app in a browser. All
+ * through the Better Auth client; the theme and mode are this device's.
  */
 export function AccountPage() {
   const { me } = useActiveWorkspace();
@@ -52,6 +53,8 @@ export function AccountPage() {
   const accounts = useQuery({ queryKey: accountKeys.accounts, queryFn: () => authCall(authClient.listAccounts()) });
   const hasPassword = accounts.data?.some((account) => account.providerId === "credential") ?? false;
   const google = accounts.data?.find((account) => account.providerId === "google") ?? null;
+  const microsoft = accounts.data?.find((account) => account.providerId === "microsoft") ?? null;
+  const signsInWith = google ? "Google" : microsoft ? "Microsoft" : null;
   const [changingPassword, setChangingPassword] = useState(false);
 
   return (
@@ -86,7 +89,7 @@ export function AccountPage() {
           <SettingsCard>
             <SettingsRow
               label="Password"
-              description={hasPassword ? undefined : google ? "Not set. You sign in with Google." : "Not set. You sign in with an email code."}
+              description={hasPassword ? undefined : signsInWith ? `Not set. You sign in with ${signsInWith}.` : "Not set. You sign in with an email code."}
               icon={SquareLock02Icon}
               height={52}
               controlWidth="auto"
@@ -99,7 +102,8 @@ export function AccountPage() {
                 <SetPasswordButton email={me.user.email} />
               )}
             </SettingsRow>
-            {providers.data?.google ? <GoogleRow email={me.user.email} accountId={google?.id ?? null} /> : null}
+            {providers.data?.google ? <ProviderRow provider="google" email={me.user.email} accountId={google?.id ?? null} /> : null}
+            {providers.data?.microsoft ? <ProviderRow provider="microsoft" email={me.user.email} accountId={microsoft?.id ?? null} /> : null}
           </SettingsCard>
         )}
       </SettingsSection>
@@ -114,6 +118,7 @@ export function AccountPage() {
         <SettingsCard>
           <ColorThemeRow />
           <ModeRow />
+          <PreviewTabsRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -173,36 +178,67 @@ function SuggestRow() {
   );
 }
 
-/** Google, shown when the server offers it: connected as the account's email, or not. */
-function GoogleRow({ email, accountId }: { email: string; accountId: string | null }) {
+/** The problem a connect of `provider` came back with in this page's address, if any. */
+function connectProblemFromUrl(provider: keyof typeof PROVIDERS, email: string): string | null {
+  const query = new URLSearchParams(window.location.search);
+  return query.get("via") === provider ? connectProblem(query.get("error"), PROVIDERS[provider].name, email) : null;
+}
+
+const PROVIDERS = {
+  google: { name: "Google", mark: <GoogleMark /> },
+  microsoft: { name: "Microsoft", mark: <MicrosoftMark /> },
+} as const;
+
+/**
+ * Google or Microsoft, shown when the server offers it: connected as the account's email, or not.
+ * Better Auth never disconnects the last way to sign in.
+ */
+function ProviderRow({ provider, email, accountId }: { provider: keyof typeof PROVIDERS; email: string; accountId: string | null }) {
+  const { name, mark } = PROVIDERS[provider];
   const linked = accountId !== null;
   const queryClient = useQueryClient();
-  const [problem, setProblem] = useState<string | null>(null);
+  // A connect that didn't finish comes back with Better Auth's ?error= and ?via=; said once, then cleared.
+  const [problem, setProblem] = useState<string | null>(() => connectProblemFromUrl(provider, email));
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("via") !== provider) return;
+    url.searchParams.delete("error");
+    url.searchParams.delete("error_description");
+    url.searchParams.delete("via");
+    window.history.replaceState(window.history.state, "", url.toString());
+  }, [provider]);
   const connect = useMutation({
-    mutationFn: () => authCall(authClient.linkSocial({ provider: "google", callbackURL: window.location.href })),
+    mutationFn: () => {
+      const back = new URL(window.location.href);
+      back.searchParams.delete("error");
+      back.searchParams.delete("via");
+      const failed = new URL(back);
+      failed.searchParams.set("via", provider);
+      return authCall(authClient.linkSocial({ provider, callbackURL: back.toString(), errorCallbackURL: failed.toString() }));
+    },
     onError: (error) => setProblem(error.message),
   });
   const disconnect = useMutation({
     mutationFn: () => authCall(authClient.unlinkAccount({ accountId: accountId ?? "" })),
     onSuccess: () => {
       setProblem(null);
-      toast.success("Google disconnected");
+      toast.success(`${name} disconnected`);
       void queryClient.invalidateQueries({ queryKey: accountKeys.accounts });
     },
     // Better Auth keeps the last way to sign in, and wants a recent sign-in to unlink at all.
-    onError: (error) => setProblem(disconnectProblem(error)),
+    onError: (error) => setProblem(disconnectProblem(error, name)),
   });
 
   return (
     <SettingsRow
-      label="Google"
+      label={name}
       // Linking needs the same email as the account (accountLinking), so it's the one shown.
       description={
         problem ? <span className="text-destructive">{problem}</span> : linked ? `Connected as ${email}` : "Not connected"
       }
       icon={
         <span aria-hidden className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-4">
-          <GoogleMark />
+          {mark}
         </span>
       }
       height={52}
@@ -217,6 +253,22 @@ function GoogleRow({ email, accountId }: { email: string; accountId: string | nu
           Connect
         </Button>
       )}
+    </SettingsRow>
+  );
+}
+
+/** "Open in preview tabs" (on this device): a single click in the side panel opens a file or a chat in its pane's one preview tab. */
+function PreviewTabsRow() {
+  const [on, setOn] = usePreviewTabs();
+  return (
+    <SettingsRow
+      label="Open in preview tabs"
+      description="A single click on a file or a chat in the side panel opens it in one italic tab that the next click replaces. Double-click it, edit the file or write in the chat to keep it."
+      labelId="preview-tabs-label"
+      height={52}
+      controlWidth="auto"
+    >
+      <Switch aria-labelledby="preview-tabs-label" checked={on} onCheckedChange={(checked) => setOn(checked)} />
     </SettingsRow>
   );
 }

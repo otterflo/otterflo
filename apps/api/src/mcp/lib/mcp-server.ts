@@ -21,9 +21,11 @@ import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
 import { type InstructionToolset, registerInstructionTools } from '../../instructions/lib/instruction-tools.js';
+import { type MemoryToolset, registerMemoryTools } from '../../memory/lib/memory-tools.js';
 import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-tools.js';
 import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
 import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
+import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -50,11 +52,12 @@ export const MCP_INSTRUCTIONS = [
   'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
   'workspace_map shows the layout of the folders you can open; describe_folder tells one folder in full.',
   'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
-  "Plugins are the accounts your person connected (email, chat, social, ads, analytics, commerce): list_plugins, find_plugin_apis, describe_plugin_api, then run_plugin_api; reads run, changes ask your person first.",
+  "Plugins are the accounts your person connected (email, chat, social, ads, analytics, commerce): list_plugins, find_plugin_apis, describe_plugin_api, then run_plugin_api; reads, drafts and organizing run, and other changes (sending, posting, deleting) ask your person first.",
   'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
   'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
+  'Memory: recall searches what Otterflo remembers and past work; remember saves a lasting fact. Never edit a MEMORY.md file.',
   LINK_ITEMS,
 ].join(' ');
 
@@ -108,6 +111,10 @@ export function createMcpServer(
   helpers?: HelperToolset,
   /** ask_person, ask_to_merge and close_card, for runs (contracts/agent-swarms.md, "Asking the person: decision cards"). */
   decisions?: () => DecisionToolset,
+  /** remember and recall, while memory is on (contracts/memory.md, "MCP tools"). */
+  memory?: () => MemoryToolset,
+  /** list_skills and use_skill, and save_skill and delete_skill when agents may change skills (contracts/skills.md). */
+  skills?: { toolset: () => SkillToolset; saves: boolean },
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -238,10 +245,14 @@ export function createMcpServer(
   if (plugins) registerPluginTools(server, plugins, tools, gate);
   // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
   if (instructions) registerInstructionTools(server, instructions, tools, gate);
+  // remember and recall (contracts/memory.md, "MCP tools"): listed while memory is on.
+  if (memory) registerMemoryTools(server, memory, tools);
   // start_helpers, list_helpers, get_helper, get_helper_result, wait_for_helpers, message_helper and stop_helper (contracts/agent-swarms.md).
   if (helpers) registerHelperTools(server, helpers, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // ask_person, ask_to_merge and close_card (contracts/agent-swarms.md, "Asking the person: decision cards").
   if (decisions) registerDecisionTools(server, decisions, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // list_skills, use_skill, save_skill and delete_skill (contracts/skills.md, "Using a skill").
+  if (skills) registerSkillTools(server, skills.toolset, tools, skills.saves);
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   if (gate) applyGate(tools, gate);
@@ -327,8 +338,12 @@ const reviewer = z
   .describe('Who approves the task: "user:<id>", a person in the workspace');
 const design = z
   .string()
-  .refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/projects/Spring launch/Social posts')
+  .refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/Projects/Spring launch/Social posts')
   .describe('The design the task tracks: the path of its folder (it holds design.json)');
+const designPaths = z
+  .array(z.string().refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/projects/Spring launch/Social posts'))
+  .min(1)
+  .max(20);
 
 function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: Record<string, RegisteredTool>): void {
   tools.list_tasks = server.registerTool(
@@ -358,7 +373,8 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
     'get_task',
     {
       title: 'Get a task',
-      description: "One task with its description, properties and recent activity. Its version is update_task's baseVersion.",
+      description:
+        "One task with its description, properties, linked designs (`designs`, their folders' paths) and recent activity. Its version is update_task's baseVersion.",
       inputSchema: { id: taskId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -394,7 +410,7 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
     {
       title: 'Update a task',
       description:
-        'Changes a task (status, assignee, priority, title, description, labels, due date, reviewer, design) and can add a comment. ' +
+        'Changes a task (status, assignee, priority, title, description, labels, due date, reviewer, design), links or unlinks designs, and can add a comment. ' +
         'Pass baseVersion, the version from get_task: if someone changed the task after it, nothing is saved and the error says so.',
       inputSchema: {
         id: taskId,
@@ -407,6 +423,8 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
         due: date.nullable().optional().describe('YYYY-MM-DD; null clears it.'),
         reviewer: reviewer.nullable().optional().describe('"user:<id>": who approves; null clears it.'),
         design: design.nullable().optional().describe('The path of a design folder; null clears it.'),
+        linkDesigns: designPaths.optional().describe("Designs to link to the task: their folders' paths. A design can be linked to many tasks."),
+        unlinkDesigns: designPaths.optional().describe("Linked designs to unlink: their folders' paths."),
         comment: z.string().trim().min(1).max(20_000).optional().describe('A comment to add, such as what you did.'),
         baseVersion: version.optional().describe('The version you based the change on.'),
       },

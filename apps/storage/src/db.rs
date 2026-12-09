@@ -150,6 +150,15 @@ pub struct NodeRow {
 const NODE_COLUMNS: &str = "id, workspace_id, root_id, parent_id, kind, name, version, size, media_type, \
      content_hash, created_at, updated_at, updated_by, change_seq, deleted_at";
 
+/// The node columns, each prefixed with a table alias (`n.id, n.workspace_id, …`).
+pub fn node_columns(alias: &str) -> String {
+    NODE_COLUMNS
+        .split(", ")
+        .map(|c| format!("{alias}.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl NodeRow {
     pub fn kind(&self) -> NodeKind {
         NodeKind::parse(&self.kind).unwrap_or(NodeKind::Folder)
@@ -566,11 +575,7 @@ pub async fn listing(
     roots: &RootFilter,
     query: ListingQuery<'_>,
 ) -> sqlx::Result<Vec<ListedRow>> {
-    let columns = NODE_COLUMNS
-        .split(", ")
-        .map(|c| format!("n.{}", c.trim()))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let columns = node_columns("n");
     // Where the walk starts: the folder (level 0, not listed), or the visible share roots
     // (level 1). $1 to $3 differ between the two; $4 to $6 are the same.
     let start = match query.under {
@@ -1215,6 +1220,27 @@ pub async fn insert_chunk(
     .execute(conn)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Live files in one of `roots` with a version that uses the chunk, at most `limit`: for a token
+/// that may read some of them through items shared with it (`items.rs`).
+pub async fn chunk_files_in(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    hash: &Hash,
+    roots: &[Uuid],
+    limit: i64,
+) -> sqlx::Result<Vec<NodeRow>> {
+    let columns = node_columns("n");
+    sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {columns} FROM storage.nodes n WHERE n.workspace_id = $1 AND n.deleted_at IS NULL              AND n.root_id = ANY($3) AND EXISTS (                  SELECT 1 FROM storage.version_chunks vc JOIN storage.versions v ON v.id = vc.version_id                  WHERE v.node_id = n.id AND vc.workspace_id = $1 AND vc.hash = $2)          ORDER BY n.id LIMIT $4"
+    )))
+    .bind(workspace_id)
+    .bind(hash.as_bytes().as_slice())
+    .bind(roots)
+    .bind(limit)
+    .fetch_all(conn)
+    .await
 }
 
 /// Whether some version of a file in one of `roots` uses the chunk.

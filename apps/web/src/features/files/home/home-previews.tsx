@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { ItemIcon } from "@/features/icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { brandCss, parseArtboard, parseManifest, parseTokens, serializeArtboard } from "@otterflo/design";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -10,7 +11,7 @@ import { useBlobUrls, type BlobSource } from "@/features/design/model/use-blob-u
 import { ArtboardFrame } from "@/features/design/present/artboard-frame";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, useObjectUrl } from "../content";
 import { fileKind } from "../file-kinds";
-import { DesignIcon, FileIcon } from "../file-icon";
+import { HomeFileMark } from "./file-mark";
 import { blobPreview } from "../preview";
 import type { HomeCard } from "./group";
 import { pageLines, previewKind, sheetCorner } from "./previews";
@@ -40,21 +41,26 @@ export function CardPreview({ card, source, className }: { card: HomeCard; sourc
   else if (kind === "page") body = <PagePreview storage={storage} workspaceId={source.workspaceId} card={card} />;
   else if (kind === "sheet") body = <SheetPreview storage={storage} workspaceId={source.workspaceId} card={card} />;
   else if (kind === "image") body = <ImagePreview storage={storage} workspaceId={source.workspaceId} card={card} />;
-  else body = <DesignCover storage={storage} workspaceId={source.workspaceId} state={source.state} card={card} />;
+  else body = <DesignCover storage={storage} workspaceId={source.workspaceId} state={source.state} folderId={card.file.nodeId} fallback={<IconTile card={card} />} />;
   return <div className={cn(FRAME, className)}>{body}</div>;
 }
 
 function IconTile({ card }: { card: HomeCard }) {
   return (
     <span className="m-auto flex size-10 items-center justify-center rounded-lg border border-border bg-background">
-      {card.file.kind === "design" ? <DesignIcon className="size-5" /> : <FileIcon name={card.file.name} mediaType={card.file.mediaType} className="size-5" />}
+      <ItemIcon
+        nodeId={card.file.nodeId}
+        size="md"
+        fallback={<HomeFileMark file={card.file} className="size-5" />}
+      />
     </span>
   );
 }
 
 /** A page's first lines on a sheet of paper, as in the mocks: the paper runs off the bottom. */
 function PagePreview({ storage, workspaceId, card }: { storage: StorageClient; workspaceId: string; card: HomeCard }) {
-  const text = useQuery({ ...fileTextQuery(storage, workspaceId, card.file.nodeId, card.version), retry: false });
+  // A skill's card reads its SKILL.md.
+  const text = useQuery({ ...fileTextQuery(storage, workspaceId, card.file.pageId ?? card.file.nodeId, card.version), retry: false });
   const lines = useMemo(() => (text.data ? pageLines(text.data.text) : null), [text.data]);
   if (!lines) return text.isError ? <IconTile card={card} /> : null;
   return (
@@ -138,9 +144,22 @@ function useBoxSize(): [React.RefObject<HTMLDivElement | null>, { width: number;
  * with the brand kit's variables and the images it uses, scaled to fit the frame. Fonts are the
  * page's: a glance doesn't load the kit's.
  */
-function DesignCover({ storage, workspaceId, state, card }: { storage: StorageClient; workspaceId: string; state: TreeState; card: HomeCard }) {
+export function DesignCover({
+  storage,
+  workspaceId,
+  state,
+  folderId,
+  fallback,
+}: {
+  storage: StorageClient;
+  workspaceId: string;
+  state: TreeState;
+  /** The design's folder. */
+  folderId: string;
+  /** What shows when the design has no artboard to draw, or it can't be read. */
+  fallback: ReactNode;
+}) {
   const [box, size] = useBoxSize();
-  const folderId = card.file.nodeId;
   const plain = useMemo(() => designFiles(state, folderId), [state, folderId]);
   const manifestText = useQuery({
     ...fileTextQuery(storage, workspaceId, plain.manifest?.id ?? "", plain.manifest?.version ?? null),
@@ -193,7 +212,7 @@ function DesignCover({ storage, workspaceId, state, card }: { storage: StorageCl
   if (html.isError || (html.data && !artboard) || (!first && manifestText.isFetched)) {
     return (
       <div ref={box} className="flex flex-1">
-        <IconTile card={card} />
+        {fallback}
       </div>
     );
   }

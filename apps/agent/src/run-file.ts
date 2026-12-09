@@ -63,6 +63,12 @@ export interface RunFile {
   model: RunModel;
   mcpToolTimeoutMs: number;
   maxSteps: number;
+  /**
+   * The workspace's guide for this run: the instruction sections of the run's AGENTS.md (the
+   * workspace's, its teams', its person's own), as the API compiled them at the run's start, or
+   * null (contracts/builtin-agent.md, "Run file").
+   */
+  guide: string | null;
   /** The inline workspace map for the run's person (contracts/workspace-map.md), or null. */
   workspaceMap: string | null;
   /** A lead's or a helper's part, or null: a run that neither leads nor helps. */
@@ -160,6 +166,8 @@ export function parseRunFile(parsed: unknown): RunFile {
     },
     mcpToolTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 360_000,
     maxSteps: Number.isInteger(maxSteps) && maxSteps > 0 ? maxSteps : DEFAULT_MAX_STEPS,
+    // A runner from before it sends none: the run has no guide, as before.
+    guide: text(file.guide),
     workspaceMap: text(file.workspaceMap),
     swarm: swarmOf(file.swarm),
   };

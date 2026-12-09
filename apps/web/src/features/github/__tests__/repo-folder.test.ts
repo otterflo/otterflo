@@ -137,7 +137,7 @@ describe("the repo folder's tab (W113d, W114a)", () => {
     expect(html).toContain("Getting the files from GitHub");
     expect(html).toContain("Folder made");
     expect(html).toContain("Files on main");
-    expect(html).toContain("Added to the workspace map");
+    expect(html).toContain("Added to what agents read");
     expect(html).toContain("Alex Morgan added it to Files just now.");
   });
 

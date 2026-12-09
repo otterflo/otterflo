@@ -87,7 +87,7 @@ function Header({ title, description }: { title: string; description: string }) 
   return (
     <header className="flex flex-col gap-1">
       <h1 className="text-[22px] leading-7 font-semibold tracking-[-0.01em]">{title}</h1>
-      <p className="text-[13px] leading-[18px] text-muted-foreground">{description}</p>
+      <p className="text-sm text-muted-foreground">{description}</p>
     </header>
   );
 }
@@ -169,10 +169,10 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
         <div className="flex items-center gap-2.5 rounded-xl border border-border bg-background px-4 py-3">
           <Done className="size-[18px]" />
           <div className="flex min-w-0 grow flex-col">
-            <span className="text-[13px] leading-[18px] font-medium">{drive.workspace.name} is a drive now</span>
+            <span className="text-sm font-medium">{drive.workspace.name} is a drive now</span>
             {drive.displayPath ? <span className="truncate font-mono text-[11.5px] leading-4 text-muted-foreground">{drive.displayPath}</span> : null}
           </div>
-          <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" onClick={back}>
+          <Button size="lg" className="rounded-sm px-3 text-sm font-medium" onClick={back}>
             Keep the drive
           </Button>
         </div>
@@ -182,7 +182,7 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
             <>
               <div className="flex flex-col gap-2.5 border-b border-border px-4 py-3.5">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-16 shrink-0 text-[13px] leading-[18px] font-medium">Folder</span>
+                  <span className="w-16 shrink-0 text-sm font-medium">Folder</span>
                   <div
                     className={cn(
                       "flex h-8 min-w-0 grow items-center gap-2 rounded-sm border px-2.5",
@@ -193,10 +193,10 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
                     {plan.isPending ? (
                       <Skeleton className="h-3.5 w-32" />
                     ) : (
-                      <span className="truncate font-mono text-[13px] leading-[18px]">{plan.data?.displayPath}</span>
+                      <span className="truncate font-mono text-sm">{plan.data?.displayPath}</span>
                     )}
                   </div>
-                  <Button variant="outline" size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy} onClick={choose}>
+                  <Button variant="outline" size="lg" className="rounded-sm px-3 text-sm font-medium" disabled={busy} onClick={choose}>
                     Choose…
                   </Button>
                 </div>
@@ -260,19 +260,19 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
                     The drive turns off first. Its last changes upload.
                   </span>
                 ) : null}
-                <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-[13px] font-medium" onClick={back}>
+                <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-sm font-medium" onClick={back}>
                   {driveOn ? "Keep the drive" : "Cancel"}
                 </Button>
-                <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy || !check?.ok} onClick={useFolder}>
+                <Button size="lg" className="rounded-sm px-3 text-sm font-medium" disabled={busy || !check?.ok} onClick={useFolder}>
                   Use this folder
                 </Button>
               </>
             ) : (
               <>
-                <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-[13px] font-medium" onClick={back}>
+                <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-sm font-medium" onClick={back}>
                   Cancel
                 </Button>
-                <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy} onClick={useDrive}>
+                <Button size="lg" className="rounded-sm px-3 text-sm font-medium" disabled={busy} onClick={useDrive}>
                   Use the drive
                 </Button>
               </>
@@ -366,7 +366,7 @@ export function DriveRepoRows({
             >
               <span role="cell" className="flex min-w-0 grow items-center gap-2">
                 <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
-                <span className="truncate text-[13px] leading-[18px] font-medium">{row.name}</span>
+                <span className="truncate text-sm font-medium">{row.name}</span>
                 <span className="truncate text-xs text-muted-foreground">{unlinked ? "Not in the drive yet" : row.path}</span>
               </span>
               <span role="cell" className="flex w-[170px] shrink-0 items-center gap-1.5">
@@ -479,7 +479,7 @@ function ModeCard({
       </span>
       <span className="flex flex-col gap-1">
         <span className="text-sm leading-5 font-semibold">{title}</span>
-        <span className="text-[13px] leading-[18px] text-muted-foreground">{text}</span>
+        <span className="text-sm text-muted-foreground">{text}</span>
       </span>
       <span className="flex flex-wrap items-center gap-1.5">
         {chips.map((chip) => (
@@ -499,7 +499,7 @@ function Point({ icon, title, text, tinted = false }: { icon: typeof RepeatIcon;
         <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className={cn("size-[15px]", tinted ? "text-primary" : "text-foreground")} />
       </span>
       <span className="flex flex-col gap-0.5">
-        <span className="text-[13px] leading-[18px] font-medium">{title}</span>
+        <span className="text-sm font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">{text}</span>
       </span>
     </li>
@@ -620,7 +620,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
         <Button
           variant="outline"
           size="lg"
-          className="h-[30px] rounded-sm px-2.5 text-[13px] font-medium"
+          className="h-[30px] rounded-sm px-2.5 text-sm font-medium"
           onClick={() => drive.path && void act("finder", () => bridge.revealInFinder(drive.path!))}
         >
           <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
@@ -629,7 +629,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
         <Button
           variant="outline"
           size="lg"
-          className="h-[30px] rounded-sm px-2.5 text-[13px] font-medium"
+          className="h-[30px] rounded-sm px-2.5 text-sm font-medium"
           onClick={() => drive.path && void act("terminal", () => bridge.openTerminal(drive.path!))}
         >
           <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
@@ -683,7 +683,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                     ) : (
                       <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     )}
-                    <span className={cn("truncate text-[13px] leading-[18px]", row.kind === "repo" && "font-medium", state.kind === "leftOut" && "text-muted-foreground")}>
+                    <span className={cn("truncate text-sm", row.kind === "repo" && "font-medium", state.kind === "leftOut" && "text-muted-foreground")}>
                       {row.name}
                     </span>
                     <ReadOnlyTag row={row} />

@@ -1,13 +1,12 @@
 import { Link } from "@tanstack/react-router";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import type { ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Alert02Icon, Cancel01Icon, CheckmarkSquare02Icon, Clock01Icon, HugeiconsIcon, InboxIcon, LockKeyIcon, SkipForwardIcon, Tick02Icon, Undo02Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { initials } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { useTaskTeams } from "@/features/tasks/task-bits";
 import { laneCounts, laneRows, resultLabel, resultMark, type ResultMark } from "./lanes";
 import type { Firing, PersonRef, Routine, RoutineResult } from "./types";
@@ -149,7 +148,7 @@ export function LanesTable({ routine, firings, viewerId, loading }: { routine: R
             return (
               <div key={lane.id} className={cn("flex h-11 items-center gap-3 border-b border-border px-3 last:border-b-0", result?.state === "running" && "bg-tint")}>
                 <span className="flex w-48 shrink-0 items-center gap-2">
-                  <TeamSquare color={team?.color} icon={team ? teamIconFor(team) : undefined} size={20} />
+                  <TeamFolderSquare team={team} size={20} />
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate text-sm text-foreground">{lane.name}</span>
                     <span className="flex items-center gap-1 text-xs text-muted-foreground">

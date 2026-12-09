@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { HugeiconsIcon, PauseCircleIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { type AgentSession, type SessionTarget, sessionKeys, sessionQuery } from "./api";
 import { MARKER_LABELS, markerOf, pausedTooltip } from "./session-state";
 
 /*
  * W118: the session's marker, in the same spot of the chat and task headers. Ready is a green
- * dot, Paused a hollow ring with when it paused on hover, Resuming an indigo spinner. Nothing
+ * dot, Paused a hollow ring with when it paused on hover, Resuming a blue spinner. Nothing
  * while there is no session. Kept subtle: 12px, muted.
  */
 
@@ -33,9 +34,21 @@ export function SessionMarker({ target, activity, working }: { target: SessionTa
 }
 
 /** The marker for a session as loaded (null: none). `working`: a run is going there, so it isn't Ready. */
-export function SessionMarkerView({ session, now, working = false }: { session: AgentSession | null; now?: Date; working?: boolean }) {
+export function SessionMarkerView({
+  session,
+  now,
+  working = false,
+  compact = false,
+}: {
+  session: AgentSession | null;
+  now?: Date;
+  working?: boolean;
+  /** An icon alone in a 28px box, the state and its note in the tooltip and the name (the chat header). */
+  compact?: boolean;
+}) {
   const state = markerOf(session, working);
   if (!session || !state) return null;
+  if (compact) return <CompactMarker state={state} session={session} now={now} />;
   if (state === "paused") {
     const tip = pausedTooltip(session, now);
     return (
@@ -74,7 +87,44 @@ export function SessionMarkerView({ session, now, working = false }: { session: 
   );
 }
 
-/** W118's indigo spinner: a light track and a quarter arc. Agent work stays orange elsewhere. */
+/** The marker as an icon (2026-12-08, the chat header): a green dot, a pause sign, or the spinner. */
+function CompactMarker({ state, session, now }: { state: NonNullable<ReturnType<typeof markerOf>>; session: AgentSession; now?: Date }) {
+  const tip =
+    state === "paused"
+      ? pausedTooltip(session, now)
+      : state === "ready"
+        ? { title: "Ready", note: "Your next message picks up right where this left off." }
+        : { title: "Resuming", note: "Picking up where it left off." };
+  const label = `${tip.title}: ${tip.note}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="status"
+            tabIndex={0}
+            aria-label={label}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:bg-accent"
+          />
+        }
+      >
+        {state === "ready" ? (
+          <span aria-hidden className="size-2 rounded-full bg-success" />
+        ) : state === "paused" ? (
+          <HugeiconsIcon icon={PauseCircleIcon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
+        ) : (
+          <ResumingSpinner />
+        )}
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="h-auto flex-col items-start gap-0.5 px-2.25 py-1.5 font-normal">
+        <span className="text-xs leading-4 font-medium text-background">{tip.title}</span>
+        <span className="text-xs leading-4 text-background/65">{tip.note}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** W118's spinner: a light track and a quarter arc in the primary. */
 function ResumingSpinner() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden className="size-[11px] shrink-0 animate-spin motion-reduce:animate-none">

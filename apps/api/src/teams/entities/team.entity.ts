@@ -47,6 +47,14 @@ export class Team {
   @Column({ type: 'text', default: 'people' })
   icon: TeamIcon;
 
+  /**
+   * The teamspace's own icon (contracts/icons-and-design-links.md, "Teamspaces"): an emoji,
+   * `icon:<name>:<color>` or `upload:<id>`; null for the default, the team color square with its
+   * initial. Set by anyone who can open the teamspace, never by an agent.
+   */
+  @Column({ type: 'text', nullable: true })
+  customIcon: string | null;
+
   /** The team's share root in the storage service. */
   @Column({ type: 'uuid', unique: true })
   rootId: string;

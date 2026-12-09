@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { ItemIcon } from "@/features/icons";
 import { useCallback, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
@@ -36,7 +37,7 @@ interface DropTarget {
 /**
  * The team board (W13): a column per status. Cards drag between and within columns; a drop sends
  * the new rank (and status) with the version the card was based on. A running agent shows the
- * strip with the halftone sea, a task waiting for review the indigo one. A task file that doesn't read cleanly
+ * strip with the halftone sea, a task waiting for review the blue one. A task file that doesn't read cleanly
  * never leaves the board (W72a): it keeps its last good column with a "Needs fixing" chip, or
  * waits in the "Needs fixing" column first when it never read as a task.
  */
@@ -261,7 +262,7 @@ export function ColumnMenu({ status, runnable, onRunAll }: { status: TaskStatus;
   );
 }
 
-/** Where a dragged card will land: a 2px indigo line that takes no room. */
+/** Where a dragged card will land: a 2px blue line that takes no room. */
 function DropLine() {
   return <div aria-hidden className="pointer-events-none -my-1 h-0.5 shrink-0 rounded-full bg-primary" />;
 }
@@ -295,6 +296,7 @@ function BoardCard({
       onKeyDown={onKeyDown}
       render={<Link {...at.task({ id: task.id!, title: task.title })} draggable onDragStart={onDragStart} onDragEnd={onDragEnd} />}
       title={task.title}
+      icon={task.icon ? <ItemIcon icon={task.icon} size="xs" fallback={null} /> : undefined}
       taskId={task.id!}
       status={task.status ?? undefined}
       priority={task.priority ?? undefined}

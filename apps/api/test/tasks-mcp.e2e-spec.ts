@@ -121,6 +121,9 @@ describe('MCP task tools (e2e)', () => {
       'run_plugin_api',
       'get_instructions',
       'update_instructions',
+      // contracts/memory.md, "MCP tools", while memory is on.
+      'remember',
+      'recall',
       // contracts/agent-swarms.md, "The MCP tools".
       'start_helpers',
       'list_helpers',
@@ -129,6 +132,11 @@ describe('MCP task tools (e2e)', () => {
       'wait_for_helpers',
       'message_helper',
       'stop_helper',
+      // contracts/skills.md, "Using a skill".
+      'list_skills',
+      'use_skill',
+      'save_skill',
+      'delete_skill',
       'check_approval',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
@@ -147,7 +155,7 @@ describe('MCP task tools (e2e)', () => {
       assignee: { id: 'agent:claude-code', name: 'Claude Code' },
       team: 'Marketing',
       project: 'Spring launch',
-      path: '/Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md',
+      path: '/Marketing/Projects/Spring launch/Tasks/MKT-1 Draft launch emails.md',
       version: 1,
       createdBy: 'Claude Code for Alex Morgan',
     });

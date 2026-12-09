@@ -1,8 +1,7 @@
-import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
-import { at, workspaceRelativePath } from "@/lib/links";
-import { SEARCH_HOTKEY, SEARCH_INPUT_ID } from "./search-state";
+import { useCommandPalette } from "@/shell/command-palette-state";
+import { SEARCH_HOTKEY } from "./search-state";
 
 /** A dialog, a menu or the palette is open: keys belong to it. */
 function somethingOpen(): boolean {
@@ -11,29 +10,20 @@ function somethingOpen(): boolean {
 
 /**
  * ⌘⇧F, Search from anywhere (W45's key bar): on every signed-in screen (the shell's `overlays`
- * slot), it opens Search, or puts the cursor back in its box when Search is open. It works while
+ * slot), it opens the ⌘K palette to search, with the preview on in a wide window. It works while
  * typing elsewhere, like other ⌘ keys.
  */
 export function SearchHotkey() {
-  const navigate = useNavigate();
-  const router = useRouter();
+  const palette = useCommandPalette();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
       if (!matchesShortcut(event, SEARCH_HOTKEY) || somethingOpen()) return;
       event.preventDefault();
-      if (workspaceRelativePath(router.state.location.pathname) === "/search") {
-        const input = document.getElementById(SEARCH_INPUT_ID);
-        if (input instanceof HTMLInputElement) {
-          input.focus();
-          input.select();
-        }
-        return;
-      }
-      void navigate(at.search());
+      palette.open("", { search: true });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate, router]);
+  }, [palette]);
   return null;
 }

@@ -1,6 +1,7 @@
 // A design's files in storage (contracts/design.md, "The format", "Marked by design.json"), read
 // and written as one person (and agent) with one storage token: the MCP design tools use the run's
 // or key's token, REST the caller's own. Framework-free.
+import { kitCandidates } from './brand-kit-place.js';
 import {
   applyOps,
   ARTBOARDS_FOLDER,
@@ -687,7 +688,10 @@ export class DesignFiles {
       throw new DesignError(409, `${existing.path} already exists (${what}). Pick another name.`);
     }
 
-    const kit = await this.readKit(null);
+    // The kit of where it's made: a `brand` kit in its project or teamspace, else the workspace's own.
+    const kitFolder = await this.nearestKit(parent.path);
+    const kitChoice = kitFolder && kitFolder !== DEFAULT_BRAND_KIT ? { brandKit: kitFolder } : {};
+    const kit = await this.readKit(kitFolder ? { ...emptyManifest(), brandKit: kitFolder } : null);
     let node: StorageNode;
     try {
       node = await this.storage.createFolder(parent.id, name);
@@ -699,7 +703,7 @@ export class DesignFiles {
     const listing: DesignListing = { design, manifestNode: null, artboardsFolder: null, assetsFolder: null, artboards: new Map(), assets: new Map(), otherNames: [] };
 
     // The manifest first: it is what makes the folder a design, for anyone listing it meanwhile.
-    const template = input.template ? { template: input.template } : {};
+    const template = { ...(input.template ? { template: input.template } : {}), ...kitChoice };
     const first = await this.storage
       .createFile(node.id, MANIFEST_FILE, Buffer.from(serializeManifest({ ...emptyManifest(), ...template }), 'utf8'), JSON_TYPE)
       .catch((error) => explainStorage(error, `${path}/${MANIFEST_FILE}`));
@@ -722,6 +726,15 @@ export class DesignFiles {
       .saveContent(first.node.id, first.version.version, Buffer.from(serializeManifest(manifest), 'utf8'), JSON_TYPE)
       .catch((error) => explainStorage(error, `${path}/${MANIFEST_FILE}`));
     return { design, artboards, manifestNode: saved.node, kit };
+  }
+
+  /** The nearest brand kit above `folderPath` (./brand-kit-place.ts), or null for the workspace's own. */
+  private async nearestKit(folderPath: string): Promise<string | null> {
+    for (const candidate of kitCandidates(folderPath)) {
+      const tokens = await this.storage.resolve(`${candidate}/${TOKENS_FILE}`).catch(() => null);
+      if (tokens?.kind === 'file') return candidate;
+    }
+    return null;
   }
 
   /** The folder at `path`; with `create`, missing folders below the team folder are made. */

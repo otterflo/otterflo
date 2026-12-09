@@ -25,7 +25,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import {
   Add01Icon,
-  AiMagicIcon,
+  AgentSparkleIcon,
   ArrowRight02Icon,
   HugeiconsIcon,
   InformationCircleIcon,
@@ -285,8 +285,8 @@ export function MaskingTab({
                     <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-[8px] font-semibold">
                       {initials(person.name)}
                     </span>
-                    <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-agent-tint text-agent" title="And their agents">
-                      <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.75} className="size-3" />
+                    <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-agent text-primary-foreground" title="And their agents">
+                      <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-3" />
                     </span>
                     <span className="min-w-0 truncate text-xs font-medium">{person.name}</span>
                   </div>
@@ -425,7 +425,7 @@ function RulesGrid({
                     <DropdownMenuItem disabled={index === rules.audiences.length - 1} onClick={() => saveOrder(moveAudience(rules.audiences, audience.id, 1))}>
                       Move down: less open
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onEdit(audience)}>Edit name and teams</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onEdit(audience)}>Edit name and teamspaces</DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem variant="destructive" onClick={() => setRemoving(audience)}>
                       Remove audience

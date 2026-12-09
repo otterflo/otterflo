@@ -1,3 +1,4 @@
+import { isUuid } from '../../common/lib/ids.js';
 import type { StorageVersion } from './storage.types.js';
 
 /**
@@ -56,6 +57,26 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   return Buffer.concat(chunks);
 }
 
+/**
+ * One value as one segment of a storage path (`/v1/nodes/<segment>/content`): encoded, so a `/`,
+ * `?` or `#` in it stays in it; never `.` or `..`, which a URL reads as a step, nor empty. Those
+ * fail before any request, as not found.
+ */
+export function pathSegment(value: string, what = 'item'): string {
+  if (value === '' || value === '.' || value === '..') throw new StorageError(404, 'not_found', `There's no ${what} by that name.`);
+  return encodeURIComponent(value);
+}
+
+/**
+ * An id as one segment of a storage path. The storage service names workspaces, share roots and
+ * nodes by UUID, so anything else fails before any request, as not found: a value a caller passes
+ * never reaches another of the service's paths.
+ */
+export function idSegment(id: string, what = 'item'): string {
+  if (!isUuid(id)) throw new StorageError(404, 'not_found', `There's no ${what} with that id.`);
+  return pathSegment(id, what);
+}
+
 export interface StorageRequest {
   method?: string;
   token: string;
@@ -72,9 +93,15 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 /** Calls the storage service. Resolves with the response for 2xx; throws StorageError otherwise. */
 export async function storageFetch(baseUrl: string, path: string, request: StorageRequest): Promise<Response> {
   const url = new URL(path, `${baseUrl}/`);
+  const params = new URLSearchParams(url.search);
   for (const [key, value] of Object.entries(request.query ?? {})) {
-    if (value !== undefined) url.searchParams.set(key, String(value));
+    if (value !== undefined) params.set(key, String(value));
   }
+  // The query after a `?` of its own, past the path: what callers put in it (a name, a path) never
+  // changes where the request goes.
+  url.search = '';
+  const search = params.toString();
+  const target = search ? `${url.href}?${search}` : url.href;
   const headers: Record<string, string> = {
     authorization: `Bearer ${request.token}`,
     accept: 'application/json',
@@ -91,7 +118,7 @@ export async function storageFetch(baseUrl: string, path: string, request: Stora
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(target, {
       method: request.method ?? 'GET',
       headers,
       body,

@@ -14,7 +14,7 @@ export interface CheckRow {
   id: "brand" | "sizes" | "comments";
   label: string;
   detail: string;
-  /** Green check when true; an indigo dot asks for a look. */
+  /** Green check when true; a blue dot asks for a look. */
   ok: boolean;
 }
 

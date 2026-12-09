@@ -7,7 +7,7 @@ import { useLiveSession, usePresence } from "./hooks";
  * People on a design (W143c; contracts/live.md, "The web app", Designs): a presence room for the
  * design, with each person's pointer (in canvas pixels, the space artboards are placed in), the
  * artboard they're on and the layers they have selected. The canvas draws them in their colors;
- * agents keep their orange cursors. Editing a design together is later: designs still save as
+ * agents keep their blue cursors. Editing a design together is later: designs still save as
  * operations rebased on newer versions.
  */
 

@@ -75,7 +75,7 @@ export function PathChip({ path, team, className }: { path: string; team: Pick<T
   );
 }
 
-/** A task's ID in the indigo outline (W114a). */
+/** A task's ID in the blue outline (W114a). */
 export function TaskIdChip({ id, className }: { id: string; className?: string }) {
   return (
     <span className={cn("inline-flex h-5 shrink-0 items-center rounded-sm border border-tint-foreground/30 bg-tint px-1.5 text-xs font-medium text-tint-foreground", className)}>

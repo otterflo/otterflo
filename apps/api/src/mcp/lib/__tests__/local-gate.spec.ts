@@ -143,8 +143,9 @@ describe("a local session's rules", () => {
     const { approvals, calls } = fakeApprovals();
     const start = { title: 'Start 2 agents?', details: 'Up to $3.00 and 30 minutes.', card: { kind: 'start', start: { helpers: [] }, forced: null } };
     const refusal = { isError: true, content: [{ type: 'text' as const, text: 'helpers must list 1 to 8 helpers.' }] };
+    // Starts run by default (Auto): a connection in Ask before changes has start_helpers asking.
     const local = gate(approvals, {
-      rules: {},
+      rules: { start_helpers: 'ask' },
       callRules: async (tool, input) => (tool !== 'start_helpers' ? null : Array.isArray(input.helpers) && input.helpers.length ? { card: start } : { refusal }),
     });
     expect(await local.check('start_helpers', false, { helpers: [] }, ctx())).toEqual(refusal);

@@ -6,7 +6,8 @@ import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { ArrowLeft01Icon, HugeiconsIcon, ShapesIcon } from "@otterflo/ui/lib/icons";
+import { ArrowLeft01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { DesignIcon } from "@/features/files/file-icon";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, idFromSlug } from "@/lib/links";
 import { readTrail } from "@/lib/navigation-trail";
@@ -19,6 +20,8 @@ import { designOf } from "@/features/files/open-node";
 import { EmptyState } from "@/features/tasks/task-bits";
 import { DesignView } from "../design-view";
 import { designOrigin, designRedirect, type DesignOrigin } from "./routing";
+import { keepFileInHome } from "@/features/home/home-keeps";
+import { isDesignNode } from "@/features/files/display-name";
 
 /*
  * A design, open full width in Design (contracts/design.md, "Where a design opens"; W136b):
@@ -51,6 +54,13 @@ export function DesignPage() {
   }, [fresh]);
   const holding = fresh && !waited;
 
+  // Home keeps what you open: the design opens as a tab there too (its editor), in the background.
+  const designId = node && isDesignNode(node, state) ? node.id : null;
+  const workspaceId = session?.workspaceId ?? null;
+  useEffect(() => {
+    if (designId && workspaceId) keepFileInHome(workspaceId, designId);
+  }, [designId, workspaceId]);
+
   const redirect = state.loaded && !holding ? designRedirect(state, params.design) : null;
   const redirectKey = redirect ? `${redirect.to}|${redirect.params?.design ?? redirect.params?.file ?? ""}` : null;
   useEffect(() => {
@@ -78,7 +88,7 @@ function DesignGone() {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       <EmptyState
-        icon={<HugeiconsIcon icon={ShapesIcon} strokeWidth={1.5} aria-hidden className="size-[18px]" />}
+        icon={<DesignIcon tone="plain" className="size-[18px]" />}
         title="That design isn't here"
         note="It was deleted, or moved somewhere you can't open."
         action={

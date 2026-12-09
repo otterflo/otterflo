@@ -217,7 +217,7 @@ function Column({
         <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-4" />
         <span className="flex-1 text-sm font-semibold">{title}</span>
         {by ? (
-          <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-xs", agent ? "text-agent-foreground" : "text-muted-foreground")}>
+          <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-xs", agent ? "text-foreground" : "text-muted-foreground")}>
             {agent ? <ClaudeCodeMark size={14} /> : null}
             {by}
           </span>

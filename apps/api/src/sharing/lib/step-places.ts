@@ -15,8 +15,9 @@ export const SANDBOX_SERVER = 'sandbox';
 /**
  * A coding agent's own file tools, by the names harnesses report, in any case: the runner's
  * (read, edit, write, patch, glob, grep) and Claude Code's and OpenCode's own (Read, MultiEdit,
- * NotebookEdit, LS, …). Shell, web fetch and search, skills and anything else count as every
- * folder: the run's token is in the sandbox, so a command can reach the MCP server.
+ * NotebookEdit, LS, …). Shell, web fetch and search and anything else count as every folder: the
+ * run's token is in the sandbox, so a command can reach the MCP server. A skill step naming a
+ * skill the run was given is placed at that skill's folder (skillStepName); any other is unplaced.
  */
 export const SANDBOX_FILE_TOOLS: ReadonlySet<string> = new Set([
   'read',
@@ -115,7 +116,8 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
   update_task: {
     rule: { kind: 'task', arg: 'id' },
     within: [],
-    other: ['status', 'assignee', 'priority', 'title', 'description', 'labels', 'due', 'reviewer', 'design', 'comment', 'baseVersion'],
+    // `linkDesigns` and `unlinkDesigns` are paths the task's links record, like `design` (contracts/icons-and-design-links.md).
+    other: ['status', 'assignee', 'priority', 'title', 'description', 'labels', 'due', 'reviewer', 'design', 'linkDesigns', 'unlinkDesigns', 'comment', 'baseVersion'],
   },
   next_task: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: [] },
 };
@@ -209,6 +211,60 @@ export const HELPER_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
   stop_helper: ['helper', 'reason'],
 };
 
+/**
+ * The memory tools (contracts/memory.md, "MCP tools") and their arguments. `recall` is a search: it
+ * counts as every folder until what it returned is recorded (`recall.used`, a step named `recall`),
+ * which places what follows. `remember` reads no folder. A unit test keeps their arguments in step.
+ */
+export const MEMORY_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
+  remember: ['text', 'scope', 'team', 'project', 'kind', 'since', 'replaces', 'reason'],
+  recall: ['query', 'in', 'scope', 'team', 'past', 'limit'],
+};
+
+/**
+ * The skill tools (src/skills/lib/skill-tools.ts, contracts/skills.md, "Using a skill") and their
+ * arguments. A step that names a skill the run was given is placed at that skill's folder
+ * (skillStepName and ShareRootsService.useOfStep); list_skills at the folders of the skills the
+ * run got; anything else stays unplaced. A unit test keeps their arguments in step with the server's.
+ */
+export const SKILL_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
+  list_skills: ['query', 'scope', 'team', 'limit'],
+  use_skill: ['skill'],
+  save_skill: ['skill', 'title', 'description', 'instructions', 'patch', 'files', 'scope', 'team', 'project', 'baseVersion', 'reason'],
+  delete_skill: ['skill', 'reason'],
+};
+
+/** Where a coding agent's own skills folder holds a copy: `…/.claude/skills/<name>/SKILL.md`, `…/.agents/skills/<name>/SKILL.md`. */
+const COPY_PATH = /\/\.(?:claude|agents)\/skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\/SKILL\.md$/i;
+
+/**
+ * The skill a step uses, by the name the run gave it (contracts/skills.md, '"Used skill" steps'):
+ * Claude Code's `Skill` (`skill`), OpenCode's `skill` (`id`), `use_skill`, `save_skill` and
+ * `delete_skill` (`skill`), and a read of a copy's SKILL.md (Codex reads its skills as files).
+ * Null for any other step.
+ */
+export function skillStepName(tool: { name: string; server: string }, input: unknown): string | null {
+  const args = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  if (!args || args.inputTruncated === true) return null;
+  const name = tool.name.toLowerCase();
+  if (tool.server === SANDBOX_SERVER && name === 'skill') return text(args.skill) ?? text(args.id) ?? text(args.name);
+  if (tool.server === OTTERFLO_SERVER && (name === 'use_skill' || name === 'save_skill' || name === 'delete_skill')) return text(args.skill);
+  if (tool.server === SANDBOX_SERVER && SANDBOX_FILE_TOOLS.has(name)) {
+    for (const key of SANDBOX_PATH_ARGS) {
+      const value = args[key];
+      const paths = typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+      for (const path of paths) {
+        const hit = COPY_PATH.exec(path.trim());
+        if (hit) return hit[1]!.toLowerCase();
+      }
+    }
+  }
+  return null;
+}
+
+/** Whether a step uses a skill (and so may be placed at its folder). */
+export const isSkillStep = (tool: { name: string; server: string }, input: unknown): boolean => skillStepName(tool, input) !== null;
+
 /** The helper tool whose answer is what a helper brought back. */
 export const HELPER_RESULT_TOOL = 'get_helper_result';
 
@@ -261,6 +317,10 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (Object.hasOwn(DOCUMENT_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(DOCUMENT_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(PLUGIN_TOOL_ARGS, tool.name)) return NOWHERE;
   if (Object.hasOwn(HELPER_TOOL_ARGS, tool.name)) return NOWHERE;
+  if (tool.name === 'recall') return EVERYWHERE;
+  if (Object.hasOwn(MEMORY_TOOL_ARGS, tool.name)) return NOWHERE;
+  // A skill tool the share roots couldn't place at a skill the run was given (ShareRootsService.useOfStep).
+  if (Object.hasOwn(SKILL_TOOL_ARGS, tool.name)) return UNPLACED;
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
   if (!locations) return UNPLACED;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;

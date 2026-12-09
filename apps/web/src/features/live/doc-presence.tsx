@@ -59,7 +59,7 @@ export function DocPresence({ nodeId, room }: { nodeId: string; room?: PageRoom 
   );
 }
 
-/** "Following Sam · Esc", filled with their color (agents: orange); a click or Esc stops. */
+/** "Following Sam · Esc", filled with their color (agents: blue); a click or Esc stops. */
 export function FollowChip({ target, onStop }: { target: FollowTarget; onStop: () => void }) {
   const color = target.kind === "person" ? target.color : AGENT_COLOR;
   return (
@@ -68,7 +68,7 @@ export function FollowChip({ target, onStop }: { target: FollowTarget; onStop: (
       onClick={onStop}
       aria-label={`Following ${target.name} · Esc to stop`}
       title="Stop following"
-      className="flex h-6 shrink-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-sm leading-[18px] font-medium whitespace-pre text-white outline-none hover:opacity-90 focus-visible:opacity-90"
+      className="flex h-6 shrink-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-sm leading-5 font-medium whitespace-pre text-white outline-none hover:opacity-90 focus-visible:opacity-90"
       style={{ backgroundColor: color }}
     >
       <HugeiconsIcon icon={ViewIcon} strokeWidth={1.8} aria-hidden className="size-3.5" />

@@ -5,7 +5,8 @@ import { isUuid } from '../../common/lib/ids.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import { chatFilesRootName } from '../../chats/lib/chat-files.js';
-import { MY_FILES } from '../../my-files/lib/my-files.js';
+import { MY_FILES, OLD_MY_FILES } from '../../my-files/lib/my-files.js';
+import { SHARED_WITH_YOU } from '../../person-shares/lib/person-shares.js';
 import {
   type ChatFilesRoot,
   folderKey,
@@ -19,8 +20,9 @@ import {
 } from '../lib/hidden-parts.js';
 import { isPluginCallTool } from '../lib/plugin-uses.js';
 import { isSourceTool, type SourceUse } from '../lib/source-uses.js';
-import { isHelperResultTool, stepPlaces, teamFolderOf } from '../lib/step-places.js';
+import { isHelperResultTool, OTTERFLO_SERVER, skillStepName, stepPlaces, teamFolderOf } from '../lib/step-places.js';
 import { HelperUsesService } from './helper-uses.service.js';
+import { SkillStepPlaces } from './skill-step-places.service.js';
 import { PluginUsesService, type StepAccounts } from './plugin-uses.service.js';
 import { SourceUsesService } from './source-uses.service.js';
 
@@ -71,6 +73,7 @@ export class ShareRootsService {
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
     private readonly helperUses: HelperUsesService,
+    private readonly skillPlaces: SkillStepPlaces,
   ) {}
 
   /** The workspace's teams and their folders. */
@@ -148,12 +151,27 @@ export class ShareRootsService {
   }
 
   /**
+   * The My files that items shared with a run's person live in, when the run may reach their files
+   * (contracts/person-shares.md, "Agents"): a step under `/Shared with you` counts them as its
+   * folders, which no reader but their owners can open, so it is hidden from the chat's others.
+   */
+  async sharedRootsOfRun(run: RunRef): Promise<string[]> {
+    if (!run.myFiles || !isUuid(run.workspaceId) || !isUuid(run.startedBy)) return [];
+    const rows: Array<{ root_id: string }> = await this.dataSource.query(
+      `SELECT DISTINCT "root_id" FROM "person_shares" WHERE "workspace_id" = $1 AND "user_id" = $2 ORDER BY "root_id"`,
+      [run.workspaceId, run.startedBy],
+    );
+    return rows.map((row) => row.root_id);
+  }
+
+  /**
    * Every share root a run could reach, for a step that counts as all of them (fail closed): what
-   * its person can open, and their My files when the run may reach it.
+   * its person can open, and their My files (and the My files of what others shared with them)
+   * when the run may reach it.
    */
   async runRootsOf(run: RunRef, teams?: readonly TeamRoot[]): Promise<string[]> {
-    const [roots, mine] = await Promise.all([this.rootsOf(run.workspaceId, run.startedBy, teams), this.myFilesOfRun(run)]);
-    return mine ? [...roots, mine] : roots;
+    const [roots, mine, shared] = await Promise.all([this.rootsOf(run.workspaceId, run.startedBy, teams), this.myFilesOfRun(run), this.sharedRootsOfRun(run)]);
+    return [...roots, ...(mine ? [mine] : []), ...shared];
   }
 
   /** A chat's own files' root, when it has files (contracts/product-api.md, "Pasting and dropping files into a message"). */
@@ -172,6 +190,8 @@ export class ShareRootsService {
    */
   async useOfStep(run: RunRef, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
     if (isHelperResultTool(tool)) return this.helperResultUse(run, input);
+    const skill = run.id ? await this.skillUse(run.id, tool, input) : null;
+    if (skill) return skill;
     if (isPluginCallTool(tool)) {
       // A plugin call works in no folder; its account hides it (contracts/chat-sharing.md, "Plugins").
       const plugins = await this.pluginUses.forStep(run, tool, input);
@@ -186,6 +206,23 @@ export class ShareRootsService {
     if (found.rootId) return { roots: [found.rootId], sources: { uses: found.uses, all: found.all } };
     // The source couldn't be told: every folder and every source, and no folder named for it.
     return { roots: await this.runRootsOf(run, teams), sources: { uses: found.uses, all: found.all }, unplaced: true };
+  }
+
+  /**
+   * A skill step (contracts/skills.md, '"Used skill" steps'): one that names a skill the run was
+   * given is placed at that skill's folder (the workspace's own skills are in no folder: every
+   * member opens them); list_skills at the folders of every skill the run got. Null for any other
+   * step, and for a skill the run wasn't given, which stays unplaced.
+   */
+  private async skillUse(runId: string, tool: { name: string; server: string }, input: unknown): Promise<StepUse | null> {
+    if (tool.server === OTTERFLO_SERVER && tool.name === 'list_skills') {
+      const roots = await this.skillPlaces.rootsOf(runId);
+      return roots ? { roots, sources: null } : null;
+    }
+    const name = skillStepName(tool, input);
+    if (!name) return null;
+    const found = await this.skillPlaces.skillOf(runId, name);
+    return found ? { roots: found.rootId ? [found.rootId] : [], sources: null } : null;
   }
 
   /**
@@ -222,18 +259,26 @@ export class ShareRootsService {
   ): Promise<StepRoots> {
     const places = stepPlaces(tool, input);
     // The run's chat's own files count as a folder of their own (a private root), and so does its
-    // person's My files when they let the run reach it (`/My files/…`).
+    // person's own files when they let the run reach it (`/Private/…`, or `/My files/…` from before).
     const files = !places.everywhere && places.paths.length ? await this.chatFiles(run.chatId) : null;
     const mine = await this.myFilesOfRun(run);
+    const shared = await this.sharedRootsOfRun(run);
     const ownTeams: readonly TeamRoot[] = await this.teams(run.workspaceId);
     const teams: readonly TeamRoot[] = [
       ...ownTeams,
       ...(files ? [{ id: files.rootId, name: files.name, key: '', rootId: files.rootId }] : []),
-      ...(mine ? [{ id: mine, name: MY_FILES, key: '', rootId: mine }] : []),
+      ...(mine
+        ? [
+            { id: mine, name: MY_FILES, key: '', rootId: mine },
+            { id: mine, name: OLD_MY_FILES, key: '', rootId: mine },
+          ]
+        : []),
+      // `/Shared with you/…`: every item's owner's own files could be the one meant, so all of them count.
+      ...shared.map((rootId) => ({ id: rootId, name: SHARED_WITH_YOU, key: '', rootId })),
     ];
     const everywhere = async (unplaced: boolean): Promise<StepRoots> => {
       const roots = await this.rootsOf(run.workspaceId, run.startedBy, ownTeams);
-      return { roots: mine ? [...roots, mine] : roots, unplaced };
+      return { roots: [...roots, ...(mine ? [mine] : []), ...shared], unplaced };
     };
     if (places.everywhere) return everywhere(places.unplaced);
     const roots = new Set<string>();
@@ -243,6 +288,10 @@ export class ShareRootsService {
       const matches = folder ? teams.filter((team) => folderKey(team.name) === folderKey(folder)) : [];
       if (!matches.length) return everywhere(true);
       for (const team of matches) roots.add(team.rootId);
+      // `/Shared with you/…` also counts the person's own files, which no other reader opens: the
+      // item read may be one whose share ended after the run's token was made, so its owner's
+      // files aren't among the shares any more, while another sharer's are (security review 2026-12-08).
+      if (mine && folder && folderKey(folder) === folderKey(SHARED_WITH_YOU)) roots.add(mine);
     }
     for (const given of places.teams) {
       const wanted = given.trim().replace(/^\/+|\/+$/g, '');

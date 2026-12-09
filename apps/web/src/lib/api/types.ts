@@ -66,6 +66,12 @@ export interface Team {
    * The API gives every team one; lib/teams draws it.
    */
   icon: string;
+  /**
+   * The teamspace's own icon (contracts/icons-and-design-links.md, "Teamspaces"): an emoji,
+   * `icon:<name>:<color>` or `upload:<id>`; null for the default, its color square with its
+   * first letter. Older servers leave it out.
+   */
+  customIcon?: string | null;
   /** The team's folder: its share root in the storage service. */
   rootId: string;
   /** General is the team every member belongs to. */
@@ -83,6 +89,8 @@ export interface CreateTeamInput {
 export interface UpdateTeamInput {
   name?: string;
   color?: TeamColor;
+  /** The teamspace's own icon, or null for the default (anyone who can open the teamspace). */
+  customIcon?: string | null;
 }
 
 /** `POST /v1/workspaces/:id/storage-token` (contracts/access-token.md). */
@@ -265,12 +273,10 @@ export interface ApprovalSummary {
   createdAt: string;
 }
 
-/**
- * Sign-in methods the API offers besides email and password. Proposed endpoint
- * `GET /v1/auth/providers`; until the API serves it, none.
- */
+/** Sign-in methods the API offers besides email and password (`GET /v1/auth/providers`). Older servers leave `microsoft` out. */
 export interface AuthProviders {
   google: boolean;
+  microsoft: boolean;
 }
 
 /** The desktop app's sign-in (contracts/desktop.md, "Signing in"): what Continue sends. */

@@ -2,7 +2,7 @@
  * Which agents are at work right now, and on which files. Two sources:
  * - Runs (`setRuns`): the agent runs the app follows, from their events and the workspace's run
  *   list (features/chats). A run counts as working until it ends, and the files it writes keep
- *   their orange spinners until then.
+ *   their blue spinners until then.
  * - The storage feed (`report`): an agent wrote a file. A write that matches a run (same agent,
  *   same person) belongs to that run. Any other write, such as an MCP client working with an
  *   API key, has no run to follow, so it counts as working until its time runs out.

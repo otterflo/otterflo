@@ -1,3 +1,4 @@
+import { ItemIcon } from "@/features/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { FOLDER_MARK_COLOR } from "@/features/files/file-icon";
 import { ReviewerMenu, reviewerInput } from "@/features/design/review/reviewer";
@@ -50,7 +51,7 @@ export function TaskPropertiesPanel({
             item={{ kind: "project", project, folder: project.nodeId ? { id: project.nodeId, name: project.name } : null }}
             className="flex h-8 items-center gap-1.5 rounded-md px-2 text-sm text-foreground outline-none hover:bg-accent focus-visible:bg-accent"
           >
-            <ProjectIcon className={cn("size-3.5", FOLDER_MARK_COLOR)} strokeWidth={1.75} />
+            <ItemIcon nodeId={project.nodeId} icon={project.icon} size="xs" fallback={<ProjectIcon className={cn("size-3.5", FOLDER_MARK_COLOR)} strokeWidth={1.75} />} />
             <span className="truncate">{project.name}</span>
           </OpenLink>
         ) : null}

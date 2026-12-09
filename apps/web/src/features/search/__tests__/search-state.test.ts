@@ -4,13 +4,10 @@ import {
   addRecent,
   buildGroups,
   changedLabel,
-  flattenGroups,
   folderLabel,
   groupKinds,
   highlight,
   mergePages,
-  moveSelection,
-  nextGroupStart,
   PER_GROUP,
   queryWords,
   resultKey,
@@ -75,42 +72,9 @@ describe("Everything's groups", () => {
     expect(buildGroups([null, { kind: "task", results: tasks, nextCursor: null }]).map((group) => group.kind)).toEqual(["task"]);
   });
 
-  it("lists the rows in the order the keys move through them, with where each group starts", () => {
-    const groups = buildGroups([
-      { kind: "file", results: many("file", 3), nextCursor: null },
-      { kind: "chat", results: many("chat", 2), nextCursor: null },
-      { kind: "task", results: many("task", 1), nextCursor: null },
-    ]);
-    const { rows, groupStarts } = flattenGroups(groups);
-    expect(rows.map((row) => row.kind)).toEqual(["file", "file", "file", "chat", "chat", "task"]);
-    expect(groupStarts).toEqual([0, 3, 5]);
-  });
-
   it("joins one kind's pages, keeping a thing that moved between pages once", () => {
     const [a, b, c] = many("file", 3);
     expect(mergePages([{ results: [a!, b!] }, { results: [b!, c!] }]).map(resultKey)).toEqual([a, b, c].map((item) => resultKey(item!)));
-  });
-});
-
-describe("moving through the results", () => {
-  it("moves one row with ↑ and ↓, stopping at the ends", () => {
-    expect(moveSelection(0, 1, 3)).toBe(1);
-    expect(moveSelection(2, 1, 3)).toBe(2);
-    expect(moveSelection(0, -1, 3)).toBe(0);
-    expect(moveSelection(-1, 1, 3)).toBe(0);
-    expect(moveSelection(-1, -1, 3)).toBe(2);
-    expect(moveSelection(1, 1, 0)).toBe(-1);
-  });
-
-  it("jumps to the next group with Tab and back with ⇧Tab, round the ends", () => {
-    const starts = [0, 3, 5];
-    expect(nextGroupStart(0, starts, 6)).toBe(3);
-    expect(nextGroupStart(4, starts, 6)).toBe(5);
-    expect(nextGroupStart(5, starts, 6)).toBe(0);
-    expect(nextGroupStart(4, starts, 6, true)).toBe(0);
-    expect(nextGroupStart(0, starts, 6, true)).toBe(5);
-    expect(nextGroupStart(-1, starts, 6)).toBe(3);
-    expect(nextGroupStart(0, [], 0)).toBe(-1);
   });
 });
 

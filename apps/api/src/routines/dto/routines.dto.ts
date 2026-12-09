@@ -280,7 +280,7 @@ export class CreateRoutineDto {
   @Type(() => RoutineAgentInputDto)
   agent?: RoutineAgentInputDto;
 
-  @ApiPropertyOptional({ enum: RUN_MODES, default: 'ask_before_changes' })
+  @ApiPropertyOptional({ enum: RUN_MODES, default: 'auto', description: 'Default Auto, lowered to the workspace\'s highest mode.' })
   @IsOptional()
   @IsIn(RUN_MODES)
   mode?: RunMode;
@@ -490,7 +490,7 @@ export class RoutineFolderDto {
   @ApiProperty({ example: 'Spring launch' })
   name: string;
 
-  @ApiProperty({ example: '/Marketing/projects/Spring launch' })
+  @ApiProperty({ example: '/Marketing/Projects/Spring launch' })
   path: string;
 }
 

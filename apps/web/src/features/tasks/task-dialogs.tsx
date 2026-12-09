@@ -258,7 +258,7 @@ function QuickCreateDialog({
       <DialogContent className="gap-3.5 sm:max-w-[560px]">
         <DialogHeader>
           <DialogTitle>New task</DialogTitle>
-          <DialogDescription>A file in the team's tasks folder, or the project's</DialogDescription>
+          <DialogDescription>A file in the teamspace's Tasks folder, or the project's</DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-1.5">
           <TeamSelect
@@ -308,7 +308,7 @@ function QuickCreateDialog({
             onChange={(event) => setDescription(event.target.value)}
             placeholder="What should be done? Markdown works: - [ ] makes a checklist."
             aria-label="Description"
-            className="field-sizing-content min-h-[88px] w-full resize-none rounded-lg border border-input bg-field px-2.5 py-2 font-mono text-[13px] leading-5 text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground focus-visible:border-border-focus"
+            className="field-sizing-content min-h-[88px] w-full resize-none rounded-lg border border-input bg-field px-2.5 py-2 font-mono text-sm leading-5 text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground focus-visible:border-border-focus"
           />
         ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -449,7 +449,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
       <DialogContent className="gap-3.5 sm:max-w-[520px]">
         <DialogHeader>
           <DialogTitle>New project</DialogTitle>
-          <DialogDescription>A project is a folder in its team's folder</DialogDescription>
+          <DialogDescription>A project is a folder in its teamspace's Projects folder</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-1.5">
@@ -461,7 +461,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
 
         <div className="flex gap-2.5">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">Team</span>
+            <span className="text-xs font-medium text-foreground">Teamspace</span>
             <TeamSelect teams={teams} value={team?.id ?? null} onChange={setTeamId} size="lg" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">

@@ -24,6 +24,7 @@ import {
   serializeNode,
 } from '@otterflo/design';
 import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
+import { readIcon } from '../../item-icons/lib/icon-value.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { DesignEvent, Who } from './design-events.js';
 import { type BrandKitRead, cleanPath, DesignError, type DesignFiles, type DesignListing, type DesignRef, type LoadedArtboard } from './design-files.js';
@@ -44,6 +45,8 @@ export interface DesignToolContext {
   sourceName?(sourceId: string): Promise<string | null>;
   /** The design's page in the app (`url` in design_create and design_get_info), so an agent can link it. */
   links?: WorkspaceLinksSource;
+  /** The tasks linked to a design that the person can see (contracts/icons-and-design-links.md), for design_get_info. */
+  linkedTasks?(design: { nodeId: string; path: string; rootId: string }): Promise<Array<{ id: string; title: string; status: string | null }>>;
 }
 
 /** Properties a bare number means as it is; for every other property a number is px. */
@@ -200,7 +203,7 @@ export class DesignToolset {
     const path = cleanPath(input.path);
     await this.canWrite(path);
     const segments = path.split('/').filter(Boolean);
-    if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/projects/Spring launch/Social posts.');
+    if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/Projects/Spring launch/Social posts.');
     const name = segments.pop()!;
     const made = await this.files.createDesign({ folder: `/${segments.join('/')}`, name, template: input.template ?? null, createFolders: true });
     return {
@@ -232,11 +235,17 @@ export class DesignToolset {
         refresh: binding.refresh,
       })),
     );
+    // Only tasks in the design's own team folder: the step is placed there (contracts/chat-sharing.md, "Hidden parts").
+    const tasks = (await this.context.linkedTasks?.({ nodeId: design.node.id, path: design.path, rootId: design.node.rootId }).catch(() => [])) ?? [];
+    const icon = readIcon(manifest.icon);
     return {
       design,
       result: {
         path: design.path,
         ...(await this.urlOf(design)),
+        // Set by people only (contracts/icons-and-design-links.md).
+        ...(icon ? { icon } : {}),
+        ...(tasks.length ? { tasks } : {}),
         template: manifest.template ?? null,
         artboards: artboards.map(artboardInfo),
         brandKit: kitInfo(kit),

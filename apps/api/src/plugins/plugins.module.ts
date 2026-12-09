@@ -35,6 +35,9 @@ import { PluginEventsService } from './services/plugin-events.service.js';
 import { PluginRequestsService } from './services/plugin-requests.service.js';
 import { PluginsHomeService } from './services/plugins-home.service.js';
 import { PluginsListService } from './services/plugins-list.service.js';
+import { TeamPluginsService } from './services/team-plugins.service.js';
+import { TeamPluginsController } from './controllers/team-plugins.controller.js';
+import { TeamPlugin } from './entities/team-plugin.entity.js';
 
 /**
  * Plugins (contracts/plugins.md): app accounts through Otterflo Cloud's connect service (or IMAP
@@ -46,7 +49,7 @@ import { PluginsListService } from './services/plugins-list.service.js';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, PluginAsk, PluginRequest, PluginRequestDone, Run]),
+    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, PluginAsk, PluginRequest, PluginRequestDone, Run, TeamPlugin]),
     CloudModule,
     WorkspacesModule,
     TasksModule,
@@ -56,6 +59,7 @@ import { PluginsListService } from './services/plugins-list.service.js';
     forwardRef(() => McpModule),
   ],
   controllers: [
+    TeamPluginsController,
     PluginsController,
     WorkspaceAccountsController,
     AccountsController,
@@ -74,6 +78,7 @@ import { PluginsListService } from './services/plugins-list.service.js';
     PluginCallsService,
     PluginEventsService,
     PluginsListService,
+    TeamPluginsService,
     PluginsHomeService,
     PluginRequestsService,
     // Images on write cards (lib/card-media.ts): the e2e tests point the fetcher at a local server.

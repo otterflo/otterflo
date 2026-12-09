@@ -11,10 +11,13 @@ export type AnswerPiece = { text: string } | { cites: number[] };
 const MARKER = /\[(\d{1,3}(?:\s*,\s*\d{1,3}){0,9})\]/g;
 /** A marker the stream hasn't finished: `[`, `[1`, `[1, ` at the very end. */
 const OPEN_MARKER = /\[[\d,\s]{0,40}$/;
+/** A list item's `- ` or `* ` at the start of a line. */
+const BULLET = /(^|\n)[ \t]*[-*][ \t]+(?=\S)/g;
 
 /** The answer in pieces. `streaming`: hold back a marker still being written at the end. */
 export function answerPieces(text: string, count: number, streaming = false): AnswerPiece[] {
-  const shown = streaming ? text.replace(OPEN_MARKER, "") : text;
+  // Asked for plain sentences, a model may still answer in a list: its items read as bullets, not dashes.
+  const shown = (streaming ? text.replace(OPEN_MARKER, "") : text).replace(BULLET, "$1• ");
   const pieces: AnswerPiece[] = [];
   let at = 0;
   for (const match of shown.matchAll(MARKER)) {

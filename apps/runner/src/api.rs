@@ -160,6 +160,20 @@ impl std::fmt::Debug for TurnAnswer {
 pub struct StorageToken {
     pub token: String,
     pub expires_at: String,
+    /// Present while the run's writes to places others can read wait for a person's OK: the run
+    /// used its person's own account, so the token can't write there, and this is what the card
+    /// that asks says. None from an API before it.
+    #[serde(default)]
+    pub shared_writes: Option<SharedWrites>,
+}
+
+/// `sharedWrites` beside a run's storage token: the card (tool `save_shared`) that asks the run's
+/// person before its changes are saved where others can read them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SharedWrites {
+    pub title: String,
+    pub details: String,
 }
 
 /// Waits between tries while the API is down: about a minute in all, so a restart of the API
@@ -362,6 +376,10 @@ pub struct RemoteGitRun {
     /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None: no rule, so Allowed.
     #[serde(default)]
     pub git_push: Option<String>,
+    /// The run's rule for `git_force_push`, for a push that rewrites the branch: `allowed`, `ask`
+    /// or `off`; None: no rule, so Ask (an older API sends none).
+    #[serde(default)]
+    pub git_force_push: Option<String>,
     /// A helper's scope, as its context's `swarm.helper.scope` has it (contracts/github.md,
     /// "Agents a run starts"): the proxy holds its pushes to it. None for any other run.
     #[serde(default)]
@@ -386,6 +404,7 @@ impl std::fmt::Debug for RemoteGitRun {
             .field("run_id", &self.run_id)
             .field("runner_id", &self.runner_id)
             .field("git_push", &self.git_push)
+            .field("git_force_push", &self.git_force_push)
             .field("helper_scope", &self.helper_scope)
             .field("repos", &self.repos)
             .finish()
@@ -1055,6 +1074,38 @@ mod tests {
             .unwrap();
         assert_eq!(token.token, "storage-token");
         assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    /// `sharedWrites` beside the token says the run's writes to places others can read wait for
+    /// its person's OK; an API from before it sends none, or null.
+    #[test]
+    fn reads_a_storage_tokens_shared_writes_and_an_answer_without_them() {
+        let read = |body: serde_json::Value| serde_json::from_value::<StorageToken>(body).unwrap();
+        let old = read(serde_json::json!({ "token": "t", "expiresAt": "2026-12-09T00:10:00Z" }));
+        assert_eq!(
+            (old.token.as_str(), old.expires_at.as_str()),
+            ("t", "2026-12-09T00:10:00Z")
+        );
+        assert_eq!(old.shared_writes, None);
+        let null = read(
+            serde_json::json!({ "token": "t", "expiresAt": "2026-12-09T00:10:00Z", "sharedWrites": null }),
+        );
+        assert_eq!(null.shared_writes, None);
+        let asking = read(serde_json::json!({
+            "token": "t",
+            "expiresAt": "2026-12-09T00:10:00Z",
+            "sharedWrites": {
+                "title": "Save Claude Code's changes in Sales?",
+                "details": "This run read Sam Taylor's own Gmail (sam@acme.example). Saving its changes in /Sales would show that to everyone who can open it."
+            }
+        }));
+        assert_eq!(
+            asking.shared_writes,
+            Some(SharedWrites {
+                title: "Save Claude Code's changes in Sales?".into(),
+                details: "This run read Sam Taylor's own Gmail (sam@acme.example). Saving its changes in /Sales would show that to everyone who can open it.".into(),
+            })
+        );
     }
 
     #[tokio::test]

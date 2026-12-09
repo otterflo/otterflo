@@ -1,5 +1,5 @@
 // Where a repo can be mounted, and what is inside a repo folder (contracts/github.md, "Repo
-// mounts"). Paths are workspace paths (`/Engineering/projects/acme/app`); names compare without
+// mounts"). Paths are workspace paths (`/Engineering/Projects/acme/app`); names compare without
 // case, as storage's do. Framework-free.
 import { GITHUB_LIMITS } from './github-types.js';
 import { nameKey } from './repo-scope.js';
@@ -14,13 +14,13 @@ export interface MountPath {
   teamName: string;
   /** The path below the team folder: `projects/acme/app`. */
   subpath: string;
-  /** `/Engineering/projects/acme/app`, as given (tidied). */
+  /** `/Engineering/Projects/acme/app`, as given (tidied). */
   path: string;
 }
 
 /** Splits and checks a mount's workspace path: inside a team folder, at least one name below it. */
 export function parseMountPath(input: string): MountPath {
-  if (typeof input !== 'string' || input.includes('\0')) throw new MountPathError('Give the path as text, such as /Engineering/projects/app.');
+  if (typeof input !== 'string' || input.includes('\0')) throw new MountPathError('Give the path as text, such as /Engineering/Projects/app.');
   const names = input.trim().split('/').filter(Boolean);
   if (names.length < 2) {
     throw new MountPathError('Mount a repo inside a team folder, such as /Engineering/app: it needs at least one folder name below the team folder.');

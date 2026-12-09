@@ -8,6 +8,8 @@ import { ProjectIndexRow } from './entities/project-index-row.entity.js';
 import { ProjectsController } from './controllers/projects.controller.js';
 import { ProjectsService } from './services/projects.service.js';
 import { ProjectsFolderMoveService } from './services/projects-folder-move.service.js';
+import { FolderCaseRenameService } from './services/folder-case-rename.service.js';
+import { FolderCaseRename } from './entities/folder-case-rename.entity.js';
 import { FolderMovesService } from './services/folder-moves.service.js';
 import { MyFilesDesignsService } from './services/my-files-designs.service.js';
 import { TeamsModule } from '../teams/teams.module.js';
@@ -19,6 +21,7 @@ import { TaskAccessService } from './services/task-access.service.js';
 import { TaskChangeHooks } from './services/task-change-hooks.js';
 import { TaskIndexConsumer } from './services/task-index.consumer.js';
 import { TaskIndexService } from './services/task-index.service.js';
+import { TaskDesignLinks } from './services/task-design-links.js';
 import { TaskRemovals } from './services/task-removals.js';
 import { TaskStorageService } from './services/task-storage.js';
 import { TaskToolsFactory } from './services/task-tools.js';
@@ -31,10 +34,11 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
  * for boards (fed by storage change events on the consumer group `api-tasks`), comments, the
  * task tools of the MCP server, and the one-time move of projects made before the projects folder
  * into it (ProjectsFolderMoveService), which renames designs made before too, and the same rename
- * of designs in a person's own My files, as them (MyFilesDesignsService).
+ * of designs in a person's own files, as them (MyFilesDesignsService); then the one-time rename of
+ * `Tasks` and `Projects` folders to `Tasks` and `Projects` (FolderCaseRenameService).
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, MyFilesDesignRename, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
+  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, FolderCaseRename, MyFilesDesignRename, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
   controllers: [ProjectsController, TasksController],
   providers: [
     TaskStorageService,
@@ -43,16 +47,19 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskIndexConsumer,
     ProjectsService,
     ProjectsFolderMoveService,
+    FolderCaseRenameService,
     FolderMovesService,
     MyFilesDesignsService,
     TasksService,
     TaskToolsFactory,
     TaskChangeHooks,
     TaskRemovals,
+    TaskDesignLinks,
   ],
   // TaskChangeHooks: the index's writes, for routines' task triggers (contracts/routines.md).
   // TaskAccessService, ProjectsService: the swarms module puts a lead's helper tasks in a team and project it names (contracts/agent-swarms.md).
+  // TaskIndexService, TaskStorageService: icons and design links write task files and project.md and keep the index current (contracts/icons-and-design-links.md).
   // TaskRemovals: the runs module stops the runs going on a task whose file was deleted (contracts/agent-swarms.md, "Stopping").
-  exports: [TasksService, TaskToolsFactory, TaskChangeHooks, TaskAccessService, ProjectsService, TaskRemovals],
+  exports: [TasksService, TaskToolsFactory, TaskChangeHooks, TaskAccessService, ProjectsService, TaskRemovals, TaskIndexService, TaskStorageService, TaskDesignLinks],
 })
 export class TasksModule {}

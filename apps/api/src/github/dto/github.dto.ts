@@ -24,7 +24,7 @@ export class CreateRepoMountDto {
   @Length(3, 140)
   repo: string;
 
-  @ApiProperty({ example: '/Engineering/projects/acme/app', description: 'The workspace path: a team folder, then at least one folder name.' })
+  @ApiProperty({ example: '/Engineering/Projects/acme/app', description: 'The workspace path: a team folder, then at least one folder name.' })
   @Trim()
   @IsString()
   @Length(2, 4096)
@@ -210,7 +210,7 @@ export class RepoMountDto {
   @ApiProperty({ format: 'uuid' })
   teamId: string;
 
-  @ApiProperty({ example: '/Engineering/projects/acme/app' })
+  @ApiProperty({ example: '/Engineering/Projects/acme/app' })
   path: string;
 
   @ApiProperty({ example: 'projects/acme/app' })
@@ -308,7 +308,7 @@ export class TaskBranchDto {
   @ApiProperty({ example: 'acme/app' })
   repo: string;
 
-  @ApiProperty({ example: '/Engineering/projects/acme/app' })
+  @ApiProperty({ example: '/Engineering/Projects/acme/app' })
   path: string;
 
   @ApiProperty({ example: 'otterflo/DEV-12-fix-the-login-page' })
@@ -364,7 +364,7 @@ export class ChatBranchDto {
   @ApiProperty({ example: 'acme/app' })
   repo: string;
 
-  @ApiProperty({ example: '/Engineering/projects/acme/app' })
+  @ApiProperty({ example: '/Engineering/Projects/acme/app' })
   path: string;
 
   @ApiProperty({ example: 'otterflo/chat-4f0e2a77-tidy-the-styles' })
@@ -455,8 +455,16 @@ export class RemoteGitRunDto {
   @ApiProperty({ example: { userId: '…', name: 'Alex Morgan' } })
   person: { userId: string; name: string };
 
-  @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it asks." })
+  @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it is Allowed." })
   gitPush: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    enum: ['allowed', 'ask', 'off'],
+    description: "The run's rule for `git_force_push`, with its mode: a push that rewrites the branch follows the stricter of it and `gitPush`. Null: no rule, so it asks.",
+  })
+  gitForcePush: string | null;
 
   @ApiProperty({
     type: Object,

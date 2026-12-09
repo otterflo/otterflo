@@ -12,7 +12,9 @@ import { ShareRootsService } from './services/share-roots.service.js';
 import { HelperUsesService } from './services/helper-uses.service.js';
 import { ChatUsesService } from './services/chat-uses.service.js';
 import { HelperShareCheckService } from './services/helper-share-check.service.js';
+import { OwnAccountUsesService } from './services/own-account-uses.service.js';
 import { PluginUsesService } from './services/plugin-uses.service.js';
+import { SkillStepPlaces } from './services/skill-step-places.service.js';
 import { SourceUsesService } from './services/source-uses.service.js';
 
 /**
@@ -21,10 +23,11 @@ import { SourceUsesService } from './services/source-uses.service.js';
  * app accounts they used; what the agents a run started used, and the share-check before a chat
  * run starts them; and requests for access to a chat. Runs and chats both build on it, so it depends on neither.
  */
+
 @Module({
   imports: [TypeOrmModule.forFeature([Chat, ChatMember, ChatAccessRequest]), TasksModule, WorkspacesModule],
   controllers: [AccessRequestsController],
-  providers: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService],
-  exports: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService],
+  providers: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService, SkillStepPlaces, OwnAccountUsesService],
+  exports: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService, HelperUsesService, ChatUsesService, HelperShareCheckService, SkillStepPlaces, OwnAccountUsesService],
 })
 export class SharingModule {}

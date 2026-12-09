@@ -61,7 +61,7 @@ export class AgentConnection {
   @Column({ type: 'text', nullable: true })
   clientHost: string | null;
 
-  @Column({ type: 'text', default: 'ask_before_changes' })
+  @Column({ type: 'text', default: 'auto' })
   mode: RunMode;
 
   /**

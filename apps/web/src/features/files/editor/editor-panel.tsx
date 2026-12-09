@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
   AlertDialog,
@@ -23,8 +23,7 @@ import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   ArrowDataTransferHorizontalIcon,
-  ArrowExpand01Icon,
-  ArrowShrink02Icon,
+  Add01Icon,
   Cancel01Icon,
   HistoryIcon,
   HugeiconsIcon,
@@ -34,13 +33,13 @@ import { at } from "@/lib/links";
 import { authorLabel } from "@/lib/storage/authors";
 import type { ConflictError, StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { descendantIds, getNode, type TreeNode } from "@/lib/tree/tree-state";
+import { ancestorsOf, descendantIds, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
-import { isMapTab } from "@/features/workspace-map/map-tab";
-import { MapFileTab, MapTabView } from "@/features/workspace-map/map-page";
 import { isCodeTab } from "@/features/github/format";
+import { isPageTab } from "../page-tabs";
+import { PageFileTab, PageTabView } from "./page-tab";
 import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
 import { CodeFileTab, RepoCodeView, RepoFolderView } from "@/features/github/repo-view";
@@ -49,22 +48,27 @@ import { DesignView } from "@/features/design/design-view";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
-import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from "../display-name";
+import { currentPath, displayName, fileRole, isDesignNode, isSkillNode, isTaskFilePath } from "../display-name";
+import { itemTitleOf } from "../item-titles";
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
+import { tabHints } from "../tabs";
 import { NodeIcon } from "../node-icon";
+import { ChangeIconButton, ItemIcon, iconNodeId } from "@/features/icons";
 import { recordFileReviews, refreshReviews } from "../file-reviews";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
 import { useFileActions, type SaveOutcome } from "../use-file-actions";
 import { useCanWrite } from "../use-teams";
 import { HistoryDrawer } from "./history-drawer";
+import { FileTabsMenu } from "./tab-menu";
 import type { BodyMode, FileBodyProps } from "./file-body";
 import { MarkdownBody, MarkdownTrailing } from "./markdown-body";
+import { MarkerFileBar } from "./marker-bar";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
 import { SheetBody, SheetTrailing } from "./sheet-body";
 import { SheetView } from "./sheet-view";
-import { TaskFileBody } from "./task-file-body";
+import { TaskFileBody, type TaskPageSlots } from "./task-file-body";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
 import { KeepAllFiles } from "@/features/runs/keep-all-files";
@@ -77,6 +81,16 @@ import { useReviewActions, useToReview } from "@/features/runs/use-review";
 import { retryDelay } from "./autosave";
 import { Breadcrumb, SaveStatus } from "./file-bar";
 import { ViewingVersion } from "./viewing-version";
+import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
+import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { cycleTab } from "../tabs";
+import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
+
+/** A skill's page in its tab (features/skills), loaded when one opens. */
+const SkillTab = lazy(() => import("@/features/skills/skill-tab").then((module) => ({ default: module.SkillTab })));
 
 // Autosave's timing lives in ./autosave, which the design canvas shares.
 export { retryDelay } from "./autosave";
@@ -88,17 +102,27 @@ function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
 }
 
 /**
- * The editor panel (W04, W05): file tabs on a 32px bar, the file's place in its team folder,
+ * The editor panel (W04, W05): file tabs on a 40px bar (the window's top, which moves the window
+ * in the Otterflo app, with the panel's show and hide buttons), the file's place in its team folder,
  * then the file itself. History opens as a drawer at the right. While an agent's changes wait
  * for review, the Keep / Rewind bar floats over the bottom; its keys work anywhere in the panel.
  */
 export function EditorPanel({
+  chatButton = null,
   maximized,
   onToggleMaximize,
+  swapped = false,
   onSwap,
 }: {
+  /**
+   * While no chat shows beside the file: the tab bar's first button, a New chat about this file
+   * (none open), or Show chat (hidden). ⌘J does the same.
+   */
+  chatButton?: { kind: "new" | "show"; onClick: () => void } | null;
   maximized: boolean;
   onToggleMaximize: () => void;
+  /** The file sits at the left and the chat at the right (3TJ2-0): ⇄ shows pressed. */
+  swapped?: boolean;
   onSwap: () => void;
 }) {
   const { workspace } = useActiveWorkspace();
@@ -110,6 +134,10 @@ export function EditorPanel({
   const taskFiles = useTaskFiles();
   const navigate = useNavigate();
   const [closing, setClosing] = useState<string[] | null>(null);
+  // The layout's buttons for the chat and this panel (W78), from the workbench (../workbench.tsx).
+  const filePanel = usePanelControl("file");
+  // The tab bar is the window's top: clear of the Mac's traffic lights when it's beside the activity bar.
+  const inset = useLeadingInset();
 
   const activeId = files.tabs.active;
   const node = activeId ? getNode(state, activeId) : undefined;
@@ -126,41 +154,94 @@ export function EditorPanel({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  // Tabs with the same name (four mark.svg) also name the folder that tells them apart.
+  const hints = useMemo(
+    () =>
+      tabHints(
+        files.tabs.tabs.flatMap((id) => {
+          const tab = getNode(state, id);
+          return tab ? [{ id, label: itemTitleOf(tab, state), folders: ancestorsOf(state, id).map((folder) => displayName(folder, state)).reverse() }] : [];
+        }),
+      ),
+    [files.tabs.tabs, state],
+  );
+
   function requestClose(ids: string[]) {
     if (ids.some((id) => files.drafts[id])) setClosing(ids);
     else for (const id of ids) store.closeFile(id);
   }
 
+  // ⌘W closes the active tab and ⌃Tab / ⌃⇧Tab move between tabs, while the file panel has focus
+  // (the chat column does the same for its tabs, ../workbench.tsx).
+  const closeActive = useRef(requestClose);
+  closeActive.current = requestClose;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const inFiles = document.activeElement instanceof Element && document.activeElement.closest("[data-pane=file]");
+      if (!inFiles) return;
+      const tabs = store.getSnapshot().tabs;
+      if (matchesShortcut(event, "mod+w")) {
+        if (!tabs.active) return;
+        event.preventDefault();
+        closeActive.current([tabs.active]);
+      } else if (matchesShortcut(event, "ctrl+tab") || matchesShortcut(event, "ctrl+shift+tab")) {
+        event.preventDefault();
+        const next = cycleTab(tabs, event.shiftKey ? -1 : 1).active;
+        if (next && next !== tabs.active) store.activate(next);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [store]);
+
   return (
-    <section aria-label="Editor" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <section
+      aria-label="Editor"
+      data-pane="file"
+      // The first edit makes a preview tab stick (live pages too, whose edits go to their room).
+      onInputCapture={() => (activeId && files.tabs.preview === activeId ? store.keepTab(activeId) : undefined)}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+    >
       <FileTabs
+        {...windowDragRegion()}
+        leadingInset={inset}
         actions={
           <>
+            {chatButton ? <ChatButton kind={chatButton.kind} onClick={chatButton.onClick} /> : null}
             <PanelButton
               label="History"
               icon={HistoryIcon}
               pressed={files.historyOpen}
               onClick={() => store.setHistoryOpen(!files.historyOpen)}
             />
-            <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} onClick={onSwap} />
-            <PanelButton
-              label={maximized ? "Show the chat" : "Expand"}
-              icon={maximized ? ArrowShrink02Icon : ArrowExpand01Icon}
-              onClick={onToggleMaximize}
-            />
+            {/* ⇄ moves the chat to the other side of the file (3T06-0, 3TJ2-0); the chat's own ✕ gives the file the whole width. */}
+            {chatButton ? null : <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} pressed={swapped} onClick={onSwap} />}
+            {/* Hides the file panel, its tabs kept, for the chat alone (⌥⌘B); the chat header brings it back. */}
+            {!chatButton && filePanel?.open ? <PanelToggle control={filePanel} /> : null}
             <PanelButton label="Close files" icon={Cancel01Icon} onClick={() => requestClose([...files.tabs.tabs])} />
+            <WindowControlsSlot />
           </>
         }
       >
+        <FileTabsMenu tabs={files.tabs} onClose={requestClose} onAddToChat={() => (chatButton ? chatButton.onClick() : maximized ? onToggleMaximize() : undefined)}>
         {files.tabs.tabs.map((id) => {
+          // Each tab in a span the tab menu finds it by (./tab-menu.tsx).
+          const wrap = (tab: ReactNode) => (
+            <span key={id} data-tab-id={id} className="contents">
+              {tab}
+            </span>
+          );
           // A database table opened from the tree (W39).
           if (isTableTab(id)) {
-            return <TableFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
+            return wrap(<TableFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           }
-          // The workspace map (W116).
-          if (isMapTab(id)) return <MapFileTab key={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
+          // The Guide or a teamspace's page (../page-tabs.ts).
+          if (isPageTab(id))
+            return wrap(<PageFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           // A repo's file at a branch (W114b, features/github).
-          if (isCodeTab(id)) return <CodeFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
+          if (isCodeTab(id))
+            return wrap(<CodeFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           const tab = getNode(state, id);
           if (!tab) return null;
           const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
@@ -173,23 +254,33 @@ export function EditorPanel({
           ) : null;
           // W74: pages without ".md", tasks with their status, project.md as its project.
           const role = fileRole(tab, state);
-          const label = displayName(tab, state);
+          // What it is, by its title: a project.md its project, a MEMORY.md "Fernway memory", a SKILL.md its skill (../item-titles.ts).
+          const name = itemTitleOf(tab, state);
+          const hint = hints.get(id);
+          const label = hint ? `${name} — ${hint}` : name;
           // Who else has it open (the live view): faces before the tab's own signal.
-          const faces = tab.kind === "file" || isDesignNode(tab, state) ? <NodeFaces nodeId={id} edgeClassName={id === activeId ? "border-background" : "border-sidebar"} /> : null;
-          return (
+          const faces = tab.kind === "file" || isDesignNode(tab, state) || isSkillNode(tab, state) ? <NodeFaces nodeId={id} edgeClassName={id === activeId ? "border-background" : "border-sidebar"} /> : null;
+          return wrap(
             <FileTab
-              key={id}
               active={id === activeId}
+              // A single click in the tree opens the preview tab (italic); a double click on it keeps it.
+              preview={files.tabs.preview === id}
+              onDoubleClick={() => store.keepTab(id)}
               icon={
                 repos.mountOf(tab) ? (
                   <RepoFolderIcon />
                 ) : (
-                  <NodeIcon
-                    name={tab.name}
-                    mediaType={tab.mediaType}
-                    role={role}
-                    status={role === "task" ? taskFiles.taskOf(tab)?.status : null}
-                    strokeWidth={1.5}
+                  <ItemIcon
+                    nodeId={iconNodeId(tab, role)}
+                    fallback={
+                      <NodeIcon
+                        name={tab.name}
+                        mediaType={tab.mediaType}
+                        role={role}
+                        status={role === "task" ? taskFiles.taskOf(tab)?.status : null}
+                        strokeWidth={1.5}
+                      />
+                    }
                   />
                 )
               }
@@ -208,25 +299,32 @@ export function EditorPanel({
               onSelect={() => store.activate(id)}
               onClose={() => requestClose([id])}
               closeLabel={`Close ${label}`}
-            />
+            />,
           );
         })}
+        </FileTabsMenu>
       </FileTabs>
 
       <ShortcutScope className="flex min-h-0 flex-1">
         <div className="relative flex min-w-0 flex-1 flex-col">
           {activeId && isTableTab(activeId) ? (
             <TableTabView key={activeId} id={activeId} />
-          ) : activeId && isMapTab(activeId) ? (
-            <MapTabView />
           ) : activeId && isCodeTab(activeId) ? (
             <RepoCodeView key={activeId} id={activeId} />
+          ) : activeId && isPageTab(activeId) ? (
+            // The Guide or a teamspace's page, beside the chat (../page-tabs.ts).
+            <PageTabView key={activeId} id={activeId} />
           ) : node && session && repoMount ? (
             // A GitHub repo's folder (W113d, W114a): the repo, not a folder of Otterflo files.
             <RepoFolderView key={node.id} node={node} mount={repoMount} />
           ) : node && session && isDesignNode(node, state) ? (
             // A design opens in its editor here, beside the tree; Open in Design shows it full width (contracts/design.md, "Where a design opens").
             <DesignView key={node.id} node={node} onOpenInDesign={() => void navigate(at.design(node))} />
+          ) : node && session && isSkillNode(node, state) ? (
+            // A skill opens as its page here, beside the chat (contracts/skills.md, "The skill page").
+            <Suspense fallback={<ContentSkeleton />}>
+              <SkillTab key={node.id} node={node} />
+            </Suspense>
           ) : node && session && node.kind === "folder" && !isDesignNode(node, state) ? (
             // A folder opens in a tab only as a brand kit: its Kit view (W107, features/design/brand-kit).
             <KitFolderView key={node.id} node={node} />
@@ -245,7 +343,7 @@ export function EditorPanel({
 
       <UnsavedDialog
         ids={closing}
-        names={(closing ?? []).map((id) => { const closed = getNode(state, id); return closed ? displayName(closed, state) : "file"; })}
+        names={(closing ?? []).map((id) => { const closed = getNode(state, id); return closed ? itemTitleOf(closed, state) : "file"; })}
         onCancel={() => setClosing(null)}
         onDiscard={() => {
           for (const id of closing ?? []) store.closeFile(id);
@@ -253,6 +351,29 @@ export function EditorPanel({
         }}
       />
     </section>
+  );
+}
+
+/** The chat's button in the tab bar: the Chats icon, with a + for a New chat about this file. */
+function ChatButton({ kind, onClick }: { kind: "new" | "show"; onClick: () => void }) {
+  const label = kind === "new" ? "New chat about this file" : "Show chat";
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label={label} aria-keyshortcuts="Meta+J" onClick={onClick} className="text-foreground" />}>
+        <span className="relative flex size-4">
+          <ActivityIcon icon={ChatsActivityIcon} size={16} aria-hidden />
+          {kind === "new" ? (
+            <span aria-hidden className="absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-sidebar">
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={3} className="size-2" />
+            </span>
+          ) : null}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="flex items-center gap-2">
+        {label}
+        <Kbd keys="mod+j" size="xs" variant="quiet" />
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -269,7 +390,7 @@ function PanelButton({
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} onClick={onClick} />}>
+      <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label={label} aria-pressed={pressed} onClick={onClick} />}>
         <HugeiconsIcon icon={icon} strokeWidth={1.5} />
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -311,17 +432,30 @@ function HistoryPanel({
   );
 }
 
-/** One open file: its breadcrumb, then the view for its kind. */
-function FileEditor({
+/**
+ * One open file: its breadcrumb, then the view for its kind. Home's tabs show it here, and pages
+ * elsewhere show the same editor through ./file-page.tsx (a task's page in Tasks, a project's
+ * project.md), so a file edits and saves the same wherever it opens.
+ */
+export function FileEditor({
   node,
   storage,
   workspaceId,
   files,
+  bar,
+  iconButton = true,
+  taskPage,
 }: {
   node: TreeNode;
   storage: StorageClient;
   workspaceId: string;
   files: FilesState;
+  /** Draws the bar above the file around its controls (icon, presence, save state, Markdown switch). Default: the file's breadcrumb. */
+  bar?: (controls: ReactNode) => ReactNode;
+  /** The bar's icon button; off where the page's own header changes the icon. */
+  iconButton?: boolean;
+  /** What a task's page adds around the description, where it shows (features/tasks/task-page.tsx). */
+  taskPage?: TaskPageSlots;
 }) {
   const store = filesStore(workspaceId);
   const actions = useFileActions();
@@ -341,7 +475,7 @@ function FileEditor({
   const reviewing = Boolean(review) && !draft;
   const tooLarge = (node.size ?? 0) > maxEditableBytes(kind);
   const canWrite = useCanWrite();
-  const editable = isTextKind(kind) && viewing === null && !tooLarge && canWrite(node.rootId);
+  const editable = isTextKind(kind) && viewing === null && !tooLarge && canWrite(node.rootId, node.id);
   const mode = editable ? (files.modes[node.id] ?? defaultMode(kind, Boolean(review))) : "preview";
   const editing = mode === "edit";
   const bodyMode: BodyMode = editing ? "source" : "rich";
@@ -549,6 +683,7 @@ function FileEditor({
     editable: editable && !(livePage?.snapshot.readOnly ?? false),
     review,
     reviewing,
+    reviewControls: { keep: () => void keep(), rewind: () => void rewind(), keeping, rewinding },
     live: livePage,
   };
 
@@ -580,6 +715,7 @@ function FileEditor({
           // Property changes needn't wait for a live description: its room merges them.
           saveState={livePage && versionsState === "saved" ? "saved" : versionsState}
           hold={hold}
+          slots={taskPage}
           sourceLocked={sourceLocked}
           sourceNotice={sourceLocked ? <SourceReadOnlyNotice people={roomPeople} onSwitch={() => setBodyMode("rich")} className="-mx-10 mb-3.5 px-10" /> : null}
         />
@@ -616,7 +752,22 @@ function FileEditor({
   } else if (kind === "image" || kind === "pdf") {
     if (blob.isError) body = <LoadError onRetry={() => void blob.refetch()} />;
     else if (!preview) body = <ContentSkeleton />;
-    else if (preview.kind === "image") body = <ImagePreview blob={preview.blob} name={node.name} />;
+    else if (preview.kind === "image")
+      body = (
+        <ImagePreview
+          blob={preview.blob}
+          name={node.name}
+          fallback={
+            <FileCard
+              name={node.name}
+              mediaType={preview.blob.type || mediaType || node.mediaType}
+              size={size}
+              note="This image can't be shown here"
+              onDownload={() => void actions.download(node.id, viewing ?? undefined)}
+            />
+          }
+        />
+      );
     else if (preview.kind === "pdf") body = <PdfPreview blob={preview.blob} name={node.name} />;
     else
       body = (
@@ -640,81 +791,83 @@ function FileEditor({
   }
 
   const roomy = kind === "markdown" && !editing;
+  const controls = (
+    <>
+      {/* A project.md's icon is its project's, on the project's folder (as the tree and the breadcrumb show it). */}
+      {editable && iconButton ? <ChangeIconButton nodeId={iconNodeId(node, fileRole(node, tree))} /> : null}
+      {/* Who's here, and the follow chip (the live view). */}
+      <DocPresence nodeId={node.id} room={live?.room ?? null} />
+      {editable ? <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} /> : null}
+      {kind === "markdown" ? (
+        <MarkdownTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
+      ) : kind === "csv" || kind === "tsv" ? (
+        <SheetTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
+      ) : null}
+    </>
+  );
   return (
     <>
-      <Breadcrumb
-        node={node}
-        className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
-        trailing={
-          <>
-            {/* Who's here, and the follow chip (the live view). */}
-            <DocPresence nodeId={node.id} room={live?.room ?? null} />
-            {editable ? (
-              <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} />
-            ) : null}
-            {kind === "markdown" ? (
-              <MarkdownTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
-            ) : kind === "csv" || kind === "tsv" ? (
-              <SheetTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
-            ) : null}
-          </>
-        }
-      />
-      {viewing !== null ? (
-        <ViewingVersion
-          node={node}
-          storage={storage}
-          workspaceId={workspaceId}
-          version={viewing}
-          className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
-          onBack={() => store.view(node.id, null)}
-          onRewind={async () => {
-            const ok = await actions.restore(node.id, viewing);
-            if (ok) toast.success(`Rewound ${displayName(node, tree)} to version ${viewing}`);
-          }}
-        />
-      ) : null}
-      {conflict ? (
-        <div className="px-4 pb-2">
-          <Alert variant="warning" className="pr-56">
-            <AlertTitle>{authorLabel(conflict.current.createdBy)} saved a newer version</AlertTitle>
-            <AlertDescription>Your changes aren't saved.</AlertDescription>
-            <AlertAction className="flex gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  store.setDraft(node.id, null);
-                  setConflict(null);
-                }}
-              >
-                Show theirs
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => void save(true)}>
-                Keep mine
-              </Button>
-            </AlertAction>
-          </Alert>
+      {bar ? bar(controls) : <Breadcrumb node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} trailing={controls} />}
+      {/* Under a page's own bar, the file is a shortcut scope of its own (Keep and Rewind's keys), apart from the page's header. */}
+      <BodyScope scoped={Boolean(bar)}>
+        {/* A memory file's or a skill's SKILL.md bar (./marker-bar.tsx). */}
+        <MarkerFileBar node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} />
+        {viewing !== null ? (
+          <ViewingVersion
+            node={node}
+            storage={storage}
+            workspaceId={workspaceId}
+            version={viewing}
+            className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
+            onBack={() => store.view(node.id, null)}
+            onRewind={async () => {
+              const ok = await actions.restore(node.id, viewing);
+              if (ok) toast.success(`Rewound ${displayName(node, tree)} to version ${viewing}`);
+            }}
+          />
+        ) : null}
+        {conflict ? (
+          <div className="px-4 pb-2">
+            <Alert variant="warning" className="pr-56">
+              <AlertTitle>{authorLabel(conflict.current.createdBy)} saved a newer version</AlertTitle>
+              <AlertDescription>Your changes aren't saved.</AlertDescription>
+              <AlertAction className="flex gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    store.setDraft(node.id, null);
+                    setConflict(null);
+                  }}
+                >
+                  Show theirs
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void save(true)}>
+                  Keep mine
+                </Button>
+              </AlertAction>
+            </Alert>
+          </div>
+        ) : null}
+        {livePage ? <LiveConnectionNotice snapshot={livePage.snapshot} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} /> : null}
+        {livePage?.snapshot.draft ? <LiveDraftBar room={livePage.room} className="px-4 pb-2" /> : null}
+        <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
+          {body}
         </div>
-      ) : null}
-      {livePage ? <LiveConnectionNotice snapshot={livePage.snapshot} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} /> : null}
-      {livePage?.snapshot.draft ? <LiveDraftBar room={livePage.room} className="px-4 pb-2" /> : null}
-      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
-        {body}
-      </div>
-      {review && reviewing && !editing ? (
-        <KeepBar
-          className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2"
-          count={review.count}
-          onPrevious={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 1 ? () => step(-1) : undefined}
-          onNext={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 0 ? () => step(1) : undefined}
-          onRewind={() => void rewind()}
-          onKeep={() => void keep()}
-          rewinding={rewinding}
-          keeping={keeping}
-          extra={keepAllExtra}
-        />
-      ) : null}
+        {review && reviewing && !editing ? (
+          <KeepBar
+            className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2"
+            count={review.count}
+            onPrevious={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 1 ? () => step(-1) : undefined}
+            onNext={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 0 ? () => step(1) : undefined}
+            onRewind={() => void rewind()}
+            onKeep={() => void keep()}
+            rewinding={rewinding}
+            keeping={keeping}
+            extra={keepAllExtra}
+          />
+        ) : null}
+      </BodyScope>
       <AlertDialog open={confirmDiscardNew} onOpenChange={setConfirmDiscardNew}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -744,6 +897,12 @@ function FileEditor({
       </AlertDialog>
     </>
   );
+}
+
+/** The file under a page's own bar: a shortcut scope, positioned for the Keep bar. Home's panel is one already. */
+function BodyScope({ scoped, children }: { scoped: boolean; children: ReactNode }) {
+  if (!scoped) return <>{children}</>;
+  return <ShortcutScope className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</ShortcutScope>;
 }
 
 function ContentSkeleton() {

@@ -155,7 +155,7 @@ export function statusLine(state: RunState, agentName: string, viewerId: string)
 }
 
 /**
- * How the live line looks: `queued` (a flat, gray sea), `working` (the moving sea, indigo words)
+ * How the live line looks: `queued` (a flat, gray sea), `working` (the moving sea, blue words)
  * or `waiting` for someone's approval (it keeps its sea; the words turn amber). Null once it ended.
  */
 export function statusTone(state: RunState): "queued" | "working" | "waiting" | null {
@@ -238,6 +238,8 @@ export function sessionLog(state: RunState, agentName: string): string {
       }
     } else if (block.kind === "follow_up") {
       lines.push(`${followUpAuthor(block.from)}${block.mode === "interrupt" ? " (cut in)" : ""}:`, ...block.text.trim().split("\n").map((line) => `> ${line}`));
+    } else if (block.kind === "done") {
+      lines.push(`- done: ${block.action.text}`);
     } else {
       const approval = state.approvals[block.approvalId];
       if (approval) {

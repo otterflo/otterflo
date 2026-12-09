@@ -4,6 +4,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { Public } from '../decorators/public.decorator.js';
 import { AuthProvidersDto } from '../dto/auth-providers.dto.js';
+import { microsoftEnabled } from '../lib/microsoft-sign-in.js';
 
 /** The sign-in methods this server offers besides email and password, for the sign-in page. */
 @ApiTags('Auth')
@@ -12,7 +13,7 @@ export class AuthProvidersController {
   private readonly providers: AuthProvidersDto;
 
   constructor(@InjectEnv() env: Env) {
-    this.providers = { google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) };
+    this.providers = { google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), microsoft: microsoftEnabled(env) };
   }
 
   @Get()

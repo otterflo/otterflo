@@ -5,7 +5,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Textarea } from "@otterflo/ui/components/textarea";
-import { HugeiconsIcon, ShapesIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { DesignIcon } from "@/features/files/file-icon";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
@@ -43,7 +44,7 @@ export function DesignReview({ task }: { task: Task }) {
       <div className="flex flex-col overflow-hidden rounded-lg border border-border">
         <Thumbnails artboards={files?.artboards.map((artboard) => artboard.node) ?? []} />
         <div className="flex h-10 shrink-0 items-center gap-2 border-t border-border pr-2.5 pl-3">
-          <HugeiconsIcon icon={ShapesIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-foreground" />
+          <DesignIcon className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{name}</span>
           {node ? (
             <>

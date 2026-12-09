@@ -42,7 +42,18 @@ import type { Account, CatalogEntry, ConnectFlow, OwnerChoice, UsedByEntry } fro
  */
 
 /** A Reconnect brings the tab its click opened (`openBlankTab`): one opened later would be blocked. */
-export type ConnectStart = { kind: "connect"; entry: CatalogEntry } | { kind: "reconnect"; account: Account; tab: Window | null };
+export type ConnectStart =
+  | {
+      kind: "connect";
+      entry: CatalogEntry;
+      /** Whose it is, picked ahead: "me" from a team's each-person nudge (contracts/plugins.md, "Teamspace plugins"). */
+      owner?: OwnerChoice;
+      /** Who can use a workspace account, picked ahead: a team's Plugins. */
+      usedBy?: UsedByEntry[];
+      /** The only choice there is: "me" for a teamspace's each-person plugin, where nobody connects one for the team. */
+      only?: OwnerChoice;
+    }
+  | { kind: "reconnect"; account: Account; tab: Window | null };
 
 export function ConnectDialog({
   start,
@@ -208,6 +219,7 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   return (
     <Choose
       entry={start.entry}
+      preset={{ owner: start.owner, usedBy: start.usedBy, only: start.only }}
       workspace={workspace}
       me={me.user}
       busy={busy}
@@ -246,6 +258,7 @@ function endedFlow(provider: string, error: unknown): ConnectFlow {
 
 function Choose({
   entry,
+  preset,
   workspace,
   me,
   busy,
@@ -254,6 +267,7 @@ function Choose({
   onConnectKey,
 }: {
   entry: CatalogEntry;
+  preset?: { owner?: OwnerChoice; usedBy?: UsedByEntry[]; only?: OwnerChoice };
   workspace: ReturnType<typeof useActiveWorkspace>["workspace"];
   me: { id: string; name: string };
   busy: boolean;
@@ -263,8 +277,9 @@ function Choose({
   onConnectKey: (owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string) => Promise<{ field: "apiKey" | null; message: string } | null>;
 }) {
   const admin = workspace.role !== "member";
-  const [owner, setOwner] = useState<OwnerChoice>(admin ? "workspace" : "me");
-  const [usedBy, setUsedBy] = useState<UsedByEntry[]>([]);
+  const only = preset?.only;
+  const [owner, setOwner] = useState<OwnerChoice>(only ?? preset?.owner ?? (admin ? "workspace" : "me"));
+  const [usedBy, setUsedBy] = useState<UsedByEntry[]>(preset?.usedBy ?? []);
   const [missing, setMissing] = useState(false);
   const keyed = isKeyProvider(entry);
   const [apiKey, setApiKey] = useState("");
@@ -292,7 +307,11 @@ function Choose({
         <div className="flex min-w-0 flex-col gap-1">
           <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Connect {entry.name}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            {keyed ? `Whose account is it? ${entry.name} connects with ${keyCopy(entry.name).kind}.` : "Whose account is it? You can change who may use it later."}
+            {only === "me"
+              ? `Connect your own ${copy.yoursKind}. Each person here uses their own, so agents work as you.`
+              : keyed
+                ? `Whose account is it? ${entry.name} connects with ${keyCopy(entry.name).kind}.`
+                : "Whose account is it? You can change who may use it later."}
           </DialogDescription>
         </div>
       </div>
@@ -321,25 +340,27 @@ function Choose({
             </>
           }
         />
-        <OwnerCard
-          checked={owner === "workspace"}
-          disabled={!admin}
-          onCheck={() => setOwner("workspace")}
-          mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={32} className="size-9 rounded-lg" />}
-          title={`${workspace.name}’s`}
-          line={copy.shared}
-          points={[
-            { icon: "check", text: "Teams and folders you pick use it" },
-            { icon: "shield", text: "Owners and admins only" },
-          ]}
-          sample={
-            <>
-              <ProviderTile provider={entry.provider} name={entry.name} size={22} />
-              <span className="text-xs font-medium text-foreground">{workspace.name}</span>
-              <span className="text-xs text-muted-foreground">{copy.sharedKind}</span>
-            </>
-          }
-        />
+        {only === "me" ? null : (
+          <OwnerCard
+            checked={owner === "workspace"}
+            disabled={!admin}
+            onCheck={() => setOwner("workspace")}
+            mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={32} className="size-9 rounded-lg" />}
+            title={`${workspace.name}’s`}
+            line={copy.shared}
+            points={[
+              { icon: "check", text: "Teams and folders you pick use it" },
+              { icon: "shield", text: "Owners and admins only" },
+            ]}
+            sample={
+              <>
+                <ProviderTile provider={entry.provider} name={entry.name} size={22} />
+                <span className="text-xs font-medium text-foreground">{workspace.name}</span>
+                <span className="text-xs text-muted-foreground">{copy.sharedKind}</span>
+              </>
+            }
+          />
+        )}
       </div>
       {owner === "workspace" ? (
         <div className="flex flex-col gap-2 px-5 pt-5">
@@ -356,7 +377,7 @@ function Choose({
               setMissing(false);
             }}
           />
-          {missing && usedBy.length === 0 ? <FieldError>Pick at least one team or folder.</FieldError> : null}
+          {missing && usedBy.length === 0 ? <FieldError>Pick at least one teamspace or folder.</FieldError> : null}
         </div>
       ) : null}
       {keyed ? (
@@ -616,7 +637,7 @@ function WaitingCard({
         {badge ? <RingBadge badge={badge} /> : null}
       </span>
       <span className="flex flex-col items-center gap-1 text-center">
-        <span className="text-[15px] leading-5 font-semibold text-foreground">{title}</span>
+        <span className="text-md font-semibold text-foreground">{title}</span>
         <span className="text-xs text-muted-foreground">{line}</span>
       </span>
       {below}

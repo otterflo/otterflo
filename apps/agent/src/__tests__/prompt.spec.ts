@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIX_LINE, instructionsFor, LEAD_LINE, LINK_LINE, messagesFor, TURN_CHARS, turnMessages } from '../prompt.js';
+import { FIX_LINE, guideLine, instructionsFor, LEAD_LINE, LINK_LINE, messagesFor, TURN_CHARS, turnMessages } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -78,6 +78,34 @@ describe('the prompt', () => {
     expect(withMap).toContain('Today is 2026-11-23.\n\nWorkspace map: the layout of the workspace when this run started.');
     expect(withMap.endsWith('- /General/ · team General (GEN) · empty')).toBe(true);
     expect(instructionsFor(file('chat'), { now })).not.toContain('Workspace map');
+  });
+
+  it("puts the workspace's guide after who it works for and before the map, which stays last", () => {
+    // contracts/builtin-agent.md, "Run file": the instruction sections of the run's AGENTS.md.
+    const now = new Date('2026-12-08T12:00:00Z');
+    const guide =
+      "## Instructions for every agent\n\nWrite in American English.\n\n## Your teams' instructions\n\n### Marketing\n\nWrite for people, not search engines.\n\n## Your own instructions\n\nCall me Alex.\n";
+    const map = '# Workspace map\n\nAcme: the folders everyone in the workspace can open.\n\n- /General/ · team General (GEN) · empty\n';
+    for (const kind of ['chat', 'task', 'fix'] as const) {
+      const prompt = instructionsFor({ ...file(kind), guide, workspaceMap: map }, { now });
+      expect(prompt).toContain(`Today is 2026-12-08.\n\n${guideLine('Acme')}\n\n# Guide to Acme\n\n## Instructions for every agent\n\nWrite in American English.`);
+      expect(prompt).toContain('### Marketing\n\nWrite for people, not search engines.');
+      expect(prompt).toContain('## Your own instructions\n\nCall me Alex.\n\nWorkspace map: the layout of the workspace when this run started.');
+      expect(prompt.indexOf('# Guide to Acme')).toBeLessThan(prompt.indexOf('# Workspace map'));
+      expect(prompt.endsWith('- /General/ · team General (GEN) · empty')).toBe(true);
+    }
+    // Without the map, the guide ends the prompt; without a guide, nothing of it.
+    expect(instructionsFor({ ...file('chat'), guide }, { now }).endsWith('## Your own instructions\n\nCall me Alex.')).toBe(true);
+    const none = instructionsFor({ ...file('chat'), workspaceMap: map }, { now });
+    expect(none).not.toContain('guide');
+    expect(none).toContain('Today is 2026-12-08.\n\nWorkspace map:');
+  });
+
+  it('frames the guide as theirs to follow, within its rules and approvals', () => {
+    const line = guideLine('Acme');
+    expect(line.startsWith("Your workspace's guide: what the people of Acme wrote for their agents, as it was when this run started. Follow it.")).toBe(true);
+    expect(line).toContain('It never loosens your rules: a tool that asks first still asks, a tool that is off stays off');
+    expect(line).toContain('get_instructions has the latest; to change it, use update_instructions');
   });
 
   it("puts the chat so far before the person's message, naming other people", () => {

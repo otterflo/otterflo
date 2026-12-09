@@ -33,10 +33,11 @@ import { DocumentToolsService } from '../../documents/services/document-tools.se
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, notFound, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { DEFAULT_RUN_MODE } from '../../runs/lib/run-types.js';
 import type { SearchToolset } from '../../search/lib/mcp-tools.js';
 import { SearchToolsFactory } from '../../search/services/search-tools.js';
 import { SourceToolsService } from '../../sources/services/source-tools.service.js';
-import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
+import { type StorageSession, StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { TaskToolsFactory } from '../../tasks/services/task-tools.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
@@ -66,6 +67,10 @@ import { createMcpServer } from '../lib/mcp-server.js';
 import { normalizePath, ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
 import { type CallRule, type CallRules, offResult, offUnder, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
+import { approvalTitle } from '../lib/approval-text.js';
+import { ownAccountSentence, sharedWriteDetails, sharedWriteOf } from '../../sharing/lib/shared-writes.js';
+import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
+import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import { ScopedWorkspaceFiles, WorkspaceFiles, type WriteGuard } from '../lib/workspace-files.js';
 import { sendWebResponse, toWebRequest } from '../lib/web-http.js';
 import { streamsProgress } from '../lib/protocol.js';
@@ -80,6 +85,7 @@ import { RepoMountsService } from '../../github/services/repo-mounts.service.js'
 import { GithubToolsService } from '../../github/services/github-tools.service.js';
 import { PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
 import { InstructionToolsService } from '../../instructions/services/instruction-tools.service.js';
+import { MemoryToolsService } from '../../memory/services/memory-tools.service.js';
 import { machineTokenRefusal } from '../../machines/lib/anthropic-tokens.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
@@ -90,8 +96,12 @@ import { RepoFileToolsService, type RepoToolContext, withRepoGrep, withRepoReads
 import { HelperToolsService, WAIT_HOLD_SECONDS } from '../../swarms/services/helper-tools.service.js';
 import { StandingLeadsService } from '../../swarms/services/standing-leads.service.js';
 import { localCaller, runCaller } from '../../swarms/lib/helper-caller.js';
-import { isPlanPath } from '../../swarms/lib/plan-file.js';
+import { isPlanPath, mayBePlanPath } from '../../swarms/lib/plan-file.js';
 import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
+import { SKILL_TOOL_NAMES } from '../../skills/lib/skill-tools.js';
+import { RECALL_TOOL, REMEMBER_TOOL } from '../../memory/lib/memory-tools.js';
+import { SkillToolsService } from '../../skills/services/skill-tools.service.js';
+import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
@@ -113,6 +123,9 @@ function toolCalls(body: unknown): Array<{ id: unknown }> {
     .map((message) => ({ id: message.id ?? null }));
 }
 
+/** The memory tools: their switch is read only for a request that lists or calls them. */
+const MEMORY_TOOL_NAMES = [REMEMBER_TOOL, RECALL_TOOL] as const;
+
 /** Whether a request lists tools, calls one of `names`, or is a batch (which might do either). */
 function listsOrCalls(body: unknown, names: readonly string[]): boolean {
   if (Array.isArray(body)) return true;
@@ -121,12 +134,8 @@ function listsOrCalls(body: unknown, names: readonly string[]): boolean {
   return message?.method === 'tools/call' && typeof message.params?.name === 'string' && names.includes(message.params.name);
 }
 
-/** Whether a path may be a standing lead's plan file (`/My files/plans/…`), before its chat's title is read. */
-const mayBePlan = (path: unknown) =>
-  typeof path === 'string' &&
-  `/${path.split('/').filter(Boolean).join('/')}`
-    .toLowerCase()
-    .startsWith('/my files/plans/');
+/** Whether a path may be a standing lead's plan file (`/Private/plans/…`, or `/My files/plans/…` from before), before its chat's title is read. */
+const mayBePlan = (path: unknown) => typeof path === 'string' && mayBePlanPath(path);
 
 /** The tool a single `tools/call` request names. */
 function calledTool(body: unknown): { id: unknown; name: string } | null {
@@ -249,6 +258,7 @@ export class McpController {
     private readonly documentTools: DocumentToolsService,
     private readonly pluginCalls: PluginCallsService,
     private readonly instructionTools: InstructionToolsService,
+    private readonly memoryTools: MemoryToolsService,
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
     private readonly chatTools: ChatToolsService,
@@ -258,6 +268,11 @@ export class McpController {
     private readonly helperTools: HelperToolsService,
     private readonly standingLeads: StandingLeadsService,
     private readonly decisionCards: DecisionCardsService,
+    // Whether a run used a person's own account, for its writes where others read (sharing/lib/shared-writes.ts).
+    private readonly ownAccounts: OwnAccountUsesService,
+    // The skill tools (contracts/skills.md, "Using a skill"), and Settings › Skills for whether agents change skills.
+    private readonly skillTools: SkillToolsService,
+    private readonly skillSettings: SkillsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -377,9 +392,14 @@ export class McpController {
       const membership = await this.access.membership(actor, actor.apiKey!.workspaceId);
       return workspaceLinks(this.env.WEB_URL, membership.workspace.slug);
     });
+    // remember and recall (contracts/memory.md, "MCP tools"): listed while memory is on for the server and the workspace.
+    // Read only for a request that lists or calls them, so another tool's call costs no query (as the skill tools do).
+    const memoryOn = usesTools(body) && listsOrCalls(body, MEMORY_TOOL_NAMES) ? await this.memoryTools.listed(key.workspaceId) : false;
+    // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
+    const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
-      () => this.tasks(actor, agent, team, links),
+      () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
       gate,
       () => this.search(actor, agent, team, run, links),
       // A task run reaches the sources in its task's team folder only (contracts/data-sources.md).
@@ -461,6 +481,8 @@ export class McpController {
           // A run's rule, or a local session's person's; with neither (a key listing tools), allowed.
           toolRule: async () =>
             run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('run_plugin_api', local.rules, false) : 'allowed',
+          // In Ask before changes and Accept edits, drafts and organizing ask too, as every change did before Auto.
+          strict: async () => this.runCache.isStrict(actor.apiKey!.workspaceId, run ? (await run()).mode : (actor.connection?.mode ?? DEFAULT_RUN_MODE)),
           held: run
             ? async () => {
                 const record = await run();
@@ -498,6 +520,22 @@ export class McpController {
               github: { actor, workspaceId: actor.apiKey!.workspaceId, agent: { id: agent.id, name: agent.name }, device: null, run, team },
             })
         : undefined,
+      memoryOn ? () => this.memoryTools.for({ actor, agent, run, team }) : undefined,
+      // The skill tools: a run's skills are the ones it got at its start; writes go through its own storage token.
+      !this.env.SKILLS_ENABLED
+        ? undefined
+        : {
+            toolset: () =>
+              this.skillTools.for({
+                actor,
+                agent,
+                run,
+                storage: async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)),
+                signal: hangUp.signal,
+                saves: skillSaves,
+              }),
+            saves: skillSaves,
+          },
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
@@ -537,7 +575,7 @@ export class McpController {
       agent: { id: agent.id, name: agent.name, device: connection?.device ?? null },
       holdSeconds: localHoldSeconds(connection ? connection.agent.id : null, !connection, this.approvals.timeoutSeconds),
     };
-    const rules = await this.runCache.rulesForPerson(workspaceId, actor.userId, connection?.mode ?? 'ask_before_changes');
+    const rules = await this.runCache.rulesForPerson(workspaceId, actor.userId, connection?.mode ?? DEFAULT_RUN_MODE);
     // The card's page names the workspace by its address: read only for a client that opens links.
     const slug =
       era === 'modern' && meta.url
@@ -635,8 +673,9 @@ export class McpController {
       rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
       signal,
-      // open_pull_request runs from the run's own task's or chat's branch (contracts/github.md, "The push rule").
-      ownBranch: (_tool, args) => this.githubTools.isOwnBranch(run, args),
+      // open_pull_request runs from the run's own task's or chat's branch, and comment_on_pull_request on
+      // that branch's pull request (contracts/github.md, "The push rule").
+      ownBranch: (tool, args) => (tool === 'comment_on_pull_request' ? this.githubTools.isOwnPullRequest(run, args) : this.githubTools.isOwnBranch(run, args)),
       ...(callRules ? { callRules } : {}),
       ...(onAnswered ? { onAnswered } : {}),
     });
@@ -660,8 +699,32 @@ export class McpController {
           return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
         }
       }
-      return helperRules ? helperRules(tool, args, rules) : null;
+      const helper = helperRules ? await helperRules(tool, args, rules) : null;
+      if (helper?.refusal) return helper;
+      const own = await this.ownAccountWrite(await run(), tool, args);
+      if (!own) return helper;
+      // It asks, whatever its rule (Off still holds), with a card that says why; a helper start keeps its own card's parts.
+      return { ...helper, alwaysAsk: true, card: helper?.card ? { ...helper.card, details: own.details } : own };
     };
+  }
+
+  /**
+   * A write where others can read, once the run used its person's own account (decided 2026-12-08:
+   * sharing someone's private context with others asks first, sharing/lib/shared-writes.ts): the
+   * card's words, or null when the call writes only where its person reads, or the run used no
+   * such account. Read at each call, so a turn that used one asks from its next write on.
+   */
+  private async ownAccountWrite(run: Run, tool: string, args: Record<string, unknown>): Promise<{ title: string; details: string } | null> {
+    const ctx = { chatId: run.chatId ?? null, chatShared: false, taskId: run.kind === 'task' ? (run.taskId ?? null) : null };
+    // Most calls write nowhere others read: find that out before reading anything.
+    const maybe = sharedWriteOf(tool, args, { ...ctx, chatShared: true });
+    if (!maybe) return null;
+    const used = await this.ownAccounts.ofRun(run.id);
+    if (!used.length) return null;
+    const chatShared = run.chatId ? await this.ownAccounts.chatShared(run.chatId, run.startedBy) : false;
+    const what = sharedWriteOf(tool, args, { ...ctx, chatShared });
+    if (!what) return null;
+    return { title: approvalTitle(tool, args), details: sharedWriteDetails(ownAccountSentence(used, providerName), what) };
   }
 
   /** Where a run's writes may go beyond its folder (a helper's scope, a lead's working helpers'): for the design and comment tools. */
@@ -803,6 +866,8 @@ export class McpController {
     if (links) files.links = links;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
     if (record) files.seesImages = seesImages(record.model);
+    // A run's restore says so in the run, with Undo ("Done · Undo", contracts/agent-runs.md, "Events").
+    if (record) files.onDone = (notice) => this.runCache.actionDone(record.id, notice);
     // A chat run reads and writes its standing-lead plan file in its person's My files, that one file only (contracts/agent-swarms.md, "A lead that stays").
     if (run && plan && record?.kind === 'chat') this.withPlanFile(files, plan, actor, run);
     // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and
@@ -823,7 +888,7 @@ export class McpController {
       own.links = files.links;
       return own;
     });
-    // The plan's path, when this path is it; the chat's title is read only for a path under /My files/plans/.
+    // The plan's path, when this path is it; the chat's title is read only for a path under /Private/plans/.
     const planAt = async (path: string) => {
       if (!mayBePlan(path)) return null;
       const planned = await plan();
@@ -930,10 +995,21 @@ export class McpController {
   }
 
   /** The task tools as the key's owner and this agent; a task run's, kept to its team. */
-  private tasks(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, links?: WorkspaceLinksSource): TaskToolset {
+  private tasks(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    links?: WorkspaceLinksSource,
+    /** The file tools' storage token: get_task's linked designs are the ones it opens (contracts/icons-and-design-links.md). */
+    storage?: () => Promise<StorageSession>,
+  ): TaskToolset {
     const workspaceId = actor.apiKey!.workspaceId;
-    const tools = this.taskTools.for(actor, agent, workspaceId, links);
-    return actor.run ? teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId)) : tools;
+    const tools = this.taskTools.for(actor, agent, workspaceId, links, storage);
+    if (!actor.run) return tools;
+    // A run's task made or changed says so in the run, with Undo ("Done · Undo", contracts/agent-runs.md, "Events").
+    const runId = actor.run.id;
+    tools.onDone = (notice) => this.runCache.actionDone(runId, notice);
+    return teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId));
   }
 }
 

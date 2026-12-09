@@ -18,7 +18,7 @@ import { agentLabel, agentSubject, personSubject, whereLabel } from "./presence-
 
 /*
  * Who's here (W143b): the people and agents in this doc, then everyone elsewhere in the workspace,
- * with where they are and a Follow button. Agents writing show the halftone sea in indigo words.
+ * with where they are and a Follow button. Agents writing show the halftone sea in blue words.
  */
 
 export interface WhosHereProps {

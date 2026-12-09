@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { ItemIcon } from "@/features/icons";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
@@ -7,8 +8,9 @@ import { Button } from "@otterflo/ui/components/button";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
-import { CheckmarkCircle02Icon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
+import { CheckmarkCircle02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
@@ -20,25 +22,40 @@ import { useNow } from "@/features/chats/use-now";
 import { SpokenAs } from "@/features/chats/working-word";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { useToReview } from "@/features/runs/use-review";
-import { DesignIcon, FileIcon, TeamFolderSquare } from "../file-icon";
+import { TeamFolderSquare } from "../file-icon";
+import { markerTitle } from "../item-titles";
+import { HomeFileMark } from "./file-mark";
 import { FirstRun } from "../first-run";
 import { MyFilesSquare } from "../from-chats";
-import { isMyFilesRoot } from "../my-files";
+import { isMyFilesRoot, MY_FILES } from "../my-files";
 import { useTeamsByRoot } from "../use-teams";
 import { filesHomeQuery, markHomeSeen, type FilesHome as FilesHomeData, type HomeSuggestion } from "./api";
 import { CardPreview, type PreviewSource } from "./home-previews";
-import { filterRows, homeCards, homeRows, type HomeActor, type HomeCard, type HomeFile, type HomeRow, type HomeWho } from "./group";
+import { askDocuments, filterRows, homeCards, homeRows, type HomeActor, type HomeCard, type HomeFile, type HomeRow, type HomeWho } from "./group";
 import { actorName, forWhom, othersText, reasonText, rowAction, runStateView, sinceText, whenText, whereText } from "./reasons";
 import { CommentChip, RowChips } from "./row-chips";
 import { startSeenTimer } from "./seen";
 import { useRunLeads } from "@/features/swarms/run-leads";
+import { projectsQuery } from "@/features/tasks/queries";
+import { AskHero, HERO_HEIGHT } from "@/features/home/hero";
+import { homeSuggestions } from "@/features/home/suggestions";
+import { teamProjects, teamspaceCards } from "@/features/home/teamspaces";
+import { TeamspacesSection } from "@/features/home/teamspaces-section";
+import { useWaiting, WaitingSection } from "@/features/home/waiting-section";
+import { greeting, greetingLine, itemTitle, kindLabel } from "@/features/home/words";
+import { fileTextQuery } from "../content";
+import { previewKind } from "./previews";
+import { WindowDragRow } from "@/shell/window-chrome";
 
 /*
- * Files Home (W139; contracts/product-api.md, "Files Home"): what Files shows while no file is
- * open. Jump back in, the files the person most likely wants next, each with a preview and its
- * reason; then Since you were here, what changed since their last visit, by people and by agents,
- * with Everyone, People and Agents. New chat is one click away in the header. A browse page: it
- * fills the width.
+ * Home (Paper "Home · For everyone", 3QSS-0; W139; contracts/product-api.md, "Files Home"): what
+ * the workspace opens to while no file is open. The greeting and the ask box, which starts a chat
+ * in the whole workspace or one teamspace, with three suggestions from the person's recent work
+ * and the ways to start something; Waiting on you, the Inbox's items that need them, answered in
+ * place; Your teamspaces, each with its current project and a status line; Jump back in, the
+ * documents they most likely want next, by title, with a preview and its reason; then Since you
+ * were here, what changed since their last visit, by people and by agents. No header. A browse
+ * page: it fills the width. `?ask=1` focuses the ask box (the side panel's "+ New").
  */
 
 /** Rows shown before "Show N more". */
@@ -101,6 +118,7 @@ export function FilesHome() {
   const seen = useHomeSeen(workspace.id);
   const now = useNow(60_000);
   const [who, setWho] = useStoredState<HomeWho>("otterflo.files.home.who", "everyone", isWho);
+  const search = useSearch({ strict: false }) as { ask?: boolean };
   // An agent another agent started says so (features/swarms): its run's lead.
   const leadOf = useRunLeads(useMemo(() => (home.data?.changes ?? []).map((change) => (change.by.agent ? change.by.runId : null)), [home.data]));
   // Review on a run of theirs only while something of it waits: what the run sheet's review shows.
@@ -110,8 +128,21 @@ export function FilesHome() {
     const agents = new Map((home.data?.runs ?? []).map((run) => [run.id, run.agent.id]));
     return (runId: string) => toReview.waits(runId, agents.get(runId) ?? null);
   }, [toReview, home.data]);
+  const top = (
+    <HomeTop
+      home={home.data ?? null}
+      state={state}
+      me={me.user.id}
+      myName={me.user.name}
+      workspaceId={workspace.id}
+      workspaceName={workspace.name}
+      now={new Date(now)}
+      ask={Boolean(search.ask)}
+    />
+  );
   return (
     <FilesHomeView
+      top={top}
       leadOf={leadOf}
       reviewWaits={reviewWaits}
       workspaceName={workspace.name}
@@ -127,7 +158,6 @@ export function FilesHome() {
       now={new Date(now)}
       who={who}
       onWho={setWho}
-      onNewChat={() => void navigate(at.chats())}
       onSeen={seen}
       onOpen={(file) => {
         if (file.gone) return;
@@ -142,7 +172,110 @@ export function FilesHome() {
   );
 }
 
+/** The newest root at the top of the tree that is the person's Private folder (formerly My files). */
+const privateRootOf = (state: TreeState) => childrenOf(state, null).find((root) => isMyFilesRoot(root)) ?? null;
+
+/** Home's top half: the greeting, the ask box, Waiting on you and Your teamspaces. */
+function HomeTop({
+  home,
+  state,
+  me,
+  myName,
+  workspaceId,
+  workspaceName,
+  now,
+  ask,
+}: {
+  home: FilesHomeData | null;
+  state: TreeState;
+  me: string;
+  myName: string;
+  workspaceId: string;
+  workspaceName: string;
+  now: Date;
+  ask: boolean;
+}) {
+  const teams = useQuery(teamsQuery(workspaceId));
+  const projects = useQuery({ ...projectsQuery(workspaceId), retry: false, staleTime: 60_000 });
+  const waiting = useWaiting();
+  const mine = useMemo(() => (teams.data ?? []).filter((team) => team.isMember), [teams.data]);
+  const privateRoot = privateRootOf(state);
+  const general = mine.find((team) => team.isGeneral) ?? null;
+
+  const cards = useMemo(() => {
+    const waitingByKey = new Map<string, number>();
+    for (const card of waiting.cards) if (card.teamKey) waitingByKey.set(card.teamKey, (waitingByKey.get(card.teamKey) ?? 0) + 1);
+    return teamspaceCards({
+      teams: mine,
+      state,
+      projects: projects.data ?? [],
+      activity: (home?.changes ?? []).map((change) => ({ rootId: change.rootId, path: change.path, at: change.at, byMe: change.by.userId === me && !change.by.agent })),
+      comments: (home?.comments ?? []).map((comment) => ({ rootId: comment.rootId, author: comment.author.name, byMe: comment.author.userId === me, at: comment.at })),
+      waitingByKey,
+      now,
+    });
+    // `now` moves every minute; the cards follow it.
+  }, [mine, state, projects.data, home, me, waiting.cards, now]);
+
+  const suggestions = useMemo(() => {
+    const scopes = cards.map((card) => ({ teamId: card.team.id, name: card.team.name, rootId: card.team.rootId }));
+    const nameOf = (file: { name: string; path: string }) => itemTitle(file) || file.name;
+    return homeSuggestions({
+      teams: scopes,
+      comments: (home?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: nameOf(comment), rootId: comment.rootId })),
+      // Items by their titles, never a memory file or one that's gone since (./group.ts).
+      documents: askDocuments(home?.suggestions ?? [], state),
+      projects: cards.flatMap((card) => (card.project ? [{ name: card.project.name, rootId: card.team.rootId }] : [])),
+    });
+  }, [cards, home, me, state]);
+
+  // "Otterflo finished the changes in Holiday drop": the newest run of theirs that ended since they were here.
+  const finished = useMemo(() => {
+    if (!home) return null;
+    const rows = homeRows(home, state).filter((row) => row.actor.kind === "agent" && row.actor.userId === me && row.run && row.run.state !== "working" && row.run.state !== "waiting");
+    const row = rows[0];
+    if (!row || row.actor.kind !== "agent") return null;
+    const first = row.files[0]!;
+    const folder = commonFolder(row.files);
+    const what = row.files.length === 1 ? `the changes to ${first.title}` : folder ? `the changes in ${folder}` : `changes to ${row.files.length} files`;
+    return { agent: row.actor.agent.name, what };
+  }, [home, state, me]);
+
+  return (
+    <>
+      <AskHero
+        // Three quarters of the scroll area's height, its content centered, so the next section peeks
+        // into the bottom quarter (the founder, 2026-12-08); a short pane gets the content's height.
+        className={HERO_HEIGHT}
+        title={greeting(now, myName)}
+        line={waiting.loaded ? greetingLine({ waiting: waiting.total, finished }) : "\u00a0"}
+        placeholder={(team) => (team ? `What should ${team.name} get done?` : "What do you want to get done?")}
+        workspaceName={workspaceName}
+        teams={mine}
+        suggestions={suggestions}
+        canUse={() => null}
+        start={{ lead: "Or start a", folderId: privateRoot?.id ?? general?.rootId ?? null, teamId: null }}
+        uploadFolderId={privateRoot?.id ?? general?.rootId ?? null}
+        focusKey={ask ? "ask" : null}
+      />
+      <WaitingSection cards={waiting.cards} total={waiting.total} now={now} />
+      <TeamspacesSection cards={cards} />
+    </>
+  );
+}
+
+/** The folder every file of a row is in, by name, when they share one. */
+function commonFolder(files: ReadonlyArray<{ path: string }>): string | null {
+  const parents = new Set(files.map((file) => file.path.slice(0, file.path.lastIndexOf("/"))));
+  if (parents.size !== 1) return null;
+  const [parent] = [...parents];
+  const name = parent!.split("/").filter(Boolean).pop();
+  return name ?? null;
+}
+
 export interface FilesHomeViewProps {
+  /** Home's top half (the ask box, Waiting on you, Your teamspaces); the gallery leaves it out. */
+  top?: ReactNode;
   workspaceName: string;
   /** The person reading. */
   me: string;
@@ -158,7 +291,6 @@ export interface FilesHomeViewProps {
   now: Date;
   who: HomeWho;
   onWho: (who: HomeWho) => void;
-  onNewChat: () => void;
   /** A link on Home was followed: Home was seen. */
   onSeen: () => void;
   /** Opens a file from a click on a row itself. */
@@ -179,22 +311,13 @@ export function FilesHomeView(props: FilesHomeViewProps) {
   const shown = useMemo(() => filterRows(rows, who), [rows, who]);
   const source: PreviewSource = { storage: props.storage, workspaceId: props.workspaceId, state };
 
-  const header = (
-    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-4 pl-6">
-      <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">Home</h1>
-      <Button variant="outline" size="sm" onClick={props.onNewChat}>
-        <HugeiconsIcon icon={Message01Icon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
-        New chat
-      </Button>
-    </header>
-  );
-
   // A workspace with no files yet: the three ways in, for General.
   const general = useMemo(() => childrenOf(state, null).find((root) => props.byRoot.get(root.id)?.isGeneral) ?? null, [state, props.byRoot]);
   if (state.loaded && general && !hasFiles(state)) {
     return (
-      <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {header}
+      <section aria-label="Home" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background">
+        <WindowDragRow />
+        {props.top ? <div className="flex flex-col gap-11 px-8 pt-10">{props.top}</div> : null}
         <FirstRun folder={general} team={props.byRoot.get(general.id)} title={`Welcome to ${props.workspaceName}`} macApp />
       </section>
     );
@@ -202,8 +325,10 @@ export function FilesHomeView(props: FilesHomeViewProps) {
 
   return (
     <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      {header}
-      <div className="@container flex min-h-0 flex-1 flex-col gap-9 overflow-y-auto px-8 pt-7 pb-6">
+      {/* The window's top in the Otterflo app: it moves the window. */}
+      <WindowDragRow />
+      <div className="@container flex min-h-0 flex-1 flex-col gap-11 overflow-y-auto px-8 pt-10 pb-6">
+        {props.top}
         {props.loading ? (
           <HomeSkeleton />
         ) : (
@@ -318,28 +443,49 @@ function JumpBackIn({
   );
 }
 
+/**
+ * A card's title: a page's first heading (read with its preview, from the same cache), a skill's
+ * from its SKILL.md (its `title`, else its folder's name), else its title as the tree gives it.
+ */
+function useCardTitle(card: HomeCard, source: PreviewSource): string {
+  const { file } = card;
+  const page = source.storage !== null && (file.kind === "file" || file.kind === "skill") && previewKind(file, card.size) === "page";
+  const text = useQuery({
+    ...fileTextQuery(source.storage!, source.workspaceId, file.pageId ?? file.nodeId, card.version),
+    enabled: page,
+    retry: false,
+  });
+  const read = page ? (text.data?.text ?? null) : null;
+  if (file.kind === "skill") return markerTitle({ name: "SKILL.md", path: `${file.path}/SKILL.md` }, read) ?? file.title;
+  return file.kind === "file" ? itemTitle(file, read) : file.title;
+}
+
 function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since: string | null; now: Date; source: PreviewSource; onOpen: () => void }) {
   const reason = reasonText(card, { since, now });
+  const title = useCardTitle(card, source);
+  const kind = kindLabel(card.file);
   return (
-    <Link {...at.file({ id: card.file.nodeId, name: card.file.name })} onClick={onOpen} className="group flex min-w-0 flex-col gap-2.5 outline-none" aria-label={`${card.file.name}: ${reason}`}>
+    <Link {...at.file({ id: card.file.nodeId, name: card.file.name })} onClick={onOpen} className="group flex min-w-0 flex-col gap-2.5 outline-none" aria-label={`${title}, ${kind}: ${reason}`}>
       <CardPreview card={card} source={source} className="group-hover:border-border-focus/60 group-focus-visible:border-border-focus" />
       <span className="flex min-w-0 flex-col gap-0.5 px-0.5">
         <span className="flex h-[18px] min-w-0 items-center gap-1.5">
           <span className="flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5">
-            {card.file.kind === "design" ? <DesignIcon /> : <FileIcon name={card.file.name} mediaType={card.file.mediaType} />}
+            <ItemIcon nodeId={card.file.iconId ?? card.file.nodeId} size="xs" fallback={<HomeFileMark file={card.file} />} />
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{card.file.name}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{title}</span>
         </span>
         <span className="flex h-4 min-w-0 items-center gap-1.5 pl-5 text-xs text-muted-foreground">
           <ReasonMark card={card} />
-          <span className="min-w-0 truncate">{reason}</span>
+          <span className="min-w-0 truncate">
+            {kind} · {reason}
+          </span>
         </span>
       </span>
     </Link>
   );
 }
 
-/** Who a card's reason is about: the agent's wand, or the person's initials. Nothing for the person's own edits. */
+/** Who a card's reason is about: the agent's sparkle, or the person's initials. Nothing for the person's own edits. */
 function ReasonMark({ card }: { card: HomeCard }) {
   if (card.reason === "edited" || !card.by) return null;
   if (card.by.agent) return <AgentTile size="xs" label={card.by.agent.name} />;
@@ -394,11 +540,10 @@ function ChangeRow({
 }) {
   const first = row.files[0]!;
   const single = row.files.length === 1;
-  const agent = row.actor.kind === "agent";
   const forPerson = forWhom(row.actor, me);
   const others = othersText(row.others);
   const team = byRoot.get(first.rootId);
-  const where = whereText(first.path, team?.name ?? (isMyFilesRoot({ id: first.rootId, parentId: null }) ? "My files" : null));
+  const where = whereText(first.path, team?.name ?? (isMyFilesRoot({ id: first.rootId, parentId: null }) ? MY_FILES : null));
   const state = runStateView(row.run, me, reviewWaits);
   // The whole row opens its file with a click; the keyboard has the summary's button.
   const onRowClick = (event: MouseEvent) => {
@@ -409,12 +554,12 @@ function ChangeRow({
   // "Claude Code for you changed plan.md", "Jordan Carter and Sam Taylor edited brief", "Sam Taylor added 6 photos".
   const summary: ReactNode = (
     <>
-      <span className={cn("font-semibold", agent ? "text-agent-foreground" : "text-foreground")}>{actorName(row.actor, me)}</span>
+      <span className="font-semibold text-foreground">{actorName(row.actor, me)}</span>
       {lead ? <span className="text-muted-foreground">{`, started by ${lead.name}`}</span> : null}
       {forPerson ? <span className="text-muted-foreground">{` ${forPerson}${lead ? "," : ""}`}</span> : null}
       {others ? ` ${others}` : null}
       {` ${rowAction(row)}`}
-      {single ? <span className={cn("font-medium", first.gone && "line-through")}>{` ${first.name}`}</span> : null}
+      {single ? <span className={cn("font-medium", first.gone && "line-through")}>{` ${first.title}`}</span> : null}
     </>
   );
 

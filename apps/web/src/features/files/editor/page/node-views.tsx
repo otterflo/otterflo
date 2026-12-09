@@ -18,6 +18,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { imageOrigins } from "@/lib/markdown/urls";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { fileBlobQuery, useObjectUrl } from "../../content";
+import { fileRole } from "../../display-name";
+import { MemoryCommentChip } from "@/features/memory/comment-chip";
+import { commentDisplay } from "@/features/memory/page-plugins";
 import { usePage } from "./page-context";
 import { imageSource } from "./paths";
 
@@ -161,6 +164,9 @@ const RAW_LABELS: Record<string, string> = {
 export function RawBlockView({ node, selected }: NodeViewProps) {
   const page = usePage();
   const kind = String(node.attrs.kind);
+  // An HTML comment on lines of its own (a memory file's header): Markdown never shows comments,
+  // and the page keeps it as written.
+  if (String(node.attrs.raw).startsWith("<!--")) return <NodeViewWrapper className="page-raw-comment-block" aria-hidden />;
   const body = (
     <div
       contentEditable={false}
@@ -189,9 +195,24 @@ export function RawBlockView({ node, selected }: NodeViewProps) {
   );
 }
 
-/** Inline HTML, `[^1]`, `$x$` or `[[Page]]`, kept as written. `<br>` shows as a line break. */
+/**
+ * Inline HTML, `[^1]`, `$x$` or `[[Page]]`, kept as written. `<br>` shows as a line break. An HTML
+ * comment shows nothing (Markdown never shows comments), though it stays in the file: the caret
+ * steps over it, and deleting the line deletes it. In a memory file a fact's metadata comment
+ * shows as a quiet chip instead (contracts/memory.md, "In the editor").
+ */
 export function RawInlineView({ node }: NodeViewProps) {
   const raw = String(node.attrs.raw);
+  const tree = useTreeState();
+  const page = usePage();
+  if (raw.startsWith("<!--")) {
+    const chip = commentDisplay(raw, page.node.kind === "file" && fileRole(page.node, tree) === "memory") === "chip";
+    return (
+      <NodeViewWrapper as="span" className="page-raw-comment" aria-hidden={chip ? undefined : true}>
+        {chip ? <MemoryCommentChip raw={raw} editable={page.editable} saveNow={page.saveNow} /> : null}
+      </NodeViewWrapper>
+    );
+  }
   if (/^<br\s*\/?>$/i.test(raw)) {
     return (
       <NodeViewWrapper as="span" className="page-raw-inline-break">
@@ -237,7 +258,6 @@ export function ImageView({ node, selected }: NodeViewProps) {
       <img
         src={url}
         alt={alt}
-        title={node.attrs.title ? String(node.attrs.title) : undefined}
         draggable={false}
         referrerPolicy="no-referrer"
         className={cn("page-image-img", selected && "is-selected")}
@@ -260,9 +280,22 @@ export function ImageView({ node, selected }: NodeViewProps) {
       </span>
     );
   }
+  // The Markdown title (`![alt](photo.png "Caption")`) is the image's caption, under a picture
+  // that shows. The alt text stays for screen readers: it is often a file name, not a caption.
+  const caption = url ? imageCaption(node.attrs.title) : "";
   return (
     <NodeViewWrapper as="span" className="page-image" data-drag-handle="">
       {content}
+      {caption ? (
+        <span className="page-image-caption" contentEditable={false}>
+          {caption}
+        </span>
+      ) : null}
     </NodeViewWrapper>
   );
+}
+
+/** An image's caption: its Markdown title, trimmed; empty when it has none. */
+export function imageCaption(title: unknown): string {
+  return typeof title === "string" ? title.trim() : "";
 }

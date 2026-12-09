@@ -15,7 +15,7 @@ export function helper(overrides: Partial<Helper> & Pick<Helper, "helper">): Hel
   const { helper: handle, ...rest } = overrides;
   return {
     helper: handle,
-    task: { id: handle, title: "Pricing table component", path: `/Engineering/tasks/${handle} Pricing table component.md`, team: "Engineering" },
+    task: { id: handle, title: "Pricing table component", path: `/Engineering/Tasks/${handle} Pricing table component.md`, team: "Engineering" },
     state: "working",
     run: { id: `run-${handle}`, status: "running", attempt: 1, startedAt: AT, finishedAt: null },
     agent: { id: "opencode", name: "OpenCode" },
@@ -33,7 +33,7 @@ export function helper(overrides: Partial<Helper> & Pick<Helper, "helper">): Hel
   };
 }
 
-const task = (id: string, title: string, team = "Engineering") => ({ id, title, path: `/${team}/tasks/${id} ${title}.md`, team });
+const task = (id: string, title: string, team = "Engineering") => ({ id, title, path: `/${team}/Tasks/${id} ${title}.md`, team });
 
 export const WORKING = helper({ helper: "DEV-13" });
 

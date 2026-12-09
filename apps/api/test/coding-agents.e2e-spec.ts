@@ -123,18 +123,19 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
   });
 
   it('MCP: runs Allowed tools, and holds Ask tools for the person, who allows, denies or always allows', async () => {
-    const { runId, token } = await startedRun();
+    // Ask before changes: write_file asks, as every change did before Auto (contracts/agent-runs.md, "Run modes").
+    const { runId, token } = await startedRun({ agent: 'otterflo', mode: 'ask_before_changes' });
     const agent = await connect(token);
     // Read-only tools are allowed by default.
     expect((await call(agent, 'list_files', { path: '/' })).isError).toBeFalsy();
 
-    // write_file asks by default: the call waits for an approval card, with the input as checked.
-    const held = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Hello', notInTheSchema: 'dropped' });
+    // write_file asks here: the call waits for an approval card, with the input as checked.
+    const held = call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/agent.md', content: 'Hello', notInTheSchema: 'dropped' });
     const card = await heldCard('write_file', runId);
     expect(card).toMatchObject({
       title: 'Save agent.md',
-      details: 'Otterflo wants to save /Marketing/projects/Spring launch/agent.md.',
-      input: { path: '/Marketing/projects/Spring launch/agent.md', content: 'Hello' },
+      details: 'Otterflo wants to save /Marketing/Projects/Spring launch/agent.md.',
+      input: { path: '/Marketing/Projects/Spring launch/agent.md', content: 'Hello' },
       requestedFor: { userId: alex.userId, name: 'Alex Morgan' },
       status: 'pending',
       run: { kind: 'task', agent: { id: 'otterflo', name: 'Otterflo' } },
@@ -157,7 +158,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await controls(runId)).some((control) => control.type === 'resume')).toBe(false);
 
     // Denied: the agent hears why.
-    const denied = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Again' });
+    const denied = call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/agent.md', content: 'Again' });
     const second = await heldCard('write_file', runId);
     await alex.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not that file.' }).expect(200);
     expect(await denied).toEqual({
@@ -167,11 +168,11 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     });
 
     // Always allow: a rule for the person, so the next call runs at once.
-    const always = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Third' });
+    const always = call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/agent.md', content: 'Third' });
     const third = await heldCard('write_file', runId);
     await alex.agent.post(`/v1/approvals/${third.id}`).send({ decision: 'always_allow' }).expect(200);
     expect((await always).isError).toBeFalsy();
-    expect((await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Fourth' })).isError).toBeFalsy();
+    expect((await call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/agent.md', content: 'Fourth' })).isError).toBeFalsy();
     expect((await pending()).filter((item) => item.runId === runId)).toEqual([]);
     await unrule('write_file', true);
 
@@ -188,10 +189,10 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
   });
 
   it('MCP: answers a held call with an error when nobody decides in time, and stops asking after two', async () => {
-    const { runId, token } = await startedRun();
+    const { runId, token } = await startedRun({ agent: 'otterflo', mode: 'ask_before_changes' });
     const agent = await connect(token);
     const startedAt = Date.now();
-    const timedOut = await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/late.md', content: 'x' });
+    const timedOut = await call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/late.md', content: 'x' });
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(2_900);
     expect(timedOut).toEqual({
       isError: true,
@@ -209,20 +210,20 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(late.body.error.message).toMatch(/timed out/);
     expect((await pending()).filter((item) => item.runId === runId)).toEqual([]);
     await eventually(async () => ((await run(runId)).status === 'running' ? true : undefined));
-    expect([...t.storage.nodes.values()].some((node) => t.storage.pathOf(node) === '/Marketing/projects/Spring launch/late.md')).toBe(false);
+    expect([...t.storage.nodes.values()].some((node) => t.storage.pathOf(node) === '/Marketing/Projects/Spring launch/late.md')).toBe(false);
 
     // A second one times out too; after that, calls that need an approval are refused at once.
-    await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/late.md', content: 'y' });
-    const refused = await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/late.md', content: 'z' });
+    await call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/late.md', content: 'y' });
+    const refused = await call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/late.md', content: 'z' });
     expect(refused.content[0]!.text).toMatch(/^2 approvals in this run went unanswered/);
     expect((await t.db.query(`SELECT count(*)::int AS n FROM approvals WHERE run_id = $1`, [runId])).rows[0].n).toBe(2);
   }, 30_000);
 
   it('MCP: stops holding a call when the agent hangs up', async () => {
-    const { runId, token } = await startedRun();
+    const { runId, token } = await startedRun({ agent: 'otterflo', mode: 'ask_before_changes' });
     const controller = new AbortController();
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-    const body = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'write_file', arguments: { path: '/Marketing/projects/Spring launch/gone.md', content: 'x' } } };
+    const body = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'write_file', arguments: { path: '/Marketing/Projects/Spring launch/gone.md', content: 'x' } } };
     const request = fetch(`${t.url}/internal/mcp`, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal }).catch(() => null);
     const card = await heldCard('write_file', runId);
     controller.abort();
@@ -236,18 +237,45 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(sent).toEqual(['hold', 'release']);
   });
 
+  it('MCP: in Auto, changes that can be undone run with no card, and a restore or a task says "Done · Undo" in the run', async () => {
+    const { runId, token } = await startedRun();
+    expect((await run(runId)).mode).toBe('auto');
+    const agent = await connect(token);
+    const path = '/Marketing/Projects/Spring launch/auto.md';
+    expect((await call(agent, 'write_file', { path, content: 'One' })).isError).toBeFalsy();
+    expect((await call(agent, 'write_file', { path, content: 'Two', baseVersion: 1 })).isError).toBeFalsy();
+    const restored = await call(agent, 'restore_version', { path, version: 1 });
+    expect(restored.isError).toBeFalsy();
+    const made = JSON.parse((await call(agent, 'create_task', { team: 'Marketing', title: 'Write the FAQ' })).content[0]!.text) as Json;
+    expect((await call(agent, 'update_task', { id: made.id, status: 'in_review' })).isError).toBeFalsy();
+    expect((await pending()).filter((card) => card.runId === runId)).toEqual([]);
+
+    const node = [...t.storage.nodes.values()].find((one) => t.storage.pathOf(one) === path)!;
+    const done = await eventually(async () => {
+      const { rows } = await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'action.done' ORDER BY seq`, [runId]);
+      return rows.length === 3 ? rows.map((row) => row.data as Json) : undefined;
+    });
+    expect(done[0]).toMatchObject({ tool: 'restore_version', text: 'Restored auto.md to version 1', path, undo: { kind: 'restore', nodeId: node.id, version: 2 } });
+    expect(done[1]).toMatchObject({ tool: 'create_task', text: `Created ${made.id} Write the FAQ`, path: made.path, undo: { kind: 'delete', nodeId: expect.any(String) } });
+    expect(done[2]).toMatchObject({ tool: 'update_task', text: `Moved ${made.id} to In review`, path: made.path, undo: { kind: 'restore', nodeId: done[1]!.undo.nodeId, version: expect.any(Number) } });
+    // A destructive or outward step still asks: a rewrite of the pushed branch, by default.
+    const rules = (await contextOf(runId)).rules as Json;
+    expect(rules.write_file).toBeUndefined();
+    expect(rules).toMatchObject({ shell: 'allowed', edit: 'allowed', git_force_push: 'ask' });
+  });
+
   it("MCP: applies the run's mode, capped at the workspace's highest mode when the call is made", async () => {
     const { runId, token } = await startedRun({ agent: 'otterflo', mode: 'full_access' });
     const agent = await connect(token);
-    expect((await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/full.md', content: 'x' })).isError).toBeFalsy();
+    expect((await call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/full.md', content: 'x' })).isError).toBeFalsy();
     // An owner lowers the cap while the run works: its calls follow the cap from now on.
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: 'ask_before_changes' }).expect(200);
-    const held = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/full.md', content: 'y' });
+    const held = call(agent, 'write_file', { path: '/Marketing/Projects/Spring launch/full.md', content: 'y' });
     const card = await heldCard('write_file', runId);
     await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
     expect((await held).isError).toBe(true);
-    // webfetch never asks: with nothing set it is Off.
-    expect((await contextOf(runId)).rules).toEqual({ webfetch: 'off' });
+    // webfetch never asks: with nothing set it is Off. The cap's mode asks before every change, commands too.
+    expect((await contextOf(runId)).rules).toMatchObject({ webfetch: 'off', write_file: 'ask', shell: 'ask', edit: 'ask', git_push: 'allowed', git_force_push: 'ask' });
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: null }).expect(200);
   });
 
@@ -267,9 +295,12 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     // Nothing happened to the task.
     expect(await task(taskId)).toMatchObject({ status: 'todo', running: null, assignee: null });
     const allowed = (await start(casey, taskId, { agent: 'otterflo', mode: 'accept_edits' }).expect(201)).body;
-    expect((await contextOf(allowed.id)).rules).toMatchObject({ write_file: 'allowed', edit: 'allowed' });
-    expect((await contextOf(allowed.id)).rules.shell).toBeUndefined();
+    expect((await contextOf(allowed.id)).rules).toMatchObject({ write_file: 'allowed', edit: 'allowed', shell: 'ask', restore_version: 'ask' });
     await casey.agent.post(`/v1/runs/${allowed.id}/stop`).expect(202);
+    // With no mode named, the default (Auto) lowered to the cap: no 403.
+    const plain = (await start(casey, await newTask('Draft the glossary'), { agent: 'otterflo' }).expect(201)).body;
+    expect(plain.mode).toBe('accept_edits');
+    await casey.agent.post(`/v1/runs/${plain.id}/stop`).expect(202);
     expect((await alex.agent.patch(path).send({ maxRunMode: null }).expect(200)).body.maxRunMode).toBe('full_access');
   });
 
@@ -362,7 +393,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const created = (await start(alex, taskId, { agent: 'opencode', mode: 'accept_edits' }).expect(201)).body;
     expect(created).toMatchObject({ agent: { id: 'opencode', name: 'OpenCode', harness: 'opencode' }, sandbox: { kind: 'docker' } });
     const ctx = await contextOf(created.id);
-    expect(ctx).toMatchObject({ folder: '/Marketing/projects/Spring launch', storageUrl: process.env.STORAGE_INTERNAL_URL, rules: { edit: 'allowed', write_file: 'allowed' } });
+    expect(ctx).toMatchObject({ folder: '/Marketing/Projects/Spring launch', storageUrl: process.env.STORAGE_INTERNAL_URL, rules: { edit: 'allowed', write_file: 'allowed' } });
     // One MCP token for the whole run: a coding agent can't fetch another one mid-run.
     expect(new Date(ctx.mcp.expiresAt).getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
 
@@ -392,32 +423,33 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const { runId } = await startedRun();
     await emit(runId, 'run.finished', {
       status: 'finished',
-      summary: 'Drafted it. Not saved, because someone else changed it during the run: /Marketing/projects/Spring launch/plan.md.',
+      summary: 'Drafted it. Not saved, because someone else changed it during the run: /Marketing/Projects/Spring launch/plan.md.',
       usage: ZERO,
-      changedFiles: ['/Marketing/projects/Spring launch/emails.md'],
-      conflicts: ['/Marketing/projects/Spring launch/plan.md', 'not a path'],
+      changedFiles: ['/Marketing/Projects/Spring launch/emails.md'],
+      conflicts: ['/Marketing/Projects/Spring launch/plan.md', 'not a path'],
     });
     await eventually(async () => ((await run(runId)).finishedAt ? true : undefined));
-    expect(await run(runId)).toMatchObject({ changedFiles: ['/Marketing/projects/Spring launch/emails.md'], conflicts: ['/Marketing/projects/Spring launch/plan.md'] });
+    expect(await run(runId)).toMatchObject({ changedFiles: ['/Marketing/Projects/Spring launch/emails.md'], conflicts: ['/Marketing/Projects/Spring launch/plan.md'] });
   });
 
   it('lists the tools rules cover, sandbox tools included, for one settings page', async () => {
     const rules = (await casey.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body;
     expect(rules.tools).toEqual(
       expect.arrayContaining([
-        { tool: 'write_file', title: 'Write a file', source: 'otterflo', readOnly: false, group: { id: 'write', title: 'Write files' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },
-        { tool: 'shell', title: 'Run commands', source: 'sandbox', readOnly: false, group: { id: 'shell', title: 'Run shell commands' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },
-        { tool: 'edit', title: 'Edit files', source: 'sandbox', readOnly: false, group: { id: 'code', title: 'Edit code' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },
+        { tool: 'write_file', title: 'Write a file', source: 'otterflo', readOnly: false, group: { id: 'write', title: 'Write files' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] },
+        { tool: 'shell', title: 'Run commands', source: 'sandbox', readOnly: false, group: { id: 'shell', title: 'Run shell commands' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] },
+        { tool: 'edit', title: 'Edit files', source: 'sandbox', readOnly: false, group: { id: 'code', title: 'Edit code' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] },
+        { tool: 'git_force_push', title: 'Rewrite a pushed branch', source: 'sandbox', readOnly: false, group: { id: 'git', title: 'GitHub' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },
         { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read', group: { id: 'read', title: 'Read files and tasks' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] },
       ]),
     );
     // By group, in the page's order: the sandbox's reading tools come with the other reading tools.
-    expect(rules.tools.filter((tool: Json) => tool.source === 'sandbox').map((tool: Json) => tool.tool)).toEqual(['read', 'glob', 'grep', 'skill', 'shell', 'edit', 'git_push', 'use_secret', 'webfetch']);
-    // Sandbox tools take rules like any other tool, and reach the run's rules.
-    await rule('shell', 'allowed');
+    expect(rules.tools.filter((tool: Json) => tool.source === 'sandbox').map((tool: Json) => tool.tool)).toEqual(['read', 'glob', 'grep', 'skill', 'shell', 'edit', 'git_push', 'git_force_push', 'use_secret', 'webfetch']);
+    // Sandbox tools take rules like any other tool, and reach the run's rules, with every other sandbox tool's written out.
+    await rule('shell', 'ask');
     await rule('webfetch', 'off');
     const { runId } = await startedRun();
-    expect((await contextOf(runId)).rules).toEqual({ shell: 'allowed', webfetch: 'off' });
+    expect((await contextOf(runId)).rules).toEqual({ shell: 'ask', webfetch: 'off', edit: 'allowed', read: 'allowed', git_push: 'allowed', git_force_push: 'ask' });
     await unrule('shell');
     await unrule('webfetch');
   });

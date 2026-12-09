@@ -67,10 +67,10 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
   const heldCard = (tool: string, runId: string) =>
     eventually(async () => (await pending()).find((card) => card.tool === tool && card.runId === runId && card.expiresAt));
 
-  /** A Marketing task's run that has started, with its run token. */
+  /** A Marketing task's run that has started, with its run token: in Ask before changes, so its writes ask. */
   const startedRun = async () => {
     const taskId = await newTask(marketing.id, `Task ${randomUUID().slice(0, 6)}`);
-    const created = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+    const created = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', mode: 'ask_before_changes' }).expect(201)).body;
     await emit(created.id, 'run.started', { run: created });
     await eventually(async () => ((await run(created.id)).status === 'running' ? true : undefined));
     return { taskId, runId: created.id as string, token: (await contextOf(created.id)).mcp.token as string };

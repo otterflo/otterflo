@@ -209,6 +209,19 @@ pub fn resolve(path: &Path, base: &Path) -> PathBuf {
     }
 }
 
+/// Whether a path names git's own folder or file, `.git`, anywhere in it: in any letter case, and
+/// without the characters macOS's older disks leave out of names, as git itself checks. What git
+/// finds there runs as the person the next time git does (its config's commands, its hooks).
+pub fn names_git(path: &Path) -> bool {
+    path.components().any(|part| match part {
+        Component::Normal(name) => {
+            let name: String = name.to_string_lossy().chars().filter(|c| !matches!(*c as u32, 0x200c..=0x200f | 0x202a..=0x202e | 0x206a..=0x206f | 0xfeff)).collect();
+            name.eq_ignore_ascii_case(".git")
+        }
+        _ => false,
+    })
+}
+
 /// Whether `path` is `folder` or inside it, in any letter case (a Mac's disks mostly ignore it).
 pub fn inside(path: &Path, folder: &Path) -> bool {
     let parts = |path: &Path| -> Vec<String> {
@@ -380,7 +393,10 @@ impl WorktreeStore {
                 self.change(|records| records.retain(|known| known.path != record.path));
                 continue;
             }
-            let Ok(status) = git.run(&record.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await else { continue };
+            // Its own folder in the clone, as git keeps it there: never what its `.git` file says.
+            let Some(git_dir) = admin_dir(git, &record.clone, &record.path).await else { continue };
+            let at = git.at(&git_dir, &record.path);
+            let Ok(status) = at.run(&record.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await else { continue };
             let changed = !status.trim().is_empty();
             if changed != record.changed {
                 self.update(&record.path, |known| known.changed = changed);
@@ -395,7 +411,7 @@ impl WorktreeStore {
                     && match pulls.state(&record).await {
                         Some(PullRequest::Merged | PullRequest::Closed) => true,
                         Some(PullRequest::Open | PullRequest::None) => false,
-                        None => pull_request_done(git, &record).await,
+                        None => pull_request_done(git, &at, &record).await,
                     });
             if !done {
                 continue;
@@ -417,12 +433,13 @@ impl WorktreeStore {
 
 /// Whether a worktree's pull request is merged or closed, as far as git can tell (when the API
 /// can't say): its branch was on GitHub and is gone (GitHub deletes a merged or closed one when
-/// the repo says so), or the branch's commits are all on the base branch.
-async fn pull_request_done(git: &Git, record: &WorktreeRecord) -> bool {
+/// the repo says so), or the branch's commits are all on the base branch. `at`: git held to the
+/// worktree (`Git::at`).
+async fn pull_request_done(git: &Git, at: &Git, record: &WorktreeRecord) -> bool {
     if !record.pushed {
         return false;
     }
-    match ls_remote(git, &record.path, &record.branch).await {
+    match ls_remote(at, &record.path, &record.branch).await {
         Ok(None) => true,
         Ok(Some(_)) => {
             let _ = git.run(&record.clone, &["fetch", "--quiet", "origin", &record.base_branch], REMOTE_TIMEOUT).await;
@@ -482,21 +499,59 @@ async fn count(git: &Git, dir: &Path, range: &[&str]) -> u32 {
     git.run(dir, &args, LOCAL_TIMEOUT).await.ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0)
 }
 
-/// Whether `worktree` is a worktree of `clone` (git's common folder is the clone's `.git`).
-async fn worktree_of(git: &Git, worktree: &Path, clone: &Path) -> bool {
-    let Ok(common) = git.run(worktree, &["rev-parse", "--git-common-dir"], LOCAL_TIMEOUT).await else { return false };
-    let common = resolve(Path::new(common.trim()), worktree);
-    let ours = resolve(&clone.join(".git"), clone);
-    inside(&common, &ours) && inside(&ours, &common)
+/// The same path, in any letter case.
+fn same_path(a: &Path, b: &Path) -> bool {
+    inside(a, b) && inside(b, a)
+}
+
+/// A worktree's own folder in its clone's git (`<clone>/.git/worktrees/<id>`): the one whose
+/// `gitdir` file names `<worktree>/.git`, as git keeps them in the clone. Never read from the
+/// worktree's own `.git` file, which whatever writes the worktree's files can change. None when
+/// the clone keeps no worktree there.
+pub async fn admin_dir(git: &Git, clone: &Path, worktree: &Path) -> Option<PathBuf> {
+    let common = git.run(clone, &["rev-parse", "--git-common-dir"], LOCAL_TIMEOUT).await.ok()?;
+    let common = resolve(Path::new(common.trim()), clone);
+    let worktree = resolve(worktree, worktree);
+    let mut admins: Vec<PathBuf> = std::fs::read_dir(common.join("worktrees")).ok()?.flatten().map(|entry| entry.path()).collect();
+    admins.sort();
+    admins.into_iter().find(|admin| {
+        let Ok(named) = std::fs::read_to_string(admin.join("gitdir")) else { return false };
+        let named = Path::new(named.trim());
+        // `<worktree>/.git`, by its folder: the `.git` there may be anything now.
+        named.file_name() == Some(".git".as_ref()) && named.parent().is_some_and(|parent| same_path(&resolve(parent, admin), &worktree))
+    })
+}
+
+/// Points a worktree's `.git` file at its own folder in the clone (`git_dir`) when it says
+/// anything else, as `git worktree repair` does once the clone moved: the agent's git and the
+/// person's then work on the clone's repo again, not on a folder the file was pointed at. A `.git`
+/// that is a folder now is no link of git's: an error.
+fn relink(worktree: &Path, git_dir: &Path) -> Result<(), String> {
+    let dot_git = worktree.join(".git");
+    match std::fs::symlink_metadata(&dot_git) {
+        Ok(meta) if meta.is_dir() => return Err(format!("{} is a folder, not git's link to the clone.", dot_git.display())),
+        Ok(meta) if meta.is_file() => {
+            let named = std::fs::read_to_string(&dot_git).ok().and_then(|text| text.trim().strip_prefix("gitdir:").map(|named| PathBuf::from(named.trim())));
+            if named.is_some_and(|named| same_path(&resolve(&named, worktree), &resolve(git_dir, git_dir))) {
+                return Ok(());
+            }
+            std::fs::remove_file(&dot_git).map_err(|error| format!("{} couldn't be replaced: {error}", dot_git.display()))?;
+        }
+        Ok(_) => std::fs::remove_file(&dot_git).map_err(|error| format!("{} couldn't be replaced: {error}", dot_git.display()))?,
+        Err(_) => {}
+    }
+    std::fs::write(&dot_git, format!("gitdir: {}\n", git_dir.display())).map_err(|error| format!("{} couldn't be written: {error}", dot_git.display()))
 }
 
 /// What `make_worktree` found or made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     /// The worktree was there already.
     pub reused: bool,
     /// It is on the conversation's branch. Else it has none yet: detached, from the base branch.
     pub on_branch: bool,
+    /// Its own folder in the clone (`admin_dir`), where the app's git works for it.
+    pub git_dir: PathBuf,
 }
 
 /// Makes or reuses the conversation's worktree of `clone` at `worktree`, fetched first.
@@ -518,32 +573,34 @@ pub async fn make_worktree(git: &Git, clone: &Path, worktree: &Path, branch: &st
     let base_ref = format!("refs/remotes/origin/{base}");
     let wants_branch = branch_made || local || remote;
     if std::fs::symlink_metadata(worktree).is_ok() {
-        let mut ours = worktree_of(git, worktree, clone).await;
-        // The clone moved (a drive renamed): git points the worktree at it again.
-        if !ours && worktree.join(".git").is_file() {
+        let mut git_dir = admin_dir(git, clone, worktree).await;
+        // The worktree moved with its clone (a workspace folder moved): git finds it again.
+        if git_dir.is_none() && worktree.join(".git").is_file() {
             let path = worktree.to_str().ok_or("The worktree's path isn't UTF-8.")?;
             let _ = git.run(clone, &["worktree", "repair", path], LOCAL_TIMEOUT).await;
-            ours = worktree_of(git, worktree, clone).await;
+            git_dir = admin_dir(git, clone, worktree).await;
         }
-        if !ours {
-            return Err(format!("{} isn't free.", worktree.display()));
-        }
-        let head = git.run(worktree, &["symbolic-ref", "--quiet", "--short", "HEAD"], LOCAL_TIMEOUT).await.ok().map(|head| head.trim().to_string());
-        return match head {
-            Some(head) if head == branch => Ok(Made { reused: true, on_branch: true }),
+        let Some(git_dir) = git_dir else { return Err(format!("{} isn't free.", worktree.display())) };
+        // The clone moved (a drive renamed), or the file was changed: it points at the clone again.
+        relink(worktree, &git_dir)?;
+        let at = git.at(&git_dir, worktree);
+        let head = at.run(worktree, &["symbolic-ref", "--quiet", "--short", "HEAD"], LOCAL_TIMEOUT).await.ok().map(|head| head.trim().to_string());
+        let on_branch = match head {
+            Some(head) if head == branch => true,
             // On a branch of its own: as it is, as before.
-            Some(_) if wants_branch => Ok(Made { reused: true, on_branch: true }),
+            Some(_) if wants_branch => true,
             None if wants_branch => {
                 // The branch was made elsewhere since this worktree's last run.
-                to_base_tip(git, worktree, &base_ref).await;
-                put_on_branch(git, worktree, branch, local, remote).await?;
-                Ok(Made { reused: true, on_branch: true })
+                to_base_tip(&at, worktree, &base_ref).await;
+                put_on_branch(&at, worktree, branch, local, remote).await?;
+                true
             }
             _ => {
-                to_base_tip(git, worktree, &base_ref).await;
-                Ok(Made { reused: true, on_branch: false })
+                to_base_tip(&at, worktree, &base_ref).await;
+                false
             }
         };
+        return Ok(Made { reused: true, on_branch, git_dir });
     }
     let _ = git.run(clone, &["worktree", "prune"], LOCAL_TIMEOUT).await;
     if let Some(parent) = worktree.parent() {
@@ -565,7 +622,9 @@ pub async fn make_worktree(git: &Git, clone: &Path, worktree: &Path, branch: &st
             Ok(_) => format!("origin/{base} isn't in this computer's clone."),
         })
     };
-    made.map(|_| Made { reused: false, on_branch: wants_branch })
+    made?;
+    let git_dir = admin_dir(git, clone, worktree).await.ok_or_else(|| format!("git keeps no record of {} in its clone.", worktree.display()))?;
+    Ok(Made { reused: false, on_branch: wants_branch, git_dir })
 }
 
 /// A worktree with no branch, moved to the base branch's tip (`origin/<base>`, fetched already)
@@ -659,6 +718,15 @@ pub struct Worktree {
     pub start: Option<String>,
     /// What its branch did on GitHub since its last run here.
     pub caught_up: CaughtUp,
+    /// Its own folder in the clone's git (`admin_dir`).
+    pub git_dir: PathBuf,
+}
+
+impl Worktree {
+    /// git for this worktree: its own folder in the clone, never what its `.git` file says.
+    pub fn git(&self, git: &Git) -> Git {
+        git.at(&self.git_dir, &self.path)
+    }
 }
 
 /// A repo of the run that has no worktree, and why.
@@ -699,8 +767,9 @@ pub enum Verdict {
     Usual,
     /// Refused, with the sentence the agent hears.
     Refuse(String),
-    /// A push of the conversation's branch from its worktree: the rule `git_push`.
-    Push { mount_id: String, branch: String },
+    /// A push of the conversation's branch from its worktree: the rule `git_push`, or for one that
+    /// rewrites the branch (`forced`) the stricter of it and `git_force_push` (`push_rule`).
+    Push { mount_id: String, branch: String, forced: bool },
 }
 
 /// A push the run's end would make.
@@ -726,6 +795,12 @@ pub fn git_push_tool() -> ToolRef {
 /// "Work in <worktree>: Otterflo keeps <repo folder> as you left it."
 pub fn work_in(worktree: &Path, own: &Path) -> String {
     format!("Work in {}: Otterflo keeps {} as you left it.", worktree.display(), own.display())
+}
+
+/// "Otterflo keeps git's own files (.git) in <worktree> as git left them: change the repo with git
+/// commands there."
+pub fn gits_own(worktree: &Path) -> String {
+    format!("Otterflo keeps git's own files (.git) in {} as git left them: change the repo with git commands there.", worktree.display())
 }
 
 /// "Push <branch> only."
@@ -773,14 +848,15 @@ pub async fn prepare(setup: RepoSetup, conversation: &str, repos: &[RunRepo], no
                 continue;
             }
         };
+        let (path, clone) = (resolve(&worktree, &worktree), resolve(&clone, &clone));
+        let at = git.at(&made.git_dir, &path);
         // Its branch may have moved on elsewhere (a move, another place's run) since.
-        let caught_up = if made.reused && made.on_branch { catch_up(git, &worktree, &repo.branch).await } else { CaughtUp::Same };
+        let caught_up = if made.reused && made.on_branch { catch_up(&at, &path, &repo.branch).await } else { CaughtUp::Same };
         // With no branch here, GitHub has none either (the fetch said so).
-        let start = if made.on_branch { ls_remote(git, &worktree, &repo.branch).await.ok().flatten() } else { None };
+        let start = if made.on_branch { ls_remote(&at, &path, &repo.branch).await.ok().flatten() } else { None };
         if made.on_branch {
             on_branch.insert(repo.mount_id.clone());
         }
-        let (path, clone) = (resolve(&worktree, &worktree), resolve(&clone, &clone));
         setup.store.note(WorktreeRecord {
             path: path.clone(),
             clone: clone.clone(),
@@ -798,7 +874,7 @@ pub async fn prepare(setup: RepoSetup, conversation: &str, repos: &[RunRepo], no
             chat_id: setup.chat_id.clone(),
             detached: !made.on_branch,
         });
-        worktrees.push(Worktree { repo: repo.clone(), path, clone, own, start, caught_up });
+        worktrees.push(Worktree { repo: repo.clone(), path, clone, own, start, caught_up, git_dir: made.git_dir });
     }
     let told = worktrees.iter().map(|worktree| (worktree.repo.mount_id.clone(), worktree.start.clone())).collect();
     RunRepos {
@@ -904,7 +980,7 @@ impl RunRepos {
         }
         let Some(git) = &self.git else { return false };
         let branch = &worktree.repo.branch;
-        if let Err(error) = git.run(&worktree.path, &["switch", "--quiet", "-c", branch], LOCAL_TIMEOUT).await {
+        if let Err(error) = worktree.git(git).run(&worktree.path, &["switch", "--quiet", "-c", branch], LOCAL_TIMEOUT).await {
             tracing::warn!("{}: {branch} wasn't made: {error}", worktree.repo.path);
             return false;
         }
@@ -941,9 +1017,10 @@ impl RunRepos {
             if self.on_branch(&worktree.repo.mount_id) {
                 continue;
             }
-            let changed = git.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await.is_ok_and(|status| !status.trim().is_empty());
+            let at = worktree.git(git);
+            let changed = at.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await.is_ok_and(|status| !status.trim().is_empty());
             let base = format!("refs/remotes/origin/{}", worktree.repo.base_branch);
-            if changed || is_ancestor(git, &worktree.path, "HEAD", &base).await == Some(false) {
+            if changed || is_ancestor(&at, &worktree.path, "HEAD", &base).await == Some(false) {
                 self.make_branch(worktree).await;
             }
         }
@@ -960,9 +1037,19 @@ impl RunRepos {
         }
         let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
         if tool.rule_key == "edit" {
-            let paths: Vec<PathBuf> = edited_paths(call).iter().map(|named| resolve(Path::new(named), folder)).collect();
+            let named = edited_paths(call);
+            let paths: Vec<PathBuf> = named.iter().map(|named| resolve(Path::new(named), folder)).collect();
             if let Some(worktree) = paths.iter().find_map(|path| self.own_folder_holding(path)) {
                 return Verdict::Refuse(work_in(&worktree.path, &worktree.own));
+            }
+            // git's own files in a worktree (its `.git` file, a `.git` inside it) are git's: what
+            // they say would run as the person the next time git does.
+            let lexical = |named: &str| crate::hook_protocol::normalize(&folder.join(named));
+            if let Some(worktree) = named.iter().zip(&paths).find_map(|(named, path)| {
+                let lexical = lexical(named);
+                (names_git(Path::new(named)) || names_git(path)).then(|| self.worktree_holding(path).or_else(|| self.worktree_holding(&lexical))).flatten()
+            }) {
+                return Verdict::Refuse(gits_own(&worktree.path));
             }
             self.changing(&paths).await;
             return Verdict::Usual;
@@ -1013,7 +1100,7 @@ impl RunRepos {
             return Verdict::Refuse(push_only(&branch));
         }
         let current = match &self.git {
-            Some(git) => git.run(&dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], LOCAL_TIMEOUT).await.ok().map(|name| name.trim().to_string()),
+            Some(git) => worktree.git(git).run(&dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], LOCAL_TIMEOUT).await.ok().map(|name| name.trim().to_string()),
             None => None,
         };
         let own_branch = push.refspecs.iter().all(|refspec| {
@@ -1027,7 +1114,39 @@ impl RunRepos {
         if !push.folder_sure {
             return Verdict::Usual;
         }
-        Verdict::Push { mount_id: worktree.repo.mount_id.clone(), branch }
+        let forced = push.forces && self.would_rewrite(worktree, &push.refspecs, current.as_deref()).await;
+        Verdict::Push { mount_id: worktree.repo.mount_id.clone(), branch, forced }
+    }
+
+    /// Whether a forcing push of the conversation's branch would rewrite it on GitHub: the branch
+    /// is there, and what the push sends doesn't hold it. When git can't tell (GitHub can't be
+    /// asked, a commit isn't here), it would: the push asks as a rewrite.
+    async fn would_rewrite(&self, worktree: &Worktree, refspecs: &[String], current: Option<&str>) -> bool {
+        let Some(git) = &self.git else { return true };
+        let branch = &worktree.repo.branch;
+        let remote = match ls_remote(&worktree.git(git), &worktree.path, branch).await {
+            Ok(Some(remote)) => remote,
+            // Not on GitHub yet: nothing there to rewrite.
+            Ok(None) => return false,
+            Err(_) => return true,
+        };
+        if rev_parse(git, &worktree.clone, &remote).await.is_none() {
+            let _ = git.run(&worktree.clone, &["fetch", "--quiet", "origin", branch], REMOTE_TIMEOUT).await;
+        }
+        for refspec in refspecs {
+            let source = refspec.strip_prefix('+').unwrap_or(refspec);
+            let source = source.split_once(':').map_or(source, |(source, _)| source);
+            let source = match source {
+                "HEAD" | "@" => current.map_or_else(|| "HEAD".to_string(), |current| format!("refs/heads/{current}")),
+                other if other.starts_with("refs/") => other.to_string(),
+                other => format!("refs/heads/{other}"),
+            };
+            let Some(sent) = rev_parse(&worktree.git(git), &worktree.path, &source).await else { return true };
+            if is_ancestor(git, &worktree.clone, &remote, &sent).await != Some(true) {
+                return true;
+            }
+        }
+        false
     }
 
     /// A task's leftovers, committed in each worktree when the agent finished (`git add -A`),
@@ -1048,7 +1167,8 @@ impl RunRepos {
     /// isn't on the conversation's branch.
     pub async fn commit(&self, worktree: &Worktree, author: &str, message: &str, context_message: bool) -> Result<bool, String> {
         let git = self.git.as_ref().ok_or(crate::folders::git::missing_message())?;
-        let status = git.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await?;
+        let at = worktree.git(git);
+        let status = at.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await?;
         if status.trim().is_empty() {
             return Ok(false);
         }
@@ -1057,10 +1177,10 @@ impl RunRepos {
         }
         let (name, email) = worktree.repo.author.clone().unwrap_or_else(|| (author.to_string(), AGENT_EMAIL.to_string()));
         let message = worktree.repo.commit_message.clone().filter(|_| context_message).unwrap_or_else(|| message.to_string());
-        git.run(&worktree.path, &["add", "-A"], LOCAL_TIMEOUT).await?;
+        at.run(&worktree.path, &["add", "-A"], LOCAL_TIMEOUT).await?;
         let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
         let args = ["-c", &user, "-c", &mail, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &message];
-        git.run(&worktree.path, &args, LOCAL_TIMEOUT).await.map(|_| true)
+        at.run(&worktree.path, &args, LOCAL_TIMEOUT).await.map(|_| true)
     }
 
     /// What each worktree has committed and not on GitHub: the pushes the run's end makes.
@@ -1083,7 +1203,7 @@ impl RunRepos {
         }
         let branch = &worktree.repo.branch;
         let Some(local) = rev_parse(git, &worktree.clone, &format!("refs/heads/{branch}")).await else { return Ok(None) };
-        let remote = ls_remote(git, &worktree.path, branch).await?;
+        let remote = ls_remote(&worktree.git(git), &worktree.path, branch).await?;
         if remote.as_deref() == Some(local.as_str()) {
             return Ok(None);
         }
@@ -1132,7 +1252,7 @@ impl RunRepos {
             args.push(lease);
         }
         args.extend(["origin", &refspec]);
-        git.run(&worktree.path, &args, PUSH_TIMEOUT).await.map(|_| ())
+        worktree.git(git).run(&worktree.path, &args, PUSH_TIMEOUT).await.map(|_| ())
     }
 
     /// What the API hears of a repo's branch since it last heard (`POST …/github/pushes`):
@@ -1145,7 +1265,7 @@ impl RunRepos {
         }
         let worktree = self.worktrees.iter().find(|worktree| worktree.repo.mount_id == mount_id)?;
         let branch = &worktree.repo.branch;
-        let now = ls_remote(git, &worktree.path, branch).await.ok()??;
+        let now = ls_remote(&worktree.git(git), &worktree.path, branch).await.ok()??;
         let before = self.told.lock().unwrap().get(mount_id).cloned().flatten();
         if before.as_deref() == Some(now.as_str()) {
             return None;
@@ -1177,7 +1297,7 @@ impl RunRepos {
     pub async fn note_changes(&self) {
         let Some(git) = &self.git else { return };
         for worktree in &self.worktrees {
-            if let Ok(status) = git.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await {
+            if let Ok(status) = worktree.git(git).run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await {
                 let changed = !status.trim().is_empty();
                 self.store.update(&worktree.path, |record| record.changed = changed);
             }
@@ -1186,7 +1306,7 @@ impl RunRepos {
 }
 
 /// The files an edit names: its locations, its diffs and its input's path fields.
-fn edited_paths(call: &Value) -> Vec<String> {
+pub fn edited_paths(call: &Value) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     if let Some(locations) = call.get("locations").and_then(Value::as_array) {
         paths.extend(locations.iter().filter_map(|location| location.get("path").and_then(Value::as_str)).map(str::to_string));
@@ -1249,10 +1369,12 @@ fn shell_word(text: &str) -> String {
     if text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@".contains(c)) { text.to_string() } else { format!("'{}'", text.replace('\'', "'\\''")) }
 }
 
-/// The rule `git_push` (contracts/agent-runs.md, "Rule keys"): the run's own rule for it when
-/// there is one; with none, Allowed (decided 2026-12-03), unless `*` turns everything off.
-pub fn push_rule(rules: &Rules) -> Rule {
-    rules.git_push()
+/// The rule a push follows (contracts/agent-runs.md, "Rule keys"): `git_push`, the run's own rule
+/// for it when there is one; with none, Allowed (decided 2026-12-03), unless `*` turns everything
+/// off. A push that rewrites the branch (`forced`) follows the stricter of `git_push` and
+/// `git_force_push`, which asks when nothing is set.
+pub fn push_rule(rules: &Rules, forced: bool) -> Rule {
+    if forced { rules.git_push().stricter(rules.git_force_push()) } else { rules.git_push() }
 }
 
 #[cfg(test)]
@@ -1326,6 +1448,17 @@ mod tests {
     }
 
     #[test]
+    fn knows_gits_own_files_in_any_letter_case() {
+        for path in [".git", "/w/.git", "/w/sub/.git/config", "/w/.GIT/hooks/pre-push", "/w/.g\u{200d}it/config", "/w/.git\u{feff}/HEAD", "a/../.git"] {
+            assert!(names_git(Path::new(path)), "{path}");
+        }
+        for path in ["/w/.gitignore", "/w/.github/workflows/ci.yml", "/w/.gitmodules", "/w/app.git/config", "/w/git/config", "/w/x.git"] {
+            assert!(!names_git(Path::new(path)), "{path}");
+        }
+        assert_eq!(gits_own(Path::new("/w")), "Otterflo keeps git's own files (.git) in /w as git left them: change the repo with git commands there.");
+    }
+
+    #[test]
     fn reads_each_agents_command() {
         assert_eq!(command_of(&json!({ "command": "git push origin b" })).as_deref(), Some("git push origin b"));
         assert_eq!(command_of(&json!({ "command": ["bash", "-lc", "git push origin b"] })).as_deref(), Some("git push origin b"));
@@ -1380,11 +1513,23 @@ mod tests {
     #[test]
     fn pushes_are_allowed_unless_a_rule_says_otherwise() {
         let rules = |value: Value| Rules::from_context(&value);
-        assert_eq!(push_rule(&rules(json!({}))), Rule::Allowed);
-        assert_eq!(push_rule(&rules(json!({ "*": "ask", "shell": "ask" }))), Rule::Allowed);
-        assert_eq!(push_rule(&rules(json!({ "git_push": "ask" }))), Rule::Ask);
-        assert_eq!(push_rule(&rules(json!({ "git_push": "off" }))), Rule::Off);
-        assert_eq!(push_rule(&rules(json!({ "*": "off" }))), Rule::Off);
-        assert_eq!(push_rule(&rules(json!({ "*": "off", "git_push": "allowed" }))), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({})), false), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({ "*": "ask", "shell": "ask" })), false), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "ask" })), false), Rule::Ask);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "off" })), false), Rule::Off);
+        assert_eq!(push_rule(&rules(json!({ "*": "off" })), false), Rule::Off);
+        assert_eq!(push_rule(&rules(json!({ "*": "off", "git_push": "allowed" })), false), Rule::Allowed);
+    }
+
+    #[test]
+    fn a_push_that_rewrites_the_branch_follows_the_stricter_rule_and_asks_by_default() {
+        let rules = |value: Value| Rules::from_context(&value);
+        assert_eq!(push_rule(&rules(json!({})), true), Rule::Ask);
+        assert_eq!(push_rule(&rules(json!({ "git_force_push": "allowed" })), true), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "ask", "git_force_push": "allowed" })), true), Rule::Ask);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "allowed", "git_force_push": "off" })), true), Rule::Off);
+        assert_eq!(push_rule(&rules(json!({ "*": "allowed" })), true), Rule::Allowed);
+        // Its rule never touches an ordinary push.
+        assert_eq!(push_rule(&rules(json!({ "git_force_push": "off" })), false), Rule::Allowed);
     }
 }

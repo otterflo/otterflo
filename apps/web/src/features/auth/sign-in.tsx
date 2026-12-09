@@ -7,22 +7,38 @@ import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { AlertCircleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { authProvidersQuery, useGoogleSignIn, useSignIn, useSignUp } from "@/lib/api/queries";
+import { authProvidersQuery, useSignIn, useSignUp, useSocialSignIn, type SocialProvider } from "@/lib/api/queries";
 import { capabilitiesQuery } from "@/features/onboarding/api";
-import { AuthCard, AuthLayout, GoogleMark, OrDivider } from "./auth-layout";
+import { AuthCard, AuthLayout, GoogleMark, MicrosoftMark, OrDivider } from "./auth-layout";
 import { InviteOnlyNotice, isInviteOnly } from "./invite-only";
 import { useTurnstile } from "./turnstile";
 
 interface AuthSearch {
   redirect?: string;
-  /** Better Auth's code from a Google sign-in that didn't finish. */
+  /** Better Auth's code from a Google or Microsoft sign-in that didn't finish. */
   error?: string;
+  /** Which provider it was. */
+  via?: SocialProvider;
 }
 
-/** What a Google sign-in that came back with `?error=` says, other than the invite-only refusal. */
-export function googleErrorMessage(error: string | undefined): string | undefined {
-  if (!error || isInviteOnly(error)) return undefined;
-  return error === "access_denied" ? undefined : "Google sign-in didn't finish. Try again, or use your email.";
+const PROVIDER_NAMES: Record<SocialProvider, string> = { google: "Google", microsoft: "Microsoft" };
+
+/**
+ * What a Google or Microsoft sign-in that came back with `?error=` says, other than the invite-only
+ * refusal. An email the provider didn't prove never signs in to an account by itself
+ * (contracts/product-api.md, "Auth"): an email code does, and the provider connects after.
+ */
+export function signInErrorMessage(error: string | undefined, via?: SocialProvider): string | undefined {
+  if (!error || isInviteOnly(error) || error === "access_denied") return undefined;
+  const name = via ? PROVIDER_NAMES[via] : null;
+  const connect = `then connect ${name ?? "it"} in Settings › Account`;
+  if (error === "account_not_linked") {
+    return `An Otterflo account already uses this email, and ${name ?? "the provider"} didn't confirm the address is yours. Sign in with an email code first, ${connect}.`;
+  }
+  if (error === "email_not_verified") {
+    return `${name ?? "The provider"} didn't confirm your email address. Sign in with an email code to confirm it, ${connect}.`;
+  }
+  return `${name ?? "That"} sign-in didn't finish. Try again, or use your email.`;
 }
 
 type Errors = Partial<Record<"name" | "email" | "password" | "form", string>>;
@@ -48,23 +64,40 @@ function errorsFrom(error: unknown): Errors {
   }
 }
 
-export function GoogleButton({ redirect }: { redirect?: string }) {
+/**
+ * The message for a Google or Microsoft sign-in that came back to this page's own address with
+ * `?error=` and `?via=`: for pages that read their query string themselves (the desktop app's
+ * sign-in, the agents' consent page).
+ */
+export function returnedSignInError(search: string = typeof window === "undefined" ? "" : window.location.search): string | undefined {
+  const query = new URLSearchParams(search);
+  const via = query.get("via");
+  return signInErrorMessage(query.get("error") ?? undefined, via === "google" || via === "microsoft" ? via : undefined);
+}
+
+/** "Continue with Google" and "Continue with Microsoft", each when the API has it on, then "or". */
+export function SocialButtons({ redirect }: { redirect?: string }) {
   const providers = useQuery(authProvidersQuery());
-  const google = useGoogleSignIn();
-  if (!providers.data?.google) return null;
+  const social = useSocialSignIn();
+  const offered = (["google", "microsoft"] as const).filter((provider) => providers.data?.[provider]);
+  if (offered.length === 0) return null;
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="lg"
-        className="w-full gap-2.5"
-        loading={google.isPending}
-        onClick={() => google.mutate(`${window.location.origin}${redirect ?? "/"}`)}
-      >
-        <GoogleMark />
-        Continue with Google
-      </Button>
+      {offered.map((provider) => (
+        <Button
+          key={provider}
+          type="button"
+          variant="outline"
+          size="lg"
+          className="w-full gap-2.5"
+          loading={social.isPending && social.variables?.provider === provider}
+          disabled={social.isPending && social.variables?.provider !== provider}
+          onClick={() => social.mutate({ provider, callbackURL: `${window.location.origin}${redirect ?? "/"}` })}
+        >
+          {provider === "google" ? <GoogleMark /> : <MicrosoftMark />}
+          Continue with {PROVIDER_NAMES[provider]}
+        </Button>
+      ))}
       <OrDivider />
     </>
   );
@@ -79,13 +112,13 @@ export function FormAlert({ message }: { message?: string }) {
   );
 }
 
-/** W01: sign in with email and password, or Google when the API has it on. */
+/** W01: sign in with email and password, or Google and Microsoft when the API has them on. */
 export function SignInPage() {
   const search = useSearch({ strict: false }) as AuthSearch;
   // Accounts made with an email code have no password: they sign in with a code (contracts/onboarding.md).
   const codes = useQuery(capabilitiesQuery());
   const navigate = useNavigate();
-  // Google with an address that has no account, on an invite-only server.
+  // Google or Microsoft with an address that has no account, on an invite-only server.
   if (isInviteOnly(search.error)) {
     return (
       <AuthLayout title="Sign in to Otterflo">
@@ -107,14 +140,14 @@ export function SignInPage() {
       }
     >
       <ShortcutScope page className="w-full">
-        <PasswordSignInForm redirect={search.redirect} formError={googleErrorMessage(search.error)} onSignedIn={() => void navigate({ href: search.redirect ?? "/" })} />
+        <PasswordSignInForm redirect={search.redirect} formError={signInErrorMessage(search.error, search.via)} onSignedIn={() => void navigate({ href: search.redirect ?? "/" })} />
       </ShortcutScope>
     </AuthLayout>
   );
 }
 
 /**
- * W01's card: Google, then email and password. `redirect` is where Google comes back to (a path in
+ * W01's card: Google and Microsoft, then email and password. `redirect` is where they come back to (a path in
  * the app); `header` goes first in the card (the desktop sign-in's "For Alex's Mac" chip and title).
  */
 export function PasswordSignInForm({
@@ -125,7 +158,7 @@ export function PasswordSignInForm({
 }: {
   redirect?: string;
   header?: ReactNode;
-  /** Shown above the form until the person tries again: a Google sign-in that didn't finish. */
+  /** Shown above the form until the person tries again: a Google or Microsoft sign-in that didn't finish. */
   formError?: string;
   onSignedIn: () => void;
 }) {
@@ -154,7 +187,7 @@ export function PasswordSignInForm({
     <form noValidate onSubmit={submit}>
       <AuthCard>
         {header}
-        <GoogleButton redirect={redirect} />
+        <SocialButtons redirect={redirect} />
         <FormAlert message={errors.form} />
         <Field className="gap-1.5" data-invalid={errors.email ? true : undefined}>
           <FieldLabel htmlFor="email">Email</FieldLabel>
@@ -198,7 +231,7 @@ export function PasswordSignInForm({
   );
 }
 
-/** Creating an account: name, email and password, or Google. Then the workspace (W02). */
+/** Creating an account: name, email and password, or Google or Microsoft. Then the workspace (W02). */
 export function SignUpPage() {
   const search = useSearch({ strict: false }) as AuthSearch;
   const navigate = useNavigate();
@@ -209,10 +242,10 @@ export function SignUpPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Errors>(() => {
-    const form = googleErrorMessage(search.error);
+    const form = signInErrorMessage(search.error, search.via);
     return form ? { form } : {};
   });
-  // Refused on an invite-only server: the address typed, or "" for a Google account.
+  // Refused on an invite-only server: the address typed, or "" for a Google or Microsoft account.
   const [refused, setRefused] = useState<string | null>(() => (isInviteOnly(search.error) ? "" : null));
 
   function submit(event: FormEvent) {
@@ -255,7 +288,7 @@ export function SignUpPage() {
       <ShortcutScope page className="w-full">
         <form noValidate onSubmit={submit}>
           <AuthCard>
-            <GoogleButton redirect={search.redirect} />
+            <SocialButtons redirect={search.redirect} />
             <FormAlert message={errors.form} />
             <Field className="gap-1.5">
               <FieldLabel htmlFor="name">Name</FieldLabel>

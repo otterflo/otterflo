@@ -536,6 +536,7 @@ mod tests {
         StorageToken {
             token: storage_token(ws, roots, chrono::Utc::now().timestamp() + 600),
             expires_at: String::new(),
+            shared_writes: None,
         }
     }
 

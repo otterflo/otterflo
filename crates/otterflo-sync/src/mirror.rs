@@ -62,10 +62,11 @@ use crate::engine::Engine;
 use crate::error::{Result, SyncError};
 use crate::feed::{ChangeListener, FeedStatus, start_feed};
 use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
-use crate::local_names::{LOCAL_NAMES_FILE, LocalNames, NameRules, numbered_name};
+use crate::local_names::{LOCAL_NAMES_FILE, LocalNames, NameRules, TopFolders, numbered_name};
 use crate::marks;
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
-use crate::never_synced::{is_never_synced, is_never_synced_name};
+use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name};
+use crate::shared::{SHARED_FOLDER_ID, SHARED_FOLDER_NAME};
 use crate::state::{Held, paths_of};
 
 mod modes;
@@ -204,7 +205,7 @@ impl Mirror {
         let real_root = std::fs::canonicalize(&root)
             .map(|real| without_verbatim(&real))
             .unwrap_or_else(|_| root.clone());
-        Ok(Self {
+        let mirror = Self {
             engine,
             root,
             real_root,
@@ -214,7 +215,9 @@ impl Mirror {
             nudge: std::sync::Mutex::new(None),
             closed: std::sync::Mutex::new(HashSet::new()),
             locked: std::sync::Mutex::new(HashSet::new()),
-        })
+        };
+        mirror.refresh_top();
+        Ok(mirror)
     }
 
     /// The same mirror with other rules for names: [`NameRules::Windows`] to try Windows' on
@@ -428,6 +431,31 @@ impl Mirror {
         Ok(())
     }
 
+    /// Whether a team folder (not Shared with you) is named `Shared with you`, from before the
+    /// name was kept ([`TopFolders::team_named_shared`]).
+    fn has_team_named_shared(&self) -> bool {
+        self.engine
+            .state()
+            .children(None, 0, 10_000)
+            .is_ok_and(|roots| {
+                roots.iter().any(|root| {
+                    root.id != SHARED_FOLDER_ID
+                        && root.name.eq_ignore_ascii_case(SHARED_FOLDER_NAME)
+                })
+            })
+    }
+
+    /// Reads the top of this folder again from the engine's state ([`TopFolders`]): whether
+    /// something is shared with this person, and whether a team folder still has the name
+    /// `Shared with you`. After each refresh, so every path in a pass agrees.
+    fn refresh_top(&self) {
+        let top = TopFolders {
+            shared_view: self.engine.has_shared_items(),
+            team_named_shared: self.has_team_named_shared(),
+        };
+        self.names().set_top(top);
+    }
+
     fn stat(&self, path: &str) -> Option<Local> {
         stat(&self.local(path))
     }
@@ -444,6 +472,7 @@ impl Mirror {
             )));
         }
         self.engine.refresh().await?;
+        self.refresh_top();
         let mut report = MirrorReport::default();
         let state = self.engine.state();
         let items = state.all_items()?;
@@ -537,7 +566,10 @@ impl Mirror {
             // One that finished leaving in this pass is the person's again too (the app may move
             // it to the Trash).
             for item in remote.values() {
-                if item.parent_id.is_none() && item.kind == ItemKind::Folder {
+                // Each item in Shared with you takes its own modes, after the folder's.
+                if item.parent_id.is_none() && item.kind == ItemKind::Folder
+                    || item.parent_id.as_deref() == Some(SHARED_FOLDER_ID)
+                {
                     let lower = item.path.to_lowercase();
                     let read_only = read_only.contains_key(&lower)
                         && !report
@@ -551,8 +583,8 @@ impl Mirror {
             let skip = |path: &str, is_folder: bool| {
                 is_never_synced(path) || checker.skip(path, is_folder).is_some()
             };
-            // Modes work on the folder as it is here: team folders by their names here, and
-            // what the rules leave out read back to storage paths.
+            // Modes work on the folder as it is here: team folders (and items shared with the
+            // person) by their names here, and what the rules leave out read back to storage paths.
             let names = self.names().clone();
             let teams: Vec<(String, modes::Want)> = teams
                 .into_iter()
@@ -564,7 +596,7 @@ impl Mirror {
                     .storage_path(&parts)
                     .is_some_and(|path| skip(&path, is_folder))
             };
-            modes::apply(&self.root, &teams, &skip_here);
+            modes::apply_at(&teams, &skip_here, &|team| self.at(team));
             self.keep_owned(&owned, &held);
         }
         self.drop_stale_aliases()?;
@@ -679,12 +711,19 @@ impl Mirror {
         }
     }
 
-    /// The team folders this person can't change, by their path in lower case, with their name.
+    /// The team folders this person can't change, by their path in lower case, with their name;
+    /// and the items shared with them to view (`/shared with you/<as>`), which are read only the
+    /// same way. "Shared with you" itself isn't: what is in it decides.
     fn read_only_teams(&self, remote: &HashMap<String, Remote>) -> HashMap<String, String> {
+        let items = self.engine.shared_items();
         remote
             .values()
             .filter(|item| {
+                if item.parent_id.as_deref() == Some(SHARED_FOLDER_ID) {
+                    return !items.of_path(&item.path).is_some_and(|shared| shared.write);
+                }
                 item.parent_id.is_none()
+                    && item.id != SHARED_FOLDER_ID
                     && item.kind == ItemKind::Folder
                     && !self.engine.writes_root(&item.id)
             })
@@ -928,13 +967,17 @@ impl Mirror {
             if item.path != held_path {
                 let from = self.local(&held_path);
                 let to = self.place(&item.path, Some(&from), remote, report);
-                if from.symlink_metadata().is_ok() && to.symlink_metadata().is_err() {
+                // A rename that only changes letter case (`tasks` to `Tasks`): on a disk that
+                // ignores case, `to` is `from` itself, and the rename still goes ahead.
+                if from.symlink_metadata().is_ok()
+                    && (to.symlink_metadata().is_err() || same_entry(&from, &to))
+                {
                     modes::open_for_writes(&self.root, &from);
                     modes::open_for_writes(&self.root, &to);
                     if let Some(parent) = to.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
-                    std::fs::rename(&from, &to)?;
+                    rename_entry(&from, &to)?;
                     report
                         .moved_local
                         .push((held_path.clone(), item.path.clone()));
@@ -1176,10 +1219,19 @@ impl Mirror {
     ) -> Result<()> {
         let names = self.names().clone();
         let mut by_path = ByPath::new(held.values(), &names);
+        // The app's Favorites folder (links to starred files, on this computer only), unless
+        // Otterflo has a team folder of that name.
+        let favorites = format!("/{FAVORITES_FOLDER}");
+        let team_favorites = held.values().any(|row| {
+            row.local_path
+                .as_deref()
+                .is_some_and(|path| path.eq_ignore_ascii_case(&favorites))
+        });
         let skip = |path: &str, is_folder: bool| match checker {
             Some(checker) => {
                 (!is_folder && split(path).0 == "/")
                     || path.eq_ignore_ascii_case("/.otterflo")
+                    || (!team_favorites && path.eq_ignore_ascii_case(&favorites))
                     || checker.skip(path, is_folder).is_some()
             }
             None => false,
@@ -1199,6 +1251,12 @@ impl Mirror {
             if parent_path == "/" {
                 report.skipped.push(format!(
                     "{path}: team folders are made in Otterflo, so this stays here"
+                ));
+                continue;
+            }
+            if parent_path.eq_ignore_ascii_case(&format!("/{SHARED_FOLDER_NAME}")) {
+                report.skipped.push(format!(
+                    "{path}: only what others share with you goes in {SHARED_FOLDER_NAME}, so this stays here"
                 ));
                 continue;
             }
@@ -1626,6 +1684,51 @@ impl Look for FolderLook {
     }
 }
 
+/// Whether `from` and `to` differ only in letter case and open the same entry: a disk that
+/// ignores case (APFS, as most Macs have it, and Windows) sees one name where Otterflo renamed it.
+fn same_entry(from: &Path, to: &Path) -> bool {
+    let (Some(a), Some(b)) = (from.to_str(), to.to_str()) else {
+        return false;
+    };
+    if a == b || a.to_lowercase() != b.to_lowercase() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (from.symlink_metadata(), to.symlink_metadata()) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows spells both as the entry on disk.
+        match (std::fs::canonicalize(from), std::fs::canonicalize(to)) {
+            (Ok(x), Ok(y)) => x == y,
+            _ => false,
+        }
+    }
+}
+
+/// Renames `from` to `to`. A rename only in letter case on a disk that ignores case goes in two
+/// steps, through a hidden name beside it, so the new spelling is what the folder shows; a
+/// second step that fails puts the old name back.
+fn rename_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !same_entry(from, to) {
+        return std::fs::rename(from, to);
+    }
+    let name = to
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = from.with_file_name(format!(".{name}.otterflo-case-{}", std::process::id()));
+    std::fs::rename(from, &temp)?;
+    std::fs::rename(&temp, to).inspect_err(|_| {
+        let _ = std::fs::rename(&temp, from);
+    })
+}
+
 /// Held rows by their path: exactly first, then by where they are here, compared as the disk
 /// compares names (a rename here only in case is the same item, while a file beside an aliased
 /// one, `plan.md` beside `Plan (2).md`, is not).
@@ -1847,8 +1950,12 @@ fn scan_with(
                 "" => name.clone(),
                 parent => format!("{parent}/{name}"),
             };
-            // Never-synced names compare as they are here (`desktop.ini`, `.DS_Store`).
-            let path = names.storage_child(&prefix, &local_path, &name);
+            // Never-synced names compare as they are here (`desktop.ini`, `.DS_Store`). At the
+            // top, a team folder by its storage name (`Favorites (team)` is the team
+            // `Favorites`); Otterflo's own folders there (`Favorites`) are never synced.
+            let Some(path) = names.storage_child(&prefix, &local_path, &name) else {
+                continue;
+            };
             if is_never_synced_name(&name) || is_never_synced(&path) {
                 continue;
             }
@@ -2220,6 +2327,87 @@ mod tests {
             Some("/Team/plan.md")
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_team_named_like_otterflos_own_folders_is_its_suffixed_folder_here() {
+        let root = crate::test_dir().join(format!(
+            "otterflo-sync-kept-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        // The team "Favorites" shows as "Favorites (team)"; "Favorites" itself is Otterflo's
+        // links folder, which never syncs.
+        for dir in ["Favorites (team)/notes", "Favorites", "Marketing"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("Favorites (team)/notes/plan.md"), b"x").unwrap();
+        std::fs::write(root.join("Favorites/link.md"), b"x").unwrap();
+        let mut skipped = Vec::new();
+        let found = scan(&root, &mut skipped).unwrap();
+        let mut paths: Vec<&str> = found.keys().map(String::as_str).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "/Favorites",
+                "/Favorites/notes",
+                "/Favorites/notes/plan.md",
+                "/Marketing"
+            ]
+        );
+        let mirror = offline_mirror(&root, &[]);
+        assert_eq!(
+            mirror
+                .storage_path_of(&root.join("Favorites (team)/notes/plan.md"))
+                .as_deref(),
+            Some("/Favorites/notes/plan.md")
+        );
+        assert_eq!(
+            mirror.storage_path_of(&root.join("Favorites/link.md")),
+            None
+        );
+        assert_eq!(
+            mirror.local_path("/Favorites/notes/plan.md"),
+            root.join("Favorites (team)").join("notes").join("plan.md")
+        );
+        // On Windows, the suffix first, then Windows' names.
+        let mirror = mirror.with_name_rules(NameRules::Windows);
+        assert_eq!(
+            mirror.local_path("/Favorites/Q3: plan.md"),
+            root.join("Favorites (team)").join("Q3\u{A789} plan.md")
+        );
+        assert_eq!(
+            mirror
+                .storage_path_of(&root.join("Favorites (team)").join("Q3\u{A789} plan.md"))
+                .as_deref(),
+            Some("/Favorites/Q3: plan.md")
+        );
+        drop(mirror);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_rename_only_in_letter_case_takes_on_any_disk() {
+        let root = crate::test_dir().join(format!(
+            "otterflo-sync-case-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("Marketing/tasks")).unwrap();
+        std::fs::write(root.join("Marketing/tasks/MKT-1 Plan.md"), b"x").unwrap();
+        let (from, to) = (root.join("Marketing/tasks"), root.join("Marketing/Tasks"));
+        rename_entry(&from, &to).unwrap();
+        let names: Vec<String> = std::fs::read_dir(root.join("Marketing"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["Tasks"]);
+        assert!(root.join("Marketing/Tasks/MKT-1 Plan.md").is_file());
+        // Two different names are never the same entry.
+        assert!(!same_entry(
+            &root.join("Marketing/Tasks"),
+            &root.join("Marketing/Todo")
+        ));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

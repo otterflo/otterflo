@@ -93,7 +93,7 @@ export function StartedBy({ event }: { event: StartedByEvent }) {
         <ProviderTile provider={event.provider} name={providerName} size={28} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-2xs font-medium text-muted-foreground">Started by</span>
-          <span className="truncate text-[13px] leading-4.5 font-semibold text-foreground">
+          <span className="truncate text-sm font-semibold text-foreground">
             {startedByTitle({ event: event.event, account: { id: "", handle: event.account, provider: event.provider }, item, matched: event.matched })}
           </span>
         </span>

@@ -8,12 +8,15 @@ import {
   Idea01Icon,
   LockKeyIcon,
   MinusSignCircleIcon,
+  Cancel01Icon,
   Tick02Icon,
   UnavailableIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { answerMeta, maskedFor } from "@/features/sources/step-answer";
 import { StepAnswerView } from "@/features/sources/step-answer-view";
+import { SkillStepName } from "@/features/skills/step-name";
+import { stepKind } from "@otterflo/agent-registry/step-names";
 import { firstName } from "./format";
 import { PlaceChip } from "./hidden-line";
 import { hiddenStepsLead } from "./hidden-text";
@@ -108,11 +111,13 @@ export function WorkLineView({
   const label = live ? live.parts : lineSummary(line, viewerId, run.decidedBy);
   const count = stepCountLabel(line.stepCount);
   const stopped = !line.live && line.items.some((item) => item.kind === "step" && item.step.status === "interrupted");
+  // A failed step never reads as done: the line takes the failed state's mark.
+  const failed = !line.live && line.items.some((item) => item.kind === "step" && item.step.status === "error");
   const canOpen = line.items.length > 0;
   return (
     <div
       data-work-line={line.live ? "live" : "done"}
-      // While the agent works, the line's edge takes the sea's indigo.
+      // While the agent works, the line's edge takes the sea's blue.
       className={cn("rounded-lg border bg-background", line.live ? "border-primary/35" : "border-border")}
     >
       <div
@@ -124,6 +129,8 @@ export function WorkLineView({
             <HalftoneSea state="working" size="row" label={live?.tone === "waiting" ? "Waiting" : "Working"} />
           ) : stopped ? (
             <span aria-label="Stopped" className="size-2.5 rounded-[2px] bg-muted-foreground/70" />
+          ) : failed ? (
+            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} aria-label="A step failed" className="size-4 text-destructive" />
           ) : (
             <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-label="Done" className="size-4 text-success" />
           )}
@@ -297,7 +304,11 @@ function StepRow({ step, run, viewerId, accessNote }: { step: StepView; run: Run
       body={<StepDetails step={step} run={run} viewerId={viewerId} />}
       dim={step.status === "denied" || step.status === "interrupted"}
     >
-      <NameText parts={stepNameOf(step)} />
+      {stepKind(step.tool) === "skill" ? (
+        <SkillStepName input={step.input} live={step.status === "running"} fallback={<NameText parts={stepNameOf(step)} />} />
+      ) : (
+        <NameText parts={stepNameOf(step)} />
+      )}
     </Row>
   );
 }
@@ -308,7 +319,15 @@ function GroupRow({ steps, run, viewerId }: { steps: StepView[]; run: RunState; 
   const failed = steps.filter((step) => step.status === "error").length;
   return (
     <Row
-      icon={running ? <HalftoneSea state="working" size="glyph" label="Running" /> : <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Done" className="size-4 text-success" />}
+      icon={
+        running ? (
+          <HalftoneSea state="working" size="glyph" label="Running" />
+        ) : failed ? (
+          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} aria-label="A step failed" className="size-4 text-destructive" />
+        ) : (
+          <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Done" className="size-4 text-success" />
+        )
+      }
       meta={failed ? `${failed} failed` : null}
       metaTone="text-destructive"
       open={open}

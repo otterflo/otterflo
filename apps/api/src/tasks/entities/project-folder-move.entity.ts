@@ -40,7 +40,7 @@ export class ProjectFolderMove {
   @Column({ type: 'integer', default: 0 })
   moved: number;
 
-  /** Project folders that stayed where they were (a name taken in projects/, or a folder the move couldn't reach). */
+  /** Project folders that stayed where they were (a name taken in Projects/, or a folder the move couldn't reach). */
   @Column({ type: 'integer', default: 0 })
   kept: number;
 

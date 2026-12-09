@@ -1,7 +1,7 @@
 import { createRoute, type AnyRoute } from "@tanstack/react-router";
-import { SidebarHeader, SidebarTitle } from "@otterflo/ui/components/sidebar";
-import { ConnectIcon, HugeiconsIcon, Search01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { ConnectIcon, HugeiconsIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { defineActivity } from "@/shell/activity";
+import { SidePanelHeader } from "@/shell/side-panel-header";
 
 /*
  * Activities whose screens come next. Each keeps its place in the activity bar with an empty
@@ -12,9 +12,7 @@ import { defineActivity } from "@/shell/activity";
 function placeholderPanel(title: string) {
   return function PlaceholderPanel() {
     return (
-      <SidebarHeader>
-        <SidebarTitle>{title}</SidebarTitle>
-      </SidebarHeader>
+      <SidePanelHeader>{title}</SidePanelHeader>
     );
   };
 }
@@ -53,8 +51,6 @@ function placeholderActivity(options: {
     ],
   });
 }
-
-export const searchActivity = placeholderActivity({ id: "search", label: "Search", icon: Search01Icon, path: "/search" });
 
 export const pluginsActivity = placeholderActivity({
   id: "plugins",

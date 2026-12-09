@@ -11,7 +11,10 @@ import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { TaskAccessService, type TeamRef } from './task-access.service.js';
 import type { TaskPriority, TaskStatus } from '../lib/task-file.js';
 import type { ActivityItemDto, RefDto, TaskDto, TaskSummaryDto } from '../dto/tasks.dto.js';
+import type { StorageSession } from '../../storage/services/storage-public.client.js';
+import { TaskDesignLinks } from './task-design-links.js';
 import { TasksService } from './tasks.service.js';
+import { type ActionNotice, createdTaskNotice, updatedTaskNotice } from '../../runs/lib/action-notices.js';
 
 /** Activity items get_task shows. */
 const RECENT_ACTIVITY = 10;
@@ -53,6 +56,9 @@ export interface UpdateTaskInput {
   due?: string | null;
   reviewer?: string | null;
   design?: string | null;
+  /** Design folders' paths to link (contracts/icons-and-design-links.md, "Agents"). */
+  linkDesigns?: string[];
+  unlinkDesigns?: string[];
   comment?: string;
   baseVersion?: number;
 }
@@ -101,6 +107,9 @@ function describeActivity(item: ActivityItemDto): string {
 export class TaskTools {
   private teamsCache: Promise<TeamRef[]> | null = null;
 
+  /** Hears a task made or changed, for a run's "Done · Undo" line (`action.done`). Set by the MCP controller for runs. */
+  onDone: ActionNotice | null = null;
+
   constructor(
     private readonly tasks: TasksService,
     private readonly projects: ProjectsService,
@@ -110,6 +119,10 @@ export class TaskTools {
     readonly workspaceId: string,
     /** Each task's link in the app (`url`), so an agent can link the tasks it mentions. */
     private readonly links?: WorkspaceLinksSource,
+    /** Task design links, when the design links module serves them. */
+    private readonly designLinks?: TaskDesignLinks,
+    /** The agent's file token, which get_task's linked designs are checked with. */
+    private readonly storage?: () => Promise<StorageSession>,
   ) {}
 
   private get acting() {
@@ -148,8 +161,10 @@ export class TaskTools {
       const task = await this.tasks.get(this.actor, input.id, this.workspaceId);
       // Only the newest items: only their versions are read and compared.
       const activity = await this.tasks.activity(this.actor, input.id, this.workspaceId, { limit: RECENT_ACTIVITY });
+      const designs = task.id ? await this.designLinks?.current?.designPathsOf(this.acting, this.workspaceId, task.id, this.storage) : undefined;
       return {
         ...(await this.detail(task)),
+        ...(designs?.length ? { designs } : {}),
         recentActivity: activity.map((item) => ({
           at: item.at,
           by: who(item.by),
@@ -177,25 +192,38 @@ export class TaskTools {
         due: input.due,
         design: input.design,
       });
+      this.onDone?.(createdTaskNotice(task));
       return this.detail(task);
     });
   }
 
   async update(input: UpdateTaskInput) {
     return this.explain(async () => {
-      const { id, comment, baseVersion, ...fields } = input;
+      const { id, comment, baseVersion, linkDesigns, unlinkDesigns, ...fields } = input;
       const changes = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
-      if (!Object.keys(changes).length && !comment) {
-        throw new ToolError('Nothing to change. Give a status, assignee, priority, title, description, labels, due date, reviewer, design or a comment.');
+      const relinks = !!(linkDesigns?.length || unlinkDesigns?.length);
+      if (!Object.keys(changes).length && !comment && !relinks) {
+        throw new ToolError(
+          'Nothing to change. Give a status, assignee, priority, title, description, labels, due date, reviewer, design, designs to link or unlink, or a comment.',
+        );
+      }
+      if (relinks) {
+        const linker = this.designLinks?.current;
+        if (!linker) throw new ToolError('Linking designs isn\'t available on this server.');
+        // Checked before anything else is saved: a path that isn't a design fails the whole call.
+        await linker.change(this.acting, this.workspaceId, id, linkDesigns ?? [], unlinkDesigns ?? [], this.storage);
       }
       let task: TaskDto | null = null;
       if (Object.keys(changes).length) {
+        // The version a "Done · Undo" brings back: the one this change is based on.
+        const before = this.onDone ? (baseVersion ?? (await this.tasks.get(this.actor, id, this.workspaceId).then((current) => current.version, () => null))) : null;
         task = await this.tasks.update(
           this.acting,
           id,
           { ...changes, ...(fields.assignee !== undefined ? { assignee: this.assignee(fields.assignee) } : {}), baseVersion },
           this.workspaceId,
         );
+        this.onDone?.(updatedTaskNotice(task, Object.keys(changes), typeof changes.status === 'string' ? changes.status : undefined, before));
       }
       // A comment sent with a change comes after that change in the task's activity.
       const added = comment ? await this.tasks.addComment(this.acting, id, comment, this.workspaceId, { after: task?.updatedAt }) : null;
@@ -276,6 +304,8 @@ export class TaskTools {
       labels: task.labels,
       due: task.due,
       ...(task.design ? { design: task.design } : {}),
+      // People set icons; agents only read them (contracts/icons-and-design-links.md).
+      ...(task.icon ? { icon: task.icon } : {}),
       // The task whose run started this one's agent (contracts/agent-swarms.md, "Task").
       ...(task.parent ? { parent: task.parent.id } : {}),
       team: task.teamId ? (names.teams.get(task.teamId) ?? null) : null,
@@ -330,10 +360,11 @@ export class TaskToolsFactory {
     private readonly tasks: TasksService,
     private readonly projects: ProjectsService,
     private readonly access: TaskAccessService,
+    private readonly designLinks: TaskDesignLinks,
   ) {}
 
-  for(actor: Actor, agent: ActingAgent, workspaceId: string, links?: WorkspaceLinksSource): TaskTools {
+  for(actor: Actor, agent: ActingAgent, workspaceId: string, links?: WorkspaceLinksSource, storage?: () => Promise<StorageSession>): TaskTools {
     if (!isUuid(workspaceId)) throw new ToolError('This session has no workspace.');
-    return new TaskTools(this.tasks, this.projects, this.access, actor, agent, workspaceId, links);
+    return new TaskTools(this.tasks, this.projects, this.access, actor, agent, workspaceId, links, this.designLinks, storage);
   }
 }

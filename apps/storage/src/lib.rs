@@ -22,6 +22,7 @@ pub mod grep;
 pub mod grep_literals;
 pub mod iam;
 pub mod ingest;
+pub mod items;
 pub mod live;
 pub mod migrate;
 pub mod model;

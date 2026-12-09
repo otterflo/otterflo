@@ -175,16 +175,16 @@ describe('designs (e2e)', () => {
     it("makes a design in the person's own My files, which only they reach", async () => {
       // Their storage token makes My files the first time (contracts/product-api.md, "My files and From chats").
       await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200);
-      const made = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/My files', name: 'mine', template: 'blank' }).expect(201)).body;
-      expect(made).toMatchObject({ path: '/My files/mine', artboards: [{ name: 'Blank' }] });
+      const made = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Private', name: 'mine', template: 'blank' }).expect(201)).body;
+      expect(made).toMatchObject({ path: '/Private/mine', artboards: [{ name: 'Blank' }] });
       await alex.agent.get(`/v1/workspaces/${ws}/designs/${made.nodeId}/checks`).expect(200);
       // Otterflo never reaches a private root: index.html there is written as the person.
-      const index = await eventually(async () => nodeAt('/My files/mine/index.html'));
+      const index = await eventually(async () => nodeAt('/Private/mine/index.html'));
       expect(index.updatedBy).toMatchObject({ userId: alex.userId, name: 'Alex Morgan', agent: null });
-      const mine = nodeAt('/My files/mine')!.rootId;
+      const mine = nodeAt('/Private/mine')!.rootId;
       expect(t.storage.seenAccess.some((access) => access.author.userId === OTTERFLO_SYSTEM.userId && (mine in access.roots || '*' in access.roots))).toBe(false);
       // A key acts for Alex but never reaches their My files.
-      const viaKey = await request(t.url).post(`/v1/workspaces/${ws}/designs`).set('Authorization', `Bearer ${key}`).send({ folder: '/My files', name: 'theirs' });
+      const viaKey = await request(t.url).post(`/v1/workspaces/${ws}/designs`).set('Authorization', `Bearer ${key}`).send({ folder: '/Private', name: 'theirs' });
       expect([403, 404]).toContain(viaKey.status);
     });
 
@@ -832,7 +832,7 @@ describe('designs (e2e)', () => {
       expect(runToken.status).toBe(200);
       await settle();
       expect(await rowOf(alex.userId)).toMatchObject({ done_at: null, renamed: 0 });
-      expect(at('/My files/social-posts.design', alexRoot)!.id).toBe(design);
+      expect(at('/Private/social-posts.design', alexRoot)!.id).toBe(design);
       await t.db.query(`UPDATE runs SET status = 'stopped' WHERE id = $1`, [run.id]);
     });
 
@@ -841,7 +841,7 @@ describe('designs (e2e)', () => {
       await sam.agent.post(`/v1/workspaces/${mine}/storage-token`).expect(200);
       // Sam's own rename ran (he had nothing from before), and Alex's design is as it was.
       expect(await eventually(async () => ((await rowOf(sam.userId)).done_at ? true : undefined))).toBe(true);
-      expect(at('/My files/social-posts.design', alexRoot)!.id).toBe(design);
+      expect(at('/Private/social-posts.design', alexRoot)!.id).toBe(design);
       expect(await rowOf(alex.userId)).toMatchObject({ done_at: null, renamed: 0 });
     });
 
@@ -852,13 +852,13 @@ describe('designs (e2e)', () => {
       await eventually(async () => ((await rowOf(alex.userId)).done_at ? true : undefined));
 
       // Renamed, files and all, by id; design.json records it, and index.html shows it.
-      expect(at('/My files/social-posts', alexRoot)!.id).toBe(design);
-      expect(at('/My files/social-posts.design', alexRoot)).toBeUndefined();
-      expect(at('/My files/social-posts/artboards/instagram-post.html', alexRoot)!.id).toBe(artboard);
-      expect(JSON.parse(textOf('/My files/social-posts/design.json', alexRoot)!)).toMatchObject({ files: { k3f9x2ab: 'instagram-post.html' } });
-      expect(textOf('/My files/social-posts/index.html', alexRoot)).toContain('Mine');
+      expect(at('/Private/social-posts', alexRoot)!.id).toBe(design);
+      expect(at('/Private/social-posts.design', alexRoot)).toBeUndefined();
+      expect(at('/Private/social-posts/artboards/instagram-post.html', alexRoot)!.id).toBe(artboard);
+      expect(JSON.parse(textOf('/Private/social-posts/design.json', alexRoot)!)).toMatchObject({ files: { k3f9x2ab: 'instagram-post.html' } });
+      expect(textOf('/Private/social-posts/index.html', alexRoot)).toContain('Mine');
       // Every change is Alex's own, with no agent.
-      for (const path of ['/My files/social-posts', '/My files/social-posts/design.json', '/My files/social-posts/index.html', '/My files/social-posts/artboards/instagram-post.html']) {
+      for (const path of ['/Private/social-posts', '/Private/social-posts/design.json', '/Private/social-posts/index.html', '/Private/social-posts/artboards/instagram-post.html']) {
         expect(at(path, alexRoot)!.updatedBy, path).toMatchObject({ userId: alex.userId, name: 'Alex Morgan', agent: null });
       }
       expect(await rowOf(alex.userId)).toMatchObject({ renamed: 1, kept: 0, lease_until: null, following: [] });

@@ -3,8 +3,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import type { TextHunk } from "../diff";
 
 /*
- * Text files: an editor, and a read-only view with line numbers where an agent's lines sit on
- * the agent tint. File contents are shown as code, so they use Geist Mono (docs/design.md).
+ * Text files: an editor, and a read-only view with line numbers where an agent's lines carry a
+ * 2px line in the agent blue at the left (no fill: a blue fill would read as selected text). File contents are shown as code, so they use Geist Mono (docs/design.md).
  */
 
 /** Editing text in place. ⌘S saves (Ctrl S elsewhere); Tab types a tab. */
@@ -45,7 +45,7 @@ export function TextEditor({
       spellCheck={false}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
-      className="min-h-0 w-full flex-1 resize-none bg-background px-7 pt-2 pb-24 font-mono text-[13px] leading-5 text-foreground outline-none [tab-size:4] selection:bg-primary/25 dark:selection:bg-primary/60"
+      className="min-h-0 w-full flex-1 resize-none bg-background px-7 pt-2 pb-24 font-mono text-sm leading-5 text-foreground outline-none [tab-size:4] selection:bg-primary/25 dark:selection:bg-primary/60"
     />
   );
 }
@@ -67,7 +67,7 @@ export const CodeView = memo(function CodeView({ text, hunks = [] }: { text: str
   const gutter = String(shown.length).length;
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto pt-2 pb-24 font-mono text-[13px] leading-5">
+    <div className="min-h-0 flex-1 overflow-auto pt-2 pb-24 font-mono text-sm leading-5">
       {shown.map((line, index) => {
         const number = index + 1;
         const hunk = marks.get(number);
@@ -78,7 +78,7 @@ export const CodeView = memo(function CodeView({ text, hunks = [] }: { text: str
             data-hunk-index={firstLineOf.get(number)}
             className={cn(
               "flex min-w-fit scroll-my-12 border-l-2 border-transparent pr-4",
-              hunk !== undefined && !removedOnly && "border-agent bg-agent-tint",
+              hunk !== undefined && !removedOnly && "border-agent",
               removedOnly && "border-agent",
             )}
           >

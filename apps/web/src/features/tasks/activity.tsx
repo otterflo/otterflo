@@ -1,5 +1,5 @@
 import { createRoute, lazyRouteComponent, Outlet, type AnyRoute } from "@tanstack/react-router";
-import { KanbanIcon } from "@otterflo/ui/lib/icons";
+import { TasksActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { defineActivity } from "@/shell/activity";
 import { useTaskFileUpdates } from "./queries";
@@ -23,8 +23,8 @@ function TasksLayout() {
  */
 export const tasksActivity = defineActivity({
   id: "tasks",
-  label: "Work",
-  icon: KanbanIcon,
+  label: "Tasks",
+  icon: TasksActivityIcon,
   path: "/tasks",
   sidePanel: TasksSidePanel,
   routes: (parent: AnyRoute) => {

@@ -48,6 +48,9 @@ import { NameText } from "../work-line";
 import { stepNameOf, thoughtLabel } from "../work-lines";
 import { WorkingWord } from "../working-word";
 import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepKind } from "./posts";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { DoneLine } from "@/features/runs/done-line";
 
 /*
  * A run's session (W47, "Session, steps open"), in the panel at the right of the chat: how the
@@ -156,7 +159,7 @@ export function SessionPanelBody({
       aria-label={`${agentName}'s steps`}
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-background px-2", covering && "pt-1")}
     >
-      <header className="flex h-8 shrink-0 items-center gap-1.5 pl-2">
+      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-1.5 pl-2">
         <span className="text-sm font-semibold text-foreground">Steps</span>
         <span className="flex-1 text-sm text-muted-foreground tabular-nums">{steps.length || ""}</span>
         <Tooltip>
@@ -169,15 +172,19 @@ export function SessionPanelBody({
           <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={covering ? "Back to the chat" : "Close the steps"} onClick={onClose} />}>
             <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} className="text-muted-foreground" />
           </TooltipTrigger>
-          <TooltipContent>{covering ? "Back to the chat" : "Close"}</TooltipContent>
+          <TooltipContent className="flex items-center gap-2">
+            {covering ? "Back to the chat" : "Close"}
+            <Kbd keys="mod+shift+s" size="xs" variant="quiet" />
+          </TooltipContent>
         </Tooltip>
+        <WindowControlsSlot />
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pt-1 pb-4">
         {tree}
         <div className="flex flex-col gap-1 px-1">
           <div className="flex min-w-0 items-center gap-2">
-            <AgentLogo agent={agent} size={20} builtInMark="wand" />
+            <AgentLogo agent={agent} size={20} builtInMark="sparkle" />
             <span className="truncate text-sm font-semibold text-foreground">{agentName}</span>
             {person ? <ForChip name={person.name} mine={person.userId === viewerId} /> : null}
             <span
@@ -285,6 +292,10 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
         }
         // A lead's message to this agent, where it came in (features/swarms).
         if (block.kind === "follow_up") return <FollowUpNote key={block.key} block={block} />;
+        // What it did on its own that can be undone: Undo is for the person it works for, as cards are.
+        if (block.kind === "done") {
+          return <DoneLine key={block.key} action={block.action} canUndo={run.run?.startedBy.userId === viewerId} className="px-1" />;
+        }
         const approval = run.approvals[block.approvalId];
         return approval ? <ApprovalRow key={block.key} approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} /> : null;
       })}

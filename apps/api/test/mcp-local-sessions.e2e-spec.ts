@@ -108,6 +108,10 @@ describe('Local sessions on the MCP server (e2e)', () => {
     return { token: tokens.body.access_token as string, connectionId: prepared.body.connectionId as string };
   }
 
+  /** write_file runs by default (Auto, contracts/agent-runs.md, "Run modes"): these tests have the workspace ask for it. */
+  const askForWrites = (person: { agent: Browser }, workspaceId: string) =>
+    person.agent.put(`/v1/workspaces/${workspaceId}/tool-rules`).send({ tool: 'write_file', rule: 'ask' }).expect(200);
+
   const post = (path: string, token: string, message: { body: Json; headers: Json }) =>
     request(t.url).post(path).set(message.headers).set('authorization', `Bearer ${token}`).send(message.body);
 
@@ -173,6 +177,7 @@ describe('Local sessions on the MCP server (e2e)', () => {
   it("asks in the terminal under Ask, and the person's answer lets exactly that call through, once", async () => {
     const alex = await t.signUp('Alex Morgan');
     const acme = await t.createWorkspace(alex.agent, 'Acme');
+    await askForWrites(alex, acme.id);
     const { token, connectionId } = await signIn(alex.agent, await registerAgent('Cursor'), `${API}/mcp/w/${acme.id}`);
     const args = { path: '/General/plan.md', content: '# Plan\n' };
 
@@ -212,6 +217,7 @@ describe('Local sessions on the MCP server (e2e)', () => {
   it('holds a 2025-11-25 call on the card, answers waiting, and check_approval runs it once the person allows', async () => {
     const alex = await t.signUp('Alex Morgan');
     const acme = await t.createWorkspace(alex.agent, 'Acme');
+    await askForWrites(alex, acme.id);
     const key = (await alex.agent.post(`/v1/workspaces/${acme.id}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
     const legacy = (body: Json) => request(t.url).post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${key}` }).send({ jsonrpc: '2.0', id: randomUUID(), ...body });
     await legacy({ method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'opencode', version: '1.18.9' } } }).expect(200);
@@ -239,6 +245,7 @@ describe('Local sessions on the MCP server (e2e)', () => {
   it("answers at once for 15 minutes after two of a session's cards expire in a row", async () => {
     const alex = await t.signUp('Alex Morgan');
     const acme = await t.createWorkspace(alex.agent, 'Acme');
+    await askForWrites(alex, acme.id);
     const key = (await alex.agent.post(`/v1/workspaces/${acme.id}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
     const call = (name: string, args: Json) =>
       request(t.url).post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${key}` }).send({ jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', params: { name, arguments: args } });

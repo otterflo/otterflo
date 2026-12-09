@@ -18,6 +18,7 @@ import { withPlaceKept } from "@/features/run-locations/place-events";
 import type { PlanLimit } from "@/features/machines/plan-limit";
 import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
+import type { DoneAction } from "@/features/runs/done-actions";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -80,7 +81,9 @@ export type RunBlock =
   | { kind: "approval"; key: string; approvalId: string }
   /** On a helper's session: a message from its lead (`run.follow_up`). */
   | FollowUpBlock
-  | ThoughtBlock;
+  | ThoughtBlock
+  /** Something the agent did on its own that can be undone (`action.done`): its own line, with Undo. */
+  | { kind: "done"; key: string; action: DoneAction };
 
 export interface RunState {
   runId: string;
@@ -570,6 +573,14 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       // Where it came in: a queued one at the turn it reached, a steer where it cut in.
       next.blocks = [...state.blocks, followUpBlock(event)];
       return next;
+
+    case "action.done": {
+      // Read again after a reload, each event is one line.
+      const key = `done-${event.seq}`;
+      if (state.blocks.some((block) => block.key === key)) return next;
+      next.blocks = [...state.blocks, { kind: "done", key, action: event.action }];
+      return next;
+    }
 
     case "run.stopped": {
       next.stoppedBy = event.by;

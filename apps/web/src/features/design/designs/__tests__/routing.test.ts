@@ -75,18 +75,18 @@ describe("the way back", () => {
 
   it("skips this design's own Design addresses, under any name", () => {
     const trail = [entry("/w/acme"), entry(`/w/acme/design/old-name-${DESIGN_HEX}`), entry(`/w/acme/design/social-posts-${DESIGN_HEX}`), entry(designPage)];
-    expect(designOrigin(trail, here)).toEqual({ href: "/w/acme", kind: "files", label: "Files" });
+    expect(designOrigin(trail, here)).toEqual({ href: "/w/acme", kind: "files", label: "Home" });
   });
 
   it("goes back to the design in Files, where Open in Design was pressed", () => {
     const inFiles = `/w/acme/files/social-posts-${DESIGN_HEX}?chat=${CHAT_HEX}`;
-    expect(designOrigin([entry("/w/acme"), entry(inFiles), entry(designPage)], here)).toEqual({ href: inFiles, kind: "files", label: "Files" });
+    expect(designOrigin([entry("/w/acme"), entry(inFiles), entry(designPage)], here)).toEqual({ href: inFiles, kind: "files", label: "Home" });
     // A file inside it, opened as itself in Files (the problem bar's link), is a page of Files too.
     const raw = `/w/acme/files/instagram-post-${ARTBOARD_HEX}`;
-    expect(designOrigin([entry("/w/acme"), entry(raw), entry(designPage)], here)).toEqual({ href: raw, kind: "files", label: "Files" });
+    expect(designOrigin([entry("/w/acme"), entry(raw), entry(designPage)], here)).toEqual({ href: raw, kind: "files", label: "Home" });
     // Its old preview address (2026-12-06) too.
     const preview = `/w/acme/files/social-posts-${DESIGN_HEX}/preview`;
-    expect(designOrigin([entry("/w/acme"), entry(preview), entry(designPage)], here)).toEqual({ href: preview, kind: "files", label: "Files" });
+    expect(designOrigin([entry("/w/acme"), entry(preview), entry(designPage)], here)).toEqual({ href: preview, kind: "files", label: "Home" });
   });
 
   it("goes back to another design, every design, or a task", () => {
@@ -105,14 +105,14 @@ describe("the way back", () => {
 
 describe("what a page is called on the back button", () => {
   it("names each page the way back can lead to", () => {
-    expect(placeOf("/")).toEqual({ kind: "files", label: "Files" });
-    expect(placeOf(`/files/brief-${BRIEF_HEX}`)).toEqual({ kind: "files", label: "Files" });
-    expect(placeOf(`/tables/prod-${BRIEF_HEX}/public.contacts`)).toEqual({ kind: "files", label: "Files" });
-    expect(placeOf("/map")).toEqual({ kind: "files", label: "Files" });
+    expect(placeOf("/")).toEqual({ kind: "files", label: "Home" });
+    expect(placeOf(`/files/brief-${BRIEF_HEX}`)).toEqual({ kind: "files", label: "Home" });
+    expect(placeOf(`/tables/prod-${BRIEF_HEX}/public.contacts`)).toEqual({ kind: "files", label: "Home" });
+    expect(placeOf("/map")).toEqual({ kind: "files", label: "Home" });
     expect(placeOf("/chats")).toEqual({ kind: "chats", label: "Chats" });
     expect(placeOf("/inbox")).toEqual({ kind: "inbox", label: "Inbox" });
     expect(placeOf("/tasks/MKT-12")).toEqual({ kind: "task", label: "MKT-12" });
-    expect(placeOf("/tasks/all")).toEqual({ kind: "work", label: "Work" });
+    expect(placeOf("/tasks/all")).toEqual({ kind: "work", label: "Tasks" });
     expect(placeOf(`/projects/spring-launch-${BRIEF_HEX}`)).toEqual({ kind: "project", label: "Project" });
     expect(placeOf("/design")).toEqual({ kind: "designs", label: "Designs" });
     expect(placeOf("/routines/paused")).toEqual({ kind: "routines", label: "Routines" });

@@ -94,8 +94,9 @@ pub fn local_path(root: &Path, mount_path: &str) -> Option<PathBuf> {
     if mount_path.split('/').any(|part| part == ".." || part == ".") {
         return None;
     }
-    // Name by name, so the path has the OS's own separators.
-    let relative: PathBuf = otterflo_sync::NameRules::for_this_os().local_relative(mount_path).split('/').filter(|part| !part.is_empty()).collect();
+    // Its team folder by the name it has here (`Favorites (team)`: otterflo_sync::names), then name
+    // by name, so the path has the OS's own separators.
+    let relative: PathBuf = otterflo_sync::NameRules::for_this_os().local_top_relative(mount_path).split('/').filter(|part| !part.is_empty()).collect();
     let relative = relative.as_path();
     let mut parts = relative.components().peekable();
     parts.peek()?;
@@ -416,6 +417,7 @@ mod tests {
     fn a_mount_path_never_leaves_the_folder() {
         let root = Path::new("/Users/alex/Code/acme");
         assert_eq!(local_path(root, "/Development/web"), Some(root.join("Development/web")));
+        assert_eq!(local_path(root, "/Favorites/web"), Some(root.join("Favorites (team)/web")));
         assert_eq!(local_path(root, "/Development/../../etc"), None);
         assert_eq!(local_path(root, "/"), None);
         assert_eq!(local_path(root, ""), None);

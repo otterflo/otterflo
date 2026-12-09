@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons";
@@ -7,7 +7,7 @@ import {
   Calendar03Icon,
   HistoryIcon,
   HugeiconsIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   PencilEdit02Icon,
   Tag01Icon,
   Tick02Icon,
@@ -18,6 +18,7 @@ import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels, t
 import { cn } from "@otterflo/ui/lib/utils";
 import { agentDisplayName } from "@/lib/agents";
 import { Markdown } from "@/lib/markdown";
+import { KnowledgeNoteLine, useKnowledgeNotes, type KnowledgeNote } from "@/features/chats/knowledge-notes";
 import { useFollowEnd } from "./follow-end";
 import { firstName, formatDay, timeAgo } from "./format";
 import { activityQuery, taskKeys, useAddComment, useAnswerApproval } from "./queries";
@@ -184,6 +185,9 @@ export function useActivityFeed(workspaceId: string, taskId: string | null, runn
   return { activity, latest, followId, live };
 }
 
+/** A task's activity and the run it follows (`useActivityFeed`). */
+export type ActivityFeed = ReturnType<typeof useActivityFeed>;
+
 /**
  * The activity under a task's description: "Activity", then what happened, oldest first, then
  * the comment box. It scrolls with the page: `scroller` is the page's column, kept at its end
@@ -230,6 +234,9 @@ export function TaskActivity({
   const firstVersion = (items ?? []).find((item) => item.type === "version");
   const latestRunId = runs[runs.length - 1]?.run?.id ?? null;
   const count = items?.length ?? 0;
+  // What Otterflo remembered and the skills agents saved in this task's work (features/chats/knowledge-notes.tsx).
+  const notes = useKnowledgeNotes({ taskId, workspaceId }, Boolean(liveRunId));
+  const noteGroups = notesByItem(items ?? [], notes);
 
   // New activity lands at the end, above the comment box: the page stays there if the person is.
   useFollowEnd(scroller, `${count}:${live?.approvals.length ?? 0}:${live?.steps.length ?? 0}`);
@@ -244,7 +251,10 @@ export function TaskActivity({
           <Skeleton className="h-4 w-44" />
         </>
       ) : null}
-      {(items ?? []).map((item, index) => {
+      {noteGroups.before.map((note) => (
+        <KnowledgeNoteLine key={note.key} workspaceId={workspaceId} item={note} />
+      ))}
+      {(items ?? []).map((item, index) => withLines(noteGroups.after.get(index), workspaceId, (() => {
         if (item.type === "comment" && item.comment) {
           return (
             <div key={`comment-${item.comment.id}`} className="flex items-start gap-2">
@@ -289,7 +299,7 @@ export function TaskActivity({
             return (
               <EventLine
                 key={`version-${item.version ?? index}-${index}`}
-                mark={<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />}
+                mark={<HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />}
                 who={fixedByLine(item.by)}
                 text=""
                 at={timeAgo(item.at, now)}
@@ -317,10 +327,36 @@ export function TaskActivity({
           );
         }
         return null;
-      })}
-      {!loading && count === 0 ? <p className="text-xs text-muted-foreground">Nothing yet.</p> : null}
+      })(), index))}
+      {!loading && count === 0 && notes.length === 0 ? <p className="text-xs text-muted-foreground">Nothing yet.</p> : null}
       <CommentComposer workspaceId={workspaceId} taskId={taskId} />
     </section>
+  );
+}
+
+/** Each line placed after the last activity item that came before it (or before them all). */
+export function notesByItem<N extends { at: string }>(items: readonly { at: string }[], notes: readonly N[]): { before: N[]; after: Map<number, N[]> } {
+  const before: N[] = [];
+  const after = new Map<number, N[]>();
+  for (const note of [...notes].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+    let index = -1;
+    for (let i = 0; i < items.length; i++) if (Date.parse(items[i]!.at) <= Date.parse(note.at)) index = i;
+    if (index === -1) before.push(note);
+    else after.set(index, [...(after.get(index) ?? []), note]);
+  }
+  return { before, after };
+}
+
+/** An activity item, then its memory and skill lines. */
+function withLines(lines: readonly KnowledgeNote[] | undefined, workspaceId: string, node: ReactNode, index: number): ReactNode {
+  if (!lines?.length) return node;
+  return (
+    <Fragment key={`with-lines-${index}`}>
+      {node}
+      {lines.map((note) => (
+        <KnowledgeNoteLine key={note.key} workspaceId={workspaceId} item={note} />
+      ))}
+    </Fragment>
   );
 }
 
@@ -429,7 +465,7 @@ function CommentComposer({ workspaceId, taskId }: { workspaceId: string; taskId:
           event.stopPropagation();
           send();
         }}
-        className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-[18px] text-foreground outline-none placeholder:text-muted-foreground"
+        className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
       />
       <Kbd aria-hidden variant="quiet" size="sm" className={cn("mb-2.5", add.isPending && "opacity-50")}>
         ↵

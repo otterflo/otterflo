@@ -164,7 +164,7 @@ export function TaskProblemBanner({
       <div className="flex items-start gap-2.5">
         <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-px size-4 shrink-0 text-warning" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p className="text-sm leading-[18px] font-semibold text-foreground">{task.error}</p>
+          <p className="text-sm leading-5 font-semibold text-foreground">{task.error}</p>
           {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
         </div>
       </div>

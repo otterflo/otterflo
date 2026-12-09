@@ -223,10 +223,10 @@ describe('documents (e2e)', () => {
     await finds(sam, 'narwhal', 'file:/General/Notes.pdf');
   });
 
-  it('follows the run rules: reading runs, converting asks and saves once allowed, Accept edits runs it, and a task run keeps to its team', async () => {
-    // Alex's runs follow Alex's rules: back to the default, where converting asks.
+  it('follows the run rules: reading runs, converting asks in Ask before changes and saves once allowed, Accept edits runs it, and a task run keeps to its team', async () => {
+    // Alex's runs follow Alex's rules: back to the default. Converting runs in Auto; in Ask before changes it asks.
     await takeBackKeyWrites(alex.agent, ws);
-    const asked = await startedRun(finance);
+    const asked = await startedRun(finance, { agent: 'otterflo', mode: 'ask_before_changes' });
     const sandbox = await connect(asked.token, '/internal/mcp', 'otterflo-agent');
     expect(json(await call(sandbox, 'read_document', { path: '/Finance/Q4 budget.xlsx' }))).toMatchObject({ format: 'xlsx' });
     const held = call(sandbox, 'convert_document', { path: '/Finance/update.md', to: 'docx', outputPath: '/Finance/Approved update.docx' });

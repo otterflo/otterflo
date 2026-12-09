@@ -44,6 +44,7 @@ import {
   PencilEdit02Icon,
   PlayIcon,
   Shield01Icon,
+  MagicWand01Icon,
   DollarCircleIcon,
   UserSwitchIcon,
   Wallet01Icon,
@@ -142,7 +143,7 @@ function useSyncList(routine: Routine | undefined) {
 function PageSkeleton() {
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-busy="true" aria-label="Loading the routine">
-      <div className="flex h-11 items-center border-b border-border px-4">
+      <div className="flex h-10 items-center border-b border-border px-4">
         <Skeleton className="h-4 w-64" />
       </div>
       <div className="flex flex-col gap-3 p-6">
@@ -733,7 +734,7 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
               run.status === "waiting_approval" ? "border-warning/25 text-warning" : "border-tint-foreground/20 text-tint-foreground",
             )}
           >
-            <AgentLogo agent={{ id: run.agent.id }} size={12} builtInMark="wand" />
+            <AgentLogo agent={{ id: run.agent.id }} size={12} builtInMark="sparkle" />
             {run.status === "waiting_approval" ? "Waiting for you" : `${run.agent.name} working`}
           </span>
         ) : null}
@@ -953,14 +954,14 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
         </Fact>
         <Fact label="Agent">
           <span className="flex min-w-0 items-center gap-2">
-            <AgentLogo agent={agent} size={16} builtInMark="wand" />
+            <AgentLogo agent={agent} size={16} builtInMark="sparkle" />
             <span className="truncate">{routine.agent.name}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{modelLabel(routine.agent.model.id)}</span>
           </span>
         </Fact>
         <Fact label="Mode">
           <span className="flex items-center gap-2">
-            <HugeiconsIcon icon={routine.mode === "ask_before_changes" ? Shield01Icon : routine.mode === "accept_edits" ? PencilEdit02Icon : TRIGGER_ICONS.event} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+            <HugeiconsIcon icon={routine.mode === "ask_before_changes" ? Shield01Icon : routine.mode === "accept_edits" ? PencilEdit02Icon : routine.mode === "auto" ? MagicWand01Icon : TRIGGER_ICONS.event} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
             {runModeLabels[routine.mode]}
           </span>
         </Fact>

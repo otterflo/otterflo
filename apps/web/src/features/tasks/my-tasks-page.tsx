@@ -97,7 +97,7 @@ export function MyTasksPage() {
         }
       >
         <h1 className="text-sm font-semibold text-foreground">My tasks</h1>
-        <span className="truncate text-xs text-muted-foreground">Every team · yours and the agents you started</span>
+        <span className="truncate text-xs text-muted-foreground">Every teamspace · yours and the agents you started</span>
       </PageHeader>
       {body}
     </div>

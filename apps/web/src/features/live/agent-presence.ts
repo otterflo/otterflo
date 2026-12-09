@@ -1,7 +1,7 @@
 /*
  * Agents in the live view (contracts/live.md, "Presence", Agents). Agents aren't sessions in v1:
  * an agent is present on a file for 30 seconds after each change it makes there (change events
- * with `by.agent`), and on a design while its activity says it's working there. Always orange.
+ * with `by.agent`), and on a design while its activity says it's working there. Always the agent blue.
  */
 
 export const AGENT_PRESENT_MS = 30_000;

@@ -87,7 +87,7 @@ describe("Where, with run locations", () => {
     const state = pickerReducer(initialPickerState(ctx), { type: "where", where: SERVER }, ctx);
     expect(pickerPlace(state, ctx)).toBe(SERVER);
     expect(pickerRows(state, ctx.agents, [], [], ctx.places)).toMatchObject({ model: false, budget: false });
-    expect(startRunInput(state, ctx)).toEqual({ agent: "claude-code", where: SERVER, mode: "ask_before_changes" });
+    expect(startRunInput(state, ctx)).toEqual({ agent: "claude-code", where: SERVER, mode: "auto" });
   });
 
   it("lets a person pick an away Mac, where the run waits, but not a place turned off", () => {
@@ -117,7 +117,7 @@ describe("Where, with run locations", () => {
     const machine = place("machine", "machine", "Your cloud machine");
     const ctx = context([...PLACES, machine], { ...order("cloud"), order: [machine, PLACES[3]!] });
     const state = pickerReducer(initialPickerState(ctx), { type: "where", where: "machine" }, ctx);
-    expect(startRunInput(state, ctx)).toEqual({ agent: "claude-code", where: "machine", mode: "ask_before_changes" });
+    expect(startRunInput(state, ctx)).toEqual({ agent: "claude-code", where: "machine", mode: "auto" });
   });
 
   it("keeps the runners and Macs on a server without places", () => {

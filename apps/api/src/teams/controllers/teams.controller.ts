@@ -42,7 +42,10 @@ export class TeamsController {
   }
 
   @Patch(':teamId')
-  @ApiOperation({ summary: 'Rename, recolor or re-icon a team', description: 'Owners and admins. Renaming renames its folder.' })
+  @ApiOperation({
+    summary: 'Rename, recolor or re-icon a team',
+    description: 'Owners and admins. Renaming renames its folder. `customIcon` alone: anyone who can open the teamspace, as a person (never an API key or an agent).',
+  })
   @ApiOkResponse({ type: TeamDto })
   @ApiForbiddenResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse })

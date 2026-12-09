@@ -109,7 +109,7 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
 
 /**
  * The label of a field. Wrapping a whole `Field` in it makes an option card: radius 12,
- * a 1px line, and an indigo line on the tint when its radio or checkbox is chosen.
+ * a 1px line, and a blue line on the tint when its radio or checkbox is chosen.
  */
 function FieldLabel({
   className,

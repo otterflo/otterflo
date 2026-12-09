@@ -125,7 +125,7 @@ export class RunDto {
 
   @ApiProperty({
     enum: RUN_MODES,
-    description: 'How much the agent may do without asking, on top of the tool rules: Ask before changes, Accept edits or Full access.',
+    description: 'How much the agent may do without asking, on top of the tool rules: Ask before changes, Accept edits, Auto (the default) or Full access.',
   })
   mode: RunMode;
 
@@ -165,7 +165,7 @@ export class RunDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    example: '/Marketing/tasks/MKT-1 Draft launch emails.md',
+    example: '/Marketing/Tasks/MKT-1 Draft launch emails.md',
     description: 'A fix run\'s file (contracts/agent-runs.md, "Fix with agent"). Null for other runs, and with `contentHidden`.',
   })
   path: string | null;

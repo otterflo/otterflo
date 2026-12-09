@@ -2,6 +2,7 @@ import type { DataSource } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../../../auth/lib/actor.js';
 import { workspaceLinks } from '../../../common/lib/app-links.js';
+import type { Run } from '../../../runs/entities/run.entity.js';
 import type { RoutineDto } from '../../dto/routines.dto.js';
 import type { RoutineFoldersService } from '../routine-folders.service.js';
 import { routineForAgent, RoutineToolsService } from '../routine-tools.service.js';
@@ -61,5 +62,64 @@ describe('the routine tools give each routine its page in the app (url)', () => 
     // Without links: no url.
     const plain = (await service().for(actor, null, async () => null).list({})) as { routines: object[] };
     expect(plain.routines[0]).not.toHaveProperty('url');
+  });
+});
+
+describe("a routine an agent makes or changes runs at most in the agent's own mode (contracts/routines.md, \"MCP tools\")", () => {
+  const made: Array<{ body: Record<string, unknown>; options: unknown }> = [];
+  const changed: Array<Record<string, unknown>> = [];
+  const paused: string[] = [];
+  const full = { ...dto, mode: 'full_access' } as unknown as RoutineDto;
+  const team = { id: 'team-1', name: 'Marketing', key: 'MKT', rootId: 'root-1' };
+  const tools = (mode: Run['mode'] | null, current: RoutineDto = dto) =>
+    new RoutineToolsService(
+      {} as DataSource,
+      {
+        get: async () => current,
+        create: async (_actor: Actor, _ws: string, body: Record<string, unknown>, options: unknown) => {
+          made.push({ body, options });
+          return current;
+        },
+        update: async (_actor: Actor, _id: string, body: Record<string, unknown>) => {
+          changed.push(body);
+          return current;
+        },
+        pause: async (_actor: Actor, id: string) => {
+          paused.push(id);
+          return { ...current, state: 'paused' };
+        },
+      } as unknown as RoutinesService,
+      { teams: async () => new Map([[team.id, team]]) } as unknown as RoutineFoldersService,
+    ).for(actor, mode ? async () => ({ id: 'run-1', mode, routineId: null }) as Run : null, async () => null);
+  const triggers = [{ kind: 'webhook' as const }];
+
+  it("makes a routine in the caller's mode when none is named, and refuses a higher one", async () => {
+    await tools('auto').create({ name: 'Monday report', team: 'Marketing', instruction: 'Sum up.', triggers });
+    expect(made.at(-1)).toMatchObject({ options: { defaultMode: 'auto' } });
+    expect(made.at(-1)!.body).not.toHaveProperty('mode');
+    await expect(tools('auto').create({ name: 'Report', team: 'Marketing', instruction: 'Sum up.', triggers, mode: 'full_access' })).rejects.toThrow(
+      'You work in Auto, so a routine you make can run in Auto at most.',
+    );
+    await tools('auto').create({ name: 'Report', team: 'Marketing', instruction: 'Sum up.', triggers, mode: 'accept_edits' });
+    expect(made.at(-1)!.body).toMatchObject({ mode: 'accept_edits' });
+    // A connected agent's mode, or a key's default, counts the same way.
+    const connected = { ...actor, connection: { id: 'c1', agent: { id: 'cursor', name: 'Cursor' }, device: null, mode: 'ask_before_changes' } } as Actor;
+    const viaConnection = new RoutineToolsService(
+      {} as DataSource,
+      { create: async (_a: Actor, _w: string, body: Record<string, unknown>, options: unknown) => (made.push({ body, options }), dto) } as unknown as RoutinesService,
+      { teams: async () => new Map([[team.id, team]]) } as unknown as RoutineFoldersService,
+    ).for(connected, null, async () => null);
+    await expect(viaConnection.create({ name: 'R', team: 'Marketing', instruction: 'I.', triggers, mode: 'auto' })).rejects.toThrow('You work in Ask before changes');
+  });
+
+  it("changes only a routine at or below the caller's mode, but pauses any", async () => {
+    await expect(tools('auto', full).update({ id: ID, instruction: 'Do more.' })).rejects.toThrow('This routine runs in Full access, more than Auto, the mode you work in, so you can only pause it.');
+    await expect(tools('auto', full).update({ id: ID, state: 'active' })).rejects.toThrow('so you can only pause it');
+    await expect(tools('auto').update({ id: ID, mode: 'full_access' })).rejects.toThrow('This routine runs in Full access');
+    await tools('auto', full).update({ id: ID, state: 'paused' });
+    expect(paused).toEqual([ID]);
+    // Lowering a routine to the caller's mode is a change it may make.
+    await tools('auto', full).update({ id: ID, mode: 'auto', instruction: 'Do less.' });
+    expect(changed.at(-1)).toMatchObject({ mode: 'auto', instruction: 'Do less.' });
   });
 });

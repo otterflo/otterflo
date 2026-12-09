@@ -148,7 +148,7 @@ export function MacRunsCard({
       {offers.map((offer) => (
         <div key={offer.agent} className="flex items-center gap-3 border-t border-border py-3 pr-4 pl-[58px]">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
+            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
               {marks ? <AgentMark id={offer.agent} size={14} /> : null}
               {offer.title}
             </span>
@@ -174,7 +174,7 @@ export function MacRunsCard({
         <div className="flex flex-wrap gap-7 border-t border-border pt-3 pr-4 pb-3.5 pl-[58px]">
           <div className="flex flex-col gap-[5px]">
             <span className="text-xs text-muted-foreground">Who can send work here</span>
-            <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
+            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
               <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className="size-[13px] shrink-0" />
               Only you
             </span>
@@ -183,7 +183,7 @@ export function MacRunsCard({
             <span className="text-xs text-muted-foreground">Runs with</span>
             {runsWith.map((line) => (
               <span key={line.id} className="flex flex-col gap-0.5">
-                <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
+                <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                   <AgentMark id={line.id} />
                   {line.text}
                 </span>
@@ -209,7 +209,7 @@ export function MacRunsCard({
           <div className="flex flex-col gap-[5px]">
             <span className="text-xs text-muted-foreground">If this computer sleeps</span>
             <Select value={macRuns.whenAway} onValueChange={(value) => value && setWhenAway(value as WhenAway)} disabled={busy}>
-              <SelectTrigger aria-label="If this computer sleeps" className="h-[26px] rounded-sm text-[13px]">
+              <SelectTrigger aria-label="If this computer sleeps" className="h-[26px] rounded-sm text-sm">
                 <SelectValue>{(value: WhenAway) => whenAwayLabel(value)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -228,7 +228,7 @@ export function MacRunsCard({
               {plan.windows.map((window) => (
                 <span
                   key={window.window}
-                  className={cn("text-[13px] leading-[18px] font-medium", window.status === "rejected" ? "text-warning" : "text-foreground")}
+                  className={cn("text-sm font-medium", window.status === "rejected" ? "text-warning" : "text-foreground")}
                 >
                   {planWindowText(window)}
                 </span>

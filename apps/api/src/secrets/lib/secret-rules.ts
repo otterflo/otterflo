@@ -85,9 +85,9 @@ export interface FolderPath {
 
 /** Splits a folder scope's workspace path: a team folder, then any folder names below it. */
 export function parseFolderPath(input: unknown): FolderPath {
-  if (typeof input !== 'string' || input.includes('\0')) throw new ScopePathError('Give the folder as a path, such as /Marketing or /Development/projects/billing.');
+  if (typeof input !== 'string' || input.includes('\0')) throw new ScopePathError('Give the folder as a path, such as /Marketing or /Development/Projects/billing.');
   const names = input.trim().split('/').filter(Boolean);
-  if (!names.length) throw new ScopePathError('Give the folder as a path, such as /Marketing or /Development/projects/billing.');
+  if (!names.length) throw new ScopePathError('Give the folder as a path, such as /Marketing or /Development/Projects/billing.');
   if (names.length - 1 > MAX_SUBPATH_NAMES) throw new ScopePathError(`A folder is at most ${MAX_SUBPATH_NAMES} folders below its team folder.`);
   for (const name of names) {
     if (name === '.' || name === '..') throw new ScopePathError(`Paths can't contain "${name}".`);
@@ -97,7 +97,7 @@ export function parseFolderPath(input: unknown): FolderPath {
   return { teamName: names[0]!, subpath: names.slice(1).join('/') };
 }
 
-/** A team folder's path, and a folder below it: `/Development/projects/billing`. */
+/** A team folder's path, and a folder below it: `/Development/Projects/billing`. */
 export function folderPath(teamName: string, subpath: string): string {
   return subpath ? `/${teamName}/${subpath}` : `/${teamName}`;
 }

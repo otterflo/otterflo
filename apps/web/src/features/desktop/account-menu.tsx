@@ -21,10 +21,8 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { useKbdPlatform } from "@otterflo/ui/components/kbd";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Add01Icon,
   HugeiconsIcon,
@@ -44,6 +42,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { workspaceShortcutIndex } from "@/shell/account-menu";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
+import { WorkspaceMenuItems, WorkspaceMenuTrigger, workspaceMenuPosition, type WorkspaceMenuPlace } from "@/shell/workspace-menu-trigger";
 import { accountInitials, afterSignOut, menuGroups, rowForShortcut, staysSignedIn, switchPlan, type MenuRow } from "./accounts";
 import { bridgeErrorMessage, type DesktopAccount } from "./bridge";
 import { signOutLine } from "./platform";
@@ -51,7 +50,7 @@ import { useBridge, useDesktopAccounts, useDesktopDrives, useDesktopPlatform } f
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { markSwitching } from "./switching";
 
-/** Avatar tints per account, in the order they were added (D11: indigo, then green). */
+/** Avatar tints per account, in the order they were added (D11: blue, then green). */
 const ACCOUNT_TINTS = ["bg-tint text-tint-foreground", "bg-success/15 text-success", "bg-agent-tint text-agent-foreground", "bg-muted text-muted-foreground"];
 
 /** The active account alone, from `/v1/me`, until the bridge answers. */
@@ -70,11 +69,11 @@ function fallbackAccounts(me: ReturnType<typeof useActiveWorkspace>["me"]): Desk
 }
 
 /**
- * The workspace square's menu in the Otterflo app (D11): every signed-in account with its
+ * The workspace menu in the Otterflo app (D11), from the side panel's footer or the activity bar's square: every signed-in account with its
  * workspaces, ⌃1–⌃9 across them, Add another account, the workspace's settings, the drives on
  * this computer, and signing one account out while the others stay.
  */
-export function DesktopAccountMenu() {
+export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPlace }) {
   const { me, workspace } = useActiveWorkspace();
   const bridge = useBridge();
   const navigate = useNavigate();
@@ -145,21 +144,9 @@ export function DesktopAccountMenu() {
   return (
     <>
       <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <DropdownMenuTrigger
-                aria-label={`${workspace.name}: workspaces and accounts`}
-                className="flex size-8 items-center justify-center rounded-md transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
-              />
-            }
-          >
-            <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
-          </TooltipTrigger>
-          <TooltipContent side="right">{workspace.name}</TooltipContent>
-        </Tooltip>
+        <WorkspaceMenuTrigger place={place} workspace={workspace} label={`${workspace.name}: workspaces and accounts`} />
         {/* D11: 300 wide, every row 26 high. */}
-        <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-[300px]">
+        <DropdownMenuContent {...workspaceMenuPosition(place)} className="w-[300px]">
           {groups.map((group, groupIndex) => (
             <DropdownMenuGroup key={group.account.userId} aria-label={group.account.email}>
               {groupIndex > 0 ? <DropdownMenuSeparator /> : null}
@@ -236,6 +223,7 @@ export function DesktopAccountMenu() {
             Settings
             <DropdownMenuShortcut>{formatShortcut("mod+,", platform)}</DropdownMenuShortcut>
           </DropdownMenuItem>
+          <WorkspaceMenuItems />
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => setSigningOut(active)}>
             <HugeiconsIcon icon={Logout01Icon} strokeWidth={1.5} />

@@ -117,7 +117,7 @@ export function PeopleStep({
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-sm font-medium">Anyone with a verified @{join.domain} email can join</span>
-            <span className="text-xs text-muted-foreground">{join.available || join.enabled ? "As Member, in General. You pick their team later." : (join.reason ?? "Not available for this address.")}</span>
+            <span className="text-xs text-muted-foreground">{join.available || join.enabled ? "As Member, in General. You pick their teamspaces later." : (join.reason ?? "Not available for this address.")}</span>
           </div>
           <Switch checked={joinOn} disabled={!join.available && !join.enabled} onCheckedChange={setDomainJoin} aria-label={`Let anyone with a verified @${join.domain} email join`} />
         </div>

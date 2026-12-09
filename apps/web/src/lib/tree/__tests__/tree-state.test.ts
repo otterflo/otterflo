@@ -87,6 +87,26 @@ describe("paths", () => {
     expect(pathOf(state, "plan")).toBe("/Brand/Launch/plan.md");
   });
 
+  it("finds the person's own root by its old name, My files, and back", () => {
+    const mine = "0b9c1d2e-3f40-8a5b-9c6d-7e8f9a0b1c2d";
+    const named = (name: string) =>
+      loadTree(
+        emptyTree,
+        fullTree([
+          ...sampleNodes(),
+          node({ id: mine, name, kind: "folder", parentId: null, rootId: mine, path: `/${name}` }),
+          node({ id: "notes", name: "notes.md", parentId: mine, rootId: mine, path: `/${name}/notes.md` }),
+        ]),
+      );
+    for (const state of [named("Private"), named("My files")]) {
+      expect(nodeAtPath(state, "/My files/notes.md")?.id).toBe("notes");
+      expect(nodeAtPath(state, "/private/notes.md")?.id).toBe("notes");
+    }
+    // Never a team folder by the alias.
+    const team = loadTree(emptyTree, fullTree([...sampleNodes(), node({ id: "t", name: "Private", kind: "folder", parentId: null, rootId: "t", path: "/Private" })]));
+    expect(nodeAtPath(team, "/My files")).toBeUndefined();
+  });
+
   it("falls back to the server path when ancestors aren't visible", () => {
     const state = loadTree(emptyTree, fullTree([node({ id: "orphan", name: "a.md", parentId: "hidden", path: "/Secret/a.md" })]));
     expect(pathOf(state, "orphan")).toBe("/Secret/a.md");
@@ -283,7 +303,7 @@ describe("sample data sanity", () => {
 });
 
 describe("Work's folders in a folder's contents", () => {
-  it("lists Tasks, then a team's Projects, then other folders, then files; a projects folder deeper down is ordinary", () => {
+  it("lists a team's Projects, then Tasks, then other folders, then files; a projects folder deeper down is ordinary", () => {
     const state = loadTree(
       emptyTree,
       fullTree([
@@ -300,7 +320,7 @@ describe("Work's folders in a folder's contents", () => {
         node({ id: "da", name: "Alpha", kind: "folder", parentId: "a", rootId: "g" }),
       ]),
     );
-    expect(childrenOf(state, "g").map((n) => n.name)).toEqual(["tasks", "projects", "Archive", "Untitled.md"]);
+    expect(childrenOf(state, "g").map((n) => n.name)).toEqual(["projects", "tasks", "Archive", "Untitled.md"]);
     expect(childrenOf(state, "x").map((n) => n.name)).toEqual(["tasks", "Assets", "project.md"]);
     expect(childrenOf(state, "a").map((n) => n.name)).toEqual(["Alpha", "projects"]);
   });

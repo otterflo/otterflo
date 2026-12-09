@@ -19,6 +19,8 @@ interface Target {
   left: number;
   /** A list item's box, for its hover tint (W64's "Bullet / hover"). */
   item: { top: number; left: number; width: number; height: number } | null;
+  /** A narrow page's margin: the ⋮⋮ alone (blocks are still added with / or Enter). */
+  compact: boolean;
 }
 
 const ITEM_TYPES = new Set(["listItem", "taskItem"]);
@@ -69,7 +71,10 @@ export function BlockHandle({ editor, page }: { editor: Editor; page: RefObject<
       const item = ITEM_TYPES.has(block.node.type.name)
         ? { top: rect.top - box.top, left: rect.left - box.left - 6, width: rect.width + 12, height }
         : null;
-      setTarget({ pos: block.pos, node: block.node, top, left: rect.left - box.left - 50, item });
+      // A narrow page has 32 at the left: only the ⋮⋮ fits there, 24 left of the text.
+      const margin = rect.left - box.left;
+      const compact = margin < 50;
+      setTarget({ pos: block.pos, node: block.node, top, left: margin - (compact ? 24 : 50), item, compact });
     }
 
     surface.addEventListener("mousemove", onMove);
@@ -146,26 +151,28 @@ export function BlockHandle({ editor, page }: { editor: Editor; page: RefObject<
         className="absolute z-10 flex items-center gap-0.5"
         style={{ top: target.top, left: target.left }}
       >
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Add a block below"
-                className="size-5.5 rounded-[4px]"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={add}
-              />
-            }
-          >
-            <HugeiconsIcon icon={PlusSignIcon} strokeWidth={1.75} />
-          </TooltipTrigger>
-          <TooltipContent>
-            Add a block
-            <Kbd>/</Kbd>
-          </TooltipContent>
-        </Tooltip>
+        {target.compact ? null : (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Add a block below"
+                  className="size-5.5 rounded-[4px]"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={add}
+                />
+              }
+            >
+              <HugeiconsIcon icon={PlusSignIcon} strokeWidth={1.75} />
+            </TooltipTrigger>
+            <TooltipContent>
+              Add a block
+              <Kbd>/</Kbd>
+            </TooltipContent>
+          </Tooltip>
+        )}
         <Tooltip>
           <TooltipTrigger
             render={

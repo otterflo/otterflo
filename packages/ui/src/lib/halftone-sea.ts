@@ -4,7 +4,7 @@
  * worked out without a canvas, and the loop takes what to draw, so both are tested on their own.
  *
  * Rules (the founder's, 2026-12-03): dots mean an agent is working, here, now, never a texture;
- * small and contained; indigo while working, gray and flat when done; a run that waits for the
+ * small and contained; blue while working, gray and flat when done; a run that waits for the
  * person keeps its sea and its words turn amber; the tide rises only with real progress; under
  * reduced motion, one still frame.
  */

@@ -63,7 +63,7 @@ describe("the build's stylesheet", () => {
 
   it("draws writing layers as a dot screen and grows the mask from nothing to whole", () => {
     expect(BUILD_CSS).toContain(`[${BUILD_ATTRIBUTE}="writing"]`);
-    expect(BUILD_CSS).toMatch(/radial-gradient\(circle, color-mix\(in srgb, var\(--otterflo-build-ink, #4a12e0\) 75%, transparent\) 1\.7px, transparent 2\.3px\) 0 0 \/ 10px 10px/);
+    expect(BUILD_CSS).toMatch(/radial-gradient\(circle, color-mix\(in srgb, var\(--otterflo-build-ink, #1559e8\) 75%, transparent\) 1\.7px, transparent 2\.3px\) 0 0 \/ 10px 10px/);
     expect(BUILD_CSS).toContain("visibility: hidden");
     expect(BUILD_CSS).toContain(`[${BUILD_ATTRIBUTE}="settling"]`);
     expect(BUILD_CSS).toContain("animation: otterflo-build-settle 0.75s ease-out both");

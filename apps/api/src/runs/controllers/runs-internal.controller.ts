@@ -9,7 +9,7 @@ import { AppError, unauthorized } from '../../common/lib/errors.js';
 import { BorrowSpendDto, ReleaseSpendDto } from '../../spend/dto/spend.dto.js';
 import { type BorrowResult, LedgerService, type ReleaseResult } from '../../spend/services/ledger.service.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
-import { RunStorageService } from '../services/run-storage.service.js';
+import { RunStorageService, type SharedWrites } from '../services/run-storage.service.js';
 
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
@@ -50,7 +50,7 @@ export class RunsInternalController {
   @Post(':runId/storage-token')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
-  storageToken(@Req() req: Request, @Param('runId') runId: string): Promise<{ token: string; expiresAt: Date }> {
+  storageToken(@Req() req: Request, @Param('runId') runId: string): Promise<{ token: string; expiresAt: Date; sharedWrites?: SharedWrites }> {
     this.checkServiceToken(req);
     return this.runStorage.storageToken(runId);
   }

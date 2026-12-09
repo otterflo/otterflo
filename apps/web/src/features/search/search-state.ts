@@ -2,17 +2,17 @@ import { displayNameAt } from "@/features/files/display-name";
 import { isSearchKind, type SearchKind, type SearchResult, type TextPart } from "./api";
 
 /*
- * The Search page's logic without React (W45): its address, how results group by kind, how the
- * keys move through them, and how titles and places read.
+ * Search's logic without React (W45; in the ⌘K palette since 2026-12-08): the old page's
+ * address, how results group by kind, and how titles and places read.
  */
 
-/** The search box's id: ⌘⇧F puts the cursor back in it. */
-export const SEARCH_INPUT_ID = "search-input";
-
-/** Search from anywhere. */
+/** Search from anywhere: the palette, opened to search. */
 export const SEARCH_HOTKEY = "mod+shift+f";
 
-/** `/search?q=&kind=&team=`, and `ask=1` from ⌘K's "Ask about …": answer the query once it opens. */
+/**
+ * `/search?q=&kind=&team=`, the Search page's address, and `ask=1` from the old "Ask about …":
+ * it opens the palette over Home with all of it filled in (./route.ts).
+ */
 export interface SearchAddress {
   q?: string;
   kind?: SearchKind;
@@ -35,10 +35,8 @@ export function groupKinds(team: string | null | undefined): SearchKind[] {
   return team ? ["file", "task"] : ["file", "chat", "task"];
 }
 
+/** Each kind's group heading and filter chip: the palette's own groups have the same names, so results join them. */
 export const KIND_LABELS: Record<SearchKind, string> = { file: "Files", chat: "Chats", task: "Tasks" };
-
-/** "Show all" keys: ⌘1 files, ⌘2 chats, ⌘3 tasks, as on the board. */
-export const KIND_SHORTCUTS: Record<SearchKind, string> = { file: "mod+1", chat: "mod+2", task: "mod+3" };
 
 /** How many results each group of Everything shows. */
 export const PER_GROUP = 5;
@@ -46,7 +44,7 @@ export const PER_GROUP = 5;
 export interface ResultGroup {
   kind: SearchKind;
   results: SearchResult[];
-  /** More than the group shows: "Show all" opens the kind on its own. */
+  /** More than the group shows: "Show all" turns its kind's filter on. */
   more: boolean;
 }
 
@@ -88,32 +86,6 @@ export function mergePages(pages: ReadonlyArray<{ results: readonly SearchResult
     }
   }
   return results;
-}
-
-/** The rows in the order the keys move through them, with the group each starts. */
-export function flattenGroups(groups: readonly ResultGroup[]): { rows: SearchResult[]; groupStarts: number[] } {
-  const rows: SearchResult[] = [];
-  const groupStarts: number[] = [];
-  for (const group of groups) {
-    groupStarts.push(rows.length);
-    rows.push(...group.results);
-  }
-  return { rows, groupStarts };
-}
-
-/** ↑ and ↓: one row, stopping at the ends. -1 means nothing is selected yet. */
-export function moveSelection(index: number, delta: number, count: number): number {
-  if (count === 0) return -1;
-  if (index < 0) return delta > 0 ? 0 : count - 1;
-  return Math.min(count - 1, Math.max(0, index + delta));
-}
-
-/** Tab and ⇧Tab: the first row of the next (or previous) group, round to the first (or last). */
-export function nextGroupStart(index: number, groupStarts: readonly number[], count: number, backwards = false): number {
-  if (count === 0 || groupStarts.length === 0) return -1;
-  const current = Math.max(0, groupStarts.filter((start) => start <= Math.max(index, 0)).length - 1);
-  const next = backwards ? (current - 1 + groupStarts.length) % groupStarts.length : (current + 1) % groupStarts.length;
-  return groupStarts[next]!;
 }
 
 /** The query's words, as the API reads them: runs of letters, digits and marks, in lower case. */

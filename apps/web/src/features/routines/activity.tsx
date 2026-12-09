@@ -2,11 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createRoute, lazyRouteComponent, Outlet, useRouter, type AnyRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { isEditableTarget } from "@otterflo/ui/lib/shortcuts";
+import { RoutinesActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { routineKeys } from "./api";
-import { RoutineIcon } from "./bits";
 import { parseRoutinesPath, validateNewRoutineSearch, validateRoutineSearch } from "./paths";
 import { RoutinesSidePanel } from "./side-panel";
 import type { Routine } from "./types";
@@ -55,7 +55,7 @@ function RoutinesLayout() {
 export const routinesActivity = defineActivity({
   id: "routines",
   label: "Routines",
-  icon: RoutineIcon,
+  icon: RoutinesActivityIcon,
   path: "/routines",
   sidePanel: RoutinesSidePanel,
   routes: (parent: AnyRoute) => {

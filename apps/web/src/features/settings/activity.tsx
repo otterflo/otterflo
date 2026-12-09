@@ -18,7 +18,7 @@ function validateTeamsSearch(search: Record<string, unknown>): { team?: string }
 }
 
 /**
- * Settings (W09–W12, W22, W23, W99) fill the window under the title bar, with their own navigation. Each page
+ * Settings (W09–W12, W22, W23, W99) fill the window, with their own navigation. Each page
  * loads when it's first opened.
  */
 export const settingsActivity = defineActivity({
@@ -98,6 +98,9 @@ export const settingsActivity = defineActivity({
         page("runners/$runner", lazyRouteComponent(() => import("@/features/runners/runner-page"), "RunnerPage")),
         page("agent-rules", lazyRouteComponent(() => import("./agent-rules-page"), "AgentRulesPage")),
         page("agents", lazyRouteComponent(() => import("@/features/instructions/instructions-page"), "InstructionsPage")),
+        // Memory (contracts/memory.md, "Settings › Memory") and Skills (contracts/skills.md, "Settings › Skills").
+        page("memory", lazyRouteComponent(() => import("@/features/memory/settings-page"), "MemorySettingsPage")),
+        page("skills", lazyRouteComponent(() => import("@/features/skills/settings-page"), "SkillSettingsPage")),
         // Where runs go (contracts/run-locations.md): features/run-locations.
         page("runs", lazyRouteComponent(() => import("@/features/run-locations/run-order-page"), "RunOrderPage")),
         // A person's cloud machine (contracts/agent-runs.md, "A person's cloud machine"): features/machines.

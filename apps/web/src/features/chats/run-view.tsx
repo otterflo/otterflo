@@ -52,6 +52,7 @@ import { PlanLine, WorkLineView } from "./work-line";
 import { planText, runPieces, runStatusLine } from "./work-lines";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
+import { DoneLine } from "@/features/runs/done-line";
 import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
 import { startPieceIndex } from "@/features/swarms/reports";
@@ -220,6 +221,8 @@ export function RunView({
               if (block.hidden) return <HiddenAnswer key={piece.key} sources={block.hidden} dataSources={block.hiddenDataSources} plugins={block.hiddenPlugins} />;
               return <ChatMarkdown key={piece.key} text={block.text} />;
             }
+            // What it did on its own that can be undone: Undo is for the person it works for, as cards are.
+            if (piece.kind === "done") return <DoneLine key={piece.key} action={piece.action} canUndo={forViewer} />;
             const approval = run.approvals[piece.approvalId];
             if (!approval) return null;
             return (
@@ -308,7 +311,7 @@ export function RunView({
     return (
       <ChatItemsProvider>
         <article aria-label={`${agentName} for ${forViewer ? "you" : firstName(personName) || "its person"}`}>
-          <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="wand" />} className="[&>div]:gap-2">
+          <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="sparkle" />} className="[&>div]:gap-2">
             <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
               {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
               {onMac.mac && !ending ? <MacChip name={onMac.mac.name} /> : null}
@@ -329,7 +332,7 @@ export function RunView({
         className="flex flex-col rounded-xl border border-destructive/25 bg-background"
       >
         <header className="flex h-10 items-center gap-2 border-b border-border px-3">
-          <AgentLogo agent={agent} size={18} builtInMark="wand" />
+          <AgentLogo agent={agent} size={18} builtInMark="sparkle" />
           <span className="text-sm font-semibold text-foreground">{agentName}</span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">on {runnerName}</span>
           <EndedBadge />

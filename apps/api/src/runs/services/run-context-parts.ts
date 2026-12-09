@@ -10,6 +10,19 @@ export interface RunContextExtras {
   /** The generated AGENTS.md and CLAUDE.md for the run's person and reach (contracts/agents-anywhere.md, "In a run"), or null. */
   agentFiles: { files: Array<{ path: string; content: string }>; generation: number } | null;
   /**
+   * The built-in agent's guide: the instruction sections of the same AGENTS.md (the workspace's,
+   * the run's teams', its person's own), as Markdown, or null when there are none
+   * (contracts/builtin-agent.md, "Run file"). The runner puts it in the built-in agent's run file.
+   */
+  guide: string | null;
+  /**
+   * The skills a coding agent finds in its own skills folder (contracts/skills.md, "In a sandbox"):
+   * `[{ id, name, title, scope, where, path, files: [{ path, size, content }] }]`, content base64,
+   * written read only by the runner. Empty for the built-in agent, which uses list_skills and
+   * use_skill, and with the `skill` rule Off.
+   */
+  skills: unknown[] | null;
+  /**
    * A lead's or a helper's part (contracts/agent-swarms.md, "Runner protocol"): `{ role, depth,
    * canStartHelpers, helper?, wake? }`, or null for a run that neither leads nor helps.
    */
@@ -25,9 +38,10 @@ export interface HistoryEntry {
   name: string;
 }
 
-export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null, swarm: null };
+export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null, guide: null, skills: null, swarm: null };
 
 type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K] | undefined>;
+type GroupPart = (run: Run, options: { remote: boolean }) => Promise<Partial<RunContextExtras> | undefined>;
 
 /**
  * Lets modules that depend on RunsModule add to the runner's context without RunsModule
@@ -37,6 +51,7 @@ type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: bool
 @Injectable()
 export class RunContextParts {
   private readonly parts = new Map<keyof RunContextExtras, Part<keyof RunContextExtras>>();
+  private readonly groups: GroupPart[] = [];
   private readonly noteParts: Array<(run: Run, options: { remote: boolean }) => Promise<string[]>> = [];
   private historyPart: ((run: Run, base: HistoryEntry[]) => Promise<HistoryEntry[]>) | null = null;
 
@@ -54,6 +69,14 @@ export class RunContextParts {
 
   set<K extends keyof RunContextExtras>(key: K, part: Part<K>): void {
     this.parts.set(key, part as Part<keyof RunContextExtras>);
+  }
+
+  /**
+   * Parts one pass makes together, so it runs once per context: the agent files module's
+   * `agentFiles` and `guide`, from the same instruction layers.
+   */
+  setGroup(part: GroupPart): void {
+    this.groups.push(part);
   }
 
   /**
@@ -76,6 +99,10 @@ export class RunContextParts {
       const value = await part(run, options);
       // A part with nothing to say leaves the run's own value (the woken lead's `history` and `budget`).
       if (value !== undefined) (extras as Record<keyof RunContextExtras, unknown>)[key] = value;
+    }
+    for (const group of this.groups) {
+      const values = await group(run, options);
+      for (const [key, value] of Object.entries(values ?? {})) if (value !== undefined) (extras as unknown as Record<string, unknown>)[key] = value;
     }
     return extras;
   }

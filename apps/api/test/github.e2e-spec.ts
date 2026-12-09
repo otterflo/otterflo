@@ -236,10 +236,10 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
         commitMessage: 'ENG-1 Fix the login page',
       },
     ]);
-    // The same token when the context is read again; no rule for git_push: the runner's default,
-    // Allowed (contracts/github.md, "The push rule").
+    // The same token when the context is read again; no rule for git_push: the default, Allowed, written out
+    // (contracts/github.md, "The push rule"), and a rewrite of the branch asks.
     expect((await contextOf(firstRun)).repos[0].gitToken).toBe(ctx.repos[0].gitToken);
-    expect(ctx.rules.git_push).toBeUndefined();
+    expect(ctx.rules).toMatchObject({ git_push: 'allowed', git_force_push: 'ask' });
     const tools = (await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body.tools as Json[];
     expect(tools.find((tool) => tool.tool === 'git_push')).toEqual({
       tool: 'git_push',

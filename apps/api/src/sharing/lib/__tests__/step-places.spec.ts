@@ -5,7 +5,8 @@ import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerPluginTools } from '../../../plugins/lib/plugin-tools.js';
-import { EVERYWHERE, HELPER_TOOL_ARGS, isHelperResultTool, NOWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
+import { registerSkillTools } from '../../../skills/lib/skill-tools.js';
+import { EVERYWHERE, HELPER_TOOL_ARGS, isHelperResultTool, NOWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, SKILL_TOOL_ARGS, skillStepName, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 
 /** The built-in agent's tools, as the API's MCP server lists them, with their input schemas. */
 async function serverTools() {
@@ -249,5 +250,44 @@ describe('where the helper tools work', () => {
     expect(isHelperResultTool({ name: 'get_helper_result', server: 'otterflo' })).toBe(true);
     expect(isHelperResultTool({ name: 'get_helper', server: 'otterflo' })).toBe(false);
     expect(isHelperResultTool({ name: 'get_helper_result', server: 'sandbox' })).toBe(false);
+  });
+});
+
+describe('skill steps (contracts/skills.md, \'"Used skill" steps\')', () => {
+  const sandbox = (name: string) => ({ name, server: 'sandbox' });
+
+  it("reads the skill a step names: Claude Code's Skill, OpenCode's skill, use_skill, and a read of a copy's SKILL.md", () => {
+    expect(skillStepName(sandbox('Skill'), { skill: 'launch-email' })).toBe('launch-email');
+    expect(skillStepName(sandbox('skill'), { id: 'launch-email' })).toBe('launch-email');
+    expect(skillStepName(otterflo('use_skill'), { skill: 'workspace/launch-email' })).toBe('workspace/launch-email');
+    expect(skillStepName(otterflo('save_skill'), { skill: 'launch-email', reason: 'x' })).toBe('launch-email');
+    expect(skillStepName(sandbox('read'), { path: '/home/agent/.agents/skills/launch-email/SKILL.md' })).toBe('launch-email');
+    expect(skillStepName(sandbox('Read'), { file_path: '/home/agent/.claude/skills/weekly-update/SKILL.md' })).toBe('weekly-update');
+  });
+
+  it('is none for other steps, and for input cut short', () => {
+    expect(skillStepName(sandbox('read'), { path: '/Fernway/Skills/Launch email/SKILL.md' })).toBeNull();
+    expect(skillStepName(sandbox('Bash'), { command: 'cat ~/.claude/skills/x/SKILL.md' })).toBeNull();
+    expect(skillStepName(sandbox('Skill'), { skill: 'x', inputTruncated: true })).toBeNull();
+    expect(skillStepName(otterflo('read_file'), { path: '/a' })).toBeNull();
+  });
+
+  it('leaves a skill tool unplaced unless the share roots place it at a skill the run was given', () => {
+    expect(stepPlaces(otterflo('use_skill'), { skill: 'launch-email' })).toEqual(UNPLACED);
+    expect(stepPlaces(sandbox('Skill'), { skill: 'launch-email' })).toEqual(UNPLACED);
+    expect(Object.keys(SKILL_TOOL_ARGS).sort()).toEqual(['delete_skill', 'list_skills', 'save_skill', 'use_skill']);
+  });
+
+  it("knows every argument of the skill tools", async () => {
+    const server = new McpServer({ name: 'otterflo', version: '1' }, { capabilities: { tools: {} } });
+    registerSkillTools(server, () => ({}) as never, {}, true);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(clientSide);
+    const { tools } = await client.listTools();
+    await client.close();
+    expect(tools.map((tool) => tool.name).sort()).toEqual(Object.keys(SKILL_TOOL_ARGS).sort());
+    for (const tool of tools) expect(Object.keys(tool.inputSchema.properties ?? {}).sort(), tool.name).toEqual([...SKILL_TOOL_ARGS[tool.name]!].sort());
   });
 });

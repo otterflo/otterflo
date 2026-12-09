@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { LoadError, SettingsPage, SettingsSection } from "@/features/settings/settings-page";
 import { instructionLayersQuery } from "./api";
@@ -25,7 +27,15 @@ export function InstructionsPage() {
   return (
     <SettingsPage
       title="Agent instructions"
-      description="What every agent reads before it works here: in Otterflo's runs, in your own terminal and on your computer."
+      description={
+        <>
+          What every agent reads before it works here: in Otterflo's runs, in your own terminal and on your computer. People read and edit it on the{" "}
+          <Link {...at.guide()} className="text-link hover:underline">
+            Guide
+          </Link>
+          .
+        </>
+      }
     >
       {layers.isError ? <LoadError error={layers.error} onRetry={() => void layers.refetch()} /> : null}
       <SettingsSection title="Instructions for every agent" aside={manage ? "Owners and admins change them" : "Owners and admins change them; suggest a change for their approval"}>
@@ -37,7 +47,7 @@ export function InstructionsPage() {
           onSuggest={shared ? () => setSuggesting({ scope: "workspace", team: null, content: shared.content, version: shared.version }) : undefined}
         />
       </SettingsSection>
-      <SettingsSection title="Your teams' instructions" aside="Each team folder's AGENTS.md, changed in Files">
+      <SettingsSection title="Your teamspaces' notes" aside="Each teamspace's AGENTS.md, changed in Files">
         <TeamInstructionsSection workspaceId={workspace.id} />
       </SettingsSection>
       <SettingsSection title="Only for you" aside="Your own agents read these; nobody else's do">

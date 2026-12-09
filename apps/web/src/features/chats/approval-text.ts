@@ -48,7 +48,8 @@ export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
  * contracts/plugins.md).
  * They offer Allow once and Deny, never Always allow.
  */
-const ASK_EVERY_TIME = new Set(["use_secret", "run_plugin_api"]);
+// save_shared: a run that read its person's own account asks before saving its changes where others read them, for that run only.
+const ASK_EVERY_TIME = new Set(["use_secret", "run_plugin_api", "save_shared"]);
 
 export function offersAlwaysAllow(approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "input" | "start" | "estimate">>): boolean {
   // A start of agents that carries the private-context or plan line asks every time too (features/swarms).

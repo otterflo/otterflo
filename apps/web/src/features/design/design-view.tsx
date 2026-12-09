@@ -1,4 +1,5 @@
 import type { DesignOp } from "@otterflo/design";
+import { ChangeIconButton } from "@/features/icons";
 import { Button } from "@otterflo/ui/components/button";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import {
@@ -14,12 +15,14 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { HugeiconsIcon, MoreHorizontalIcon, ShapesIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
+import { DesignIcon } from "@/features/files/file-icon";
 import { detectPlatform } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
+import { DesignTaskLinks } from "./links/design-task-links";
 import { AgentBanner } from "./activity/agent-banner";
 import { useDesignActivity } from "./activity/use-activity";
 import { useDesignPresence } from "@/features/live/design-presence";
@@ -217,16 +220,22 @@ export function DesignView({
     [state.artboards, design.assetUrl, ...transforms],
   );
 
-  // Open on the whole design, once its artboards have drawn.
-  useLayoutEffect(() => {
-    if (fitted.current || !state.loaded) return;
+  // Open on the whole design, once its artboards have drawn: after a render of this view, or when
+  // the canvas draws them in a render of its own (it reports each drawing), whichever comes last.
+  // Not before there are artboards: the design reads as loaded with none while Files' tree hasn't
+  // given it design.json yet, and fitting nothing then left it at 20% in the corner.
+  const fitOnOpen = useRef(() => {});
+  fitOnOpen.current = () => {
+    if (fitted.current || !state.loaded || state.artboards.length === 0) return;
     const size = controller.viewportSize();
     if (size.width === 0) return;
     const all = rects();
-    if (state.artboards.length > 0 && all.length < state.artboards.length) return;
+    if (all.length < state.artboards.length) return;
     fitted.current = true;
-    if (all.length > 0) setView(fitView(all, size, { maxZoom: 1 }));
-  });
+    setView(fitView(all, size, { maxZoom: 1 }));
+  };
+  useLayoutEffect(() => fitOnOpen.current());
+  useEffect(() => controller.onRendered(() => fitOnOpen.current()), [controller]);
 
   const viewportCenter = () => {
     const size = controller.viewportSize();
@@ -505,6 +514,7 @@ export function DesignView({
         className={cn("border-b border-border pr-2", leading ? "pl-2" : "pl-4")}
         trailing={
           <>
+            {!readOnly ? <ChangeIconButton nodeId={node.id} /> : null}
             {/* Who's here, and the follow chip (the live view). */}
             <DocPresence nodeId={node.id} />
             {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
@@ -517,7 +527,7 @@ export function DesignView({
             </KeyTooltip>
             {onOpenInDesign ? (
               <Button variant="ghost" size="sm" onClick={onOpenInDesign}>
-                <HugeiconsIcon icon={ShapesIcon} strokeWidth={1.75} data-icon="inline-start" />
+                <DesignIcon tone="plain" data-icon="inline-start" />
                 Open in Design
               </Button>
             ) : null}
@@ -551,6 +561,8 @@ export function DesignView({
           </>
         }
       />
+      {/* Which tasks it is for (board 3RXY-0). */}
+      <DesignTaskLinks node={node} readOnly={readOnly} />
       <DesignToolbar
         compact={narrow}
         tool={tool}
@@ -623,7 +635,11 @@ export function DesignView({
               frameLoaders={frameLoaders}
               buildOf={build.phasesOf}
               onArtboardDrawn={build.drawn}
-              createArtboard={(rect) => void addArtboard(rect)}
+              createArtboard={(rect) => {
+                // A person drawing the first artboard of an empty design keeps the view they drew in.
+                fitted.current = true;
+                void addArtboard(rect);
+              }}
               layoutKey={fontsLoaded}
               onPointerDownCapture={() => rootRef.current?.focus({ preventScroll: true })}
             />

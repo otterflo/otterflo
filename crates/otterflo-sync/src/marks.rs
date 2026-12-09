@@ -54,10 +54,11 @@ pub const DESIGN_FILE: &str = "design.json";
 pub const DESIGN_INDEX: &str = "index.html";
 /// The ending designs had before the one-time rename.
 const LEGACY_DESIGN_ENDING: &str = ".design";
-/// The team's tasks folder, and any task folder below a team folder.
-const TASKS: &str = "tasks";
-/// The team's projects folder.
-const PROJECTS: &str = "projects";
+/// The team's tasks folder, and any task folder below a team folder (`Tasks` since 2026-12-08,
+/// `tasks` before: names compare without case).
+const TASKS: &str = "Tasks";
+/// The team's projects folder (`Projects`, `projects` before).
+const PROJECTS: &str = "Projects";
 
 /// What a folder holds directly that marks it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

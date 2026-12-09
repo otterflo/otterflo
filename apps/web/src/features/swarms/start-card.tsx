@@ -35,7 +35,7 @@ export function StartRowView({ row, logoFor }: { row: StartRow; logoFor: LogoFor
   return (
     <li className="flex items-start gap-2.5 border-b border-border px-3 py-2 last:border-b-0">
       <span className="pt-px">
-        <AgentLogo agent={row.agent ? logoFor(row.agent.id) : null} size={18} builtInMark="wand" />
+        <AgentLogo agent={row.agent ? logoFor(row.agent.id) : null} size={18} builtInMark="sparkle" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm text-foreground">{row.retry ? `Again: ${row.title}` : row.title}</span>

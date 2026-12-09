@@ -11,6 +11,7 @@ import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 import { parseSwarmEvent, type SwarmRunEvent } from "@/features/swarms/events";
 import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups";
 import { parseApprovalLead } from "@/features/swarms/parse";
+import { parseDoneAction, type DoneAction } from "@/features/runs/done-actions";
 import type { ApprovalLead } from "@/features/swarms/types";
 
 /**
@@ -20,7 +21,7 @@ import type { ApprovalLead } from "@/features/swarms/types";
 export type RunStatus = "queued" | "running" | "waiting_approval" | "waiting_helpers" | "finished" | "failed" | "stopped";
 /** `fix`: the built-in agent repairing one file that reads as broken (contracts/agent-runs.md, "Fix with agent"). */
 export type RunKind = "chat" | "task" | "fix";
-export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+export type RunMode = "ask_before_changes" | "accept_edits" | "auto" | "full_access";
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["queued", "running", "waiting_approval"];
 
@@ -270,6 +271,8 @@ export type RunEvent = (
   | SwarmRunEvent
   /** On a helper's events: a message from its lead (features/swarms/follow-ups.ts). */
   | FollowUpEvent
+  /** Something the agent did on its own that can be undone: a restore, a task, a Guide (features/runs/done-actions.ts). */
+  | { type: "action.done"; seq: number; action: DoneAction }
 ) & { at?: number };
 
 /**
@@ -556,6 +559,10 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
     }
     case "run.follow_up":
       return parseFollowUp(seq, data);
+    case "action.done": {
+      const action = parseDoneAction(seq, data);
+      return action ? { type, seq, action } : null;
+    }
     default:
       return parseSwarmEvent(type, seq, data);
   }

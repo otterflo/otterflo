@@ -27,8 +27,49 @@ export interface ModelRequest {
 
 const root = (url: string) => url.replace(/\/+$/, '');
 
+/**
+ * How a call's output is shaped, beyond the defaults: a temperature, and JSON in a schema, which
+ * the provider enforces where it can (Anthropic's `output_config.format`, Chat Completions'
+ * `response_format`). Search answers use neither; memory's extraction uses the schema.
+ *
+ * A temperature goes to Chat Completions only. Anthropic's current models refuse a request that
+ * sets a sampling value other than the default (a 400), so the Messages body never carries one.
+ */
+export interface RequestOptions {
+  temperature?: number;
+  json?: { name: string; schema: Record<string, unknown> };
+}
+
+/**
+ * Keywords Anthropic's structured outputs refuse (with a 400): numbers' and strings' bounds, and
+ * array sizes beyond "at least one". They go from a schema sent there, as Anthropic's SDKs drop
+ * them; the caller checks what comes back (memory's parser caps its candidates itself).
+ */
+const UNSUPPORTED_SCHEMA_KEYS = new Set(['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength', 'maxItems', 'uniqueItems']);
+/** Keys whose values are named schemas, not keywords. */
+const NAMED_SCHEMAS = new Set(['properties', '$defs', 'definitions']);
+
+/** A JSON schema as Anthropic's structured outputs take it: the same, without the keywords they refuse. */
+export function anthropicSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(anthropicSchema);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (UNSUPPORTED_SCHEMA_KEYS.has(key) || (key === 'minItems' && typeof value === 'number' && value > 1)) continue;
+    if (NAMED_SCHEMAS.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, named]) => [name, anthropicSchema(named)]));
+    } else if (key === 'enum' || key === 'const' || key === 'required' || key === 'default' || key === 'examples') {
+      out[key] = value;
+    } else {
+      out[key] = anthropicSchema(value);
+    }
+  }
+  return out;
+}
+
 /** The HTTP request for a call: streamed, the model named, the output capped. */
-export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MAX_OUTPUT_TOKENS): ModelRequest {
+export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MAX_OUTPUT_TOKENS, options: RequestOptions = {}): ModelRequest {
+  const temperature = options.temperature === undefined ? {} : { temperature: options.temperature };
   if (target.api === 'anthropic') {
     const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'text/event-stream', 'anthropic-version': '2023-06-01' };
     if (target.apiKey) headers['x-api-key'] = target.apiKey;
@@ -37,7 +78,14 @@ export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MA
     return {
       url: `${base.endsWith('/v1') ? base : `${base}/v1`}/messages`,
       headers,
-      body: JSON.stringify({ model: target.model, max_tokens: maxTokens, system: prompt.system, messages: prompt.messages, stream: true }),
+      body: JSON.stringify({
+        model: target.model,
+        max_tokens: maxTokens,
+        system: prompt.system,
+        messages: prompt.messages,
+        stream: true,
+        ...(options.json ? { output_config: { format: { type: 'json_schema', schema: anthropicSchema(options.json.schema) } } } : {}),
+      }),
     };
   }
   const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'text/event-stream' };
@@ -53,6 +101,8 @@ export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MA
       stream: true,
       stream_options: { include_usage: true },
       ...limit,
+      ...temperature,
+      ...(options.json ? { response_format: { type: 'json_schema', json_schema: { name: options.json.name, schema: options.json.schema, strict: true } } } : {}),
     }),
   };
 }

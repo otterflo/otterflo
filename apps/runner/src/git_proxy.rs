@@ -6,7 +6,8 @@
 //! - Fetches are served from the runner's mirror of the repo (`git_mirror.rs`), refreshed from
 //!   upstream first, through `git http-backend`.
 //! - Pushes go to the run's branch only, into a scratch repo of the run's, then ask the person
-//!   (rule `git_push`), then go upstream with a lease, and only then into the mirror. A push may
+//!   (rule `git_push`; a push that rewrites the branch follows the stricter of `git_push` and
+//!   `git_force_push`), then go upstream with a lease, and only then into the mirror. A push may
 //!   make the branch on GitHub, from a detached HEAD too (`git push origin
 //!   HEAD:refs/heads/<branch>`): the lease then says it must not exist yet. For a repo whose
 //!   branch wasn't made before the run (`branchMade: false`), the first push tells the API the
@@ -45,8 +46,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
-/// The rule key for pushes (contracts/agent-runs.md, "Rule keys"): Ask by default.
+/// The rule key for pushes (contracts/agent-runs.md, "Rule keys"): Allowed by default.
 pub const GIT_PUSH: &str = "git_push";
+/// The rule key for a push that rewrites the branch: Ask by default (`rules::forced_push_rule`).
+pub use crate::rules::GIT_FORCE_PUSH;
 /// The default port, beside the model proxy's 4310.
 pub const DEFAULT_PORT: u16 = 4311;
 /// A push holds at most this much (the sandbox's workdir is 1 GiB).
@@ -223,7 +226,8 @@ pub struct RepoAccess {
     asks: Asks,
     api: Arc<dyn Api>,
     upstream: AsyncMutex<Option<GitUpstream>>,
-    /// An `always_allow` answered one of the run's pushes: the rest go without asking.
+    /// An `always_allow` answered one of the run's pushes: the rest go without asking, except a
+    /// push that rewrites the branch, which follows its own rule.
     always: AtomicBool,
     /// One push at a time for the repo.
     pushing: AsyncMutex<()>,
@@ -554,17 +558,20 @@ fn run_header(headers: &HeaderMap) -> Option<String> {
         .map(|_| value.to_ascii_lowercase())
 }
 
-/// The rule `git_push` as the API says it for a server's run: None follows the default, Allowed
-/// (`rules::ALLOWED_BY_DEFAULT`); a value it doesn't know asks.
-fn push_rules(git_push: Option<&str>) -> Rules {
-    let rule = match git_push {
-        Some("allowed") => Some(Rule::Allowed),
-        Some("off") => Some(Rule::Off),
-        Some(_) => Some(Rule::Ask),
-        None => None,
+/// The rules `git_push` and `git_force_push` as the API says them for a server's run: None follows
+/// the default (`git_push` Allowed, `git_force_push` Ask); a value it doesn't know asks.
+fn push_rules(git_push: Option<&str>, git_force_push: Option<&str>) -> Rules {
+    let parse = |value: Option<&str>| {
+        value.map(|value| match value {
+            "allowed" => Rule::Allowed,
+            "off" => Rule::Off,
+            _ => Rule::Ask,
+        })
     };
-    rule.map(|rule| Rules::from_iter([(GIT_PUSH, rule)]))
-        .unwrap_or_default()
+    [(GIT_PUSH, git_push), (GIT_FORCE_PUSH, git_force_push)]
+        .into_iter()
+        .filter_map(|(key, value)| parse(value).map(|rule| (key, rule)))
+        .collect()
 }
 
 /// A server's run's access for `token`: what the API said within `REMOTE_FRESH`, else asked
@@ -646,7 +653,7 @@ async fn check_remote(
                 workspace_id: namespace.clone(),
                 person: run.person.name.clone(),
                 agent: run.agent.name.clone(),
-                rules: push_rules(run.git_push.as_deref()),
+                rules: push_rules(run.git_push.as_deref(), run.git_force_push.as_deref()),
                 repo: repo.clone(),
                 mirror,
                 asks: Asks::Api,
@@ -1640,8 +1647,8 @@ async fn receive_and_push(
         checked = files.ok();
     }
 
-    // 3. The rule git_push: Allowed goes on, Ask makes a card and waits. A refused push leaves the
-    // push repo's branch where it was, for the next try.
+    // 3. The rule git_push (with git_force_push for a rewrite): Allowed goes on, Ask makes a card
+    // and waits. A refused push leaves the push repo's branch where it was, for the next try.
     let refused = match gate(
         access,
         answer,
@@ -1725,6 +1732,9 @@ fn report_ok(report: &[u8], name: &str) -> bool {
 
 /// The rule `git_push`, with the person's answer when it asks. Some(reason): refused. `checked`:
 /// a helper's push's own files, as the scope check read them, which a server's card carries.
+/// A push that rewrites the branch (`forced`) follows the stricter of `git_push` and
+/// `git_force_push`: an earlier Always allow doesn't cover it, and Always allow on its own card
+/// counts as Allow once.
 async fn gate(
     access: &RepoAccess,
     answer: &Answer,
@@ -1734,10 +1744,13 @@ async fn gate(
     forced: bool,
     checked: Option<&[String]>,
 ) -> Option<String> {
-    match rule_for(&ToolRef::sandbox(GIT_PUSH, GIT_PUSH), &access.rules) {
+    match push_rule(&access.rules, forced) {
+        Rule::Off if forced => {
+            return Some("rewriting a pushed branch is turned off for this run".into());
+        }
         Rule::Off => return Some("pushing to GitHub is turned off for this run".into()),
         Rule::Allowed => return None,
-        Rule::Ask if access.always.load(Ordering::SeqCst) => return None,
+        Rule::Ask if !forced && access.always.load(Ordering::SeqCst) => return None,
         Rule::Ask => {}
     }
     let commits_word = if count == 1 { "commit" } else { "commits" };
@@ -1843,11 +1856,21 @@ async fn gate(
             _ => format!("{} said no to this push", access.person),
         }),
         Some(decision) => {
-            if decision.decision == Decision::AlwaysAllow {
+            if decision.decision == Decision::AlwaysAllow && !forced {
                 access.always.store(true, Ordering::SeqCst);
             }
             None
         }
+    }
+}
+
+/// The rule a push follows: `git_push`, or for one that rewrites the branch the stricter of
+/// `git_push` and `git_force_push` (contracts/agent-runs.md, "Rule keys").
+pub fn push_rule(rules: &Rules, forced: bool) -> Rule {
+    if forced {
+        crate::rules::forced_push_rule(rules)
+    } else {
+        rule_for(&ToolRef::sandbox(GIT_PUSH, GIT_PUSH), rules)
     }
 }
 
@@ -1902,13 +1925,23 @@ mod tests {
         ] {
             assert!(!well_formed_token(&bad), "{bad}");
         }
-        let push = ToolRef::sandbox(GIT_PUSH, GIT_PUSH);
-        assert_eq!(rule_for(&push, &push_rules(Some("allowed"))), Rule::Allowed);
-        assert_eq!(rule_for(&push, &push_rules(Some("off"))), Rule::Off);
-        assert_eq!(rule_for(&push, &push_rules(Some("ask"))), Rule::Ask);
+        let rule = |push: Option<&str>, force: Option<&str>, forced: bool| {
+            push_rule(&push_rules(push, force), forced)
+        };
+        assert_eq!(rule(Some("allowed"), None, false), Rule::Allowed);
+        assert_eq!(rule(Some("off"), None, false), Rule::Off);
+        assert_eq!(rule(Some("ask"), None, false), Rule::Ask);
         // No rule: Allowed, the default (decided 2026-12-03). A value it doesn't know asks.
-        assert_eq!(rule_for(&push, &push_rules(None)), Rule::Allowed);
-        assert_eq!(rule_for(&push, &push_rules(Some("sometimes"))), Rule::Ask);
+        assert_eq!(rule(None, None, false), Rule::Allowed);
+        assert_eq!(rule(Some("sometimes"), None, false), Rule::Ask);
+        // A rewrite: Ask with no rule (an older API sends none), else the stricter of the two.
+        assert_eq!(rule(None, None, true), Rule::Ask);
+        assert_eq!(rule(Some("allowed"), Some("allowed"), true), Rule::Allowed);
+        assert_eq!(rule(Some("ask"), Some("allowed"), true), Rule::Ask);
+        assert_eq!(rule(Some("allowed"), Some("off"), true), Rule::Off);
+        assert_eq!(rule(Some("off"), Some("allowed"), true), Rule::Off);
+        // A rewrite's rule never changes an ordinary push.
+        assert_eq!(rule(Some("allowed"), Some("off"), false), Rule::Allowed);
     }
 
     /// contracts/agent-swarms.md, "Repos": a helper's repo scope is its `write` paths inside the

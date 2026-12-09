@@ -61,6 +61,7 @@ import type {
   TaskSummaryDto,
   UpdateTaskDto,
 } from '../dto/tasks.dto.js';
+import { memoryActivity } from '../../memory/lib/memory-activity.js';
 
 /** Who is acting: a person, and the agent acting for them (MCP, agent runs), if any. */
 export interface Acting {
@@ -139,7 +140,7 @@ function rowError(row: Pick<TaskRow, 'error' | 'task_id' | 'owns_id' | 'duplicat
 function designPath(value: string | null | undefined): string | null | undefined {
   if (value === undefined || value === null) return value;
   const path = readDesignPath(value);
-  if (!path) throw invalid(`design must be the path of a design's folder, such as /Marketing/projects/Spring launch/Social posts.`);
+  if (!path) throw invalid(`design must be the path of a design's folder, such as /Marketing/Projects/Spring launch/Social posts.`);
   return path;
 }
 
@@ -217,6 +218,7 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver, reach?: RootReach
     labels: row.labels ?? [],
     due: row.due,
     design: row.design ?? null,
+    icon: row.icon ?? null,
     parent: parentOf(row.parent, { title: row.parent_title ?? null, rootId: row.parent_root_id ?? null }, row.root_id, reach),
     helperOf: helperOfRow(row),
     rank: row.rank,
@@ -510,6 +512,8 @@ export class TasksService {
       }),
     );
     this.searchIndex.commentAdded(comment.id);
+    // A comment opens or moves on the task's memory window (contracts/memory.md, "Extraction").
+    memoryActivity.happened({ kind: 'comment', workspaceId: scope.workspaceId, taskId: row.task_id! });
     return toCommentDto(comment, await runLeads((sql, params) => this.comments.manager.query(sql, params), [comment.runId]));
   }
 
@@ -860,6 +864,7 @@ export class TasksService {
       labels: view.labels,
       due: view.due,
       design: view.design,
+      icon: parsed.icon,
       parent: parentOf(view.parent, parentRow, read.node.rootId, reach),
       helperOf: helperOfRow(row),
       rank: view.rank,
@@ -978,7 +983,7 @@ export class TasksService {
    * token's own workspace, or a person's only workspace; never the session's active workspace
    * (lib/task-workspace.ts).
    */
-  private async workspaceOf(actor: Actor, workspaceId?: string): Promise<string> {
+  async workspaceOf(actor: Actor, workspaceId?: string): Promise<string> {
     return namedTaskWorkspace(actor, workspaceId) ?? onlyWorkspace(await this.workspaces.workspaceIdsOf(actor.userId, 2));
   }
 

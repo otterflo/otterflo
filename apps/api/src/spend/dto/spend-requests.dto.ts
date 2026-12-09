@@ -193,7 +193,7 @@ class RequestRunDto {
   })
   title: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: '/Marketing/projects/Spring launch', description: "A task run's folder." })
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Projects/Spring launch', description: "A task run's folder." })
   folder: string | null;
 
   @ApiProperty({ type: RequestAgentDto })

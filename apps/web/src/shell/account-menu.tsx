@@ -10,7 +10,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
-  DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -31,11 +30,14 @@ import type { WorkspaceSummary } from "@/lib/api/types";
 import { initials, roleLabel, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn, workspaceUrlPrefix } from "@/lib/links";
 import { WorkspaceAvatar } from "./workspace-avatar";
+import { WorkspaceMenuItems, WorkspaceMenuTrigger, workspaceMenuPosition, type WorkspaceMenuPlace } from "./workspace-menu-trigger";
 
 /*
- * The workspace square at the bottom of the activity bar (Paper "Web app · Account and help",
- * W75, W77b): one menu, opening upward to the right, for switching workspaces, the workspace's
- * own settings, and the person's account, settings, theme and sign out.
+ * The workspace menu (Paper "Web app · Account and help", W75, W77b): one menu for switching
+ * workspaces, the workspace's own settings and items (Refresh files, Layout), and the person's
+ * account, settings, theme and sign out. It opens from the footer row under the activity bar and
+ * the side panel: the square, the name and ⌄, or the square alone while the side panel is hidden
+ * (./workspace-menu-trigger.tsx).
  */
 
 const MODES = [
@@ -57,7 +59,7 @@ export function workspaceShortcutIndex(
   return match ? Number(match[1]) - 1 : null;
 }
 
-export function AccountMenu() {
+export function AccountMenu({ place = "bar" }: { place?: WorkspaceMenuPlace }) {
   const { me, workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const signOut = useSignOut();
@@ -88,22 +90,9 @@ export function AccountMenu() {
   const name = me.user.name || me.user.email;
   return (
     <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <DropdownMenuTrigger
-              aria-label={`${workspace.name}: workspaces and account`}
-              className="flex size-8 items-center justify-center rounded-md transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
-            />
-          }
-        >
-          {/* 24px in the bar's 32px slot, beside its 22px icons, with the same gray on hover. */}
-          <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
-        </TooltipTrigger>
-        <TooltipContent side="right">{workspace.name}</TooltipContent>
-      </Tooltip>
+      <WorkspaceMenuTrigger place={place} workspace={workspace} label={`${workspace.name}: workspaces and account`} />
       {/* One grid for every row: 26px high, a 16px slot for the icon, logo or avatar, and labels in one column. */}
-      <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-64">
+      <DropdownMenuContent {...workspaceMenuPosition(place)} className="w-64">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
           {me.workspaces.map((item, index) => {
@@ -142,8 +131,9 @@ export function AccountMenu() {
           <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} />
           Invite people
         </DropdownMenuItem>
+        <WorkspaceMenuItems />
         <DropdownMenuSeparator />
-        <div className="flex h-[26px] items-center gap-2 pr-2 pl-1.5 text-sm">
+        <div className="flex h-[30px] items-center gap-2 pr-2 pl-1.5 text-sm">
           <Avatar size="2xs">
             {me.user.image ? <AvatarImage src={me.user.image} alt="" /> : null}
             <AvatarFallback>{initials(name)}</AvatarFallback>

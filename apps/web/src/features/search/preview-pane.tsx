@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useEffect, useMemo, useRef } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
@@ -12,7 +12,8 @@ import { Markdown } from "@/lib/markdown";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { fileTextQuery } from "@/features/files/content";
 import { fileKind } from "@/features/files/file-kinds";
-import { designOf } from "@/features/files/open-node";
+import { findSkillFile } from "@/features/files/display-name";
+import { designOf, skillOf } from "@/features/files/open-node";
 import { DesignPreview } from "@/features/design/preview/design-preview";
 import { splitFrontMatter } from "@/features/tasks/project-files";
 import { taskQuery } from "@/features/tasks/queries";
@@ -24,7 +25,8 @@ import { folderLabel, resultTitle } from "./search-state";
 import type { SearchResult } from "./api";
 
 /*
- * The preview pane (W140, right; idea 4): the selected result, or the source of a clicked chip,
+ * The preview pane (W140, right; idea 4), beside the ⌘K palette's rows in a wide window: the
+ * highlighted result, or the source of a picked citation,
  * as the thing reads — a Markdown file or a task's description rendered, other text as text, a
  * design by its preview (its artboards and facts), anything else by its passage — with the cited
  * passage (or the result's snippet) highlighted and scrolled to. Open (↵) opens it where it lives.
@@ -91,12 +93,17 @@ function Loading() {
   );
 }
 
-/** A file: Markdown rendered, text as text, a design (or a file inside one) by its preview, anything else by its passage. */
+/**
+ * A file: Markdown rendered, text as text, a design (or a file inside one) by its preview, a skill
+ * by its SKILL.md, anything else by its passage.
+ */
 function FileBody({ item }: { item: PreviewItem }) {
   const tree = useTreeState();
   const design = item.nodeId ? designOf(tree, item.nodeId) : null;
   if (design) return <DesignPreview node={design} embedded />;
-  return <TextBody item={item} />;
+  const skill = item.nodeId && tree.nodes.get(item.nodeId)?.kind === "folder" ? skillOf(tree, item.nodeId) : null;
+  const page = skill ? findSkillFile(tree, skill.id) : undefined;
+  return <TextBody item={page ? { ...item, nodeId: page.id } : item} />;
 }
 
 function TextBody({ item }: { item: PreviewItem }) {
@@ -149,7 +156,11 @@ export function PreviewPane({
   const bodyRef = useRef<HTMLDivElement>(null);
   const item = target ? itemOf(target) : null;
   const passage = item?.passage ?? "";
-  const itemKey = target ? (target.kind === "source" ? `s:${target.source.n}:${target.source.nodeId ?? target.source.chatId ?? target.source.userId}` : `r:${target.result.nodeId ?? target.result.chatId}`) : "";
+  const itemKey = target
+    ? target.kind === "source"
+      ? `s:${target.source.n}:${target.source.nodeId ?? target.source.chatId ?? target.source.userId}`
+      : `r:${target.result.kind}:${target.result.taskId ?? target.result.nodeId ?? target.result.chatId}`
+    : "";
 
   // Highlight the passage once the body has drawn it, and again when it draws more (Markdown loads late).
   useEffect(() => {
@@ -179,7 +190,7 @@ export function PreviewPane({
   if (!item || !target) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
-        <p className="text-xs text-muted-foreground">Select a result to see it here.</p>
+        <p className="text-xs text-muted-foreground">Highlight a file, task or chat to see it here.</p>
       </div>
     );
   }
@@ -194,13 +205,13 @@ export function PreviewPane({
           {item.kind === "task" && item.taskId ? <span className="mr-1.5 font-normal text-muted-foreground">{item.taskId}</span> : null}
           {item.kind === "file" && target.kind === "result" ? resultTitle(target.result) : item.title}
         </span>
-        {team ? <TeamSquare color={team.color} size={12} /> : null}
+        {team ? <TeamFolderSquare team={team} size={12} plain /> : null}
         {place ? <span className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground">{place}</span> : null}
         <span className="flex-1" />
         {canOpen ? (
           <Button size="sm" onClick={onOpen} className={target.kind === "result" ? "pr-[5px]" : undefined}>
             Open
-            {/* ↵ in the search box opens the selected result, which is this one: the chip says so, without binding a second key. */}
+            {/* ↵ in the palette's field opens the highlighted row, which is this one: the chip says so, without binding a second key. */}
             {target.kind === "result" ? (
               <Kbd variant="inverse" size="xs" aria-hidden>
                 ↵

@@ -3,7 +3,21 @@ import { changedRows, cutoff, RETENTION } from '../retention.js';
 
 describe('retention', () => {
   it('keeps what the Privacy Policy says', () => {
-    expect(RETENTION).toEqual({ sessionDays: 90, lookupDays: 30, pluginActionDays: 90, pluginAskDays: 90 });
+    expect(RETENTION).toEqual({
+      sessionDays: 90,
+      lookupDays: 30,
+      pluginActionDays: 90,
+      pluginAskDays: 90,
+      memoryNoteDays: 90,
+      memoryDeclinedDays: 90,
+      memoryForgottenDays: 180,
+      memorySuggestionDays: 90,
+      // contracts/skills.md, "What is stored": uses 13 months, changes and imports 90 days, a gone skill's state and source 30.
+      skillUseDays: 396,
+      skillChangeDays: 90,
+      skillImportDays: 90,
+      skillGoneDays: 30,
+    });
   });
 
   it('counts back whole days', () => {
