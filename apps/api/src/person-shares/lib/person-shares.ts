@@ -32,24 +32,66 @@ export interface NamedShare {
   createdAt: Date;
 }
 
-/** Names compare as the storage service compares them in a folder: NFC, without case. */
-const nameKey = (name: string): string => name.normalize('NFC').toLowerCase();
+/**
+ * Names compare as the storage service compares them in a folder (apps/storage/src/names.rs,
+ * `name_key`): NFC, upper-cased then lower-cased, so "Straße.md" and "STRASSE.md" clash here as
+ * they do there, and a later one gets its own name instead of being dropped from the token.
+ */
+const nameKey = (name: string): string => name.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
 
-/** "Offsite plan.md" → ["Offsite plan", ".md"]; a folder, or a name starting with a dot, has no extension. */
+/** A name's limit in the storage service, in UTF-8 bytes. */
+const MAX_NAME_BYTES = 255;
+/** An extension longer than this is part of the name: the clash suffix always fits before it. */
+const MAX_EXTENSION_BYTES = 32;
+/** A sharer's name in a clash suffix, at most this many bytes. */
+const MAX_SHARER_BYTES = 64;
+/** Numbered clash names tried before the share's own id decides (a person has far fewer shares). */
+const MAX_CLASH_NUMBER = 10_000;
+
+/** "Offsite plan.md" → ["Offsite plan", ".md"]; a folder, a name starting with a dot, or a long "extension" has none. */
 function splitExtension(name: string, kind: 'file' | 'folder'): [string, string] {
   if (kind === 'folder') return [name, ''];
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  if (dot <= 0 || Buffer.byteLength(name.slice(dot)) > MAX_EXTENSION_BYTES) return [name, ''];
+  return [name.slice(0, dot), name.slice(dot)];
 }
 
-/** A name as one path segment: no slashes or control characters, never empty, at most 255 bytes. */
-function asSegment(name: string): string {
-  // eslint-disable-next-line no-control-regex
-  const clean = name.replace(/[\u0000-\u001f\u007f/\\]+/g, ' ').trim();
-  const safe = clean && clean !== '.' && clean !== '..' ? clean : 'Shared item';
-  let out = safe;
-  while (Buffer.byteLength(out) > 255) out = out.slice(0, -1);
+/** A lone surrogate (half an emoji), which JSON writes as an escape no strict reader takes. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const wellFormed = (text: string): string => text.replace(LONE_SURROGATE, '\uFFFD');
+
+/**
+ * `text` cut to at most `bytes` UTF-8 bytes, by whole code points: never half an emoji, so the
+ * token's JSON never holds a lone surrogate (the storage service would refuse the whole token).
+ */
+function cutToBytes(text: string, bytes: number): string {
+  let out = '';
+  let used = 0;
+  for (const char of wellFormed(text)) {
+    const size = Buffer.byteLength(char);
+    if (used + size > bytes) break;
+    out += char;
+    used += size;
+  }
   return out;
+}
+
+/** A name as one path segment: no slashes or control characters (C0 and C1, as the storage service checks), never empty, at most 255 bytes. */
+function asSegment(name: string, limit = MAX_NAME_BYTES): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = wellFormed(name).replace(/[\u0000-\u001f\u007f-\u009f/\\]+/g, ' ').trim();
+  const safe = clean && clean !== '.' && clean !== '..' ? clean : 'Shared item';
+  const cut = cutToBytes(safe, limit).trim();
+  return cut && cut !== '.' && cut !== '..' ? cut : 'Shared item';
+}
+
+/**
+ * `base` with a clash suffix and the extension: the suffix and extension are kept whole and the
+ * base gives way, so every number makes a different name and the search for a free one ends.
+ */
+function withSuffix(base: string, suffix: string, extension: string): string {
+  const room = MAX_NAME_BYTES - Buffer.byteLength(suffix) - Buffer.byteLength(extension);
+  return asSegment(`${cutToBytes(base, Math.max(room, 0)).trimEnd()}${suffix}${extension}`);
 }
 
 /**
@@ -67,9 +109,12 @@ export function shareNames(shares: readonly NamedShare[]): Map<string, string> {
     let chosen = name;
     if (taken.has(nameKey(chosen))) {
       const [base, extension] = splitExtension(name, share.kind);
-      const sharer = asSegment(share.sharerName.trim() || 'Someone');
-      chosen = asSegment(`${base} (${sharer})${extension}`);
-      for (let n = 2; taken.has(nameKey(chosen)); n++) chosen = asSegment(`${base} (${sharer} ${n})${extension}`);
+      const sharer = asSegment(share.sharerName.trim() || 'Someone', MAX_SHARER_BYTES);
+      chosen = withSuffix(base, ` (${sharer})`, extension);
+      for (let n = 2; taken.has(nameKey(chosen)); n++) {
+        chosen = n <= MAX_CLASH_NUMBER ? withSuffix(base, ` (${sharer} ${n})`, extension) : withSuffix(base, ` (${sharer} ${share.id})`, extension);
+        if (n > MAX_CLASH_NUMBER) break;
+      }
     }
     taken.add(nameKey(chosen));
     names.set(share.id, chosen);

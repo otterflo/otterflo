@@ -288,6 +288,10 @@ export class ShareRootsService {
       const matches = folder ? teams.filter((team) => folderKey(team.name) === folderKey(folder)) : [];
       if (!matches.length) return everywhere(true);
       for (const team of matches) roots.add(team.rootId);
+      // `/Shared with you/…` also counts the person's own files, which no other reader opens: the
+      // item read may be one whose share ended after the run's token was made, so its owner's
+      // files aren't among the shares any more, while another sharer's are (security review 2026-12-08).
+      if (mine && folder && folderKey(folder) === folderKey(SHARED_WITH_YOU)) roots.add(mine);
     }
     for (const given of places.teams) {
       const wanted = given.trim().replace(/^\/+|\/+$/g, '');

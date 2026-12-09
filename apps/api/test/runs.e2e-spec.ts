@@ -389,6 +389,25 @@ describe('agent runs (e2e)', () => {
     expect((await readEvents(runId)).length).toBe(12);
   });
 
+  // Security review 2026-12-08: on a person's Mac, Always allow lasts the run; it never saves a rule
+  // that would let every later run there run commands on the real machine with no card.
+  it("saves no rule for Always allow on a Mac run's card", async () => {
+    const chatId = await newChat();
+    const runId = (await owner.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Run the tests on my Mac', agent: { id: 'otterflo' } }).expect(201))
+      .body.runId as string;
+    await t.db.query(`UPDATE runs SET sandbox = '{"kind":"mac"}'::jsonb WHERE id = $1`, [runId]);
+    await emit(runId, 'run.started', {});
+    const approvalId = randomUUID();
+    await emit(runId, 'approval.requested', { approval: { id: approvalId, tool: 'shell', title: 'Run npm test', details: 'Otterflo wants to run npm test.', input: { command: 'npm test' } } });
+    await waitForStatus(runId, 'waiting_approval');
+    await owner.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'always_allow' }).expect(200);
+    expect((await controls(runId)).at(-1)).toMatchObject({ type: 'resume', approvalId, decision: 'always_allow' });
+    const rules = (await owner.agent.get(`/v1/workspaces/${workspaceId}/tool-rules`).expect(200)).body as { personal: Array<{ tool: string }> };
+    expect(rules.personal.map((rule) => rule.tool)).not.toContain('shell');
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: [] });
+    await waitForStatus(runId, 'finished');
+  });
+
   it('streams live events to a client that is already listening', async () => {
     const chatId = await newChat();
     const runId = (await owner.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hello', agent: { id: 'otterflo' } }).expect(201)).body.runId;

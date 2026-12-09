@@ -239,11 +239,19 @@ export class ApprovalsService {
     }
     // From here the decision stands: it is in the run's events.
     const resumed = await this.resume(approval.runId, { approvalId: approval.id, decision: input.decision, message, by });
-    if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
+    // On a person's Mac, Always allow lasts the run (the app keeps it): a saved rule would let every
+    // later run there use the tool with no card, and there it acts on the real machine (security review 2026-12-08).
+    if (input.decision === 'always_allow' && !(await this.onMac(approval.runId))) await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
     if (!resumed) {
       throw unavailable('Your answer is saved, but the agent queue is unavailable, so the agent has not heard it yet.');
     }
     return this.view(approval, by.name);
+  }
+
+  /** Whether a run works on a person's Mac. */
+  private async onMac(runId: string): Promise<boolean> {
+    const rows: Array<{ kind: string | null }> = await this.approvals.manager.query(`SELECT "sandbox"->>'kind' AS "kind" FROM "runs" WHERE "id" = $1`, [runId]);
+    return rows[0]?.kind === 'mac';
   }
 
   /** Puts a decided card back to pending, unless something else changed it since. */

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
+import { ACCOUNT_USE_ROWS } from '../../sharing/lib/plugin-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import type { DocumentKind } from '../entities/search-document.entity.js';
@@ -121,7 +122,7 @@ export class SearchQueryService {
     const rows: BestRow[] = await this.dataSource.query(
       `WITH q AS (SELECT to_tsquery('simple', $2::text) AS query),
        matched AS (
-         SELECT d.id, d.kind, d.node_id, d.root_id, d.chat_id, d.message_id, d.task_id, d.updated_at,
+         SELECT d.id, d.kind, d.node_id, d.root_id, d.chat_id, d.message_id, d.task_id, d.source_id, d.updated_at,
                 ts_rank_cd(d.tsv, q.query, 1) AS rank
          FROM search_documents d, q
          WHERE d.workspace_id = $1::uuid AND d.kind = ANY($3::text[]) AND d.tsv @@ q.query
@@ -142,6 +143,18 @@ export class SearchQueryService {
            LIMIT 1
          ) own ON true
          WHERE m.kind IN ('comment', 'run') AND ($4::boolean OR ti.root_id = ANY($5::uuid[]))
+           -- A task run that used someone's own account shows its summary only to that person
+           -- (contracts/plugins.md, "Task runs"; sharing/lib/plugin-uses.ts, taskRunPluginReader),
+           -- and an account gone since only to the run's person.
+           AND (m.kind <> 'run' OR NOT EXISTS (
+             SELECT 1 FROM run_roots rr
+               CROSS JOIN LATERAL unnest(rr.plugins) AS p("account")
+               LEFT JOIN plugin_accounts a ON a.id = p."account"
+               JOIN runs r ON r.id = rr.run_id
+             WHERE rr.run_id::text = m.source_id AND ${ACCOUNT_USE_ROWS}
+               AND ((a.id IS NULL AND r.started_by IS DISTINCT FROM $8::uuid)
+                 OR (a.id IS NOT NULL AND a.owner_kind IS DISTINCT FROM 'workspace' AND a.owner_user_id IS DISTINCT FROM $8::uuid))
+           ))
          UNION ALL
          SELECT m.id, m.rank, m.updated_at, 'c:' || m.chat_id::text
          FROM matched m
@@ -152,9 +165,21 @@ export class SearchQueryService {
            AND (m.kind = 'chat' OR (cm.id IS NOT NULL AND (
              (cm.role = 'user' AND cm.plugin_uses <@ $14::uuid[])
              OR (cm.role = 'assistant' AND (
-               $4::boolean
-               OR (cm.source_roots IS NOT NULL AND cm.source_roots <@ $5::uuid[])
-               OR (cm.source_roots IS NULL AND cm.author_user_id = $8::uuid)
+               -- Every folder the answer drew on is one the reader opens now: opening every team
+               -- folder (owners and admins) never opens a private root (someone's Private, an
+               -- item shared with someone, another chat's files), as in the chat itself
+               -- (sharing/lib/hidden-parts.ts); their own Private and this chat's files they do.
+               (cm.source_roots IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM unnest(cm.source_roots) AS sr("root")
+                 -- IS NOT TRUE: a root the check can't settle (a null) counts as one they don't open.
+                 WHERE (
+                   ($4::boolean AND sr."root"::text !~* '^[0-9a-f]{8}-[0-9a-f]{4}-8')
+                   OR sr."root" = ANY($5::uuid[])
+                   OR (c.files_root_id IS NOT NULL AND sr."root" = c.files_root_id)
+                   OR EXISTS (SELECT 1 FROM person_roots pr WHERE pr.workspace_id = $1::uuid AND pr.user_id = $8::uuid AND pr.root_id = sr."root")
+                 ) IS NOT TRUE
+               ))
+               OR (cm.source_roots IS NULL AND ($4::boolean OR cm.author_user_id = $8::uuid))
              ) AND (
                (cm.source_uses IS NOT NULL AND cm.source_uses <@ $13::text[])
                OR (cm.source_uses IS NULL AND cm.author_user_id = $8::uuid)

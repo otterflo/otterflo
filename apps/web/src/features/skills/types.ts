@@ -41,7 +41,7 @@ export interface SkillSource {
 }
 
 export interface SkillFinding {
-  /** `secret`, `hidden_text`, `fetch_and_run`, `encoded_blob`, `agent_controls`, `network`, `outside_folder`, `dropped_key`. */
+  /** `secret`, `hidden_text`, `fetch_and_run`, `encoded_blob`, `agent_controls`, `network`, `outside_folder`, `dropped_key`, `changed_after_outside`. */
   check: string;
   severity: "held" | "warned" | "noted";
   /** In plain words: "It asks the agent to send data to an address." */

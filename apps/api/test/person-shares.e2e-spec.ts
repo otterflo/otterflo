@@ -300,6 +300,57 @@ describe('Sharing a private item with people (e2e)', () => {
     await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Shared with You', color: 'indigo' }).expect(400);
   });
 
+  // Security review 2026-12-08: what a run read at /Shared with you stays hidden from the chat's
+  // other readers even when the share ended while the run went on, and another sharer's share is
+  // still there (its owner's files would otherwise be the only place the step counts).
+  it("hides a step under /Shared with you from the chat's other readers after its share ended mid-run", async () => {
+    const alexFiles = await sessionToken(alex);
+    const plan = await upload(alexFiles.token, alexFiles.myFilesRootId, 'lake weekend.md', '# Offsite at the lake');
+    await shareIt(alex, plan.id, sam, 'view').expect(200);
+    const jordanFiles = await sessionToken(jordan);
+    const notes = await upload(jordanFiles.token, jordanFiles.myFilesRootId, 'jordan reading list.md', '# Notes');
+    await shareIt(jordan, notes.id, sam, 'view').expect(200);
+    const samsRoot = (await sessionToken(sam)).myFilesRootId as string;
+
+    const chat = (await sam.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Offsite' }).expect(201)).body as Json;
+    await sam.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: jordan.userId, access: 'view' }] }).expect(200);
+    const runId = (await sam.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Read the offsite plan', agent: { id: 'otterflo', myFiles: true } }).expect(201)).body
+      .runId as string;
+    await emit(runId, 'run.started', {});
+    // Alex stops sharing while the run goes on; its token still reads the plan for a few minutes.
+    const shareId = (await withMe(sam)).find((item) => item.nodeId === plan.id)!.shareId as string;
+    await alex.agent.delete(`/v1/workspaces/${ws}/shares/${shareId}`).expect(204);
+    await emit(runId, 'step.started', { stepId: 'r1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read lake weekend.md', input: { path: '/Shared with you/lake weekend.md' } });
+    await emit(runId, 'step.finished', { stepId: 'r1', status: 'done' });
+    await emit(runId, 'message.completed', { text: 'The offsite is at the lake.' });
+    await finish(sam, runId);
+    const roots = (await t.db.query(`SELECT roots FROM run_roots WHERE run_id = $1 AND ref = 'r1'`, [runId])).rows[0] as Json;
+    expect(roots.roots).toContain(samsRoot);
+    // Jordan opens her own files, whose share is still there, but not Sam's: the answer is hidden from her.
+    const forJordan = (await jordan.agent.get(`/v1/chats/${chat.id}/messages`).expect(200)).body as Json[];
+    expect(forJordan.find((message) => message.role === 'assistant')).toMatchObject({ content: '', hidden: true });
+  });
+
+  // Security review 2026-12-08: only "not there" ends a share. A 401 (a signing key the storage
+  // service hasn't fetched yet) used to delete every share it looked up.
+  it("keeps the shares when the storage service refuses a lookup for a reason that says nothing about the item", async () => {
+    const mine = await sessionToken(alex);
+    const doc = await upload(mine.token, mine.myFilesRootId, 'key rotation notes.md', '# Notes');
+    await shareIt(alex, doc.id, sam, 'view').expect(200);
+    const storage = t.storage as unknown as { route: (method: string, url: URL, ...rest: unknown[]) => Promise<unknown> };
+    const route = storage.route.bind(t.storage);
+    storage.route = async (method, url, ...rest) =>
+      method === 'GET' && url.pathname === `/v1/nodes/${doc.id}` ? [401, { error: { code: 'unauthorized', message: 'Unknown signing key' } }] : route(method, url, ...rest);
+    try {
+      await withMe(sam);
+      await alex.agent.get(`/v1/workspaces/${ws}/shares?nodeId=${doc.id}`).expect(200);
+    } finally {
+      storage.route = route;
+    }
+    expect((await t.db.query(`SELECT 1 FROM person_shares WHERE node_id = $1`, [doc.id])).rowCount).toBe(1);
+    expect((await withMe(sam)).some((item) => item.nodeId === doc.id)).toBe(true);
+  });
+
   it("lets a chat run read what is shared with its person only when they chose their files, read only; a task run never", async () => {
     const mine = await sessionToken(alex);
     const brief = await upload(mine.token, mine.myFilesRootId, 'run brief.md', '# For Sam');

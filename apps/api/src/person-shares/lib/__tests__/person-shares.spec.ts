@@ -28,6 +28,46 @@ describe('names in Shared with you (contracts/person-shares.md, "SharedWithMe")'
     expect(names.get('b')).toBe('Shared item');
     expect(Buffer.byteLength(names.get('c')!)).toBeLessThanOrEqual(255);
   });
+
+  // Security review 2026-12-08: names a member picks must never hang the API or break a token.
+  it('ends with a free name even when the item names already take all 255 bytes', () => {
+    const long = 'x'.repeat(255);
+    const names = shareNames([share('a', long, 'Sam Taylor', 1, 'folder'), share('b', long, 'Sam Taylor', 2, 'folder'), share('c', long, 'Sam Taylor', 3, 'folder')]);
+    const all = [...names.values()];
+    expect(new Set(all.map((name) => name.toLowerCase())).size).toBe(3);
+    for (const name of all) expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+    expect(names.get('b')!.endsWith(' (Sam Taylor)')).toBe(true);
+    expect(names.get('c')!.endsWith(' (Sam Taylor 2)')).toBe(true);
+  });
+
+  it('never cuts an emoji in half, so the token stays valid JSON for the storage service', () => {
+    // 239 bytes of base, so the sharer's emoji would straddle byte 255 when cut from the end.
+    const base = 'a'.repeat(239);
+    const names = shareNames([share('a', `${base}.md`, 'Sam Taylor 🦦', 1), share('b', `${base}.md`, 'Sam Taylor 🦦', 2), share('c', 'x'.repeat(250) + '🦦🦦', 'Sam Taylor', 3)]);
+    for (const name of names.values()) {
+      expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+      expect(JSON.stringify(name)).not.toMatch(/\\ud[89ab]/i);
+      expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+    }
+    expect(names.get('b')!.endsWith(' (Sam Taylor 🦦).md')).toBe(true);
+  });
+
+  it('keeps a long extension-like tail and a long sharer name from crowding out the clash number', () => {
+    const name = `plan.${'y'.repeat(240)}`;
+    const sharer = 'S'.repeat(500);
+    const names = shareNames([share('a', name, sharer, 1), share('b', name, sharer, 2), share('c', name, sharer, 3)]);
+    expect(new Set([...names.values()].map((each) => each.toLowerCase())).size).toBe(3);
+  });
+
+  it('compares names as the storage service does, so neither share is dropped from the token', () => {
+    const names = shareNames([share('a', 'Straße.md', 'Sam Taylor', 1), share('b', 'STRASSE.md', 'Dana Brooks', 2)]);
+    expect(names.get('a')).toBe('Straße.md');
+    expect(names.get('b')).toBe('STRASSE (Dana Brooks).md');
+  });
+
+  it('turns C1 control characters into spaces, as the storage service refuses them', () => {
+    expect(shareNames([share('a', 'Plan\u0085notes.md', 'Sam Taylor', 1)]).get('a')).toBe('Plan notes.md');
+  });
 });
 
 describe('the items claim', () => {

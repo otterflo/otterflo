@@ -98,5 +98,8 @@ export function rowToRun(row: Record<string, unknown>): Run {
     chatId: row.chat_id ?? null,
     messageId: row.message_id ?? null,
     startedBy: row.started_by,
+    // Whether the person let this chat run reach their own files (and what others shared with
+    // them): where its steps work, so what they read there stays hidden in a shared chat.
+    myFiles: row.my_files === true,
   } as Run;
 }

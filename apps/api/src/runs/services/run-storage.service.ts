@@ -119,7 +119,7 @@ export class RunStorageService {
       const members = await this.teamMembers(run.workspaceId, folder.rootId);
       // A root no team owns: the run reads its own folder only, and uses no account.
       narrowing = members ? teamNarrowing(run.startedBy, members) : { shared: false, roots: [] };
-      pluginAccounts = members ? await this.pluginUses.forTaskRun(run.workspaceId, folder, [run.startedBy, ...members.map((member) => member.userId)]) : [];
+      pluginAccounts = members ? await this.pluginUses.forTaskRun(run.workspaceId, folder, [run.startedBy, ...members.map((member) => member.userId)], run.startedBy) : [];
       // A helper never reads or uses more than its lead could: both narrowings, both account sets (contracts/access-token.md, "Run tokens").
       if (run.parentRunId || run.swarmId) {
         const lead = await this.leadReach(run);
@@ -173,7 +173,7 @@ export class RunStorageService {
     if (!folder) return null;
     const members = await this.teamMemberIds(run.workspaceId, folder.rootId);
     if (!members) return null;
-    return this.pluginUses.forTaskRun(run.workspaceId, folder, [run.startedBy, ...members]);
+    return this.pluginUses.forTaskRun(run.workspaceId, folder, [run.startedBy, ...members], run.startedBy);
   }
 
   /**
