@@ -16,7 +16,7 @@ import { NodeIcon } from "./node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { sharedByText, sharedWithMeQuery, sharedWithText, type SharedWithMe, type SharePerson, useShareChanges, useSharedWithMeSync } from "./shares";
 import { usePreviewTabs } from "./preview-tabs";
-import { filesStore } from "./files-store";
+import { filesStore, useFilesState } from "./files-store";
 import { useFileActions } from "./use-file-actions";
 
 /*
@@ -72,6 +72,8 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
   // A single click opens a file in the preview tab; a double click keeps it (./tabs.ts).
   const [previewTabs] = usePreviewTabs();
   const keep = (id: string) => filesStore(workspace.id).keepTab(id);
+  // The open file's row is selected, as in the teamspaces' tree and Favorites.
+  const { selectedId } = useFilesState(workspace.id);
   const changes = useShareChanges(workspace.id);
   // A design and a skill open as one item, in a tab (shell/open-item.ts).
   const openNode = (node: TreeNode) => actions.open(node.id, { preview: previewTabs });
@@ -85,6 +87,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
         <TreeRow
           depth={depth}
           data-node-id={child.id}
+          selected={selectedId === child.id}
           icon={<ItemIcon nodeId={iconNodeId(child, fileRole(child, state))} fallback={<NodeIcon name={child.name} mediaType={child.mediaType} role={fileRole(child, state)} />} />}
           expanded={isFolderRow(child) ? expanded.has(child.id) : undefined}
           onToggle={() => toggle(child.id)}
@@ -107,6 +110,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
           <div key={item.shareId} role="none">
             <TreeRow
               data-node-id={item.nodeId}
+              selected={selectedId === item.nodeId}
               icon={<ItemIcon nodeId={item.nodeId} fallback={<NodeIcon name={item.as} mediaType={item.mediaType} role={role} />} />}
               expanded={folder ? expanded.has(item.nodeId) : undefined}
               onToggle={() => toggle(item.nodeId)}
