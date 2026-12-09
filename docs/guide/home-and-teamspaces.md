@@ -34,7 +34,7 @@ One card for each teamspace you're in (General only when it's your only one), bu
 
 ### Jump back in and Since you were here
 
-**Jump back in** shows the documents you most likely want next by their title (a page's first heading), with what they are and why they're there. **Since you were here** lists what people and agents changed since your last visit. Hidden files and folders, whose names start with a dot, never show on Home.
+**Jump back in** shows the documents you most likely want next by their title (a page's first heading), with what they are and why they're there. **Since you were here** lists what people and agents changed since your last visit. Both show things by what they are: a skill by its title ("Launch email", with its wand), a project by its name, a design by its own, and what Otterflo remembers as "Fernway memory". Memory is never offered as a document to pick up again: the Guide shows it. Hidden files and folders, whose names start with a dot, never show on Home.
 
 ## A teamspace's page
 

@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentProps } from "react";
 import { getNode, pathOf, type TreeState } from "@/lib/tree/tree-state";
-import { fileRole } from "@/features/files/display-name";
+import { fileRole, isSkillNode } from "@/features/files/display-name";
+import { itemTitleOf, skillTitleOf } from "@/features/files/item-titles";
 import { designOf } from "@/features/files/open-node";
 import type { OpenItem } from "@/shell/open-item";
 import type { SearchResult } from "./api";
@@ -31,11 +32,14 @@ export function previewResult(item: OpenItem, tree: TreeState): SearchResult | n
       if (!node) return { ...base, kind: "file", title: item.node.name ?? null, nodeId: item.node.id };
       const path = pathOf(tree, node.id) ?? node.path;
       if (designOf(tree, node.id)?.id === node.id) return { ...base, kind: "file", item: "design", title: node.name, path, nodeId: node.id };
+      if (isSkillNode(node, tree)) return { ...base, kind: "file", item: "skill", title: skillTitleOf(node, tree), path, nodeId: node.id };
       if (node.kind === "folder") return null;
-      if (fileRole(node, tree) === "project" && node.parentId) {
+      const role = fileRole(node, tree);
+      if (role === "project" && node.parentId) {
         const folder = getNode(tree, node.parentId);
         return { ...base, kind: "file", item: "project", iconNode: node.parentId, title: folder?.name ?? node.name, path: folder ? (pathOf(tree, folder.id) ?? folder.path) : path, nodeId: node.id };
       }
+      if (role === "memory") return { ...base, kind: "file", item: "memory", title: itemTitleOf(node, tree), path, nodeId: node.id };
       return { ...base, kind: "file", title: node.name, path, nodeId: node.id };
     }
     case "design":

@@ -25,12 +25,14 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
 import { rankByMatch } from "@/shell/commands";
 import type { ChatPanelFile } from "@/shell/slots";
-import { displayName, displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
+import { displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
 import { fromChatsStorage } from "@/features/files/from-chats";
+import { itemTitleOf } from "@/features/files/item-titles";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
+import { fitField, onWidthChange } from "./auto-grow";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
@@ -243,13 +245,15 @@ export function Composer({
 
   useEffect(() => setMentionIndex(0), [mention?.query, mention?.start]);
 
-  // The field grows with its text, up to about ten lines.
+  // The field grows with its text, up to about ten lines, and measures again when its width
+  // changes (the column appearing, resized, swapped, another chat's tab); empty, it is one line.
   useLayoutEffect(() => {
-    const element = textarea.current;
-    if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+    if (textarea.current) fitField(textarea.current);
   }, [text]);
+  useEffect(() => {
+    const element = textarea.current;
+    return element ? onWidthChange(element, () => fitField(element)) : undefined;
+  }, []);
 
   const syncCaret = () => setCaret(textarea.current?.selectionStart ?? 0);
 
@@ -401,7 +405,8 @@ export function Composer({
   const canSend = text.trim() !== "" && !sending && !disabled && !uploading;
   const chips: ReactNode[] = attachments.map((nodeId) => {
     const node = getNode(tree, nodeId);
-    const name = node ? displayName(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
+    // By what it is, as its tab says: a project.md its project, a MEMORY.md "Fernway memory" (features/files/item-titles.ts).
+    const name = node ? itemTitleOf(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
     return (
       <span
         key={nodeId}

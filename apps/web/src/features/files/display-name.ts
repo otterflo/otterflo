@@ -88,6 +88,12 @@ export function isSkillNode(node: Pick<TreeNode, "id" | "kind" | "name"> | null 
   return findChild(state, node.id, SKILL_FILE)?.kind === "file";
 }
 
+/** A skill folder's SKILL.md (any case). */
+export function findSkillFile(state: TreeState, folderId: string): TreeNode | undefined {
+  const file = findChild(state, folderId, SKILL_FILE);
+  return file?.kind === "file" ? file : undefined;
+}
+
 /** A folder that shows as one item in the tree, not as a folder: a design or a skill. */
 export function isOneItemFolder(node: Pick<TreeNode, "id" | "kind" | "name"> | null | undefined, state?: TreeState | null): boolean {
   return isDesignNode(node, state) || isSkillNode(node, state);

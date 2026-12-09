@@ -58,7 +58,7 @@ describe("times", () => {
 });
 
 describe("rows in words", () => {
-  const file = (name: string, mediaType: string | null = "text/markdown"): HomeFile => ({ nodeId: name, name, path: `/Marketing/${name}`, rootId: "r", mediaType, kind: "file", gone: false });
+  const file = (name: string, mediaType: string | null = "text/markdown"): HomeFile => ({ nodeId: name, name, title: name, path: `/Marketing/${name}`, rootId: "r", mediaType, kind: "file", gone: false });
   const run = (state: HomeRun["state"], person = SAM): HomeRun => ({ id: "run-1", status: "finished", state, agent: CLAUDE, person, chatId: null, taskId: null, finishedAt: null });
   const row = (patch: Partial<HomeRow>): Pick<HomeRow, "verb" | "files" | "run" | "others" | "comment"> => ({ verb: "edited", files: [file("plan.md")], run: null, others: [], comment: null, ...patch });
 

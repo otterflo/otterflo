@@ -12,7 +12,8 @@ import { Markdown } from "@/lib/markdown";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { fileTextQuery } from "@/features/files/content";
 import { fileKind } from "@/features/files/file-kinds";
-import { designOf } from "@/features/files/open-node";
+import { findSkillFile } from "@/features/files/display-name";
+import { designOf, skillOf } from "@/features/files/open-node";
 import { DesignPreview } from "@/features/design/preview/design-preview";
 import { splitFrontMatter } from "@/features/tasks/project-files";
 import { taskQuery } from "@/features/tasks/queries";
@@ -92,12 +93,17 @@ function Loading() {
   );
 }
 
-/** A file: Markdown rendered, text as text, a design (or a file inside one) by its preview, anything else by its passage. */
+/**
+ * A file: Markdown rendered, text as text, a design (or a file inside one) by its preview, a skill
+ * by its SKILL.md, anything else by its passage.
+ */
 function FileBody({ item }: { item: PreviewItem }) {
   const tree = useTreeState();
   const design = item.nodeId ? designOf(tree, item.nodeId) : null;
   if (design) return <DesignPreview node={design} embedded />;
-  return <TextBody item={item} />;
+  const skill = item.nodeId && tree.nodes.get(item.nodeId)?.kind === "folder" ? skillOf(tree, item.nodeId) : null;
+  const page = skill ? findSkillFile(tree, skill.id) : undefined;
+  return <TextBody item={page ? { ...item, nodeId: page.id } : item} />;
 }
 
 function TextBody({ item }: { item: PreviewItem }) {

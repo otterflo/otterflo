@@ -220,16 +220,22 @@ export function DesignView({
     [state.artboards, design.assetUrl, ...transforms],
   );
 
-  // Open on the whole design, once its artboards have drawn.
-  useLayoutEffect(() => {
-    if (fitted.current || !state.loaded) return;
+  // Open on the whole design, once its artboards have drawn: after a render of this view, or when
+  // the canvas draws them in a render of its own (it reports each drawing), whichever comes last.
+  // Not before there are artboards: the design reads as loaded with none while Files' tree hasn't
+  // given it design.json yet, and fitting nothing then left it at 20% in the corner.
+  const fitOnOpen = useRef(() => {});
+  fitOnOpen.current = () => {
+    if (fitted.current || !state.loaded || state.artboards.length === 0) return;
     const size = controller.viewportSize();
     if (size.width === 0) return;
     const all = rects();
-    if (state.artboards.length > 0 && all.length < state.artboards.length) return;
+    if (all.length < state.artboards.length) return;
     fitted.current = true;
-    if (all.length > 0) setView(fitView(all, size, { maxZoom: 1 }));
-  });
+    setView(fitView(all, size, { maxZoom: 1 }));
+  };
+  useLayoutEffect(() => fitOnOpen.current());
+  useEffect(() => controller.onRendered(() => fitOnOpen.current()), [controller]);
 
   const viewportCenter = () => {
     const size = controller.viewportSize();
@@ -629,7 +635,11 @@ export function DesignView({
               frameLoaders={frameLoaders}
               buildOf={build.phasesOf}
               onArtboardDrawn={build.drawn}
-              createArtboard={(rect) => void addArtboard(rect)}
+              createArtboard={(rect) => {
+                // A person drawing the first artboard of an empty design keeps the view they drew in.
+                fitted.current = true;
+                void addArtboard(rect);
+              }}
               layoutKey={fontsLoaded}
               onPointerDownCapture={() => rootRef.current?.focus({ preventScroll: true })}
             />
