@@ -210,3 +210,14 @@ export function droppedKeysLine(keys: readonly string[]): string | null {
   const list = keys.length === 1 ? keys[0] : `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}`;
   return `Otterflo leaves out ${list}: the run's rules decide.`;
 }
+
+/** The title New skill starts with (the API names it from the first real title). */
+export const UNTITLED_SKILL = "Untitled skill";
+
+/** "Untitled skill", "Untitled skill 2": a new skill nobody has named yet. */
+export function isUntitledTitle(title: string): boolean {
+  return /^untitled skill(?: \d+)?$/i.test(title.trim());
+}
+
+/** A new skill's light start: the steps, and what to check before it goes out, as ordinary text. */
+export const SKILL_TEMPLATE = "## Steps\n\n1. Start from …\n2. Then …\n\n## Before it goes out\n\n- Check …\n";

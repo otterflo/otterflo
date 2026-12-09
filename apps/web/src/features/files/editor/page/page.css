@@ -454,7 +454,7 @@
 }
 
 /* A memory file's Past (features/memory/page-plugins.ts): gray, folded under its heading. */
-.otterflo-page .memory-past-heading {
+.otterflo-page .page-prose .memory-past-heading {
   display: flex;
   align-items: center;
   gap: 6px;
