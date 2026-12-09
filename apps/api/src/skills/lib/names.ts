@@ -63,3 +63,24 @@ export function agentName(written: string | null, folderName: string): { name: s
   if (isSkillName(given) && !isReservedName(given)) return { name: given, problem: null };
   return { name: nameFrom(given), problem: 'not_an_id' };
 }
+
+/** The title New skill starts with, as the web makes it (contracts/skills.md, "By hand"). */
+export const UNTITLED_TITLE = 'Untitled skill';
+
+/** A name made from "Untitled skill" (`untitled-skill`, `untitled-skill-2`): not one a person chose. */
+export function isUntitledName(name: string): boolean {
+  return /^untitled-skill(?:-\d+)?$/.test(name);
+}
+
+/**
+ * The name a skill takes when it is first given a real title: a new skill starts as "Untitled
+ * skill", and its name follows its first title, so agents don't call every skill
+ * `untitled-skill`. A skill that already had a name of its own keeps it, whatever its title becomes.
+ * Null when the name stays.
+ */
+export function nameForFirstTitle(current: string, title: string, taken: ReadonlySet<string>): string | null {
+  if (!isUntitledName(current)) return null;
+  const base = nameFrom(title);
+  if (isUntitledName(base) || base === FALLBACK_NAME) return null;
+  return uniqueName(base, taken);
+}

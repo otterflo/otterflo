@@ -319,7 +319,7 @@ export class SkillsService {
     this.peopleOnly(actor);
     const { reader, slug } = await this.open(actor, workspaceId);
     const place = await this.placeFor(reader, input);
-    const made = await this.writer.create(reader.workspaceId, place, { title: input.title, description: input.description, instructions: input.instructions, files: input.files }, await this.author(actor, reader.workspaceId), { kind: 'person' });
+    const made = await this.writer.create(reader.workspaceId, place, { title: input.title, description: input.description ?? '', instructions: input.instructions, files: input.files }, await this.author(actor, reader.workspaceId), { kind: 'person' });
     const skill = await this.found(reader, made.skillId);
     return (await this.toDtos(reader, slug, [skill]))[0]!;
   }

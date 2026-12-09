@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentName, isSkillName, nameFrom, uniqueName } from '../names.js';
+import { agentName, isSkillName, nameFrom, uniqueName, isUntitledName, nameForFirstTitle } from '../names.js';
 
 describe('skill names (contracts/skills.md, "Names")', () => {
   it('makes a name from a title as the standard expects it', () => {
@@ -42,5 +42,19 @@ describe('skill names (contracts/skills.md, "Names")', () => {
     expect(agentName('Launch Email', 'Whatever')).toEqual({ name: 'launch-email', problem: 'not_an_id' });
     expect(agentName(null, 'Weekly update')).toEqual({ name: 'weekly-update', problem: 'missing' });
     expect(agentName('synced', 'Sync')).toEqual({ name: 'skill-synced', problem: 'not_an_id' });
+  });
+});
+
+describe('a new skill made untitled', () => {
+  it('takes its name from its first real title, unique in its place', () => {
+    expect(nameForFirstTitle('untitled-skill', 'Launch email', new Set())).toBe('launch-email');
+    expect(nameForFirstTitle('untitled-skill-2', 'Launch email', new Set(['launch-email']))).toBe('launch-email-2');
+  });
+
+  it("keeps a name that was a person's own, and an untitled one while the title stays untitled", () => {
+    expect(nameForFirstTitle('launch-email', 'Spring launch email', new Set())).toBeNull();
+    expect(nameForFirstTitle('untitled-skill', 'Untitled skill 2', new Set())).toBeNull();
+    expect(isUntitledName('untitled-skill-12')).toBe(true);
+    expect(isUntitledName('untitled-skills')).toBe(false);
   });
 });

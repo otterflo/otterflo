@@ -69,11 +69,11 @@ export class CreateSkillDto extends SkillTargetDto {
   @MaxLength(120)
   title: string;
 
-  @ApiProperty({ example: 'Use this when writing a launch email for Fernway…' })
+  @ApiPropertyOptional({ example: 'Use this when writing a launch email for Fernway…', description: 'Blank for a skill made untitled (New skill): it is never listed until it has one.' })
+  @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(1024)
-  description: string;
+  description?: string;
 
   @ApiProperty({ description: "The instructions: SKILL.md's body, in Markdown." })
   @IsString()
