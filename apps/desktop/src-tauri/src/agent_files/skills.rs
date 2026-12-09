@@ -145,12 +145,13 @@ fn folder_title(skill: &ApiSkill, taken: &mut HashSet<String>) -> Option<String>
 }
 
 /// The folder of a skill's synced copy: its workspace path under `source`, a team folder named
-/// like Otterflo's own folders by its name on the Mac (`Favorites (team)`).
+/// like Otterflo's own folders by its name here (`Favorites (team)`), and on Windows each name as
+/// it holds it (otterflo_sync::NameRules).
 fn synced_folder(source: &Path, path: &str) -> Option<PathBuf> {
     if !path.starts_with('/') || path.chars().any(|c| c == '\\' || c.is_control()) {
         return None;
     }
-    let local = otterflo_sync::names::local_top_path(path);
+    let local = otterflo_sync::NameRules::for_this_os().local_top_relative(path);
     let parts: Vec<&str> = local.split('/').filter(|part| !part.is_empty()).collect();
     if parts.is_empty() || parts.iter().any(|part| *part == "." || *part == "..") {
         return None;

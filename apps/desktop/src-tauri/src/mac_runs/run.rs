@@ -571,8 +571,9 @@ pub fn run_folder(root: &Path, folder: Option<&str>, device: &str) -> Result<(Pa
     let Some(folder) = folder.filter(|folder| *folder != "/") else {
         return Ok((real_root.clone(), real_root));
     };
-    let local = otterflo_sync::names::local_top_path(folder);
-    let relative = Path::new(local.trim_start_matches('/'));
+    // Its team folder by its name here (`Favorites (team)`), then each name as this OS holds it
+    // (otterflo_sync::NameRules: Windows' look-alikes), name by name.
+    let relative: PathBuf = otterflo_sync::NameRules::for_this_os().local_top_relative(folder).split('/').filter(|part| !part.is_empty()).collect();
     if relative.components().any(|part| !matches!(part, Component::Normal(_))) {
         return Err(missing(folder));
     }
@@ -592,8 +593,10 @@ pub fn workspace_path(path: &Path, roots: &[PathBuf]) -> Option<String> {
         if parts.is_empty() {
             return None;
         }
-        // A team folder named like Otterflo's own folders shows as `<name> (team)` on the Mac.
-        otterflo_sync::names::storage_top_path(&format!("/{}", parts.join("/")))
+        // A team folder named like Otterflo's own folders shows as `<name> (team)` here, and on
+        // Windows a name it can't hold as its look-alike: both read back.
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        otterflo_sync::NameRules::for_this_os().storage_top_relative(&parts)
     })
 }
 
