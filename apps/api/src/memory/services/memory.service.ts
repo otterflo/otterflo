@@ -662,6 +662,9 @@ export class MemoryService {
     if (row.scope !== 'personal' || row.user_id !== ctx.userId) throw forbidden('Only your own memories are shared, by you.');
     if (row.section !== 'current') throw conflict('Only a current memory is shared.');
     if (row.hidden) throw invalid('This came from something only you can see, so it stays yours. Add it to the teamspace in your own words if you want to.');
+    // A personal file is its person's to type in by hand: its words go through the same checks as an
+    // add before they reach a shared file (the never-store list, the length; security review 2026-12-08).
+    const text = await this.checkText(ctx.workspaceId, row.text);
     let scope = input.scope ?? null;
     let teamId = input.teamId ?? null;
     let projectId = input.projectId ?? null;
@@ -680,17 +683,17 @@ export class MemoryService {
     const dropPersonal = () =>
       this.files.write(personalTarget, (_state, facts) => (facts.some((fact) => fact.id === row.memory_id) ? [{ op: 'remove', id: row.memory_id }] : []), this.author(actor));
     if (this.views.canEditFile(ctx, target)) {
-      const known = await this.writer.sameAs(target, row.text);
+      const known = await this.writer.sameAs(target, text);
       const id = known?.memory_id ?? newMemoryId();
       if (!known) {
-        await this.files.write(target, [{ op: 'add', fact: { id, text: row.text, since: row.since, source, confirmedBy: [userRef(ctx.userId)], kind } }], this.author(actor));
+        await this.files.write(target, [{ op: 'add', fact: { id, text, since: row.since, source, confirmedBy: [userRef(ctx.userId)], kind } }], this.author(actor));
       }
       await dropPersonal();
       return { status: 'added', memory: await this.view(ctx, id) };
     }
     const suggestionId = await this.writer.suggest(
       target,
-      { text: row.text, kind, since: row.since, replaces: null },
+      { text, kind, since: row.since, replaces: null },
       { workspaceId: ctx.workspaceId, person: this.person(actor), agent: null, source, from: 'share' },
     );
     await dropPersonal();

@@ -304,6 +304,26 @@ describe('memory (e2e)', () => {
       expect(refused.body.error.message).toContain('only you can see');
     });
 
+    // Security review 2026-12-08: a personal file is typed in by hand; Share puts its words through an add's checks.
+    it('never shares a line that holds a secret, typed into a personal file by hand', async () => {
+      const { token, myFilesRootId } = (await jordan.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
+      const { StoragePublicClient } = await import('../src/storage/services/storage-public.client.js');
+      const files = t.app.get(StoragePublicClient).withToken(token);
+      const line = `- The staging password is hunter2-Zq9xLm4P. <!-- id=m_s3cretz1ne shareTo=team:${teams.Fernway!.id} -->\n`;
+      const existing = await files.resolve('/Private/MEMORY.md').catch(() => null);
+      if (existing) {
+        const current = await files.readContent(existing.id);
+        await files.saveContent(existing.id, current.version ?? existing.version ?? 1, Buffer.from(`${current.bytes.toString('utf8').replace(/\n*$/, '\n')}${line}`), 'text/markdown');
+      } else {
+        await writeFile(jordan, myFilesRootId, 'MEMORY.md', `# What Otterflo remembers\n\n${line}`);
+      }
+      const mine = await eventually(async () => partOf(await list(jordan), 'personal')?.facts.find((fact: Json) => fact.id === 'm_s3cretz1ne'));
+      expect(mine).toBeDefined();
+      const refused = await jordan.agent.post(memoryPath('/m_s3cretz1ne/share')).send({}).expect(400);
+      expect(refused.body.error).toMatchObject({ code: 'memory_refused', reason: 'secret' });
+      expect(JSON.stringify(partOf(await list(alex), 'team', teams.Fernway!.id))).not.toContain('hunter2');
+    });
+
     it("hides a source from a reader who can't open it (leak case 14)", async () => {
       const chat = (await t.db.query(`INSERT INTO chats (workspace_id, created_by, title) VALUES ($1, $2, 'Launch timing') RETURNING id`, [ws, alex.userId])).rows[0].id as string;
       const saved = (await save(alex, { text: 'The press kit goes out a week before launch day.', scope: 'team', teamId: teams.Fernway!.id }, task('Fernway'), { source: `chat:${chat}/00000000-0000-4000-8000-000000000001` })) as Json;
