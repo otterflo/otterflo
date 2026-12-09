@@ -2,7 +2,7 @@
 // agent sees the new version. A tripwire, not the boundary: what holds skills in is who can edit
 // a folder, the run's rules, the sandbox and hidden parts. Our own code. Framework-free.
 
-export const SCAN_CHECKS = ['secret', 'hidden_text', 'fetch_and_run', 'encoded_blob', 'agent_controls', 'network', 'outside_folder', 'dropped_key'] as const;
+export const SCAN_CHECKS = ['secret', 'hidden_text', 'fetch_and_run', 'encoded_blob', 'agent_controls', 'network', 'outside_folder', 'dropped_key', 'changed_after_outside'] as const;
 export type ScanCheck = (typeof SCAN_CHECKS)[number];
 export type ScanSeverity = 'held' | 'warned' | 'noted';
 export type ScanStatus = 'passed' | 'warned' | 'held';
