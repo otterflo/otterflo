@@ -18,7 +18,7 @@ import { LedgerService } from '../../spend/services/ledger.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
-import { type AbilityId, abilityLabel as labelOf, abilityOf, type PluginRule, stricter } from '../lib/abilities.js';
+import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, type PluginRule, stricter } from '../lib/abilities.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
@@ -47,6 +47,11 @@ export interface PluginCaller {
   run: (() => Promise<Run>) | null;
   /** The run's rule for run_plugin_api, its mode applied; `allowed` for a key. */
   toolRule: () => Promise<PluginRule>;
+  /**
+   * The caller's mode is Ask before changes or Accept edits: abilities with no rule of their own
+   * that run by default (drafts, organizing) ask, as before Auto. Absent: Auto's defaults.
+   */
+  strict?: () => Promise<boolean>;
   held: (() => Promise<HeldRun>) | null;
   /**
    * A local session (an agent signed in with OAuth, or a key's client, outside any run): its
@@ -445,7 +450,14 @@ export class PluginCallsService implements OnModuleInit {
       inputSchema: api.inputSchema,
       outputSchema: api.outputSchema,
       examples: api.examples,
-      notes: [api.notes, api.writes === 'never' ? null : 'It changes the account: by default it asks the person you work for first, with a card that shows what goes out.']
+      notes: [
+        api.notes,
+        api.writes === 'never'
+          ? null
+          : AUTO_ABILITIES.has(abilityOf(api))
+            ? 'It changes the account, in a way that can be put back (a draft, a label, an archive): by default it runs.'
+            : 'It changes the account: by default it asks the person you work for first, with a card that shows what goes out.',
+      ]
         .filter(Boolean)
         .join(' '),
     };
@@ -521,7 +533,7 @@ export class PluginCallsService implements OnModuleInit {
     const writes = api.writes !== 'never' && writesNow !== false;
     const ability = abilityOf(api, writesNow);
     const abilityLabel = labelOf(account.provider, ability);
-    const accountRule = this.accounts.ruleOf(account, ability);
+    const accountRule = this.accounts.ruleOf(account, ability, (await caller.strict?.()) ?? false);
     const toolRule = await caller.toolRule();
     const rule = stricter(accountRule, toolRule);
     if (rule === 'off') {

@@ -94,9 +94,10 @@ describe('read_document and convert_document on the MCP server', () => {
 });
 
 describe('the rules for the document tools', () => {
-  it('reads without asking; converting asks, like write_file, and Accept edits lets it run', () => {
+  it('reads and converts without asking, like write_file; Ask before changes asks, and Accept edits lets it run', () => {
     expect(ruleForTool('read_document', {}, true)).toBe('allowed');
-    expect(ruleForTool('convert_document', {}, false)).toBe('ask');
+    expect(ruleForTool('convert_document', {}, false)).toBe('allowed');
+    expect(rulesForMode('ask_before_changes', {}).convert_document).toBe('ask');
     expect(EDIT_TOOLS).toContain('convert_document');
     expect(rulesForMode('accept_edits', { convert_document: 'ask' }).convert_document).toBe('allowed');
     expect(rulesForMode('accept_edits', { convert_document: 'off' }).convert_document).toBe('off');

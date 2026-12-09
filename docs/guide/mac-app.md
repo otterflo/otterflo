@@ -95,7 +95,7 @@ A workspace folder also never syncs:
 ## Agents on this Mac
 
 - **Agents**, in Settings › This Mac: a switch for each agent, such as Claude Code, Codex and Cursor. On, Otterflo writes the agent's settings file in the drive or folder, read only, and the agent reaches Otterflo through the app with your account, with nothing to sign in to. The row says what to do once, such as "Start claude in ~/Code/acme and allow otterflo".
-- **Run my tasks on this Mac**, in Settings › This Mac: tasks and chats you start yourself can run here, in your own Claude Code or Codex, on your own plan. Only you can send work here: routines and teammates' requests never come. Otterflo never sees your Claude login. It needs the workspace on this Mac, and offers **Install** when an agent's adapter is missing.
+- **Run my tasks on this Mac**, in Settings › This Mac: tasks and chats you start yourself can run here, in your own Claude Code or Codex, on your own plan. Only you can send work here: routines and teammates' requests never come. Otterflo never sees your Claude login. It needs the workspace on this Mac, and offers **Install** when an agent's adapter is missing. With no sandbox here, commands and edits outside the drive ask you first; edits in the drive, or in the conversation's own copy of a repo, run on their own ([What agents do on their own](agent-rules.md#on-your-mac)). Your own Claude Code allow rules and hooks don't apply to these runs.
 - Runs that Otterflo starts itself, such as routines and teammates' requests, use the workspace's model keys, never your Claude Code.
 
 ## Updates

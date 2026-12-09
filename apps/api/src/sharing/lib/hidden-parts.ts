@@ -515,6 +515,13 @@ export class RunEventsView {
         const attachments = (Array.isArray(data.attachments) ? data.attachments : []) as MessageAttachment[];
         return { ...event, data: { ...withoutRoots(data), attachments: attachments.map((attachment) => attachmentFor(attachment, this.reader, false)) } };
       }
+      case 'action.done': {
+        // "Done · Undo" (contracts/chat-sharing.md, "Hidden parts"): a change to a file in a folder the
+        // reader can't open is hidden, its name and undo included; the workspace's Guide shows to anyone.
+        const path = typeof data.path === 'string' ? data.path : null;
+        if (path && !canOpenPath(path, this.reader)) return { ...event, data: { tool: data.tool, hidden: true } };
+        return event;
+      }
       case 'view.roots': {
         // What the run's workspace view touched counts as used from here on, as a step that
         // touched those folders (contracts/chat-sharing.md, "The workspace view"). Never sent.

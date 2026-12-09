@@ -7,6 +7,7 @@ import type { ToolGate } from '../../../mcp/lib/tool-gate.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { ROUTINE_TOOLS, ruleForTool } from '../../../tool-rules/lib/tool-catalog.js';
 import { ROUTINE_TOOL_NAMES, RoutineToolError, type RoutineToolset } from '../routine-tools.js';
+import { rulesForMode } from '../../../runs/lib/run-modes.js';
 
 const toolset: RoutineToolset = {
   list: async () => ({ routines: [{ id: 'a1', name: 'Weekly report' }] }),
@@ -68,12 +69,15 @@ describe('the routines tools on the MCP server', () => {
     await client.close();
   });
 
-  it("puts a run's rules in front of them: making and changing ask, listing doesn't", async () => {
+  it("puts a run's rules in front of them: in Ask before changes making and changing ask, listing doesn't", async () => {
     const asked: string[] = [];
+    // Auto, the default, runs all three; the routine's mode is capped at the caller's (RoutineToolsService).
+    expect(['list_routines', 'create_routine', 'update_routine'].map((tool) => ruleForTool(tool, {}, tool === 'list_routines'))).toEqual(['allowed', 'allowed', 'allowed']);
+    const strict = rulesForMode('ask_before_changes', {});
     const gate: ToolGate = {
       isOff: () => false,
       check: async (tool, readOnly) => {
-        if (ruleForTool(tool, {}, readOnly) === 'allowed') return null;
+        if (ruleForTool(tool, strict, readOnly) === 'allowed') return null;
         asked.push(tool);
         return { isError: true, content: [{ type: 'text', text: 'Waiting for approval.' }] };
       },

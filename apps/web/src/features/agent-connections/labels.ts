@@ -54,7 +54,7 @@ export function setUpLine(kind: ClientKind, host: string | null): string {
   return host && !isLoopback(host) ? `Signed in from ${host}` : "Signed in by the agent itself";
 }
 
-const MODE_ORDER: readonly ConnectionMode[] = ["ask_before_changes", "accept_edits", "full_access"];
+const MODE_ORDER: readonly ConnectionMode[] = ["ask_before_changes", "accept_edits", "auto", "full_access"];
 
 /** Whether a mode is above the workspace's highest (`maxRunMode`). */
 export function aboveCap(mode: ConnectionMode, cap: ConnectionMode | null | undefined): boolean {

@@ -271,11 +271,11 @@ export class PluginAccountsService {
     }
   }
 
-  /** An account's rule for an ability: its own, else the default. */
-  ruleOf(account: Pick<AccountRow, 'rules'>, ability: AbilityId): PluginRule {
+  /** An account's rule for an ability: its own, else the default (the strict modes' with `strict`, defaultAbilityRule). */
+  ruleOf(account: Pick<AccountRow, 'rules'>, ability: AbilityId, strict = false): PluginRule {
     const set = account.rules?.[ability];
     if (isPluginRule(set) && abilityTakes(ability).includes(set)) return set;
-    return defaultAbilityRule(ability);
+    return defaultAbilityRule(ability, strict);
   }
 
   abilities(account: AccountRow, apis: readonly ConnectApi[] | null): AbilityView[] {

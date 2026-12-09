@@ -129,7 +129,7 @@ export interface RunBudget {
   maxMinutes: number;
 }
 
-export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+export type RunMode = "ask_before_changes" | "accept_edits" | "auto" | "full_access";
 
 export interface AgentSettings {
   defaultAgent: string | null;

@@ -224,8 +224,9 @@ async fn keeps_a_drives_clone_out_of_reach_through_its_link_and_reads_pushes() {
     assert_eq!(judge(command("npm test", Some(&worktree))).await, Verdict::Usual);
     assert_eq!(judge(command("npm test", None)).await, Verdict::Usual);
 
-    // Pushes: the conversation's branch from its worktree goes to the rule git_push.
-    let push = Verdict::Push { mount_id: MOUNT.into(), branch: BRANCH.into() };
+    // Pushes: the conversation's branch from its worktree goes to the rule git_push. A force
+    // option rewrites nothing while the branch isn't on GitHub yet.
+    let push = Verdict::Push { mount_id: MOUNT.into(), branch: BRANCH.into(), forced: false };
     let only = Verdict::Refuse(format!("Push {BRANCH} only."));
     assert_eq!(judge(command(&format!("git -C {} push origin {BRANCH}", worktree.display()), None)).await, push);
     assert_eq!(judge(command(&format!("git push -u origin {BRANCH}"), Some(&worktree))).await, push);
@@ -614,7 +615,7 @@ async fn a_command_that_would_commit_or_push_makes_the_branch_first() {
     let worktree = made.worktrees[0].path.clone();
     assert_eq!(
         judge(&made, command(&format!("git -C {} push origin HEAD", worktree.display()), None)).await,
-        Verdict::Push { mount_id: MOUNT.into(), branch: other.into() }
+        Verdict::Push { mount_id: MOUNT.into(), branch: other.into(), forced: false }
     );
     assert_eq!(place.run(&worktree, &["branch", "--show-current"]), other);
     // A merge or a rebase there counts too.

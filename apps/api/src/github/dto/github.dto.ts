@@ -455,8 +455,16 @@ export class RemoteGitRunDto {
   @ApiProperty({ example: { userId: '…', name: 'Alex Morgan' } })
   person: { userId: string; name: string };
 
-  @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it asks." })
+  @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it is Allowed." })
   gitPush: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    enum: ['allowed', 'ask', 'off'],
+    description: "The run's rule for `git_force_push`, with its mode: a push that rewrites the branch follows the stricter of it and `gitPush`. Null: no rule, so it asks.",
+  })
+  gitForcePush: string | null;
 
   @ApiProperty({
     type: Object,

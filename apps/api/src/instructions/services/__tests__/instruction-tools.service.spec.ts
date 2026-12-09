@@ -47,7 +47,8 @@ function setup(options: { role?: 'owner' | 'member'; rules?: Record<string, Tool
     },
   } as unknown as InstructionRequestsService;
   const rules = options.rules ?? {};
-  const runs = { rulesFor: async () => rules } as unknown as RunsService;
+  const notices: unknown[] = [];
+  const runs = { rulesFor: async () => rules, actionDone: (runId: string, notice: unknown) => notices.push({ runId, ...(notice as object) }) } as unknown as RunsService;
   const toolRules = { rulesFor: async () => rules } as unknown as ToolRulesService;
   const approvals = {
     hold: async (input: unknown) => {
@@ -62,7 +63,7 @@ function setup(options: { role?: 'owner' | 'member'; rules?: Record<string, Tool
     : null;
   const caller: InstructionCaller = { actor, agent: { id: 'claude-code', name: 'Claude Code' }, run, team: async () => options.runTeam ?? null, signal: new AbortController().signal };
   const tools = service.for(caller);
-  return { tools, applied, asked, held };
+  return { tools, applied, asked, held, notices };
 }
 
 const body = (result: CallToolResult) => JSON.parse((result.content[0] as { text: string }).text);
@@ -71,12 +72,17 @@ describe('get_instructions', () => {
   it("gives the workspace's, the person's teams' and their own, each saying how it changes", async () => {
     const { tools } = setup();
     const { layers } = (await tools.get({})) as { layers: Array<LayerState & { change: string }> };
+    // Changes run by default (Auto); a member's change to the workspace's own still asks its owners and admins.
     expect(layers.map((one) => [one.scope, one.team?.name ?? null, one.version, one.change])).toEqual([
       ['workspace', null, 3, 'asks'],
-      ['team', 'General', 5, 'asks'],
-      ['team', 'Marketing', 5, 'asks'],
+      ['team', 'General', 5, 'now'],
+      ['team', 'Marketing', 5, 'now'],
       ['personal', null, 0, 'now'],
     ]);
+    const owner = (await setup({ role: 'owner' }).tools.get({ scope: 'workspace' })) as { layers: Array<{ change: string }> };
+    expect(owner.layers.map((one) => one.change)).toEqual(['now']);
+    const strict = (await setup({ rules: { update_instructions: 'ask' } }).tools.get({})) as { layers: Array<{ change: string }> };
+    expect(strict.layers.map((one) => one.change)).toEqual(['asks', 'asks', 'asks', 'now']);
   });
 
   it("keeps a task run to its team's, and says changes are off for a routine's run", async () => {
@@ -120,13 +126,29 @@ describe('update_instructions', () => {
     await expect(off.tools.update({ scope: 'personal', content: 'x', reason: 'y' })).rejects.toThrow('update_instructions is turned off in your rules');
   });
 
+  it("changes a run's team or workspace Guide at once by default, and says so in the run with Undo", async () => {
+    const owner = setup({ role: 'owner', run: {} });
+    expect(body(await owner.tools.update({ scope: 'workspace', content: 'New.', reason: 'Why.' }))).toEqual({ status: 'done', version: 9 });
+    expect(owner.held).toEqual([]);
+    expect(owner.notices).toEqual([
+      { runId: 'run-1', tool: 'update_instructions', text: "Changed the workspace's Guide", path: null, undo: { kind: 'instructions', scope: 'workspace', version: 3 } },
+    ]);
+    const member = setup({ run: {} });
+    expect(body(await member.tools.update({ scope: 'team', team: 'Marketing', content: 'Write for people.', reason: 'Our tone.' }))).toEqual({ status: 'done', version: 9 });
+    expect(member.notices).toEqual([{ runId: 'run-1', tool: 'update_instructions', text: 'Changed the Guide for Marketing', path: '/Marketing/AGENTS.md', undo: null }]);
+    // A person's own instructions are theirs: no line in the run.
+    const personal = setup({ run: {} });
+    await personal.tools.update({ scope: 'personal', content: 'Short answers.', reason: 'Sam likes them.' });
+    expect(personal.notices).toEqual([]);
+  });
+
   it("holds an owner's run for their own card, then applies, or answers the card's refusal", async () => {
-    const { tools, applied, held } = setup({ role: 'owner', run: {} });
+    const { tools, applied, held } = setup({ role: 'owner', run: {}, rules: { update_instructions: 'ask' } });
     expect(body(await tools.update({ scope: 'workspace', content: 'New.', reason: 'Why.' }))).toEqual({ status: 'done', version: 9 });
     expect(held[0]).toMatchObject({ run: { id: 'run-1', startedBy: SAM, agentName: 'Claude Code' }, tool: 'update_instructions' });
     expect(applied).toHaveLength(1);
     const refused: CallToolResult = { isError: true, content: [{ type: 'text', text: 'Sam Taylor said no.' }] };
-    const denied = setup({ role: 'owner', run: {}, held: refused });
+    const denied = setup({ role: 'owner', run: {}, held: refused, rules: { update_instructions: 'ask' } });
     expect(await denied.tools.update({ scope: 'workspace', content: 'New.', reason: 'Why.' })).toBe(refused);
     expect(denied.applied).toEqual([]);
   });

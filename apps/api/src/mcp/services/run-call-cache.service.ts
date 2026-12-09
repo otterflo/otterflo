@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import type { ActionDone } from '../../runs/lib/action-notices.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { RuleChangesService } from '../../tool-rules/services/rule-changes.service.js';
@@ -79,6 +80,20 @@ export class RunCallCache {
     const version = this.changes.version(workspaceId);
     const key = `person:${workspaceId}:${userId}:${mode}`;
     return this.rules.get(key, version) ?? this.rules.set(key, this.runs.rulesFor({ workspaceId, startedBy: userId, mode }), version);
+  }
+
+  /**
+   * Whether a caller in `mode` works in one of the strict modes now (Ask before changes or Accept
+   * edits, after the workspace's cap), where plugin abilities that run by default ask instead.
+   */
+  async isStrict(workspaceId: string, mode: Run['mode'] | null | undefined): Promise<boolean> {
+    const now = await this.runs.modeIn(workspaceId, mode);
+    return now === 'ask_before_changes' || now === 'accept_edits';
+  }
+
+  /** A change the run made, for its "Done · Undo" line (RunsService.actionDone). */
+  actionDone(runId: string, notice: ActionDone): void {
+    this.runs.actionDone(runId, notice);
   }
 
   /** The team a task run works in; null for a chat run. */

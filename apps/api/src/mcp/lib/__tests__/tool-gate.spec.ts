@@ -40,11 +40,16 @@ describe("a run's gate: open_pull_request from its own conversation's branch (co
     expect((await off.gate.check('open_pull_request', false, {}))?.isError).toBe(true);
   });
 
-  it('leaves other tools to their rules: commenting still asks, watching runs', async () => {
-    const { gate: g, held } = gate({}, true);
-    expect(await g.check('comment_on_pull_request', false, {})).toEqual(WAITING);
-    expect(await g.check('watch_pull_request', false, {})).toBeNull();
-    expect(held).toEqual(['comment_on_pull_request']);
+  it("comments on its own branch's pull request with no rule set, and asks for any other; watching runs", async () => {
+    const own = gate({}, true);
+    expect(await own.gate.check('comment_on_pull_request', false, { repo: 'acme/app', number: 12 })).toBeNull();
+    expect(await own.gate.check('watch_pull_request', false, {})).toBeNull();
+    const other = gate({}, false);
+    expect(await other.gate.check('comment_on_pull_request', false, { repo: 'acme/app', number: 7 })).toEqual(WAITING);
+    expect(other.held).toEqual(['comment_on_pull_request']);
+    // Ask before changes writes its Ask out, so its own pull request asks too, as before Auto.
+    const strict = gate({ comment_on_pull_request: 'ask' }, true);
+    expect(await strict.gate.check('comment_on_pull_request', false, { number: 12 })).toEqual(WAITING);
   });
 });
 
@@ -91,7 +96,7 @@ describe("a run's gate: calls whose rule isn't their tool's plain rule (contract
       if (tool === 'write_file' && args.path === '/My files/plans/Launch.md') return { rule: 'allowed' };
       return null;
     };
-    const { gate: g, held } = ruled({}, rules);
+    const { gate: g, held } = ruled({ write_file: 'ask' }, rules);
     expect(await g.check('message_helper', false, { helper: 'DEV-13' })).toEqual(WAITING);
     expect(await g.check('write_file', false, { path: '/My files/plans/Launch.md' })).toBeNull();
     expect(await g.check('write_file', false, { path: '/General/notes.md' })).toEqual(WAITING);
@@ -119,7 +124,7 @@ describe("a run's gate: calls whose rule isn't their tool's plain rule (contract
     };
     const gate = new RunToolGate({
       run: { id: 'r-1', workspaceId: 'w-1', startedBy: 'u-1', agentName: 'Claude Code', harness: 'claude-code' },
-      rules: {},
+      rules: { start_helpers: 'ask' },
       approvals: approvals as never,
       signal: new AbortController().signal,
       onAnswered: (tool, args, answered) => heard.push([tool, args, answered]),

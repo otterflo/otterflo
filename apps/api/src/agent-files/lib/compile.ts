@@ -149,6 +149,31 @@ const section = (title: string, body: string) => `## ${title}\n\n${body.trim()}`
 /** The map's own heading becomes the section's. */
 const mapBody = (map: string) => map.replace(/^# Workspace map\n+/, '').trim();
 
+/**
+ * The instruction layers as AGENTS.md carries them, in order, each within its budget: the
+ * workspace's, the teams', the person's own. Empty layers are left out. The built-in agent's
+ * `guide` is these same sections (compileGuide).
+ */
+export function instructionSections(instructions: InstructionSet): string[] {
+  const { workspace, teams, personal } = instructions;
+  const out: string[] = [];
+  if (workspace?.trim()) out.push(section('Instructions for every agent', cut(workspace, BUDGETS.workspace, '… (the rest: get_instructions with scope workspace)')));
+  const teamParts = teamSections(teams);
+  if (teamParts.length) out.push(`## Your teams' instructions\n\n${teamParts.join('\n\n')}`);
+  if (personal?.trim()) out.push(section('Your own instructions', cut(personal, BUDGETS.personal, '… (the rest: get_instructions with scope personal)')));
+  return out;
+}
+
+/**
+ * The built-in agent's `guide` (contracts/builtin-agent.md, "Run file"): the instruction sections
+ * of the run's AGENTS.md, by the same code, without the folder note and Your access, which
+ * describe a sandbox the built-in agent doesn't have. Null when every layer is empty.
+ */
+export function compileGuide(instructions: InstructionSet): string | null {
+  const sections = instructionSections(instructions);
+  return sections.length ? `${sections.join('\n\n')}\n` : null;
+}
+
 /** AGENTS.md, CLAUDE.md and, when the map doesn't fit, .otterflo/MAP.md. */
 export function compileAgentFiles(input: CompileInput): AgentFile[] {
   const top = [MARKER, `# ${input.workspaceName}`, '', headerText(input)].join('\n');
@@ -156,12 +181,8 @@ export function compileAgentFiles(input: CompileInput): AgentFile[] {
     top,
     section('How this folder works', cut(folderNote(input.workspaceName, input.for), BUDGETS.note, '…')),
     section('Your access', cut(input.access, BUDGETS.access, '… (more with workspace_map, list_sources and list_plugins)')),
+    ...instructionSections(input.instructions),
   ];
-  const { workspace, teams, personal } = input.instructions;
-  if (workspace?.trim()) parts.push(section('Instructions for every agent', cut(workspace, BUDGETS.workspace, '… (the rest: get_instructions with scope workspace)')));
-  const teamParts = teamSections(teams);
-  if (teamParts.length) parts.push(`## Your teams' instructions\n\n${teamParts.join('\n\n')}`);
-  if (personal?.trim()) parts.push(section('Your own instructions', cut(personal, BUDGETS.personal, '… (the rest: get_instructions with scope personal)')));
 
   // What Otterflo remembers, after the instructions and before the map.
   const memory = memorySection(input.memories, BUDGETS.memories);

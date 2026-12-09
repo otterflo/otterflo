@@ -49,6 +49,7 @@ import { AgentTile } from "./task-bits";
 import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
 import { type PlanLimit, planLimitLine } from "@/features/machines/plan-limit";
 import { TaskAgentsCard } from "@/features/swarms/agents-card";
+import { DoneLine } from "@/features/runs/done-line";
 import { SummaryText } from "@/features/runs/summary-text";
 
 /*
@@ -239,6 +240,11 @@ export function RunCard({
               </div>
             ))
           : null}
+
+        {/* What it did on its own that can be undone: Undo is for the person it works for, as cards are. */}
+        {(live?.done ?? []).map((action) => (
+          <DoneLine key={`done-${action.seq}`} action={action} canUndo={forMe} className="pl-7" />
+        ))}
 
         {current && state.status === "running" ? (
           <Line icon={<HalftoneSea state="working" size="glyph" />} className="text-tint-foreground">

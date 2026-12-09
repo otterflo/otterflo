@@ -33,6 +33,7 @@ import { DocumentToolsService } from '../../documents/services/document-tools.se
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, notFound, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { DEFAULT_RUN_MODE } from '../../runs/lib/run-types.js';
 import type { SearchToolset } from '../../search/lib/mcp-tools.js';
 import { SearchToolsFactory } from '../../search/services/search-tools.js';
 import { SourceToolsService } from '../../sources/services/source-tools.service.js';
@@ -461,6 +462,8 @@ export class McpController {
           // A run's rule, or a local session's person's; with neither (a key listing tools), allowed.
           toolRule: async () =>
             run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('run_plugin_api', local.rules, false) : 'allowed',
+          // In Ask before changes and Accept edits, drafts and organizing ask too, as every change did before Auto.
+          strict: async () => this.runCache.isStrict(actor.apiKey!.workspaceId, run ? (await run()).mode : (actor.connection?.mode ?? DEFAULT_RUN_MODE)),
           held: run
             ? async () => {
                 const record = await run();
@@ -538,7 +541,7 @@ export class McpController {
       agent: { id: agent.id, name: agent.name, device: connection?.device ?? null },
       holdSeconds: localHoldSeconds(connection ? connection.agent.id : null, !connection, this.approvals.timeoutSeconds),
     };
-    const rules = await this.runCache.rulesForPerson(workspaceId, actor.userId, connection?.mode ?? 'ask_before_changes');
+    const rules = await this.runCache.rulesForPerson(workspaceId, actor.userId, connection?.mode ?? DEFAULT_RUN_MODE);
     // The card's page names the workspace by its address: read only for a client that opens links.
     const slug =
       era === 'modern' && meta.url
@@ -636,8 +639,9 @@ export class McpController {
       rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
       signal,
-      // open_pull_request runs from the run's own task's or chat's branch (contracts/github.md, "The push rule").
-      ownBranch: (_tool, args) => this.githubTools.isOwnBranch(run, args),
+      // open_pull_request runs from the run's own task's or chat's branch, and comment_on_pull_request on
+      // that branch's pull request (contracts/github.md, "The push rule").
+      ownBranch: (tool, args) => (tool === 'comment_on_pull_request' ? this.githubTools.isOwnPullRequest(run, args) : this.githubTools.isOwnBranch(run, args)),
       ...(callRules ? { callRules } : {}),
       ...(onAnswered ? { onAnswered } : {}),
     });
@@ -804,6 +808,8 @@ export class McpController {
     if (links) files.links = links;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
     if (record) files.seesImages = seesImages(record.model);
+    // A run's restore says so in the run, with Undo ("Done · Undo", contracts/agent-runs.md, "Events").
+    if (record) files.onDone = (notice) => this.runCache.actionDone(record.id, notice);
     // A chat run reads and writes its standing-lead plan file in its person's My files, that one file only (contracts/agent-swarms.md, "A lead that stays").
     if (run && plan && record?.kind === 'chat') this.withPlanFile(files, plan, actor, run);
     // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and
@@ -941,7 +947,11 @@ export class McpController {
   ): TaskToolset {
     const workspaceId = actor.apiKey!.workspaceId;
     const tools = this.taskTools.for(actor, agent, workspaceId, links, storage);
-    return actor.run ? teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId)) : tools;
+    if (!actor.run) return tools;
+    // A run's task made or changed says so in the run, with Undo ("Done · Undo", contracts/agent-runs.md, "Events").
+    const runId = actor.run.id;
+    tools.onDone = (notice) => this.runCache.actionDone(runId, notice);
+    return teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId));
   }
 }
 

@@ -189,11 +189,19 @@ export function budgetOptions(current: RunBudget | null | undefined): RunBudget[
 
 // Run modes and tool rules --------------------------------------------------------------------
 
+/** The modes from least to most a run may do without asking: the workspace's cap compares by this order. */
 export const RUN_MODES: readonly { value: RunMode; label: string }[] = [
   { value: "ask_before_changes", label: "Ask before changes" },
   { value: "accept_edits", label: "Accept edits" },
+  { value: "auto", label: "Auto" },
   { value: "full_access", label: "Full access" },
 ];
+
+/** The mode runs start in unless someone picks another (contracts/agent-runs.md, "Run modes"). */
+export const DEFAULT_RUN_MODE: RunMode = "auto";
+
+/** What the default mode does, for the page that says runs start in it. */
+export const DEFAULT_RUN_MODE_TEXT = "Changes you can undo run on their own. Deleting, sending, spending and sharing access ask first.";
 
 export const RULE_OPTIONS: readonly { value: ToolRuleValue; label: string }[] = [
   { value: "allowed", label: "Allowed" },

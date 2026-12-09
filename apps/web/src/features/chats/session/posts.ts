@@ -238,6 +238,8 @@ export function sessionLog(state: RunState, agentName: string): string {
       }
     } else if (block.kind === "follow_up") {
       lines.push(`${followUpAuthor(block.from)}${block.mode === "interrupt" ? " (cut in)" : ""}:`, ...block.text.trim().split("\n").map((line) => `> ${line}`));
+    } else if (block.kind === "done") {
+      lines.push(`- done: ${block.action.text}`);
     } else {
       const approval = state.approvals[block.approvalId];
       if (approval) {

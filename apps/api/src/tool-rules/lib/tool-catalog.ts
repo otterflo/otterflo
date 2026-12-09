@@ -46,7 +46,7 @@ export interface ToolInfo {
   title: string;
   /** `otterflo`: the Otterflo MCP server. `sandbox`: a coding agent's own tool, in its sandbox. */
   source: 'otterflo' | 'sandbox';
-  /** Tools that only read run by default; every other tool asks. */
+  /** Tools that only read (MCP `readOnlyHint`). They run by default; so do the tools in ALLOW_BY_DEFAULT. */
   readOnly: boolean;
   /** Set when the tool has no rule of its own and follows another tool's rule instead. */
   follows?: string;
@@ -93,11 +93,14 @@ export const SANDBOX_TOOLS: readonly ToolInfo[] = [
   // A push of a conversation's own branch, through the runner's git proxy or a Mac's own git
   // (contracts/agent-runs.md, "Git proxy"): Allowed by default (ALLOW_BY_DEFAULT).
   { tool: 'git_push', title: 'Push to GitHub', source: 'sandbox', readOnly: false, group: 'git' },
+  // A push that rewrites the conversation's branch (not a fast-forward): the commits it drops leave
+  // the branch on GitHub, so it asks by default. Such a push follows the stricter of this and git_push.
+  { tool: 'git_force_push', title: 'Rewrite a pushed branch', source: 'sandbox', readOnly: false, group: 'git' },
 ];
 
 /**
  * The data source tools (src/sources/lib/source-tools.ts, contracts/data-sources.md), served by
- * the same MCP server. All three only read; `query_source` still asks by default (ASK_BY_DEFAULT).
+ * the same MCP server. All three only read, and run by default: masking and audiences apply.
  */
 export const SOURCE_TOOLS: readonly ToolInfo[] = [
   { tool: 'list_sources', title: 'List data sources', source: 'otterflo', readOnly: true, group: 'data' },
@@ -107,7 +110,8 @@ export const SOURCE_TOOLS: readonly ToolInfo[] = [
 
 /**
  * The routines tools (src/routines/lib/routine-tools.ts, contracts/routines.md), served
- * by the same MCP server. Listing only reads; making and changing a routine asks by default.
+ * by the same MCP server. Listing only reads; making, changing and pausing a routine run by
+ * default (ALLOW_BY_DEFAULT): a routine runs at most in its maker's mode, and spend guards hold.
  */
 export const ROUTINE_TOOLS: readonly ToolInfo[] = [
   { tool: 'list_routines', title: 'List routines', source: 'otterflo', readOnly: true, group: 'routines' },
@@ -117,8 +121,10 @@ export const ROUTINE_TOOLS: readonly ToolInfo[] = [
 
 /**
  * The instruction tools (src/instructions/lib/instruction-tools.ts, contracts/agents-anywhere.md,
- * "Instructions"), served by the same MCP server. Reading runs; changing asks by default, and a
- * person's own instructions change at once whatever the rule (unless it is Off).
+ * "Instructions"), served by the same MCP server. Reading runs; changing runs by default
+ * (ALLOW_BY_DEFAULT), each layer keeping its versions, so a run says "Changed the Guide · Undo".
+ * A member's change to the workspace's own is a request an owner or admin approves, whatever the
+ * rule, and a person's own instructions change at once whatever the rule (unless it is Off).
  */
 export const INSTRUCTION_TOOLS: readonly ToolInfo[] = [
   { tool: 'get_instructions', title: 'Get instructions', source: 'otterflo', readOnly: true, group: 'read' },
@@ -183,7 +189,7 @@ export const DESIGN_TOOLS: readonly ToolInfo[] = [
 /**
  * The document tools (src/documents/lib/document-tools.ts, contracts/documents.md), served by the
  * same MCP server. read_document only reads; convert_document saves a file, so it is in the write
- * group and asks by default, like write_file.
+ * group and runs by default, like write_file.
  */
 export const DOCUMENT_TOOLS: readonly ToolInfo[] = [
   { tool: 'read_document', title: 'Read a document', source: 'otterflo', readOnly: true, group: 'read' },
@@ -211,8 +217,8 @@ export const PLUGIN_TOOLS: readonly ToolInfo[] = [
 
 /**
  * The GitHub tools (src/github/lib/mcp-tools.ts, contracts/agents-anywhere.md, "GitHub tools"), for
- * every caller: three reads, allowed by default; commenting on a pull request asks; opening one
- * asks, except from the caller's own conversation's branch (OWN_BRANCH_TOOLS); watching one runs.
+ * every caller: three reads, allowed by default; opening a pull request and commenting on one ask,
+ * except for the caller's own conversation's branch and its pull request (OWN_BRANCH_TOOLS); watching one runs.
  */
 export const GITHUB_TOOLS: readonly ToolInfo[] = [
   { tool: 'list_pull_requests', title: 'List pull requests', source: 'otterflo', readOnly: true, group: 'read' },
@@ -247,10 +253,11 @@ export const CHAT_TOOLS: readonly ToolInfo[] = [
 
 /**
  * The helper tools (src/swarms/lib/helper-tools.ts, contracts/agent-swarms.md, "The MCP tools"), for
- * runs that may lead and for local sessions. Starting asks by default (money, sandbox time and tasks
- * the team sees; Accept edits doesn't cover it, Full access does), and some starts always ask (the
- * gate's forced asks). Reading runs; messaging and stopping the caller's own helpers run by default
- * (ALLOW_BY_DEFAULT): a message to a helper that ended starts a run, so it follows `start_helpers`.
+ * runs that may lead and for local sessions. Starting runs by default (ALLOW_BY_DEFAULT): helpers
+ * spend slices of the lead's own budget, and the spend guards stop them at their caps. Some starts
+ * always ask (the gate's forced asks: a person's own plan, a private chat's context). Reading runs;
+ * messaging and stopping the caller's own helpers run by default: a message to a helper that ended
+ * starts a run, so it follows `start_helpers`.
  */
 export const HELPER_TOOLS: readonly ToolInfo[] = [
   { tool: 'start_helpers', title: 'Start agents', source: 'otterflo', readOnly: false, group: 'helpers' },
@@ -304,11 +311,45 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
 ];
 
 /**
+ * Tools that change something but became Auto on 2026-12-08 (contracts/agent-runs.md, "Run modes"):
+ * each can be undone after the fact (a version, a restore, a revert) or is held by the spend
+ * guards. They run when no rule is set; Ask before changes and Accept edits make them ask again
+ * as they did before (`rulesForMode`), and the data migration of that day moved rules saved at
+ * the old default (1796605000000-AutoByDefault). `comment_on_pull_request` runs on the
+ * conversation's own pull request only (OWN_BRANCH_TOOLS).
+ */
+export const AUTO_BY_DEFAULT: readonly string[] = [
+  // Every save is a new version, kept or rewound afterwards.
+  'write_file',
+  'convert_document',
+  // A restore is a new version too: the replaced one stays, and the run says "Restored … · Undo".
+  'restore_version',
+  // A task is a versioned file: "Created DEV-14 · Undo", "Moved DEV-12 to Done · Undo".
+  'create_task',
+  'update_task',
+  // The sandbox is disposable: files save back as versions, deletes are never applied.
+  'shell',
+  'edit',
+  // Reads only; masking and audiences apply whatever the rule.
+  'query_source',
+  // Within the lead's own budget and the spend guards' caps.
+  'start_helpers',
+  // A routine runs at most in its maker's mode, and can be paused or deleted.
+  'create_routine',
+  'update_routine',
+  // Each layer keeps its versions: "Changed the Guide · Undo".
+  'update_instructions',
+  'comment_on_pull_request',
+];
+
+/**
  * Tools that change something but run when no rule is set: post_message writes only to the run's
- * own chat or task, and the design group's tools are kept or rewound like any agent edit
- * (contracts/design.md). A workspace or a person can set them to Ask or Off.
+ * own chat or task, the design group's tools are kept or rewound like any agent edit
+ * (contracts/design.md), and the tools that became Auto (AUTO_BY_DEFAULT). A workspace or a
+ * person can set them to Ask or Off.
  */
 export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
+  ...AUTO_BY_DEFAULT.filter((tool) => tool !== 'comment_on_pull_request'),
   'post_message',
   // The button is the person's own ask (contracts/agent-runs.md, "Fix with agent").
   'fix_file',
@@ -335,15 +376,10 @@ export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
 /**
  * Tools that ask when no rule is set, except for the caller's own conversation's branch, where
  * they run: opening a pull request from a task run's task branch or a chat run's chat branch
- * (contracts/github.md, "The push rule"). The MCP server's gate decides per call (RunToolGate).
+ * (contracts/github.md, "The push rule"), and commenting on that branch's pull request. The MCP
+ * server's gate decides per call (RunToolGate).
  */
-export const OWN_BRANCH_TOOLS: ReadonlySet<string> = new Set(['open_pull_request']);
-
-/**
- * Tools that only read but ask when no rule is set: a query sends rows of the workspace's data to
- * the agent's model provider. A workspace or a person can set them to Allowed.
- */
-export const ASK_BY_DEFAULT: ReadonlySet<string> = new Set(['query_source']);
+export const OWN_BRANCH_TOOLS: ReadonlySet<string> = new Set(['open_pull_request', 'comment_on_pull_request']);
 
 /**
  * Tools whose rule can only be Allowed or Off: a sandbox can't ask before each connection. With no
@@ -377,11 +413,21 @@ export function rulesTaken(tool: string): ToolRuleValue[] {
   return NO_ASK_TOOLS.has(tool) || BUTTON_TOOLS.has(tool) ? ['allowed', 'off'] : [...ALL_RULES];
 }
 
+/**
+ * Where a run's agent works, for the tools whose default depends on it: `sandbox` (Otterflo's
+ * sandboxes, a server's or a person's cloud machine) or `mac` (a person's own Mac, with no sandbox
+ * of Otterflo's, where commands run on the real machine as the person).
+ */
+export type RunPlace = 'sandbox' | 'mac';
+
+/** Tools that ask by default on a person's Mac, though they run in a sandbox: nothing there undoes them. */
+export const MAC_ASK_BY_DEFAULT: ReadonlySet<string> = new Set(['shell']);
+
 /** The rule a tool follows with no rule of its own and no `*` rule. */
-export function defaultRule(tool: string, readOnly: boolean): ToolRuleValue {
+export function defaultRule(tool: string, readOnly: boolean, place: RunPlace = 'sandbox'): ToolRuleValue {
   if (NO_ASK_TOOLS.has(tool)) return 'off';
   if (ASK_ONLY_TOOLS.has(tool)) return 'ask';
-  if (ASK_BY_DEFAULT.has(tool)) return 'ask';
+  if (place === 'mac' && MAC_ASK_BY_DEFAULT.has(tool)) return 'ask';
   if (ALLOW_BY_DEFAULT.has(tool)) return 'allowed';
   return readOnly ? 'allowed' : 'ask';
 }
@@ -422,16 +468,38 @@ export function settleNoAskTools(rules: Record<string, ToolRuleValue>): Record<s
 }
 
 /**
- * The rule for a tool call: the tool's own rule, else the workspace's `*` rule, else the default,
- * where tools that only read (MCP `readOnlyHint`) are allowed, webfetch is off and every other
- * tool asks. The runner decides the same way for a coding agent's own tools; runs get
- * webfetch settled in their rules (settleNoAskTools), so no one falls back to Ask for it.
+ * The rule for a tool call: the tool's own rule, else the workspace's `*` rule, else the default
+ * (defaultRule). Runs get every sandbox tool's rule written out (writeSandboxRules), so the runner
+ * and a Mac never fall back on their own copies of these defaults.
  */
-export function ruleForTool(tool: string, rules: Record<string, ToolRuleValue>, readOnly: boolean): ToolRuleValue {
-  const rule = rules[tool] ?? rules['*'] ?? defaultRule(tool, readOnly);
+export function ruleForTool(tool: string, rules: Record<string, ToolRuleValue>, readOnly: boolean, place: RunPlace = 'sandbox'): ToolRuleValue {
+  const rule = rules[tool] ?? rules['*'] ?? defaultRule(tool, readOnly, place);
   // webfetch never asks: Ask means Off for it. use_secret is never Allowed: Allowed means Ask for it.
   if (ASK_ONLY_TOOLS.has(tool) && rule === 'allowed') return 'ask';
   // A button is the person's ask already: Ask means Allowed for it.
   if (BUTTON_TOOLS.has(tool) && rule === 'ask') return 'allowed';
   return NO_ASK_TOOLS.has(tool) && rule === 'ask' ? 'off' : rule;
+}
+
+/**
+ * The rules a run gets with every sandbox tool's rule written out (contracts/agent-runs.md, "Rule
+ * keys"): `shell`, `edit`, `read`, `webfetch`, `git_push` and `git_force_push`, from their own
+ * rule, the `*` rule or the default for the run's place. The tools that follow `read` (glob, grep,
+ * skill) are left to follow it. So the runner and a Mac decide by what the API sent, never by
+ * their own fallback, and an older runner can't keep asking where the API's default changed.
+ */
+export function writeSandboxRules(rules: Record<string, ToolRuleValue>, place: RunPlace = 'sandbox'): Record<string, ToolRuleValue> {
+  const written = { ...rules };
+  for (const tool of SANDBOX_TOOLS) {
+    if (tool.follows) continue;
+    written[tool.tool] = ruleForTool(tool.tool, rules, tool.readOnly, place);
+  }
+  return written;
+}
+
+const STRICTNESS: Record<ToolRuleValue, number> = { allowed: 0, ask: 1, off: 2 };
+
+/** The stricter of two rules: Off over Ask over Allowed. */
+export function stricterRule(a: ToolRuleValue, b: ToolRuleValue): ToolRuleValue {
+  return STRICTNESS[a] >= STRICTNESS[b] ? a : b;
 }

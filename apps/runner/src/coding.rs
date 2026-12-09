@@ -2458,6 +2458,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "workspace": { "id": "w", "name": "Acme" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "approvalTimeoutSeconds": 300,
+            "guide": "## Instructions for every agent\n\nWrite in American English.\n",
             "workspaceMap": "# Workspace map\n\n- /Marketing/ · team Marketing (MKT)\n",
             "swarm": { "role": "lead", "depth": 0, "canStartHelpers": true },
         });
@@ -2507,6 +2508,12 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 .contains("/Marketing/")
         );
         assert!(run.workspace_map.is_none());
+        // The workspace's guide: the instruction sections coding agents read in their AGENTS.md
+        // (contracts/builtin-agent.md, "Run file").
+        assert_eq!(
+            file["guide"],
+            "## Instructions for every agent\n\nWrite in American English.\n"
+        );
         // Google through the proxy, as Chat Completions, with the run's token.
         let model = &file["model"];
         assert_eq!(

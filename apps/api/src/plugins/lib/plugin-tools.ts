@@ -37,7 +37,7 @@ export function registerPluginTools(server: McpServer, toolset: () => PluginTool
       title: 'List plugins',
       description:
         'The accounts, databases and repos this run can use, and how: run_plugin_api for app accounts (email, chat, social, ads, analytics, commerce), ' +
-        'query_source for databases, a git checkout for repos. Each account says what agents may do with it: reads run, changes ask a person first.',
+        'query_source for databases, a git checkout for repos. Each account says what agents may do with it: reads, drafts and organizing run, other changes ask a person first.',
       inputSchema: {
         kind: z.enum(['account', 'database', 'github']).optional(),
         provider: z.string().min(1).max(40).optional().describe('Such as notion, imap, postgres'),

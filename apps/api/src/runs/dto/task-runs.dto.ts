@@ -76,9 +76,10 @@ export class StartTaskRunDto {
 
   @ApiPropertyOptional({
     enum: RUN_MODES,
-    default: 'ask_before_changes',
+    default: 'auto',
     description:
-      'Ask before changes: the tool rules as they are. Accept edits: file and task edits run without asking. ' +
+      'Auto (the default, lowered to the workspace\'s highest mode): changes that can be undone run, and deleting, sending, spending and access changes ask. ' +
+      'Ask before changes: every change asks. Accept edits: file, task and code edits run; other changes ask. ' +
       'Full access: nothing asks. Tools that are Off stay off in every mode.',
   })
   @IsOptional()
@@ -116,7 +117,7 @@ export class StartTaskRunsDto {
   @Matches(AGENT_ID_PATTERN, { message: 'agent must be an agent id such as otterflo' })
   agent?: string;
 
-  @ApiPropertyOptional({ enum: RUN_MODES, default: 'ask_before_changes' })
+  @ApiPropertyOptional({ enum: RUN_MODES, default: 'auto' })
   @IsOptional()
   @IsIn(RUN_MODES)
   mode?: RunMode;

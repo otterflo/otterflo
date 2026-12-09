@@ -28,6 +28,7 @@ import {
   PencilEdit02Icon,
   RepeatIcon,
   Shield01Icon,
+  MagicWand01Icon,
   Wallet01Icon,
   FlashIcon,
 } from "@otterflo/ui/lib/icons";
@@ -40,7 +41,7 @@ import { at, idFromSlug } from "@/lib/links";
 import type { AgentSettings } from "@/features/settings/api";
 import { budgetsQuery } from "@/features/spend/api";
 import { formatCents, monthLabel } from "@/features/spend/money";
-import { modeAllowed, pickerAgents, RUN_MODES, runModeHints, runModeLabels, type PickerAgent } from "@/features/tasks/picker-state";
+import { modeAllowed, pickerAgents, RUN_MODES, runModeDescriptions, runModeLabels, type PickerAgent } from "@/features/tasks/picker-state";
 import { useRunners } from "@/features/runners/api";
 import { runnerIdOf, settleWhere, whereOptions, type WhereOption } from "@/features/runners/where";
 import { showsWhere, WhereSelect } from "@/features/runners/where-picker";
@@ -465,7 +466,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
 
             <Section title="Limits">
               <div className="flex flex-col rounded-lg border border-border">
-                <LimitRow title="Mode" note={runModeHints[draft.mode]}>
+                <LimitRow title="Mode" note={runModeDescriptions[draft.mode]}>
                   <Segmented
                     label="Mode"
                     value={draft.mode}
@@ -474,7 +475,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                       value: mode,
                       label: (
                         <>
-                          <HugeiconsIcon icon={mode === "ask_before_changes" ? Shield01Icon : mode === "accept_edits" ? PencilEdit02Icon : FlashIcon} strokeWidth={1.75} />
+                          <HugeiconsIcon icon={mode === "ask_before_changes" ? Shield01Icon : mode === "accept_edits" ? PencilEdit02Icon : mode === "auto" ? MagicWand01Icon : FlashIcon} strokeWidth={1.75} />
                           {runModeLabels[mode]}
                         </>
                       ),

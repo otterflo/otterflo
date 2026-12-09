@@ -15,6 +15,7 @@ import type { Approval, PersonRef, PlanEntry, Run } from "./run-types";
 import { workingText } from "./working-words";
 import { isMacRun, macPlanText } from "@/features/runners/macs";
 import { planName } from "@/features/run-locations/words";
+import type { DoneAction } from "@/features/runs/done-actions";
 
 /*
  * One work line between the agent's messages (the approved chat flow): every step, thought and
@@ -56,7 +57,9 @@ export type RunPiece =
   | { kind: "work"; key: string; line: WorkLine }
   | { kind: "text"; key: string; block: Extract<RunBlock, { kind: "text" }> }
   /** A card that waits for an answer, or one hidden from the reader: it stands on its own. */
-  | { kind: "approval"; key: string; approvalId: string };
+  | { kind: "approval"; key: string; approvalId: string }
+  /** Something the agent did on its own that can be undone (`action.done`): its own line below its work line, with Undo. */
+  | { kind: "done"; key: string; action: DoneAction };
 
 type Entry =
   | { kind: "thought"; thought: ThoughtBlock }
@@ -78,6 +81,7 @@ export function runPieces(state: RunState): RunPiece[] {
   const pieces: RunPiece[] = [];
   let entries: Entry[] = [];
   let standing: Approval[] = [];
+  let done: Array<Extract<RunBlock, { kind: "done" }>> = [];
   let key: string | null = null;
   const heldStep = new Map(Object.entries(state.stepApproval).map(([stepId, approvalId]) => [approvalId, stepId]));
 
@@ -87,8 +91,10 @@ export function runPieces(state: RunState): RunPiece[] {
       pieces.push({ kind: "work", key: lineKey, line: lineOf(lineKey, entries, live, standing, state) });
     }
     for (const approval of standing) pieces.push({ kind: "approval", key: `approval-${approval.id}`, approvalId: approval.id });
+    for (const block of done) pieces.push({ kind: "done", key: block.key, action: block.action });
     entries = [];
     standing = [];
+    done = [];
     key = null;
   };
 
@@ -102,6 +108,11 @@ export function runPieces(state: RunState): RunPiece[] {
     }
     // A lead's message to an agent it started shows in that agent's session, not in a chat's lines.
     if (block.kind === "follow_up") continue;
+    // What it did on its own stands below the line it did it in, never folded into it.
+    if (block.kind === "done") {
+      done.push(block);
+      continue;
+    }
     key ??= `work-${block.key}`;
     if (block.kind === "thought") {
       entries.push({ kind: "thought", thought: block });

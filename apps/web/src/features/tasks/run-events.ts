@@ -7,6 +7,7 @@ import { placeAfterEvent } from "@/features/run-locations/place-events";
 import type { RunLocationFields } from "@/features/run-locations/types";
 import type { Approval, Run, RunStatus } from "./types";
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
+import { parseDoneAction, withDoneAction, type DoneAction } from "@/features/runs/done-actions";
 
 /*
  * A run's server-sent events (contracts/agent-runs.md, "Events"), folded into what the run
@@ -35,6 +36,8 @@ export interface RunView {
   run: Run | null;
   steps: RunStep[];
   approvals: RunApproval[];
+  /** What the agent did on its own that can be undone (`action.done`), in order. */
+  done: DoneAction[];
   /** The text since the last completed message, while it streams. */
   streaming: string;
   /** The agent is thinking (`thought.delta`), and has done nothing else since. */
@@ -65,6 +68,7 @@ export const emptyRunView: RunView = {
   run: null,
   steps: [],
   approvals: [],
+  done: [],
   streaming: "",
   thinking: false,
   plan: null,
@@ -99,6 +103,8 @@ export const RUN_EVENT_TYPES = [
   // A lead waiting for the agents it started, and woken again (contracts/agent-swarms.md).
   "run.waiting_helpers",
   "run.woken",
+  // What the agent did on its own that can be undone (features/runs/done-actions.ts).
+  "action.done",
 ] as const;
 
 /** The agent doing something else, which ends its thinking. */
@@ -200,6 +206,10 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       return rank(next.status) === 2 ? next : { ...next, status: WAITING_HELPERS };
     case "run.woken":
       return next.status === WAITING_HELPERS ? { ...next, status: "queued" } : next;
+    case "action.done": {
+      const action = seq === null ? null : parseDoneAction(seq, data);
+      return action ? { ...next, done: withDoneAction(next.done, action) } : next;
+    }
     case "message.delta":
       return { ...next, status: working, streaming: next.streaming + (text(data.text) ?? "") };
     case "message.completed":

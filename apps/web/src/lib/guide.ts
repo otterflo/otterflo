@@ -16,6 +16,7 @@ export const GUIDE_PAGES = [
   "icons-and-designs",
   "sharing",
   "teamspace-plugins",
+  "agent-rules",
   "connect-claude-code",
   "mac-app",
   "runner",

@@ -8,7 +8,10 @@
 //! with a query and an action: `websearch`, not `grep`.
 //!
 //! On a Mac, Otterflo's own MCP tools are always allowed here: the MCP server applies the run's
-//! rules to them itself. Everything else follows the run's rules, with the runner's defaults.
+//! rules to them itself. Everything else follows the run's rules. With nothing set, a tool that
+//! only reads runs and anything else asks: there is no sandbox on a Mac, so commands and edits
+//! outside Otterflo's places ask (the API writes `shell: ask` for a Mac's runs). Edits inside the
+//! drive or the conversation's worktree follow the context's `driveEdits` instead (`EditPlace`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -25,6 +28,39 @@ pub enum Rule {
     Off,
 }
 
+impl Rule {
+    /// A rule as the context writes it: `allowed`, `ask` or `off`.
+    pub fn parse(value: &Value) -> Option<Rule> {
+        match value.as_str()? {
+            "allowed" => Some(Rule::Allowed),
+            "ask" => Some(Rule::Ask),
+            "off" => Some(Rule::Off),
+            _ => None,
+        }
+    }
+
+    /// The stricter of two rules: Off, then Ask, then Allowed.
+    pub fn stricter(self, other: Rule) -> Rule {
+        match (self, other) {
+            (Rule::Off, _) | (_, Rule::Off) => Rule::Off,
+            (Rule::Ask, _) | (_, Rule::Ask) => Rule::Ask,
+            _ => Rule::Allowed,
+        }
+    }
+}
+
+/// Where an edit lands on the Mac, for its rule and its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditPlace {
+    /// Under the workspace's roots on this Mac (a drive's, or a workspace folder's), outside the
+    /// app's own `.otterflo` folder: synced as versions, which can be rewound.
+    Drive,
+    /// In the conversation's own worktree: on the conversation's branch, reviewed at its pull request.
+    Worktree,
+    /// Anywhere else, or somewhere the call doesn't say: outside Otterflo, which can't undo it.
+    Elsewhere,
+}
+
 /// The run's rules by tool name (the context's `rules`), with `*` as the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules(HashMap<String, Rule>);
@@ -35,12 +71,7 @@ impl Rules {
         let mut rules = HashMap::new();
         if let Some(object) = value.as_object() {
             for (key, value) in object {
-                let rule = match value.as_str() {
-                    Some("allowed") => Rule::Allowed,
-                    Some("ask") => Rule::Ask,
-                    Some("off") => Rule::Off,
-                    _ => continue,
-                };
+                let Some(rule) = Rule::parse(value) else { continue };
                 rules.insert(key.clone(), rule);
             }
         }
@@ -49,6 +80,18 @@ impl Rules {
 
     fn get(&self, key: &str) -> Option<Rule> {
         self.0.get(key).copied()
+    }
+
+    /// The rules and their keys, in no order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, Rule)> {
+        self.0.iter().map(|(key, rule)| (key.as_str(), *rule))
+    }
+
+    /// The rule `git_force_push`, for a push that rewrites the conversation's branch: its own when
+    /// the run has one; else `*`; else Ask. A rewrite follows the stricter of it and `git_push`
+    /// (`repos::push_rule`).
+    pub fn git_force_push(&self) -> Rule {
+        self.get("git_force_push").or_else(|| self.get("*")).unwrap_or(Rule::Ask)
     }
 
     /// The rule `git_push`: its own when the run has one; else Allowed (decided 2026-12-03: the
@@ -341,12 +384,20 @@ fn host(url: &str) -> String {
 }
 
 /// A card's one plain sentence: what the tool does here, on the person's own Mac, with `agent`
-/// ("Claude Code", "Codex").
-pub fn details(tool: &ToolRef, call: &Value, device: &str, agent: &str) -> String {
+/// ("Claude Code", "Codex"). An edit's says what happens by where it lands (`place`).
+pub fn details(tool: &ToolRef, call: &Value, device: &str, agent: &str, place: EditPlace) -> String {
     let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    let forced = input.get("forced").and_then(Value::as_bool) == Some(true);
     let sentence = match (tool.server.as_str(), tool.rule_key.as_str()) {
         ("sandbox", "shell") => format!("It runs on {device}, in the run's folder, as you."),
-        ("sandbox", "edit") => format!("It changes files on {device}. Otterflo syncs the change, and you can rewind it."),
+        ("sandbox", "edit") => match place {
+            EditPlace::Drive => format!("It changes files on {device} in the workspace. Otterflo saves the change as a new version, and you can rewind it."),
+            EditPlace::Worktree => format!("It changes files on {device} on the conversation's branch. You review them at its pull request."),
+            EditPlace::Elsewhere => format!("It changes files on {device} outside the workspace. Otterflo doesn't keep versions there, so it can't undo the change."),
+        },
+        ("sandbox", "git_push") if forced => {
+            format!("It pushes the conversation's branch to GitHub from {device}, with your own git, and rewrites it: commits GitHub has now leave the branch.")
+        }
         ("sandbox", "read" | "glob" | "grep") => format!("It reads files on {device}."),
         ("sandbox", "webfetch") => format!("It downloads {} from the internet.", input_text(&input, &["url"]).unwrap_or_else(|| "a page".into())),
         ("sandbox", "websearch") => "It sends the search to a web search service.".to_string(),
@@ -457,10 +508,20 @@ mod tests {
         assert_eq!(title(&tool_ref(&edit), &edit, folder), "Edit notes.md");
         assert_eq!(title(&tool_ref(&shell), &shell, folder), "Run npm test");
         assert_eq!(title(&tool_ref(&json!({ "title": "x".repeat(200) })), &json!({ "title": "x".repeat(200) }), folder).chars().count(), 80);
-        assert_eq!(details(&tool_ref(&shell), &shell, "Alex’s Mac", "Claude Code"), "It runs on Alex’s Mac, in the run's folder, as you.");
-        assert!(details(&tool_ref(&edit), &edit, "Alex’s Mac", "Claude Code").contains("rewind"));
+        let elsewhere = EditPlace::Elsewhere;
+        assert_eq!(details(&tool_ref(&shell), &shell, "Alex’s Mac", "Claude Code", elsewhere), "It runs on Alex’s Mac, in the run's folder, as you.");
+        // An edit says what happens where it lands: only the drive's can be rewound.
+        assert!(details(&tool_ref(&edit), &edit, "Alex’s Mac", "Claude Code", EditPlace::Drive).contains("rewind"));
+        let worktree = details(&tool_ref(&edit), &edit, "Alex’s Mac", "Claude Code", EditPlace::Worktree);
+        assert!(worktree.contains("pull request") && !worktree.contains("rewind"), "{worktree}");
+        let outside = details(&tool_ref(&edit), &edit, "Alex’s Mac", "Claude Code", elsewhere);
+        assert!(outside.contains("can't undo") && !outside.contains("rewind"), "{outside}");
         let linear = json!({ "name": "mcp__linear__create_issue" });
-        assert_eq!(details(&tool_ref(&linear), &linear, "Alex’s Mac", "Codex"), "It uses create_issue on linear, one of your Codex's MCP servers.");
+        assert_eq!(details(&tool_ref(&linear), &linear, "Alex’s Mac", "Codex", elsewhere), "It uses create_issue on linear, one of your Codex's MCP servers.");
+        // A push that rewrites the branch says so.
+        let push = ToolRef::new("git_push", "git_push", "sandbox");
+        assert!(details(&push, &json!({ "rawInput": { "forced": true } }), "Alex’s Mac", "Claude Code", elsewhere).contains("rewrites it"));
+        assert!(!details(&push, &json!({ "rawInput": { "forced": false } }), "Alex’s Mac", "Claude Code", elsewhere).contains("rewrites"));
         assert_eq!(first_path(&json!({ "rawInput": { "file_path": "/a/b.md" } })).as_deref(), Some("/a/b.md"));
         assert_eq!(safe_input(&json!({ "text": "y".repeat(3000) }))["text"].as_str().unwrap().chars().count(), 2_000);
     }
@@ -508,6 +569,19 @@ mod tests {
         ];
         assert_eq!(pick_exact(&options, "allow_once"), None);
         assert_eq!(pick_exact(&options, "reject_once").as_deref(), Some("stop-this-command"));
+    }
+
+    #[test]
+    fn a_rewrite_asks_unless_its_own_rule_or_a_default_says_otherwise() {
+        assert_eq!(rules(json!({})).git_force_push(), Rule::Ask);
+        assert_eq!(rules(json!({ "*": "allowed" })).git_force_push(), Rule::Allowed);
+        assert_eq!(rules(json!({ "*": "off" })).git_force_push(), Rule::Off);
+        assert_eq!(rules(json!({ "*": "off", "git_force_push": "allowed" })).git_force_push(), Rule::Allowed);
+        assert_eq!(Rule::Allowed.stricter(Rule::Ask), Rule::Ask);
+        assert_eq!(Rule::Ask.stricter(Rule::Off), Rule::Off);
+        assert_eq!(Rule::Allowed.stricter(Rule::Allowed), Rule::Allowed);
+        assert_eq!(Rule::parse(&json!("off")), Some(Rule::Off));
+        assert_eq!(Rule::parse(&json!("sometimes")), None);
     }
 
     #[test]

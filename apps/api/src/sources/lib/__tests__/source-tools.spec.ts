@@ -7,6 +7,7 @@ import type { ToolGate } from '../../../mcp/lib/tool-gate.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { ruleForTool, SOURCE_TOOLS } from '../../../tool-rules/lib/tool-catalog.js';
 import { SOURCE_TOOL_NAMES, type SourceToolset } from '../source-tools.js';
+import { rulesForMode } from '../../../runs/lib/run-modes.js';
 
 const toolset: SourceToolset = {
   list: async () => ({ sources: [{ id: 's1', name: 'Larkspur demo' }] }),
@@ -51,9 +52,9 @@ describe('the data source tools on the MCP server', () => {
     await client.close();
   });
 
-  it("puts a run's rules in front of them: query_source asks unless a rule allows it", async () => {
+  it("puts a run's rules in front of them: query_source runs unless a rule makes it ask (Ask before changes does)", async () => {
     const asked: string[] = [];
-    const rules = {};
+    const rules = rulesForMode('ask_before_changes', {});
     const gate: ToolGate = {
       isOff: () => false,
       check: async (tool, readOnly) => {
@@ -68,6 +69,8 @@ describe('the data source tools on the MCP server', () => {
     const held = await client.callTool({ name: 'query_source', arguments: { source: 's1', sql: 'SELECT 1' } });
     expect(held).toEqual({ isError: true, content: [{ type: 'text', text: 'held query_source' }] });
     expect(asked).toEqual(['query_source']);
+    // Auto, the default: a query only reads, so it runs.
+    expect(ruleForTool('query_source', rulesForMode('auto', {}), true)).toBe('allowed');
     await client.close();
   });
 });

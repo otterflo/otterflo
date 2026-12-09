@@ -699,8 +699,9 @@ pub enum Verdict {
     Usual,
     /// Refused, with the sentence the agent hears.
     Refuse(String),
-    /// A push of the conversation's branch from its worktree: the rule `git_push`.
-    Push { mount_id: String, branch: String },
+    /// A push of the conversation's branch from its worktree: the rule `git_push`, or for one that
+    /// rewrites the branch (`forced`) the stricter of it and `git_force_push` (`push_rule`).
+    Push { mount_id: String, branch: String, forced: bool },
 }
 
 /// A push the run's end would make.
@@ -1022,7 +1023,39 @@ impl RunRepos {
         if !own_branch {
             return Verdict::Refuse(push_only(&branch));
         }
-        Verdict::Push { mount_id: worktree.repo.mount_id.clone(), branch }
+        let forced = push.forces && self.would_rewrite(worktree, &push.refspecs, current.as_deref()).await;
+        Verdict::Push { mount_id: worktree.repo.mount_id.clone(), branch, forced }
+    }
+
+    /// Whether a forcing push of the conversation's branch would rewrite it on GitHub: the branch
+    /// is there, and what the push sends doesn't hold it. When git can't tell (GitHub can't be
+    /// asked, a commit isn't here), it would: the push asks as a rewrite.
+    async fn would_rewrite(&self, worktree: &Worktree, refspecs: &[String], current: Option<&str>) -> bool {
+        let Some(git) = &self.git else { return true };
+        let branch = &worktree.repo.branch;
+        let remote = match ls_remote(git, &worktree.path, branch).await {
+            Ok(Some(remote)) => remote,
+            // Not on GitHub yet: nothing there to rewrite.
+            Ok(None) => return false,
+            Err(_) => return true,
+        };
+        if rev_parse(git, &worktree.clone, &remote).await.is_none() {
+            let _ = git.run(&worktree.clone, &["fetch", "--quiet", "origin", branch], REMOTE_TIMEOUT).await;
+        }
+        for refspec in refspecs {
+            let source = refspec.strip_prefix('+').unwrap_or(refspec);
+            let source = source.split_once(':').map_or(source, |(source, _)| source);
+            let source = match source {
+                "HEAD" | "@" => current.map_or_else(|| "HEAD".to_string(), |current| format!("refs/heads/{current}")),
+                other if other.starts_with("refs/") => other.to_string(),
+                other => format!("refs/heads/{other}"),
+            };
+            let Some(sent) = rev_parse(git, &worktree.path, &source).await else { return true };
+            if is_ancestor(git, &worktree.clone, &remote, &sent).await != Some(true) {
+                return true;
+            }
+        }
+        false
     }
 
     /// A task's leftovers, committed in each worktree when the agent finished (`git add -A`),
@@ -1181,7 +1214,7 @@ impl RunRepos {
 }
 
 /// The files an edit names: its locations, its diffs and its input's path fields.
-fn edited_paths(call: &Value) -> Vec<String> {
+pub fn edited_paths(call: &Value) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     if let Some(locations) = call.get("locations").and_then(Value::as_array) {
         paths.extend(locations.iter().filter_map(|location| location.get("path").and_then(Value::as_str)).map(str::to_string));
@@ -1231,10 +1264,12 @@ fn shell_word(text: &str) -> String {
     if text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@".contains(c)) { text.to_string() } else { format!("'{}'", text.replace('\'', "'\\''")) }
 }
 
-/// The rule `git_push` (contracts/agent-runs.md, "Rule keys"): the run's own rule for it when
-/// there is one; with none, Allowed (decided 2026-12-03), unless `*` turns everything off.
-pub fn push_rule(rules: &Rules) -> Rule {
-    rules.git_push()
+/// The rule a push follows (contracts/agent-runs.md, "Rule keys"): `git_push`, the run's own rule
+/// for it when there is one; with none, Allowed (decided 2026-12-03), unless `*` turns everything
+/// off. A push that rewrites the branch (`forced`) follows the stricter of `git_push` and
+/// `git_force_push`, which asks when nothing is set.
+pub fn push_rule(rules: &Rules, forced: bool) -> Rule {
+    if forced { rules.git_push().stricter(rules.git_force_push()) } else { rules.git_push() }
 }
 
 #[cfg(test)]
@@ -1361,11 +1396,23 @@ mod tests {
     #[test]
     fn pushes_are_allowed_unless_a_rule_says_otherwise() {
         let rules = |value: Value| Rules::from_context(&value);
-        assert_eq!(push_rule(&rules(json!({}))), Rule::Allowed);
-        assert_eq!(push_rule(&rules(json!({ "*": "ask", "shell": "ask" }))), Rule::Allowed);
-        assert_eq!(push_rule(&rules(json!({ "git_push": "ask" }))), Rule::Ask);
-        assert_eq!(push_rule(&rules(json!({ "git_push": "off" }))), Rule::Off);
-        assert_eq!(push_rule(&rules(json!({ "*": "off" }))), Rule::Off);
-        assert_eq!(push_rule(&rules(json!({ "*": "off", "git_push": "allowed" }))), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({})), false), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({ "*": "ask", "shell": "ask" })), false), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "ask" })), false), Rule::Ask);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "off" })), false), Rule::Off);
+        assert_eq!(push_rule(&rules(json!({ "*": "off" })), false), Rule::Off);
+        assert_eq!(push_rule(&rules(json!({ "*": "off", "git_push": "allowed" })), false), Rule::Allowed);
+    }
+
+    #[test]
+    fn a_push_that_rewrites_the_branch_follows_the_stricter_rule_and_asks_by_default() {
+        let rules = |value: Value| Rules::from_context(&value);
+        assert_eq!(push_rule(&rules(json!({})), true), Rule::Ask);
+        assert_eq!(push_rule(&rules(json!({ "git_force_push": "allowed" })), true), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "ask", "git_force_push": "allowed" })), true), Rule::Ask);
+        assert_eq!(push_rule(&rules(json!({ "git_push": "allowed", "git_force_push": "off" })), true), Rule::Off);
+        assert_eq!(push_rule(&rules(json!({ "*": "allowed" })), true), Rule::Allowed);
+        // Its rule never touches an ordinary push.
+        assert_eq!(push_rule(&rules(json!({ "git_force_push": "off" })), false), Rule::Allowed);
     }
 }

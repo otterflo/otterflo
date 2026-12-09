@@ -99,6 +99,8 @@ describe('agents a run starts, end to end (e2e)', () => {
   const answer = (approvalId: string, body: Json, status = 200) => alex.agent.post(`/v1/approvals/${approvalId}`).send(body).expect(status);
   const allow = (tool: string) => alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool, rule: 'allowed', personal: true }).expect(200);
   const forget = (tool: string) => alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/${tool}?personal=true`);
+  /** A start runs by default (Auto, contracts/agent-runs.md, "Run modes"): the tests of its card set it to Ask first. */
+  const askFirst = (tool: string) => alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool, rule: 'ask', personal: true }).expect(200);
   const inFlight = async () => (await alex.agent.get(`/v1/workspaces/${ws}/in-flight`).expect(200)).body as Json;
   const internal = async (method: string, path: string, body?: Json) => {
     const res = await fetch(`${t.url}${path}`, {
@@ -275,8 +277,9 @@ describe('agents a run starts, end to end (e2e)', () => {
     runner.onInstruction('[pricing-table]', helperScript('the pricing table', 'src/pricing/table/PricingTable.tsx', 40));
     runner.onInstruction('[plan-copy]', helperScript('the plan copy', 'src/copy/plans.md', 20));
 
+    await askFirst('start_helpers');
     pricingLead = await startTask(pricingTask, 'opencode');
-    // start_helpers asks by default: its card shows what the call would start, out of the lead's pool.
+    // start_helpers on Ask: its card shows what the call would start, out of the lead's pool.
     const card = await cardOf(pricingLead, 'start_helpers');
     expect(card).toMatchObject({
       title: 'Start 2 agents?',
@@ -918,7 +921,7 @@ describe('agents a run starts, end to end (e2e)', () => {
   let local: Client;
 
   it("runs a local agent's swarm over OAuth: its start asks on a card, its wait holds while its agent works on the runner", async () => {
-    await forget('start_helpers');
+    await askFirst('start_helpers');
     const registered = await request(t.url)
       .post('/api/auth/oauth2/register')
       .send({ client_name: 'Claude Code', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
@@ -932,7 +935,7 @@ describe('agents a run starts, end to end (e2e)', () => {
       return { summary: 'Wrote the changelog.' };
     });
 
-    // Ask by default for a connection: the call waits on its card, which says who will see the task.
+    // On Ask, a connection's call waits on its card, which says who will see the task.
     const starting = local.callTool(
       {
         name: 'start_helpers',
