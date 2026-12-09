@@ -263,11 +263,11 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if let (Ok(folder), Ok(mine)) = (std::fs::metadata(dir), std::fs::metadata(&aside)) {
-            if folder.uid() != mine.uid() {
-                std::os::unix::fs::chown(&aside, Some(folder.uid()), Some(folder.gid()))
-                    .map_err(fail)?;
-            }
+        if let (Ok(folder), Ok(mine)) = (std::fs::metadata(dir), std::fs::metadata(&aside))
+            && folder.uid() != mine.uid()
+        {
+            std::os::unix::fs::chown(&aside, Some(folder.uid()), Some(folder.gid()))
+                .map_err(fail)?;
         }
     }
     std::fs::rename(&aside, path).map_err(fail)

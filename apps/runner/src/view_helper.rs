@@ -359,13 +359,16 @@ pub trait System: Send + Sync {
     fn remove_all(&self, path: &Path) -> std::io::Result<()>;
 }
 
+/// A user's uid and gid.
+pub(crate) type Ids = (u32, u32);
+
 pub struct Helper {
     pub layout: Layout,
     pub system: Arc<dyn System>,
 }
 
 impl Helper {
-    fn ids(&self) -> Result<((u32, u32), (u32, u32)), String> {
+    fn ids(&self) -> Result<(Ids, Ids), String> {
         let view = self.system.user(&self.layout.view_user).ok_or_else(|| {
             format!(
                 "there is no {} user: run the install script again",
@@ -869,7 +872,7 @@ pub(crate) mod tests {
     /// A machine the helper only records changes to.
     #[derive(Default)]
     pub struct FakeSystem {
-        pub folders: Mutex<HashMap<PathBuf, ((u32, u32), u32)>>,
+        pub folders: Mutex<HashMap<PathBuf, (Ids, u32)>>,
         pub mounted: Mutex<HashSet<PathBuf>>,
         pub ran: Mutex<Vec<Vec<String>>>,
         pub started: Mutex<Vec<(String, Vec<String>)>>,

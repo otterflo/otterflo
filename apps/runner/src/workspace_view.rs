@@ -1479,20 +1479,21 @@ pub(crate) mod tests {
         .await;
         crate::git_worktree::forget("run-holes");
         let mounted = mounted.unwrap();
-        let d = daemon.lock().unwrap();
-        assert_eq!(d.setups, 0, "already set up");
-        assert!(d.mounted.is_none(), "already mounted");
-        assert!(!d.files[TOKEN_FILE].is_empty());
-        assert_eq!(
-            d.holes,
-            [(
-                "/Engineering/api".to_string(),
-                "/var/lib/otterflo-view/repos/m-1".to_string()
-            )]
-        );
-        // The session's repo folders keep what they have: nothing is moved into them.
-        assert!(d.adopted.is_empty());
-        drop(d);
+        {
+            let d = daemon.lock().unwrap();
+            assert_eq!(d.setups, 0, "already set up");
+            assert!(d.mounted.is_none(), "already mounted");
+            assert!(!d.files[TOKEN_FILE].is_empty());
+            assert_eq!(
+                d.holes,
+                [(
+                    "/Engineering/api".to_string(),
+                    "/var/lib/otterflo-view/repos/m-1".to_string()
+                )]
+            );
+            // The session's repo folders keep what they have: nothing is moved into them.
+            assert!(d.adopted.is_empty());
+        }
         mounted.close().await;
     }
 
