@@ -141,15 +141,15 @@ pub fn remote_vars(mut vars: HashMap<String, String>) -> anyhow::Result<HashMap<
             None => return Ok(vars),
         },
     };
-    if !set(&vars, "OTTERFLO_RUNNER_TOKEN") {
-        if let Some(token) = layout::read_token(&data_dir).map_err(anyhow::Error::msg)? {
-            vars.insert("OTTERFLO_RUNNER_TOKEN".into(), token);
-        }
+    if !set(&vars, "OTTERFLO_RUNNER_TOKEN")
+        && let Some(token) = layout::read_token(&data_dir).map_err(anyhow::Error::msg)?
+    {
+        vars.insert("OTTERFLO_RUNNER_TOKEN".into(), token);
     }
-    if !set(&vars, "OTTERFLO_API_URL") {
-        if let Some(api) = layout::read_identity(&data_dir).and_then(|identity| identity.api_url) {
-            vars.insert("OTTERFLO_API_URL".into(), api);
-        }
+    if !set(&vars, "OTTERFLO_API_URL")
+        && let Some(api) = layout::read_identity(&data_dir).and_then(|identity| identity.api_url)
+    {
+        vars.insert("OTTERFLO_API_URL".into(), api);
     }
     Ok(vars)
 }

@@ -28,6 +28,7 @@ import { RunCallCache } from './services/run-call-cache.service.js';
 import { RunScopeService } from './services/run-scope.service.js';
 import { SwarmsModule } from '../swarms/swarms.module.js';
 import { DecisionCardsModule } from '../decision-cards/decision-cards.module.js';
+import { SkillsModule } from '../skills/skills.module.js';
 
 /**
  * The MCP server at /mcp, with agent runs' rules applied to their calls (RunsModule), and task
@@ -35,7 +36,7 @@ import { DecisionCardsModule } from '../decision-cards/decision-cards.module.js'
  * for a few seconds between its calls (RunCallCache); rule changes (ToolRulesModule) apply at once.
  */
 @Module({
-  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule), MemoryModule],
+  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule), MemoryModule, forwardRef(() => SkillsModule)],
   controllers: [McpController],
   // McpConnectionsService: OAuth access tokens (contracts/agents-anywhere.md, "Tokens"); approvals publish on AgentFilesModule's MeEventsHub.
   providers: [McpSessionsService, McpApprovalsService, McpConnectionsService, RunScopeService, RunCallCache],

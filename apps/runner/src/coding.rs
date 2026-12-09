@@ -1123,6 +1123,13 @@ impl Coding {
             } else {
                 ctx.agent_files.clone()
             },
+            // A coding agent's copies of the run's skills (contracts/skills.md, "In a sandbox");
+            // the built-in agent's guide lists them instead.
+            skills: if built_in {
+                None
+            } else {
+                crate::skills::for_run(&ctx.run.id, &ctx.skills)
+            },
             // A machine's run works in its conversation's box there, not a session's sandbox.
             session: match (&self.sessions, &ctx.session) {
                 _ if machine => None,
@@ -2380,6 +2387,8 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         );
         // Written into the workdir after the copy (contracts/workspace-map.md).
         assert_eq!(run.workspace_map.as_deref(), Some("# Workspace map\n"));
+        // A context without `skills`: an API from before them, so none written and none removed.
+        assert_eq!(run.skills, None);
         assert_eq!(run.network, SandboxNetwork::Internal);
         assert_eq!(run.model.fast_id.as_deref(), Some("gpt-6-luna"));
         assert_eq!(
@@ -2461,6 +2470,9 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "guide": "## Instructions for every agent\n\nWrite in American English.\n",
             "workspaceMap": "# Workspace map\n\n- /Marketing/ · team Marketing (MKT)\n",
             "swarm": { "role": "lead", "depth": 0, "canStartHelpers": true },
+            "skills": [{ "id": "s-1", "name": "launch-email", "title": "Launch email", "scope": "team",
+                         "where": "Fernway", "path": "/Fernway/Skills/Launch email",
+                         "files": [{ "path": "SKILL.md", "size": 5, "content": "IyBIaQo=" }] }],
         });
         let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
         let approvals = Arc::new(TestApprovals {
@@ -2474,7 +2486,10 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         assert_eq!(run.workdir, "/home/agent");
         assert!(run.files.is_none());
         assert_eq!(run.network, SandboxNetwork::Internal);
+        // No copies of skills: its guide lists them (contracts/skills.md, "Delivery").
+        assert!(run.skills.is_none());
         let file = run.run_file.unwrap();
+        assert!(file.get("skills").is_none(), "{file}");
         assert_eq!(file["version"], 1);
         assert_eq!(file["run"]["taskId"], "MKT-1");
         assert_eq!(file["instruction"], "Tidy the launch notes.");

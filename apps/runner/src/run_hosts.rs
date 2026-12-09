@@ -385,7 +385,7 @@ pub(crate) mod tests {
     #[test]
     fn reads_its_settings() {
         let none = |_: &str| None;
-        assert_eq!(from_vars(&none, vec![]).unwrap().on, false);
+        assert!(!from_vars(&none, vec![]).unwrap().on);
         let on = |name: &str| (name == "RUN_HOST_NAMES").then(|| "on".to_string());
         let settings = from_vars(
             &on,

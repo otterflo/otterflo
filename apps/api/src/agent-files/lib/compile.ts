@@ -45,7 +45,27 @@ export interface CompileInput {
   map: string | null;
   /** What Otterflo remembers for them (memory-section.ts); null or absent while memory is off. */
   memories?: LoadedMemories | null;
+  /** Sections other modules write, each with its `##` heading, placed after the memories and before the map. */
+  sections?: GuideSections;
 }
+
+/**
+ * Sections other modules write (AgentFileSections), after "What Otterflo remembers" and before
+ * the map: skills' "Skills" (contracts/skills.md, "The list"), Markdown with its own `##`
+ * heading, or null.
+ */
+export interface GuideSections {
+  skills?: string | null;
+}
+
+/** The sections present, in their order. */
+export function extraSections(sections: GuideSections = {}): string[] {
+  return [sections.skills].filter((text): text is string => !!text?.trim()).map((text) => text.trim());
+}
+
+/** CLAUDE.md's line when the run or the folder has skill copies (contracts/skills.md, "On a Mac"). */
+export const SKILLS_CLAUDE_LINE =
+  '- The skills in .claude/skills are copies. Change a skill in its folder (its path is at the top of the copy) or with save_skill, never in .claude/skills.';
 
 const TOOLS_NOTE =
   "To change what agents are told, use the MCP tool update_instructions (personal notes: scope personal, applied at once; the team's or the workspace's: they ask first), or Settings › Agents. " +
@@ -168,11 +188,12 @@ export function instructionSections(instructions: InstructionSet): string[] {
  * The built-in agent's `guide` (contracts/builtin-agent.md, "Run file"): the instruction sections
  * of the run's AGENTS.md, by the same code, without the folder note and Your access, which
  * describe a sandbox the built-in agent doesn't have, then memory's own section (memorySection:
- * "What Otterflo remembers", contracts/memory.md, "The built-in agent"). Null when every one is empty.
+ * "What Otterflo remembers", contracts/memory.md, "The built-in agent"), then the other modules'
+ * (skills' "Skills", contracts/skills.md, "The list"). Null when every one is empty.
  */
-export function compileGuide(instructions: InstructionSet, memories?: LoadedMemories | null): string | null {
+export function compileGuide(instructions: InstructionSet, memories?: LoadedMemories | null, extra: GuideSections = {}): string | null {
   const memory = memorySection(memories, BUDGETS.memories);
-  const sections = [...instructionSections(instructions), ...(memory ? [memory.trim()] : [])];
+  const sections = [...instructionSections(instructions), ...(memory ? [memory.trim()] : []), ...extraSections(extra)];
   return sections.length ? `${sections.join('\n\n')}\n` : null;
 }
 
@@ -189,7 +210,7 @@ export function compileAgentFiles(input: CompileInput): AgentFile[] {
   // What Otterflo remembers, after the instructions and before the map.
   const memory = memorySection(input.memories, BUDGETS.memories);
   const map = input.map ? section('The workspace map', cut(mapBody(input.map), BUDGETS.map, '… (more with workspace_map)')) : null;
-  const without = `${[...parts, ...(memory ? [memory.trim()] : [])].join('\n\n')}\n`;
+  const without = `${[...parts, ...(memory ? [memory.trim()] : []), ...extraSections(input.sections)].join('\n\n')}\n`;
   let agents: string;
   let mapFile: AgentFile | null = null;
   if (!map) {
@@ -218,6 +239,7 @@ export function compileAgentFiles(input: CompileInput): AgentFile[] {
     "- Never edit CLAUDE.md or AGENTS.md: Otterflo writes them, and they are read only.",
     '- To keep a note for later sessions, save it with update_instructions (scope: "personal"), not in these files.',
     ...(input.memories ? [MEMORY_CLAUDE_LINE] : []),
+    ...(input.sections?.skills?.trim() ? [SKILLS_CLAUDE_LINE] : []),
     '',
   ].join('\n');
   // The workspace's own MEMORY.md, generated and read only beside AGENTS.md (contracts/memory.md, "The workspace's file").

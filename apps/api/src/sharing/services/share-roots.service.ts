@@ -20,8 +20,9 @@ import {
 } from '../lib/hidden-parts.js';
 import { isPluginCallTool } from '../lib/plugin-uses.js';
 import { isSourceTool, type SourceUse } from '../lib/source-uses.js';
-import { isHelperResultTool, stepPlaces, teamFolderOf } from '../lib/step-places.js';
+import { isHelperResultTool, OTTERFLO_SERVER, skillStepName, stepPlaces, teamFolderOf } from '../lib/step-places.js';
 import { HelperUsesService } from './helper-uses.service.js';
+import { SkillStepPlaces } from './skill-step-places.service.js';
 import { PluginUsesService, type StepAccounts } from './plugin-uses.service.js';
 import { SourceUsesService } from './source-uses.service.js';
 
@@ -72,6 +73,7 @@ export class ShareRootsService {
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
     private readonly helperUses: HelperUsesService,
+    private readonly skillPlaces: SkillStepPlaces,
   ) {}
 
   /** The workspace's teams and their folders. */
@@ -188,6 +190,8 @@ export class ShareRootsService {
    */
   async useOfStep(run: RunRef, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
     if (isHelperResultTool(tool)) return this.helperResultUse(run, input);
+    const skill = run.id ? await this.skillUse(run.id, tool, input) : null;
+    if (skill) return skill;
     if (isPluginCallTool(tool)) {
       // A plugin call works in no folder; its account hides it (contracts/chat-sharing.md, "Plugins").
       const plugins = await this.pluginUses.forStep(run, tool, input);
@@ -202,6 +206,23 @@ export class ShareRootsService {
     if (found.rootId) return { roots: [found.rootId], sources: { uses: found.uses, all: found.all } };
     // The source couldn't be told: every folder and every source, and no folder named for it.
     return { roots: await this.runRootsOf(run, teams), sources: { uses: found.uses, all: found.all }, unplaced: true };
+  }
+
+  /**
+   * A skill step (contracts/skills.md, '"Used skill" steps'): one that names a skill the run was
+   * given is placed at that skill's folder (the workspace's own skills are in no folder: every
+   * member opens them); list_skills at the folders of every skill the run got. Null for any other
+   * step, and for a skill the run wasn't given, which stays unplaced.
+   */
+  private async skillUse(runId: string, tool: { name: string; server: string }, input: unknown): Promise<StepUse | null> {
+    if (tool.server === OTTERFLO_SERVER && tool.name === 'list_skills') {
+      const roots = await this.skillPlaces.rootsOf(runId);
+      return roots ? { roots, sources: null } : null;
+    }
+    const name = skillStepName(tool, input);
+    if (!name) return null;
+    const found = await this.skillPlaces.skillOf(runId, name);
+    return found ? { roots: found.rootId ? [found.rootId] : [], sources: null } : null;
   }
 
   /**

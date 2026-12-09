@@ -40,6 +40,7 @@ import { RedisModule } from './redis/redis.module.js';
 import { MacRunsModule } from './mac-runs/mac-runs.module.js';
 import { InstructionsModule } from './instructions/instructions.module.js';
 import { MemoryModule } from './memory/memory.module.js';
+import { SkillsModule } from './skills/skills.module.js';
 import { MachinesModule } from './machines/machines.module.js';
 import { RunLocationsModule } from './run-locations/run-locations.module.js';
 import { RunMovesModule } from './run-locations/moves/run-moves.module.js';
@@ -168,6 +169,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     // Agent instructions: the workspace's, each team's and each person's own, and requests to change them (contracts/agents-anywhere.md).
     InstructionsModule,
     MemoryModule,
+    // Skills (contracts/skills.md).
+    SkillsModule,
     // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
     RoutinesModule,
     // GitHub: repos mounted in the tree, task runs' branches and pull requests, webhooks (contracts/github.md).

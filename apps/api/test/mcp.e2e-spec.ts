@@ -132,6 +132,11 @@ describe('MCP server (e2e)', () => {
       'wait_for_helpers',
       'message_helper',
       'stop_helper',
+      // contracts/skills.md, "Using a skill".
+      'list_skills',
+      'use_skill',
+      'save_skill',
+      'delete_skill',
       // contracts/agents-anywhere.md, "Waiting": a key's or a connection's, test/mcp-local-sessions.e2e-spec.ts covers it.
       'check_approval',
     ]);

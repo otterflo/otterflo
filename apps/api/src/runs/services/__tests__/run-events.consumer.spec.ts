@@ -3,6 +3,7 @@ import { RunEventsConsumer, isPoisonError, isTransientError } from '../run-event
 import { RunHooks } from '../run-hooks.js';
 import { RunSweeps } from '../run-sweeps.js';
 import { RunEventListeners } from '../run-event-listeners.js';
+import { RunStepHooks } from '../run-step-hooks.js';
 
 const runId = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
 const userId = '0b9c6c1e-1111-4222-8333-944455556666';
@@ -105,6 +106,7 @@ function consumerWith(deliveries = 1) {
     new RunSweeps(),
     new RunEventListeners(),
     helperUses as never,
+    new RunStepHooks(),
   );
   const redis = {
     xack: vi.fn(async () => 1),

@@ -176,6 +176,11 @@ export const envSchema = z
     MEMORY_LOAD_TOKENS: z.coerce.number().int().min(0).max(20_000).default(1500),
     MEMORY_EXTRACTIONS_PER_PERSON_PER_DAY: z.coerce.number().int().min(0).max(10_000).default(40),
     MEMORY_EMBEDDINGS: z.enum(['off', 'openai-compatible', 'otterflo-cloud']).default('off'),
+    // Skills (contracts/skills.md, "Settings").
+    SKILLS_ENABLED: flag(true),
+    SKILLS_LIST_TOKENS: z.coerce.number().int().min(0).max(20_000).default(1000),
+    SKILLS_MATERIALIZE_MAX: z.coerce.number().int().min(0).max(500).default(60),
+    SKILLS_IMPORTS: z.string().trim().toLowerCase().regex(/^(none|github|upload|github,upload|upload,github)$/).default('github,upload'),
     /**
      * Development only: coding agent ids to treat as verified, comma-separated (`codex`), to try
      * an agent end to end before the registry marks it verified. Ignored when NODE_ENV is production.

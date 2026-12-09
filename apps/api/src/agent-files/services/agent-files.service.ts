@@ -18,6 +18,7 @@ import { type AgentFile, compileAgentFiles, compileGuide } from '../lib/compile.
 import { type InstructionSet, NO_INSTRUCTIONS } from '../lib/instructions.js';
 import { renderYourAccess } from '../lib/your-access.js';
 import { AccessFactsService, type FactsPerson } from './access-facts.service.js';
+import { AgentFileSections, type SectionName } from './agent-file-sections.service.js';
 import { AgentFilesNotifier } from './agent-files-notifier.service.js';
 import { InstructionLayers } from './instruction-layers.service.js';
 import { MemoryLayers } from './memory-layers.service.js';
@@ -30,6 +31,11 @@ export interface AgentFilesAnswer {
   generation: number;
   builtAt: string;
   files: AgentFile[];
+  /**
+   * What other modules carry beside the files: skills' copies for the root's skills folders
+   * (contracts/skills.md, "On a Mac"). Left out when its module can't say, so the app keeps what it has.
+   */
+  skills?: unknown[];
 }
 
 /** A run context's `agentFiles` (contracts/agents-anywhere.md, "In a run"). */
@@ -50,9 +56,11 @@ export interface RunFilesAndGuide {
 const NOTHING: RunFilesAndGuide = { agentFiles: null, guide: null };
 
 /** The ETag of an answer: the person's generation, and a hash of the files, which the map changes too. */
-export function etagOf(answer: Pick<AgentFilesAnswer, 'generation' | 'files'>): string {
+export function etagOf(answer: Pick<AgentFilesAnswer, 'generation' | 'files' | 'skills'>): string {
   const hash = createHash('sha256');
   for (const file of answer.files) hash.update(file.path).update('\0').update(file.content).update('\0');
+  // A skill's copy changes with any of its files' versions, which only the answer's `skills` says.
+  if (answer.skills !== undefined) hash.update(JSON.stringify(answer.skills));
   return `"${answer.generation}-${hash.digest('hex').slice(0, 16)}"`;
 }
 
@@ -77,7 +85,12 @@ export class AgentFilesService implements OnModuleInit {
     private readonly runs: RunsService,
     private readonly runStorage: RunStorageService,
     private readonly tasks: TasksService,
+    private readonly sections: AgentFileSections,
   ) {}
+
+  private sectionFailed(name: SectionName, error: unknown, whose: string): void {
+    this.logger.warn(`${whose}: the ${name} section was left out: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   onModuleInit(): void {
     this.contextParts.setGroup((run, options) => this.forRun(run, options));
@@ -100,6 +113,10 @@ export class AgentFilesService implements OnModuleInit {
       this.layers.for({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams }),
       this.memories.forPerson({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams }),
     ]);
+    const extra = await this.sections.forPerson(
+      { workspaceId: workspace.id, workspaceName: workspace.name, userId: actor.userId, personName: person.personName, teams: gathered.instructionTeams },
+      (name, error) => this.sectionFailed(name, error, `Agent files of ${actor.userId}`),
+    );
     const files = compileAgentFiles({
       workspaceName: workspace.name,
       for: { kind: 'device', personName: person.personName, device, target: query.target ?? 'folder' },
@@ -107,8 +124,9 @@ export class AgentFilesService implements OnModuleInit {
       instructions,
       map: renderMap(view, TOP, { intro: [personIntro(workspace.name, person.personName, view.map.builtAt)] }),
       memories,
+      sections: extra.sections,
     });
-    return { generation, builtAt: new Date().toISOString(), files };
+    return { generation, builtAt: new Date().toISOString(), files, ...extra.answer };
   }
 
   /**
@@ -164,6 +182,10 @@ export class AgentFilesService implements OnModuleInit {
           taskFolder,
         }),
       ]);
+      const sections = await this.sections.forRun(
+        { run, workspaceName: row.workspace, personName: person.personName, teams: gathered.instructionTeams, shared: !!narrowing?.shared, taskFolder, rules },
+        (name, error) => this.sectionFailed(name, error, `Run ${run.id}`),
+      );
       const files = compileAgentFiles({
         workspaceName: row.workspace,
         for: { kind: 'run', personName: person.personName, agentName: run.agent.name, run: runShape(run.kind), folder: taskFolder?.path ?? null },
@@ -171,8 +193,9 @@ export class AgentFilesService implements OnModuleInit {
         instructions,
         map,
         memories,
+        sections,
       });
-      return { agentFiles: { files, generation }, guide: compileGuide(instructions, memories) };
+      return { agentFiles: { files, generation }, guide: compileGuide(instructions, memories, sections) };
     } catch (error) {
       this.logger.warn(`Agent files for run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
       return NOTHING;

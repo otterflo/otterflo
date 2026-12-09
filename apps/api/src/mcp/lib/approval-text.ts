@@ -71,6 +71,15 @@ export function approvalTitle(tool: string, args: Args): string {
       return 'List tasks';
     case 'next_task':
       return 'Find the next task';
+    // Skills (contracts/skills.md, "The `skill` rule", "MCP tools for changes").
+    case 'use_skill':
+      return title(`Use the ${str(args.skill) ?? 'a'} skill?`);
+    case 'list_skills':
+      return 'Look through the skills';
+    case 'save_skill':
+      return title(str(args.skill) ? `Change the ${str(args.skill)} skill` : `Save the ${str(args.title) ?? 'new'} skill`);
+    case 'delete_skill':
+      return title(`Delete the ${str(args.skill) ?? 'a'} skill`);
     default:
       return title(humanize(tool));
   }
@@ -127,6 +136,12 @@ export function approvalDetails(agentName: string, tool: string, args: Args): st
         return `${agentName} wants to save ${str(args.outputPath) ?? 'a file'}, made from ${path ?? 'a file'}.`;
       case 'delete_chat':
         return `${agentName} wants to delete a chat for everyone it's shared with. It can't be undone.`;
+      case 'use_skill':
+        return "It loads the skill's instructions.";
+      case 'save_skill':
+        return `${agentName} wants to ${str(args.skill) ? `change the ${str(args.skill)} skill` : `save a skill: ${str(args.title) ?? 'untitled'}`}. ${str(args.reason) ?? ''}`.trim();
+      case 'delete_skill':
+        return `${agentName} wants to delete the ${str(args.skill) ?? ''} skill: its folder goes to Files' trash, where it can be restored. ${str(args.reason) ?? ''}`.trim();
       default:
         return `${agentName} wants to use ${humanize(tool)}.`;
     }

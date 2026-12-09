@@ -3844,7 +3844,7 @@ mod tests {
         );
         assert_eq!(
             e2b.with(|s| s.vms.keys().cloned().collect::<Vec<_>>()),
-            [id.clone()]
+            std::slice::from_ref(&id)
         );
         // Resumed without one: not used.
         e2b.vm(&id, |vm| vm.token.clear());

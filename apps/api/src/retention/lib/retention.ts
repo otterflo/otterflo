@@ -1,7 +1,7 @@
 // How long Otterflo keeps sign-in sessions, company lookups' personal details, plugin actions and
 // memory's records (the Privacy Policy's "How long we keep information"; contracts/product-api.md,
 // "Data retention"; contracts/onboarding.md, "Company lookup"; contracts/plugins.md, "Actions";
-// contracts/memory.md, "What is stored"). Framework-free.
+// contracts/memory.md, "What is stored"; contracts/skills.md, "What is stored"). Framework-free.
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -22,6 +22,14 @@ export const RETENTION = {
   memoryForgottenDays: 180,
   /** Answered and expired suggestions. */
   memorySuggestionDays: 90,
+  /** Each use of a skill (contracts/skills.md, "What is stored"): "Used 12 times" and the usage history. */
+  skillUseDays: 396,
+  /** Agents' and imports' changes to skills, and Ask first's cards. */
+  skillChangeDays: 90,
+  /** Imports and what came of them. */
+  skillImportDays: 90,
+  /** A skill's state and source wait this long after it goes, for a restore or an undo. */
+  skillGoneDays: 30,
 } as const;
 
 /**
@@ -58,6 +66,8 @@ export interface SweepResult {
   pluginAsks: number;
   /** Memory's notes, Not nows, tombstones and answered suggestions deleted (contracts/memory.md, "What is stored"). */
   memory: number;
+  /** Skills' uses, changes, imports, and the states and sources of skills gone 30 days (contracts/skills.md, "What is stored"). */
+  skills: number;
 }
 
 /**

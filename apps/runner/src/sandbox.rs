@@ -520,10 +520,21 @@ pub mod testing {
             let program = command.first().map(String::as_str).unwrap_or("");
             let args = &command[1.min(command.len())..];
             match program {
+                // `rm -f`, and with `-r` a folder with what is in it.
                 "rm" => {
+                    let recursive = args
+                        .iter()
+                        .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('r'));
                     let mut files = self.files.lock().unwrap();
+                    let mut folders = self.folders.lock().unwrap();
                     for arg in args.iter().filter(|a| !a.starts_with('-')) {
-                        files.remove(&normalize(&format!("{cwd}/{arg}")));
+                        let path = normalize(&format!("{cwd}/{arg}"));
+                        files.remove(&path);
+                        if recursive {
+                            let inside = format!("{path}/");
+                            files.retain(|key, _| !key.starts_with(&inside));
+                            folders.retain(|key| *key != path && !key.starts_with(&inside));
+                        }
                     }
                     Ok(ok(Vec::new()))
                 }

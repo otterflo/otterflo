@@ -20,16 +20,18 @@ export const FROM_CHATS = 'From chats';
 /** The side panel's Favorites, and Shared with you: Otterflo's own folders at the top of a drive or a workspace folder. */
 export const FAVORITES = 'Favorites';
 export const SHARED_WITH_YOU = 'Shared with you';
+/** Where a Mac shows the workspace's own skills, generated at the top of its folder (contracts/skills.md, "On a Mac"). */
+export const SKILLS_TOP = 'Skills';
 
 /**
  * Names a team folder can't take (any case): they are Otterflo's own folders. A team that took
  * one before it was kept keeps it: for "Private" its workspace's own roots stay "My files"
  * (`personRootName`); "Favorites" and "Shared with you" show on the Mac as "<name> (team)".
  */
-export const RESERVED_ROOT_NAMES = [MY_FILES, OLD_MY_FILES, FROM_CHATS, FAVORITES, SHARED_WITH_YOU] as const;
+export const RESERVED_ROOT_NAMES = [MY_FILES, OLD_MY_FILES, FROM_CHATS, FAVORITES, SHARED_WITH_YOU, SKILLS_TOP] as const;
 
 /** Why a team can't take one of them. */
-export const RESERVED_ROOT_NAME_MESSAGE = "That name is kept for Otterflo's own folders: Private, Favorites, Shared with you and From chats.";
+export const RESERVED_ROOT_NAME_MESSAGE = "That name is kept for Otterflo's own folders: Private, Favorites, Shared with you, Skills and From chats.";
 
 /** A person root's name in a workspace: "Private", or "My files" where a team folder took "Private" before it was kept. */
 export const personRootName = (teamTookPrivate: boolean): string => (teamTookPrivate ? OLD_MY_FILES : MY_FILES);

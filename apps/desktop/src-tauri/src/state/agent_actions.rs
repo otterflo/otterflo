@@ -65,7 +65,8 @@ impl AppState {
 
     /// The drives' staging folders for their generated files, which the extension shows at the
     /// drive's top: `Drives/<domain id>/generated/` in the App Group container, beside the
-    /// drive's other shared files (`SharedFiles.swift`), with `repos.json` next to it.
+    /// drive's other shared files (`SharedFiles.swift`), with `repos.json` next to it. Skills are
+    /// copied from the drive's own folder, whose files download as they are read.
     pub(super) fn drive_places(&self, domains: &[DomainState]) -> Vec<PlaceSpec> {
         let container = match &self.config.app_group {
             Some(group) => self.config.home.join("Library/Group Containers").join(group).join("Drives"),
@@ -81,6 +82,7 @@ impl AppState {
                     workspace_id: workspace_id.to_string(),
                     root: container.join(&domain.id).join("generated"),
                     target: Target::Drive,
+                    source: (!domain.path.as_os_str().is_empty()).then(|| domain.path.clone()),
                 })
             })
             .collect()

@@ -673,7 +673,7 @@ async fn serve(inner: Arc<Inner>, mut stream: TcpStream, stop: CancellationToken
         return None;
     };
     let literal = host.parse::<IpAddr>().is_ok() || host.contains(':');
-    let listed = allowed(&host) || grant.hosts.iter().any(|own| *own == host);
+    let listed = allowed(&host) || grant.hosts.contains(&host);
     if literal || port != PORT || !listed {
         refuse(&host);
         tracing::info!("Registry proxy: refused {host}:{port} for {}", grant.owner);

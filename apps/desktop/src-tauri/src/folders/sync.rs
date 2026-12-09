@@ -52,12 +52,14 @@ pub struct Live {
 impl Live {
     /// Changes the pending count leaves out: the folder's top (team folders themselves, and
     /// files there, which never sync), the engine's and the map's folders, the Favorites
-    /// folder's links, repo folders, and what never syncs by name.
+    /// folder's links, the copies of the person's skills, repo folders, and what never syncs by name.
     fn ignores(&self, path: &str) -> bool {
         let lower = path.to_lowercase();
         let depth = path.split('/').filter(|part| !part.is_empty()).count();
         depth <= 1
             || lower.starts_with("/.otterflo")
+            || lower.starts_with("/.claude/skills/")
+            || lower.starts_with("/.agents/skills/")
             || lower.starts_with(&format!("/{}/", favorites::FOLDER.to_lowercase()))
             || self.repo_paths.iter().any(|repo| lower == *repo || lower.starts_with(&format!("{repo}/")))
             || path.split('/').any(|part| {
@@ -193,6 +195,10 @@ impl MirrorListener for Listener {
             && !report.left_out.is_empty()
         {
             self.left_out(&report.left_out);
+        }
+        // A skill whose synced files just came down is copied again (src/agent_files/skills.rs).
+        if let Ok(report) = result {
+            self.shared.agent_files.synced(&self.id, &report.downloaded);
         }
         self.tell(true);
     }
@@ -537,6 +543,8 @@ mod tests {
         assert!(live.ignores("/Marketing/.DS_Store"));
         assert!(live.ignores("/.otterflo/MAP.md"));
         assert!(live.ignores("/CLAUDE.md"));
+        assert!(live.ignores("/.claude/skills/launch-email/SKILL.md"), "a skill's copy");
+        assert!(live.ignores("/.agents/skills/launch-email/template.md"));
         assert!(!live.ignores("/Marketing/plan.md"));
         assert!(!live.ignores("/Development/website/a.md"));
         assert!(live.ignores("/Marketing"), "a team folder itself");
