@@ -1,5 +1,5 @@
 import { childrenOf, shareRoots, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
-import { isDesignNode } from "./display-name";
+import { isDesignNode, isOneItemFolder } from "./display-name";
 import type { EditIntent } from "./files-store";
 
 /**
@@ -52,7 +52,7 @@ export function orderedRoots(state: TreeState, teamRootOrder: readonly string[])
  * The rows the explorer shows: team folders, and the contents of each open folder, depth
  * first. A new file or folder being named appears at the top of its folder. A design (a folder
  * holding design.json, or a legacy `.design` one) is one row: its files stay out of the tree
- * (contracts/design.md, "In Files"). Hidden files and folders (a name starting with ".") don't show.
+ * (contracts/design.md, "In Files"). So is a skill, a folder holding SKILL.md (contracts/skills.md). Hidden files and folders (a name starting with ".") don't show.
  */
 export function explorerRows(
   state: TreeState,
@@ -98,7 +98,7 @@ export function explorerRows(
   };
   const visit = (node: TreeNode, depth: number) => {
     rows.push({ type: "node", node, depth });
-    if (node.kind !== "folder" || isDesignNode(node, state) || !expanded.has(node.id)) return;
+    if (node.kind !== "folder" || isOneItemFolder(node, state) || !expanded.has(node.id)) return;
     if (node.parentId === null && options.projectLabelsFor?.(node)) {
       teamContents(node, depth + 1);
       return;
@@ -127,7 +127,7 @@ export function projectsFolderIn(state: TreeState, root: TreeNode, children: rea
 export function dropFolderOf(state: TreeState, row: ExplorerRow): string | null {
   if (row.type === "heading") return row.heading === "projects" ? row.folder.id : null;
   if (row.type !== "node") return null;
-  return row.node.kind === "folder" && !isDesignNode(row.node, state) ? row.node.id : row.node.parentId;
+  return row.node.kind === "folder" && !isOneItemFolder(row.node, state) ? row.node.id : row.node.parentId;
 }
 
 /** A hidden file or folder's name: one starting with a dot. */
@@ -169,7 +169,7 @@ export function foldersToExpand(
       }
       ids.push(folder.id);
       for (const child of childrenOf(state, folder.id)) {
-        if (child.kind !== "folder" || isDesignNode(child, state)) continue;
+        if (child.kind !== "folder" || isOneItemFolder(child, state)) continue;
         if (!options.showHidden && isHiddenName(child.name)) continue;
         next.push(child);
       }
