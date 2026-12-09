@@ -232,6 +232,15 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
     }
     const mine = await events(sam);
     expect(mine.find((e) => e.event === 'message.completed')!.data).toMatchObject({ text: 'Globex asked for a refund.' });
+
+    // Security review 2026-12-08: nor through search, search answers or recall, which find a task
+    // run by its summary. Sam finds his own run's; the team, owners and admins don't.
+    const runHits = async (person: Person) =>
+      ((await person.agent.get(`/v1/workspaces/${ws}/search?q=${encodeURIComponent('refund request')}`).expect(200)).body.results as Json[]).filter(
+        (result) => result.matchedIn === 'run' || JSON.stringify(result.snippet ?? '').includes('Found 1 refund request'),
+      );
+    await eventually(async () => ((await runHits(sam)).length ? true : undefined), 15_000);
+    for (const reader of [riley, alex, dana]) expect(await runHits(reader)).toEqual([]);
   });
 
   it('ends at once when the team stops using each person’s own, mid-run', async () => {
