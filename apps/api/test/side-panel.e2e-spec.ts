@@ -108,7 +108,7 @@ describe('UI settings and favorites (e2e)', () => {
         [{ sidePanel: { order: ['chats'], width: 3 } }, /sidePanel has no "width"/],
         [{ sidePanel: { order: ['Chats'] } }, /doesn't fit/],
         [{ sidePanel: { order: ['chats', 'chats'] } }, /twice/],
-        [{ sidePanel: { collapsed: Array.from({ length: 25 }, (_, i) => `s${i}`) } }, /at most 24/],
+        [{ sidePanel: { collapsed: Array.from({ length: 65 }, (_, i) => `s${i}`) } }, /at most 64/],
         [{ layout: { chatSide: 'left' } }, /"center" or "right"/],
         [{ layout: { filePanelWidth: 100 } }, /240 to 1600/],
         [{ layout: { filePanelWidth: 300.5 } }, /whole number/],
