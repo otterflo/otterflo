@@ -128,6 +128,10 @@ export type SettingsPage =
   | "agent-rules"
   // Agent instructions (contracts/agents-anywhere.md, "Instructions"): features/instructions.
   | "agents"
+  // Settings › Memory (contracts/memory.md, "Settings › Memory"): features/memory.
+  | "memory"
+  // Settings › Skills (contracts/skills.md, "Settings › Skills"): features/skills.
+  | "skills"
   // Where runs go (contracts/run-locations.md): the person's run order, and the workspace's bounds.
   | "runs"
   // A person's cloud machine (contracts/agent-runs.md): features/machines.
@@ -161,6 +165,15 @@ export const at = {
    * workspace's, each teamspace's and the person's own instructions. It replaced the map.
    */
   guide: () => page("/guide"),
+  /**
+   * A memory on the Guide, scrolled to and highlighted (contracts/memory.md, "Web addresses"):
+   * `/guide#memory-m_7q2x9k4d1w`.
+   */
+  memory: (memoryId: string) => ({ ...page("/guide"), hash: `memory-${memoryId}` }),
+  /** A skill's page (contracts/skills.md, "The skill page"): `/skills/launch-email-1b77…`. */
+  skill: (skill: { id: string; name?: string | null }) => page("/skills/$skill", { skill: slugWithId(skill.name, skill.id) }),
+  /** New skill, in a place when the search says (features/skills/new-skill-page.tsx). */
+  newSkill: () => page("/skills/new"),
   /** A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0): `/teamspaces/sales-4f0e…`. */
   teamspace: (team: NamedRef) => page("/teamspaces/$teamspace", { teamspace: namedParam(team) }),
   /** Design: every design the person can open. */

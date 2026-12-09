@@ -4,6 +4,7 @@ import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { HomeSidePanel } from "@/features/side-panel/side-panel";
 import { validateAskSearch } from "@/features/home/ask";
+import { validateNewSkillSearch } from "@/features/skills/search";
 import { FilesWorkbench, validateFilesSearch } from "./workbench";
 
 /**
@@ -47,6 +48,15 @@ export const filesActivity = defineActivity({
           throw redirect({ ...at.guide(), params: { workspace: (params as { workspace: string }).workspace }, replace: true });
         },
       }),
+      // Skills (contracts/skills.md, "The skill page", features/skills): New skill, and a skill's
+      // page, `/skills/{name}-{id}`, opened from the Guide, a "Used the … skill" step or the tree.
+      createRoute({
+        getParentRoute: () => parent,
+        path: "/skills/new",
+        validateSearch: validateNewSkillSearch,
+        component: lazyRouteComponent(() => import("@/features/skills/new-skill-page"), "NewSkillPage"),
+      }),
+      createRoute({ getParentRoute: () => parent, path: "/skills/$skill", component: lazyRouteComponent(() => import("@/features/skills/skill-page"), "SkillPage") }),
       // A teamspace's page (3SGX-0, features/home): `/teamspaces/{name}-{id}`.
       createRoute({
         getParentRoute: () => parent,

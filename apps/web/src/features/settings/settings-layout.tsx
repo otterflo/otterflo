@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import {
   Analytics01Icon,
   ArrowLeft01Icon,
+  Bookmark01Icon,
   ChartColumnIcon,
   CloudIcon,
   ConnectIcon,
@@ -13,6 +14,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   Key01Icon,
+  MagicWand01Icon,
   NoteEditIcon,
   SecurityCheckIcon,
   Route01Icon,
@@ -88,6 +90,9 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
       { page: "runners", label: "Runners", icon: ServerStack01Icon, admins: true },
       { page: "agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
       { page: "agents", label: "Agent instructions", icon: NoteEditIcon },
+      // contracts/memory.md and contracts/skills.md: after Agent instructions, in this order.
+      { page: "memory", label: "Memory", icon: Bookmark01Icon },
+      { page: "skills", label: "Skills", icon: MagicWand01Icon },
     ],
   },
   // W42 and W43 (features/spend).
