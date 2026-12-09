@@ -95,6 +95,7 @@ import { localCaller, runCaller } from '../../swarms/lib/helper-caller.js';
 import { isPlanPath, mayBePlanPath } from '../../swarms/lib/plan-file.js';
 import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
 import { SKILL_TOOL_NAMES } from '../../skills/lib/skill-tools.js';
+import { RECALL_TOOL, REMEMBER_TOOL } from '../../memory/lib/memory-tools.js';
 import { SkillToolsService } from '../../skills/services/skill-tools.service.js';
 import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
@@ -117,6 +118,9 @@ function toolCalls(body: unknown): Array<{ id: unknown }> {
     .filter((message) => message.method === 'tools/call')
     .map((message) => ({ id: message.id ?? null }));
 }
+
+/** The memory tools: their switch is read only for a request that lists or calls them. */
+const MEMORY_TOOL_NAMES = [REMEMBER_TOOL, RECALL_TOOL] as const;
 
 /** Whether a request lists tools, calls one of `names`, or is a batch (which might do either). */
 function listsOrCalls(body: unknown, names: readonly string[]): boolean {
@@ -383,7 +387,8 @@ export class McpController {
       return workspaceLinks(this.env.WEB_URL, membership.workspace.slug);
     });
     // remember and recall (contracts/memory.md, "MCP tools"): listed while memory is on for the server and the workspace.
-    const memoryOn = usesTools(body) ? await this.memoryTools.listed(key.workspaceId) : false;
+    // Read only for a request that lists or calls them, so another tool's call costs no query (as the skill tools do).
+    const memoryOn = usesTools(body) && listsOrCalls(body, MEMORY_TOOL_NAMES) ? await this.memoryTools.listed(key.workspaceId) : false;
     // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
     const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
     const build: BuildServer = () => createMcpServer(
