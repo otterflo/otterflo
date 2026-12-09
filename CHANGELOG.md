@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.0](https://github.com/otterflo/otterflo/compare/v0.21.3...v0.22.0) (2026-12-09)
+
+
+### Features
+
+* **desktop:** Otterflo for Windows and Linux ([#119](https://github.com/otterflo/otterflo/issues/119)) ([0892ed2](https://github.com/otterflo/otterflo/commit/0892ed27c9b72b466a1a2e7629c38c8ff2ca0190))
+* the UI/UX redesign, memory and skills ([#121](https://github.com/otterflo/otterflo/issues/121)) ([90dd86c](https://github.com/otterflo/otterflo/commit/90dd86c5edde3b6158e5ac6322c66dedd9d4d9a7))
+
 ## [0.21.3](https://github.com/otterflo/otterflo/compare/v0.21.2...v0.21.3) (2026-12-08)
 
 
