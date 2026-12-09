@@ -30,7 +30,10 @@ const root = (url: string) => url.replace(/\/+$/, '');
 /**
  * How a call's output is shaped, beyond the defaults: a temperature, and JSON in a schema, which
  * the provider enforces where it can (Anthropic's `output_config.format`, Chat Completions'
- * `response_format`). Search answers use neither; memory's extraction uses both.
+ * `response_format`). Search answers use neither; memory's extraction uses the schema.
+ *
+ * A temperature goes to Chat Completions only. Anthropic's current models refuse a request that
+ * sets a sampling value other than the default (a 400), so the Messages body never carries one.
  */
 export interface RequestOptions {
   temperature?: number;
@@ -54,7 +57,6 @@ export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MA
         system: prompt.system,
         messages: prompt.messages,
         stream: true,
-        ...temperature,
         ...(options.json ? { output_config: { format: { type: 'json_schema', schema: options.json.schema } } } : {}),
       }),
     };

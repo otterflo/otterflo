@@ -639,7 +639,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     let failed = false;
     let text = '';
     try {
-      const request = modelRequest(target, prompt, EXTRACT_MAX_TOKENS, { temperature: 0, json: { name: 'memory_candidates', schema: EXTRACTION_SCHEMA } });
+      const request = modelRequest(target, prompt, EXTRACT_MAX_TOKENS, { json: { name: 'memory_candidates', schema: EXTRACTION_SCHEMA } });
       called = true;
       const response = await postStream(request.url, request.headers, request.body, { signal: controller.signal, allowPrivate: model.allowPrivate, headersTimeoutMs: EXTRACT_TIMEOUT_MS });
       if (response.status < 200 || response.status >= 300) {

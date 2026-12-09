@@ -115,7 +115,9 @@ function FactMenu({ memory, saveNow }: { memory: Memory; saveNow?: () => void })
   };
 
   return (
-    <span contentEditable={false} className="inline-flex align-middle select-none">
+    // No width of its own: the ··· hangs after the chip, so a line that only just fits never wraps
+    // it (hidden) onto a blank line of its own.
+    <span contentEditable={false} className="inline-flex h-5 w-0 items-center overflow-visible align-middle select-none">
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -123,7 +125,7 @@ function FactMenu({ memory, saveNow }: { memory: Memory; saveNow?: () => void })
               type="button"
               data-memory-more=""
               aria-label={`More for “${memory.text}”`}
-              className="inline-flex size-5 translate-y-[-1px] items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity outline-none hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[popup-open]:opacity-100"
+              className="inline-flex size-5 shrink-0 translate-y-[-1px] items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity outline-none hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[popup-open]:opacity-100"
             />
           }
         >

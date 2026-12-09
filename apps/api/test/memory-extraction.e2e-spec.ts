@@ -153,8 +153,8 @@ describe('memory extraction (e2e)', () => {
     ]);
     await fire(`chat:${chatId}`);
     const call = model.calls.find((candidateCall) => candidateCall.prompt.includes('Keep my weekly updates'))!;
-    // The call: temperature 0, the schema enforced, the slice as data with refs, and where the work was.
-    expect(call.body.temperature).toBe(0);
+    // The call: no temperature (the schema shapes it), the schema enforced, the slice as data with refs, and where the work was.
+    expect(call.body.temperature).toBeUndefined();
     expect(call.body.response_format?.type).toBe('json_schema');
     expect(call.prompt).toContain('<msg ref="m1" by="Alex Morgan" role="person"');
     expect(call.prompt).toContain('the work was in: Fernway');
