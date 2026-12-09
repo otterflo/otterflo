@@ -17,6 +17,7 @@ import { PluginDecisions } from './plugin-decisions.service.js';
 import { DecisionHooks } from './decision-hooks.service.js';
 import { isDecisionCard, isForcedStartCard } from '../lib/decision-cards.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
+import { SAVE_SHARED_TOOL } from '../../sharing/lib/shared-writes.js';
 
 /** `?status=` for approval lists: `pending` (the default), `all`, or statuses separated by commas. Null: every status. */
 export function parseApprovalStatuses(value: string | undefined): ApprovalStatus[] | null {
@@ -241,7 +242,10 @@ export class ApprovalsService {
     const resumed = await this.resume(approval.runId, { approvalId: approval.id, decision: input.decision, message, by });
     // On a person's Mac, Always allow lasts the run (the app keeps it): a saved rule would let every
     // later run there use the tool with no card, and there it acts on the real machine (security review 2026-12-08).
-    if (input.decision === 'always_allow' && !(await this.onMac(approval.runId))) await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
+    // A save-back's card for a run that used its person's own account is for that run's changes only (sharing/lib/shared-writes.ts).
+    if (input.decision === 'always_allow' && approval.tool !== SAVE_SHARED_TOOL && !(await this.onMac(approval.runId))) {
+      await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
+    }
     if (!resumed) {
       throw unavailable('Your answer is saved, but the agent queue is unavailable, so the agent has not heard it yet.');
     }

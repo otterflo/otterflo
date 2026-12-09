@@ -32,6 +32,7 @@ import { MemoryAudienceService } from './memory-audience.service.js';
 import { type MemoryFactRow, MemoryIndexService, type MemoryReader } from './memory-index.service.js';
 import { MemorySettingsService } from './memory-settings.service.js';
 import { type SaveResult, MemoryWriterService } from './memory-writer.service.js';
+import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
 
 /** One MCP request's caller: a key's or a connection's person, or a run's, with its agent. */
 export interface MemoryCaller {
@@ -108,6 +109,7 @@ export class MemoryToolsService {
     private readonly streams: RunStreamsService,
     private readonly queries: SearchQueryService,
     private readonly tasks: TasksService,
+    private readonly ownAccounts: OwnAccountUsesService,
     @InjectEnv() env: Env,
   ) {
     this.webUrl = env.WEB_URL;
@@ -256,7 +258,10 @@ export class MemoryToolsService {
     // Someone's own app account (Each person included): theirs alone. A workspace account a chat
     // run used: not every reader may use it, so it keeps a save personal.
     const owned: Array<{ owner_kind: string }> = accounts.length ? await this.db.query(`SELECT "owner_kind" FROM "plugin_accounts" WHERE "id" = ANY($1::uuid[])`, [accounts]).catch(() => []) : [];
-    const ownAccount = owned.some((row) => row.owner_kind === 'person');
+    // Also from the plugin calls themselves, written as each is made, and the turns the run carries
+    // on from (sharing/services/own-account-uses.service.ts): a save right after a call, before
+    // its step is recorded, stays personal too.
+    const ownAccount = owned.some((row) => row.owner_kind === 'person') || (await this.ownAccounts.ofRun(run.id)).length > 0;
     const personalOnly = looked || people.length > 0 || ownAccount;
     const restricted = run.kind === 'chat' && owned.length > 0;
     if (run.kind === 'task') {

@@ -67,6 +67,10 @@ import { createMcpServer } from '../lib/mcp-server.js';
 import { normalizePath, ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
 import { type CallRule, type CallRules, offResult, offUnder, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
+import { approvalTitle } from '../lib/approval-text.js';
+import { ownAccountSentence, sharedWriteDetails, sharedWriteOf } from '../../sharing/lib/shared-writes.js';
+import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
+import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import { ScopedWorkspaceFiles, WorkspaceFiles, type WriteGuard } from '../lib/workspace-files.js';
 import { sendWebResponse, toWebRequest } from '../lib/web-http.js';
 import { streamsProgress } from '../lib/protocol.js';
@@ -260,6 +264,8 @@ export class McpController {
     private readonly helperTools: HelperToolsService,
     private readonly standingLeads: StandingLeadsService,
     private readonly decisionCards: DecisionCardsService,
+    // Whether a run used a person's own account, for its writes where others read (sharing/lib/shared-writes.ts).
+    private readonly ownAccounts: OwnAccountUsesService,
     // The skill tools (contracts/skills.md, "Using a skill"), and Settings › Skills for whether agents change skills.
     private readonly skillTools: SkillToolsService,
     private readonly skillSettings: SkillsService,
@@ -688,8 +694,32 @@ export class McpController {
           return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
         }
       }
-      return helperRules ? helperRules(tool, args, rules) : null;
+      const helper = helperRules ? await helperRules(tool, args, rules) : null;
+      if (helper?.refusal) return helper;
+      const own = await this.ownAccountWrite(await run(), tool, args);
+      if (!own) return helper;
+      // It asks, whatever its rule (Off still holds), with a card that says why; a helper start keeps its own card's parts.
+      return { ...helper, alwaysAsk: true, card: helper?.card ? { ...helper.card, details: own.details } : own };
     };
+  }
+
+  /**
+   * A write where others can read, once the run used its person's own account (decided 2026-12-08:
+   * sharing someone's private context with others asks first, sharing/lib/shared-writes.ts): the
+   * card's words, or null when the call writes only where its person reads, or the run used no
+   * such account. Read at each call, so a turn that used one asks from its next write on.
+   */
+  private async ownAccountWrite(run: Run, tool: string, args: Record<string, unknown>): Promise<{ title: string; details: string } | null> {
+    const ctx = { chatId: run.chatId ?? null, chatShared: false, taskId: run.kind === 'task' ? (run.taskId ?? null) : null };
+    // Most calls write nowhere others read: find that out before reading anything.
+    const maybe = sharedWriteOf(tool, args, { ...ctx, chatShared: true });
+    if (!maybe) return null;
+    const used = await this.ownAccounts.ofRun(run.id);
+    if (!used.length) return null;
+    const chatShared = run.chatId ? await this.ownAccounts.chatShared(run.chatId, run.startedBy) : false;
+    const what = sharedWriteOf(tool, args, { ...ctx, chatShared });
+    if (!what) return null;
+    return { title: approvalTitle(tool, args), details: sharedWriteDetails(ownAccountSentence(used, providerName), what) };
   }
 
   /** Where a run's writes may go beyond its folder (a helper's scope, a lead's working helpers'): for the design and comment tools. */

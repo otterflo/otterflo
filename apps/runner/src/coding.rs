@@ -2,7 +2,7 @@
 //! and token, the harness run with the sandbox's network, the run's MCP server and rules, the
 //! files, and how the run ends.
 
-use crate::api::{Api, ApiLender};
+use crate::api::{Api, ApiLender, SharedWrites};
 use crate::endpoints::private_endpoint_problem;
 use crate::events::{EventSink, EventWriter};
 use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
@@ -378,11 +378,14 @@ pub async fn attached_images(
     images
 }
 
-/// The run's storage tokens, one at a time: reused until two minutes before they expire.
+/// The run's storage tokens, one at a time: reused until two minutes before they expire, or
+/// until save-back forgets the one it has (`Tokens::forget`).
 pub struct StorageTokens {
     api: Arc<dyn Api>,
     run_id: String,
-    current: AsyncMutex<Option<(String, i64)>>,
+    /// The token, until when it is reused, and what the API said with it about the run's writes
+    /// to places others can read.
+    current: AsyncMutex<Option<(String, i64, Option<SharedWrites>)>>,
 }
 
 impl StorageTokens {
@@ -402,7 +405,7 @@ impl Tokens for StorageTokens {
     async fn token(&self) -> Result<String, String> {
         let mut current = self.current.lock().await;
         let now = chrono::Utc::now().timestamp_millis();
-        if let Some((token, until)) = current.as_ref()
+        if let Some((token, until, _)) = current.as_ref()
             && until - now > TOKEN_MARGIN_MS
         {
             return Ok(token.clone());
@@ -415,8 +418,20 @@ impl Tokens for StorageTokens {
         let until = chrono::DateTime::parse_from_rfc3339(&fresh.expires_at)
             .map(|t| t.timestamp_millis())
             .unwrap_or(now + 2 * TOKEN_MARGIN_MS);
-        *current = Some((fresh.token.clone(), until));
+        *current = Some((fresh.token.clone(), until, fresh.shared_writes));
         Ok(fresh.token)
+    }
+
+    async fn forget(&self) {
+        *self.current.lock().await = None;
+    }
+
+    async fn shared_writes(&self) -> Option<SharedWrites> {
+        self.current
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|(_, _, shared)| shared.clone())
     }
 }
 
