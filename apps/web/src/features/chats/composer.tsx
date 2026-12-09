@@ -25,8 +25,9 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
 import { rankByMatch } from "@/shell/commands";
 import type { ChatPanelFile } from "@/shell/slots";
-import { displayName, displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
+import { displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
 import { fromChatsStorage } from "@/features/files/from-chats";
+import { itemTitleOf } from "@/features/files/item-titles";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
@@ -404,7 +405,8 @@ export function Composer({
   const canSend = text.trim() !== "" && !sending && !disabled && !uploading;
   const chips: ReactNode[] = attachments.map((nodeId) => {
     const node = getNode(tree, nodeId);
-    const name = node ? displayName(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
+    // By what it is, as its tab says: a project.md its project, a MEMORY.md "Fernway memory" (features/files/item-titles.ts).
+    const name = node ? itemTitleOf(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
     return (
       <span
         key={nodeId}

@@ -12,6 +12,7 @@ import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
 import { targetFolderId } from "./tree-ops";
 import { searchItems, type SearchItem } from "./search-items";
+import { itemTitleOf } from "./item-titles";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 
 const MAX_FILES = 8;
@@ -42,7 +43,8 @@ export const fileCommands: CommandSource = {
     const store = filesStore(workspace.id);
     const taskFiles = useTaskFiles();
     const opener = useOpenItem();
-    const nameOf = (item: FileEntry) => displayName(item.node, state);
+    // Files by their titles: a project.md its project, a MEMORY.md "Fernway memory" (./item-titles.ts).
+    const nameOf = (item: FileEntry) => itemTitleOf(item.node, state);
 
     const open = (nodeId: string, background: boolean) => {
       if (background && onFilesPage(pathname)) {

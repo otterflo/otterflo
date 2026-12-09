@@ -49,6 +49,7 @@ import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
 import { currentPath, displayName, fileRole, isDesignNode, isSkillNode, isTaskFilePath } from "../display-name";
+import { itemTitleOf } from "../item-titles";
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { tabHints } from "../tabs";
@@ -159,7 +160,7 @@ export function EditorPanel({
       tabHints(
         files.tabs.tabs.flatMap((id) => {
           const tab = getNode(state, id);
-          return tab ? [{ id, label: displayName(tab, state), folders: ancestorsOf(state, id).map((folder) => displayName(folder, state)).reverse() }] : [];
+          return tab ? [{ id, label: itemTitleOf(tab, state), folders: ancestorsOf(state, id).map((folder) => displayName(folder, state)).reverse() }] : [];
         }),
       ),
     [files.tabs.tabs, state],
@@ -253,7 +254,8 @@ export function EditorPanel({
           ) : null;
           // W74: pages without ".md", tasks with their status, project.md as its project.
           const role = fileRole(tab, state);
-          const name = displayName(tab, state);
+          // What it is, by its title: a project.md its project, a MEMORY.md "Fernway memory", a SKILL.md its skill (../item-titles.ts).
+          const name = itemTitleOf(tab, state);
           const hint = hints.get(id);
           const label = hint ? `${name} — ${hint}` : name;
           // Who else has it open (the live view): faces before the tab's own signal.
@@ -341,7 +343,7 @@ export function EditorPanel({
 
       <UnsavedDialog
         ids={closing}
-        names={(closing ?? []).map((id) => { const closed = getNode(state, id); return closed ? displayName(closed, state) : "file"; })}
+        names={(closing ?? []).map((id) => { const closed = getNode(state, id); return closed ? itemTitleOf(closed, state) : "file"; })}
         onCancel={() => setClosing(null)}
         onDiscard={() => {
           for (const id of closing ?? []) store.closeFile(id);

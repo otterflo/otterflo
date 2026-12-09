@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/storage/authors";
+import { markerTitle } from "@/features/files/item-titles";
 
 /*
  * Home's words (Paper "Home · For everyone", 3QSS-0): the greeting, the line under it, what a
@@ -33,9 +34,11 @@ export function greetingLine(input: { waiting: number; finished: { agent: string
   return parts.join(" ");
 }
 
-/** What kind of item a card shows: "Doc", "Design", "Task", "Project", "Sheet", "Image", "PDF" or "File". */
-export function kindLabel(file: { name: string; path: string; kind: "file" | "design"; mediaType: string | null }): string {
+/** What kind of item a card shows: "Doc", "Design", "Skill", "Task", "Project", "Sheet", "Image", "PDF" or "File". */
+export function kindLabel(file: { name: string; path: string; kind: "file" | "design" | "skill" | "memory"; mediaType: string | null }): string {
   if (file.kind === "design") return "Design";
+  if (file.kind === "skill") return "Skill";
+  if (file.kind === "memory") return "Memory";
   const segments = file.path.split("/").filter(Boolean);
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".md") && segments.length >= 3 && segments[segments.length - 2]!.toLowerCase() === "tasks") return "Task";
@@ -91,23 +94,13 @@ export function documentTitle(name: string, text: string | null | undefined): st
 }
 
 /**
- * What Home calls a file (Jump back in, suggestions, Since you were here): a project's project.md
- * is its project, by the front matter's `name` or else its folder's name; a folder's AGENTS.md is
- * its notes, as the Guide calls them ("Sales notes"); a design's design.json is the design;
- * anything else is `documentTitle`'s.
+ * What Home calls a file (Jump back in, suggestions, Since you were here): a file that marks
+ * something by what it marks (features/files/item-titles.ts: a skill's SKILL.md its skill, a
+ * project's project.md its project, a design's design.json the design, a memory file its place's
+ * memory, a folder's AGENTS.md its notes); anything else is `documentTitle`'s.
  */
 export function itemTitle(file: { name: string; path: string }, text?: string | null): string {
-  const segments = file.path.split("/").filter(Boolean);
-  if (file.name === "AGENTS.md" && segments.length >= 2) return `${segments[segments.length - 2]} notes`;
-  // A design's manifest is the design: its folder's name.
-  if (file.name.toLowerCase() === "design.json" && segments.length >= 2) return segments[segments.length - 2]!;
-  if (file.name.toLowerCase() === "project.md") {
-    const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text ?? "");
-    const named = front ? /^name:\s*["']?(.+?)["']?\s*$/im.exec(front[1]!) : null;
-    if (named?.[1]) return named[1];
-    if (segments.length >= 2) return segments[segments.length - 2]!;
-  }
-  return documentTitle(file.name, text);
+  return markerTitle(file, text) ?? documentTitle(file.name, text);
 }
 
 /** "A and B", "A, B and C", "A, B, C and 2 more": names in a sentence. */

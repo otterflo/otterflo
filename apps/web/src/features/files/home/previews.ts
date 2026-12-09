@@ -18,10 +18,13 @@ const MAX_BYTES: Partial<Record<FileKind, number>> = {
   image: 5 * 1024 * 1024,
 };
 
-/** How a card previews a file of this name, type and size; a design is always its first artboard. */
-export function previewKind(file: { name: string; mediaType: string | null; kind: "file" | "design" }, size: number | null): PreviewKind {
+/**
+ * How a card previews a file of this name, type and size; a design is always its first artboard,
+ * and a skill its SKILL.md's first lines (`size` is the SKILL.md's).
+ */
+export function previewKind(file: { name: string; mediaType: string | null; kind: "file" | "design" | "skill" | "memory" }, size: number | null): PreviewKind {
   if (file.kind === "design") return "design";
-  const kind = fileKind(file.name, file.mediaType);
+  const kind = file.kind === "skill" ? "markdown" : fileKind(file.name, file.mediaType);
   const max = MAX_BYTES[kind];
   if (max === undefined || (size !== null && size > max)) return "icon";
   if (kind === "markdown" || kind === "text") return "page";
