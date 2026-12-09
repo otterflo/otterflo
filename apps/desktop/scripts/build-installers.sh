@@ -91,7 +91,8 @@ say "Otterflo $version: $bundles"
 (cd "$here" && "$tauri" build --ci --config src-tauri/tauri.bundle.conf.json --bundles "$bundles")
 if [[ -e "$out/.Cargo.lock.keep" ]]; then
   # The build may move the app's own version in Cargo.lock and nothing else (as macos/scripts/release.sh checks).
-  moved="$(diff "$out/.Cargo.lock.keep" "$lock" | grep '^[<>]' | grep -v '^[<>] version = ' || true)"
+  # Line endings aside: a Windows checkout has the lock in CRLF, and Cargo writes it back in LF.
+  moved="$(diff --strip-trailing-cr "$out/.Cargo.lock.keep" "$lock" | grep '^[<>]' | grep -v '^[<>] version = ' || true)"
   [[ -z "$moved" ]] || die "the build changed Cargo.lock beyond the app's version: $moved"
 fi
 
