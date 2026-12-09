@@ -16,16 +16,17 @@ import {
   memoryUrl,
   NOTE_DAYS,
   type Named,
-  noteWhere,
   type PartView,
   type PersonView,
+  RESTORE_DAYS,
+  type ShareToView,
   type SourceView,
   sourceTitle,
   type SuggestionView,
   UNDO_DAYS,
   within,
 } from '../lib/memory-views.js';
-import type { MemoryFactRow, MemoryFileRow, MemoryReader } from './memory-index.service.js';
+import { type MemoryFactRow, type MemoryFileRow, MemoryIndexService, type MemoryReader } from './memory-index.service.js';
 
 /** One reader in one workspace: what they can open, and what links need. */
 export interface ReaderContext {
@@ -108,6 +109,7 @@ export class MemoryViewsService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly shareRoots: ShareRootsService,
+    private readonly index: MemoryIndexService,
     @InjectEnv() env: Env,
   ) {
     this.webUrl = env.WEB_URL;
@@ -181,6 +183,33 @@ export class MemoryViewsService {
     if (!wanted.length) return new Map();
     const rows: Array<{ id: string; name: string; email: string }> = await this.db.query(`SELECT "id", "name", "email" FROM "users" WHERE "id" = ANY($1::uuid[])`, [wanted]);
     return new Map(rows.map((row) => [row.id, row.name?.trim() || row.email]));
+  }
+
+  /** The workspace's members among `ids`, by name: anyone else is "a former member". */
+  async members(workspaceId: string, ids: readonly (string | null | undefined)[]): Promise<Map<string, string>> {
+    const wanted = [...new Set(ids.filter((id): id is string => !!id && isUuid(id)))];
+    if (!wanted.length) return new Map();
+    const rows: Array<{ id: string; name: string; email: string }> = await this.db.query(
+      `SELECT u."id", u."name", u."email" FROM "users" u JOIN "workspace_members" m ON m."user_id" = u."id" AND m."workspace_id" = $1 WHERE u."id" = ANY($2::uuid[])`,
+      [workspaceId, wanted],
+    );
+    return new Map(rows.map((row) => [row.id, row.name?.trim() || row.email]));
+  }
+
+  /** A person as memory names them: a former member keeps no id. */
+  static personOf(names: ReadonlyMap<string, string>, userId: string): PersonView {
+    const name = names.get(userId);
+    return name ? { userId, name } : { userId: null, name: 'a former member' };
+  }
+
+  /** A `shareTo` as its person sees it, or null. */
+  shareToView(ctx: ReaderContext, value: string | null, projects: ReadonlyMap<string, Named>): ShareToView | null {
+    const share = parseShareTo(value);
+    if (!share) return null;
+    if (share.scope === 'workspace') return { scope: 'workspace', team: null, project: null };
+    if (share.scope === 'team') return { scope: 'team', team: this.teamOf(ctx, share.id), project: null };
+    const project = share.id ? (projects.get(share.id) ?? null) : null;
+    return { scope: 'project', team: null, project };
   }
 
   // --- sources -------------------------------------------------------------------------------
@@ -307,7 +336,7 @@ export class MemoryViewsService {
     const [sources, projects, people, notes] = await Promise.all([
       this.sources(ctx, rows.map((row) => (row.source ? { type: row.source.type, id: row.source.id, sub: row.source.sub ?? null } : null))),
       this.projects(rows.map((row) => row.project_id)),
-      this.people(rows.flatMap((row) => row.confirmed_by.map(userOfRef))),
+      this.members(ctx.workspaceId, rows.flatMap((row) => row.confirmed_by.map(userOfRef))),
       this.db.query(
         `SELECT DISTINCT ON ("memory_id") "memory_id", "user_id", "created_at", "action" FROM "memory_notes"
          WHERE "workspace_id" = $1 AND "memory_id" = ANY($2::text[]) AND "action" <> 'suggested' AND "created_at" > now() - make_interval(days => $3)
@@ -316,6 +345,7 @@ export class MemoryViewsService {
       ) as Promise<Array<{ memory_id: string; user_id: string; created_at: Date; action: string }>>,
     ]);
     const noteOf = new Map(notes.map((note) => [note.memory_id, note]));
+    const shareProjects = await this.projects(rows.map((row) => (row.scope === 'personal' && row.user_id === ctx.userId ? (parseShareTo(row.share_to)?.scope === 'project' ? parseShareTo(row.share_to)!.id : null) : null)));
     return rows.map((row) => {
       const source = row.source ? (sources.get(`${row.source.type}:${row.source.id}`) ?? null) : null;
       const canEdit = this.canEditFile(ctx, row);
@@ -337,7 +367,7 @@ export class MemoryViewsService {
         confirmedBy: row.confirmed_by
           .map(userOfRef)
           .filter((id): id is string => !!id)
-          .map((userId) => ({ userId, name: people.get(userId) ?? 'a former member' })),
+          .map((userId) => MemoryViewsService.personOf(people, userId)),
         addedBy: row.added_by ? { userId: row.added_by.userId, name: row.added_by.name, agent: row.added_by.agent } : null,
         savedAt: note ? iso(note.created_at) : null,
         replaces: row.replaces,
@@ -347,7 +377,7 @@ export class MemoryViewsService {
         canUndo: canEdit || fromMyWork,
       };
       if (mine) {
-        view.shareTo = row.share_to;
+        view.shareTo = this.shareToView(ctx, row.share_to, shareProjects);
         view.hidden = row.hidden;
       }
       return view;
@@ -426,42 +456,67 @@ export class MemoryViewsService {
   async notes(ctx: ReaderContext, rows: readonly NoteRow[]): Promise<MemoryNoteView[]> {
     const seen = rows.filter((row) => this.seesNote(ctx, row));
     if (!seen.length) return [];
-    const projects = await this.projects(seen.flatMap((row) => [row.project_id, parseShareTo(row.share_to)?.scope === 'project' ? parseShareTo(row.share_to)!.id : null]));
+    const memoryIds = [...new Set(seen.map((row) => row.memory_id).filter((id): id is string => !!id))];
+    const suggestionIds = [...new Set(seen.map((row) => row.suggestion_id).filter((id): id is string => !!id))];
+    const [projects, facts, suggestions] = await Promise.all([
+      this.projects(seen.map((row) => row.project_id)),
+      memoryIds.length ? this.index.facts(this.reader(ctx), { memoryIds, section: 'both' }) : Promise.resolve([] as MemoryFactRow[]),
+      suggestionIds.length
+        ? (this.db.query(`SELECT "id", "text", "status" FROM "memory_suggestions" WHERE "id" = ANY($1::uuid[])`, [suggestionIds]) as Promise<Array<{ id: string; text: string; status: SuggestionView['status'] }>>)
+        : Promise.resolve([]),
+    ]);
+    const views = new Map((await this.memories(ctx, facts)).map((view) => [view.id, view]));
+    const suggestionOf = new Map(suggestions.map((row) => [row.id, row]));
     return seen.map((row) => {
       const team = this.teamOf(ctx, row.team_id);
       const project = row.project_id ? (projects.get(row.project_id) ?? null) : null;
-      const view: MemoryNoteView = {
+      const undone = !!row.undone_at || (!!row.memory_id && !views.has(row.memory_id) && row.action !== 'suggested');
+      const memory = row.memory_id ? (views.get(row.memory_id) ?? this.goneMemory(ctx, row, team, project)) : null;
+      const suggestion = row.suggestion_id ? (suggestionOf.get(row.suggestion_id) ?? null) : null;
+      return {
         id: row.id,
+        at: iso(row.created_at)!,
         action: row.action,
         scope: row.scope,
         team,
         project,
-        where: noteWhere(row.scope, { team: team?.name ?? null, project: project?.name ?? null, workspace: ctx.workspaceName }),
-        text: row.undone_at ? null : row.text,
-        was: row.undone_at ? null : row.was,
-        memoryId: row.memory_id,
-        suggestionId: row.suggestion_id,
+        memory,
+        suggestion: suggestion ? { id: suggestion.id, text: suggestion.text, status: suggestion.status } : null,
+        text: row.text ?? suggestion?.text ?? '',
+        replacedText: row.was,
         runId: row.run_id,
-        createdAt: iso(row.created_at)!,
-        undone: !!row.undone_at,
-        canUndo:
-          !row.undone_at &&
-          row.action !== 'suggested' &&
-          (this.canEditFile(ctx, { scope: row.scope, team_id: row.team_id, user_id: row.user_id }) || (row.user_id === ctx.userId && within(row.created_at, UNDO_DAYS))),
+        undone,
       };
-      if (row.user_id === ctx.userId && (row.scope === 'personal' || row.action === 'kept_personal')) {
-        const share = parseShareTo(row.share_to);
-        view.hidden = row.hidden;
-        view.shareTo = share
-          ? {
-              scope: share.scope,
-              id: share.id,
-              name: share.scope === 'workspace' ? ctx.workspaceName : share.scope === 'team' ? (this.teamOf(ctx, share.id)?.name ?? 'a teamspace') : (projects.get(share.id ?? '')?.name ?? 'a project'),
-            }
-          : null;
-      }
-      return view;
     });
+  }
+
+  /**
+   * The Memory of a note whose fact is gone from its file (forgotten): only what the line needs,
+   * its id for Restore, which is open to who could forget it.
+   */
+  private goneMemory(ctx: ReaderContext, row: NoteRow, team: Named | null, project: Named | null): MemoryView {
+    const canEdit = this.canEditFile(ctx, { scope: row.scope, team_id: row.team_id, user_id: row.user_id });
+    return {
+      id: row.memory_id!,
+      text: row.text ?? '',
+      kind: 'fact',
+      scope: row.scope,
+      team,
+      project,
+      path: '',
+      section: 'current',
+      since: iso(row.created_at)!.slice(0, 10),
+      until: null,
+      source: null,
+      confirmedBy: [],
+      addedBy: null,
+      savedAt: iso(row.created_at),
+      replaces: null,
+      secret: false,
+      url: memoryUrl(this.webUrl, ctx.slug, row.memory_id!),
+      canEdit: false,
+      canUndo: canEdit || (row.user_id === ctx.userId && within(row.created_at, RESTORE_DAYS)),
+    };
   }
 
   /** People as names, for `forgottenBy`. */

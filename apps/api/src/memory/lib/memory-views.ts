@@ -21,9 +21,17 @@ export interface Named {
 /** A source as one reader sees it: open, with its title and link, or only its kind. */
 export type SourceView = { type: SourceType; id: string; title: string; url: string | null; open: true } | { type: SourceType; open: false };
 
+/** A person, as memory names them: a former member has no id ("a former member"). */
 export interface PersonView {
-  userId: string;
+  userId: string | null;
   name: string;
+}
+
+/** A personal memory's `shareTo`, as its person sees it: where Share sends it. */
+export interface ShareToView {
+  scope: 'workspace' | 'team' | 'project';
+  team: Named | null;
+  project: Named | null;
 }
 
 export interface AddedByView {
@@ -49,7 +57,7 @@ export interface MemoryView {
   addedBy: AddedByView | null;
   savedAt: string | null;
   replaces: string | null;
-  shareTo?: string | null;
+  shareTo?: ShareToView | null;
   hidden?: boolean;
   /** The line fails "Never stored": agents never see it ("This looks like a password or key"). */
   secret: boolean;
@@ -99,26 +107,24 @@ export interface SuggestionView {
   handledAt: string | null;
 }
 
-/** A memory note: the chat's or task's line (contracts/memory.md, "The chat line"). */
+/**
+ * A memory note: one chat or task line (contracts/memory.md, "MemoryNote"), for one reader.
+ * `memory` is the Memory as they may see it (its `canUndo` decides Undo and Restore); `undone`
+ * makes the line "Forgotten · Restore".
+ */
 export interface MemoryNoteView {
   id: string;
+  at: string;
   action: 'saved' | 'replaced' | 'suggested' | 'kept_personal';
   scope: MemoryScope;
   team: Named | null;
   project: Named | null;
-  /** Where it went, as the line names it: "Fernway", "Spring launch", "you", "Acme Studio". */
-  where: string;
-  text: string | null;
-  was: string | null;
-  memoryId: string | null;
-  suggestionId: string | null;
-  /** Personal notes only, to their person: the scope Share offers. */
-  shareTo?: { scope: 'workspace' | 'team' | 'project'; id: string | null; name: string } | null;
-  hidden?: boolean;
+  memory: MemoryView | null;
+  suggestion: { id: string; text: string; status: SuggestionView['status'] } | null;
+  text: string;
+  replacedText: string | null;
   runId: string | null;
-  createdAt: string;
   undone: boolean;
-  canUndo: boolean;
 }
 
 /** A file's limits: the workspace's holds fewer current facts. */
@@ -151,14 +157,6 @@ export function changedByDateOrNumber(before: string, after: string): boolean {
       .trim()
       .toLowerCase();
   return before !== after && skeleton(before) === skeleton(after);
-}
-
-/** What a note's line names its place: the project, the teamspace, the workspace, or "you". */
-export function noteWhere(scope: MemoryScope, names: { team: string | null; project: string | null; workspace: string }): string {
-  if (scope === 'personal') return 'you';
-  if (scope === 'project') return names.project ?? names.team ?? names.workspace;
-  if (scope === 'team') return names.team ?? names.workspace;
-  return names.workspace;
 }
 
 /** A source's title for a reader who can open it (contracts/memory.md, "Sources"). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedByDateOrNumber, limitsOf, memoryUrl, noteWhere, sourceTitle, within } from '../memory-views.js';
+import { changedByDateOrNumber, limitsOf, memoryUrl, sourceTitle, within } from '../memory-views.js';
 
 describe('memory views', () => {
   it('links a memory in the Guide', () => {
@@ -21,14 +21,6 @@ describe('memory views', () => {
     expect(sourceTitle('file', { name: 'Launch plan.md' })).toBe('Launch plan.md');
     expect(sourceTitle('person', { name: 'Sam Taylor' })).toBe('Added by Sam Taylor');
     expect(sourceTitle('person', {})).toBe('Added by a former member');
-  });
-
-  it('names where a note went', () => {
-    const names = { team: 'Fernway', project: 'Spring launch', workspace: 'Acme Studio' };
-    expect(noteWhere('personal', names)).toBe('you');
-    expect(noteWhere('project', names)).toBe('Spring launch');
-    expect(noteWhere('team', names)).toBe('Fernway');
-    expect(noteWhere('workspace', names)).toBe('Acme Studio');
   });
 
   it('counts days for Undo and Restore', () => {

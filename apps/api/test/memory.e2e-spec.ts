@@ -255,7 +255,7 @@ describe('memory (e2e)', () => {
       const kept = (await save(jordan, { text: 'Launch day is now pinned to the App Store slot.', scope: 'team', teamId: teams.Fernway!.id }, { said: { kind: 'chat', readers: [jordan.userId, alex.userId, sam.userId] } })) as Json;
       expect(kept).toMatchObject({ status: 'saved_for_person', shareTo: `team:${teams.Fernway!.id}`, hidden: false });
       const mine = (await jordan.agent.get(memoryPath(`/${kept.memoryId}`)).expect(200)).body;
-      expect(mine).toMatchObject({ scope: 'personal', shareTo: `team:${teams.Fernway!.id}`, hidden: false });
+      expect(mine).toMatchObject({ scope: 'personal', shareTo: { scope: 'team', team: { id: teams.Fernway!.id, name: 'Fernway' }, project: null }, hidden: false });
       // Personal: nobody else, owners included.
       await sam.agent.get(memoryPath(`/${kept.memoryId}`)).expect(404);
       await alex.agent.get(memoryPath(`/${kept.memoryId}`)).expect(404);
@@ -293,11 +293,13 @@ describe('memory (e2e)', () => {
       expect(shared.status).toBe('saved');
       const notes = async (person: Person) => (await person.agent.get(`/v1/chats/${chat}/memory-notes`).expect(200)).body as Json[];
       const alexs = await notes(alex);
-      expect(alexs.map((note) => [note.where, note.text])).toEqual([
-        ['you', 'Alex wants weekly updates as three bullets, no tables.'],
-        ['Fernway', 'Fernway sends its weekly update on Mondays.'],
+      expect(alexs.map((note) => [note.scope, note.team?.name ?? null, note.text])).toEqual([
+        ['personal', null, 'Alex wants weekly updates as three bullets, no tables.'],
+        ['team', 'Fernway', 'Fernway sends its weekly update on Mondays.'],
       ]);
-      expect(alexs[0]).toMatchObject({ action: 'saved', canUndo: true, shareTo: null });
+      // The MemoryNote shape (contracts/memory.md, "MemoryNote"): the memory as the reader sees it decides Undo.
+      expect(alexs[0]).toMatchObject({ action: 'saved', undone: false, suggestion: null, replacedText: null, memory: { id: personal.memoryId, canUndo: true, shareTo: null } });
+      expect(Object.keys(alexs[0]!).sort()).toEqual(['action', 'at', 'id', 'memory', 'project', 'replacedText', 'runId', 'scope', 'suggestion', 'team', 'text', 'undone']);
       const sams = await notes(sam);
       expect(sams.map((note) => note.text)).toEqual(['Fernway sends its weekly update on Mondays.']);
       // Nor anything of Alex's personal memory anywhere else.
@@ -306,7 +308,7 @@ describe('memory (e2e)', () => {
       await dana.agent.get(`/v1/chats/${chat}/memory-notes`).expect(404);
       // After Undo: "Forgotten · Restore", the words gone.
       await alex.agent.post(memoryPath(`/${personal.memoryId}/forget`)).expect(200);
-      expect((await notes(alex))[0]).toMatchObject({ undone: true, text: null });
+      expect((await notes(alex))[0]).toMatchObject({ undone: true, text: '', memory: { id: personal.memoryId, canUndo: true } });
     });
 
     it("show a task's notes to who can see the task", async () => {

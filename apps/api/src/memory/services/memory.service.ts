@@ -72,6 +72,8 @@ export interface RecentItem {
   savedAt: string;
   where: { chatId: string | null; taskId: string | null; runId: string | null };
   action: 'saved' | 'replaced' | 'suggested';
+  /** For `replaced`: the old fact's words, for "was December 15" (contracts/memory.md, "Routes"). */
+  replacedText: string | null;
 }
 
 /** `GET …/memory/forgotten` items. */
@@ -290,7 +292,7 @@ export class MemoryService {
         const suggestion = note.suggestion_id ? suggestions.get(note.suggestion_id) : undefined;
         if (suggestion && !listed.has(suggestion.id)) {
           listed.add(suggestion.id);
-          items.push({ memory: null, suggestion, savedAt, where, action: 'suggested' });
+          items.push({ memory: null, suggestion, savedAt, where, action: 'suggested', replacedText: suggestion.replacesText });
         }
       } else {
         const memory = note.memory_id ? memories.get(note.memory_id) : undefined;
@@ -298,7 +300,7 @@ export class MemoryService {
         // Keep: the person joined confirmedBy, and the row leaves the list for them.
         if (memory.confirmedBy.some((person) => person.userId === ctx.userId)) continue;
         listed.add(memory.id);
-        items.push({ memory, savedAt, where, action: note.action === 'replaced' ? 'replaced' : 'saved' });
+        items.push({ memory, savedAt, where, action: note.action === 'replaced' ? 'replaced' : 'saved', replacedText: note.action === 'replaced' ? note.was : null });
       }
       if (items.length >= 100) break;
     }
@@ -814,7 +816,7 @@ export class MemoryService {
 
   /** `GET /v1/tasks/:taskId/memory-notes`: who can see the task (its team folder), each seeing only the notes they may. */
   async taskNotes(actor: Actor, taskId: string, workspaceId: string | undefined, since?: string): Promise<MemoryNoteView[]> {
-    const ws = workspaceId ?? actor.apiKey?.workspaceId ?? (await this.onlyWorkspace(actor.userId));
+    const ws = workspaceId ?? actor.apiKey?.workspaceId ?? actor.activeWorkspaceId ?? (await this.onlyWorkspace(actor.userId));
     const ctx = await this.contextOf(actor, ws);
     const tasks: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "task_ids" WHERE "workspace_id" = $1 AND "task_id" = $2`, [ctx.workspaceId, taskId]);
     if (!tasks[0] || !this.views.canOpenRoot(ctx, tasks[0].root_id)) throw notFound('Task not found.');

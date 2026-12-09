@@ -144,7 +144,7 @@ export class MemoryDto {
   @ApiProperty({ nullable: true }) addedBy: unknown;
   @ApiProperty({ nullable: true, type: String }) savedAt: string | null;
   @ApiProperty({ nullable: true, type: String }) replaces: string | null;
-  @ApiPropertyOptional({ nullable: true, type: String, description: "Its person only." }) shareTo?: string | null;
+  @ApiPropertyOptional({ nullable: true, type: Object, description: 'Its person only: `{ scope, team, project }`, where Share sends it.' }) shareTo?: { scope: string; team: { id: string; name: string } | null; project: { id: string; name: string } | null } | null;
   @ApiPropertyOptional({ description: 'Its person only.' }) hidden?: boolean;
   @ApiProperty({ description: 'The line looks like a password or key: agents never see it.' }) secret: boolean;
   @ApiProperty() url: string;
