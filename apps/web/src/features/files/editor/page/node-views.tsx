@@ -20,7 +20,7 @@ import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-stora
 import { fileBlobQuery, useObjectUrl } from "../../content";
 import { fileRole } from "../../display-name";
 import { MemoryCommentChip } from "@/features/memory/comment-chip";
-import { isMemoryComment } from "@/features/memory/model";
+import { commentDisplay } from "@/features/memory/page-plugins";
 import { usePage } from "./page-context";
 import { imageSource } from "./paths";
 
@@ -164,6 +164,9 @@ const RAW_LABELS: Record<string, string> = {
 export function RawBlockView({ node, selected }: NodeViewProps) {
   const page = usePage();
   const kind = String(node.attrs.kind);
+  // An HTML comment on lines of its own (a memory file's header): Markdown never shows comments,
+  // and the page keeps it as written.
+  if (String(node.attrs.raw).startsWith("<!--")) return <NodeViewWrapper className="page-raw-comment-block" aria-hidden />;
   const body = (
     <div
       contentEditable={false}
@@ -203,10 +206,10 @@ export function RawInlineView({ node }: NodeViewProps) {
   const tree = useTreeState();
   const page = usePage();
   if (raw.startsWith("<!--")) {
-    const memoryFile = isMemoryComment(raw) && page.node.kind === "file" && fileRole(page.node, tree) === "memory";
+    const chip = commentDisplay(raw, page.node.kind === "file" && fileRole(page.node, tree) === "memory") === "chip";
     return (
-      <NodeViewWrapper as="span" className="page-raw-comment" aria-hidden={memoryFile ? undefined : true}>
-        {memoryFile ? <MemoryCommentChip raw={raw} /> : null}
+      <NodeViewWrapper as="span" className="page-raw-comment" aria-hidden={chip ? undefined : true}>
+        {chip ? <MemoryCommentChip raw={raw} editable={page.editable} saveNow={page.saveNow} /> : null}
       </NodeViewWrapper>
     );
   }
