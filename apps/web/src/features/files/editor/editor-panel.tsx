@@ -65,7 +65,7 @@ import { MarkerFileBar } from "./marker-bar";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
 import { SheetBody, SheetTrailing } from "./sheet-body";
 import { SheetView } from "./sheet-view";
-import { TaskFileBody } from "./task-file-body";
+import { TaskFileBody, type TaskPageSlots } from "./task-file-body";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
 import { KeepAllFiles } from "@/features/runs/keep-all-files";
@@ -422,17 +422,30 @@ function HistoryPanel({
   );
 }
 
-/** One open file: its breadcrumb, then the view for its kind. */
-function FileEditor({
+/**
+ * One open file: its breadcrumb, then the view for its kind. Home's tabs show it here, and pages
+ * elsewhere show the same editor through ./file-page.tsx (a task's page in Tasks, a project's
+ * project.md), so a file edits and saves the same wherever it opens.
+ */
+export function FileEditor({
   node,
   storage,
   workspaceId,
   files,
+  bar,
+  iconButton = true,
+  taskPage,
 }: {
   node: TreeNode;
   storage: StorageClient;
   workspaceId: string;
   files: FilesState;
+  /** Draws the bar above the file around its controls (icon, presence, save state, Markdown switch). Default: the file's breadcrumb. */
+  bar?: (controls: ReactNode) => ReactNode;
+  /** The bar's icon button; off where the page's own header changes the icon. */
+  iconButton?: boolean;
+  /** What a task's page adds around the description, where it shows (features/tasks/task-page.tsx). */
+  taskPage?: TaskPageSlots;
 }) {
   const store = filesStore(workspaceId);
   const actions = useFileActions();
@@ -692,6 +705,7 @@ function FileEditor({
           // Property changes needn't wait for a live description: its room merges them.
           saveState={livePage && versionsState === "saved" ? "saved" : versionsState}
           hold={hold}
+          slots={taskPage}
           sourceLocked={sourceLocked}
           sourceNotice={sourceLocked ? <SourceReadOnlyNotice people={roomPeople} onSwitch={() => setBodyMode("rich")} className="-mx-10 mb-3.5 px-10" /> : null}
         />
@@ -767,85 +781,83 @@ function FileEditor({
   }
 
   const roomy = kind === "markdown" && !editing;
+  const controls = (
+    <>
+      {/* A project.md's icon is its project's, on the project's folder (as the tree and the breadcrumb show it). */}
+      {editable && iconButton ? <ChangeIconButton nodeId={iconNodeId(node, fileRole(node, tree))} /> : null}
+      {/* Who's here, and the follow chip (the live view). */}
+      <DocPresence nodeId={node.id} room={live?.room ?? null} />
+      {editable ? <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} /> : null}
+      {kind === "markdown" ? (
+        <MarkdownTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
+      ) : kind === "csv" || kind === "tsv" ? (
+        <SheetTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
+      ) : null}
+    </>
+  );
   return (
     <>
-      <Breadcrumb
-        node={node}
-        className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
-        trailing={
-          <>
-            {/* A project.md's icon is its project's, on the project's folder (as the tree and the breadcrumb show it). */}
-            {editable ? <ChangeIconButton nodeId={iconNodeId(node, fileRole(node, tree))} /> : null}
-            {/* Who's here, and the follow chip (the live view). */}
-            <DocPresence nodeId={node.id} room={live?.room ?? null} />
-            {editable ? (
-              <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} />
-            ) : null}
-            {kind === "markdown" ? (
-              <MarkdownTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
-            ) : kind === "csv" || kind === "tsv" ? (
-              <SheetTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
-            ) : null}
-          </>
-        }
-      />
-      {/* A memory file's or a skill's SKILL.md bar (./marker-bar.tsx). */}
-      <MarkerFileBar node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} />
-      {viewing !== null ? (
-        <ViewingVersion
-          node={node}
-          storage={storage}
-          workspaceId={workspaceId}
-          version={viewing}
-          className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
-          onBack={() => store.view(node.id, null)}
-          onRewind={async () => {
-            const ok = await actions.restore(node.id, viewing);
-            if (ok) toast.success(`Rewound ${displayName(node, tree)} to version ${viewing}`);
-          }}
-        />
-      ) : null}
-      {conflict ? (
-        <div className="px-4 pb-2">
-          <Alert variant="warning" className="pr-56">
-            <AlertTitle>{authorLabel(conflict.current.createdBy)} saved a newer version</AlertTitle>
-            <AlertDescription>Your changes aren't saved.</AlertDescription>
-            <AlertAction className="flex gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  store.setDraft(node.id, null);
-                  setConflict(null);
-                }}
-              >
-                Show theirs
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => void save(true)}>
-                Keep mine
-              </Button>
-            </AlertAction>
-          </Alert>
+      {bar ? bar(controls) : <Breadcrumb node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} trailing={controls} />}
+      {/* Under a page's own bar, the file is a shortcut scope of its own (Keep and Rewind's keys), apart from the page's header. */}
+      <BodyScope scoped={Boolean(bar)}>
+        {/* A memory file's or a skill's SKILL.md bar (./marker-bar.tsx). */}
+        <MarkerFileBar node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} />
+        {viewing !== null ? (
+          <ViewingVersion
+            node={node}
+            storage={storage}
+            workspaceId={workspaceId}
+            version={viewing}
+            className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
+            onBack={() => store.view(node.id, null)}
+            onRewind={async () => {
+              const ok = await actions.restore(node.id, viewing);
+              if (ok) toast.success(`Rewound ${displayName(node, tree)} to version ${viewing}`);
+            }}
+          />
+        ) : null}
+        {conflict ? (
+          <div className="px-4 pb-2">
+            <Alert variant="warning" className="pr-56">
+              <AlertTitle>{authorLabel(conflict.current.createdBy)} saved a newer version</AlertTitle>
+              <AlertDescription>Your changes aren't saved.</AlertDescription>
+              <AlertAction className="flex gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    store.setDraft(node.id, null);
+                    setConflict(null);
+                  }}
+                >
+                  Show theirs
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void save(true)}>
+                  Keep mine
+                </Button>
+              </AlertAction>
+            </Alert>
+          </div>
+        ) : null}
+        {livePage ? <LiveConnectionNotice snapshot={livePage.snapshot} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} /> : null}
+        {livePage?.snapshot.draft ? <LiveDraftBar room={livePage.room} className="px-4 pb-2" /> : null}
+        <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
+          {body}
         </div>
-      ) : null}
-      {livePage ? <LiveConnectionNotice snapshot={livePage.snapshot} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} /> : null}
-      {livePage?.snapshot.draft ? <LiveDraftBar room={livePage.room} className="px-4 pb-2" /> : null}
-      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
-        {body}
-      </div>
-      {review && reviewing && !editing ? (
-        <KeepBar
-          className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2"
-          count={review.count}
-          onPrevious={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 1 ? () => step(-1) : undefined}
-          onNext={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 0 ? () => step(1) : undefined}
-          onRewind={() => void rewind()}
-          onKeep={() => void keep()}
-          rewinding={rewinding}
-          keeping={keeping}
-          extra={keepAllExtra}
-        />
-      ) : null}
+        {review && reviewing && !editing ? (
+          <KeepBar
+            className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2"
+            count={review.count}
+            onPrevious={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 1 ? () => step(-1) : undefined}
+            onNext={review.hunks.length + (review.sheet?.hunks.length ?? 0) > 0 ? () => step(1) : undefined}
+            onRewind={() => void rewind()}
+            onKeep={() => void keep()}
+            rewinding={rewinding}
+            keeping={keeping}
+            extra={keepAllExtra}
+          />
+        ) : null}
+      </BodyScope>
       <AlertDialog open={confirmDiscardNew} onOpenChange={setConfirmDiscardNew}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -875,6 +887,12 @@ function FileEditor({
       </AlertDialog>
     </>
   );
+}
+
+/** The file under a page's own bar: a shortcut scope, positioned for the Keep bar. Home's panel is one already. */
+function BodyScope({ scoped, children }: { scoped: boolean; children: ReactNode }) {
+  if (!scoped) return <>{children}</>;
+  return <ShortcutScope className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</ShortcutScope>;
 }
 
 function ContentSkeleton() {

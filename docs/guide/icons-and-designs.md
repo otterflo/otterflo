@@ -4,7 +4,7 @@
 
 Files, folders, projects, tasks, designs and teamspaces can each have their own icon. Without one, they show the icon for what they are.
 
-1. Open the item. On its page header, hover the big icon and click **Change icon** (or the icon itself).
+1. Open the item. On its page header, hover the big icon and click **Change icon** (or the icon itself). A file, a task or a design has the icon button in the bar at its top instead (a smiley until it has one).
 2. Pick from one of three tabs:
    - **Emoji:** search, or pick from **Recent**.
    - **Icons:** pick a color, then an outline icon.
