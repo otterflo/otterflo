@@ -10,6 +10,8 @@ export interface PageContextValue {
   editable: boolean;
   /** Shows the raw Markdown (the "Markdown" switch). */
   openSource: () => void;
+  /** Saves the page's unsaved words now, before something else writes the file (a memory's Forget). */
+  saveNow?: () => void;
 }
 
 export const PageContext = createContext<PageContextValue | null>(null);

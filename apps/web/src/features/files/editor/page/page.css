@@ -443,6 +443,68 @@
   outline: none;
 }
 
+/* An HTML comment on lines of its own: kept in the file, nothing on the page. */
+.otterflo-page .page-raw-comment-block {
+  display: none;
+}
+
+/* A memory fact's ··· (features/memory/comment-chip.tsx): there while its line is hovered. */
+.otterflo-page .page-prose li:hover [data-memory-more] {
+  opacity: 1;
+}
+
+/* A memory file's Past (features/memory/page-plugins.ts): gray, folded under its heading. */
+.otterflo-page .page-prose .memory-past-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+}
+
+.otterflo-page .memory-past-toggle {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: default;
+}
+
+.otterflo-page .memory-past-toggle:hover {
+  background: var(--muted);
+}
+
+.otterflo-page .memory-past-toggle::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translate(-1px, -1px);
+  transition: transform 120ms;
+}
+
+.otterflo-page .memory-past-heading.is-folded .memory-past-toggle::before {
+  transform: rotate(-45deg) translate(-1px, 0);
+}
+
+.otterflo-page .memory-past-count {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  opacity: 0.8;
+}
+
+.otterflo-page .memory-past-block {
+  color: var(--muted-foreground);
+}
+
+.otterflo-page .memory-past-block.is-folded {
+  display: none;
+}
+
 .otterflo-page .page-raw-inline {
   font-family: var(--font-mono);
   font-size: 14px;

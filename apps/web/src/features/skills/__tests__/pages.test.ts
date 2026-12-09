@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Chat } from "@/lib/api/types";
-import { recentChats, SAVE_AS_SKILL_MESSAGE } from "../new-skill-page";
+import { recentChats, SAVE_AS_SKILL_MESSAGE, untitledTitle } from "../start-from";
 import { teamMode } from "../settings-page";
+import { isUntitledTitle, SKILL_TEMPLATE } from "../model";
+import { createPageKit } from "@/features/files/editor/page/extensions";
+import { PageSync } from "@/features/files/editor/page/markdown-model";
 
 /* New skill's "start from a chat" list, and Settings › Skills' per-teamspace mode. */
 
@@ -31,5 +34,22 @@ describe("teamMode", () => {
     const settings = { teams: [{ teamId: "hearth", mode: "ask" as const }] };
     expect(teamMode(settings, "hearth")).toBe("ask");
     expect(teamMode(settings, "fern")).toBe("auto");
+  });
+});
+
+describe("a new skill", () => {
+  it("starts untitled, then Untitled skill 2 where the place has one", () => {
+    expect(untitledTitle(1)).toBe("Untitled skill");
+    expect(untitledTitle(3)).toBe("Untitled skill 3");
+    expect(isUntitledTitle("Untitled skill")).toBe(true);
+    expect(isUntitledTitle("untitled skill 12")).toBe(true);
+    expect(isUntitledTitle("Launch email")).toBe(false);
+  });
+
+  it("starts from a light template the page editor reads as ordinary text", () => {
+    const sync = new PageSync(createPageKit(), SKILL_TEMPLATE);
+    const types = (sync.content.content ?? []).map((node) => node.type);
+    expect(types).toEqual(["heading", "orderedList", "heading", "bulletList"]);
+    expect(sync.settle(createPageKit().schema.nodeFromJSON(sync.content))).toBe(true);
   });
 });

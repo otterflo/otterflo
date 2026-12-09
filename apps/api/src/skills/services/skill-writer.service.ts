@@ -6,7 +6,7 @@ import { decodeText } from '../../mcp/lib/paths.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
-import { nameFrom, uniqueName } from '../lib/names.js';
+import { nameForFirstTitle, nameFrom, uniqueName } from '../lib/names.js';
 import { editSkillFile, newSkillFile, parseSkillFile, patchInstructions, SKILL_FILE } from '../lib/skill-file.js';
 import { SKILL_LIMITS, type SkillRow, type SkillScope } from '../lib/skill-types.js';
 import { SkillIndexService } from './skill-index.service.js';
@@ -262,7 +262,10 @@ export class SkillWriterService {
     if (change.baseVersion !== undefined && change.baseVersion !== null && change.baseVersion !== current.version) {
       throw conflict(`The skill changed since version ${change.baseVersion}: it is at version ${current.version}. Read it again.`);
     }
-    const next = this.edited(current.text, skill, change);
+    // A new skill made untitled takes its name from its first title (lib/names.ts).
+    const name =
+      change.title !== undefined && skill.writtenName !== null ? nameForFirstTitle(skill.name, folderNameOf(change.title), await this.takenNames(workspaceId, skill, skill.id)) : null;
+    const next = this.edited(current.text, skill, change, name);
     const extra = (change.files ?? []).map((file) => {
       const path = cleanSkillPath(file.path);
       if (!path || path.toLowerCase() === 'skill.md') throw invalid(`${file.path} isn't a file a skill can hold.`);
@@ -280,7 +283,7 @@ export class SkillWriterService {
         reason: change.reason ?? null,
         baseVersion: current.version,
       });
-      return { skillId: skill.id, previousVersion: current.version, version: saved.version, files: extra.map((file) => ({ path: file.path, nodeId: null, before: null })), title: renamed ?? skill.title, name: skill.name };
+      return { skillId: skill.id, previousVersion: current.version, version: saved.version, files: extra.map((file) => ({ path: file.path, nodeId: null, before: null })), title: renamed ?? skill.title, name: name ?? skill.name };
     }
 
     const folder = await author.files.node(skill.id);
@@ -298,14 +301,14 @@ export class SkillWriterService {
       }
       if (renamed) await author.files.rename(skill.id, renamed);
       await this.reindexFolder(workspaceId, folder);
-      return { skillId: skill.id, previousVersion: current.version, version, files: before, title: renamed ?? skill.title, name: skill.name };
+      return { skillId: skill.id, previousVersion: current.version, version, files: before, title: renamed ?? skill.title, name: name ?? skill.name };
     } catch (error) {
       throw storageProblem(error, skill.path);
     }
   }
 
   /** The SKILL.md a change makes (what a card shows as its diff). */
-  edited(text: string, skill: Pick<SkillRow, 'title' | 'frontMatter'>, change: { title?: string; description?: string; instructions?: string; patch?: Array<{ find: string; replace: string }> }): string {
+  edited(text: string, skill: Pick<SkillRow, 'title' | 'frontMatter'>, change: { title?: string; description?: string; instructions?: string; patch?: Array<{ find: string; replace: string }> }, name: string | null = null): string {
     let body: string | undefined = change.instructions;
     if (change.patch?.length) {
       const parsed = parseSkillFile(text, skill.title);
@@ -314,7 +317,7 @@ export class SkillWriterService {
       body = patched.body;
     }
     const keepsTitleKey = skill.frontMatter.title !== undefined && change.title !== undefined;
-    return editSkillFile(text, { description: change.description, instructions: body, ...(keepsTitleKey ? { title: change.title!.trim() } : {}) });
+    return editSkillFile(text, { description: change.description, instructions: body, ...(keepsTitleKey ? { title: change.title!.trim() } : {}), ...(name ? { name } : {}) });
   }
 
   /** A skill's SKILL.md back at an earlier version (a new version; Undo is this, with the version before). */

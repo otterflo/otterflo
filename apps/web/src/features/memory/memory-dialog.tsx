@@ -37,7 +37,8 @@ import type { Memory } from "./types";
  * saving. ⌘↵ saves, Esc closes.
  */
 
-export type MemoryDialogState = { kind: "add"; place: GuidePlace } | { kind: "edit"; memory: Memory } | null;
+/** `changed`: opened as "It changed": the old words go to Past unless the person unchecks it. */
+export type MemoryDialogState = { kind: "add"; place: GuidePlace } | { kind: "edit"; memory: Memory; changed?: boolean } | null;
 
 const MAX = 280;
 
@@ -72,7 +73,7 @@ function MemoryForm({ workspaceId, state, onClose }: { workspaceId: string; stat
   const initial = editing?.text ?? "";
   const [draft, setDraft] = useState(initial);
   const [pickedKey, setPickedKey] = useState<string | null>(null);
-  const [changed, setChanged] = useState<boolean | null>(null);
+  const [changed, setChanged] = useState<boolean | null>(state.kind === "edit" && state.changed ? true : null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
   const presetKey = editing ? placeKeyOf(editing) : placeKeyOf(state.kind === "add" ? state.place : { scope: "personal" });

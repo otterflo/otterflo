@@ -2,7 +2,7 @@ import { Extension, type Editor } from "@tiptap/core";
 import { isChangeOrigin } from "@tiptap/extension-collaboration";
 import type { Transaction } from "@tiptap/pm/state";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { HugeiconsIcon, PropertyViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -12,7 +12,9 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useOpenItem } from "@/shell/use-open-item";
 import { itemFromHref } from "@/features/chats/item-cards/item-links";
 import { LivePageLayer, liveExtensions } from "@/features/live/page-presence";
-import { displayName } from "../../display-name";
+import { useMemoryPageActions } from "@/features/memory/page-actions";
+import { memoryFileExtension } from "@/features/memory/page-plugins";
+import { displayName, fileRole } from "../../display-name";
 import { fileKind } from "../../file-kinds";
 import { useFileActions } from "../../use-file-actions";
 import type { FileBodyProps } from "../file-body";
@@ -56,6 +58,10 @@ export interface PageEditorProps extends FileBodyProps {
   onOpenSource: () => void;
   /** Something follows the page in its column (a task's activity): less room after its last block. */
   followed?: boolean;
+  /** Above the page's first block, in its column and its scroll: a skill's properties. */
+  header?: ReactNode;
+  /** The empty first block's hint, when not a page's "Untitled". */
+  placeholderText?: { heading?: string; paragraph?: string };
 }
 
 function placeholder({ node, pos }: { node: { type: { name: string }; attrs: Record<string, unknown> }; pos: number }): string {
@@ -82,16 +88,22 @@ function PageEditorView({
   onOpenSource,
   live = null,
   followed = false,
+  header,
+  placeholderText,
 }: PageEditorProps) {
   const tree = useTreeState();
   const actions = useFileActions();
   const opener = useOpenItem();
   const { workspace } = useActiveWorkspace();
+  const memoryPage = useMemoryPageActions(workspace.id);
+  // A memory file (contracts/memory.md, "In the editor"): facts as bullets, their comments as
+  // chips, a fact taken out forgotten through the API, Past folded. Decided when the page opens.
+  const [memoryFile] = useState(() => fileRole(node, tree) === "memory");
   const filePath = pathOf(tree, node.id) ?? node.path;
   const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug });
-  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug };
+  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText });
+  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText };
 
   const [sync] = useState(() => new PageSync(pageKit(), value));
   // The room this editor was made for (it never changes for one editor: see PageEditor).
@@ -150,10 +162,16 @@ function PageEditorView({
             rawInline: ReactNodeViewRenderer(RawInlineView, { as: "span" }),
             image: ReactNodeViewRenderer(ImageView, { as: "span" }),
           },
-          placeholder,
+          placeholder: (props) => {
+            const own = latest.current.placeholderText;
+            if (own?.heading && props.node.type.name === "heading" && props.pos === 0) return own.heading;
+            if (own?.paragraph && props.node.type.name === "paragraph") return own.paragraph;
+            return placeholder(props);
+          },
           collaboration: room !== null,
         }),
         ...(room ? liveExtensions(room) : []),
+        ...(memoryFile ? [memoryFileExtension({ onForget: (facts) => void latest.current.memoryPage.forget(facts, () => latest.current.onSaveNow()) })] : []),
         slashExtension(menus.slash),
         mentionExtension(menus.mention),
         AgentReview,
@@ -282,7 +300,7 @@ function PageEditorView({
   }, [editor, sync, review, reviewing, value, room]);
 
   const context = useMemo<PageContextValue>(
-    () => ({ node, filePath, editable: editable && !locked, openSource: () => latest.current.onOpenSource() }),
+    () => ({ node, filePath, editable: editable && !locked, openSource: () => latest.current.onOpenSource(), saveNow: () => latest.current.onSaveNow() }),
     [node, filePath, editable, locked],
   );
   const canEdit = editable && !locked;
@@ -306,7 +324,8 @@ function PageEditorView({
             }
           }}
         >
-          {frontMatter !== null ? (
+          {header}
+          {frontMatter !== null && !header ? (
             <div className="pb-2">
               <Button
                 variant="ghost"

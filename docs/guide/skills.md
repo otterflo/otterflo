@@ -37,7 +37,7 @@ An agent only gets a skill its person can open, and a shared chat's agent only g
 
 ## Making and changing skills
 
-- **In the Guide:** **New skill** in any part: a title, "Use this when…", the steps, and files to attach.
+- **In the Guide:** **New skill** in any part makes "Untitled skill" there at once and opens it, the way a new page opens. Type its title, its "Use this when…" line and the steps; it saves as you go, like any doc. A skill's page is its `SKILL.md` as a page (headings, lists, links), under its properties: where it lives (with **Move**), on or off, its files (**Attach**), how often it was used, who made it and its **History**. The **SKILL.md** switch at the top shows the file as it is.
 - **As files:** make a folder with a `SKILL.md` in Files, in Finder, or in your editor.
 - **From a chat that went well:** **Save as a skill** in the chat's menu asks the agent to write down how it was done, and you pick where it goes. An agent may also offer when it notices a job it has done before.
 - **Agents improve them:** after using a skill, an agent may add a step that was missing ("added: check image alt text"). The chat shows **Improved the Launch email skill · Undo**, and the skill's History keeps every version.

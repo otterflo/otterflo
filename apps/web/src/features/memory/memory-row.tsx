@@ -48,7 +48,7 @@ const SOURCE_ICONS: Record<SourceIcon, IconSvgElement> = {
 };
 
 /** Where a source opens, for those who can open it: a chat, a task, a file. */
-function sourceItem(memory: Pick<Memory, "source">): OpenItem | null {
+export function sourceItem(memory: Pick<Memory, "source">): OpenItem | null {
   const source = memory.source;
   if (!source?.open || !source.id) return null;
   if (source.type === "chat") return { kind: "chat", chat: { id: source.id.split("/")[0]!, title: source.title ?? null } };

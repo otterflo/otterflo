@@ -1,15 +1,11 @@
 /*
- * Skills through the product API (contracts/skills.md, "REST"). Every route is behind one client,
- * so the screens never know which they talk to: the API, or (in development only, until the API's
- * skills routes land) the local fake in ./dev/fake-client.ts, switched on with
- * `localStorage["otterflo.dev.fakes"] = "skills"`. Production builds leave the fake out.
+ * Skills through the product API (contracts/skills.md, "REST"). Every route is behind one client;
+ * tests and galleries put the local fake (./dev/fake-client.ts) in its place with `setSkillsClient`.
  */
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { env } from "@/env";
 import { api } from "@/lib/api";
-import { devFake } from "@/lib/dev-fakes";
 import { errorFromResponse, networkError } from "@/lib/http/errors";
-import { fakeSkillsClient } from "./dev/fake-client";
 import type {
   NewSkillInput,
   Skill,
@@ -128,9 +124,7 @@ export function setSkillsClient(client: SkillsClient | null): void {
 
 /** The client every screen uses. */
 export function skillsClient(): SkillsClient {
-  if (override) return override;
-  if (import.meta.env.DEV && devFake("skills")) return fakeSkillsClient();
-  return httpSkillsClient;
+  return override ?? httpSkillsClient;
 }
 
 // Queries ---------------------------------------------------------------------------------------
