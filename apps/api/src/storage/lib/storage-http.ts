@@ -72,9 +72,15 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 /** Calls the storage service. Resolves with the response for 2xx; throws StorageError otherwise. */
 export async function storageFetch(baseUrl: string, path: string, request: StorageRequest): Promise<Response> {
   const url = new URL(path, `${baseUrl}/`);
+  const params = new URLSearchParams(url.search);
   for (const [key, value] of Object.entries(request.query ?? {})) {
-    if (value !== undefined) url.searchParams.set(key, String(value));
+    if (value !== undefined) params.set(key, String(value));
   }
+  // The query after a `?` of its own, past the path: what callers put in it (a name, a path) never
+  // changes where the request goes.
+  url.search = '';
+  const search = params.toString();
+  const target = search ? `${url.href}?${search}` : url.href;
   const headers: Record<string, string> = {
     authorization: `Bearer ${request.token}`,
     accept: 'application/json',
@@ -91,7 +97,7 @@ export async function storageFetch(baseUrl: string, path: string, request: Stora
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(target, {
       method: request.method ?? 'GET',
       headers,
       body,

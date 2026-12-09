@@ -143,12 +143,20 @@ export function parseTaskId(value: string): { id: string; key: string; number: n
   return { id: `${key}-${number}`, key, number };
 }
 
-/** "MKT-12 Draft launch emails.md" → { id: "MKT-12", title: "Draft launch emails" }. */
+const TASK_FILE_ID = /^[A-Za-z]{2,5}-[0-9]{1,9}/;
+
+/**
+ * "MKT-12 Draft launch emails.md" → { id: "MKT-12", title: "Draft launch emails" }: the ID, then
+ * nothing or spaces and a title of one line. The rest is read without a regular expression that
+ * could slow down on a long run of spaces.
+ */
 export function readTaskFileName(name: string): { id: string | null; title: string } {
   const stem = name.replace(/\.md$/i, '').trim();
-  const match = /^([A-Za-z]{2,5}-[0-9]{1,9})(?:\s+(.*))?$/.exec(stem);
-  if (!match) return { id: null, title: stem };
-  return { id: parseTaskId(match[1]!)!.id, title: (match[2] ?? '').trim() || stem };
+  const id = TASK_FILE_ID.exec(stem)?.[0];
+  const rest = id ? stem.slice(id.length) : '';
+  const title = rest.trimStart();
+  if (!id || (rest !== '' && title === rest) || /[\n\r\u2028\u2029]/.test(title)) return { id: null, title: stem };
+  return { id: parseTaskId(id)!.id, title: title.trim() || stem };
 }
 
 /** Characters left out of file names, so files sync to every desktop. */

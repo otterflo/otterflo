@@ -205,8 +205,23 @@ describe("anything else", () => {
 
   it("reads MCP prefixes as the tool they stand for", () => {
     expect(stepKind({ name: "mcp__otterflo__get_task", server: "agent" })).toBe("get_task");
+    // The server's name runs to its first `__`; the tool keeps any after it.
+    expect(stepLine({ tool: { name: "mcp__acme_weather__get__today", server: "agent" }, title: "x" })).toBe(stepLine({ tool: { name: "get__today", server: "acme_weather" }, title: "x" }));
+    // Not a prefix: no tool after it, or a server's name that starts with `_`.
+    expect(stepKind({ name: "mcp__acme__", server: "agent" })).toBe(stepKind({ name: "mcp__acme__", server: "agent" }));
+    expect(stepLine({ tool: { name: "mcp___x__y", server: "agent" }, title: "mcp___x__y" })).not.toBe("Y");
+    // A long name of `__`s reads at once.
+    const started = Date.now();
+    stepLine({ tool: { name: `mcp__^${"__a".repeat(50_000)}`, server: "agent" }, title: "x" });
+    expect(Date.now() - started).toBeLessThan(1000);
     expect(stepKind({ name: "otterflo_read_file", server: "opencode" })).toBe("read");
     expect(stepLine({ tool: { name: "mcp__otterflo__get_task", server: "agent" }, title: "x", input: { id: "MKT-2" } })).toBe("Opening MKT-2");
+  });
+
+  it("reads a runner's title of many spaces at once", () => {
+    const started = Date.now();
+    stepLine(otterflo("create_task", `Create task${"\t".repeat(50_000)}x`), "done");
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("joins parts back into words", () => {

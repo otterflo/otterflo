@@ -166,6 +166,34 @@ const OTTERFLO_TOOLS = {
   delete_skill: 'delete_skill',
 };
 
+/**
+ * `mcp__<server>__<name>`'s parts: the server up to its first `__` (it doesn't start with `_`), and
+ * a name of at least one character. A scan, not a regular expression that slows down on many `__`.
+ */
+function mcpParts(name) {
+  if (!name.startsWith('mcp__')) return null;
+  const rest = name.slice('mcp__'.length);
+  if (rest === '' || rest[0] === '_' || /[\n\r\u2028\u2029]/.test(rest)) return null;
+  const cut = rest.indexOf('__', 1);
+  if (cut < 0 || cut + 2 >= rest.length) return null;
+  return { server: rest.slice(0, cut), name: rest.slice(cut + 2) };
+}
+
+/** `text` without a last ` on <place>` (the runner's titles say where a step ran). A scan. */
+function withoutPlace(text) {
+  const space = (at) => /\s/.test(text[at] ?? '');
+  let word = text.length;
+  while (word > 0 && !space(word - 1)) word--;
+  if (word === text.length) return text;
+  let gap = word;
+  while (gap > 0 && space(gap - 1)) gap--;
+  if (gap === word || gap < 2 || text.slice(gap - 2, gap) !== 'on') return text;
+  let start = gap - 2;
+  if (start === 0 || !space(start - 1)) return text;
+  while (start > 0 && space(start - 1)) start--;
+  return text.slice(0, start);
+}
+
 /** Where an agent's own tools come from: not an app's MCP server. */
 const OWN_SERVERS = new Set(['sandbox', 'agent', 'opencode', 'otterflo', '']);
 
@@ -176,10 +204,10 @@ const OWN_SERVERS = new Set(['sandbox', 'agent', 'opencode', 'otterflo', '']);
 function toolOf(tool) {
   let name = String(tool?.name ?? '').trim();
   let server = String(tool?.server ?? '').trim();
-  const mcp = /^mcp__([^_].*?)__(.+)$/.exec(name);
+  const mcp = mcpParts(name);
   if (mcp) {
-    server = mcp[1];
-    name = mcp[2];
+    server = mcp.server;
+    name = mcp.name;
   } else if (name.toLowerCase().startsWith('otterflo_') && (server === 'opencode' || server === 'agent' || !server)) {
     server = 'otterflo';
     name = name.slice('otterflo_'.length);
@@ -241,7 +269,7 @@ function factsOf(step) {
   const generic = (() => {
     const lead = sentence(tool.name);
     if (!lead || !title.toLowerCase().startsWith(lead.toLowerCase())) return null;
-    const rest = title.slice(lead.length).replace(/\s+on\s+\S+$/, '').trim();
+    const rest = withoutPlace(title.slice(lead.length)).trim();
     return rest || null;
   })();
   return { tool, input, title, summary, paths, inputPath, generic, status: step.status ?? 'ok' };

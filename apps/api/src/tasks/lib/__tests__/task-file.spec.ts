@@ -359,6 +359,17 @@ describe('task file names', () => {
     expect(readTaskFileName('MKT-12 Draft launch emails.md')).toEqual({ id: 'MKT-12', title: 'Draft launch emails' });
     expect(readTaskFileName('mkt-7.md')).toEqual({ id: 'MKT-7', title: 'mkt-7' });
     expect(readTaskFileName('Ideas.md')).toEqual({ id: null, title: 'Ideas' });
+    // Any spaces after the ID, a tab or a line break too; then a title of one line.
+    expect(readTaskFileName('DEV-3\tFix the login.md')).toEqual({ id: 'DEV-3', title: 'Fix the login' });
+    expect(readTaskFileName('DEV-3\n Fix.md')).toEqual({ id: 'DEV-3', title: 'Fix' });
+    expect(readTaskFileName('DEV-3x Fix.md')).toEqual({ id: null, title: 'DEV-3x Fix' });
+    expect(readTaskFileName('DEV-3 Fix\nthe login.md')).toEqual({ id: null, title: 'DEV-3 Fix\nthe login' });
+    expect(readTaskFileName('DEV-1234567890 Fix.md')).toEqual({ id: null, title: 'DEV-1234567890 Fix' });
+    // A long run of tabs reads at once.
+    const started = Date.now();
+    expect(readTaskFileName(`DEV-3${'\t'.repeat(100_000)}x\ny.md`).id).toBeNull();
+    expect(readTaskFileName(`DEV-3${'\t'.repeat(100_000)}x.md`)).toEqual({ id: 'DEV-3', title: 'x' });
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 
