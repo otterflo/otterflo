@@ -96,8 +96,8 @@ export class Run {
   @Column({ type: 'jsonb' })
   budget: RunBudget;
 
-  /** Ask before changes, Accept edits or Full access, on top of the workspace's tool rules. */
-  @Column({ type: 'text', default: 'ask_before_changes' })
+  /** Ask before changes, Accept edits, Auto or Full access, on top of the workspace's tool rules. */
+  @Column({ type: 'text', default: 'auto' })
   mode: RunMode;
 
   // Written as Postgres prints it (keys sorted), so migration:generate sees no change.

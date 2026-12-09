@@ -92,7 +92,7 @@ describe('agent files (e2e)', () => {
     expect(text).toContain('- Databases: Orders in /General (postgres, as the default audience)\n');
     expect(text).toContain('- Secrets Otterflo runs may use: STRIPE_TEST_KEY (names only; never in this folder)\n');
     expect(text).toContain('- Budgets: a run for you may spend up to $5.00; monthly: Acme $500.00\n');
-    expect(text).toMatch(/- Rules: reading runs, writing files asks first, .*\. Mode: Ask before changes \(Acme allows up to Full access\)\n/);
+    expect(text).toMatch(/- Rules: reading runs, writing files runs, .*\. Mode: Auto \(Acme allows up to Full access\): changes that can be undone run; .*\n/);
     expect(text).toContain('## The workspace map\n\nAcme, as Sam Taylor can open it, at ');
     expect(text).toContain('- /Marketing/ · team Marketing');
     hidesPrivate(JSON.stringify(res.body));
@@ -105,7 +105,8 @@ describe('agent files (e2e)', () => {
     const same = await filesAs(samApp).set('If-None-Match', etag).expect(304);
     expect(same.text).toBe('');
 
-    await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'allowed', personal: true }).expect(200);
+    // write_file runs by default (Auto): Sam's own Ask for it changes the files.
+    await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'ask', personal: true }).expect(200);
     const changed = await filesAs(samApp).set('If-None-Match', etag).expect(200);
     expect(changed.body.generation).toBeGreaterThan(first.body.generation);
     expect(changed.headers['etag']).not.toBe(etag);

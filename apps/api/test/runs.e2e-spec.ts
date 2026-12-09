@@ -305,8 +305,8 @@ describe('agent runs (e2e)', () => {
     // Always allow saved a personal rule, which the next context carries.
     const rules = await owner.agent.get(`/v1/workspaces/${workspaceId}/tool-rules`).expect(200);
     expect(rules.body.personal).toEqual([{ tool: 'write_file', rule: 'allowed', personal: true, updatedAt: expect.any(String) }]);
-    // webfetch is settled: Off unless something allows it.
-    expect((await contextJson(runId)).rules).toEqual({ write_file: 'allowed', webfetch: 'off' });
+    // webfetch is settled: Off unless something allows it. Every sandbox tool's rule is written out.
+    expect((await contextJson(runId)).rules).toEqual({ write_file: 'allowed', webfetch: 'off', shell: 'allowed', edit: 'allowed', read: 'allowed', git_push: 'allowed', git_force_push: 'ask' });
 
     await emit(runId, 'step.finished', { stepId: 'call-2', status: 'ok', summary: 'Saved version 4' });
     await emit(runId, 'message.completed', { text: 'Updated the launch plan.' });
@@ -499,7 +499,17 @@ describe('agent runs (e2e)', () => {
 
     const chatId = (await member.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body.id;
     const runId = (await member.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo' } }).expect(201)).body.runId;
-    expect((await contextJson(runId)).rules).toEqual({ '*': 'ask', restore_version: 'off', write_file: 'allowed', webfetch: 'off' });
+    expect((await contextJson(runId)).rules).toEqual({
+      '*': 'ask',
+      restore_version: 'off',
+      write_file: 'allowed',
+      webfetch: 'off',
+      shell: 'ask',
+      edit: 'ask',
+      read: 'ask',
+      git_push: 'ask',
+      git_force_push: 'ask',
+    });
 
     await member.agent.delete(`${path}/write_file?personal=true`).expect(204);
     await member.agent.delete(`${path}/write_file?personal=true`).expect(404);

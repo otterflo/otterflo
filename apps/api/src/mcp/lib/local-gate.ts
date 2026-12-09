@@ -44,7 +44,7 @@ export class LocalToolGate implements ToolGate {
   constructor(
     private readonly options: {
       session: LocalSession;
-      /** The person's rules now, with the connection's mode applied (a key's: Ask before changes). */
+      /** The person's rules now, with the connection's mode applied (a key's: the default, Auto). */
       rules: Record<string, ToolRuleValue>;
       approvals: McpApprovalsService;
       /** Aborts when the agent hangs up. */

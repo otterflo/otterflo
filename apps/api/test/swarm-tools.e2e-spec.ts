@@ -84,6 +84,8 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
   };
   const allow = (person: Person, tool: string) => person.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool, rule: 'allowed', personal: true }).expect(200);
   const forget = (person: Person, tool: string) => person.agent.delete(`/v1/workspaces/${ws}/tool-rules/${tool}?personal=true`);
+  /** Starts and writes run by default (Auto, contracts/agent-runs.md, "Run modes"): the tests of their cards set them to Ask. */
+  const askFirst = (person: Person, tool: string) => person.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool, rule: 'ask', personal: true }).expect(200);
   const pending = async (person: Person = alex) => (await person.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
   const messages = async (chatId: string) => (await alex.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];
 
@@ -133,7 +135,8 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     expect(outside).toMatchObject({ isError: true, _meta: { otterflo: { error: 'scope_outside' } } });
     expect(await pending()).toEqual([]);
 
-    // start_helpers asks by default: its card says what it would start, then the call goes on once allowed.
+    // start_helpers on Ask: its card says what it would start, then the call goes on once allowed.
+    await askFirst(alex, 'start_helpers');
     const call1 = call(leadAgent, 'start_helpers', {
       helpers: [
         { title: 'Pricing table copy', instructions: 'Write the copy.', scope: { write: ['/Engineering/pricing-copy'], shared: ['/Engineering/plan.md'] } },
@@ -491,8 +494,8 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     const listed = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).find((chat) => chat.id === standing.chatId)!;
     expect((await listed()).lead).toEqual({ plan: null, going: 1, total: 1, needsYou: 0 });
 
-    // write_file asks for Alex now, except for the plan file: Allowed for that one file.
-    await forget(alex, 'write_file');
+    // write_file asks for Alex now (their own Ask), except for the plan file: Allowed for that one file.
+    await askFirst(alex, 'write_file');
     try {
       expect(await json(agent, 'write_file', { path: plan, content: '# Spring launch\n\n- Emails: DEV agent\n' })).toMatchObject({ created: true });
       const read = (await call(agent, 'read_file', { path: plan })) as ToolResult;
@@ -519,7 +522,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     const ownPlan = `/Private/plans/Spring launch (${same.chatId}).md`;
     expect(ownPlan).not.toBe(firstPlan);
 
-    await forget(alex, 'write_file');
+    await askFirst(alex, 'write_file');
     try {
       // It started no agents, so its plan file follows write_file's rule: Ask, here.
       const writing = call(sameAgent, 'write_file', { path: ownPlan, content: '# Plan\n' });
@@ -534,7 +537,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
       const lead = await agentOf(shared.runId);
       await allow(alex, 'start_helpers');
       await json(lead, 'start_helpers', { helpers: [{ title: 'Retro notes', instructions: 'Collect them.', team: 'Engineering', scope: { write: ['/Engineering/retro'] } }] });
-      await forget(alex, 'start_helpers');
+      await askFirst(alex, 'start_helpers');
       const sharedPlan = `/Private/plans/Launch retro (${shared.chatId}).md`;
       const sharedWrite = call(lead, 'write_file', { path: sharedPlan, content: '# Retro\n' });
       const sharedCard = await eventually(async () => (await pending()).find((approval) => approval.runId === shared.runId && approval.tool === 'write_file'), 15_000);

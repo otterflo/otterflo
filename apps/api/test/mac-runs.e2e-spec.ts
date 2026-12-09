@@ -354,8 +354,15 @@ describe("a person's Mac (e2e)", () => {
     expect(context.instructionParts.notes).toEqual(expect.any(Array));
     expect(context.instruction).toBe([context.instructionParts.text, ...context.instructionParts.notes].join('\n\n'));
     expect(context.approvalTimeoutSeconds).toBe(300);
+    // On a Mac (contracts/agent-runs.md, "Rule keys"): commands ask; edits in the drive or the conversation's worktree
+    // follow driveEdits (Allowed in Auto), and edits anywhere else rules.edit, the stricter of edit and shell.
+    expect(context.run.mode).toBe('auto');
+    expect(context.rules).toMatchObject({ shell: 'ask', edit: 'ask', read: 'allowed', git_push: 'allowed', git_force_push: 'ask' });
+    expect(context.driveEdits).toBe('allowed');
 
-    // Its agent's tool call under Ask is held 150 seconds, not 5 minutes: agy gives a call 3 minutes.
+    // Its agent's tool call under Ask is held 150 seconds, not 5 minutes: agy gives a call 3 minutes. write_file runs by
+    // default (Auto), so Casey's own Ask makes it ask here.
+    await casey.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'ask', personal: true }).expect(200);
     expect((await call(lease, 'POST', `/v1/runner/runs/${sent.runId}/events`, { events: [{ seq: 1, type: 'run.started', data: {} }] })).status).toBe(202);
     const client = new Client({ name: 'antigravity-client', version: '1' });
     await client.connect(
@@ -375,6 +382,7 @@ describe("a person's Mac (e2e)", () => {
       expect(((await held) as Json).isError).toBe(true);
     } finally {
       await client.close().catch(() => undefined);
+      await casey.agent.delete(`/v1/workspaces/${ws}/tool-rules/write_file?personal=true`);
     }
 
     // It runs only on the Mac: it never finishes in Otterflo cloud, whatever the cloud can run.

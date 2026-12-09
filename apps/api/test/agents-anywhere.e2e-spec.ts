@@ -240,14 +240,16 @@ describe('agents anywhere, end to end (e2e)', () => {
     const state = await request(t.url).get(`/v1/workspaces/${ws}/agent-clients`).set(bearer(alex.desktop)).expect(200);
     expect(state.body[0]).toMatchObject({ agent: 'claude-code', state: 'signedIn' });
     const connections = await sam.agent.get(`/v1/workspaces/${ws}/agent-connections`).expect(200);
-    expect(connections.body).toEqual([expect.objectContaining({ id: cursor.connectionId, device: "Sam's Mac", mode: 'ask_before_changes', agent: expect.objectContaining({ id: 'cursor', name: 'Cursor' }) })]);
+    // A new connection works in Auto (contracts/agent-runs.md, "Run modes"); the tests below put it in Ask before changes.
+    expect(connections.body).toEqual([expect.objectContaining({ id: cursor.connectionId, device: "Sam's Mac", mode: 'auto', agent: expect.objectContaining({ id: 'cursor', name: 'Cursor' }) })]);
+    await setMode('ask_before_changes');
   });
 
   it("lists the same tools in every mode, never one the workspace turned off, and each mode lets more run", async () => {
     // A rule change applies to the next call (RuleChangesService).
     await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'list_versions', rule: 'off' }).expect(200);
     const lists: Record<string, string[]> = {};
-    for (const mode of ['ask_before_changes', 'accept_edits', 'full_access']) {
+    for (const mode of ['ask_before_changes', 'accept_edits', 'auto', 'full_access']) {
       if (mode !== 'ask_before_changes') await setMode(mode);
       lists[mode] = toolNames(await mcp(cursor.token, modern('tools/list', {})).expect(200));
       expect(lists[mode], mode).not.toContain('list_versions');
@@ -258,11 +260,16 @@ describe('agents anywhere, end to end (e2e)', () => {
         expect(jsonOf(resultOf(await call(cursor.token, 'write_file', { path: '/Marketing/modes.md', content: 'One' }).expect(200)))).toMatchObject({ version: 1 });
         await call(cursor.token, 'write_file', { path: '/Marketing/modes.md', content: 'Two' }).expect(200);
         expect(resultOf(await call(cursor.token, 'restore_version', { path: '/Marketing/modes.md', version: 1 })).resultType).toBe('input_required');
+      } else if (mode === 'auto') {
+        // Changes that can be undone run: a write and a restore.
+        await call(cursor.token, 'write_file', { path: '/Marketing/modes.md', content: 'Three' }).expect(200);
+        expect(resultOf(await call(cursor.token, 'restore_version', { path: '/Marketing/modes.md', version: 2 }).expect(200)).resultType).not.toBe('input_required');
       } else {
         expect(resultOf(await call(cursor.token, 'restore_version', { path: '/Marketing/modes.md', version: 1 }).expect(200)).resultType).not.toBe('input_required');
       }
     }
     expect(lists.accept_edits).toEqual(lists.ask_before_changes);
+    expect(lists.auto).toEqual(lists.ask_before_changes);
     expect(lists.full_access).toEqual(lists.ask_before_changes);
   });
 
@@ -362,7 +369,10 @@ describe('agents anywhere, end to end (e2e)', () => {
   it("follows the person's rules with a key, as it does with a connection", async () => {
     const legacy = (name: string, args: Json) =>
       request(t.url).post(`/mcp/w/${ws}`).set({ accept: ACCEPT, ...bearer(sam.key) }).send({ jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', params: { name, arguments: args } });
-    // Ask before changes: a key's write waits on the card.
+    // A key works in Auto: its write runs at once (contracts/agent-runs.md, "Run modes").
+    expect(jsonOf(resultOf(await legacy('write_file', { path: '/Marketing/key.md', content: 'w' }).expect(200)))).toMatchObject({ path: '/Marketing/key.md' });
+    // Sam sets write_file to Ask for themselves: the key's write waits on the card.
+    await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'ask', personal: true }).expect(200);
     expect(jsonOf(resultOf(await legacy('write_file', { path: '/Marketing/key.md', content: 'x' })))).toMatchObject({ status: 'waiting' });
     // Sam allows write_file for themselves: the key writes at once.
     await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'allowed', personal: true }).expect(200);
@@ -390,8 +400,9 @@ describe('agents anywhere, end to end (e2e)', () => {
     const layers = JSON.parse(((await client.callTool({ name: 'get_instructions', arguments: { scope: 'personal' } })) as Json).content[0].text).layers as Json[];
     expect(layers[0]).toMatchObject({ scope: 'personal', content: 'Explain SQL before running it.' });
 
-    // A write asks on the run's card, which Sam answers as ever. The call is held until Sam does
-    // (a minute at most here; afterEach puts the usual second back).
+    // A write runs by default (Auto); with Sam's own Ask it asks on the run's card, which Sam answers as ever. The call
+    // is held until Sam does (a minute at most here; afterEach puts the usual second back, and drops Sam's rule).
+    await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'ask', personal: true }).expect(200);
     approvals.timeoutSeconds = 60;
     const held = client.callTool({ name: 'write_file', arguments: { path: '/Marketing/run.md', content: 'From the run' } });
     const card = await eventually(async () =>

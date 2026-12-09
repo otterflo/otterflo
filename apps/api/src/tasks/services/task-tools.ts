@@ -14,6 +14,7 @@ import type { ActivityItemDto, RefDto, TaskDto, TaskSummaryDto } from '../dto/ta
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import { TaskDesignLinks } from './task-design-links.js';
 import { TasksService } from './tasks.service.js';
+import { type ActionNotice, createdTaskNotice, updatedTaskNotice } from '../../runs/lib/action-notices.js';
 
 /** Activity items get_task shows. */
 const RECENT_ACTIVITY = 10;
@@ -106,6 +107,9 @@ function describeActivity(item: ActivityItemDto): string {
 export class TaskTools {
   private teamsCache: Promise<TeamRef[]> | null = null;
 
+  /** Hears a task made or changed, for a run's "Done · Undo" line (`action.done`). Set by the MCP controller for runs. */
+  onDone: ActionNotice | null = null;
+
   constructor(
     private readonly tasks: TasksService,
     private readonly projects: ProjectsService,
@@ -188,6 +192,7 @@ export class TaskTools {
         due: input.due,
         design: input.design,
       });
+      this.onDone?.(createdTaskNotice(task));
       return this.detail(task);
     });
   }
@@ -210,12 +215,15 @@ export class TaskTools {
       }
       let task: TaskDto | null = null;
       if (Object.keys(changes).length) {
+        // The version a "Done · Undo" brings back: the one this change is based on.
+        const before = this.onDone ? (baseVersion ?? (await this.tasks.get(this.actor, id, this.workspaceId).then((current) => current.version, () => null))) : null;
         task = await this.tasks.update(
           this.acting,
           id,
           { ...changes, ...(fields.assignee !== undefined ? { assignee: this.assignee(fields.assignee) } : {}), baseVersion },
           this.workspaceId,
         );
+        this.onDone?.(updatedTaskNotice(task, Object.keys(changes), typeof changes.status === 'string' ? changes.status : undefined, before));
       }
       // A comment sent with a change comes after that change in the task's activity.
       const added = comment ? await this.tasks.addComment(this.acting, id, comment, this.workspaceId, { after: task?.updatedAt }) : null;

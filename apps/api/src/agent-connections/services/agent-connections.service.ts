@@ -13,7 +13,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { normalizeDevice } from '../../desktop/lib/desktop-sign-in.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
-import type { RunMode } from '../../runs/lib/run-types.js';
+import { MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import { MeEventsHub } from '../../agent-files/services/me-events.hub.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type {
@@ -66,12 +66,6 @@ interface ConsentSubject {
   /** The workspace the address names, or null for `/mcp`. */
   workspaceId: string | null;
 }
-
-const MODE_NAMES: Record<RunMode, string> = {
-  ask_before_changes: 'Ask before changes',
-  accept_edits: 'Accept edits',
-  full_access: 'Full access',
-};
 
 /**
  * Connected agents (contracts/agents-anywhere.md, "Connected agents" and "The consent page"):

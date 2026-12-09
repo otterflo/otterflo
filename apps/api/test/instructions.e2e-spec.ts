@@ -128,10 +128,11 @@ describe('agent instructions (e2e)', () => {
   it("gives an agent its person's layers, each saying how it changes", async () => {
     const client = await mcpFor(sam);
     const { layers } = ok(await call(client, 'get_instructions', {}));
+    // Changes run by default (Auto, contracts/agent-runs.md, "Run modes"); a member's change to the workspace's own still asks.
     expect(layers.map((one: Json) => [one.scope, one.team?.name ?? null, one.version, one.change])).toEqual([
       ['workspace', null, 3, 'asks'],
-      ['team', 'General', 0, 'asks'],
-      ['team', 'Marketing', 1, 'asks'],
+      ['team', 'General', 0, 'now'],
+      ['team', 'Marketing', 1, 'now'],
       ['personal', null, 1, 'now'],
     ]);
     expect(layers[2]).toMatchObject({ content: 'Write for people, not search engines.\n', updatedBy: { name: 'Alex Morgan' } });
@@ -188,7 +189,8 @@ describe('agent instructions (e2e)', () => {
     expect(await inbox(sam, '?status=open')).toEqual([]);
   });
 
-  it("asks for a team's change too, and the asker hears a denial", async () => {
+  it("asks for a team's change too where the workspace set Ask, and the asker hears a denial", async () => {
+    await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'update_instructions', rule: 'ask' }).expect(200);
     const client = await mcpFor(sam);
     const waiting = ok(await call(client, 'update_instructions', { scope: 'team', team: 'marketing', content: 'Write for search engines.', reason: 'Traffic.', baseVersion: 1 }));
     expect(waiting.message).toBe("Alex Morgan or another admin approves changes to the Marketing team's instructions. It waits in their Inbox; carry on.");
@@ -198,6 +200,7 @@ describe('agent instructions (e2e)', () => {
     const file = await (await filesOf(sam)).readFile({ path: '/Marketing/AGENTS.md' });
     expect(file.text).toBe('Write for people, not search engines.\n');
     await sam.agent.post(`/v1/workspaces/${ws}/inbox/instructions/done`).send({ all: true }).expect(200);
+    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/update_instructions?personal=false`).expect(204);
   });
 
   it("refuses to apply a patch that no longer matches, and expires a request after its time", async () => {
@@ -244,7 +247,8 @@ describe('agent instructions (e2e)', () => {
     expect((await call(client, 'update_instructions', { scope: 'team', team: 'Finance', content: 'x', reason: 'y' })).content[0]!.text).toBe("Finance isn't a team you can reach.");
   });
 
-  it("lets an owner's key ask, and the owner approve their own request", async () => {
+  it("lets an owner's key ask where the workspace set Ask, and the owner approve their own request", async () => {
+    await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'update_instructions', rule: 'ask' }).expect(200);
     const client = await mcpFor(alex);
     const waiting = ok(await call(client, 'update_instructions', { scope: 'workspace', content: 'Write in American English. Cite sources.', reason: 'Sources matter.' }));
     expect(waiting.message).toBe("Dana Brooks or another admin approves changes to the workspace's instructions. It waits in their Inbox; carry on.");
@@ -253,6 +257,7 @@ describe('agent instructions (e2e)', () => {
     // Their own answer leaves nothing to mark done.
     expect(await inbox(alex, '?status=open')).toEqual([]);
     expect((await alex.agent.get(path()).expect(200)).body.workspace).toMatchObject({ content: 'Write in American English. Cite sources.' });
+    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/update_instructions?personal=false`).expect(204);
   });
 
   it("keeps the file tools off a team's instructions file, for agents", async () => {

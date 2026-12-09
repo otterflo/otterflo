@@ -16,6 +16,9 @@ import { type GetInstructionsInput, type InstructionToolset, json, type UpdateIn
 import type { InstructionAuthor, LayerState, TeamRef } from '../lib/instruction-types.js';
 import { InstructionRequestsService } from './instruction-requests.service.js';
 import { InstructionsService } from './instructions.service.js';
+import { instructionsNotice } from '../../runs/lib/action-notices.js';
+import { teamFilePath } from '../lib/team-file.js';
+import { DEFAULT_RUN_MODE } from '../../runs/lib/run-types.js';
 
 export const UPDATE_TOOL = 'update_instructions';
 
@@ -71,7 +74,9 @@ export class InstructionToolsService {
 
   /** The caller's rules now: a run's, with its mode; a key's, its person's. */
   private async rules(caller: InstructionCaller): Promise<Record<string, ToolRuleValue>> {
-    return caller.run ? this.runs.rulesFor(await caller.run()) : this.toolRules.rulesFor(this.workspaceOf(caller), caller.actor.userId);
+    // A local session's rules come with its connection's mode (a key's: the default), as the MCP server's gate has them.
+    if (caller.run) return this.runs.rulesFor(await caller.run());
+    return this.runs.rulesFor({ workspaceId: this.workspaceOf(caller), startedBy: caller.actor.userId, mode: caller.actor.connection?.mode ?? DEFAULT_RUN_MODE });
   }
 
   /** The teams the caller reaches, and their person's role: a task run, its team; else what the person can open. */
@@ -92,10 +97,12 @@ export class InstructionToolsService {
     return null;
   }
 
-  private changeOf(scope: InstructionScope, rule: ToolRuleValue, refused: boolean): Change {
+  /** How a layer changes for this caller. A member's change to the workspace's own always asks its owners and admins. */
+  private changeOf(scope: InstructionScope, rule: ToolRuleValue, refused: boolean, member = false): Change {
     if (rule === 'off') return 'off';
     if (scope === 'personal') return 'now';
     if (refused) return 'off';
+    if (scope === 'workspace' && member) return 'asks';
     return rule === 'allowed' ? 'now' : 'asks';
   }
 
@@ -111,7 +118,7 @@ export class InstructionToolsService {
     }
     const wants = (scope: InstructionScope) => (input.scope ? input.scope === scope : input.team === undefined || scope === 'team');
     const layers: Array<LayerState & { change: Change }> = [];
-    if (wants('workspace')) layers.push({ ...(await this.instructions.stored(reach.workspaceId, 'workspace', null)), change: this.changeOf('workspace', rule, !!refused) });
+    if (wants('workspace')) layers.push({ ...(await this.instructions.stored(reach.workspaceId, 'workspace', null)), change: this.changeOf('workspace', rule, !!refused, reach.role === 'member') });
     if (wants('team') && teams.length) {
       const { session } = await this.instructions.sessionFor(caller.actor, reach.workspaceId, caller.agent, reach.runTeam ? [reach.runTeam.rootId] : undefined);
       for (const team of teams) {
@@ -137,7 +144,7 @@ export class InstructionToolsService {
     // The layer as it is now, and what the change makes of it.
     let team: TeamRef | null = null;
     let session: Awaited<ReturnType<InstructionsService['sessionFor']>> | null = null;
-    let current: LayerState;
+    let current: LayerState & { node?: { id: string; path: string } | null };
     if (input.scope === 'team') {
       if (input.team === undefined) throw new ToolError('Name the team: team: "Marketing".');
       team = named(reach.open, input.team);
@@ -174,6 +181,15 @@ export class InstructionToolsService {
           { workspaceId: reach.workspaceId, scope: input.scope, team, userId: caller.actor.userId, change, baseVersion: current.version, reason: input.reason, author },
           session?.session,
         );
+        // A run's change to a team's or the workspace's Guide says so in the run, with Undo ("Done · Undo").
+        if (applied.changed && input.scope !== 'personal' && caller.run) {
+          const runId = (await caller.run()).id;
+          const layer =
+            input.scope === 'workspace'
+              ? ({ scope: 'workspace' } as const)
+              : ({ scope: 'team', team: team?.name ?? '', path: current.node?.path ?? (team ? teamFilePath(team.name) : null), nodeId: current.node?.id ?? null } as const);
+          this.runs.actionDone(runId, instructionsNotice(layer, current.version));
+        }
         return json({ status: 'done', version: applied.version, ...(applied.changed ? {} : { note: 'Nothing changed: the text was already that.' }) });
       } catch (error) {
         if (error instanceof AppError) throw new ToolError(error.message);
