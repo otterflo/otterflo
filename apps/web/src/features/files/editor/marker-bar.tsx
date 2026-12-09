@@ -65,7 +65,7 @@ function SkillFileBar({ folder, className }: { folder: TreeNode; className?: str
     <SkillBarView
       title={skill.data?.title ?? folder.name}
       usage={skill.data ? usageLine(skill.data).replace(/ · last .*$/, "") : null}
-      skill={{ id: folder.id, name: skill.data?.name ?? folder.name }}
+      skill={{ id: folder.id, name: folder.name }}
       className={className}
     />
   );
@@ -84,7 +84,8 @@ export function SkillBarView({ title, usage, skill, className, action }: { title
       ) : null}
       <span aria-hidden>·</span>
       {action ?? (
-        <Link {...at.skill(skill)} className={LINK}>
+        // The skill folder's own tab, beside the chat, as the tree opens it.
+        <Link {...at.file({ id: skill.id, name: skill.name })} className={LINK}>
           Open the skill page
         </Link>
       )}

@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, LockIcon } from "@otterflo/ui/lib/icons";
-import { at } from "@/lib/links";
 import { useSkillsMutation } from "./api";
+import { skillTarget } from "./model";
 import { SkillIcon } from "./skill-icon";
 import type { SkillNote } from "./types";
 
@@ -31,7 +31,7 @@ export function SkillNoteLine({ workspaceId, note }: { workspaceId: string; note
     else await client.remove(workspaceId, input.skill.id);
   });
   const { lead, body } = skillNoteText(note);
-  const open = <Link {...at.skill(note.skill)} className={ACTION}>Open</Link>;
+  const open = <Link {...skillTarget(note.skill)} className={ACTION}>Open</Link>;
 
   if (note.undone) {
     return (

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
@@ -11,7 +10,6 @@ import { HugeiconsIcon, MoreHorizontalIcon, UserMultipleIcon, ArrowUpRight01Icon
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
-import { at } from "@/lib/links";
 import { useOpenItem } from "@/shell/use-open-item";
 import { displayName, fileRole } from "./display-name";
 import { NodeIcon } from "./node-icon";
@@ -75,9 +73,8 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
   const [previewTabs] = usePreviewTabs();
   const keep = (id: string) => filesStore(workspace.id).keepTab(id);
   const changes = useShareChanges(workspace.id);
-  const navigate = useNavigate();
-  // A skill is one item that opens its page (contracts/skills.md); a design opens in its editor.
-  const openNode = (node: TreeNode) => (fileRole(node, state) === "skill" ? void navigate(at.skill({ id: node.id, name: node.name })) : actions.open(node.id, { preview: previewTabs }));
+  // A design and a skill open as one item, in a tab (shell/open-item.ts).
+  const openNode = (node: TreeNode) => actions.open(node.id, { preview: previewTabs });
   const isFolderRow = (node: TreeNode) => node.kind === "folder" && fileRole(node, state) !== "design" && fileRole(node, state) !== "skill";
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) => setExpanded((previous) => (previous.has(id) ? new Set([...previous].filter((one) => one !== id)) : new Set([...previous, id])));

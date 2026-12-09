@@ -13,7 +13,8 @@ import { isSkillNode } from "@/features/files/display-name";
  * - Files shows any file: a task's file (the task page in Files), a design (its editor beside the
  *   tree), a file inside a design (that design), any other file; a folder or a project's folder
  *   in its tree; a chat in its chat column, beside what it shows; a database's table. A skill (a
- *   folder holding SKILL.md) opens its page, from anywhere (contracts/skills.md, "The skill page").
+ *   folder holding SKILL.md) opens as the skill in a tab, its page beside the chat, as a design opens
+ *   its editor (contracts/skills.md, "The skill page").
  * - Tasks shows tasks and projects. Design shows designs.
  * - Anywhere else (Chats, Search, the Inbox, Routines, Plugins, Settings) an item opens in its own
  *   activity: a task or a project in Tasks, a design in Design, a file or a folder in Files, a
@@ -92,7 +93,7 @@ export function ownOpening(item: OpenItem, context: OpenContext): Opening {
       return inDesign(item, context)!;
     case "node":
       if (designOf(context.tree, item.node.id)) return inDesign(item, context)!;
-      if (skillOpening(item.node, context.tree)) return skillOpening(item.node, context.tree)!;
+      if (skillOpening(item.node, context.tree, chat)) return skillOpening(item.node, context.tree, chat)!;
       // A folder opens nowhere of its own: Files, with it shown in the tree.
       if (isFolder(item.node, context.tree)) return { how: "go", activity: "files", to: at.home(), reveal: item.node.id, link: at.file(item.node), ...withChat(chat) };
       return inAFilesTab(item.node, chat);
@@ -123,7 +124,7 @@ function inFiles(item: OpenItem, context: OpenContext): Opening | null {
       // A design, or a file inside one: the design, in its editor.
       const design = designOf(context.tree, item.node.id);
       if (design) return inAFilesTab(design, chat);
-      const skill = skillOpening(item.node, context.tree);
+      const skill = skillOpening(item.node, context.tree, chat);
       if (skill) return skill;
       if (isFolder(item.node, context.tree)) return { how: "reveal", activity: "files", folder: item.node.id, link: at.file(item.node) };
       return inAFilesTab(item.node, chat);
@@ -154,11 +155,11 @@ function inDesign(item: OpenItem, context: OpenContext): Opening | null {
 
 const withChat = (chat: string | undefined): { chat?: string } => (chat ? { chat } : {});
 
-/** A skill's folder: its page. Null for anything else. */
-function skillOpening(node: FileRef, tree: TreeState): Opening | null {
+/** A skill's folder: the skill, in a tab in Files beside the chat, as a design opens its editor. Null for anything else. */
+function skillOpening(node: FileRef, tree: TreeState, chat: string | undefined): Opening | null {
   const found = getNode(tree, node.id);
   if (!found || !isSkillNode(found, tree)) return null;
-  return { how: "go", activity: "files", to: at.skill({ id: found.id, name: found.name }) };
+  return inAFilesTab({ id: found.id, name: found.name }, chat);
 }
 
 /** A node in a tab in Files, at its file address. */

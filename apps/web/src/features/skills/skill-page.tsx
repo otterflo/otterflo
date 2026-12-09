@@ -1,14 +1,17 @@
 /*
  * A skill's page (contracts/skills.md, "The skill page"; the founder, 2026-12-08: skills are
- * edited as documents, not forms): `/w/{ws}/skills/{name}-{id}`, opened from the Guide, a "Used
- * the … skill" step, Files' bar or Search. Its SKILL.md in the page editor under a properties
- * header (./skill-document.tsx), saved as a doc is; the bar above says where it lives and whether
- * it's saved, with More and the SKILL.md switch, which shows the file as it is, front matter
- * included. A new skill (`?new=1`) opens with its title selected.
+ * edited as documents, not forms, and the chat stays beside them). Its SKILL.md in the page editor
+ * under a properties header (./skill-document.tsx), saved as a doc is; the bar above says where it
+ * lives and whether it's saved, with More and the SKILL.md switch, which shows the file as it is.
+ *
+ * A skill in a folder opens as a tab in Home's workbench, at its folder's file address, beside the
+ * chat (./skill-tab.tsx), as a design opens its editor. `/w/{ws}/skills/{name}-{id}` goes there,
+ * so old links keep working; only the workspace's own skills, which have no folder, show here on
+ * a page of their own. A new skill (`?new=1`) opens with its title selected.
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,29 +34,51 @@ import { ArrowRight01Icon, Copy01Icon, Delete02Icon, HugeiconsIcon, LockIcon, Mo
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { at, idFromSlug } from "@/lib/links";
+import { at, idFromSlug, type Target } from "@/lib/links";
+import { useTreeState } from "@/lib/storage/workspace-storage";
+import { getNode, type TreeState } from "@/lib/tree/tree-state";
+import { isSkillNode } from "@/features/files/display-name";
+import { markNewSkill, takeNewSkill } from "./new-skills";
 import { isBoolean, useStoredState } from "@/lib/local-storage";
 import { WindowDragRow } from "@/shell/window-chrome";
 import { Placeholder } from "@/routes/placeholder";
 import { skillQuery, skillsClient, useSkillsSettle } from "./api";
 import { frontMatterLines, skillMarkdown } from "./agents-list";
 import { ImportDialog } from "./import-dialog";
+import { skillTarget } from "./model";
 import { WhereMark } from "./skill-bits";
 import { SkillDocument, type SaveState } from "./skill-document";
 import type { SkillDetail } from "./types";
 
 export function SkillPage() {
   const { workspace } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const tree = useTreeState();
   const params = useParams({ strict: false }) as { skill?: string };
   const search = useSearch({ strict: false }) as { new?: unknown };
   const skillId = idFromSlug(params.skill);
+  const fresh = search.new === 1 || search.new === "1" || search.new === true;
+  const tab = skillId ? skillTabTarget(tree, skillId) : null;
+  useEffect(() => {
+    if (!tab || !skillId) return;
+    if (fresh) markNewSkill(skillId);
+    void navigate({ ...tab, replace: true });
+  }, [tab?.params?.file, skillId, fresh, navigate]);
   if (!skillId) return <Placeholder title="This skill isn't here, or you can't open it" />;
-  return <SkillLoader key={skillId} workspaceId={workspace.id} workspaceName={workspace.name} skillId={skillId} fresh={search.new === 1 || search.new === "1" || search.new === true} />;
+  // A skill in a folder goes to its tab (above); wait for the tree to tell.
+  if (!tree.loaded || tab) return <SkillSkeleton />;
+  return <SkillLoader key={skillId} workspaceId={workspace.id} workspaceName={workspace.name} skillId={skillId} fresh={fresh} />;
 }
 
-function SkillLoader({ workspaceId, workspaceName, skillId, fresh }: { workspaceId: string; workspaceName: string; skillId: string; fresh: boolean }) {
+/** Where `/skills/{name}-{id}` goes: the skill folder's tab in Home's workbench, when the tree has it as a skill. */
+export function skillTabTarget(tree: TreeState, skillId: string): Target | null {
+  const node = getNode(tree, skillId);
+  return node && isSkillNode(node, tree) ? at.file({ id: node.id, name: node.name }) : null;
+}
+
+export function SkillLoader({ workspaceId, workspaceName, skillId, fresh, inTab = false }: { workspaceId: string; workspaceName: string; skillId: string; fresh: boolean; inTab?: boolean }) {
   const skill = useQuery({ ...skillQuery(workspaceId, skillId), retry: (count, error) => !isApiError(error, "not_found") && !isApiError(error, "forbidden") && count < 2 });
-  if (skill.isPending) return <SkillSkeleton />;
+  if (skill.isPending) return <SkillSkeleton inTab={inTab} />;
   if (skill.isError) {
     return isApiError(skill.error, "not_found") || isApiError(skill.error, "forbidden") ? (
       <Placeholder title="This skill isn't here, or you can't open it" />
@@ -66,13 +91,13 @@ function SkillLoader({ workspaceId, workspaceName, skillId, fresh }: { workspace
       </div>
     );
   }
-  return <SkillView workspaceId={workspaceId} workspaceName={workspaceName} skill={skill.data} fresh={fresh} />;
+  return <SkillView workspaceId={workspaceId} workspaceName={workspaceName} skill={skill.data} fresh={fresh} inTab={inTab} />;
 }
 
-export function SkillSkeleton() {
+export function SkillSkeleton({ inTab = false }: { inTab?: boolean }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
-      <WindowDragRow />
+      {inTab ? null : <WindowDragRow />}
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-8 pt-16" aria-busy="true">
         <Skeleton className="h-10 w-64" />
         <Skeleton className="h-4 w-80" />
@@ -83,7 +108,9 @@ export function SkillSkeleton() {
   );
 }
 
-function SkillView({ workspaceId, workspaceName, skill, fresh }: { workspaceId: string; workspaceName: string; skill: SkillDetail; fresh: boolean }) {
+function SkillView({ workspaceId, workspaceName, skill, fresh, inTab }: { workspaceId: string; workspaceName: string; skill: SkillDetail; fresh: boolean; inTab: boolean }) {
+  // Just made by New skill: the title is selected, once.
+  const [focusTitle] = useState(() => takeNewSkill(skill.id) || fresh);
   const navigate = useNavigate();
   const settle = useSkillsSettle(workspaceId);
   const [raw, setRaw] = useStoredState("otterflo.skill.raw", false, isBoolean);
@@ -117,7 +144,7 @@ function SkillView({ workspaceId, workspaceName, skill, fresh }: { workspaceId: 
       }),
     onSuccess: (copy) => {
       toast.success(`Made ${copy.title}`);
-      void navigate(at.skill(copy));
+      void navigate(skillTarget(copy));
     },
     onError: (error) => toast.error("Couldn't duplicate it", { description: error.message }),
     onSettled: settle,
@@ -175,8 +202,8 @@ function SkillView({ workspaceId, workspaceName, skill, fresh }: { workspaceId: 
   );
 
   return (
-    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <WindowDragRow />
+    <ShortcutScope page={!inTab} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {inTab ? null : <WindowDragRow />}
       <DocBar skill={skill} workspaceName={workspaceName} raw={raw} onRaw={setRaw} saveState={saveState} more={more} />
       {raw ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -190,7 +217,7 @@ function SkillView({ workspaceId, workspaceName, skill, fresh }: { workspaceId: 
           workspaceId={workspaceId}
           workspaceName={workspaceName}
           skill={skill}
-          focusTitle={fresh}
+          focusTitle={focusTitle}
           onSaveState={setSaveState}
           onOpenSource={() => setRaw(true)}
         />
