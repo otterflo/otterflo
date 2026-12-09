@@ -309,8 +309,10 @@ jobs:
           key: installers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'apps/desktop/src-tauri/Cargo.lock') }}
           restore-keys: installers-${{ runner.os }}-${{ runner.arch }}-
 
+      # With a version, as desktop-release.yml passes one: the release path stamps it into Cargo.toml
+      # and tauri.conf.json, which a build at the checked-in version never tries.
       - name: Build
-        run: apps/desktop/scripts/build-installers.sh "$RUNNER_TEMP/installers"
+        run: apps/desktop/scripts/build-installers.sh "$RUNNER_TEMP/installers" 0.0.2
 
       # The .deb holds the app and its helpers side by side, where the app finds them.
       - name: Check the packages

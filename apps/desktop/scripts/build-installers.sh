@@ -48,13 +48,27 @@ tauri="$here/node_modules/.bin/tauri"
 
 conf="$here/src-tauri/tauri.conf.json"
 cargo_toml="$here/src-tauri/Cargo.toml"
+lock="$here/src-tauri/Cargo.lock"
+
+# The helpers first, while Cargo.toml still matches Cargo.lock: a release's version (below) moves
+# the app's own line in the lock, and `--locked` refuses any change to it.
+say "helpers for $triple"
+cargo build --release --locked --manifest-path "$cargo_toml" -p otterflo-hook -p otterflo-mcp
+helpers="$here/src-tauri/target/helpers"
+mkdir -p "$helpers"
+for helper in otterflo-hook otterflo-mcp; do
+  cp "$here/src-tauri/target/release/$helper$exe" "$helpers/$helper-$triple$exe"
+done
+
 if [[ -n "$version" ]]; then
   cp "$conf" "$out/.tauri.conf.json.keep"
   cp "$cargo_toml" "$out/.Cargo.toml.keep"
+  cp "$lock" "$out/.Cargo.lock.keep"
   restore() {
     cp "$out/.tauri.conf.json.keep" "$conf"
     cp "$out/.Cargo.toml.keep" "$cargo_toml"
-    rm -f "$out/.tauri.conf.json.keep" "$out/.Cargo.toml.keep"
+    cp "$out/.Cargo.lock.keep" "$lock"
+    rm -f "$out/.tauri.conf.json.keep" "$out/.Cargo.toml.keep" "$out/.Cargo.lock.keep"
   }
   trap restore EXIT
   node -e '
@@ -73,16 +87,13 @@ if [[ -n "$version" ]]; then
 fi
 version="$(node -p "require(process.argv[1]).version" "$conf")"
 
-say "helpers for $triple"
-cargo build --release --locked --manifest-path "$cargo_toml" -p otterflo-hook -p otterflo-mcp
-helpers="$here/src-tauri/target/helpers"
-mkdir -p "$helpers"
-for helper in otterflo-hook otterflo-mcp; do
-  cp "$here/src-tauri/target/release/$helper$exe" "$helpers/$helper-$triple$exe"
-done
-
 say "Otterflo $version: $bundles"
 (cd "$here" && "$tauri" build --ci --config src-tauri/tauri.bundle.conf.json --bundles "$bundles")
+if [[ -e "$out/.Cargo.lock.keep" ]]; then
+  # The build may move the app's own version in Cargo.lock and nothing else (as macos/scripts/release.sh checks).
+  moved="$(diff "$out/.Cargo.lock.keep" "$lock" | grep '^[<>]' | grep -v '^[<>] version = ' || true)"
+  [[ -z "$moved" ]] || die "the build changed Cargo.lock beyond the app's version: $moved"
+fi
 
 bundle="$here/src-tauri/target/release/bundle"
 copy() {
