@@ -11,7 +11,7 @@ import { useBlobUrls, type BlobSource } from "@/features/design/model/use-blob-u
 import { ArtboardFrame } from "@/features/design/present/artboard-frame";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, useObjectUrl } from "../content";
 import { fileKind } from "../file-kinds";
-import { DesignIcon, FileIcon } from "../file-icon";
+import { HomeFileMark } from "./file-mark";
 import { blobPreview } from "../preview";
 import type { HomeCard } from "./group";
 import { pageLines, previewKind, sheetCorner } from "./previews";
@@ -51,7 +51,7 @@ function IconTile({ card }: { card: HomeCard }) {
       <ItemIcon
         nodeId={card.file.nodeId}
         size="md"
-        fallback={card.file.kind === "design" ? <DesignIcon className="size-5" /> : <FileIcon name={card.file.name} mediaType={card.file.mediaType} className="size-5" />}
+        fallback={<HomeFileMark file={card.file} className="size-5" />}
       />
     </span>
   );
@@ -59,7 +59,8 @@ function IconTile({ card }: { card: HomeCard }) {
 
 /** A page's first lines on a sheet of paper, as in the mocks: the paper runs off the bottom. */
 function PagePreview({ storage, workspaceId, card }: { storage: StorageClient; workspaceId: string; card: HomeCard }) {
-  const text = useQuery({ ...fileTextQuery(storage, workspaceId, card.file.nodeId, card.version), retry: false });
+  // A skill's card reads its SKILL.md.
+  const text = useQuery({ ...fileTextQuery(storage, workspaceId, card.file.pageId ?? card.file.nodeId, card.version), retry: false });
   const lines = useMemo(() => (text.data ? pageLines(text.data.text) : null), [text.data]);
   if (!lines) return text.isError ? <IconTile card={card} /> : null;
   return (

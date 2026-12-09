@@ -20,8 +20,8 @@ const isTaskStatus = (value: string | null): value is TaskStatus => value !== nu
 /** A result's 16px mark: the file's kind, a chat bubble, or the task's status square. */
 export function ResultIcon({ result, className }: { result: SearchResult; className?: string }) {
   if (result.kind === "task" && isTaskStatus(result.status)) return <TaskStatusIcon status={result.status} className={cn("mt-px", className)} />;
-  if (result.kind === "file" && result.item === "design") {
-    return <ItemIcon nodeId={result.nodeId} className={className} fallback={<NodeIcon name={result.title ?? ""} role="design" className={cn("size-4 shrink-0 text-muted-foreground", className)} />} />;
+  if (result.kind === "file" && (result.item === "design" || result.item === "skill" || result.item === "memory")) {
+    return <ItemIcon nodeId={result.nodeId} className={className} fallback={<NodeIcon name={result.title ?? ""} role={result.item} className={cn("size-4 shrink-0 text-muted-foreground", className)} />} />;
   }
   if (result.kind === "file" && result.item === "project") {
     // The project's icon is on its folder.
