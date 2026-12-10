@@ -63,6 +63,9 @@ export function approvalTitle(tool: string, args: Args): string {
       return title(`Read ${fileName(path)}`);
     case 'convert_document':
       return title(`Save ${fileName(str(args.outputPath))}`);
+    // contracts/model-routing.md, "Images".
+    case 'generate_image':
+      return title(str(args.saveTo) ? `Make an image: ${fileName(str(args.saveTo))}` : 'Make an image');
     case 'delete_chat':
       return 'Delete a chat';
     case 'update_chat':
@@ -134,6 +137,8 @@ export function approvalDetails(agentName: string, tool: string, args: Args): st
         return `${agentName} wants to update ${str(args.id) ?? 'a task'}.`;
       case 'convert_document':
         return `${agentName} wants to save ${str(args.outputPath) ?? 'a file'}, made from ${path ?? 'a file'}.`;
+      case 'generate_image':
+        return `${agentName} wants to make an image (it costs a few cents)${str(args.saveTo) ? ` and save it as ${str(args.saveTo)}` : ''}: "${clipText(str(args.prompt) ?? '', 120)}".`;
       case 'delete_chat':
         return `${agentName} wants to delete a chat for everyone it's shared with. It can't be undone.`;
       case 'use_skill':

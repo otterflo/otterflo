@@ -59,4 +59,14 @@ describe('included models', () => {
     const anthropic = includedModelsFrom(parseEnv({ ...base, INCLUDED_MODELS_PROVIDER: 'anthropic', INCLUDED_MODELS: 'claude-haiku-5-5', INCLUDED_MODELS_API_KEY: 'k' }))!;
     expect(includedPriced(anthropic, { provider: 'anthropic', id: 'claude-haiku-5-5' })).toBe(true);
   });
+
+  it('makes images with the included Google key only for the image models the operator names (contracts/model-routing.md, "Images")', () => {
+    const google = { ...base, INCLUDED_MODELS_PROVIDER: 'google', INCLUDED_MODELS: 'gemini-4-hydrogen', INCLUDED_MODELS_API_KEY: 'k' };
+    expect(includedModelsFrom(parseEnv(google))!.imageModels).toEqual([]);
+    expect(includedModelsFrom(parseEnv({ ...google, INCLUDED_IMAGE_MODELS: 'gemini-nano-banana-3, gemini-nano-banana-2.1' }))!.imageModels).toEqual(['gemini-nano-banana-3', 'gemini-nano-banana-2.1']);
+    expect(() => parseEnv({ ...google, INCLUDED_IMAGE_MODELS: 'imagen-9' })).toThrow(/INCLUDED_IMAGE_MODELS takes gemini-nano-banana-3, gemini-nano-banana-2.1/);
+    expect(() => parseEnv({ ...base, INCLUDED_MODELS_PROVIDER: 'anthropic', INCLUDED_MODELS: 'claude-haiku-5-5', INCLUDED_MODELS_API_KEY: 'k', INCLUDED_IMAGE_MODELS: 'gemini-nano-banana-3' })).toThrow(
+      /INCLUDED_MODELS_PROVIDER=google/,
+    );
+  });
 });

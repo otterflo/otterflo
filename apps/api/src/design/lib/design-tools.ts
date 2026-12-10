@@ -467,10 +467,17 @@ export function registerDesignTools(server: McpServer, open: () => Promise<Desig
       },
       annotations: writes,
     },
-    (args) =>
-      run(open, { tool: 'design_add_asset', path: args.path }, async (t) => {
-        const added = await t.addAsset(args);
-        return { design: added.design, changed: added.changed, content: answer(added.result) };
-      }),
+    (args) => addDesignAsset(open, args),
   );
+}
+
+/**
+ * design_add_asset's work, for it and for a tool that adds an asset on the side (generate_image's
+ * `designId`, contracts/model-routing.md, "Images"): the same checks, write and activity events.
+ */
+export function addDesignAsset(open: () => Promise<DesignToolContext>, args: { path: string; name: string; from?: string; svg?: string; base64?: string }): Promise<CallToolResult> {
+  return run(open, { tool: 'design_add_asset', path: args.path }, async (t) => {
+    const added = await t.addAsset(args);
+    return { design: added.design, changed: added.changed, content: answer(added.result) };
+  });
 }

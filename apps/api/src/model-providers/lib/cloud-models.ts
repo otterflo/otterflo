@@ -24,10 +24,26 @@ export interface CloudModel {
   prices: { input: number; output: number; cachedInput: number | null; cacheWrite: number | null };
 }
 
+/**
+ * One image model of `GET /v1/models`'s `images` (contracts/model-routing.md, "Images"): for
+ * generate_image only, never a run's model. Prices are US dollars per million tokens: input, text
+ * and thinking output, and the image's own tokens, as the gateway counts them.
+ */
+export interface CloudImageModel {
+  id: string;
+  provider: 'google';
+  name: string;
+  prices: { input: number; output: number; imageOutput: number };
+  imageTokens: { '1K': number; '2K': number; '4K': number };
+  maxOutputTokens: number;
+}
+
 export interface CloudModelList {
   models: CloudModel[];
   /** The default model's provider's fast model. */
   fastModel: string | null;
+  /** The image models the cloud serves; none from a cloud before them. */
+  images?: CloudImageModel[];
 }
 
 /** `POST /v1/models/tokens`'s answer: the token is shown once. */
@@ -35,7 +51,8 @@ export interface MintedModelToken {
   id: string;
   token: string;
   expiresAt: string;
-  baseUrls: Record<CloudModelProvider, string>;
+  /** `google`: the gateway's address for image calls, from clouds that serve image models. */
+  baseUrls: Record<CloudModelProvider, string> & { google?: string };
   /**
    * The token's spending limit: the run's, or less when the plan had less left at the mint (the cloud clamps it). Absent
    * from clouds before 2026-11-30: the run's.
@@ -72,7 +89,32 @@ export function readModelList(body: unknown): CloudModelList {
       },
     });
   }
-  return { models, fastModel: typeof raw?.fastModel === 'string' ? raw.fastModel : null };
+  return { models, fastModel: typeof raw?.fastModel === 'string' ? raw.fastModel : null, images: readImageModels((body as { images?: unknown } | null)?.images) };
+}
+
+const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const tokens = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
+
+/** The list's image models, keeping only well-formed ones with every price and size. */
+export function readImageModels(value: unknown): CloudImageModel[] {
+  const images: CloudImageModel[] = [];
+  for (const entry of Array.isArray(value) ? value : []) {
+    const m = entry as Partial<CloudImageModel> | null;
+    if (!m || typeof m.id !== 'string' || !m.id || m.provider !== 'google') continue;
+    const prices = (m.prices ?? {}) as Partial<CloudImageModel['prices']>;
+    const sizes = (m.imageTokens ?? {}) as Partial<CloudImageModel['imageTokens']>;
+    if (!price(prices.input) || !price(prices.output) || !price(prices.imageOutput)) continue;
+    if (!tokens(sizes['1K']) || !tokens(sizes['2K']) || !tokens(sizes['4K']) || !tokens(m.maxOutputTokens)) continue;
+    images.push({
+      id: m.id,
+      provider: 'google',
+      name: typeof m.name === 'string' && m.name ? m.name : m.id,
+      prices: { input: prices.input, output: prices.output, imageOutput: prices.imageOutput },
+      imageTokens: { '1K': sizes['1K'], '2K': sizes['2K'], '4K': sizes['4K'] },
+      maxOutputTokens: m.maxOutputTokens,
+    });
+  }
+  return images;
 }
 
 const same = (a: RunModel, b: { provider: string; id: string }) => a.provider === b.provider && a.id === b.id;

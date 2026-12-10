@@ -6,6 +6,7 @@ import { Switch } from "@otterflo/ui/components/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
+  AiImageIcon,
   ArrowDown01Icon,
   CheckmarkSquare02Icon,
   CodeIcon,
@@ -59,6 +60,7 @@ import { LoadError, PersonAvatar, SettingsCard, SettingsPage, SettingsSection, S
 const GROUP_ICONS: Record<string, IconSvgElement> = {
   read: EyeIcon,
   write: PencilEdit02Icon,
+  images: AiImageIcon,
   move: Delete02Icon,
   restore: Time02Icon,
   tasks: CheckmarkSquare02Icon,

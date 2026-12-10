@@ -32,6 +32,7 @@ import { DecisionCardsModule } from '../decision-cards/decision-cards.module.js'
 import { SkillsModule } from '../skills/skills.module.js';
 import { SharingModule } from '../sharing/sharing.module.js';
 import { WebToolsModule } from '../web-tools/web-tools.module.js';
+import { ImagesModule } from '../images/images.module.js';
 
 /**
  * The MCP server at /mcp, with agent runs' rules applied to their calls (RunsModule), and task
@@ -39,7 +40,7 @@ import { WebToolsModule } from '../web-tools/web-tools.module.js';
  * for a few seconds between its calls (RunCallCache); rule changes (ToolRulesModule) apply at once.
  */
 @Module({
-  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule), forwardRef(() => PlansModule), MemoryModule, forwardRef(() => SkillsModule), SharingModule, WebToolsModule],
+  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule), forwardRef(() => PlansModule), MemoryModule, forwardRef(() => SkillsModule), SharingModule, WebToolsModule, ImagesModule],
   controllers: [McpController],
   // McpConnectionsService: OAuth access tokens (contracts/agents-anywhere.md, "Tokens"); approvals publish on AgentFilesModule's MeEventsHub.
   providers: [McpSessionsService, McpApprovalsService, McpConnectionsService, RunScopeService, RunCallCache],

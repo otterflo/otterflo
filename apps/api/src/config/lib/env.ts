@@ -2,6 +2,7 @@
 // Framework-free, so the TypeORM CLI and the tests can use it too.
 import { z } from 'zod';
 import { ENCRYPTION_KEYS_ENV, EncryptionKeysError, type KeySpec, parseEncryptionKeys } from '../../encryption/lib/key-specs.js';
+import { IMAGE_MODELS } from '../../images/lib/image-models.js';
 
 /** Comma-separated values ("a, b") as a list. */
 const list = z
@@ -197,6 +198,12 @@ export const envSchema = z
     /** Comma-separated; the first is a new workspace's default model. */
     INCLUDED_MODELS: list,
     INCLUDED_FAST_MODEL: z.string().optional(),
+    /**
+     * Image models the included Google key may make images with, for generate_image
+     * (contracts/model-routing.md, "Images"): comma-separated, such as `gemini-nano-banana-3`. Off
+     * when empty: an operator who includes text models doesn't pay for images unless they say so.
+     */
+    INCLUDED_IMAGE_MODELS: list,
     /** For included models the runner's price table doesn't have, US dollars per million tokens. */
     INCLUDED_PRICE_INPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
     INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
@@ -414,6 +421,14 @@ export const envSchema = z
   .refine((env) => !env.INCLUDED_MODELS_BASE_URL || env.INCLUDED_MODELS_PROVIDER === 'openai' || env.INCLUDED_MODELS_PROVIDER === 'openai-compatible', {
     message: 'INCLUDED_MODELS_BASE_URL is for openai and openai-compatible included models',
     path: ['INCLUDED_MODELS_BASE_URL'],
+  })
+  .refine((env) => !env.INCLUDED_IMAGE_MODELS.length || env.INCLUDED_MODELS_PROVIDER === 'google', {
+    message: "INCLUDED_IMAGE_MODELS are made with the included models' Google key: set INCLUDED_MODELS_PROVIDER=google",
+    path: ['INCLUDED_IMAGE_MODELS'],
+  })
+  .refine((env) => env.INCLUDED_IMAGE_MODELS.every((id) => IMAGE_MODELS.some((model) => model.provider === 'google' && model.id === id)), {
+    message: `INCLUDED_IMAGE_MODELS takes ${IMAGE_MODELS.map((model) => model.id).join(', ')}`,
+    path: ['INCLUDED_IMAGE_MODELS'],
   })
   .refine((env) => !(env.ROUTER_CLASSIFIER_PROVIDER || env.ROUTER_CLASSIFIER_MODEL || env.ROUTER_CLASSIFIER_KEY) || (!!env.ROUTER_CLASSIFIER_PROVIDER && !!env.ROUTER_CLASSIFIER_MODEL && !!env.ROUTER_CLASSIFIER_KEY), {
     message: "Auto's decision model needs ROUTER_CLASSIFIER_PROVIDER, ROUTER_CLASSIFIER_MODEL and ROUTER_CLASSIFIER_KEY together",

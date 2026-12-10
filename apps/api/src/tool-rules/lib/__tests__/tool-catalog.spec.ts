@@ -32,7 +32,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect(groups).toEqual(['read', 'write', 'design', 'images', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -78,6 +78,7 @@ describe('tool groups for the agent rules page', () => {
       ['design_add_asset', 'Edit designs'],
       ['design_bind_data', 'Edit designs'],
       ['design_unbind', 'Edit designs'],
+      ['generate_image', 'Generate images'],
       ['restore_version', 'Restore old versions'],
       ['create_task', 'Create and update tasks'],
       ['update_task', 'Create and update tasks'],
@@ -131,6 +132,7 @@ describe('tool groups for the agent rules page', () => {
       'Read files and tasks',
       'Write files',
       'Edit designs',
+      'Generate images',
       'Move, rename and delete',
       'Restore old versions',
       'Create and update tasks',
@@ -151,7 +153,7 @@ describe('tool groups for the agent rules page', () => {
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'images', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -169,6 +171,17 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('web_fetch', { web_fetch: 'ask' }, true)).toBe('ask');
     // Read-only: Ask before changes leaves them running.
     expect(ruleForTool('web_search', rulesForMode('ask_before_changes', {}), true)).toBe('allowed');
+  });
+
+  it('runs generate_image by default and can turn it Off; Ask before changes and Accept edits ask first (contracts/model-routing.md, "Images")', () => {
+    const shown = toolsByGroup().find((tool) => tool.tool === 'generate_image');
+    expect(shown).toMatchObject({ title: 'Generate an image', readOnly: false, group: { id: 'images', title: 'Generate images' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] });
+    expect(ruleForTool('generate_image', {}, false)).toBe('allowed');
+    expect(ruleForTool('generate_image', { generate_image: 'off' }, false)).toBe('off');
+    expect(ruleForTool('generate_image', rulesForMode('ask_before_changes', {}), false)).toBe('ask');
+    // It spends money, so it isn't an edit Accept edits lets through.
+    expect(ruleForTool('generate_image', rulesForMode('accept_edits', {}), false)).toBe('ask');
+    expect(ruleForTool('generate_image', rulesForMode('full_access', {}), false)).toBe('allowed');
   });
 
   it('takes only Allowed or Off for webfetch, and it is Off when nothing is set', () => {
@@ -296,6 +309,7 @@ describe('tool groups for the agent rules page', () => {
       'edit',
       'query_source',
       'start_helpers',
+      'generate_image',
       'create_routine',
       'update_routine',
       'update_instructions',

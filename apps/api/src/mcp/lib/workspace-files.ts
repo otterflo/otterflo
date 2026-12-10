@@ -386,6 +386,15 @@ export class WorkspaceFiles {
     return text === null ? { taskProblem: NOT_TEXT } : taskProblem(node.path, text);
   }
 
+  /**
+   * What a path holds now, or null: a tool that writes there reads it before and after (generate_image,
+   * for its "Done · Undo" line and the version it replaced).
+   */
+  async nodeAt(path: string): Promise<StorageNode | null> {
+    const at = normalizePath(path);
+    return this.storage.resolve(at).catch((error) => explain(error, at));
+  }
+
   protected async file(path: string): Promise<StorageNode> {
     if (path === '/') throw new ToolError('Give the path of a file, for example /General/notes.md.');
     const node = await this.storage.resolve(path).catch((error) => explain(error, path));

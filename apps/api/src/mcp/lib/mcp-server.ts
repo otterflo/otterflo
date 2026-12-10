@@ -28,6 +28,8 @@ import { type DecisionToolset, registerDecisionTools } from '../../decision-card
 import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
 import { type PlanToolset, registerPlanTools } from '../../plans/lib/plan-tools.js';
 import { registerWebTools, type WebToolset } from '../../web-tools/lib/web-tools.js';
+import { registerImageTools } from '../../images/lib/image-tools.js';
+import type { ImageToolset } from '../../images/lib/image-toolset.js';
 import { ToolError } from './paths.js';
 import { CHECK_APPROVAL_TOOL } from './protocol.js';
 import type { TaskToolset } from './run-scope.js';
@@ -124,6 +126,8 @@ export function createMcpServer(
   plans?: () => PlanToolset,
   /** web_search and web_fetch, while the server has a web service (contracts/web-tools.md). */
   web?: () => WebToolset,
+  /** generate_image, while the workspace can use an image model (contracts/model-routing.md, "Images"). */
+  images?: () => Promise<ImageToolset>,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -282,6 +286,8 @@ export function createMcpServer(
   if (plans) registerPlanTools(server, plans, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // web_search and web_fetch (contracts/web-tools.md): listed while the server has a web service.
   if (web) registerWebTools(server, web, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
+  if (images) registerImageTools(server, images, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   // A call whose input can't be right is refused before any rule or card.

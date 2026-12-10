@@ -18,9 +18,32 @@ export function autoOnlyMessage(agentName: string): string {
   return `Auto picks the model for Otterflo's built-in agent only, so ${agentName} can't run on it. Pick a model.`;
 }
 
-/** The kinds of work Auto tells apart. `image` (generating images) is specified, not routed yet. */
+/**
+ * The kinds of work Auto tells apart in a run's messages. Making an image is a class of its own
+ * (`IMAGE_CATALOG`), which `generate_image` routes in the API: it is never in a run's table.
+ */
 export const ROUTE_CLASSES = ['quick', 'writing', 'analysis', 'reasoning', 'design', 'vision'] as const;
 export type RouteClass = (typeof ROUTE_CLASSES)[number];
+
+/**
+ * The image class (contracts/model-routing.md, "Images"): the models that make images, best first,
+ * at each effort. Effort sets the image's size and the model's thinking (src/images/lib/image-models.ts),
+ * not the model: Nano Banana 3 leads everywhere, and Nano Banana 2.1 (the same price, up to 4K) is
+ * there when the first is overloaded or unavailable. Both are Google's, paid tier only, read
+ * 2026-12-09 from aistudio.google.com/docs (models, pricing, image-generation).
+ */
+export const IMAGE_CLASS = 'image' as const;
+const NANO_BANANA_3 = 'google/gemini-nano-banana-3';
+const NANO_BANANA_2_1 = 'google/gemini-nano-banana-2.1';
+const IMAGE_MODELS_RANKED = [NANO_BANANA_3, NANO_BANANA_2_1];
+export const IMAGE_CATALOG: Record<Effort, readonly string[]> = {
+  low: IMAGE_MODELS_RANKED,
+  medium: IMAGE_MODELS_RANKED,
+  high: IMAGE_MODELS_RANKED,
+  xhigh: IMAGE_MODELS_RANKED,
+  max: IMAGE_MODELS_RANKED,
+  ultra: IMAGE_MODELS_RANKED,
+};
 
 /** Pi's thinking levels that Otterflo uses. */
 export const THINKING_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const;

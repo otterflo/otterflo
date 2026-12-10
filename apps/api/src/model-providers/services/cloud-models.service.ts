@@ -222,6 +222,33 @@ export class CloudModelsService {
     return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), tokenId: minted.id };
   }
 
+  /**
+   * A token for one generate_image call (contracts/model-routing.md, "Images"), as an answer's: the
+   * image models it may try, its worst case as its limit (the gateway reserves all of it), 10
+   * minutes, no web, the call's id as `runId`; and the gateway's Google address. `revokeToken` stops
+   * it when the call ends. A cloud that serves no image address answers `unavailable`.
+   */
+  async forImage(call: { id: string; workspaceId: string; userId: string }, models: readonly string[], maxCostCents: number): Promise<{ apiKey: string; baseUrl: string; tokenId: string }> {
+    const state = await this.state();
+    if (!state.on) throw conflict(CLOUD_MODEL_MESSAGES.notLinked);
+    const body = {
+      workspaceId: call.workspaceId,
+      runId: call.id,
+      models: [...new Set(models)],
+      maxCostCents: Math.max(1, Math.ceil(maxCostCents)),
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      web: false,
+      ...(this.cloud.mode === 'hosted' ? { userId: call.userId } : {}),
+    };
+    const minted = await this.mintFor(call.workspaceId, body);
+    const baseUrl = minted.baseUrls?.google;
+    if (typeof minted.token !== 'string' || typeof baseUrl !== 'string') {
+      await this.revoke(minted.id).catch(() => undefined);
+      throw unavailable(CLOUD_MODEL_MESSAGES.unreachable);
+    }
+    return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), tokenId: minted.id };
+  }
+
   /** Stops a token at the cloud. Safe to repeat; a token the cloud no longer has is gone already. */
   async revokeToken(tokenId: string): Promise<void> {
     await this.revoke(tokenId);

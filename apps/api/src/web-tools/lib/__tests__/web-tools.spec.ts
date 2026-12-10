@@ -107,8 +107,9 @@ describe('web_search and web_fetch on the MCP server', () => {
 describe('the MCP server with a web service', () => {
   it('lists the web tools only when it has one, and tells agents about them', async () => {
     const list = async (web?: () => WebToolset) => {
-      // web is the last of createMcpServer's 24 parameters: the twenty-one between are left out.
-      expect(createMcpServer.length).toBe(24);
+      // web is the 24th of createMcpServer's 25 parameters, before images: the twenty-one between it and
+      // storage and tasks are left out, and so is images.
+      expect(createMcpServer.length).toBe(25);
       const build = createMcpServer as (...args: unknown[]) => ReturnType<typeof createMcpServer>;
       const server = build(() => Promise.reject(new Error('No storage in this test.')), () => ({}) as TaskTools, ...Array.from({ length: 21 }, () => undefined), web);
       const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();

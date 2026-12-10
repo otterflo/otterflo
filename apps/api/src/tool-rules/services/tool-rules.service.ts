@@ -11,7 +11,7 @@ import { RuleChangesService } from './rule-changes.service.js';
 import type { ToolRuleDto, ToolRuleOverrideDto, ToolRulesDto } from '../dto/tool-rules.dto.js';
 
 export const DEFAULT_RULES_TEXT =
-  'Changes that can be undone are allowed: reading, writing files and tasks, restoring versions, querying data sources, editing designs, sandbox commands and edits, starting subagents, routines and Guide changes. ' +
+  'Changes that can be undone are allowed: reading, writing files and tasks, restoring versions, querying data sources, editing designs, generating images, sandbox commands and edits, starting subagents, routines and Guide changes. ' +
   'Searching and reading the web runs; a sandbox\'s own internet access is off. Deleting a chat, merging, secrets in chats, rewriting a pushed branch, pull requests outside the conversation\'s own branch, and every tool Otterflo doesn\'t know ask. On a person\'s Mac, commands and edits outside the drive ask.';
 
 const toDto = (rule: ToolRule): ToolRuleDto => ({

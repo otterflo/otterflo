@@ -74,4 +74,13 @@ describe('writes where others read, once a run used its person’s own account',
     expect(long.length).toBeLessThanOrEqual(240);
     expect(long.endsWith('…')).toBe(true);
   });
+
+  it("asks before an image goes where others read: saveTo, a task's folder, a shared chat's files (contracts/model-routing.md, \"Images\")", () => {
+    expect(sharedWriteOf('generate_image', { prompt: 'x', saveTo: '/Sales/deck/cover.png' }, privateChat)).toBe('Saving /Sales/deck/cover.png would show it to everyone who can open Sales.');
+    expect(sharedWriteOf('generate_image', { prompt: 'x', saveTo: '/Private/cover.png' }, privateChat)).toBeNull();
+    // Without saveTo: the run's own place.
+    expect(sharedWriteOf('generate_image', { prompt: 'x' }, privateChat)).toBeNull();
+    expect(sharedWriteOf('generate_image', { prompt: 'x' }, sharedChat)).toBe("Saving an image in this chat's files would show it to the people who read the chat.");
+    expect(sharedWriteOf('generate_image', { prompt: 'x' }, taskRun)).toBe("Saving an image in the task's folder would show it to everyone who can open it.");
+  });
 });

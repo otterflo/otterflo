@@ -108,6 +108,52 @@ export interface AnswerOutcome {
   outputTokens: number;
 }
 
+/**
+ * An image generate_image is about to make (contracts/spend.md, "Images"): in a run, charged as the
+ * run is (its person, its team, the workspace) and out of the run's own limit; outside a run, to
+ * its person and the workspace. On included models, the included caps too. A run on its person's
+ * own plan still pays for its images: the workspace's key, the included models or Otterflo Cloud
+ * make them, not the plan.
+ */
+export interface ImageHold {
+  imageId: string;
+  workspaceId: string;
+  userId: string;
+  runId: string | null;
+  model: RunModel;
+  size: string;
+  included: boolean;
+  /** Its worst case, in cents: what its budgets (and its run's limit) must have room for, held until it settles. */
+  worstCents: number;
+}
+
+/** How an image call ended, for settling it. */
+export interface ImageOutcome {
+  status: 'finished' | 'failed' | 'canceled';
+  /** What to charge: its cost, its worst case when its counts never came, nothing when no call went out or it was refused. */
+  chargeCents: number;
+  costCents: number | null;
+  inputTokens: number;
+  /** Text and thinking. */
+  outputTokens: number;
+  imageTokens: number;
+  /** The model the charge is for, when another than the one held for answered (the next model of the image class). */
+  model?: RunModel | null;
+}
+
+/** A budget too short for an image: "Marketing's budget for December has $0.20 left, less than this image could cost ($0.52)." */
+export function imageBudgetWords(budget: BudgetState, month: string, worstCents: number): string {
+  const left = remaining(budget);
+  const label = budgetLabel(budget, month);
+  const said = left < 1 ? `${label} is spent.` : `${label} has ${dollars(left)} left, less than this image could cost (${dollars(worstCents)}).`;
+  return `${said} No image was made. An owner or admin can raise the budget.`;
+}
+
+/** A run's own limit too short for an image. */
+export function imageRunWords(limitCents: number, leftCents: number, worstCents: number): string {
+  return `This run has ${dollars(leftCents)} left of its spending limit of ${dollars(limitCents)}, less than this image could cost (${dollars(worstCents)}). No image was made.`;
+}
+
 /** How a run ended, for settling it. */
 export interface RunOutcome {
   /** The last event carried the run's usage. False when the runner stopped in the middle of it. */
@@ -212,12 +258,13 @@ function includedResets(limit: 'month' | 'day', month: string): string {
 export function includedShort(
   limit: 'month' | 'day',
   month: string,
-  input: { needCents: number; leftCents: number; who?: 'run' | 'answer' },
+  input: { needCents: number; leftCents: number; who?: 'run' | 'answer' | 'image' },
 ): { message: string; summary: string } {
   const which = limit === 'month' ? "this month's" : "today's";
-  const who = input.who === 'answer' ? 'This answer' : "This run's next call";
+  const who = input.who === 'answer' ? 'This answer' : input.who === 'image' ? 'This image' : "This run's next call";
+  const needer = input.who === 'answer' ? 'this answer' : input.who === 'image' ? 'this image' : "the run's next call";
   return {
-    summary: `${which[0]!.toUpperCase()}${which.slice(1)} included AI has ${dollars(input.leftCents)} left, less than ${input.who === 'answer' ? 'this answer' : "the run's next call"} needs.`,
+    summary: `${which[0]!.toUpperCase()}${which.slice(1)} included AI has ${dollars(input.leftCents)} left, less than ${needer} needs.`,
     message: `${who} needs about ${dollars(input.needCents)} and ${which} included AI has ${dollars(input.leftCents)} left. Add your own model key in Settings › Models, or wait until ${includedResets(limit, month)}.`,
   };
 }
@@ -1055,6 +1102,158 @@ export class LedgerService {
     let settled = 0;
     for (const row of rows) {
       const charged = await this.settleAnswer(row.id, { status: 'failed', chargeCents: num(row.worst_cents), costCents: null, inputTokens: 0, outputTokens: 0 }, table);
+      if (charged) settled++;
+    }
+    return settled;
+  }
+
+  /**
+   * Holds an image's worst case (contracts/spend.md, "Images") and records the image, under the
+   * run's ledger row lock, then its budgets' totals, then the included caps, as a slice takes them.
+   * Refuses, recording nothing, when a budget, the run's own limit or an included cap has no room:
+   * `budget_spent` (not requestable: the agent asks for a smaller image, or a person raises the
+   * budget) or `included_spent`.
+   */
+  async holdImage(hold: ImageHold): Promise<void> {
+    const worst = cents(Math.max(0, hold.worstCents));
+    const day = dayOf(new Date());
+    const refused = await this.dataSource.transaction(async (tx) => {
+      const rows: RunSpendRow[] = hold.runId && isUuid(hold.runId) ? await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [hold.runId]) : [];
+      const run = rows[0] ?? null;
+      const charge = run ? { workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id } : { workspaceId: hold.workspaceId, userId: hold.userId, teamId: null };
+      const month = run ? run.month : monthOf(new Date());
+      const subjects = subjectsOf(charge);
+      await this.lockTotals(tx, charge.workspaceId, month, subjects);
+      const budgets = await this.budgetsFor(charge.workspaceId, month, { userId: charge.userId, teamId: charge.teamId }, tx);
+      const short = worst > 0 ? bindingBudget(budgets, worst) : null;
+      if (short) return { kind: 'budget' as const, budget: short, month, workspaceId: charge.workspaceId };
+      // The run's own limit while it goes (a lead's: its pool, less what its agents reserve and were charged).
+      if (run && run.money && !run.settled_at && poolRoom(poolOf(run)) < worst) return { kind: 'run' as const, limit: run.limit_cents, left: poolRoom(poolOf(run)), month };
+      if (hold.included && this.included) {
+        const state = await this.lockIncluded(tx, charge.workspaceId, month, day);
+        for (const limit of ['month', 'day'] as const) {
+          const limitCents = limit === 'month' ? this.included.monthlyCents : this.included.dailyCents;
+          const { spent, held } = state[limit];
+          if (spent + held + worst > limitCents || spent + held >= limitCents) return { kind: 'included' as const, limit, limitCents, spent, held, month };
+        }
+        await this.addToIncluded(tx, charge.workspaceId, month, day, 0, worst);
+      }
+      await this.addToTotals(tx, charge.workspaceId, month, subjects, 0, worst);
+      if (run && run.money) await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = "plugin_held_cents" + $2 WHERE "run_id" = $1`, [run.run_id, worst]);
+      await tx.query(
+        `INSERT INTO "image_generations" ("id", "workspace_id", "user_id", "team_id", "run_id", "model", "size", "status", "month", "included", "included_day", "worst_cents", "held_cents")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'generating', $8, $9, $10, $11, $11)`,
+        [
+          hold.imageId,
+          charge.workspaceId,
+          charge.userId,
+          charge.teamId,
+          run ? run.run_id : null,
+          JSON.stringify({ provider: hold.model.provider, id: hold.model.id }),
+          hold.size,
+          month,
+          hold.included && !!this.included,
+          hold.included && this.included ? day : null,
+          worst,
+        ],
+      );
+      return null;
+    });
+    if (refused?.kind === 'included') {
+      const { limit, limitCents, spent, held } = refused;
+      const waiting = held > 0 && limitCents - spent >= Math.max(1, worst);
+      const words =
+        !waiting && limitCents - spent - held >= 1 ? includedShort(limit, refused.month, { needCents: worst, leftCents: limitCents - spent - held, who: 'image' }) : includedWords(limit, limitCents, spent, waiting);
+      throw spendError('included_spent', words.message, 403, { limit, limitCents, spentCents: spent, heldCents: held });
+    }
+    if (refused?.kind === 'run') {
+      throw spendError('budget_spent', imageRunWords(refused.limit, refused.left, worst), 403, { budget: null, month: monthKey(refused.month) });
+    }
+    if (refused) {
+      const budget = refused.budget;
+      await this.notices.reached(refused.workspaceId, refused.month, [budget], budget.budgetId);
+      throw spendError('budget_spent', imageBudgetWords(budget, refused.month, worst), 403, {
+        budget: budgetRef(budget),
+        month: monthKey(refused.month),
+        limitCents: budget.limitCents,
+        spentCents: budget.spentCents,
+        heldCents: budget.heldCents,
+      });
+    }
+  }
+
+  /**
+   * Settles an image, once: charges `chargeCents` to every budget (and included cap) that held it,
+   * and to its run's own limit, lets go of the hold, and records its counts. False when it was
+   * settled already.
+   */
+  async settleImage(imageId: string, outcome: ImageOutcome): Promise<boolean> {
+    if (!isUuid(imageId)) return false;
+    const done = await this.dataSource.transaction(async (tx) => {
+      const rows: Array<{ workspace_id: string; user_id: string; team_id: string | null; run_id: string | null; month: string; included: boolean; included_day: string | null; held_cents: string; settled_at: Date | null }> =
+        await tx.query(
+          `SELECT "workspace_id", "user_id", "team_id", "run_id", "month"::text AS "month", "included", "included_day"::text AS "included_day", "held_cents", "settled_at"
+           FROM "image_generations" WHERE "id" = $1 FOR UPDATE`,
+          [imageId],
+        );
+      const row = rows[0];
+      if (!row || row.settled_at) return null;
+      const run: Array<{ money: boolean }> = row.run_id ? await tx.query(`SELECT "money" FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [row.run_id]) : [];
+      const charge = cents(Math.max(0, outcome.chargeCents));
+      const release = num(row.held_cents);
+      const subjects = subjectsOf({ workspaceId: row.workspace_id, userId: row.user_id, teamId: row.team_id });
+      if (charge > 0 || release > 0) {
+        await this.lockTotals(tx, row.workspace_id, row.month, subjects);
+        await this.addToTotals(tx, row.workspace_id, row.month, subjects, charge, -release);
+        if (row.included && this.included) {
+          const day = row.included_day ?? dayOf(new Date());
+          await this.lockIncluded(tx, row.workspace_id, row.month, day);
+          await this.addToIncluded(tx, row.workspace_id, row.month, day, charge, -release);
+        }
+        if (run[0]?.money) {
+          await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = GREATEST("plugin_held_cents" - $2, 0), "plugin_spent_cents" = "plugin_spent_cents" + $3 WHERE "run_id" = $1`, [row.run_id, release, charge]);
+        }
+      }
+      await tx.query(
+        `UPDATE "image_generations" SET "status" = $2, "spent_cents" = $3, "held_cents" = 0, "cost_cents" = $4, "input_tokens" = $5, "output_tokens" = $6, "image_tokens" = $7,
+           "model" = COALESCE($8::jsonb, "model"), "settled_at" = now()
+         WHERE "id" = $1`,
+        [
+          imageId,
+          outcome.status,
+          charge,
+          outcome.costCents === null ? null : cents(outcome.costCents),
+          Math.max(0, Math.round(outcome.inputTokens)),
+          Math.max(0, Math.round(outcome.outputTokens)),
+          Math.max(0, Math.round(outcome.imageTokens)),
+          outcome.model ? JSON.stringify({ provider: outcome.model.provider, id: outcome.model.id }) : null,
+        ],
+      );
+      return { row, charge };
+    });
+    if (!done) return false;
+    if (done.charge > 0) {
+      const budgets = await this.budgetsFor(done.row.workspace_id, done.row.month, { userId: done.row.user_id, teamId: done.row.team_id });
+      await this.notices.reached(done.row.workspace_id, done.row.month, budgets);
+    }
+    return true;
+  }
+
+  /**
+   * Settles a workspace's images left holding money (their API instance stopped while they were
+   * made): those unsettled `minutes` after they started, each at its worst case. Returns how many.
+   */
+  async settleStaleImages(workspaceId: string, minutes = 15): Promise<number> {
+    if (!isUuid(workspaceId)) return 0;
+    const rows: Array<{ id: string; worst_cents: string }> = await this.dataSource.query(
+      `SELECT "id", "worst_cents" FROM "image_generations"
+       WHERE "workspace_id" = $1 AND "settled_at" IS NULL AND "created_at" < now() - make_interval(mins => $2)
+       ORDER BY "created_at" LIMIT 50`,
+      [workspaceId, minutes],
+    );
+    let settled = 0;
+    for (const row of rows) {
+      const charged = await this.settleImage(row.id, { status: 'failed', chargeCents: num(row.worst_cents), costCents: null, inputTokens: 0, outputTokens: 0, imageTokens: 0 });
       if (charged) settled++;
     }
     return settled;

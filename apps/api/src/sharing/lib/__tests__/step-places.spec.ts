@@ -6,7 +6,8 @@ import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerPluginTools } from '../../../plugins/lib/plugin-tools.js';
 import { registerSkillTools } from '../../../skills/lib/skill-tools.js';
-import { COPY_TOOL_LOCATIONS, EVERYWHERE, HELPER_TOOL_ARGS, isHelperResultTool, NOWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, SKILL_TOOL_ARGS, skillStepName, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
+import { registerImageTools } from '../../../images/lib/image-tools.js';
+import { COPY_TOOL_LOCATIONS, EVERYWHERE, HELPER_TOOL_ARGS, IMAGE_TOOL_ARGS, isHelperResultTool, NOWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, SKILL_TOOL_ARGS, skillStepName, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 
 /** The built-in agent's tools, as the API's MCP server lists them, with their input schemas. */
 async function serverTools() {
@@ -304,5 +305,43 @@ describe('skill steps (contracts/skills.md, \'"Used skill" steps\')', () => {
     await client.close();
     expect(tools.map((tool) => tool.name).sort()).toEqual(Object.keys(SKILL_TOOL_ARGS).sort());
     for (const tool of tools) expect(Object.keys(tool.inputSchema.properties ?? {}).sort(), tool.name).toEqual([...SKILL_TOOL_ARGS[tool.name]!].sort());
+  });
+});
+
+describe('where generate_image works (contracts/model-routing.md, "Images")', () => {
+  const otterflo = (name: string) => ({ name, server: 'otterflo' });
+
+  it('knows every argument of generate_image', async () => {
+    const server = new McpServer({ name: 'otterflo', version: '1' }, { capabilities: { tools: {} } });
+    registerImageTools(server, async () => ({}) as never, {});
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(clientSide);
+    const { tools } = await client.listTools();
+    await client.close();
+    expect(tools.map((tool) => tool.name)).toEqual([IMAGE_TOOL_ARGS.tool]);
+    expect(Object.keys(tools[0]!.inputSchema.properties ?? {}).sort()).toEqual([...IMAGE_TOOL_ARGS.paths, ...IMAGE_TOOL_ARGS.other].sort());
+  });
+
+  it('works where its references, its saveTo and its design are, and nowhere else without them', () => {
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'An otter', references: ['/Marketing/brand/logo.png', '/General/photo.jpg'], saveTo: '/Marketing/hero.png' })).toEqual({
+      everywhere: false,
+      paths: ['/Marketing/brand/logo.png', '/General/photo.jpg', '/Marketing/hero.png'],
+      teams: [],
+      taskIds: [],
+    });
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'An otter', designId: '/Marketing/Spring launch/Social posts' })).toMatchObject({ paths: ['/Marketing/Spring launch/Social posts'] });
+    // Without them it saves in its run's own folder or chat's own files.
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'An otter', size: '2K' })).toEqual(NOWHERE);
+  });
+
+  it('fails closed: a design named by its id, a path it cannot read, or an input cut short', () => {
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'x', designId: '4f0e2a77-1b2c-4d3e-8f90-123456789abc' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'x', references: ['/Marketing/../Finance/q4.png'] })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'x', references: [3] })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'x', saveTo: '/' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('generate_image'), { prompt: 'x', inputTruncated: true })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('generate_image'), undefined)).toBe(UNPLACED);
   });
 });
