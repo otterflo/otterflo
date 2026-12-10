@@ -73,11 +73,12 @@ export class ChatsController {
   }
 
   @Post('workspaces/:id/chats')
-  @ApiOperation({ summary: 'Start a chat' })
+  @ApiOperation({ summary: 'Start a chat', description: 'With `focusId`, within a team the caller is in or a project they can open (400 otherwise).' })
   @ApiCreatedResponse({ type: ChatDto })
+  @ApiBadRequestResponse({ type: ErrorResponse })
   @ApiNotFoundResponse({ type: ErrorResponse })
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CreateChatDto): Promise<ChatDto> {
-    return this.chats.create(actor, id, body.title);
+    return this.chats.create(actor, id, { title: body.title, focusId: body.focusId ?? null });
   }
 
   @Get('chats/:chatId')
@@ -91,15 +92,17 @@ export class ChatsController {
 
   @Patch('chats/:chatId')
   @ApiOperation({
-    summary: 'Rename a chat',
-    description: "Only the chat's creator can. `title: null` clears it (the UI shows \"New chat\"). The chat keeps its place in the list.",
+    summary: 'Rename a chat, or set its focus',
+    description:
+      "Only the chat's creator can. `title: null` clears it (the UI shows \"New chat\"). `focusId` sets its focus, a team the caller is in or a project they can open (400 otherwise); " +
+      "`focusId: null` clears it. The chat's runs from then on work from that folder, with its context. The chat keeps its place in the list.",
   })
   @ApiOkResponse({ type: ChatDto })
   @ApiBadRequestResponse({ type: ErrorResponse })
   @ApiForbiddenResponse({ type: ErrorResponse, description: `A member it is shared with (only its creator renames it), or: ${NOT_SHARED}` })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  rename(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Body() body: UpdateChatDto): Promise<ChatDto> {
-    return this.chats.rename(actor, chatId, body.title);
+  update(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Body() body: UpdateChatDto): Promise<ChatDto> {
+    return this.chats.update(actor, chatId, { title: body.title, focusId: body.focusId });
   }
 
   @Delete('chats/:chatId')

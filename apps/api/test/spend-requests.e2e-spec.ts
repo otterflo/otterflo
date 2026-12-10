@@ -376,5 +376,36 @@ describe('asking to go over a budget (e2e)', () => {
     // Where plan first can't run, the request is refused as it is asked, not once it is allowed.
     const elsewhere = await ask(alex, { task: { taskId: await newTask('Elsewhere', strategy.id), agent: 'otterflo', planFirst: true, where: 'machine' } }).expect(400);
     expect(elsewhere.body.error.message).toBe("Plan first runs on Otterflo's runners and remote runners only, for now: not on a person's own Mac, server or cloud machine.");
+    expect(elsewhere.body.error.reason).toBe('plan_first_not_here');
+  });
+
+  it('keeps Ask through a request to go over: carried on, asked and allowed', async () => {
+    // contracts/agent-runs.md, "Ask": a run started through a request asks before each change as it would have.
+    const ops = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Operations', color: 'saffron' }).expect(201)).body as { id: string };
+    await setBudget({ scope: 'team', teamId: ops.id, limitCents: 100 });
+
+    // A run in Ask, stopped by the budget: carried on, it asks again.
+    const stopped = (await start(alex, await newTask('Audit the vendor list', ops.id), { permissionMode: 'ask' }).expect(201)).body as Json;
+    expect(stopped.permissionMode).toBe('ask');
+    expect((await borrow(stopped.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
+    expect((await borrow(stopped.id, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
+    await finish(stopped.id, 100, 'stopped');
+    const carry = (await ask(alex, { runId: stopped.id }).expect(201)).body as Json;
+    expect(carry.run).toMatchObject({ stoppedRunId: stopped.id, permissionMode: 'ask', planFirst: false });
+    const carried = (await decide(dana, carry.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect((await alex.agent.get(`/v1/runs/${carried.startedRunId}`).expect(200)).body.permissionMode).toBe('ask');
+    await finish(carried.startedRunId, 0);
+
+    // A start the budget refused, asked with Ask: the run the answer starts asks.
+    const taskId = await newTask('Renew the vendor contracts', ops.id);
+    expect((await start(alex, taskId, { permissionMode: 'ask' }).expect(403)).body.error.code).toBe('budget_spent');
+    const asked = (await ask(alex, { task: { taskId, agent: 'otterflo', permissionMode: 'ask' } }).expect(201)).body as Json;
+    expect(asked.run).toMatchObject({ taskId, permissionMode: 'ask' });
+    const allowed = (await decide(dana, asked.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect((await alex.agent.get(`/v1/runs/${allowed.startedRunId}`).expect(200)).body.permissionMode).toBe('ask');
+    await finish(allowed.startedRunId, 0);
+    // One without it stays without it.
+    const plain = (await ask(alex, { task: { taskId: await newTask('Rename the vendor folders', ops.id), agent: 'otterflo' } }).expect(201)).body as Json;
+    expect(plain.run.permissionMode).toBeNull();
   });
 });

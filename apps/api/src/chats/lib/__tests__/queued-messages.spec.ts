@@ -56,20 +56,29 @@ describe('messages sent while an agent works', () => {
       myFiles: false,
       effort: null,
       planFirst: false,
+      permissionMode: null,
     });
-    // Its effort and plan first, as the message named them: the run starts the way it would have then.
-    expect(nextRunChoice([message('1', ALEX, 'Plan it.', signedIn({ id: 'otterflo', effort: 'high', planFirst: true })), message('2', ALEX, 'Then go.', signedIn({ id: 'otterflo' }))])).toMatchObject({
+    // Its effort, plan first and Ask, as the message named them: the run starts the way it would have then.
+    expect(
+      nextRunChoice([
+        message('1', ALEX, 'Plan it.', signedIn({ id: 'otterflo', effort: 'high', planFirst: true, permissionMode: 'ask' })),
+        message('2', ALEX, 'Then go.', signedIn({ id: 'otterflo' })),
+      ]),
+    ).toMatchObject({
       agentId: 'otterflo',
       effort: 'high',
       planFirst: true,
+      permissionMode: 'ask',
     });
+    // Ask comes from the batch's first message only, as plan first does.
+    expect(nextRunChoice([message('1', ALEX, 'Go.', signedIn({ id: 'otterflo' })), message('2', ALEX, 'Ask me.', signedIn({ id: 'otterflo', permissionMode: 'ask' }))]).permissionMode).toBeNull();
     // Their own file, or their choice, anywhere in the batch, signed in: the run reads My files.
     expect(nextRunChoice([message('1', ALEX, 'Go on.'), message('2', ALEX, 'This one.', signedIn(), [mine])]).myFiles).toBe(true);
     expect(nextRunChoice([message('1', ALEX, 'Go on.', signedIn({ id: 'otterflo', myFiles: true }))]).myFiles).toBe(true);
     // A key never: its message keeps the key's own context.
-    expect(nextRunChoice([message('1', ALEX, 'Go on.', withKey({ id: 'otterflo', myFiles: true }), [mine])])).toEqual({ agentId: 'otterflo', model: null, where: null, myFiles: false, effort: null, planFirst: false });
+    expect(nextRunChoice([message('1', ALEX, 'Go on.', withKey({ id: 'otterflo', myFiles: true }), [mine])])).toEqual({ agentId: 'otterflo', model: null, where: null, myFiles: false, effort: null, planFirst: false, permissionMode: null });
     // Nothing chosen: the chat's agent and the usual place.
-    expect(nextRunChoice([message('1', SAM, 'Hi', signedIn())])).toEqual({ agentId: null, model: null, where: null, myFiles: false, effort: null, planFirst: false });
+    expect(nextRunChoice([message('1', SAM, 'Hi', signedIn())])).toEqual({ agentId: null, model: null, where: null, myFiles: false, effort: null, planFirst: false, permissionMode: null });
   });
 
   it('tells a signed-in sender from a key or an agent', () => {

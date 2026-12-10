@@ -42,6 +42,15 @@ export class Chat {
   @Column({ type: 'text', nullable: true })
   effort: Effort | null;
 
+  /**
+   * The chat's focus (contracts/product-api.md, "A chat's focus"): the folder node of a team folder
+   * or a project (a folder with project.md) in the storage service, so it follows the folder when it
+   * moves. Its runs work from that folder, with its context. Null: the whole workspace. A focus that
+   * is gone, or out of a reader's reach, reads as none; the id stays until someone changes it.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  focusId: string | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 

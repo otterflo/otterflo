@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runRules } from '../../../runs/lib/run-modes.js';
+import { askRules, runRules } from '../../../runs/lib/run-modes.js';
 import { ACCESS_CHARS, type AccessFacts, fitLines, renderYourAccess, rulesLine } from '../your-access.js';
 
 const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
@@ -164,5 +164,14 @@ describe('"Your access" for a run that plans first (contracts/agent-runs.md, "Pl
     const rules = text.split('\n').find((line) => line.startsWith('- Rules:'))!;
     expect(rules).not.toMatch(/\boff\b.*(shell|edit|git_push)/);
     expect(renderYourAccess(facts({ planFirst: false }))).not.toContain('Plan first');
+  });
+});
+
+describe('"Your access" for a run in Ask (contracts/agent-runs.md, "Ask")', () => {
+  it('says each change waits for the person, before the rules, which already ask', () => {
+    const text = renderYourAccess(facts({ rules: askRules(runRules('auto', {})), mode: 'auto', sandbox: true, ask: true }));
+    expect(text).toContain('- Ask: your person approves each change in this run. Every tool that changes something asks, whatever its rule below says; Off stays off.');
+    expect(text.indexOf('- Ask:')).toBeLessThan(text.indexOf('- Rules:'));
+    expect(renderYourAccess(facts({ ask: false }))).not.toContain('- Ask:');
   });
 });

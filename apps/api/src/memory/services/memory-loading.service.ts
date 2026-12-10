@@ -94,6 +94,8 @@ export class MemoryLoadingService implements OnModuleInit {
     const personal = run.kind === 'chat' && !scope.shared;
     const taskProject = task && run.taskId && scope.taskFolder ? await this.projectOfTask(workspaceId, run.taskId, scope.taskFolder.rootId) : null;
     const attached = !task && run.messageId ? await this.attachedProjects(workspaceId, run.messageId) : new Set<string>();
+    // A chat focused on a project loads it as one its message attached (contracts/agent-runs.md, "A chat's focus").
+    if (!task && scope.chatProject) attached.add(scope.chatProject.id);
 
     const places: Place[] = [];
     const wordMatched: string[] = [];
