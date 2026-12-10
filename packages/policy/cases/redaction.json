@@ -21,7 +21,7 @@
       }
     },
     {
-      "name": "every secret word, anywhere in a key, in either case",
+      "name": "every secret word, whole, in any case and any way of joining words",
       "input": {
         "PASSWORD": 1,
         "passwd": 2,
@@ -60,9 +60,19 @@
       }
     },
     {
-      "name": "a word inside a longer word counts too: a card hides more rather than less",
-      "input": { "passengers": 3, "bypassCache": true, "tokenizer": "cl100k", "secretary": "Sam Taylor" },
-      "output": { "passengers": "[removed]", "bypassCache": "[removed]", "tokenizer": "[removed]", "secretary": "[removed]" }
+      "name": "a secret word inside a longer word is no secret",
+      "input": { "passengers": 3, "bypassCache": true, "bypassPermissions": true, "compass": "N", "passage": "p. 3", "tokenizer": "cl100k", "secretary": "Sam Taylor", "cookbook": "x", "passed": true },
+      "output": { "passengers": 3, "bypassCache": true, "bypassPermissions": true, "compass": "N", "passage": "p. 3", "tokenizer": "cl100k", "secretary": "Sam Taylor", "cookbook": "x", "passed": true }
+    },
+    {
+      "name": "a number of tokens is no secret",
+      "input": { "max_tokens": 4096, "maxTokens": 4096, "num_tokens": 3, "token_count": 12, "tokens_used": 9, "tokenCount": 1, "token_limit": 8, "TOKEN_BUDGET": 2 },
+      "output": { "max_tokens": 4096, "maxTokens": 4096, "num_tokens": 3, "token_count": 12, "tokens_used": 9, "tokenCount": 1, "token_limit": 8, "TOKEN_BUDGET": 2 }
+    },
+    {
+      "name": "words split at camelCase, acronyms and digits, and two in a row can make one",
+      "input": { "APIKey": 1, "openaiApiKey": 2, "OAuth2Token": 3, "ID_TOKEN": 4, "apiToken": 5, "refreshToken": 6, "secretKey": 7, "clientSecrets": 8, "pass_word": 9, "Cookies": 10, "user2Password": 11, "csrf-token": 12 },
+      "output": { "APIKey": "[removed]", "openaiApiKey": "[removed]", "OAuth2Token": "[removed]", "ID_TOKEN": "[removed]", "apiToken": "[removed]", "refreshToken": "[removed]", "secretKey": "[removed]", "clientSecrets": "[removed]", "pass_word": "[removed]", "Cookies": "[removed]", "user2Password": "[removed]", "csrf-token": "[removed]" }
     },
     {
       "name": "keys without a secret word stay",
@@ -75,9 +85,9 @@
       "output": { "token": "[removed]", "path": "/a.md" }
     },
     {
-      "name": "only A-Z are lowered, so no implementation's Unicode tables decide: a Kelvin sign is no k",
-      "input": { "api_\u212aey": "k", "\u0422\u041e\u041a\u0415\u041d": "cyrillic" },
-      "output": { "api_\u212aey": "k", "\u0422\u041e\u041a\u0415\u041d": "cyrillic" }
+      "name": "keys are lowered with Unicode's rules: a Kelvin sign is a k, and a word read whole counts as one",
+      "input": { "api_\u212aey": "k", "to\u212aen": "t", "\u0422\u041e\u041a\u0415\u041d": "cyrillic" },
+      "output": { "api_\u212aey": "[removed]", "to\u212aen": "[removed]", "\u0422\u041e\u041a\u0415\u041d": "cyrillic" }
     },
     {
       "name": "NUL is dropped from strings and keys, and lone surrogates become U+FFFD, without a flag",
@@ -169,24 +179,29 @@
       "output": { "$merge": [{ "\ue000": "private use" }, { "$keys": ["a", 199, 1] }, { "inputTruncated": true }] }
     },
     {
-      "name": "objects 8 deep stay",
-      "input": { "$nest": [8, "a", "leaf"] },
-      "output": { "$nest": [8, "a", "leaf"] }
+      "name": "objects 32 deep stay",
+      "input": { "$nest": [32, "a", "leaf"] },
+      "output": { "$nest": [32, "a", "leaf"] }
     },
     {
-      "name": "an object at depth 8 becomes …, flagged",
-      "input": { "$nest": [9, "a", "leaf"] },
-      "output": { "$merge": [{ "$nest": [8, "a", "…"] }, { "inputTruncated": true }] }
+      "name": "an object at depth 32 becomes …, flagged",
+      "input": { "$nest": [33, "a", "leaf"] },
+      "output": { "$merge": [{ "$nest": [32, "a", "…"] }, { "inputTruncated": true }] }
     },
     {
       "name": "lists count as deep as objects",
-      "input": { "l": { "$nestList": [8, 1] } },
-      "output": { "l": { "$nestList": [7, "…"] }, "inputTruncated": true }
+      "input": { "l": { "$nestList": [32, 1] } },
+      "output": { "l": { "$nestList": [31, "…"] }, "inputTruncated": true }
     },
     {
       "name": "input that isn't an object counts its depth from its { value }",
-      "input": { "$nestList": [8, 1] },
-      "output": { "value": { "$nestList": [7, "…"] }, "inputTruncated": true }
+      "input": { "$nestList": [32, 1] },
+      "output": { "value": { "$nestList": [31, "…"] }, "inputTruncated": true }
+    },
+    {
+      "name": "a filter of nested and/or groups stays whole, so its card can be allowed",
+      "input": { "filter": { "and": [{ "or": [{ "and": [{ "or": [{ "and": [{ "state": { "name": { "eq": "Todo" } } }, { "assignee": { "isMe": { "eq": true } } }] }] }] }] }] } },
+      "output": { "filter": { "and": [{ "or": [{ "and": [{ "or": [{ "and": [{ "state": { "name": { "eq": "Todo" } } }, { "assignee": { "isMe": { "eq": true } } }] }] }] }] }] } }
     },
     {
       "name": "up to 64 KiB of JSON is kept whole",
@@ -302,13 +317,13 @@
       "name": "a PDF and a zip, by their first bytes",
       "input": {
         "pdf": { "path": "e.pdf", "x": 1 },
-        "path": "f.docx",
+        "path": "f.zip",
         "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } }
       },
       "output": {
         "pdf": { "path": "e.pdf", "x": 1 },
-        "path": "f.docx",
-        "contentBase64": "[a binary file: f.docx, 1 KB, application/zip, sha256 2375edb45669]"
+        "path": "f.zip",
+        "contentBase64": "[a binary file: f.zip, 1 KB, application/zip, sha256 2375edb45669]"
       }
     },
     {
@@ -423,6 +438,59 @@
       "name": "a secret-named key wins over a file",
       "input": { "files": [{ "token": { "$base64": "x" }, "contentBase64": "not base64!" }] },
       "output": { "files": [{ "token": "[removed]", "contentBase64": "not base64!" }] }
+    },
+    {
+      "name": "a zip named as a Word, Excel or PowerPoint file is that",
+      "input": {
+        "a": { "path": "/Finance/Q4.XLSX", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+        "path": "/Finance/update.docx",
+        "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } }
+      },
+      "output": {
+        "a": { "path": "/Finance/Q4.XLSX", "contentBase64": "[a binary file of 1 KB]" },
+        "path": "/Finance/update.docx",
+        "contentBase64": "[a binary file: update.docx, 1 KB, application/vnd.openxmlformats-officedocument.wordprocessingml.document, sha256 2375edb45669]"
+      }
+    },
+    {
+      "name": "a PowerPoint or Excel file by its name, and anything else zipped stays a zip",
+      "input": { "files": "deck", "path": "deck.pptx", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+      "output": { "files": "deck", "path": "deck.pptx", "contentBase64": "[a binary file: deck.pptx, 1 KB, application/vnd.openxmlformats-officedocument.presentationml.presentation, sha256 2375edb45669]" }
+    },
+    {
+      "name": "an Excel file by its name",
+      "input": { "path": "q4.xlsx", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+      "output": { "path": "q4.xlsx", "contentBase64": "[a binary file: q4.xlsx, 1 KB, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, sha256 2375edb45669]" }
+    },
+    {
+      "name": "a zip of another name stays a zip",
+      "input": { "path": "notes.docx.bak", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+      "output": { "path": "notes.docx.bak", "contentBase64": "[a binary file: notes.docx.bak, 1 KB, application/zip, sha256 2375edb45669]" }
+    },
+    {
+      "name": "NUL in base64 is read as a space, so a file reads the same before and after NUL is dropped",
+      "input": { "contentBase64": "aGVs\u0000bG8=", "deeper": { "contentBase64": "aGVs\u0000bG8=" } },
+      "output": { "content": "hello", "deeper": { "contentBase64": "[a binary file of 1 KB]" } }
+    },
+    {
+      "name": "keys are made safe before the file is read: a content key with NUL is the input's own content",
+      "input": { "content\u0000": "mine", "contentBase64": "aGlkZGVuPw==" },
+      "output": { "content": "mine", "contentBase64": "aGlkZGVuPw==" }
+    },
+    {
+      "name": "a contentBase64 key with NUL is the input's own file, and a path with NUL names it",
+      "input": { "pa\u0000th": "/r/c.bin", "content\u0000Base64": { "$base64": { "$bytes": [["00ff", 1]] } } },
+      "output": { "path": "/r/c.bin", "contentBase64": "[a binary file: c.bin, 1 KB, application/octet-stream, sha256 06eb7d6a69ee]" }
+    },
+    {
+      "name": "an inputTruncated with NUL in its key is the flag",
+      "input": { "input\u0000Truncated": true, "a": 1 },
+      "output": { "a": 1, "inputTruncated": true }
+    },
+    {
+      "name": "numbers are measured as JavaScript writes them, which the API measures with",
+      "input": { "a": 1e20, "b": 100.0, "c": 1e21, "d": 1.5e-7, "e": 0.000001, "f": -2.5, "s": { "$repeat": ["z", 65500] } },
+      "output": { "a": 1e20, "b": 100.0, "c": 1e21, "d": 1.5e-7, "e": 0.000001, "f": -2.5, "s": { "$concat": [{ "$repeat": ["z", 65426] }, "\u2026"] }, "inputTruncated": true }
     },
     {
       "name": "a key named __proto__ is an ordinary key",

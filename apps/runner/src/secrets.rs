@@ -256,8 +256,12 @@ pub fn add_env(run_id: &str, env: &mut BTreeMap<String, String>) {
 }
 
 /// `text` with the run's values masked, and on a person's cloud machine token-shaped text too
-/// (contracts/agent-runs.md, "Hardening").
+/// (contracts/agent-runs.md, "Hardening"). Read as it is stored, without NUL, so a value with NUL
+/// inside it is masked too; text holding NUL comes back without it.
 pub fn mask_text<'a>(run_id: &str, text: &'a str) -> Cow<'a, str> {
+    if text.contains('\0') {
+        return Cow::Owned(mask_text(run_id, &text.replace('\0', "")).into_owned());
+    }
     let masked = match of_run(run_id) {
         Some(run) => match run.mask.text(text) {
             Cow::Borrowed(_) => Cow::Borrowed(text),
@@ -274,8 +278,11 @@ pub fn mask_text<'a>(run_id: &str, text: &'a str) -> Cow<'a, str> {
     }
 }
 
-/// Every string in `value` with the run's values masked, and on a machine token-shaped text too.
+/// Every string in `value`, keys included, without NUL and with the run's values masked, and on a
+/// machine token-shaped text too. NUL goes first, as it would before the event is stored, so a
+/// value with NUL inside it is masked too.
 pub fn mask_value(run_id: &str, value: &mut Value) {
+    crate::text::clean_value(value);
     if let Some(run) = of_run(run_id) {
         run.mask.value(value);
     }
@@ -582,6 +589,37 @@ mod tests {
             Mask::new([("E", "éclair-recipe")]).hold_back("un é"),
             "un ".len()
         );
+    }
+
+    #[test]
+    fn masks_a_value_split_by_nul_and_one_a_card_would_cut_in_two() {
+        let run = "6a1d0f2e-5ec2-4000-8000-0000000000c7";
+        register(run, vec![("STRIPE_SECRET_KEY".into(), STRIPE.into())]);
+        // NUL goes first, as it would before the event is stored: the value is whole again.
+        let (head, tail) = STRIPE.split_at(6);
+        assert_eq!(
+            mask_text(run, &format!("key {head}\0{tail}.")),
+            "key [secret: STRIPE_SECRET_KEY]."
+        );
+        let mut data = json!({ format!("{head}\0{tail}"): format!("a\0{STRIPE}") });
+        mask_value(run, &mut data);
+        assert_eq!(
+            data,
+            json!({ "[secret: STRIPE_SECRET_KEY]": "a[secret: STRIPE_SECRET_KEY]" })
+        );
+        // A card's input is masked as it came, then cut to 64 KiB: the cut never leaves half a value.
+        // The cut lands about 24 characters past where the value starts.
+        let at = otterflo_policy::MAX_INPUT_BYTES - 60;
+        let body = format!("{}{STRIPE}{}", "x".repeat(at), "y".repeat(200));
+        let card = crate::segment::card_input(run, &json!({ "body": body }));
+        let shown = card["body"].as_str().unwrap();
+        assert_eq!(card["inputTruncated"], true);
+        assert!(
+            !shown.contains(head) && shown.contains("[secret: STRIPE"),
+            "{}",
+            &shown[shown.len() - 80..]
+        );
+        forget(run);
     }
 
     #[test]

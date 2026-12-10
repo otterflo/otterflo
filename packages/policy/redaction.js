@@ -14,23 +14,34 @@ export const MAX_INPUT_BYTES = 64 * 1024;
 export const MAX_INPUT_ITEMS = 500;
 /** The most keys kept from one object. */
 export const MAX_INPUT_KEYS = 200;
-/** Objects and lists at this depth or deeper (the input itself is at 0) become "…". */
-export const MAX_INPUT_DEPTH = 8;
-/** A key that holds one of these, its A–Z made a–z, names a secret: its value is removed. */
+/**
+ * Objects and lists at this depth or deeper (the input itself is at 0) become "…". Real inputs nest
+ * far less (a filter of nested and/or groups, a page of blocks); MAX_INPUT_BYTES bounds the size.
+ */
+export const MAX_INPUT_DEPTH = 32;
+/**
+ * The words that name a secret, whole: a key with one among its words (`keyWords`), or two in a
+ * row that make one (`api` `key`, `private` `key`, `pass` `word`), has its value removed.
+ */
 export const SECRET_WORDS = Object.freeze([
   'pass',
+  'password',
+  'passwd',
+  'passphrase',
+  'passcode',
   'secret',
+  'secrets',
   'token',
   'apikey',
-  'api_key',
-  'api-key',
   'authorization',
   'cookie',
+  'cookies',
   'credential',
+  'credentials',
   'privatekey',
-  'private_key',
-  'private-key',
 ]);
+/** Words that make `token` a number of them, never a secret: `token_count`, `maxToken`, `token_limit`. */
+export const COUNT_WORDS = Object.freeze(['count', 'max', 'min', 'num', 'number', 'total', 'used', 'limit', 'usage', 'budget']);
 /** What a secret's value becomes. */
 export const REMOVED = '[removed]';
 /** What an input becomes when even its shortest form is over MAX_INPUT_BYTES. */
@@ -38,13 +49,84 @@ export const TOO_LARGE_NOTE = 'The input was too large to show.';
 
 /** write_file's file as base64 (contracts/agent-runs.md, "Files as base64"). */
 const BASE64_KEY = 'contentBase64';
+const FLAG = 'inputTruncated';
 const CUT = '…';
 const MIB = 1024 * 1024;
+const SECRET = new Set(SECRET_WORDS);
+const COUNT = new Set(COUNT_WORDS);
 
-/** Whether a key names a secret. Only A–Z are lowered, so every implementation reads a key alike. */
+const UPPERCASE = /\p{Uppercase}/u;
+const LOWERCASE = /\p{Lowercase}/u;
+const NUMBER = /\p{N}/u;
+const ALPHABETIC = /\p{Alphabetic}/u;
+
+/**
+ * A character's kind for splitting a key: `U` uppercase, `L` lowercase, `D` a digit or other number,
+ * `A` another letter, `S` anything else, which separates. The Unicode properties Rust's
+ * `is_uppercase`, `is_lowercase`, `is_numeric` and `is_alphabetic` read, in that order.
+ */
+function kindOf(character) {
+  const code = character.codePointAt(0);
+  if (code < 0x80) {
+    if (code >= 0x41 && code <= 0x5a) return 'U';
+    if (code >= 0x61 && code <= 0x7a) return 'L';
+    if (code >= 0x30 && code <= 0x39) return 'D';
+    return 'S';
+  }
+  if (UPPERCASE.test(character)) return 'U';
+  if (LOWERCASE.test(character)) return 'L';
+  if (NUMBER.test(character)) return 'D';
+  if (ALPHABETIC.test(character)) return 'A';
+  return 'S';
+}
+
+/**
+ * A key's words and chunks, lowered with Unicode's rules. Chunks are the runs of letters and
+ * digits between anything else (`x-api-key`: x, api, key). Words split chunks again where case or
+ * digits change: before an uppercase letter after a lowercase one (`accessToken`), before the last
+ * of a run of uppercase letters followed by a lowercase one (`APIKey`: API, Key), and between
+ * digits and letters (`oauth2Token`: oauth, 2, Token).
+ */
+export function keyWords(key) {
+  const characters = Array.from(key);
+  const kinds = characters.map(kindOf);
+  const words = [];
+  const chunks = [];
+  let word = '';
+  let chunk = '';
+  const endWord = () => {
+    if (word) words.push(word.toLowerCase());
+    word = '';
+  };
+  for (let i = 0; i < characters.length; i++) {
+    const kind = kinds[i];
+    if (kind === 'S') {
+      endWord();
+      if (chunk) chunks.push(chunk.toLowerCase());
+      chunk = '';
+      continue;
+    }
+    const before = kinds[i - 1];
+    const after = kinds[i + 1];
+    if (word && ((before === 'L' && kind === 'U') || (before === 'U' && kind === 'U' && after === 'L') || (before === 'D') !== (kind === 'D'))) endWord();
+    word += characters[i];
+    chunk += characters[i];
+  }
+  endWord();
+  if (chunk) chunks.push(chunk.toLowerCase());
+  return { words, chunks };
+}
+
+/**
+ * Whether a key names a secret: one of its words, two of them in a row, or one of its chunks is a
+ * secret word (`toKen`, with a Kelvin sign for its K, is one chunk, `token`). `token` among count
+ * words is a number of tokens (`token_count`), and a plural is no secret word (`max_tokens`).
+ */
 export function namesSecret(key) {
-  const lower = key.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-  return SECRET_WORDS.some((word) => lower.includes(word));
+  const { words, chunks } = keyWords(key);
+  const counted = words.some((word) => COUNT.has(word));
+  const secret = (term) => SECRET.has(term) && !(counted && term === 'token');
+  return words.some(secret) || words.some((word, i) => i > 0 && secret(words[i - 1] + word)) || chunks.some(secret);
 }
 
 /** "48 KB", "3.0 MB", "12 MB": halves round up, in whole numbers, so both languages agree. */
@@ -60,14 +142,27 @@ export function sizeWords(bytes) {
 const startsWith = (bytes, head, at = 0) => bytes.length >= at + head.length && head.every((byte, i) => bytes[at + i] === byte);
 const ascii = (text) => Array.from(text, (character) => character.charCodeAt(0));
 
-/** A file's type by its first bytes: the images a card can name, PDF and zip, else octet-stream. */
-export function sniffMediaType(bytes) {
+/** The Office files write_file takes, which are zip archives: their own type when the name says so. */
+const ZIP_TYPES = new Map([
+  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+]);
+
+/** A name's extension, its A–Z lowered, or ''. */
+const extensionOf = (name) => (name && name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : '');
+
+/**
+ * A file's type by its first bytes: the images a card can name, PDF and zip, else octet-stream. A
+ * zip named as a Word, Excel or PowerPoint file (`name`) is that.
+ */
+export function sniffMediaType(bytes, name = null) {
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
   if (startsWith(bytes, [0xff, 0xd8, 0xff])) return 'image/jpeg';
   if (startsWith(bytes, ascii('GIF87a')) || startsWith(bytes, ascii('GIF89a'))) return 'image/gif';
   if (startsWith(bytes, ascii('RIFF')) && startsWith(bytes, ascii('WEBP'), 8)) return 'image/webp';
   if (startsWith(bytes, ascii('%PDF-'))) return 'application/pdf';
-  if (startsWith(bytes, [0x50, 0x4b, 0x03, 0x04])) return 'application/zip';
+  if (startsWith(bytes, [0x50, 0x4b, 0x03, 0x04])) return ZIP_TYPES.get(extensionOf(name)) ?? 'application/zip';
   return 'application/octet-stream';
 }
 
@@ -75,7 +170,7 @@ export function sniffMediaType(bytes) {
 export function binarySummary(path, bytes) {
   const name = typeof path === 'string' ? (path.split('/').filter(Boolean).pop() ?? null) : null;
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
-  return `[a binary file: ${name ? `${name}, ` : ''}${sizeWords(bytes.length)}, ${sniffMediaType(bytes)}, sha256 ${hash}]`;
+  return `[a binary file: ${name ? `${name}, ` : ''}${sizeWords(bytes.length)}, ${sniffMediaType(bytes, name)}, sha256 ${hash}]`;
 }
 
 /** Whether bytes are text: UTF-8 with no NUL, as a text file's are. */
@@ -91,18 +186,18 @@ function withFileShown(input) {
   const base64 = Object.hasOwn(input, BASE64_KEY) ? input[BASE64_KEY] : undefined;
   if (typeof base64 !== 'string' || base64Size(base64) < 0) return input;
   const bytes = base64Bytes(base64);
-  if (!isText(bytes)) return { ...input, [BASE64_KEY]: binarySummary(input.path, bytes) };
+  if (!isText(bytes)) return { ...input, [BASE64_KEY]: binarySummary(Object.hasOwn(input, 'path') ? input.path : null, bytes) };
   if (Object.hasOwn(input, 'content')) return input;
   const { [BASE64_KEY]: _file, ...rest } = input;
   return { ...rest, content: bytes.toString('utf8') };
 }
 
 /**
- * An object's entries under the keys a card keeps: keys made safe (two that end up the same keep
- * the one first in code point order), and at most MAX_INPUT_KEYS of them, the first in code point
- * order. Each language walks objects in its own order, so neither choice may depend on it.
+ * An object's entries under the keys they are stored under: NUL dropped, lone surrogates replaced.
+ * Two keys that end up the same keep the one first in code point order (each language walks
+ * objects in its own order, so the choice may not depend on it), and the input is marked as cut.
  */
-function keptEntries(object, state) {
+function safeEntries(object, state) {
   const byKey = new Map();
   for (const [original, value] of Object.entries(object)) {
     const key = safeText(original);
@@ -114,18 +209,21 @@ function keptEntries(object, state) {
       if (compareCodePoints(original, seen.original) < 0) byKey.set(key, { original, value });
     }
   }
-  let kept = [...byKey];
-  if (kept.length > MAX_INPUT_KEYS) {
-    state.cut = true;
-    const first = new Set(
-      kept
-        .map(([key]) => key)
-        .sort(compareCodePoints)
-        .slice(0, MAX_INPUT_KEYS),
-    );
-    kept = kept.filter(([key]) => first.has(key));
-  }
-  return kept.map(([key, { value }]) => [key, value]);
+  return [...byKey].map(([key, { value }]) => [key, value]);
+}
+
+/** An object's entries a card keeps: `safeEntries`, at most MAX_INPUT_KEYS of them, the first in code point order. */
+function keptEntries(object, state) {
+  const entries = safeEntries(object, state);
+  if (entries.length <= MAX_INPUT_KEYS) return entries;
+  state.cut = true;
+  const first = new Set(
+    entries
+      .map(([key]) => key)
+      .sort(compareCodePoints)
+      .slice(0, MAX_INPUT_KEYS),
+  );
+  return entries.filter(([key]) => first.has(key));
 }
 
 /**
@@ -168,8 +266,6 @@ function cutTo(node, limit, state) {
   return Object.fromEntries(node.object.map(([key, item]) => [key, cutTo(item, limit, state)]));
 }
 
-const bytesOf = (value) => Buffer.byteLength(JSON.stringify(value));
-
 /**
  * A copy of a tool's input that is safe to show and store: secret-named keys' values removed, a
  * file sent as base64 shown as text or summed up, and as much of the rest as fits in
@@ -180,34 +276,38 @@ const bytesOf = (value) => Buffer.byteLength(JSON.stringify(value));
  */
 export function redactInput(given) {
   const object = given === undefined || given === null ? {} : typeof given === 'object' && !Array.isArray(given) ? given : { value: given };
-  const harnessCut = Object.hasOwn(object, 'inputTruncated') && object.inputTruncated === true;
-  let input = object;
-  if (harnessCut) {
-    const { inputTruncated: _flag, ...rest } = object;
+  // Keys as they are stored, before anything reads them, so a second pass reads the same keys.
+  const shape = { cut: false };
+  let input = Object.fromEntries(safeEntries(object, shape));
+  if (Object.hasOwn(input, FLAG) && input[FLAG] === true) {
+    shape.cut = true;
+    const { [FLAG]: _flag, ...rest } = input;
     input = rest;
   }
-  const shape = { cut: harnessCut };
   const prepared = prepare(withFileShown(input), 0, shape);
   const within = (limit) => {
     const state = { cut: shape.cut };
     const out = cutTo(prepared, limit, state);
-    return state.cut ? { ...out, inputTruncated: true } : out;
+    return state.cut ? { ...out, [FLAG]: true } : out;
   };
+  const fits = (value) => Buffer.byteLength(JSON.stringify(value)) <= MAX_INPUT_BYTES;
   const whole = within(MAX_INPUT_BYTES);
-  if (bytesOf(whole) <= MAX_INPUT_BYTES) return whole;
-  // Cut long strings to the longest length that still fits.
-  let shortest = 1;
+  if (fits(whole)) return whole;
+  // Strings of one character first: when even those don't fit, nothing will.
+  let best = within(1);
+  if (!fits(best)) return { note: TOO_LARGE_NOTE, [FLAG]: true };
+  // Then the longest length that still fits.
+  let shortest = 2;
   let longest = MAX_INPUT_BYTES - 1;
-  let best = null;
   while (shortest <= longest) {
     const limit = Math.floor((shortest + longest) / 2);
     const candidate = within(limit);
-    if (bytesOf(candidate) <= MAX_INPUT_BYTES) {
+    if (fits(candidate)) {
       best = candidate;
       shortest = limit + 1;
     } else {
       longest = limit - 1;
     }
   }
-  return best ?? { note: TOO_LARGE_NOTE, inputTruncated: true };
+  return best;
 }

@@ -16,6 +16,8 @@ export {
 } from './credentials.js';
 export {
   binarySummary,
+  COUNT_WORDS,
+  keyWords,
   MAX_INPUT_BYTES,
   MAX_INPUT_DEPTH,
   MAX_INPUT_ITEMS,

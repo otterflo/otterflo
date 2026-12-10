@@ -17,22 +17,33 @@ pub const MAX_INPUT_BYTES: usize = 64 * 1024;
 pub const MAX_INPUT_ITEMS: usize = 500;
 /// The most keys kept from one object.
 pub const MAX_INPUT_KEYS: usize = 200;
-/// Objects and lists at this depth or deeper (the input itself is at 0) become "…".
-pub const MAX_INPUT_DEPTH: usize = 8;
-/// A key that holds one of these, its A–Z made a–z, names a secret: its value is removed.
-pub const SECRET_WORDS: [&str; 12] = [
+/// Objects and lists at this depth or deeper (the input itself is at 0) become "…". Real inputs
+/// nest far less (a filter of nested and/or groups, a page of blocks); MAX_INPUT_BYTES bounds the
+/// size.
+pub const MAX_INPUT_DEPTH: usize = 32;
+/// The words that name a secret, whole: a key with one among its words (`key_words`), or two in a
+/// row that make one (`api` `key`, `private` `key`, `pass` `word`), has its value removed.
+pub const SECRET_WORDS: [&str; 15] = [
     "pass",
+    "password",
+    "passwd",
+    "passphrase",
+    "passcode",
     "secret",
+    "secrets",
     "token",
     "apikey",
-    "api_key",
-    "api-key",
     "authorization",
     "cookie",
+    "cookies",
     "credential",
+    "credentials",
     "privatekey",
-    "private_key",
-    "private-key",
+];
+/// Words that make `token` a number of them, never a secret: `token_count`, `maxToken`,
+/// `token_limit`.
+pub const COUNT_WORDS: [&str; 10] = [
+    "count", "max", "min", "num", "number", "total", "used", "limit", "usage", "budget",
 ];
 /// What a secret's value becomes.
 pub const REMOVED: &str = "[removed]";
@@ -45,10 +56,101 @@ const FLAG: &str = "inputTruncated";
 const CUT: &str = "…";
 const MIB: u64 = 1024 * 1024;
 
-/// Whether a key names a secret. Only A–Z are lowered, so every implementation reads a key alike.
+/// A character's kind for splitting a key: uppercase, lowercase, a digit or other number, another
+/// letter, or anything else, which separates. The Unicode properties JavaScript's `\p{Uppercase}`,
+/// `\p{Lowercase}`, `\p{N}` and `\p{Alphabetic}` read, in that order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Upper,
+    Lower,
+    Digit,
+    Letter,
+    Other,
+}
+
+fn kind_of(c: char) -> Kind {
+    if c.is_ascii() {
+        return if c.is_ascii_uppercase() {
+            Kind::Upper
+        } else if c.is_ascii_lowercase() {
+            Kind::Lower
+        } else if c.is_ascii_digit() {
+            Kind::Digit
+        } else {
+            Kind::Other
+        };
+    }
+    if c.is_uppercase() {
+        Kind::Upper
+    } else if c.is_lowercase() {
+        Kind::Lower
+    } else if c.is_numeric() {
+        Kind::Digit
+    } else if c.is_alphabetic() {
+        Kind::Letter
+    } else {
+        Kind::Other
+    }
+}
+
+/// A key's words and chunks, lowered with Unicode's rules. Chunks are the runs of letters and
+/// digits between anything else (`x-api-key`: x, api, key). Words split chunks again where case or
+/// digits change: before an uppercase letter after a lowercase one (`accessToken`), before the last
+/// of a run of uppercase letters followed by a lowercase one (`APIKey`: API, Key), and between
+/// digits and letters (`oauth2Token`: oauth, 2, Token).
+pub fn key_words(key: &str) -> (Vec<String>, Vec<String>) {
+    let chars: Vec<char> = key.chars().collect();
+    let kinds: Vec<Kind> = chars.iter().map(|c| kind_of(*c)).collect();
+    let (mut words, mut chunks) = (Vec::new(), Vec::new());
+    let (mut word, mut chunk) = (String::new(), String::new());
+    for (i, c) in chars.iter().enumerate() {
+        let kind = kinds[i];
+        if kind == Kind::Other {
+            if !word.is_empty() {
+                words.push(word.to_lowercase());
+                word.clear();
+            }
+            if !chunk.is_empty() {
+                chunks.push(chunk.to_lowercase());
+                chunk.clear();
+            }
+            continue;
+        }
+        let before = i.checked_sub(1).map(|j| kinds[j]);
+        let after = kinds.get(i + 1).copied();
+        let splits = (before == Some(Kind::Lower) && kind == Kind::Upper)
+            || (before == Some(Kind::Upper) && kind == Kind::Upper && after == Some(Kind::Lower))
+            || ((before == Some(Kind::Digit)) != (kind == Kind::Digit));
+        if !word.is_empty() && splits {
+            words.push(word.to_lowercase());
+            word.clear();
+        }
+        word.push(*c);
+        chunk.push(*c);
+    }
+    if !word.is_empty() {
+        words.push(word.to_lowercase());
+    }
+    if !chunk.is_empty() {
+        chunks.push(chunk.to_lowercase());
+    }
+    (words, chunks)
+}
+
+/// Whether a key names a secret: one of its words, two of them in a row, or one of its chunks is a
+/// secret word (`toKen`, with a Kelvin sign for its K, is one chunk, `token`). `token` among count
+/// words is a number of tokens (`token_count`), and a plural is no secret word (`max_tokens`).
 pub fn names_secret(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    SECRET_WORDS.iter().any(|word| lower.contains(word))
+    let (words, chunks) = key_words(key);
+    let counted = words
+        .iter()
+        .any(|word| COUNT_WORDS.contains(&word.as_str()));
+    let secret = |term: &str| SECRET_WORDS.contains(&term) && !(counted && term == "token");
+    words.iter().any(|word| secret(word))
+        || words
+            .windows(2)
+            .any(|pair| secret(&format!("{}{}", pair[0], pair[1])))
+        || chunks.iter().any(|chunk| secret(chunk))
 }
 
 /// "48 KB", "3.0 MB", "12 MB": halves round up, in whole numbers, so both languages agree.
@@ -64,8 +166,25 @@ pub fn size_words(bytes: usize) -> String {
     }
 }
 
-/// A file's type by its first bytes: the images a card can name, PDF and zip, else octet-stream.
-pub fn sniff_media_type(bytes: &[u8]) -> &'static str {
+/// The Office files write_file takes, which are zip archives: their own type when the name says so.
+const ZIP_TYPES: [(&str, &str); 3] = [
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+];
+
+/// A file's type by its first bytes: the images a card can name, PDF and zip, else octet-stream. A
+/// zip named as a Word, Excel or PowerPoint file (`name`) is that.
+pub fn sniff_media_type(bytes: &[u8], name: Option<&str>) -> &'static str {
     let riff_webp = bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP";
     if bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
         "image/png"
@@ -78,7 +197,14 @@ pub fn sniff_media_type(bytes: &[u8]) -> &'static str {
     } else if bytes.starts_with(b"%PDF-") {
         "application/pdf"
     } else if bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04]) {
-        "application/zip"
+        let extension = name
+            .and_then(|name| name.rsplit_once('.'))
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        ZIP_TYPES
+            .iter()
+            .find(|(known, _)| *known == extension)
+            .map_or("application/zip", |(_, media_type)| media_type)
     } else {
         "application/octet-stream"
     }
@@ -96,7 +222,7 @@ pub fn binary_summary(path: Option<&str>, bytes: &[u8]) -> String {
         "[a binary file: {}{}, {}, sha256 {hash}]",
         name.map(|name| format!("{name}, ")).unwrap_or_default(),
         size_words(bytes.len()),
-        sniff_media_type(bytes),
+        sniff_media_type(bytes, name),
     )
 }
 
@@ -105,8 +231,8 @@ fn is_text(bytes: &[u8]) -> bool {
     !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
 }
 
-/// The input's own entries, before they are cleaned.
-type Entries<'a> = Vec<(&'a str, Cow<'a, Value>)>;
+/// The input's own entries, under the keys they are stored under, before they are cleaned.
+type Entries<'a> = Vec<(String, Cow<'a, Value>)>;
 
 /// The input's own file (write_file's `contentBase64`) as a card shows it: text as `content`, cut
 /// as text is, so a card for more than it shows can't be allowed unseen; other bytes by their
@@ -114,31 +240,33 @@ type Entries<'a> = Vec<(&'a str, Cow<'a, Value>)>;
 /// shows as its letters: the file never takes another value's place. Anything but standard base64
 /// is text.
 fn show_file(entries: &mut Entries<'_>) {
-    let Some(at) = entries.iter().position(|(key, _)| *key == BASE64_KEY) else {
+    let Some(at) = entries.iter().position(|(key, _)| key == BASE64_KEY) else {
         return;
     };
     let bytes = match entries[at].1.as_ref() {
-        Value::String(letters) if base64_size(letters).is_some() => loose_base64_bytes(letters),
+        Value::String(letters) if base64_size(letters).is_some() => {
+            loose_base64_bytes(letters, false)
+        }
         _ => return,
     };
     if !is_text(&bytes) {
         let path = entries
             .iter()
-            .find(|(key, _)| *key == "path")
+            .find(|(key, _)| key == "path")
             .and_then(|(_, value)| value.as_str());
         let summary = binary_summary(path, &bytes);
         entries[at].1 = Cow::Owned(Value::String(summary));
-    } else if !entries.iter().any(|(key, _)| *key == "content") {
+    } else if !entries.iter().any(|(key, _)| key == "content") {
         let text = String::from_utf8(bytes).unwrap_or_default();
         entries.remove(at);
-        entries.push(("content", Cow::Owned(Value::String(text))));
+        entries.push(("content".into(), Cow::Owned(Value::String(text))));
     }
 }
 
-/// An object's entries under the keys a card keeps: keys made safe (two that end up the same keep
-/// the one first in code point order), and at most MAX_INPUT_KEYS of them, the first in code
-/// point order. Each language walks objects in its own order, so neither choice may depend on it.
-fn kept_entries<'a>(
+/// An object's entries under the keys they are stored under: NUL dropped. Two keys that end up the
+/// same keep the one first in code point order (each language walks objects in its own order, so
+/// the choice may not depend on it), and the input is marked as cut.
+fn safe_entries<'a>(
     entries: impl Iterator<Item = (&'a str, &'a Value)>,
     cut: &mut bool,
 ) -> Vec<(String, &'a Value)> {
@@ -160,19 +288,29 @@ fn kept_entries<'a>(
             }
         }
     }
+    kept.into_iter()
+        .map(|(key, _, value)| (key, value))
+        .collect()
+}
+
+/// An object's entries a card keeps: `safe_entries`, at most MAX_INPUT_KEYS of them, the first in
+/// code point order.
+fn kept_entries<'a>(
+    entries: impl Iterator<Item = (&'a str, &'a Value)>,
+    cut: &mut bool,
+) -> Vec<(String, &'a Value)> {
+    let mut kept = safe_entries(entries, cut);
     if kept.len() > MAX_INPUT_KEYS {
         *cut = true;
-        let mut keys: Vec<&str> = kept.iter().map(|(key, _, _)| key.as_str()).collect();
+        let mut keys: Vec<&str> = kept.iter().map(|(key, _)| key.as_str()).collect();
         keys.sort_unstable();
         let first: HashSet<String> = keys[..MAX_INPUT_KEYS]
             .iter()
             .map(|key| key.to_string())
             .collect();
-        kept.retain(|(key, _, _)| first.contains(key));
+        kept.retain(|(key, _)| first.contains(key));
     }
-    kept.into_iter()
-        .map(|(key, _, value)| (key, value))
-        .collect()
+    kept
 }
 
 /// A value with what doesn't change with the length strings are cut to worked out once for
@@ -263,21 +401,71 @@ fn cut_to(node: &Node<'_>, limit: usize, cut: &mut bool) -> Value {
     }
 }
 
-/// The size of `value` as compact JSON, in UTF-8 bytes.
-fn json_bytes(value: &Map<String, Value>) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
+/// The size of a string as JSON writes it, quotes and escapes included, in UTF-8 bytes.
+fn string_bytes(text: &str) -> usize {
+    2 + text
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '\u{8}' | '\t' | '\n' | '\u{c}' | '\r' => 2,
+            c if (c as u32) < 0x20 => 6,
+            c => c.len_utf8(),
+        })
+        .sum::<usize>()
+}
+
+/// The length of a number as JavaScript writes it (`Number.prototype.toString`), which the API
+/// measures with: whole numbers in full up to 21 digits (`1e20` is `100000000000000000000`), `100`
+/// for `100.0`, `0` for `-0`, and `1e+21` past that. serde_json writes some of them otherwise.
+fn number_bytes(number: &serde_json::Number) -> usize {
+    if number.is_u64() || number.is_i64() {
+        // An integer has as many digits either way (JavaScript writes up to 21 in full).
+        return number.to_string().len();
     }
-    let mut count = Count(0);
-    serde_json::to_writer(&mut count, value).expect("a JSON value always serializes");
-    count.0
+    let float = number.as_f64().unwrap_or(0.0);
+    if float == 0.0 {
+        return 1;
+    }
+    let sign = usize::from(float < 0.0);
+    // The shortest digits that read back as the same number, as JavaScript picks them.
+    let written = format!("{:e}", float.abs());
+    let (mantissa, exponent) = written.split_once('e').unwrap_or((&written, "0"));
+    let digits = mantissa.replace('.', "").len() as i64;
+    let point = exponent.parse::<i64>().unwrap_or(0) + 1;
+    let body = if digits <= point && point <= 21 {
+        point
+    } else if 0 < point && point <= 21 {
+        digits + 1
+    } else if -6 < point && point <= 0 {
+        2 - point + digits
+    } else {
+        let exponent = (point - 1).unsigned_abs().to_string().len() as i64;
+        // `1e+21`, `1.5e-7`: a point only after the first of several digits, and a sign always.
+        digits + i64::from(digits > 1) + 2 + exponent
+    };
+    sign + body as usize
+}
+
+/// The size of `value` as compact JSON, in UTF-8 bytes, as the API measures it (JSON.stringify):
+/// numbers as JavaScript writes them.
+fn value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Null | Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(number) => number_bytes(number),
+        Value::String(text) => string_bytes(text),
+        Value::Array(items) => {
+            2 + items.iter().map(value_bytes).sum::<usize>() + items.len().saturating_sub(1)
+        }
+        Value::Object(map) => object_bytes(map),
+    }
+}
+
+fn object_bytes(map: &Map<String, Value>) -> usize {
+    2 + map
+        .iter()
+        .map(|(key, item)| string_bytes(key) + 1 + value_bytes(item))
+        .sum::<usize>()
+        + map.len().saturating_sub(1)
 }
 
 /// A copy of a tool's input that is safe to show and store: secret-named keys' values removed, a
@@ -287,24 +475,32 @@ fn json_bytes(value: &Map<String, Value>) -> usize {
 /// keeps its own. Input that isn't an object comes back as `{ value }`; null, as `{}`. Running it
 /// again on what it returns changes nothing.
 pub fn redact_input(input: &Value) -> Map<String, Value> {
-    let mut entries: Entries<'_> = match input {
+    let raw: Vec<(&str, &Value)> = match input {
         Value::Null => Vec::new(),
         Value::Object(object) => object
             .iter()
-            .map(|(key, value)| (key.as_str(), Cow::Borrowed(value)))
+            .map(|(key, value)| (key.as_str(), value))
             .collect(),
-        other => vec![("value", Cow::Borrowed(other))],
+        other => vec![("value", other)],
     };
-    let harness_cut = entries
+    // Keys as they are stored, before anything reads them, so a second pass reads the same keys.
+    let mut shaped = false;
+    let mut entries: Entries<'_> = safe_entries(raw.into_iter(), &mut shaped)
+        .into_iter()
+        .map(|(key, value)| (key, Cow::Borrowed(value)))
+        .collect();
+    if let Some(at) = entries
         .iter()
-        .any(|(key, value)| *key == FLAG && value.as_ref() == &Value::Bool(true));
-    if harness_cut {
-        entries.retain(|(key, _)| *key != FLAG);
+        .position(|(key, value)| key == FLAG && value.as_ref() == &Value::Bool(true))
+    {
+        shaped = true;
+        entries.remove(at);
     }
     show_file(&mut entries);
-    let mut shaped = harness_cut;
     let prepared = prepare_entries(
-        entries.iter().map(|(key, value)| (*key, value.as_ref())),
+        entries
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_ref())),
         0,
         &mut shaped,
     );
@@ -318,29 +514,32 @@ pub fn redact_input(input: &Value) -> Map<String, Value> {
         }
         out
     };
+    let fits = |out: &Map<String, Value>| object_bytes(out) <= MAX_INPUT_BYTES;
     let whole = within(MAX_INPUT_BYTES);
-    if json_bytes(&whole) <= MAX_INPUT_BYTES {
+    if fits(&whole) {
         return whole;
     }
-    // Cut long strings to the longest length that still fits.
-    let (mut shortest, mut longest) = (1, MAX_INPUT_BYTES - 1);
-    let mut best = None;
+    // Strings of one character first: when even those don't fit, nothing will.
+    let mut best = within(1);
+    if !fits(&best) {
+        let mut note = Map::new();
+        note.insert("note".into(), Value::String(TOO_LARGE_NOTE.into()));
+        note.insert(FLAG.into(), Value::Bool(true));
+        return note;
+    }
+    // Then the longest length that still fits.
+    let (mut shortest, mut longest) = (2, MAX_INPUT_BYTES - 1);
     while shortest <= longest {
         let limit = (shortest + longest) / 2;
         let candidate = within(limit);
-        if json_bytes(&candidate) <= MAX_INPUT_BYTES {
-            best = Some(candidate);
+        if fits(&candidate) {
+            best = candidate;
             shortest = limit + 1;
         } else {
             longest = limit - 1;
         }
     }
-    best.unwrap_or_else(|| {
-        let mut note = Map::new();
-        note.insert("note".into(), Value::String(TOO_LARGE_NOTE.into()));
-        note.insert(FLAG.into(), Value::Bool(true));
-        note
-    })
+    best
 }
 
 #[cfg(test)]
@@ -367,7 +566,7 @@ mod tests {
             let Value::Object(map) = &output else {
                 unreachable!()
             };
-            assert!(json_bytes(map) <= MAX_INPUT_BYTES, "{name}");
+            assert!(object_bytes(map) <= MAX_INPUT_BYTES, "{name}");
             // What the runner and the Mac app send, the API redacts again: nothing changes.
             assert!(
                 Value::Object(redact_input(&output)) == output,

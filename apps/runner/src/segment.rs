@@ -362,7 +362,7 @@ impl Segment {
                     "tool": request.tool,
                     "title": request.title,
                     "details": request.details,
-                    "input": otterflo_policy::redact_input(&request.input),
+                    "input": card_input(&self.ctx.run.id, &request.input),
                     "requestedFor": self.ctx.person.user_id,
                     "createdAt": now.to_rfc3339_opts(SecondsFormat::Millis, true),
                     "status": "pending",
@@ -777,6 +777,18 @@ impl Callbacks for Segment {
     fn person_name(&self) -> Option<String> {
         Some(self.ctx.person.name.clone())
     }
+}
+
+/// A card's input as the event carries it: the run's secrets masked in the input as it came, then
+/// cut to a card's 64 KiB (`otterflo_policy::redact_input`), so no secret is cut in two and left
+/// half shown. The event masks it again.
+pub(crate) fn card_input(
+    run_id: &str,
+    input: &serde_json::Value,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut whole = input.clone();
+    crate::secrets::mask_value(run_id, &mut whole);
+    otterflo_policy::redact_input(&whole)
 }
 
 #[cfg(test)]

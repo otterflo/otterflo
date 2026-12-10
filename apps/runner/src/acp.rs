@@ -529,6 +529,14 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
     (raw.is_some() || !input.is_empty()).then_some(Value::Object(input))
 }
 
+/// A call with the run's secrets masked in its arguments, before `step_input` cuts them, so no
+/// secret is cut in two and left half shown.
+fn masked_call(call: &Value, run: &HarnessRun) -> Value {
+    let mut call = call.clone();
+    crate::secrets::mask_value(&run.run_id, &mut call);
+    call
+}
+
 /// The built-in agent's `save_file` reads a file in its sandbox (`from`; contracts/builtin-agent.md,
 /// "Files in and out"). Under the workspace's folders there (the view, a folder's copy) it stands
 /// for a workspace path, which chat sharing then places the step at too, so a reader who can't open
@@ -1076,8 +1084,13 @@ impl Session {
             name: step.tool.name.clone(),
             server: step.tool.server.clone(),
             title: self.title(step),
-            input: step_input(&step.call, &self.run, &step.tool.server)
-                .map(|input| copy_input(input, &step.tool, &self.run)),
+            // The run's secrets masked in the call as it came, before its arguments are cut.
+            input: step_input(
+                &masked_call(&step.call, &self.run),
+                &self.run,
+                &step.tool.server,
+            )
+            .map(|input| copy_input(input, &step.tool, &self.run)),
             paths: self.paths(step),
             // A script's call (the built-in agent's code mode): the script's step, when it has one.
             parent: self
@@ -1424,9 +1437,10 @@ impl Session {
             tool: tool.rule_key.clone(),
             title: title.clone(),
             details: approval_details(&tool, &input),
-            // Secrets removed and cut to a card's 64 KiB, flagged when cut, as every card's input
-            // is (packages/policy/README.md); the event takes it again (segment.rs).
-            input: Value::Object(otterflo_policy::redact_input(&input)),
+            // The run's secrets masked, then secret-named keys removed and cut to a card's 64 KiB,
+            // flagged when cut, as every card's input is (packages/policy/README.md); the event
+            // takes it again (segment.rs).
+            input: Value::Object(crate::segment::card_input(&self.run.run_id, &input)),
         };
         let decision = tokio::select! {
             decision = self.callbacks.request_approval(request) => decision,

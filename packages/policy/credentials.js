@@ -20,22 +20,38 @@ const TOKEN = /sk-ant-[A-Za-z0-9_-]+/g;
 const BASE64_KEY = 'contentBase64';
 const CUT = '…';
 
-/** Whether `text` holds token-shaped text: the prefix, then at least one letter, digit, `_` or `-`. */
+/** Text as it is stored: NUL is dropped from every string first, so `sk-\u0000ant-…` is one too. */
+const withoutNul = (text) => (text.includes('\u0000') ? text.replaceAll('\u0000', '') : text);
+
+/**
+ * Whether `text` holds token-shaped text: the prefix, then at least one letter, digit, `_` or `-`,
+ * read as the text will be stored, without NUL.
+ */
 export function holdsAnthropicToken(text) {
-  return text.includes(TOKEN_PREFIX) && HOLDS.test(text);
+  const stored = withoutNul(text);
+  return stored.includes(TOKEN_PREFIX) && HOLDS.test(stored);
 }
 
-/** `text` with every token-shaped run replaced by TOKEN_MASK. The prefix alone stays. */
+/**
+ * `text` with every token-shaped run replaced by TOKEN_MASK, read without NUL: text holding one
+ * comes back without NUL, as it would be stored; text holding none comes back as it was. The
+ * prefix alone stays.
+ */
 export function maskAnthropicTokens(text) {
-  return text.includes(TOKEN_PREFIX) ? text.replace(TOKEN, TOKEN_MASK) : text;
+  if (!holdsAnthropicToken(text)) return text;
+  return withoutNul(text).replace(TOKEN, TOKEN_MASK);
 }
 
 /** A byte a token goes on with: an ASCII letter or digit, `_` or `-`. */
 const isTokenByte = (byte) => (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a) || (byte >= 0x30 && byte <= 0x39) || byte === 0x5f || byte === 0x2d;
 
-/** Whether bytes (a file's) hold token-shaped text: the prefix's bytes, then a token byte. */
+/**
+ * Whether bytes (a file's) hold token-shaped text: the prefix's bytes, then a token byte, with
+ * NUL bytes skipped, so text stored with NUL between its letters (UTF-16, for one) counts too.
+ */
 export function bytesHoldAnthropicToken(bytes) {
-  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (buffer.includes(0)) buffer = Buffer.from(buffer.filter((byte) => byte !== 0));
   for (let at = buffer.indexOf(TOKEN_PREFIX, 0, 'latin1'); at !== -1; at = buffer.indexOf(TOKEN_PREFIX, at + 1, 'latin1')) {
     const next = buffer[at + TOKEN_PREFIX.length];
     if (next !== undefined && isTokenByte(next)) return true;
@@ -43,8 +59,12 @@ export function bytesHoldAnthropicToken(bytes) {
   return false;
 }
 
-/** Whether a file sent as base64 holds one, in its letters or in the bytes any decoder could read from them. */
-const fileHoldsToken = (base64) => holdsAnthropicToken(base64) || bytesHoldAnthropicToken(looseBase64Bytes(base64));
+/**
+ * Whether a file sent as base64 holds one: in its letters, or in the bytes any decoder could read
+ * from them, with `=` skipped or with each run of `=` ending a piece (`looseBase64Bytes`).
+ */
+const fileHoldsToken = (base64) =>
+  holdsAnthropicToken(base64) || bytesHoldAnthropicToken(looseBase64Bytes(base64)) || bytesHoldAnthropicToken(looseBase64Bytes(base64, true));
 
 /**
  * `token` when a string or an object key in `value` holds token-shaped text, or a file sent as

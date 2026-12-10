@@ -28,8 +28,17 @@ pub fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_'
 }
 
-/// Whether `text` holds token-shaped text: the prefix, then at least one token character.
-pub fn holds_token(text: &str) -> bool {
+/// Text as it is stored: NUL is dropped from every string first, so `sk-\0ant-…` is one too.
+fn without_nul(text: &str) -> Cow<'_, str> {
+    if text.contains('\0') {
+        Cow::Owned(text.replace('\0', ""))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Whether text without NUL holds token-shaped text.
+fn holds_stored(text: &str) -> bool {
     text.match_indices(TOKEN_PREFIX).any(|(at, _)| {
         text[at + TOKEN_PREFIX.len()..]
             .chars()
@@ -38,12 +47,21 @@ pub fn holds_token(text: &str) -> bool {
     })
 }
 
-/// `text` with every token-shaped run replaced by TOKEN_MASK; borrowed when it holds none. The
-/// prefix alone stays.
+/// Whether `text` holds token-shaped text: the prefix, then at least one token character, read as
+/// the text will be stored, without NUL.
+pub fn holds_token(text: &str) -> bool {
+    holds_stored(&without_nul(text))
+}
+
+/// `text` with every token-shaped run replaced by TOKEN_MASK, read without NUL: text holding one
+/// comes back without NUL, as it would be stored; text holding none comes back as it was,
+/// borrowed. The prefix alone stays.
 pub fn mask_tokens(text: &str) -> Cow<'_, str> {
-    if !holds_token(text) {
+    let stored = without_nul(text);
+    if !holds_stored(&stored) {
         return Cow::Borrowed(text);
     }
+    let text = stored.as_ref();
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(TOKEN_PREFIX) {
@@ -57,18 +75,25 @@ pub fn mask_tokens(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Whether bytes (a file's) hold token-shaped text: the prefix's bytes, then a token byte.
+/// Whether bytes (a file's) hold token-shaped text: the prefix's bytes, then a token byte, with NUL
+/// bytes skipped, so text stored with NUL between its letters (UTF-16, for one) counts too.
 pub fn holds_token_bytes(bytes: &[u8]) -> bool {
+    let kept: Cow<'_, [u8]> = if bytes.contains(&0) {
+        Cow::Owned(bytes.iter().copied().filter(|byte| *byte != 0).collect())
+    } else {
+        Cow::Borrowed(bytes)
+    };
     let prefix = TOKEN_PREFIX.as_bytes();
-    bytes
-        .windows(prefix.len() + 1)
+    kept.windows(prefix.len() + 1)
         .any(|window| window.starts_with(prefix) && is_token_char(char::from(window[prefix.len()])))
 }
 
-/// Whether a file sent as base64 holds one, in its letters or in the bytes any decoder could read
-/// from them.
+/// Whether a file sent as base64 holds one: in its letters, or in the bytes any decoder could read
+/// from them, with `=` skipped or with each run of `=` ending a piece (`loose_base64_bytes`).
 fn file_holds_token(letters: &str) -> bool {
-    holds_token(letters) || holds_token_bytes(&loose_base64_bytes(letters))
+    holds_token(letters)
+        || holds_token_bytes(&loose_base64_bytes(letters, false))
+        || holds_token_bytes(&loose_base64_bytes(letters, true))
 }
 
 /// What `token_finding` found.

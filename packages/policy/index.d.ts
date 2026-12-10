@@ -20,16 +20,23 @@ export const MAX_INPUT_BYTES: number;
 export const MAX_INPUT_ITEMS: number;
 /** The most keys kept from one object (200). */
 export const MAX_INPUT_KEYS: number;
-/** Objects and lists at this depth or deeper (the input itself is at 0) become "…" (8). */
+/** Objects and lists at this depth or deeper (the input itself is at 0) become "…" (32). */
 export const MAX_INPUT_DEPTH: number;
-/** A key that holds one of these, its A–Z made a–z, names a secret. */
+/** The words that name a secret, whole, among a key's words or chunks (`keyWords`). */
 export const SECRET_WORDS: readonly string[];
+/** Words that make `token` a number of them, never a secret (`token_count`). */
+export const COUNT_WORDS: readonly string[];
 /** What a secret's value becomes: "[removed]". */
 export const REMOVED: string;
 /** The note an input too large to show at all becomes. */
 export const TOO_LARGE_NOTE: string;
 
-/** Whether a key names a secret. */
+/**
+ * A key's chunks (runs of letters and digits) and words (chunks split again where case or digits
+ * change: `accessToken`, `APIKey`, `oauth2`), lowered with Unicode's rules.
+ */
+export function keyWords(key: string): { words: string[]; chunks: string[] };
+/** Whether a key names a secret: a secret word among its words, two words in a row, or its chunks. */
 export function namesSecret(key: string): boolean;
 /**
  * A copy of a tool's input that is safe to show and store: secret-named keys' values removed, a
@@ -42,15 +49,21 @@ export function redactInput(input: unknown): Record<string, unknown>;
 export function binarySummary(path: unknown, bytes: Uint8Array): string;
 /** "48 KB", "3.0 MB", "12 MB". */
 export function sizeWords(bytes: number): string;
-/** A file's type by its first bytes: PNG, JPEG, GIF, WebP, PDF, zip, else `application/octet-stream`. */
-export function sniffMediaType(bytes: Uint8Array): string;
+/**
+ * A file's type by its first bytes: PNG, JPEG, GIF, WebP, PDF, zip (a Word, Excel or PowerPoint
+ * type when `name` ends so), else `application/octet-stream`.
+ */
+export function sniffMediaType(bytes: Uint8Array, name?: string | null): string;
 
 // --- Files sent as base64 ---------------------------------------------------------------------
 
 /** How many bytes standard base64 (spaces and line breaks allowed, `=` only at the end) stands for, else -1. */
 export function base64Size(value: string): number;
-/** Every letter of either base64 alphabet in turn, anything else skipped: what any decoder could read. */
-export function looseBase64Bytes(value: string): Uint8Array;
+/**
+ * Every letter of either base64 alphabet in turn, anything else skipped: what any decoder could
+ * read. With `restartAtPadding`, each run of `=` ends a piece and the next letter starts a byte.
+ */
+export function looseBase64Bytes(value: string, restartAtPadding?: boolean): Uint8Array;
 
 // --- Text shaped like an Anthropic credential -------------------------------------------------
 
