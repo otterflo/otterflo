@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.4](https://github.com/otterflo/otterflo/compare/v0.23.3...v0.23.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* **runner:** the built-in agent's E2B template copies @otterflo/policy ([#146](https://github.com/otterflo/otterflo/issues/146)) ([eb99709](https://github.com/otterflo/otterflo/commit/eb99709234733bf0b43ae47c6b78339733da23b6))
+
 ## [0.23.3](https://github.com/otterflo/otterflo/compare/v0.23.2...v0.23.3) (2026-12-10)
 
 
