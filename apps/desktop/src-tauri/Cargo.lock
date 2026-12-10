@@ -2908,8 +2908,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "otterflo-names"
+version = "0.0.1"
+dependencies = [
+ "unicode-normalization",
+]
+
+[[package]]
 name = "otterflo-save-rules"
 version = "0.0.1"
+dependencies = [
+ "otterflo-names",
+]
 
 [[package]]
 name = "otterflo-sync"

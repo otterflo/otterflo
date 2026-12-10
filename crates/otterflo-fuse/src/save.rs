@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use otterflo_chunk::Hash;
+use otterflo_names::{name_key, same_name};
 use otterflo_save_rules::{
     Budget, HIDDEN_NOT_SAVED, has_hidden_name, icon, is_agent_scratch, is_memory_file_name,
     kept_from_runs, larger_than, new_project_file_note, placement_refusal,
@@ -229,7 +230,7 @@ impl View {
             } else if inode.origin == Origin::Storage
                 && let Some((home_parent, home_name)) = home
                 && home_parent == inode.parent
-                && home_name.to_lowercase() == inode.name.to_lowercase()
+                && same_name(&home_name, &inode.name)
             {
                 item.base = inode.remote.clone();
                 item.case_from = Some(home_name);
@@ -592,7 +593,7 @@ impl View {
         if let Some(note) = kept_from_runs(&item.path, |_| project) {
             return Ok(Some(note));
         }
-        if item.name.eq_ignore_ascii_case("project.md") {
+        if same_name(&item.name, "project.md") {
             return Ok(new_project_file_note(
                 &item.path,
                 stored("MEMORY.md").await?,
@@ -674,11 +675,11 @@ impl View {
         let Some(dir) = tree.inodes.get(&item.parent).and_then(|i| i.dir.as_ref()) else {
             return false;
         };
-        let lower = item.name.to_lowercase();
+        let key = name_key(&item.name);
         dir.children
             .keys()
             .chain(dir.whiteouts.keys())
-            .any(|name| *name != item.name && name.to_lowercase() == lower)
+            .any(|name| *name != item.name && name_key(name) == key)
     }
 
     /// The storage folder for a file in `dir`, making the folders the draft made.
@@ -902,30 +903,51 @@ fn settle(tree: &mut Tree, ino: Ino) {
     }
 }
 
-/// Whether the folder at a view path holds a file named `name`, in any letter case: in the draft
-/// or in storage, or with `in_storage`, in storage only (one the draft deleted, moved away or put
-/// something else in place of still counts).
+/// Whether the folder at a view path holds a file named `name`: in the draft or in storage, or
+/// with `in_storage`, in storage only (one the draft deleted, moved away or put something else in
+/// place of still counts). Names compare as storage compares them, and every folder the view
+/// knows by a spelling of the path counts: the draft's `spring launch` beside storage's `Spring
+/// launch` is one folder to storage.
 fn holds(tree: &Tree, folder: &str, name: &str, in_storage: bool) -> bool {
-    let Some(dir) = find(tree, folder)
-        .and_then(|ino| tree.inodes.get(&ino))
-        .and_then(|inode| inode.dir.as_ref())
-    else {
-        return false;
-    };
-    let stored = dir
-        .whiteouts
-        .iter()
-        .any(|(entry, whiteout)| whiteout.kind == Kind::File && entry.eq_ignore_ascii_case(name));
-    stored
-        || dir.children.iter().any(|(entry, ino)| {
-            entry.eq_ignore_ascii_case(name)
-                && tree.inodes.get(ino).is_some_and(|inode| {
-                    inode.kind == Kind::File
-                        && (!in_storage
-                            || inode.replaces.is_some()
-                            || (inode.origin == Origin::Storage && inode.in_home()))
-                })
-        })
+    let key = name_key(name);
+    folders_at(tree, folder).into_iter().any(|dir| {
+        let Some(dir) = tree.inodes.get(&dir).and_then(|inode| inode.dir.as_ref()) else {
+            return false;
+        };
+        let stored = dir
+            .whiteouts
+            .iter()
+            .any(|(entry, whiteout)| whiteout.kind == Kind::File && name_key(entry) == key);
+        stored
+            || dir.children.iter().any(|(entry, ino)| {
+                name_key(entry) == key
+                    && tree.inodes.get(ino).is_some_and(|inode| {
+                        inode.kind == Kind::File
+                            && (!in_storage
+                                || inode.replaces.is_some()
+                                || (inode.origin == Origin::Storage && inode.in_home()))
+                    })
+            })
+    })
+}
+
+/// The folders the view knows at a view path, each name matched as storage compares names.
+fn folders_at(tree: &Tree, path: &str) -> Vec<Ino> {
+    let mut at = vec![ROOT_INO];
+    for name in path.split('/').filter(|s| !s.is_empty()) {
+        let key = name_key(name);
+        at = at
+            .iter()
+            .filter_map(|ino| tree.inodes.get(ino)?.dir.as_ref())
+            .flat_map(|dir| {
+                dir.children
+                    .iter()
+                    .filter(|(entry, _)| name_key(entry) == key)
+                    .map(|(_, ino)| *ino)
+            })
+            .collect();
+    }
+    at
 }
 
 /// Whether storage has the team folder a view path is in: its first folder.

@@ -33,8 +33,9 @@ const PI_AGENT_DIR: &str = "/etc/otterflo/pi";
 /// Where `otterflo-fuse` is built inside a coding agent's template, then removed.
 const FUSE_BUILD_DIR: &str = "/opt/otterflo-fuse-build";
 /// The crates `otterflo-fuse` is built from, copied into its build folder.
-const FUSE_CRATES: [&str; 4] = [
+const FUSE_CRATES: [&str; 5] = [
     "crates/otterflo-chunk",
+    "crates/otterflo-names",
     "crates/otterflo-save-rules",
     "crates/otterflo-sync",
     "crates/otterflo-fuse",

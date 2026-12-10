@@ -95,9 +95,10 @@ impl Store {
     }
 
     fn child(&self, parent: Option<&str>, name: &str) -> Option<&FakeNode> {
-        let lower = name.to_lowercase();
+        // Names compare as the storage service compares them.
+        let key = otterflo_names::name_key(name);
         self.live_children(parent)
-            .find(|n| n.name.to_lowercase() == lower)
+            .find(|n| otterflo_names::name_key(&n.name) == key)
     }
 
     pub fn path_of(&self, id: &str) -> String {

@@ -21,10 +21,16 @@
 //! - [`SAVE_LIMITS`], [`Budget`]: the limits, and what is said of files past them.
 //!
 //! Each message here is what a run's summary shows, word for word, whichever way the run saved.
+//!
+//! Names compare as storage compares them, by their key (`otterflo_names::name_key`: composed,
+//! upper-cased, then lower-cased), so `AGENTſ.md`, which storage takes for `AGENTS.md`, is the
+//! team's AGENTS.md here too. Only the names a coding agent reads by itself compare exactly
+//! ([`has_hidden_name`], [`is_agent_scratch`]): Claude Code on Linux reads `.claude`, nothing else.
 
 pub mod icon;
 
-use std::borrow::Cow;
+/// How names compare: storage's key, re-exported for the crate's users (the desktop app).
+pub use otterflo_names::{name_key, same_name};
 
 /// The names in a path, without empty ones: `/Marketing//plan.md` is `Marketing`, `plan.md`.
 fn names(path: &str) -> Vec<&str> {
@@ -123,58 +129,38 @@ pub const OUTSIDE_SCOPE: &str = "outside this helper's scope";
 pub const SHARED_FILE: &str =
     "shared with other helpers: change it with write_file and baseVersion";
 
-/// How a scope's names compare with a path's.
-#[derive(Clone, Copy)]
-enum Names {
-    /// Regardless of letter case, as the workspace compares names.
-    Folded,
-    /// Exactly.
-    Exact,
-}
-
-/// Whether `path` is `root` or inside it. A root of "" or "/" holds every path.
-fn at_or_inside(path: &str, root: &str, names: Names) -> bool {
+/// Whether `path` is `root` or inside it, names compared as storage compares them. A root of ""
+/// or "/" holds every path.
+fn at_or_inside(path: &str, root: &str) -> bool {
     let root = root.trim_end_matches('/');
     if root.is_empty() {
         return true;
     }
-    let (path, root): (Cow<str>, Cow<str>) = match names {
-        Names::Folded => (path.to_lowercase().into(), root.to_lowercase().into()),
-        Names::Exact => (path.into(), root.into()),
-    };
+    let (path, root) = (name_key(path), name_key(root));
     path == root
         || path
-            .strip_prefix(root.as_ref())
+            .strip_prefix(root.as_str())
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Whether a helper may save `path` (a workspace path) from its copy: at or inside one of its
-/// `write` paths, names compared as the workspace compares them, since an agent may spell a name
-/// in another case in its sandbox. Otherwise why not: one of its `shared` paths, or outside.
+/// `write` paths, names compared as storage compares them, since an agent may spell a name
+/// otherwise in its sandbox. Otherwise why not: one of its `shared` paths, or outside.
 pub fn scope_refusal(write: &[String], shared: &[String], path: &str) -> Option<&'static str> {
-    if write
-        .iter()
-        .any(|root| at_or_inside(path, root, Names::Folded))
-    {
+    if write.iter().any(|root| at_or_inside(path, root)) {
         return None;
     }
-    if shared
-        .iter()
-        .any(|root| at_or_inside(path, root, Names::Folded))
-    {
+    if shared.iter().any(|root| at_or_inside(path, root)) {
         return Some(SHARED_FILE);
     }
     Some(OUTSIDE_SCOPE)
 }
 
 /// Whether the workspace view lets `path` change, when its changes are held to `scope` (view
-/// paths; empty: wherever the token writes). Names compare exactly: the view's names are
-/// storage's, and the runner spells a scope as its folder is spelled.
+/// paths; empty: wherever the token writes), names compared as storage compares them: a folder
+/// the view shows in another spelling is the same folder to storage.
 pub fn in_write_scope(scope: &[String], path: &str) -> bool {
-    scope.is_empty()
-        || scope
-            .iter()
-            .any(|root| at_or_inside(path, root, Names::Exact))
+    scope.is_empty() || scope.iter().any(|root| at_or_inside(path, root))
 }
 
 // --- Files only Otterflo's own tools change ---------------------------------------------------
@@ -187,18 +173,18 @@ pub const TEAM_CLAUDE_MD_NOT_SAVED: &str = "A team's CLAUDE.md is instructions C
 pub const TEAM_CLAUDE_LOCAL_MD_NOT_SAVED: &str = "A team's CLAUDE.local.md is instructions Claude Code follows in every run in the team, so a run's change to it isn't saved. A team's instructions change through update_instructions or Settings › Agents.";
 
 /// Whether `path` (a workspace path) is a team folder's own AGENTS.md, `/Marketing/AGENTS.md`, in
-/// any letter case: the team's instructions for every later run, which change only through
+/// any spelling storage takes for it (`agents.md`, `AGENTſ.md`): the team's instructions for every later run, which change only through
 /// Otterflo (`contracts/agents-anywhere.md`, "Instructions").
 pub fn is_team_instructions(path: &str) -> bool {
-    matches!(names(path).as_slice(), [_, name] if name.eq_ignore_ascii_case("AGENTS.md"))
+    matches!(names(path).as_slice(), [_, name] if same_name(name, "AGENTS.md"))
 }
 
 /// Whether `path` (a workspace path) is a team folder's own CLAUDE.md or CLAUDE.local.md,
-/// `/Marketing/CLAUDE.md`, in any letter case: Claude Code reads both as instructions in every
+/// `/Marketing/CLAUDE.md`, in any spelling storage takes for it: Claude Code reads both as instructions in every
 /// run in the team, so they are kept as a team's AGENTS.md is.
 pub fn is_team_claude_md(path: &str) -> bool {
     matches!(names(path).as_slice(), [_, name]
-        if name.eq_ignore_ascii_case("CLAUDE.md") || name.eq_ignore_ascii_case("CLAUDE.local.md"))
+        if same_name(name, "CLAUDE.md") || same_name(name, "CLAUDE.local.md"))
 }
 
 /// What a run's save-back says of a team folder's own instructions file (its AGENTS.md, or its
@@ -208,16 +194,16 @@ pub fn team_file_note(path: &str) -> Option<&'static str> {
         Some(TEAM_INSTRUCTIONS_NOT_SAVED)
     } else if !is_team_claude_md(path) {
         None
-    } else if path.to_ascii_lowercase().ends_with(".local.md") {
+    } else if name_key(path).ends_with(".local.md") {
         Some(TEAM_CLAUDE_LOCAL_MD_NOT_SAVED)
     } else {
         Some(TEAM_CLAUDE_MD_NOT_SAVED)
     }
 }
 
-/// Whether a file's name is MEMORY.md, in any letter case.
+/// Whether a file's name is MEMORY.md, in any spelling storage takes for it.
 pub fn is_memory_file_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case("MEMORY.md")
+    same_name(name, "MEMORY.md")
 }
 
 /// What a run's save-back says of a memory file (`contracts/memory.md`, "Agents and the files"):
@@ -260,7 +246,7 @@ pub fn kept_from_runs(path: &str, holds_project: impl Fn(&str) -> bool) -> Optio
 pub fn new_project_file_note(path: &str, memory_beside: bool) -> Option<String> {
     let names = names(path);
     let (name, folders) = names.split_last()?;
-    if !memory_beside || folders.len() < 2 || !name.eq_ignore_ascii_case("project.md") {
+    if !memory_beside || folders.len() < 2 || !same_name(name, "project.md") {
         return None;
     }
     Some(format!(
@@ -279,13 +265,11 @@ pub const AGENT_FOLDERS: [&str; 4] = [".claude", ".agents", ".opencode", ".codex
 /// Otterflo's own folder: the Mac app's, at the top of its drive.
 pub const OTTERFLO_FOLDER: &str = ".otterflo";
 
-/// Whether a workspace path is in an agent's folder ([`AGENT_FOLDERS`]), in any letter case.
+/// Whether a workspace path is in an agent's folder ([`AGENT_FOLDERS`]), in any spelling.
 pub fn in_agent_folder(path: &str) -> bool {
-    names(path).iter().any(|name| {
-        AGENT_FOLDERS
-            .iter()
-            .any(|folder| name.eq_ignore_ascii_case(folder))
-    })
+    names(path)
+        .iter()
+        .any(|name| AGENT_FOLDERS.iter().any(|folder| same_name(name, folder)))
 }
 
 /// Whether an agent's own edit at a workspace path is one the Mac app never lets run unasked (its
@@ -302,11 +286,11 @@ pub fn kept_from_agents(path: &str) -> bool {
     let names = names(path);
     let own = names
         .first()
-        .is_some_and(|first| first.eq_ignore_ascii_case(OTTERFLO_FOLDER));
+        .is_some_and(|first| same_name(first, OTTERFLO_FOLDER));
     let memory = names.last().is_some_and(|name| is_memory_file_name(name));
     let servers = names
         .last()
-        .is_some_and(|name| name.eq_ignore_ascii_case(".mcp.json"));
+        .is_some_and(|name| same_name(name, ".mcp.json"));
     own || team_file_note(path).is_some() || memory || servers || in_agent_folder(path)
 }
 
@@ -437,6 +421,26 @@ mod tests {
     }
 
     #[test]
+    fn names_compare_as_storage_compares_them() {
+        // The long s upper-cases to S, the Kelvin sign lower-cases to k, the dotless i is an i.
+        assert!(is_team_instructions("/Marketing/AGENT\u{17F}.md"));
+        assert!(is_team_claude_md("/Marketing/CLAUDE.local.md"));
+        assert!(icon::holds_icon_line(
+            "/Marketing/tas\u{212A}s/MKT-8 Kelvin.md"
+        ));
+        assert!(kept_from_agents("/Marketing/.agent\u{17F}/skills/a.md"));
+        assert_eq!(
+            scope_refusal(
+                &["/Marketing/\u{131}nterviews".to_string()],
+                &[],
+                "/Marketing/Interviews/notes.md"
+            ),
+            None
+        );
+        assert!(!is_team_instructions("/Marketing/AGENTZ.md"));
+    }
+
+    #[test]
     fn claude_codes_own_files_are_never_worth_a_note() {
         assert!(is_agent_scratch(".claude/settings.local.json"));
         assert!(is_agent_scratch("/Marketing/.claude/worktrees/a/README.md"));
@@ -555,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn the_views_write_scope_holds_its_folders_and_what_is_under_them_exactly() {
+    fn the_views_write_scope_holds_its_folders_and_what_is_under_them() {
         let scope = vec!["/Marketing/Spring launch".to_string()];
         assert!(in_write_scope(&scope, "/Marketing/Spring launch"));
         assert!(in_write_scope(&scope, "/Marketing/Spring launch/plan.md"));
@@ -563,7 +567,9 @@ mod tests {
             &scope,
             "/Marketing/Spring launches/plan.md"
         ));
-        assert!(!in_write_scope(&scope, "/Marketing/spring launch/plan.md"));
+        // A folder spelled otherwise is the same folder to storage.
+        assert!(in_write_scope(&scope, "/Marketing/spring launch/plan.md"));
+        assert!(in_write_scope(&scope, "/Marketing/Spring launch/plan.md"));
         assert!(!in_write_scope(&scope, "/Marketing"));
         assert!(!in_write_scope(&scope, "/Finance/budget.md"));
         assert!(in_write_scope(&[], "/Finance/budget.md"));

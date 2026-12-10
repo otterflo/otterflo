@@ -5,6 +5,7 @@ import { holdsIconLine, keepIcon } from '../../../item-icons/lib/keep-icon.js';
 import { memoryFileRefusal, projectFileRefusal } from '../../../memory/lib/memory-file-guard.js';
 import { isMemoryFileName } from '../../../memory/lib/memory-scope.js';
 import type { StorageSession } from '../../../storage/services/storage-public.client.js';
+import { nameKey } from '../../../common/lib/name-key.js';
 import { WorkspaceFiles } from '../workspace-files.js';
 
 // The cases every way a run saves reads in its tests (crates/otterflo-save-rules/testdata/save-rules.json): the rules
@@ -32,24 +33,24 @@ function before(): Map<string, { path: string; kind: 'file' | 'folder' }> {
     const names = path.split('/').filter(Boolean);
     for (let i = 1; i < names.length; i++) {
       const folder = `/${names.slice(0, i).join('/')}`;
-      nodes.set(folder.toLowerCase(), { path: folder, kind: 'folder' });
+      nodes.set(nameKey(folder), { path: folder, kind: 'folder' });
     }
-    nodes.set(path.toLowerCase(), { path, kind: 'file' });
+    nodes.set(nameKey(path), { path, kind: 'file' });
   }
   return nodes;
 }
 
 const nodes = before();
 
-/** A storage session that resolves only, regardless of case as storage does. Nothing is ever written. */
+/** A storage session that resolves only, comparing names by their key as storage does. Nothing is ever written. */
 const session = {
   resolve: async (path: string) => {
-    const node = nodes.get(path.toLowerCase());
+    const node = nodes.get(nameKey(path));
     return node ? { id: `node-${node.path}`, kind: node.kind, path: node.path, name: node.path.split('/').at(-1), version: 1 } : null;
   },
 } as unknown as StorageSession;
 
-const isFile = async (path: string) => nodes.get(path.toLowerCase())?.kind === 'file';
+const isFile = async (path: string) => nodes.get(nameKey(path))?.kind === 'file';
 const byPath = (cases: Case[]) => cases.map((one) => [one.path, one] as const);
 
 describe("an agent's write_file decides as a run's save-back does (crates/otterflo-save-rules)", () => {

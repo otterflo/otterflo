@@ -7,8 +7,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# No dependencies: the runner, the workspace view (crates/otterflo-fuse) and the desktop app,
-# which is a Cargo workspace of its own, all build it.
+# Names compare as storage compares them (crates/otterflo-names). The runner, the workspace view
+# (crates/otterflo-fuse) and the desktop app, a Cargo workspace of its own, all build it.
+[dependencies]
+otterflo-names.workspace = true
 
 [dev-dependencies]
 serde.workspace = true

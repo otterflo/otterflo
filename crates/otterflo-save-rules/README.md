@@ -1,6 +1,6 @@
 # otterflo-save-rules
 
-What an agent's run may save into an Otterflo workspace (`contracts/agent-runs.md`, step 5; `contracts/workspace-view.md`, "Save-back"), in one place for every way a run saves: the runner's copy mode (`apps/runner/src/workspace.rs`), the workspace view's save-back (`crates/otterflo-fuse`, the default on E2B) and the desktop app's runs on a person's own computer (`apps/desktop/src-tauri`, `mac_runs`). It has no dependencies: the desktop app, a Cargo workspace of its own, builds it by path.
+What an agent's run may save into an Otterflo workspace (`contracts/agent-runs.md`, step 5; `contracts/workspace-view.md`, "Save-back"), in one place for every way a run saves: the runner's copy mode (`apps/runner/src/workspace.rs`), the workspace view's save-back (`crates/otterflo-fuse`, the default on E2B) and the desktop app's runs on a person's own computer (`apps/desktop/src-tauri`, `mac_runs`). Names compare as storage compares them, by their key (`crates/otterflo-names`), its one dependency: `AGENTſ.md` is the team's AGENTS.md here as it is to storage. The desktop app, a Cargo workspace of its own, builds it by path.
 
 License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
 

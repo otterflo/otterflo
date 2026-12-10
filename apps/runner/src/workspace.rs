@@ -10,6 +10,7 @@
 use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::storage::{StorageClient, StorageError};
 use futures::StreamExt;
+use otterflo_names::name_key;
 use otterflo_save_rules::{
     Budget, NAME_NOT_ALLOWED, SAVE_LIMITS, SaveLimits, has_hidden_name, icon, is_valid_name,
     kept_from_runs, larger_than, new_project_file_note, placement_refusal,
@@ -146,17 +147,18 @@ pub fn normalize_workspace_path(input: &str) -> Result<String, String> {
     Ok(format!("/{}", segments.join("/")))
 }
 
+/// Whether two workspace paths are the same, as the storage service compares names.
 pub(crate) fn same_path(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    otterflo_names::same_name(a, b)
 }
 
-/// Whether `path` is inside `folder` ("/" contains everything).
+/// Whether `path` is inside `folder` ("/" contains everything), names compared as the storage
+/// service compares them.
 pub(crate) fn is_inside(path: &str, folder: &str) -> bool {
     if folder == "/" {
         return path != "/";
     }
-    path.to_lowercase()
-        .starts_with(&format!("{}/", folder.to_lowercase()))
+    name_key(path).starts_with(&format!("{}/", name_key(folder)))
 }
 
 pub(crate) fn join(folder: &str, relative: &str) -> String {
@@ -191,38 +193,10 @@ fn basename(relative: &str) -> &str {
         .unwrap_or(relative)
 }
 
-/// The media type for a new file, from its extension, or from whether it looks like text.
+/// The media type for a new file: the API's for its extension (`crate::rules::catalog`), else
+/// from whether it looks like text.
 pub fn media_type_for(name: &str, bytes: &[u8]) -> String {
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_lowercase())
-        .unwrap_or_default();
-    let known = match extension.as_str() {
-        "md" | "markdown" => Some("text/markdown; charset=utf-8"),
-        "txt" | "text" | "log" => Some("text/plain; charset=utf-8"),
-        "json" => Some("application/json"),
-        "csv" => Some("text/csv; charset=utf-8"),
-        "tsv" => Some("text/tab-separated-values; charset=utf-8"),
-        "html" | "htm" => Some("text/html; charset=utf-8"),
-        "css" => Some("text/css; charset=utf-8"),
-        "js" | "mjs" | "cjs" => Some("text/javascript; charset=utf-8"),
-        "xml" => Some("application/xml"),
-        "svg" => Some("image/svg+xml"),
-        "yaml" | "yml" => Some("application/yaml"),
-        "toml" => Some("application/toml"),
-        "sql" => Some("application/sql"),
-        "py" => Some("text/x-python; charset=utf-8"),
-        "sh" => Some("text/x-shellscript; charset=utf-8"),
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "pdf" => Some("application/pdf"),
-        "zip" => Some("application/zip"),
-        "gz" => Some("application/gzip"),
-        _ => None,
-    };
-    if let Some(known) = known {
+    if let Some(known) = crate::rules::catalog().media_type(name) {
         return known.into();
     }
     if bytes[..bytes.len().min(8192)].contains(&0) || std::str::from_utf8(bytes).is_err() {
@@ -261,7 +235,7 @@ pub async fn copy_in_hiding(
         hidden: hidden.iter().map(|name| name.to_string()).collect(),
         ..Default::default()
     };
-    // Names compare without case, so use the folder's path as storage spells it.
+    // Names compare by their key (`otterflo_names`), so use the folder's path as storage spells it.
     if requested != "/" {
         let Some(root) = nodes.iter().find(|n| same_path(&n.path, &requested)) else {
             return Err(format!(
@@ -778,12 +752,12 @@ pub async fn save_back(
         }
     }
 
-    // Which snapshot file each sandbox file is: by its path, or by its path in another case when
-    // the agent renamed it only in case (the workspace compares names without case).
+    // Which snapshot file each sandbox file is: by its path, or by another spelling of its path
+    // when the agent renamed it only in case (storage compares names by their key).
     let by_lower: HashMap<String, String> = snapshot
         .files
         .keys()
-        .map(|relative| (relative.to_lowercase(), relative.clone()))
+        .map(|relative| (name_key(relative), relative.clone()))
         .collect();
     // Whether a folder (a workspace path) holds a project.md, in the workspace or the sandbox: its
     // MEMORY.md is a project's memory (contracts/memory.md, "Scopes").
@@ -795,12 +769,12 @@ pub async fn save_back(
             relative
                 .rsplit('/')
                 .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("project.md"))
+                .is_some_and(|name| otterflo_names::same_name(name, "project.md"))
         })
-        .map(|relative| path_of(relative).to_lowercase())
+        .map(|relative| name_key(&path_of(relative)))
         .collect();
     let holds_project =
-        |folder: &str| project_files.contains(&format!("{}/project.md", folder.to_lowercase()));
+        |folder: &str| project_files.contains(&name_key(&format!("{folder}/project.md")));
     let mut matched: HashSet<String> = HashSet::new();
     let mut changed: Vec<Change> = Vec::new();
     let mut added: Vec<(String, u64)> = Vec::new();
@@ -867,7 +841,7 @@ pub async fn save_back(
             .contains_key(relative)
             .then(|| relative.clone());
         if key.is_none()
-            && let Some(other) = by_lower.get(&relative.to_lowercase())
+            && let Some(other) = by_lower.get(&name_key(relative))
             && !current.contains_key(other)
             && !matched.contains(other)
         {
@@ -903,7 +877,7 @@ pub async fn save_back(
             }
             continue;
         }
-        let lower = relative.to_lowercase();
+        let lower = name_key(relative);
         if by_lower.contains_key(&lower) || added_lower.contains(&lower) {
             result.skipped.push((
                 path_of(relative),
@@ -933,7 +907,7 @@ pub async fn save_back(
         .files
         .keys()
         .filter(|relative| otterflo_save_rules::is_memory_file_name(basename(relative)))
-        .map(|relative| path_of(relative).to_lowercase())
+        .map(|relative| name_key(&path_of(relative)))
         .collect();
     added.retain(|(relative, _)| {
         let path = path_of(relative);
@@ -942,7 +916,7 @@ pub async fn save_back(
                 .folders
                 .contains_key(relative.split('/').next().unwrap_or_default());
         let memory_beside =
-            memory_files.contains(&format!("{}/memory.md", dirname(&path).to_lowercase()));
+            memory_files.contains(&name_key(&format!("{}/MEMORY.md", dirname(&path))));
         let refusal = if relative.split('/').any(|name| !is_valid_name(name)) {
             Some(NAME_NOT_ALLOWED.to_string())
         } else if let Some(why) = placement_refusal(&path, team_exists) {
@@ -1266,7 +1240,7 @@ async fn rules_in_stored_folder(
     if let Some(note) = kept_from_runs(path, |_| project) {
         return Ok(Some(note));
     }
-    if name.eq_ignore_ascii_case("project.md") {
+    if otterflo_names::same_name(name, "project.md") {
         return Ok(new_project_file_note(path, holds("MEMORY.md").await?));
     }
     Ok(None)
@@ -1372,7 +1346,7 @@ fn own_names(snapshot: Option<&Snapshot>) -> HashMap<String, String> {
                 .files
                 .keys()
                 .filter(|relative| !relative.contains('/'))
-                .map(|name| (name.to_lowercase(), name.clone()))
+                .map(|name| (name_key(name), name.clone()))
                 .collect()
         })
         .unwrap_or_default()

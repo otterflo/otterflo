@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use otterflo_save_rules::{
     AGENT_FOLDERS, CLAUDE_CODE_HIDDEN, HIDDEN_NOT_SAVED, NAME_NOT_ALLOWED, NEVER_SAVED,
     has_hidden_name, hidden_for, icon, is_agent_scratch, is_valid_name, kept_from_runs,
-    never_saved, new_project_file_note, placement_refusal,
+    never_saved, new_project_file_note, placement_refusal, same_name,
 };
 use serde::Deserialize;
 
@@ -81,6 +81,15 @@ fn decides_each_case_as_every_save_back_does() {
     } = cases();
     assert!(cases.len() >= 30, "{} cases", cases.len());
     // The workspace before the run, and the run's copy after its changes.
+    // Each case is its own file to storage: no two share a name key.
+    let mut keys = std::collections::HashSet::new();
+    for case in &cases {
+        assert!(
+            keys.insert(otterflo_save_rules::name_key(&case.path)),
+            "{} is another case's file to storage",
+            case.path
+        );
+    }
     let mut before = workspace.clone();
     for case in &cases {
         if let Some(text) = &case.before {
@@ -98,8 +107,9 @@ fn decides_each_case_as_every_save_back_does() {
             None => after.remove(&case.path),
         };
     }
+    // As storage compares names: by their key.
     let has = |files: &BTreeMap<String, String>, path: &str| {
-        files.keys().any(|file| file.eq_ignore_ascii_case(path))
+        files.keys().any(|file| same_name(file, path))
     };
     let holds_project = |folder: &str| {
         let marker = format!("{folder}/project.md");

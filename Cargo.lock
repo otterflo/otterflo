@@ -1958,6 +1958,7 @@ dependencies = [
  "futures",
  "libc",
  "otterflo-chunk",
+ "otterflo-names",
  "otterflo-save-rules",
  "otterflo-sync",
  "reqwest",
@@ -2026,6 +2027,7 @@ dependencies = [
 name = "otterflo-save-rules"
 version = "0.0.1"
 dependencies = [
+ "otterflo-names",
  "serde",
  "serde_json",
 ]

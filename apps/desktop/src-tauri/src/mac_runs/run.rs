@@ -704,14 +704,14 @@ fn makes_memory_a_projects(resolved: &Path, workspace: &str) -> bool {
     let holds_memory = |folder: &Path| {
         std::fs::read_dir(folder).is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name().to_str().is_some_and(otterflo_save_rules::is_memory_file_name)))
     };
-    // The workspace takes a folder named in another case for the same folder, whatever this
-    // computer's disk does: `research/` is `Research/`.
+    // The workspace takes a folder named another way for the same folder (by its name key),
+    // whatever this computer's disk does: `research/` and `reſearch/` are `Research/`.
     let memory_beside = resolved.parent().is_some_and(|folder| {
         holds_memory(folder)
             || match (folder.parent(), folder.file_name().and_then(|name| name.to_str())) {
                 (Some(above), Some(name)) => std::fs::read_dir(above).is_ok_and(|entries| {
                     entries.flatten().any(|entry| {
-                        entry.file_name().to_str().is_some_and(|other| other != name && other.eq_ignore_ascii_case(name)) && holds_memory(&entry.path())
+                        entry.file_name().to_str().is_some_and(|other| other != name && otterflo_save_rules::same_name(other, name)) && holds_memory(&entry.path())
                     })
                 }),
                 _ => false,

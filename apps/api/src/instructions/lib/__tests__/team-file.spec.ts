@@ -16,6 +16,14 @@ describe("a team's instructions file", () => {
     expect(teamFileRefusal('/Marketing/plan.md')).toBeNull();
   });
 
+  // Storage keeps names unique by their key: it takes AGENTſ.md (a long s) for AGENTS.md.
+  it('knows the file in any spelling storage takes for it', () => {
+    expect(teamFileFolder('/Marketing/AGENT\u017F.md')).toBe('Marketing');
+    expect(teamFileRefusal('/Marketing/AGENT\u017F.md')).not.toBeNull();
+    expect(teamFileRefusal('/Marketing/CLAUDE.LOCAL.md')).not.toBeNull();
+    expect(teamFileFolder('/Marketing/AGENTZ.md')).toBeNull();
+  });
+
   // Claude Code reads a team folder's own CLAUDE.md as instructions in every run in the team.
   it("refuses a team folder's own CLAUDE.md and CLAUDE.local.md too, in any letter case, and nothing deeper", () => {
     expect(teamClaudeFile('/Marketing/CLAUDE.md')).toEqual({ folder: 'Marketing', file: 'CLAUDE.md' });
