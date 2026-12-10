@@ -66,10 +66,14 @@ export class RunCallCache {
     private readonly changes: RuleChangesService,
   ) {}
 
-  /** The rules the run follows now (RunsService.rulesFor). */
+  /**
+   * The rules the run follows now (RunsService.rulesFor). Kept by the run's plan status too, so an
+   * approved plan (contracts/agent-runs.md, "Plan first") applies to the run's next call at once.
+   */
   rulesFor(run: Run): Promise<Record<string, ToolRuleValue>> {
     const version = this.changes.version(run.workspaceId);
-    return this.rules.get(run.id, version) ?? this.rules.set(run.id, this.runs.rulesFor(run), version);
+    const key = `${run.id}:${run.planStatus ?? ''}`;
+    return this.rules.get(key, version) ?? this.rules.set(key, this.runs.rulesFor(run), version);
   }
 
   /**

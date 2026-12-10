@@ -250,7 +250,7 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
   };
 }
 
-const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge'];
+const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge', 'plan'];
 
 /** A card's data: an object with a known `kind`, as JSON, at most 128 KiB. */
 function cleanCard(value: unknown): ApprovalCard | null {

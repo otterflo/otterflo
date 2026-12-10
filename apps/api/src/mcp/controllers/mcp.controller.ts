@@ -103,6 +103,7 @@ import { RECALL_TOOL, REMEMBER_TOOL } from '../../memory/lib/memory-tools.js';
 import { SkillToolsService } from '../../skills/services/skill-tools.service.js';
 import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
+import { PlansService } from '../../plans/services/plans.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -268,6 +269,7 @@ export class McpController {
     private readonly helperTools: HelperToolsService,
     private readonly standingLeads: StandingLeadsService,
     private readonly decisionCards: DecisionCardsService,
+    private readonly plans: PlansService,
     // Whether a run used a person's own account, for its writes where others read (sharing/lib/shared-writes.ts).
     private readonly ownAccounts: OwnAccountUsesService,
     // The skill tools (contracts/skills.md, "Using a skill"), and Settings › Skills for whether agents change skills.
@@ -483,6 +485,8 @@ export class McpController {
             run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('run_plugin_api', local.rules, false) : 'allowed',
           // In Ask before changes and Accept edits, drafts and organizing ask too, as every change did before Auto.
           strict: async () => this.runCache.isStrict(actor.apiKey!.workspaceId, run ? (await run()).mode : (actor.connection?.mode ?? DEFAULT_RUN_MODE)),
+          // A run that plans first keeps its plugin reads, but its writes wait for its plan (contracts/agent-runs.md, "Plan first").
+          planning: async () => (run ? (await run()).planStatus === 'planning' : false),
           held: run
             ? async () => {
                 const record = await run();
@@ -536,6 +540,8 @@ export class McpController {
               }),
             saves: skillSaves,
           },
+      // propose_plan, for every run token (contracts/agent-runs.md, "Plan first"); a run that doesn't plan first hears "Not in plan mode; go ahead."
+      run ? () => this.plans.for({ run, signal: hangUp.signal }) : undefined,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
@@ -668,9 +674,12 @@ export class McpController {
     callRules?: CallRules,
     onAnswered?: (tool: string, args: Record<string, unknown>, answered: { by: string; approvalId: string }) => void,
   ): Promise<ToolGate> {
+    // A run that plans first lists the tools it gets once its plan is approved, and the gate refuses the ones that change things meanwhile (contracts/agent-runs.md, "Plan first").
+    const planning = run.planStatus === 'planning';
     return new RunToolGate({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
-      rules: await this.runCache.rulesFor(run),
+      rules: await this.runCache.rulesFor(planning ? ({ ...run, planStatus: 'approved' } as Run) : run),
+      planning,
       approvals: this.approvals,
       signal,
       // open_pull_request runs from the run's own task's or chat's branch, and comment_on_pull_request on

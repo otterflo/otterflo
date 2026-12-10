@@ -20,6 +20,9 @@ export function toRunDto(run: Run, startedByName: string, options: { contentHidd
     startedBy: { userId: run.startedBy, name: startedByName },
     status: run.status,
     mode: run.mode ?? DEFAULT_RUN_MODE,
+    // Plan first (contracts/agent-runs.md, "Plan first"): `mode` is the mode it works in once its plan is approved.
+    planFirst: !!run.planStatus,
+    planStatus: run.planStatus ?? null,
     budget: { maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
     usage: {
       inputTokens: run.usage?.inputTokens ?? 0,
@@ -61,6 +64,7 @@ export function rowToRun(row: Record<string, unknown>): Run {
     model: row.model,
     status: row.status,
     mode: row.mode ?? DEFAULT_RUN_MODE,
+    planStatus: row.plan_status ?? null,
     budget: row.budget,
     usage: row.usage,
     sandbox: row.sandbox ?? null,

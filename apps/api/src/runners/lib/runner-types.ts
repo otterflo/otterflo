@@ -219,8 +219,10 @@ export interface RunnerSessionItem {
 
 export interface RunnerControl {
   runId: string;
-  type: 'stop' | 'resume' | 'hold' | 'release';
+  type: 'stop' | 'resume' | 'hold' | 'release' | 'rules';
   approvalId?: string;
+  /** `rules`: the run's rules from now on (a plan approved: contracts/agent-runs.md, "Plan first"). */
+  rules?: Record<string, string>;
   decision?: string;
   message?: string | null;
   by?: { userId: string; name: string } | null;

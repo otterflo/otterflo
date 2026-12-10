@@ -481,6 +481,8 @@ export class ChatsService {
             chatId: chat.id,
             messageId: saved.id,
             myFiles,
+            // Plan first, for this message's run (contracts/agent-runs.md, "Plan first").
+            planFirst: input.agent?.planFirst === true,
           },
           tx,
         );

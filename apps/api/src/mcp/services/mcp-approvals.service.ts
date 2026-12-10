@@ -185,6 +185,13 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     card?: { title: string; details: string; card?: Record<string, unknown> };
     /** Hears who allowed the card, when someone did: a start on a person's own plan needs their own yes. */
     onAllowed?: (answered: { by: string; approvalId: string }) => void;
+    /**
+     * Its own answer to a denial, instead of "said no to <tool>": a plan card's Change plan and Cancel
+     * (contracts/agent-runs.md, "Plan first").
+     */
+    denied?: (denial: { approvalId: string; message: string | null }) => Promise<CallToolResult>;
+    /** Its own answer when nobody answered in time, given how long the call was held. */
+    expired?: (seconds: number) => CallToolResult;
   }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
     if ((await this.expiredCount(run.id)) >= MAX_EXPIRED_APPROVALS) {
@@ -252,6 +259,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
         return null;
       }
       case 'denied':
+        if (input.denied) return input.denied({ approvalId, message: outcome.message });
         return toolError(
           outcome.message
             ? `The person you work for said no to ${tool}: ${outcome.message} Don't try it again; carry on without it.`
@@ -261,6 +269,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
       case 'canceled':
         return toolError(`The run ended before anyone answered, so ${tool} did not run.`, 'canceled');
       default:
+        if (input.expired) return input.expired(seconds);
         return toolError(
           `Nobody answered the approval for ${tool} within ${duration(seconds)}, so it did not run. ` +
             "Don't wait for it: carry on without it, or say what you need in your last message.",

@@ -90,6 +90,15 @@ export class MessageAgentDto {
   @IsOptional()
   @IsBoolean()
   myFiles?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Plan first for this message\'s run (contracts/agent-runs.md, "Plan first"): the agent researches without changing anything, proposes a plan, and carries it out once you approve it. ' +
+      "Not on a person's own Mac, server or cloud machine (400).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
 }
 
 export class CreateMessageDto {

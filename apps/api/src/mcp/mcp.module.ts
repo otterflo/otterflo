@@ -20,6 +20,7 @@ import { ToolRulesModule } from '../tool-rules/tool-rules.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 import { McpApprovalsService } from './services/mcp-approvals.service.js';
+import { PlansModule } from '../plans/plans.module.js';
 import { McpController } from './controllers/mcp.controller.js';
 import { McpSessionsService } from './services/mcp-sessions.service.js';
 import { McpConnectionsService } from './services/mcp-connections.service.js';
@@ -37,7 +38,7 @@ import { SharingModule } from '../sharing/sharing.module.js';
  * for a few seconds between its calls (RunCallCache); rule changes (ToolRulesModule) apply at once.
  */
 @Module({
-  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule), MemoryModule, forwardRef(() => SkillsModule), SharingModule],
+  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, forwardRef(() => GithubModule), DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule), SwarmsModule, forwardRef(() => DecisionCardsModule), forwardRef(() => PlansModule), MemoryModule, forwardRef(() => SkillsModule), SharingModule],
   controllers: [McpController],
   // McpConnectionsService: OAuth access tokens (contracts/agents-anywhere.md, "Tokens"); approvals publish on AgentFilesModule's MeEventsHub.
   providers: [McpSessionsService, McpApprovalsService, McpConnectionsService, RunScopeService, RunCallCache],

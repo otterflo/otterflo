@@ -10,6 +10,8 @@ import {
   HELPER_TOOLS,
   NO_ASK_TOOLS,
   OWN_BRANCH_TOOLS,
+  PLAN_KEEPS,
+  planLocks,
   ruleForTool,
   ruleKeyOf,
   rulesTaken,
@@ -352,5 +354,24 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('merge_pull_request', { merge_pull_request: 'allowed' }, false)).toBe('ask');
     expect(ruleForTool('merge_pull_request', { merge_pull_request: 'off' }, false)).toBe('off');
     expect(DECISION_TOOLS.map((tool) => tool.tool)).toEqual(['ask_person', 'close_card', 'merge_pull_request']);
+  });
+});
+
+describe('what a run that plans first is kept from (contracts/agent-runs.md, "Plan first")', () => {
+  it('locks every tool that changes something, on any server or in the sandbox, until its plan is approved', () => {
+    for (const tool of ['write_file', 'restore_version', 'create_task', 'update_task', 'shell', 'edit', 'git_push', 'git_force_push', 'start_helpers', 'remember', 'save_skill']) {
+      expect(planLocks(tool, false)).toBe(true);
+    }
+    // ask_to_merge follows merge_pull_request; a tool Otterflo doesn't know that writes is locked too.
+    expect(planLocks('ask_to_merge', false)).toBe(true);
+    expect(planLocks('linear_create_issue', false)).toBe(true);
+  });
+
+  it('keeps what only reads, talking to its person, plugin reads, the web and propose_plan itself', () => {
+    for (const tool of ['read_file', 'search', 'query_source', 'read', 'grep', 'web_search', 'web_fetch']) expect(planLocks(tool, true)).toBe(false);
+    for (const tool of ['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'webfetch', 'use_secret']) {
+      expect(PLAN_KEEPS.has(tool)).toBe(true);
+      expect(planLocks(tool, false)).toBe(false);
+    }
   });
 });

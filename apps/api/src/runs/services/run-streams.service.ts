@@ -81,6 +81,15 @@ export class RunStreamsService {
   }
 
   /**
+   * Tells the runner a running run's rules changed (`rules`, with the new rules as JSON): it
+   * applies them to the agent's sandbox tools and pushes from then on, without restarting the
+   * agent. Sent when a plan-first run's plan is approved (contracts/agent-runs.md, "Plan first").
+   */
+  async rules(runId: string, rules: Record<string, string>): Promise<void> {
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'rules', 'rules', JSON.stringify(rules));
+  }
+
+  /**
    * Tells the runner that the MCP server holds one of the run's tool calls for an approval
    * (`hold`), or no longer does (`release`), so time spent waiting doesn't count against the
    * run's time budget.

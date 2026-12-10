@@ -87,7 +87,7 @@ export class TaskRunsService implements OnModuleInit {
     const result: StartedTaskRunsDto = { started: [], skipped: [] };
     for (const taskId of input.taskIds) {
       try {
-        const run = await this.start(actor, taskId, { agent, mode: input.mode, where: input.where }, workspaceId);
+        const run = await this.start(actor, taskId, { agent, mode: input.mode, planFirst: input.planFirst, where: input.where }, workspaceId);
         result.started.push({ taskId: run.taskId ?? taskId, run });
       } catch (error) {
         if (!(error instanceof AppError)) throw error;
@@ -164,6 +164,7 @@ export class TaskRunsService implements OnModuleInit {
       model: input.model ?? null,
       budget: input.budget ?? null,
       mode: input.mode ?? null,
+      planFirst: input.planFirst === true,
       where: input.where ?? null,
       taskId: task.id,
       routine: options.routine ?? null,

@@ -35,7 +35,7 @@ const RUNS_PER_POLL = 20;
 const ITEMS_PER_POLL = 50;
 /** Ended sessions a poll from the start lists at most. */
 const ENDED_SESSIONS_PER_POLL = 100;
-const CONTROL_TYPES = new Set(['stop', 'resume', 'hold', 'release']);
+const CONTROL_TYPES = new Set(['stop', 'resume', 'hold', 'release', 'rules']);
 
 export interface WorkQuery {
   wait?: number;
@@ -301,6 +301,12 @@ export function parseControl(fields: Record<string, string>): RunnerControl | nu
     control.reason = 'moved';
     control.from = fields.from || null;
   }
+  // A run's new rules (a plan approved: contracts/agent-runs.md, "Plan first"), as an object; one that can't be read is dropped.
+  if (type === 'rules') {
+    const rules = parseRules(fields.rules);
+    if (!rules) return null;
+    control.rules = rules;
+  }
   if (type === 'resume') {
     control.decision = fields.decision;
     control.message = fields.message || null;
@@ -311,6 +317,19 @@ export function parseControl(fields: Record<string, string>): RunnerControl | nu
     }
   }
   return control;
+}
+
+/** A `rules` control's rules: an object of at least one tool's rule, else null. */
+function parseRules(value: string | undefined): Record<string, string> | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const rules = Object.fromEntries(Object.entries(parsed).filter(([, rule]) => rule === 'allowed' || rule === 'ask' || rule === 'off')) as Record<string, string>;
+    return Object.keys(rules).length ? rules : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A runner's reply, kept to its two shapes: `{ ok: true, result }` or `{ ok: false, error }`. */

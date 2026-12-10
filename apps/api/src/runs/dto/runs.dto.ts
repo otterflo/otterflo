@@ -5,6 +5,8 @@ import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import {
   RUN_KINDS,
+  PLAN_STATUSES,
+  type PlanStatus,
   RUN_MODES,
   RUN_STATUSES,
   SANDBOX_KINDS,
@@ -128,6 +130,16 @@ export class RunDto {
     description: 'How much the agent may do without asking, on top of the tool rules: Ask before changes, Accept edits, Auto (the default) or Full access.',
   })
   mode: RunMode;
+
+  @ApiProperty({ description: 'The run plans first (contracts/agent-runs.md, "Plan first"): it changes nothing until a person approves its plan, then works in `mode`.' })
+  planFirst: boolean;
+
+  @ApiProperty({
+    enum: PLAN_STATUSES,
+    nullable: true,
+    description: '`planning` until a person approves its plan (every change tool is off meanwhile), then `approved`. Null for a run that doesn\'t plan first.',
+  })
+  planStatus: PlanStatus | null;
 
   @ApiProperty({ type: RunBudgetDto })
   budget: RunBudgetDto;

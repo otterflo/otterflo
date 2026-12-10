@@ -285,6 +285,16 @@ export class CreateRoutineDto {
   @IsIn(RUN_MODES)
   mode?: RunMode;
 
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Plan first (contracts/agent-runs.md, "Plan first"): each run researches without changing anything and proposes a plan; it works in `mode` once its person approves the plan. ' +
+      'Nobody answering within the approval timeout leaves the plan as the run\'s answer, with nothing changed.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
+
   @ApiPropertyOptional({ type: RoutineBudgetInputDto })
   @IsOptional()
   @ValidateNested()
@@ -365,6 +375,11 @@ export class UpdateRoutineDto {
   @IsOptional()
   @IsIn(RUN_MODES)
   mode?: RunMode;
+
+  @ApiPropertyOptional({ description: 'Plan first for its runs (contracts/agent-runs.md, "Plan first").' })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
 
   @ApiPropertyOptional({ type: RoutineBudgetInputDto })
   @IsOptional()
@@ -657,6 +672,9 @@ export class RoutineDto {
 
   @ApiProperty({ enum: RUN_MODES })
   mode: RunMode;
+
+  @ApiProperty({ description: 'Its runs plan first (contracts/agent-runs.md, "Plan first"), then work in `mode` once a plan is approved.' })
+  planFirst: boolean;
 
   @ApiProperty({ type: RoutineBudgetDto })
   budget: RoutineBudgetDto;
