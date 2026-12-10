@@ -80,6 +80,12 @@ function explain(error: unknown, path: string): never {
   throw error;
 }
 
+/** Content as bytes: a string's UTF-8, else the bytes themselves as a Buffer, never copied. */
+function bytesOf(content: string | Uint8Array): Buffer {
+  if (typeof content === 'string') return Buffer.from(content, 'utf8');
+  return Buffer.isBuffer(content) ? content : Buffer.from(content.buffer, content.byteOffset, content.byteLength);
+}
+
 /**
  * `taskProblem` for a task file just written: why it doesn't read cleanly as a task (contracts/
  * tasks-api.md, "Checking before saving"), so the agent fixes its slip in the same run.
@@ -114,6 +120,12 @@ export class WorkspaceFiles {
 
   /** Hears a restore, for a run's "Done · Undo" line (`action.done`). Set by the MCP controller for runs. */
   onDone: ActionNotice | null = null;
+
+  /**
+   * Whose base64 transfers these are, for their limit (file-bytes.ts, `transfers`): the API key,
+   * which is a run's own for a run token. Set by the MCP controller.
+   */
+  transferKey = 'anonymous';
 
   constructor(private readonly storage: StorageSession) {}
 
@@ -166,7 +178,9 @@ export class WorkspaceFiles {
     });
     // The type the file was saved with, else what storage answered with.
     const meta = this.meta(node, content.version ?? wanted.version, content.bytes.length, wanted.mediaType ?? content.mediaType);
-    return { ...meta, ...(links ? urlOf(node, links) : {}), contentBase64: Buffer.from(content.bytes).toString('base64') };
+    // Encoded straight from the bytes storage gave, never copied first.
+    const bytes = Buffer.from(content.bytes.buffer, content.bytes.byteOffset, content.bytes.byteLength);
+    return { ...meta, ...(links ? urlOf(node, links) : {}), contentBase64: bytes.toString('base64') };
   }
 
   /** read_file's answer for a file: its details, and its text, its image or a note. */
@@ -252,7 +266,8 @@ export class WorkspaceFiles {
         iconKept = kept.kept;
       }
     }
-    const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
+    // Bytes as they came (a view, never a copy), or the text's.
+    const bytes = text !== null ? Buffer.from(text, 'utf8') : bytesOf(input.content);
     const iconNote = iconKept ? { note: ICON_KEPT_NOTE } : {};
 
     if (existing) {

@@ -864,6 +864,8 @@ export class McpController {
       : new WorkspaceFiles(session);
     // Files' and folders' pages in the app, as `url` in listings, reads and writes.
     if (links) files.links = links;
+    // Base64 transfers run a few at a time for each key, a run's token being its own (file-bytes.ts).
+    files.transferKey = actor.apiKey!.id;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
     if (record) files.seesImages = seesImages(record.model);
     // A run's restore says so in the run, with Undo ("Done · Undo", contracts/agent-runs.md, "Events").

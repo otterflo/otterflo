@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { approvalDetails, approvalTitle, deleteChatCard, MAX_INPUT_BYTES, redactInput } from '../approval-text.js';
 
@@ -104,12 +105,27 @@ describe('approval input', () => {
   });
 });
 
-describe('a binary file on a card', () => {
-  it('shows its size, never its bytes, so the card is never cut', async () => {
+describe('a file sent as base64 on a card', () => {
+  it('shows binary bytes by their name, size, type and a short hash, never the bytes, so the card is never cut', async () => {
     const { redactInput } = await import('../approval-text.js');
-    const bytes = Buffer.alloc(3 * 1024 * 1024, 1);
-    const input = redactInput({ path: '/General/reports/chart.png', contentBase64: bytes.toString('base64'), baseVersion: 2 });
-    expect(input).toEqual({ path: '/General/reports/chart.png', contentBase64: '[a binary file of 3.0 MB]', baseVersion: 2 });
-    expect(redactInput({ path: '/General/a.png', contentBase64: 'eA==' })).toEqual({ path: '/General/a.png', contentBase64: '[a binary file of 1 KB]' });
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(3 * 1024 * 1024, 1)]);
+    const hash = createHash('sha256').update(png).digest('hex').slice(0, 12);
+    const input = redactInput({ path: '/General/reports/chart.png', contentBase64: png.toString('base64'), baseVersion: 2 });
+    expect(input).toEqual({ path: '/General/reports/chart.png', contentBase64: `[a binary file: chart.png, 3.0 MB, image/png, sha256 ${hash}]`, baseVersion: 2 });
+    expect(input.inputTruncated).toBeUndefined();
+  });
+
+  it('shows text sent as base64 as text, cut as text is, so a card for more than it shows is never allowed unseen', async () => {
+    const { redactInput } = await import('../approval-text.js');
+    // What a person must read before they allow it: the text, as if it came as content.
+    const notes = '# Launch notes\n\nShip on Friday.\n';
+    expect(redactInput({ path: '/Marketing/notes.md', contentBase64: Buffer.from(notes).toString('base64') })).toEqual({ path: '/Marketing/notes.md', content: notes });
+    // Too long to show whole: cut, and marked so the card offers no Allow.
+    const long = 'Plan line.\n'.repeat(20_000);
+    const cut = redactInput({ path: '/Marketing/plan.md', contentBase64: Buffer.from(long).toString('base64') });
+    expect(cut.inputTruncated).toBe(true);
+    expect(typeof cut.content).toBe('string');
+    expect((cut.content as string).length).toBeLessThan(long.length);
+    expect(cut.contentBase64).toBeUndefined();
   });
 });

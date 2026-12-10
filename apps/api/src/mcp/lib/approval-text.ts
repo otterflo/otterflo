@@ -3,7 +3,9 @@
 // secrets removed. The runner words the cards it makes the same way, and the built-in agent
 // redacts its steps' input the same way (apps/agent/src/redact.ts). Everything here is stored in run events,
 // so it goes through safe-text: Postgres refuses NUL and half an emoji. Framework-free.
+import { createHash } from 'node:crypto';
 import { clipText, safeText } from '../../common/lib/safe-text.js';
+import { base64MediaType, isUtf8Text, sizeWords } from './file-bytes.js';
 
 type Args = Record<string, unknown>;
 
@@ -174,7 +176,8 @@ function clean(value: unknown, depth: number, limit: number, cut: { any: boolean
   return Object.fromEntries(
     entries
       .slice(0, MAX_KEYS)
-      .map(([key, item]) => [safeText(key), SECRET_KEY.test(key) ? '[removed]' : key === BASE64_KEY && typeof item === 'string' ? base64Summary(item) : clean(item, depth + 1, limit, cut)]),
+      // A top-level file is shown already (withFileShown); one deeper, by its size.
+      .map(([key, item]) => [safeText(key), SECRET_KEY.test(key) ? '[removed]' : key === BASE64_KEY && typeof item === 'string' && depth > 0 ? base64Summary(item) : clean(item, depth + 1, limit, cut)]),
   );
 }
 
@@ -182,8 +185,30 @@ function clean(value: unknown, depth: number, limit: number, cut: { any: boolean
 const BASE64_KEY = 'contentBase64';
 
 /**
- * A file sent as base64, as a card and a step show it: its size, never its bytes, so a card for a
- * binary file is never cut (and so never refused for showing only part of its input).
+ * A call's input as a card shows it, a file sent as base64 included (contracts/agent-runs.md,
+ * "Files as base64"). Text, which is what write_file writes it as, is shown as `content` and cut as
+ * text is, so a card for more than it shows can't be allowed unseen. Other bytes are shown by
+ * their name, size, type and a short hash: there is nothing to read in them.
+ */
+function withFileShown(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const { [BASE64_KEY]: base64, ...rest } = input as Record<string, unknown>;
+  if (typeof base64 !== 'string') return input;
+  const bytes = Buffer.from(base64, 'base64');
+  if (isUtf8Text(bytes)) return { ...rest, content: bytes.toString('utf8') };
+  return { ...rest, [BASE64_KEY]: binarySummary(typeof rest.path === 'string' ? rest.path : null, bytes) };
+}
+
+/** "[a binary file: chart.png, 3.0 MB, image/png, sha256 1a2b3c4d5e6f]". */
+export function binarySummary(path: string | null, bytes: Uint8Array): string {
+  const name = path?.split('/').filter(Boolean).pop() ?? null;
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+  return `[a binary file: ${name ? `${name}, ` : ''}${sizeWords(bytes.length)}, ${base64MediaType(name ?? '', bytes)}, sha256 ${hash}]`;
+}
+
+/**
+ * A file sent as base64 deeper in an input than a card reads it: its size, never its bytes, so a
+ * card for one is never cut.
  */
 function base64Summary(value: string): string {
   const compact = value.replace(/\s+/g, '');
@@ -206,7 +231,8 @@ const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= MAX
  * rest as fits in MAX_INPUT_BYTES of JSON. When anything was cut it carries `inputTruncated:
  * true`, so a card can say the person isn't seeing everything, or refuse to allow it.
  */
-export function redactInput(input: unknown): Record<string, unknown> {
+export function redactInput(given: unknown): Record<string, unknown> {
+  const input = withFileShown(given);
   const whole = redactedWithin(input, MAX_INPUT_BYTES);
   if (fits(whole)) return whole;
   // Cut long strings to the longest length that still fits.
