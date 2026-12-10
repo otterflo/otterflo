@@ -10,7 +10,7 @@
 use crate::price_file::{self, PriceFile};
 pub use crate::price_file::{
     CacheWrites, ImageModelPrice, ImageRates, ImageTokens, LongContext, ModelPrice, PriceChange,
-    WebSearches,
+    TranscriptionModelPrice, WebSearches,
 };
 use crate::pricing::{CACHE_WRITE_1H, Rates};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,34 @@ impl ModelPrice {
             Some(tier) if input_tokens > tier.over => tier.rates,
             _ => rates,
         }
+    }
+}
+
+/// The table's price for a transcription model, `<provider>/<model>` (contracts/product-api.md,
+/// "Dictation"). None: the table has no price for it.
+pub fn transcription_model(
+    provider: &str,
+    model: &str,
+) -> Option<&'static TranscriptionModelPrice> {
+    FILE.transcription_models
+        .iter()
+        .find(|price| price.provider == provider && price.id == model)
+}
+
+impl TranscriptionModelPrice {
+    /// What `seconds` of audio cost, in US dollars: its minutes at the model's price, unrounded
+    /// (packages/model-prices/cases.json, `transcription`). No audio, or less than none, costs nothing.
+    pub fn dollars(&self, seconds: f64) -> f64 {
+        if seconds.is_finite() && seconds > 0.0 {
+            seconds / 60.0 * self.dollars_per_minute
+        } else {
+            0.0
+        }
+    }
+
+    /// The same, in cents, as the ledger counts.
+    pub fn cents(&self, seconds: f64) -> f64 {
+        self.dollars(seconds) * 100.0
     }
 }
 
@@ -202,6 +230,18 @@ mod tests {
     #[derive(Deserialize)]
     struct Cases {
         prices: Vec<PriceCase>,
+        transcription: Vec<TranscriptionCase>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TranscriptionCase {
+        name: String,
+        provider: String,
+        model: String,
+        seconds: f64,
+        dollars_per_minute: Option<f64>,
+        cents: Option<f64>,
     }
 
     #[derive(Deserialize)]
@@ -334,6 +374,34 @@ mod tests {
         }
     }
 
+    /// The cases the API's tests read too (apps/api/src/dictation/lib/__tests__/transcription.spec.ts).
+    #[test]
+    fn prices_transcriptions_as_the_shared_cases_say() {
+        let cases: Cases =
+            serde_json::from_str(include_str!("../../../packages/model-prices/cases.json"))
+                .unwrap();
+        assert!(cases.transcription.len() >= 3);
+        for case in &cases.transcription {
+            let price = transcription_model(&case.provider, &case.model);
+            assert_eq!(
+                price.map(|p| p.dollars_per_minute),
+                case.dollars_per_minute,
+                "{}",
+                case.name
+            );
+            let cents = price.map(|p| p.cents(case.seconds));
+            assert!(
+                same_cents(cents, case.cents),
+                "{}: cents {cents:?}",
+                case.name
+            );
+        }
+        // Nothing for no audio, or for a length that isn't one.
+        let price = transcription_model("openai", "gpt-transcribe").unwrap();
+        assert_eq!(price.cents(-5.0), 0.0);
+        assert_eq!(price.cents(f64::NAN), 0.0);
+    }
+
     #[test]
     fn reads_the_price_file() {
         let file = file();
@@ -349,6 +417,10 @@ mod tests {
         assert!(model("anthropic", "claude-sonnet-5-5").is_some_and(|m| m.images));
         assert!(model("openai-compatible", "llama3.3:70b").is_none());
         assert_eq!(file.image_models.len(), 2);
+        assert!(transcription_model("openai", "gpt-transcribe").is_some());
+        // Transcription models aren't run models, nor the other way round.
+        assert!(model("openai", "gpt-transcribe").is_none());
+        assert!(transcription_model("openai", "gpt-6-luna").is_none());
     }
 
     #[test]
@@ -371,6 +443,22 @@ mod tests {
         );
         assert!(
             problems.contains("anthropic/claude-sonnet-5-5 is in models twice"),
+            "{problems}"
+        );
+        let mut transcription: serde_json::Value = serde_json::from_str(text).unwrap();
+        transcription["transcriptionModels"][0]["dollarsPerMinute"] = serde_json::json!(-0.01);
+        let twice = transcription["transcriptionModels"][0].clone();
+        transcription["transcriptionModels"]
+            .as_array_mut()
+            .unwrap()
+            .push(twice);
+        let problems = price_file::parse(&transcription.to_string()).unwrap_err();
+        assert!(
+            problems.contains("openai/gpt-transcribe: dollarsPerMinute is -0.01"),
+            "{problems}"
+        );
+        assert!(
+            problems.contains("openai/gpt-transcribe is in transcriptionModels twice"),
             "{problems}"
         );
         // A field it doesn't know, or a tier left out of a change, doesn't read at all.

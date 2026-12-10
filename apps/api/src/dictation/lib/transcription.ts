@@ -1,5 +1,6 @@
 // Dictation's transcription model, its price and what a recording costs (contracts/product-api.md,
 // "Dictation"; contracts/spend.md, "Dictation"). Framework-free.
+import PRICES from '@otterflo/model-prices';
 import type { RunModel } from '../../runs/lib/run-types.js';
 
 /**
@@ -17,25 +18,21 @@ export const DICTATION_LIMITS = {
 } as const;
 
 /**
- * Transcription prices in US dollars per minute of audio, by `<provider>/<model id>`: OpenAI bills
- * gpt-transcribe by the audio's length ($0.0045 a minute, https://developers.openai.com/api/docs/pricing,
- * "Transcription", read 2026-12-10).
- *
- * TODO(#136): move this into the shared price table, packages/model-prices/prices.json (with its
- * cases), once that package is on main, and read it from there.
+ * A transcription model's price, US dollars per minute of audio; null when it has none. Otterflo's
+ * price table has it (packages/model-prices/prices.json, `transcriptionModels`): gpt-transcribe at
+ * $0.0045 a minute, as OpenAI bills it, by the audio's length (https://developers.openai.com/api/docs/pricing,
+ * "Transcription", read 2026-12-10). The model proxy crate reads the same table, for Otterflo Cloud's gateway.
  */
-export const TRANSCRIPTION_PRICES: Readonly<Record<string, { dollarsPerMinute: number; checked: string }>> = {
-  'openai/gpt-transcribe': { dollarsPerMinute: 0.0045, checked: '2026-12-10' },
-};
-
-/** A transcription model's price, US dollars per minute of audio; null when it has none. */
 export function transcriptionRate(model: RunModel): number | null {
-  return TRANSCRIPTION_PRICES[`${model.provider}/${model.id}`]?.dollarsPerMinute ?? null;
+  return PRICES.transcriptionModels.find((price) => price.provider === model.provider && price.id === model.id)?.dollarsPerMinute ?? null;
 }
 
-/** What `seconds` of audio cost at `dollarsPerMinute`, in cents. */
+/**
+ * What `seconds` of audio cost at `dollarsPerMinute`, in cents, unrounded, as the crate counts them
+ * (packages/model-prices/cases.json, `transcription`). No audio, or a length that isn't one, costs nothing.
+ */
 export function secondsCents(dollarsPerMinute: number, seconds: number): number {
-  return (Math.max(0, seconds) / 60) * dollarsPerMinute * 100;
+  return Number.isFinite(seconds) && seconds > 0 ? (seconds / 60) * dollarsPerMinute * 100 : 0;
 }
 
 /** A recording's worst case, in cents: the longest one there may be, ten minutes. 0 when unpriced. */

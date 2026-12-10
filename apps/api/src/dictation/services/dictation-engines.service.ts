@@ -68,7 +68,9 @@ export class DictationEnginesService {
     if (!model) return null;
     if ((await this.providers.cloud.state()).block) return null;
     if (!(await this.users.exists({ where: { id: userId, emailVerified: true } }))) return null;
-    return { kind: 'cloud', label: 'Otterflo Cloud', model: { provider: model.provider, id: model.id }, rate: model.prices.perMinute };
+    const served = { provider: model.provider, id: model.id };
+    // The gateway counts with Otterflo's price table, through the model proxy crate; the cloud's list price for a model the table lacks.
+    return { kind: 'cloud', label: 'Otterflo Cloud', model: served, rate: transcriptionRate(served) ?? model.prices.perMinute };
   }
 
   /** The gateway said Otterflo Cloud's dictation isn't set up (or its key was refused): off here for ten minutes. */

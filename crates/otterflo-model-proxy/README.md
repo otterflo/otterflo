@@ -15,12 +15,12 @@ License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
 | `src/usage.rs` | `UsageReader`: token counts from plain and streamed answers (Anthropic, Chat Completions, Responses), and whether the final counts were seen |
 | `src/stream.rs` | `Metered`: an answer streamed through unchanged and settled once (end, break, hang-up); `charge`: a call without final counts counts at its worst case |
 | `src/pricing.rs` | `StepUsage`, `Rates`, a call's cost at given rates, and its worst case before it goes out; the cache-write multipliers, from the price file |
-| `src/prices.rs` | Otterflo's price table: a model's rates by day and call size (dated changes, long-context tiers), web search prices, the worst case's cache write, and the prices a run brings (`CustomPrice`: a workspace's, or Otterflo Cloud's over the table, with its tier) |
+| `src/prices.rs` | Otterflo's price table: a model's rates by day and call size (dated changes, long-context tiers), web search prices, the worst case's cache write, the prices a run brings (`CustomPrice`: a workspace's, or Otterflo Cloud's over the table, with its tier), and transcription models' price a minute of audio (`transcription_model`, which the gateway's dictation route counts with) |
 | `src/price_file.rs`, `build.rs` | The price file's shape and its checks. The build script runs them before the crate compiles, so a file that fails them fails the build, and writes the cache-write constants |
 
 ## Tests
 
-`cargo test -p otterflo-model-proxy`, the shared cases in `packages/model-prices/cases.json` included (prices, worst cases and usage reading; the product API runs them too). The runner's model proxy tests (`cargo test -p otterflo-runner`) run the whole proxy over HTTP against a scripted provider.
+`cargo test -p otterflo-model-proxy`, the shared cases in `packages/model-prices/cases.json` included (prices, worst cases, usage reading and transcription; the product API runs them too). The runner's model proxy tests (`cargo test -p otterflo-runner`) run the whole proxy over HTTP against a scripted provider.
 
 ## Users outside this repository
 

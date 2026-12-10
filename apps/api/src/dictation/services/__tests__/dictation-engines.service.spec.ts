@@ -75,9 +75,14 @@ describe('which engine transcribes a recording (contracts/product-api.md, "Dicta
     expect(await engines({ rows: [{ ...openai(), provider: 'anthropic' }], cloud: { transcription: FAKE_CLOUD_TRANSCRIPTION_MODELS } }).engineFor('w', 'u')).toBeNull();
   });
 
-  it("uses Otterflo Cloud's transcription model for a workspace with none, at the cloud's price", async () => {
+  it("uses Otterflo Cloud's transcription model for a workspace with none, at the price table's rate, as the gateway counts it", async () => {
     const engine = await engines({ cloud: { transcription: FAKE_CLOUD_TRANSCRIPTION_MODELS } }).engineFor('w', 'u');
     expect(engine).toEqual({ kind: 'cloud', label: 'Otterflo Cloud', model: { provider: 'openai', id: 'gpt-transcribe' }, rate: 0.0045 });
+    // The table's rate over the list's; the list's for a model the table lacks.
+    const dearer = await engines({ cloud: { transcription: [{ id: 'gpt-transcribe', provider: 'openai', name: 'GPT Transcribe', prices: { perMinute: 0.009 } }] } }).engineFor('w', 'u');
+    expect(dearer).toMatchObject({ rate: 0.0045 });
+    const other = await engines({ cloud: { transcription: [{ id: 'other-transcribe', provider: 'openai', name: 'Other', prices: { perMinute: 0.002 } }] } }).engineFor('w', 'u');
+    expect(other).toMatchObject({ model: { id: 'other-transcribe' }, rate: 0.002 });
   });
 
   it("serves nothing from Otterflo Cloud without a transcription model, a list, a verified email or room in the plan", async () => {

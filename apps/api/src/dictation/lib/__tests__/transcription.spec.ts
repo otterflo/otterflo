@@ -1,5 +1,33 @@
+import { readFileSync } from 'node:fs';
+import PRICES from '@otterflo/model-prices';
 import { describe, expect, it } from 'vitest';
 import { DICTATION_LIMITS, dictationWorstCents, isTranscriptionModelId, secondsCents, TRANSCRIPTION_MODEL, transcriptionCharge, transcriptionRate } from '../transcription.js';
+
+interface TranscriptionCase {
+  name: string;
+  provider: string;
+  model: string;
+  seconds: number;
+  dollarsPerMinute: number | null;
+  cents: number | null;
+}
+
+/** The cases the model proxy crate's tests read too (crates/otterflo-model-proxy/src/prices.rs). */
+const cases = JSON.parse(readFileSync(new URL('../../../../../../packages/model-prices/cases.json', import.meta.url), 'utf8')) as { transcription: TranscriptionCase[] };
+
+describe('what a recording costs, as the shared cases say (packages/model-prices/cases.json)', () => {
+  it.each(cases.transcription.map((one) => [one.name, one] as const))('%s', (_name, one) => {
+    const rate = transcriptionRate({ provider: one.provider, id: one.model });
+    expect(rate).toBe(one.dollarsPerMinute);
+    const cents = rate === null ? null : secondsCents(rate, one.seconds);
+    if (one.cents === null) expect(cents).toBeNull();
+    else expect(cents).toBeCloseTo(one.cents, 9);
+  });
+
+  it('reads the rate from the price table, with its source day', () => {
+    expect(PRICES.transcriptionModels).toContainEqual({ provider: 'openai', id: 'gpt-transcribe', checked: '2026-12-10', dollarsPerMinute: 0.0045 });
+  });
+});
 
 describe('transcription prices', () => {
   it("prices gpt-transcribe at OpenAI's $0.0045 a minute, and nothing else", () => {
@@ -13,6 +41,7 @@ describe('transcription prices', () => {
     expect(secondsCents(0.0045, 60)).toBeCloseTo(0.45, 10);
     expect(secondsCents(0.0045, 4)).toBeCloseTo(0.03, 10);
     expect(secondsCents(0.0045, -3)).toBe(0);
+    expect(secondsCents(0.0045, Number.NaN)).toBe(0);
   });
 
   it('holds ten minutes as the worst case, and nothing for a model without a price', () => {

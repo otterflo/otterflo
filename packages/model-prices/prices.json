@@ -209,5 +209,13 @@
       "imageTokens": { "1K": 1120, "2K": 1680, "4K": 3780 },
       "maxOutputTokens": 32768
     }
+  ],
+  "transcriptionModels": [
+    {
+      "provider": "openai",
+      "id": "gpt-transcribe",
+      "checked": "2026-12-10",
+      "dollarsPerMinute": 0.0045
+    }
   ]
 }
