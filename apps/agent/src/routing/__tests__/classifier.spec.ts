@@ -62,4 +62,24 @@ describe('the decision model', () => {
     expect(unused.classify).not.toHaveBeenCalled();
     expect(await classifyMessage({ find: () => undefined }, JEV, facts, CLASSES)).toBeNull();
   });
+
+  it('gives up at its limit even when classify() ignores its signal', async () => {
+    vi.useFakeTimers();
+    try {
+      // A classify() that never settles and never looks at its signal.
+      const deaf = registryAnswering((() => new Promise<ClassifierResult>(() => undefined)) as () => Promise<ClassifierResult>);
+      const answer = classifyMessage(deaf, JEV, facts, CLASSES, { timeoutMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(4_999);
+      let settled = false;
+      void answer.then(() => (settled = true));
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await answer).toBeNull();
+      // A late answer changes nothing.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
