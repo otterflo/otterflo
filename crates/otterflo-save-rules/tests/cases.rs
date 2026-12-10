@@ -1,15 +1,15 @@
 //! The shared cases (`testdata/save-rules.json`), against the rules themselves, composed in the
 //! order every save-back applies them: names never saved, then the files only Otterflo's own
 //! tools change, then where a new file may go, then the icon line. The runner's copy mode and the
-//! workspace view run the same cases end to end, and the API's tests check its own file tools
-//! with them.
+//! workspace view run the same cases end to end, the desktop app runs each case's edit through
+//! its own check (`mac_runs/run.rs`), and the API's tests check its own file tools with them.
 
 use std::collections::BTreeMap;
 
 use otterflo_save_rules::{
-    AGENT_FOLDERS, CLAUDE_CODE_HIDDEN, NAME_NOT_ALLOWED, NEVER_SAVED, has_hidden_name, hidden_for,
-    icon, is_valid_name, kept_from_agents, kept_from_runs, never_saved, new_project_file_note,
-    placement_refusal,
+    AGENT_FOLDERS, CLAUDE_CODE_HIDDEN, HIDDEN_NOT_SAVED, NAME_NOT_ALLOWED, NEVER_SAVED,
+    has_hidden_name, hidden_for, icon, is_agent_scratch, is_valid_name, kept_from_runs,
+    never_saved, new_project_file_note, placement_refusal,
 };
 use serde::Deserialize;
 
@@ -37,7 +37,6 @@ struct Case {
     after: Option<String>,
     run: Run,
     claude_code: Option<Run>,
-    mac: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Default, Clone, PartialEq, Eq)]
@@ -152,12 +151,14 @@ fn decides_each_case_as_every_save_back_does() {
                 ..Run::default()
             }
         };
-        // A Claude Code run, in either mode, never gets or saves the names it hides; the rest
-        // goes as for any run.
-        let for_claude = if has_hidden_name(path, hidden_for("claude-code")) {
+        // A Claude Code run, in either mode, never gets or saves the names it hides, and says so
+        // but for its own files; the rest goes as for any run.
+        let for_claude = if !has_hidden_name(path, hidden_for("claude-code")) {
+            decided.clone()
+        } else if is_agent_scratch(path) {
             Run::ignored()
         } else {
-            decided.clone()
+            Run::skipped(HIDDEN_NOT_SAVED.into())
         };
         assert_eq!(decided, case.run, "{path}");
         assert_eq!(
@@ -165,13 +166,6 @@ fn decides_each_case_as_every_save_back_does() {
             case.claude_code.clone().or(Some(case.run.clone())),
             "{path}, from Claude Code"
         );
-
-        if let Some(mac) = &case.mac {
-            let memory = format!("{}/MEMORY.md", folder_of(path));
-            let asks = kept_from_agents(path)
-                || (new && new_project_file_note(path, has(&before, &memory)).is_some());
-            assert_eq!(asks, mac == "asks", "the Mac at {path}");
-        }
     }
 }
 

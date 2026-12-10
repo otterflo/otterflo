@@ -68,7 +68,7 @@ describe("an agent's write_file decides as a run's save-back does (crates/otterf
     await expect(files.checkWrite(one.path)).rejects.toThrow();
     // For the reason the run gives.
     const why = one.run.skipped!;
-    if (why.startsWith("A team's AGENTS.md") || why.startsWith("A team's CLAUDE.md")) expect(teamFileRefusal(one.path)).not.toBeNull();
+    if (/^A team's (AGENTS|CLAUDE|CLAUDE\.local)\.md /.test(why)) expect(teamFileRefusal(one.path)).not.toBeNull();
     if (why.includes('is what Otterflo remembers for')) {
       expect(isMemoryFileName(one.path.split('/').at(-1)!)).toBe(true);
       expect(await memoryFileRefusal(one.path, (folder) => isFile(`${folder}/project.md`))).not.toBeNull();

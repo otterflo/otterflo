@@ -79,6 +79,20 @@ pub fn has_hidden_name<S: AsRef<str>>(path: &str, hidden: &[S]) -> bool {
         .any(|name| hidden.iter().any(|hidden| hidden.as_ref() == name))
 }
 
+/// Why a file a run changed or made under a hidden name isn't saved: said, so the person sees
+/// it, unless it is one Claude Code writes for itself ([`is_agent_scratch`]).
+pub const HIDDEN_NOT_SAVED: &str = "A run never saves Claude Code's settings or MCP servers to the workspace: they stay in its sandbox.";
+
+/// Whether a path (a workspace path, or one relative to a run's folder) is a file Claude Code
+/// writes for itself in a project, never worth a note: its local settings
+/// (`.claude/settings.local.json`) and its worktrees (`.claude/worktrees/`).
+pub fn is_agent_scratch(path: &str) -> bool {
+    let names = names(path);
+    names.windows(2).any(|pair| {
+        pair[0] == ".claude" && (pair[1] == "settings.local.json" || pair[1] == "worktrees")
+    })
+}
+
 // --- Where a new file goes --------------------------------------------------------------------
 
 /// Why a new file at the top of the workspace isn't saved.
@@ -169,6 +183,8 @@ pub fn in_write_scope(scope: &[String], path: &str) -> bool {
 pub const TEAM_INSTRUCTIONS_NOT_SAVED: &str = "A team's AGENTS.md changes through update_instructions or Settings › Agents, so a run's change to it isn't saved.";
 /// Why a team folder's own CLAUDE.md isn't saved from a run.
 pub const TEAM_CLAUDE_MD_NOT_SAVED: &str = "A team's CLAUDE.md is instructions Claude Code follows in every run in the team, so a run's change to it isn't saved. A team's instructions change through update_instructions or Settings › Agents.";
+/// Why a team folder's own CLAUDE.local.md isn't saved from a run.
+pub const TEAM_CLAUDE_LOCAL_MD_NOT_SAVED: &str = "A team's CLAUDE.local.md is instructions Claude Code follows in every run in the team, so a run's change to it isn't saved. A team's instructions change through update_instructions or Settings › Agents.";
 
 /// Whether `path` (a workspace path) is a team folder's own AGENTS.md, `/Marketing/AGENTS.md`, in
 /// any letter case: the team's instructions for every later run, which change only through
@@ -177,22 +193,25 @@ pub fn is_team_instructions(path: &str) -> bool {
     matches!(names(path).as_slice(), [_, name] if name.eq_ignore_ascii_case("AGENTS.md"))
 }
 
-/// Whether `path` (a workspace path) is a team folder's own CLAUDE.md, `/Marketing/CLAUDE.md`, in
-/// any letter case: Claude Code reads it as instructions in every run in the team, so it is kept
-/// as a team's AGENTS.md is.
+/// Whether `path` (a workspace path) is a team folder's own CLAUDE.md or CLAUDE.local.md,
+/// `/Marketing/CLAUDE.md`, in any letter case: Claude Code reads both as instructions in every
+/// run in the team, so they are kept as a team's AGENTS.md is.
 pub fn is_team_claude_md(path: &str) -> bool {
-    matches!(names(path).as_slice(), [_, name] if name.eq_ignore_ascii_case("CLAUDE.md"))
+    matches!(names(path).as_slice(), [_, name]
+        if name.eq_ignore_ascii_case("CLAUDE.md") || name.eq_ignore_ascii_case("CLAUDE.local.md"))
 }
 
 /// What a run's save-back says of a team folder's own instructions file (its AGENTS.md, or its
-/// CLAUDE.md). None for any other file.
+/// CLAUDE.md or CLAUDE.local.md). None for any other file.
 pub fn team_file_note(path: &str) -> Option<&'static str> {
     if is_team_instructions(path) {
         Some(TEAM_INSTRUCTIONS_NOT_SAVED)
-    } else if is_team_claude_md(path) {
-        Some(TEAM_CLAUDE_MD_NOT_SAVED)
-    } else {
+    } else if !is_team_claude_md(path) {
         None
+    } else if path.to_ascii_lowercase().ends_with(".local.md") {
+        Some(TEAM_CLAUDE_LOCAL_MD_NOT_SAVED)
+    } else {
+        Some(TEAM_CLAUDE_MD_NOT_SAVED)
     }
 }
 
@@ -409,6 +428,20 @@ mod tests {
             Some(TEAM_CLAUDE_MD_NOT_SAVED)
         );
         assert_eq!(team_file_note("/Marketing/README.md"), None);
+        assert!(is_team_claude_md("/Marketing/CLAUDE.local.md"));
+        assert_eq!(
+            team_file_note("/Marketing/claude.LOCAL.md"),
+            Some(TEAM_CLAUDE_LOCAL_MD_NOT_SAVED)
+        );
+        assert_eq!(team_file_note("/Marketing/Spring/CLAUDE.local.md"), None);
+    }
+
+    #[test]
+    fn claude_codes_own_files_are_never_worth_a_note() {
+        assert!(is_agent_scratch(".claude/settings.local.json"));
+        assert!(is_agent_scratch("/Marketing/.claude/worktrees/a/README.md"));
+        assert!(!is_agent_scratch("/Marketing/.claude/settings.json"));
+        assert!(!is_agent_scratch("/Marketing/.mcp.json"));
     }
 
     #[test]

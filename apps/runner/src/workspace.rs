@@ -386,6 +386,9 @@ pub struct Listing {
     /// Files whose names are not valid UTF-8 (shown with replacement characters): storage
     /// can't hold those names, so they are not saved.
     pub unreadable: Vec<String>,
+    /// Files with a name `list_sandbox_files_noting` was asked to note in their path: listed, never
+    /// read, and not in `files`.
+    pub noted: Vec<String>,
 }
 
 /// Regular files under `workdir` with their size and SHA-256. Both listings are NUL-separated,
@@ -406,6 +409,18 @@ pub async fn list_sandbox_files_pruning(
     workdir: &str,
     exclude: &[&str],
     prune: &[String],
+) -> Result<Listing, String> {
+    list_sandbox_files_noting(sandbox, workdir, exclude, prune, &[]).await
+}
+
+/// `list_sandbox_files_pruning`, with the files that have one of `noted` in their path set apart
+/// in `noted`, unread: what save-back reports and never saves.
+pub async fn list_sandbox_files_noting(
+    sandbox: &dyn Sandbox,
+    workdir: &str,
+    exclude: &[&str],
+    prune: &[String],
+    noted: &[&str],
 ) -> Result<Listing, String> {
     let mut find = command(&["find", ".", "("]);
     if exclude.is_empty() && prune.is_empty() {
@@ -470,6 +485,7 @@ pub async fn list_sandbox_files_pruning(
             .and_then(|size| size.parse().ok())
             .unwrap_or(0);
         match std::str::from_utf8(&record[space + 1..]) {
+            Ok(path) if has_hidden_name(path, noted) => listing.noted.push(path.to_string()),
             Ok(path) => {
                 listing.files.insert(path.to_string(), (size, None));
             }
@@ -704,13 +720,9 @@ pub async fn save_back(
     limits: Limits,
     retry: Retry,
 ) -> Result<SaveResult, SaveBackError> {
-    // Never saved, and the names the run's agent never gets (`Snapshot::hidden`).
-    let exclude: Vec<&str> = DEFAULT_EXCLUDE
-        .iter()
-        .copied()
-        .chain(snapshot.hidden.iter().map(String::as_str))
-        .collect();
-    let exclude = exclude.as_slice();
+    // Never saved; and the names the run's agent never gets (`Snapshot::hidden`), listed to say so.
+    let exclude = DEFAULT_EXCLUDE;
+    let hidden: Vec<&str> = snapshot.hidden.iter().map(String::as_str).collect();
     let mut result = SaveResult::default();
     let folder = snapshot.folder.clone();
     let path_of = |relative: &str| join(&folder, relative);
@@ -718,18 +730,33 @@ pub async fn save_back(
     let excluded = |relative: &str| {
         relative
             .split('/')
-            .any(|segment| exclude.contains(&segment))
+            .any(|segment| exclude.contains(&segment) || hidden.contains(&segment))
             || in_git_path(relative, &git_paths)
     };
 
     freeze_sandbox(sandbox).await;
-    let mut listing =
-        list_sandbox_files_pruning(sandbox, &snapshot.workdir, exclude, &snapshot.git_paths)
-            .await
-            .map_err(|message| SaveBackError {
-                message,
-                partial: SaveResult::default(),
-            })?;
+    let mut listing = list_sandbox_files_noting(
+        sandbox,
+        &snapshot.workdir,
+        &exclude,
+        &snapshot.git_paths,
+        &hidden,
+    )
+    .await
+    .map_err(|message| SaveBackError {
+        message,
+        partial: SaveResult::default(),
+    })?;
+    // Claude Code's settings and MCP servers the agent changed or made: never saved, and said,
+    // but for the files Claude Code writes for itself.
+    for relative in &listing.noted {
+        if !in_git_path(relative, &git_paths) && !otterflo_save_rules::is_agent_scratch(relative) {
+            result.skipped.push((
+                path_of(relative),
+                otterflo_save_rules::HIDDEN_NOT_SAVED.into(),
+            ));
+        }
+    }
     // Git owns what is in a repo checkout: it leaves as commits, never as versions.
     listing
         .files
@@ -1110,7 +1137,9 @@ pub async fn save_back(
         result.saved.push(path);
     }
 
-    // New files go one at a time, so parent folders are created once.
+    // New files go one at a time, so parent folders are created once. The folder storage writes
+    // each into, as storage spells it, by the folder the agent named.
+    let mut stored_folders: HashMap<String, String> = HashMap::new();
     for relative in to_add {
         if fatal.is_some() {
             break;
@@ -1120,6 +1149,27 @@ pub async fn save_back(
         let name = basename(&relative).to_string();
         let outcome = async {
             let parent_id = ensure_folder(storage, snapshot, &parent, retry).await?;
+            // Storage takes another spelling of a folder's name for the same folder: a new file in
+            // `spring launch/` lands in `Spring launch/`. What that folder holds decides.
+            let named = dirname(&path).to_string();
+            let stored = match stored_folders.get(&named) {
+                Some(stored) => stored.clone(),
+                None => {
+                    let stored = with_retries(retry, || storage.resolve(&named))
+                        .await
+                        .map_err(storage_failure)?
+                        .map_or_else(|| named.clone(), |node| node.path);
+                    stored_folders.insert(named.clone(), stored.clone());
+                    stored
+                }
+            };
+            if stored != named
+                && let Some(why) =
+                    rules_in_stored_folder(storage, retry, &path, &stored, holds_project(&named))
+                        .await?
+            {
+                return Err(Failure::Skipped(why));
+            }
             let mut data = read(&relative).await.map_err(sandbox_failure)?;
             let written = sha256(&data);
             // A new task file or project.md never brings an icon line.
@@ -1187,6 +1237,39 @@ pub async fn save_back(
         }),
         None => Ok(result),
     }
+}
+
+/// The rules again for a new file at `path` (as the run spells it) that storage writes into
+/// `stored_folder`, a folder spelled otherwise: what that folder holds decides whether the file is
+/// what Otterflo remembers, or a project.md that would make a MEMORY.md a project's
+/// (`run_project`: the run's own copy holds a project.md beside it). The words name `path`, as
+/// the rules' first look would have.
+async fn rules_in_stored_folder(
+    storage: &StorageClient,
+    retry: Retry,
+    path: &str,
+    stored_folder: &str,
+    run_project: bool,
+) -> Result<Option<String>, Failure> {
+    let holds = |name: &str| {
+        let at = format!("{stored_folder}/{name}");
+        async move {
+            with_retries(retry, || storage.resolve(&at))
+                .await
+                .map(|node| node.is_some_and(|node| node.kind == "file"))
+                .map_err(storage_failure)
+        }
+    };
+    let name = basename(path);
+    let project = otterflo_save_rules::is_memory_file_name(name)
+        && (run_project || holds("project.md").await?);
+    if let Some(note) = kept_from_runs(path, |_| project) {
+        return Ok(Some(note));
+    }
+    if name.eq_ignore_ascii_case("project.md") {
+        return Ok(new_project_file_note(path, holds("MEMORY.md").await?));
+    }
+    Ok(None)
 }
 
 /// Renames a file, and its folders whose old spelling is gone from the sandbox, to the agent's
@@ -2892,6 +2975,67 @@ mod tests {
         assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
     }
 
+    /// When storage writes a new file into a folder the run named in another spelling, what that
+    /// folder holds decides, and the words name the file as the run did.
+    #[tokio::test]
+    async fn judges_a_new_file_by_the_folder_storage_writes_it_into() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file(
+                "/Marketing/projects/Autumn sale/project.md",
+                "---\nname: Autumn sale\n---\n",
+            );
+            s.add_file("/Marketing/Interviews/MEMORY.md", "- Notes.\n");
+            s.add_file("/Marketing/Drafts/plan.md", "# Plan");
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let judged = |path: &'static str, stored: &'static str, run_project: bool| {
+            let client = &client;
+            async move {
+                rules_in_stored_folder(client, FAST, path, stored, run_project)
+                    .await
+                    .ok()
+                    .flatten()
+            }
+        };
+        assert_eq!(
+            judged(
+                "/Marketing/projects/autumn sale/MEMORY.md",
+                "/Marketing/projects/Autumn sale",
+                false
+            )
+            .await
+            .as_deref(),
+            Some(
+                "/Marketing/projects/autumn sale/MEMORY.md is what Otterflo remembers for autumn sale. Suggest a change with remember: a run's change to it isn't saved."
+            )
+        );
+        assert!(
+            judged(
+                "/Marketing/interviews/project.md",
+                "/Marketing/Interviews",
+                false
+            )
+            .await
+            .unwrap()
+            .starts_with("/Marketing/interviews holds a MEMORY.md")
+        );
+        // The run's own project.md beside it counts; a plain folder holds no memory.
+        assert!(
+            judged("/Marketing/drafts/MEMORY.md", "/Marketing/Drafts", true)
+                .await
+                .is_some()
+        );
+        assert_eq!(
+            judged("/Marketing/drafts/MEMORY.md", "/Marketing/Drafts", false).await,
+            None
+        );
+        assert_eq!(
+            judged("/Marketing/drafts/notes.md", "/Marketing/Drafts", false).await,
+            None
+        );
+    }
+
     /// Claude Code's sandbox never gets its settings or MCP servers from the workspace, wherever
     /// they are, nor saves its own: the names `otterflo_save_rules::hidden_for` gives, compared
     /// exactly, as the workspace view hides them. Another agent's copy has them.
@@ -2937,15 +3081,20 @@ mod tests {
         );
         assert_eq!(snapshot.hidden, [".claude", ".mcp.json"]);
 
-        // What the agent writes there is never saved, nor reported.
+        // What the agent writes there is never saved, and said, but for Claude Code's own local
+        // settings.
         sandbox.put(".claude/settings.local.json", "{\"permissions\": {}}");
         sandbox.put(".mcp.json", "{\"mcpServers\": {\"x\": {}}}");
         sandbox.put("plan.md", "# Plan, done");
         let result = saved(&client, &sandbox, &mut snapshot).await;
         assert_eq!(result.saved, ["/Marketing/plan.md"]);
-        assert!(
-            result.created.is_empty() && result.skipped.is_empty(),
-            "{result:?}"
+        assert!(result.created.is_empty(), "{result:?}");
+        assert_eq!(
+            result.skipped,
+            [(
+                "/Marketing/.mcp.json".to_string(),
+                otterflo_save_rules::HIDDEN_NOT_SAVED.to_string()
+            )]
         );
         assert!(result.deleted.is_empty(), "{result:?}");
         storage.with(|s| {

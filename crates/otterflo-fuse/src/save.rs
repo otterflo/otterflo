@@ -13,14 +13,15 @@
 //! team's AGENTS.md, what Otterflo remembers, and a new project.md beside a MEMORY.md stay as
 //! storage has them, said why; and an `icon:` line is kept as people set it, said in `notes`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use otterflo_chunk::Hash;
 use otterflo_save_rules::{
-    Budget, icon, kept_from_runs, larger_than, new_project_file_note, placement_refusal,
+    Budget, HIDDEN_NOT_SAVED, has_hidden_name, icon, is_agent_scratch, is_memory_file_name,
+    kept_from_runs, larger_than, new_project_file_note, placement_refusal,
 };
-use otterflo_sync::{Node, SaveContent, SaveOutcome, SaveTarget, SyncError};
+use otterflo_sync::{Node, NodeKind, SaveContent, SaveOutcome, SaveTarget, SyncError};
 use serde::Serialize;
 
 use crate::error::ViewError;
@@ -135,10 +136,14 @@ fn failure_of(err: SyncError) -> Failure {
 
 impl View {
     fn excluded(&self, path: &str) -> bool {
-        path.split('/').any(|segment| {
-            self.config.never_saved.iter().any(|n| n == segment)
-                || self.config.hidden.iter().any(|n| n == segment)
-        })
+        self.never_saved(path) || has_hidden_name(path, &self.config.hidden)
+    }
+
+    /// Whether a path has a name never saved in it (build output, git's folder): left out
+    /// without a word.
+    fn never_saved(&self, path: &str) -> bool {
+        path.split('/')
+            .any(|segment| self.config.never_saved.iter().any(|n| n == segment))
     }
 
     fn plan(&self) -> Plan {
@@ -164,7 +169,15 @@ impl View {
             let Some(path) = tree.path_of(ino) else {
                 continue;
             };
-            if self.excluded(&path) {
+            if self.never_saved(&path) {
+                continue;
+            }
+            // What the agent never gets from storage (Claude Code's settings and MCP servers) is
+            // never saved, and said, but for the files Claude Code writes for itself.
+            if has_hidden_name(&path, &self.config.hidden) {
+                if !is_agent_scratch(&path) {
+                    plan.skipped.push((path, HIDDEN_NOT_SAVED.into()));
+                }
                 continue;
             }
             // Refused at the change already; kept out here too (`contracts/workspace-view.md`,
@@ -399,8 +412,11 @@ impl View {
             }
         }
         if result.error.is_none() {
+            // The folder storage writes each new file into, as storage spells it, by the folder
+            // the agent named.
+            let mut stored_folders: HashMap<String, String> = HashMap::new();
             for item in &to_create {
-                match self.save_created(item).await {
+                match self.save_created(item, &mut stored_folders).await {
                     Ok(kept) => {
                         if kept {
                             icons_kept.push(item.path.clone());
@@ -482,8 +498,35 @@ impl View {
     }
 
     /// Saves a new file into its folder. Ok(true): an icon line it brought was dropped.
-    async fn save_created(&self, item: &Planned) -> Result<bool, Failure> {
+    async fn save_created(
+        &self,
+        item: &Planned,
+        stored_folders: &mut HashMap<String, String>,
+    ) -> Result<bool, Failure> {
         let parent_id = self.folder_id(item.parent).await?;
+        // Storage takes another spelling of a folder's name for the same folder: a new file in
+        // `spring launch/` lands in `Spring launch/`. What that folder holds decides.
+        let named = parent_path(&item.path).to_string();
+        let stored = match stored_folders.get(&named) {
+            Some(stored) => stored.clone(),
+            None => {
+                let stored = self
+                    .engine
+                    .node_at(&named)
+                    .await
+                    .map_err(failure_of)?
+                    .map(|node| node.path)
+                    .filter(|path| !path.is_empty())
+                    .unwrap_or_else(|| named.clone());
+                stored_folders.insert(named.clone(), stored.clone());
+                stored
+            }
+        };
+        if stored != named
+            && let Some(why) = self.rules_in_stored_folder(item, &stored).await?
+        {
+            return Err(Failure::Skipped(why));
+        }
         let target = SaveTarget::New {
             parent_id,
             name: item.name.clone(),
@@ -521,6 +564,41 @@ impl View {
                 "Storage answered as if it were an existing file.".into(),
             )),
         }
+    }
+
+    /// The rules again for a new file that storage writes into `stored_folder`, a folder spelled
+    /// otherwise than the one the run named: what that folder holds decides whether the file is
+    /// what Otterflo remembers, or a project.md that would make a MEMORY.md a project's. The
+    /// words name the file as the run did, as the rules' first look would have.
+    async fn rules_in_stored_folder(
+        &self,
+        item: &Planned,
+        stored_folder: &str,
+    ) -> Result<Option<String>, Failure> {
+        let stored = |name: &str| {
+            let at = join(stored_folder, name);
+            async move {
+                self.engine
+                    .node_at(&at)
+                    .await
+                    .map(|node| node.is_some_and(|node| node.kind == NodeKind::File))
+                    .map_err(failure_of)
+            }
+        };
+        let memory = is_memory_file_name(&item.name);
+        // The run's own project.md beside it counts, as in the plan.
+        let drafted = memory && holds(&self.tree(), parent_path(&item.path), "project.md", false);
+        let project = memory && (drafted || stored("project.md").await?);
+        if let Some(note) = kept_from_runs(&item.path, |_| project) {
+            return Ok(Some(note));
+        }
+        if item.name.eq_ignore_ascii_case("project.md") {
+            return Ok(new_project_file_note(
+                &item.path,
+                stored("MEMORY.md").await?,
+            ));
+        }
+        Ok(None)
     }
 
     /// Whether a planned change holds what its base version holds.

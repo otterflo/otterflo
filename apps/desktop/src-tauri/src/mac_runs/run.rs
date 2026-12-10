@@ -701,10 +701,22 @@ fn makes_memory_a_projects(resolved: &Path, workspace: &str) -> bool {
     if !project_md || resolved.exists() {
         return false;
     }
-    let memory_beside = resolved
-        .parent()
-        .and_then(|folder| std::fs::read_dir(folder).ok())
-        .is_some_and(|entries| entries.flatten().any(|entry| entry.file_name().to_str().is_some_and(otterflo_save_rules::is_memory_file_name)));
+    let holds_memory = |folder: &Path| {
+        std::fs::read_dir(folder).is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name().to_str().is_some_and(otterflo_save_rules::is_memory_file_name)))
+    };
+    // The workspace takes a folder named in another case for the same folder, whatever this
+    // computer's disk does: `research/` is `Research/`.
+    let memory_beside = resolved.parent().is_some_and(|folder| {
+        holds_memory(folder)
+            || match (folder.parent(), folder.file_name().and_then(|name| name.to_str())) {
+                (Some(above), Some(name)) => std::fs::read_dir(above).is_ok_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        entry.file_name().to_str().is_some_and(|other| other != name && other.eq_ignore_ascii_case(name)) && holds_memory(&entry.path())
+                    })
+                }),
+                _ => false,
+            }
+    });
     otterflo_save_rules::new_project_file_note(workspace, memory_beside).is_some()
 }
 
@@ -3394,6 +3406,41 @@ pub mod tests {
         assert_eq!(RunSpec::from_context(&context, "l", "Alex’s Mac").unwrap().drive_edits, None);
     }
 
+    /// The shared cases (`crates/otterflo-save-rules/testdata/save-rules.json`), through this app's
+    /// own check of where an edit lands: an agent's edit asks (`EditPlace::Elsewhere`, the run's
+    /// `edit` rule) where each case's `mac` says `asks`, and runs as a drive edit where it says
+    /// `runs`. The drive holds the workspace before the run, as the cases have it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn drive_edits_ask_as_the_shared_cases_say() {
+        let file: Value = serde_json::from_str(include_str!("../../../../../crates/otterflo-save-rules/testdata/save-rules.json")).unwrap();
+        let (h, _fake, _read, _write) = harness_with(spec(json!({ "edit": "ask", "read": "allowed" }), 30.0));
+        let root = std::fs::canonicalize(h.root.path()).unwrap();
+        let put = |path: &str, text: &str| {
+            let at = root.join(&path[1..]);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        };
+        for (path, text) in file["workspace"].as_object().unwrap() {
+            put(path, text.as_str().unwrap());
+        }
+        let cases = file["cases"].as_array().unwrap();
+        for case in cases {
+            if let Some(text) = case["before"].as_str() {
+                put(case["path"].as_str().unwrap(), text);
+            }
+        }
+        let mut checked = 0;
+        for case in cases {
+            let (Some(path), Some(mac)) = (case["path"].as_str(), case["mac"].as_str()) else { continue };
+            let place = h.session.edit_place(&json!({ "kind": "edit", "locations": [{ "path": root.join(&path[1..]) }] }));
+            let expected = if mac == "asks" { EditPlace::Elsewhere } else { EditPlace::Drive };
+            assert_eq!(place, expected, "{path}");
+            checked += 1;
+        }
+        assert!(checked >= 30, "{checked} cases");
+    }
+
     /// git's own files (`.git`, anywhere) run what they say as the person the next time git does,
     /// and the drive's agent files tell agents what to do: an agent's edit there is never one of
     /// the drive's or the worktree's, which run on their own under a Mac's defaults. It asks, and
@@ -3422,8 +3469,6 @@ pub mod tests {
         assert_eq!(place(&worktree.join("login.ts")), EditPlace::Worktree);
         assert_eq!(place(&worktree.join("x/config")), EditPlace::Worktree);
         assert_eq!(place(&root.join("Development/notes.md")), EditPlace::Drive);
-        assert_eq!(place(&root.join("Development/docs/AGENTS.md")), EditPlace::Drive, "not a team's own");
-        assert_eq!(place(&root.join("Development/docs/CLAUDE.md")), EditPlace::Drive, "not a team's own");
         assert_eq!(place(&root.join("Development/.github/workflows/ci.yml")), EditPlace::Drive);
         assert_eq!(place(&root.join("Development/.gitignore")), EditPlace::Drive);
         // git's own, named or reached through a link, in any letter case.
@@ -3440,33 +3485,9 @@ pub mod tests {
         }
         assert_eq!(h.session.edit_place(&json!({ "kind": "edit", "rawInput": { "file_path": "sub/.git/config" } })), EditPlace::Elsewhere);
         assert_eq!(h.session.edit_place(&json!({ "kind": "move", "rawInput": { "source": "notes.md", "destination": "../Team/repo/.git/HEAD" } })), EditPlace::Elsewhere);
-        // The drive's agent files: a team's instructions, memories, agents' settings and skills.
-        for path in [
-            root.join("Marketing/AGENTS.md"),
-            root.join("Marketing/agents.md"),
-            root.join("MEMORY.md"),
-            root.join("Development/plans/MEMORY.md"),
-            root.join("Marketing/.claude/settings.json"),
-            root.join("Marketing/.agents/skills/launch-email/SKILL.md"),
-            root.join(".opencode/plugin/notes.ts"),
-            root.join("Development/.Claude/commands/ship.md"),
-            root.join("Marketing/.codex/config.toml"),
-            root.join("Marketing/CLAUDE.md"),
-            root.join("Marketing/claude.md"),
-            root.join("Development/site/.mcp.json"),
-        ] {
-            assert_eq!(place(&path), EditPlace::Elsewhere, "{}", path.display());
-        }
-        // A new project.md beside a MEMORY.md would make it a project's memory; a project's own,
-        // and one in a folder without a MEMORY.md, are plain edits.
-        std::fs::create_dir_all(root.join("Marketing/Research")).unwrap();
-        std::fs::write(root.join("Marketing/Research/MEMORY.md"), "- Notes.\n").unwrap();
-        std::fs::create_dir_all(root.join("Marketing/Spring launch")).unwrap();
-        std::fs::write(root.join("Marketing/Spring launch/MEMORY.md"), "- Notes.\n").unwrap();
-        std::fs::write(root.join("Marketing/Spring launch/project.md"), "---\nname: Spring launch\n---\n").unwrap();
-        assert_eq!(place(&root.join("Marketing/Research/project.md")), EditPlace::Elsewhere);
-        assert_eq!(place(&root.join("Marketing/Spring launch/project.md")), EditPlace::Drive);
-        assert_eq!(place(&root.join("Development/plans/project.md")), EditPlace::Drive);
+        // The drive's agent files (a team's instructions, memories, agents' settings) are the shared
+        // cases' (`drive_edits_ask_as_the_shared_cases_say`). Through a link, as named: kept.
+        assert_eq!(place(&root.join("Marketing/.claude/settings.json")), EditPlace::Elsewhere);
         // The folder that link leads to, named as itself, is a plain one.
         assert_eq!(place(&root.join("Marketing/config/settings.json")), EditPlace::Drive);
 
