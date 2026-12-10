@@ -64,6 +64,11 @@ function publicLookup(hostname: string, options: { all?: boolean }, callback: Lo
 
 /** POSTs `body` to `url` and answers once the response's headers arrive. */
 export function postStream(url: string, headers: Record<string, string>, body: string, options: PostOptions): Promise<StreamedResponse> {
+  return postBody(url, headers, body, options);
+}
+
+/** postStream, for a body of bytes too (dictation's multipart form). */
+export function postBody(url: string, headers: Record<string, string>, body: string | Buffer, options: PostOptions): Promise<StreamedResponse> {
   const target = new URL(url);
   const host = target.hostname.replace(/^\[|\]$/g, '');
   if (!options.allowPrivate && isIP(host) && isPrivateAddress(host)) {

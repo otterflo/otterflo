@@ -100,7 +100,21 @@ export class UsageService {
        GROUP BY a."user_id", u."name", u."email"`,
       [workspaceId, month, own ? actor.userId : null],
     );
-    const usage = withAnswers(withAnswers(withAnswers(summarize(rows, { month: monthKey(month), own, viewer: actor.userId }), answers), extractions, 'memory'), images, 'images');
+    // Dictation's transcriptions (contracts/spend.md, "Dictation"): priced by the audio's length, which they add up too.
+    const dictations: AnswerRow[] = await this.dataSource.query(
+      `SELECT a."user_id", COALESCE(NULLIF(u."name", ''), u."email") AS "person_name", count(*)::int AS "count",
+              COALESCE(sum(a."spent_cents"), 0) AS "spent_cents", COALESCE(sum(a."held_cents"), 0) AS "held_cents",
+              0::bigint AS "input_tokens", 0::bigint AS "output_tokens", COALESCE(sum(a."seconds"), 0) AS "seconds"
+       FROM "dictations" a LEFT JOIN "users" u ON u."id" = a."user_id"
+       WHERE a."workspace_id" = $1 AND a."month" = $2 AND ($3::uuid IS NULL OR a."user_id" = $3::uuid)
+       GROUP BY a."user_id", u."name", u."email"`,
+      [workspaceId, month, own ? actor.userId : null],
+    );
+    const usage = withAnswers(
+      withAnswers(withAnswers(withAnswers(summarize(rows, { month: monthKey(month), own, viewer: actor.userId }), answers), extractions, 'memory'), images, 'images'),
+      dictations,
+      'dictation',
+    );
     // A lead's row rolls up the runs its tree started (contracts/spend.md, "Usage").
     withTrees(usage, await this.trees(usage.topRuns.map((run) => run.runId)));
     // Otterflo's sandbox time, where this server counts it (contracts/run-locations.md, "What people see").
@@ -156,14 +170,16 @@ interface AnswerRow {
   held_cents: string;
   input_tokens: string;
   output_tokens: string;
+  /** Dictation's rows: the audio's seconds. */
+  seconds?: string;
 }
 
 /**
  * Adds a month's search answers to its usage (contracts/spend.md, "Search answers"): `answers`, and
  * their cost and tokens in the totals and their person's row, never in runs' counts. Exported for unit tests.
  */
-export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[], line: 'answers' | 'memory' | 'images' = 'answers'): UsageDto {
-  const answers = { count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 };
+export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[], line: 'answers' | 'memory' | 'images' | 'dictation' = 'answers'): UsageDto {
+  const answers = { count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0, ...(line === 'dictation' ? { seconds: 0 } : {}) };
   for (const row of rows) {
     const spent = Number(row.spent_cents);
     const held = Number(row.held_cents);
@@ -174,6 +190,7 @@ export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[], line: '
     answers.heldCents = cents(answers.heldCents + held);
     answers.inputTokens += input;
     answers.outputTokens += output;
+    if (answers.seconds !== undefined) answers.seconds = Math.round((answers.seconds + Number(row.seconds ?? 0)) * 100) / 100;
     usage.totals.costCents = cents(usage.totals.costCents + spent);
     usage.totals.heldCents = cents(usage.totals.heldCents + held);
     usage.totals.inputTokens += input;

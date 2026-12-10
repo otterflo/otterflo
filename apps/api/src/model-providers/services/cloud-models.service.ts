@@ -8,6 +8,7 @@ import { readPlanLimit } from '../../cloud/lib/plan-limits.js';
 import { CloudService } from '../../cloud/services/cloud.service.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import {
+  CLOUD_DICTATION_MESSAGES,
   CLOUD_IMAGE_MESSAGES,
   CLOUD_MODEL_MESSAGES,
   type CloudModelList,
@@ -255,6 +256,42 @@ export class CloudModelsService {
     if (limit < body.maxCostCents) {
       await this.revoke(minted.id).catch(() => undefined);
       throw new AppError('plan_limit', imageShortMessage(body.maxCostCents, limit), 403, { service: 'models', maxCostCents: limit });
+    }
+    return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), tokenId: minted.id };
+  }
+
+  /**
+   * A token for one dictated recording (contracts/product-api.md, "Dictation"), as an image's: the
+   * transcription model alone, its worst case as its limit (the gateway reserves all of it), 10
+   * minutes, no web, the recording's id as `runId`; and the gateway's OpenAI address, where it
+   * serves `/audio/transcriptions`. `revokeToken` stops it when the call ends.
+   */
+  async forTranscription(call: { id: string; workspaceId: string; userId: string }, model: string, maxCostCents: number): Promise<{ apiKey: string; baseUrl: string; tokenId: string }> {
+    const state = await this.state();
+    if (!state.on) throw conflict(CLOUD_DICTATION_MESSAGES.notLinked);
+    const body = {
+      workspaceId: call.workspaceId,
+      runId: call.id,
+      models: [model],
+      maxCostCents: Math.max(1, Math.ceil(maxCostCents)),
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      web: false,
+      ...(this.cloud.mode === 'hosted' ? { userId: call.userId } : {}),
+    };
+    const minted = await this.mintFor(call.workspaceId, body, CLOUD_DICTATION_MESSAGES);
+    const baseUrl = minted.baseUrls?.openai;
+    if (typeof minted.token !== 'string' || typeof baseUrl !== 'string') {
+      await this.revoke(minted.id).catch(() => undefined);
+      throw unavailable(CLOUD_DICTATION_MESSAGES.unreachable);
+    }
+    // The gateway reserves the recording's worst case in full: a smaller limit could only be refused there.
+    const limit = mintedLimit(minted, body.maxCostCents);
+    if (limit < body.maxCostCents) {
+      await this.revoke(minted.id).catch(() => undefined);
+      throw new AppError('plan_limit', "There isn't enough left in this plan to transcribe a recording right now. An owner or admin can add an OpenAI key in Settings › Models.", 403, {
+        service: 'models',
+        maxCostCents: limit,
+      });
     }
     return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), tokenId: minted.id };
   }

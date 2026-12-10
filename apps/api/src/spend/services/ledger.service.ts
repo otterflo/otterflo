@@ -92,10 +92,15 @@ export interface AnswerHold {
    * `memory_extractions`: also charged to its task's teamspace (`teamId`), as the task's runs are.
    */
   memory?: { teamId: string | null; chatId: string | null; taskId: string | null };
+  /**
+   * A dictated recording's transcription (contracts/spend.md, "Dictation"), held and settled as an
+   * answer is, in `dictations`: charged to its person and the workspace.
+   */
+  dictation?: true;
 }
 
-/** The tables background calls are held in: search answers, and memory's extraction calls. */
-export type HeldCallTable = 'search_answers' | 'memory_extractions';
+/** The tables background calls are held in: search answers, memory's extraction calls and dictation's transcriptions. */
+export type HeldCallTable = 'search_answers' | 'memory_extractions' | 'dictations';
 
 /** How a search answer ended, for settling it. */
 export interface AnswerOutcome {
@@ -106,6 +111,8 @@ export interface AnswerOutcome {
   costCents: number | null;
   inputTokens: number;
   outputTokens: number;
+  /** A dictation's audio, in seconds, as the provider counted it (else as Otterflo knew it). */
+  seconds?: number;
 }
 
 /**
@@ -258,11 +265,11 @@ function includedResets(limit: 'month' | 'day', month: string): string {
 export function includedShort(
   limit: 'month' | 'day',
   month: string,
-  input: { needCents: number; leftCents: number; who?: 'run' | 'answer' | 'image' },
+  input: { needCents: number; leftCents: number; who?: 'run' | 'answer' | 'image' | 'dictation' },
 ): { message: string; summary: string } {
   const which = limit === 'month' ? "this month's" : "today's";
-  const who = input.who === 'answer' ? 'This answer' : input.who === 'image' ? 'This image' : "This run's next call";
-  const needer = input.who === 'answer' ? 'this answer' : input.who === 'image' ? 'this image' : "the run's next call";
+  const who = input.who === 'answer' ? 'This answer' : input.who === 'image' ? 'This image' : input.who === 'dictation' ? 'This recording' : "This run's next call";
+  const needer = input.who === 'answer' ? 'this answer' : input.who === 'image' ? 'this image' : input.who === 'dictation' ? 'this recording' : "the run's next call";
   return {
     summary: `${which[0]!.toUpperCase()}${which.slice(1)} included AI has ${dollars(input.leftCents)} left, less than ${needer} needs.`,
     message: `${who} needs about ${dollars(input.needCents)} and ${which} included AI has ${dollars(input.leftCents)} left. Add your own model key in Settings › Models, or wait until ${includedResets(limit, month)}.`,
@@ -974,9 +981,10 @@ export class LedgerService {
     const worst = cents(Math.max(0, hold.worstCents));
     const teamId = hold.memory?.teamId ?? null;
     const charge = { userId: hold.userId, teamId };
+    const calls = hold.dictation ? 'recordings' : 'answers';
     if (!hold.priced) {
       if (hold.included) {
-        throw spendError('model_unpriced', `${hold.model.id} is one of this deployment's included models but has no price, so Otterflo can't keep answers inside the included allowance.`, 400, {
+        throw spendError('model_unpriced', `${hold.model.id} is one of this deployment's included models but has no price, so Otterflo can't keep ${calls} inside the included allowance.`, 400, {
           provider: hold.model.provider,
           model: hold.model.id,
         });
@@ -984,7 +992,7 @@ export class LedgerService {
       if ((await this.budgetsFor(hold.workspaceId, hold.month, charge)).length) {
         throw spendError(
           'model_unpriced',
-          `${hold.model.id} has no price, and a spending budget charges you, so Otterflo can't keep answers inside it. An owner or admin can set its price under model providers.`,
+          `${hold.model.id} has no price, and a spending budget charges you, so Otterflo can't keep ${calls} inside it. An owner or admin can set its price under model providers.`,
           400,
           { provider: hold.model.provider, model: hold.model.id },
         );
@@ -1015,6 +1023,14 @@ export class LedgerService {
         );
         return null;
       }
+      if (hold.dictation) {
+        await tx.query(
+          `INSERT INTO "dictations" ("id", "workspace_id", "user_id", "model", "status", "month", "included", "included_day", "worst_cents", "held_cents", "priced")
+           VALUES ($1, $2, $3, $4, 'transcribing', $5, $6, $7, $8, $8, $9)`,
+          [hold.answerId, hold.workspaceId, hold.userId, JSON.stringify({ provider: hold.model.provider, id: hold.model.id }), hold.month, hold.included, hold.included ? day : null, worst, hold.priced],
+        );
+        return null;
+      }
       await tx.query(
         `INSERT INTO "search_answers" ("id", "workspace_id", "user_id", "parent_id", "model", "status", "month", "included", "included_day", "worst_cents", "held_cents", "priced")
          VALUES ($1, $2, $3, $4, $5, 'answering', $6, $7, $8, $9, $9, $10)`,
@@ -1028,14 +1044,14 @@ export class LedgerService {
       const waiting = held > 0 && limitCents - spent >= Math.max(1, worst);
       const words =
         !waiting && limitCents - spent - held >= 1
-          ? includedShort(limit, hold.month, { needCents: worst, leftCents: limitCents - spent - held, who: 'answer' })
+          ? includedShort(limit, hold.month, { needCents: worst, leftCents: limitCents - spent - held, who: hold.dictation ? 'dictation' : 'answer' })
           : includedWords(limit, limitCents, spent, waiting);
       throw spendError('included_spent', words.summary, 403, { limit, limitCents, spentCents: spent, heldCents: held });
     }
     if (refused) {
       const budget = refused.budget;
       await this.notices.reached(hold.workspaceId, hold.month, [budget], budget.budgetId);
-      throw spendError('budget_spent', `Answers are paused: ${refusalSummary(budget, hold.month)}`, 403, {
+      throw spendError('budget_spent', `${hold.dictation ? 'Dictation is' : 'Answers are'} paused: ${refusalSummary(budget, hold.month)}`, 403, {
         budget: budgetRef(budget),
         month: monthKey(hold.month),
         limitCents: budget.limitCents,
@@ -1077,6 +1093,9 @@ export class LedgerService {
          WHERE "id" = $1`,
         [answerId, outcome.status, charge, outcome.costCents === null ? null : cents(outcome.costCents), Math.max(0, Math.round(outcome.inputTokens)), Math.max(0, Math.round(outcome.outputTokens))],
       );
+      if (table === 'dictations') {
+        await tx.query(`UPDATE "dictations" SET "seconds" = $2 WHERE "id" = $1`, [answerId, Math.max(0, Math.round((outcome.seconds ?? 0) * 100) / 100)]);
+      }
       return { row, charge };
     });
     if (!done) return false;

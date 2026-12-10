@@ -38,12 +38,26 @@ export interface CloudImageModel {
   maxOutputTokens: number;
 }
 
+/**
+ * One transcription model of `GET /v1/models`'s `transcription` (contracts/product-api.md,
+ * "Dictation"): for dictation only, never a run's model. Priced in US dollars per minute of audio,
+ * as the gateway counts the call.
+ */
+export interface CloudTranscriptionModel {
+  id: string;
+  provider: 'openai';
+  name: string;
+  prices: { perMinute: number };
+}
+
 export interface CloudModelList {
   models: CloudModel[];
   /** The default model's provider's fast model. */
   fastModel: string | null;
   /** The image models the cloud serves; none from a cloud before them. */
   images?: CloudImageModel[];
+  /** The transcription models the cloud serves (dictation); none from a cloud before them. */
+  transcription?: CloudTranscriptionModel[];
 }
 
 /** `POST /v1/models/tokens`'s answer: the token is shown once. */
@@ -89,7 +103,8 @@ export function readModelList(body: unknown): CloudModelList {
       },
     });
   }
-  return { models, fastModel: typeof raw?.fastModel === 'string' ? raw.fastModel : null, images: readImageModels((body as { images?: unknown } | null)?.images) };
+  const rest = body as { images?: unknown; transcription?: unknown } | null;
+  return { models, fastModel: typeof raw?.fastModel === 'string' ? raw.fastModel : null, images: readImageModels(rest?.images), transcription: readTranscriptionModels(rest?.transcription) };
 }
 
 const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -115,6 +130,19 @@ export function readImageModels(value: unknown): CloudImageModel[] {
     });
   }
   return images;
+}
+
+/** The list's transcription models, keeping only well-formed OpenAI ones with a price. */
+export function readTranscriptionModels(value: unknown): CloudTranscriptionModel[] {
+  const found: CloudTranscriptionModel[] = [];
+  for (const entry of Array.isArray(value) ? value : []) {
+    const m = entry as Partial<CloudTranscriptionModel> | null;
+    if (!m || typeof m.id !== 'string' || !m.id || m.provider !== 'openai') continue;
+    const prices = (m.prices ?? {}) as Partial<CloudTranscriptionModel['prices']>;
+    if (!price(prices.perMinute)) continue;
+    found.push({ id: m.id, provider: 'openai', name: typeof m.name === 'string' && m.name ? m.name : m.id, prices: { perMinute: prices.perMinute } });
+  }
+  return found;
 }
 
 const same = (a: RunModel, b: { provider: string; id: string }) => a.provider === b.provider && a.id === b.id;
@@ -195,6 +223,15 @@ export const CLOUD_IMAGE_MESSAGES = {
     "Otterflo Cloud's models are off on this server, so no image can be made with them. A server admin can turn them on in Settings › Otterflo Cloud, or an owner or admin can add a Google key in Settings › Models.",
   notLinked:
     "This server isn't linked to Otterflo Cloud any more, so no image can be made with its models. An owner or admin can add a Google key in Settings › Models, or a server admin can link the server again.",
+} as const;
+
+/** The same, for dictation (contracts/product-api.md, "Dictation"): a recording, never a run. */
+export const CLOUD_DICTATION_MESSAGES = {
+  unreachable: "Otterflo Cloud's dictation can't be reached right now. Try again in a few minutes.",
+  serviceOff:
+    "Otterflo Cloud's models are off on this server, so recordings can't be transcribed with them. A server admin can turn them on in Settings › Otterflo Cloud, or an owner or admin can add an OpenAI key in Settings › Models.",
+  notLinked:
+    "This server isn't linked to Otterflo Cloud any more, so recordings can't be transcribed with its models. An owner or admin can add an OpenAI key in Settings › Models, or a server admin can link the server again.",
 } as const;
 
 /** The words a refused mint is said in: a run's (CLOUD_MODEL_MESSAGES) or an image's (CLOUD_IMAGE_MESSAGES). */

@@ -55,6 +55,17 @@ You can keep writing while an agent works in the chat. The agent keeps going, an
 - Once the agent has it, your message shows where it came in, among the agent's work.
 - In a shared chat, a message from someone else waits until the agent's current run ends, then starts the next one, which works with their access. It's marked **Starts the next run** until then.
 
+## Dictation
+
+Talk instead of typing: the mic under the message box turns what you say into text where your cursor is.
+
+- **Click the mic** (or press ⌘⇧., Ctrl Shift . on Windows and Linux) and talk. The mic shows how long you've been talking and a level that moves with your voice; Send waits while it records. **Click it again** (or press the keys again) to stop: your words go into the message for you to read and change before you send it. **Esc** cancels, and nothing is sent.
+- **The arrow beside the mic** opens its menu: a meter that moves when your microphone hears you, your microphones (the one in use has a check), and **Language**. **Auto** tells the language by itself; pick one when it guesses wrong. Otterflo remembers both for you on this device. Your browser shows the microphones' names once you've allowed Otterflo to use one.
+- A dictation stops itself after 10 minutes, and what you said until then goes in.
+- **What happens to the recording:** it goes to your workspace's model provider, or Otterflo Cloud's, to be turned into text, and is never stored. It counts in Settings › Usage as **Dictation**, at what it costs, like other AI use.
+- **Without a model that transcribes,** the mic uses your browser's own speech recognition, which may send your voice to the browser's maker, and says so when you point at it. Your words appear as you speak. Where the browser has none either, there's no mic.
+- **The first time,** your browser or the desktop app asks to use the microphone. If you said no, the mic tells you where to allow it: the site's settings in your browser's address bar, or on the Mac, System Settings › Privacy & Security › Microphone.
+
 ## Model and effort
 
 The agent menu under the message box picks the agent and its model. With the built-in agent:
