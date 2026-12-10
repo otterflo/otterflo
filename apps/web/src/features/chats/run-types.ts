@@ -107,6 +107,8 @@ export interface Run extends RunLocationFields {
    */
   planFirst?: boolean;
   planStatus?: "planning" | "approved" | null;
+  /** `ask`: every change asks first in this run (contracts/agent-runs.md, "Ask"). Null for Auto; older servers leave it out. */
+  permissionMode?: "ask" | null;
 }
 
 export type ApprovalStatus = "pending" | "allowed" | "denied" | "canceled" | "expired";
@@ -137,8 +139,8 @@ export interface Approval {
   decidedAt: string | null;
   /** Set when the MCP server holds the call: after this the approval expires. */
   expiresAt: string | null;
-  /** Where the run came from, for the Inbox. */
-  run?: { kind: RunKind; chatId: string | null; taskId: string | null; agent: { id: string; name: string } };
+  /** Where the run came from, for the Inbox. `permissionMode`: `ask` for a run in Ask, where the API sends it. */
+  run?: { kind: RunKind; chatId: string | null; taskId: string | null; agent: { id: string; name: string }; permissionMode?: "ask" | null };
   /**
    * A local session's card (an agent signed in on someone's machine, no run): which agent asks,
    * on which device, "Claude Code on Alex's Mac" (contracts/agents-anywhere.md, "Attribution").

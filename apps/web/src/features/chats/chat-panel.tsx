@@ -44,9 +44,9 @@ import { canManageWorkspace } from "@/features/settings/permissions";
 import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
 import { toastIncludedSpent } from "@/features/spend/included";
 import { budgetNotes } from "@/features/spend/budget-notes";
-import { chatHistory, chatQuery, chatsApi, messagePagesQuery, updateNewestMessages } from "./api";
+import { chatHistory, chatKeys, chatQuery, chatsApi, chatsListQuery, messagePagesQuery, updateNewestMessages } from "./api";
 import { ChatFileChip } from "./chat-file-chip";
-import { canAllow } from "./approval-text";
+import { canAllow, offersAlwaysAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
 import { RoutineMessage } from "@/features/routines/chat-message";
 import { isRoutineMessage } from "@/features/routines/messages";
@@ -57,11 +57,19 @@ import { HiddenAnswer } from "./hidden-line";
 import { NoAccess, NoAccessHeader } from "./no-access";
 import { shownRefusal } from "./no-access-view";
 import { PeopleDialog } from "./people-dialog";
-import { Composer, type ComposerSubmit } from "./composer";
+import { Composer, type ComposerSubmit, type PickerChoice } from "./composer";
 import { takeNewChatSend, takeNewChatText, type NewChatSend } from "./new-chat-text";
 import { approvalKeyDecision } from "./keys";
+import { useModelFavorites } from "./favorites";
+import { modeBlocked, modeInput, offeredModes, takesAsk, useChatMode, type ChatMode, type ModeContext } from "./mode";
+import { pickedRowKey, pickerRows, triggerLabel } from "./model-list";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
-import { planFirstBlocked, planFirstInput, usePlanFirst } from "./plan-first";
+import { planFirstBlocked, planFirstInput } from "./plan-first";
+import { chatFocusApi, chatFocusOf, knowsChatFocus, type ChatFocus, type ChatWithFocus } from "./focus-api";
+import type { FocusChoice } from "./focus-chip";
+import type { AccessChoice } from "./tools-menu";
+import type { ModeChoice } from "./mode-chip";
+import { whereShown, type WhereChoice } from "./where-chip";
 import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
 import { useRunStopConfirm } from "@/features/swarms/stop-confirm";
 import { isReadableDecision } from "@/features/swarms/decision-card";
@@ -188,7 +196,45 @@ export function ChatPanel({
     placeChoices.choices && chatPlace
       ? { choices: placeChoices.choices, value: chatPlace, onChange: setWantedPlace, workspaceName: workspace.name, harness: agent?.id ?? null }
       : null;
-  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  // Menus opened from outside: "Start elsewhere" (W103) opens Where, or the model picker where there's one place.
+  const [whereMenuOpen, setWhereMenuOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  // The run goes to the person's own plan (their Mac, server or cloud machine): no model, no effort, no Plan first.
+  const runWhere = chatPlace ? startWhere(chatPlace) : whereInput(runPlace);
+  const onMac = chatPlace ? ownPlan(chatPlace) : (runWhere?.startsWith("mac:") ?? false);
+  // Where the message's run goes: the Where chip above the message box (./where-chip.tsx).
+  const whereChoice: WhereChoice = { options: whereChoices, value: runPlace, onChange: (next) => setWantedWhere(next), places: placePick };
+
+  // The chat's focus, a teamspace or a project (./focus-api.ts): the chat's own, or held for a new
+  // chat until its first message makes the chat with it. The chip shows where the server knows chat
+  // focus: its chats carry `focus`.
+  const chatsList = useQuery({ ...chatsListQuery(workspaceId), enabled: !chatId, staleTime: 60_000 });
+  const chatWithFocus = chat.data as ChatWithFocus | undefined;
+  const focusHere = chatId ? chatFocusOf(chatWithFocus) !== undefined : knowsChatFocus((chatsList.data ?? []) as ChatWithFocus[]);
+  const [newChatFocus, setNewChatFocus] = useState<ChatFocus | null>(null);
+  useEffect(() => setNewChatFocus(null), [chatId]);
+  const [savingFocus, setSavingFocus] = useState<{ chatId: string; focus: ChatFocus | null } | null>(null);
+  const chatFocus: ChatFocus | null = chatId ? (savingFocus?.chatId === chatId ? savingFocus.focus : (chatFocusOf(chatWithFocus) ?? null)) : newChatFocus;
+  const changeFocus = (focus: ChatFocus | null) => {
+    if (!chatId) {
+      setNewChatFocus(focus);
+      return;
+    }
+    setSavingFocus({ chatId, focus });
+    chatFocusApi
+      .setChatFocus(chatId, focus?.id ?? null)
+      .then((updated) => {
+        queryClient.setQueryData(queryKeys.chat(chatId), updated);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
+      })
+      .catch((error: unknown) => toast.error("Couldn't change the chat's focus", { description: errorText(error) }))
+      .finally(() => setSavingFocus((current) => (current?.chatId === chatId ? null : current)));
+  };
+  // Its creator picks it; everyone else in a shared chat sees it.
+  const focusChoice: FocusChoice | null =
+    focusHere && chat.data?.access !== "view"
+      ? { value: chatFocus, onChange: changeFocus, canChange: !chatId || (chat.data?.access ?? "owner") === "owner" }
+      : null;
 
   // The newest run: Stop, the approval keys and the queue follow it.
   const history = useMemo(() => chatHistory(messages.data), [messages.data]);
@@ -229,7 +275,7 @@ export function ChatPanel({
   useSyncExternalStore(queue.subscribe, queue.getVersion);
   const queued = queue.get(chatId);
 
-  const sendContext: SendContext = { workspaceId, queryClient, store, me: { userId: me.user.id, name: me.user.name }, agentName };
+  const sendContext: SendContext = { workspaceId, queryClient, store, me: { userId: me.user.id, name: me.user.name }, agentName, focusId: chatId ? null : (newChatFocus?.id ?? null) };
   const sendContextRef = useRef(sendContext);
   sendContextRef.current = sendContext;
 
@@ -297,9 +343,8 @@ export function ChatPanel({
       toast.error("No agent can answer here yet", { description: "An owner or admin can set one up in Settings." });
       throw new Error("No agent");
     }
-    const runner = chatPlace ? startWhere(chatPlace) : whereInput(runPlace);
+    const runner = runWhere;
     // On a Mac (or the person's server or cloud machine), the agent uses their own plan and model (contracts/run-locations.md).
-    const onMac = chatPlace ? ownPlan(chatPlace) : (runner?.startsWith("mac:") ?? false);
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
@@ -309,7 +354,7 @@ export function ChatPanel({
         ...(runner ? { where: runner } : {}),
         ...(myFiles.on ? { myFiles: true } : {}),
         ...(effortHere && takesEffort && !onMac ? { effort: effortHere } : {}),
-        ...planFirstInput(planFirst),
+        ...modeInput(chatMode.mode, modeContext),
       },
     };
     await sendInput(input, delivery);
@@ -338,7 +383,7 @@ export function ChatPanel({
   }, [chatId]);
   const chatFor = useCallback(() => {
     if (chatId) return Promise.resolve(chatId);
-    early.current ??= chatsApi.createChat(workspaceId).then(
+    early.current ??= chatsApi.createChat(workspaceId, undefined, { focusId: newChatFocus?.id ?? null }).then(
       (made) => made.id,
       (error: unknown) => {
         early.current = null;
@@ -346,7 +391,7 @@ export function ChatPanel({
       },
     );
     return early.current;
-  }, [chatId, workspaceId]);
+  }, [chatId, workspaceId, newChatFocus]);
 
   // "Use My files", remembered per chat on this device (contracts/product-api.md, "Runs and My files").
   const myFilesChats = useMyFilesChats(workspaceId);
@@ -357,9 +402,10 @@ export function ChatPanel({
   };
   useEffect(() => setNewChatMyFiles(false), [chatId]);
 
-  // "Plan first", per chat on this device (./plan-first.ts): off where the run goes to the person's own Mac, server or cloud machine.
-  const planFirstChats = usePlanFirst(workspaceId, chatId);
-  const planFirst = { ...planFirstChats, blocked: planFirstBlocked(chatPlace ?? whereInput(runPlace)) };
+  // The run's mode, per chat on this device (./mode.ts): Plan first is off where the run goes to the
+  // person's own Mac, server or cloud machine; Ask shows where the server takes it.
+  const chatMode = useChatMode(workspaceId, chatId);
+  const modeContext: ModeContext = { where: chatPlace ?? whereInput(runPlace), askSupported: takesAsk(settings.data) };
 
   // A message the API refused, said above the composer until it sends or is dismissed (./send-refusal.tsx).
   const [refused, setRefused] = useState<{ chatId: string | null; error: unknown } | null>(null);
@@ -393,6 +439,8 @@ export function ChatPanel({
         // Made for its pasted files: the message names it, as a new chat's first message does.
         target = await early.current;
         await chatsApi.renameChat(target, titleFromMessage(input.content)).catch(() => undefined);
+        // A focus picked after its files went in: the chat takes it before its first run.
+        if (newChatFocus) await chatFocusApi.setChatFocus(target, newChatFocus.id).catch(() => undefined);
       }
       // A new chat made before its message was refused takes the message when it's sent again.
       const result = await postChatMessage(sendContext, target, input, (made) => {
@@ -407,7 +455,9 @@ export function ChatPanel({
         if (input.agent.myFiles) myFilesChats.set(result.chatId, true);
         // And its effort pick, which the next new chat doesn't inherit.
         setPickedEffort((picked) => effortPickMade(picked, result.chatId));
-        if (input.agent.planFirst) planFirstChats.keep(result.chatId);
+        // And its mode, as it went with its first message.
+        const sentMode: ChatMode = input.agent.planFirst ? "plan_first" : input.agent.permissionMode === "ask" ? "ask" : "auto";
+        chatMode.keep(result.chatId, sentMode);
         setChatId(result.chatId);
       }
     } catch (error) {
@@ -446,14 +496,21 @@ export function ChatPanel({
     void sendInput({
       content: message.content,
       attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
-      // The same way: plan first too, when it started so.
-      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : restartModel(ran)), ...(where ? { where } : {}), ...planFirstInput({ on: ran.planFirst === true, blocked: planFirstBlocked(where) }) },
+      // The same way: plan first and Ask too, when it started so.
+      agent: {
+        id: ran.agent.id,
+        ...(ownPlan(where) ? {} : restartModel(ran)),
+        ...(where ? { where } : {}),
+        ...planFirstInput({ on: ran.planFirst === true, blocked: planFirstBlocked(where) }),
+        ...(ran.permissionMode === "ask" ? { permissionMode: "ask" as const } : {}),
+      },
     }).catch(() => undefined);
   };
   const startElsewhere = (runId: string) => {
     const message = startedBy(runId);
     if (message) setRestore({ key: Date.now(), text: message.content });
-    setAgentMenuOpen(true);
+    if (whereShown(whereChoice)) setWhereMenuOpen(true);
+    else setPickerOpen(true);
   };
 
   // A lead's Stop stops the agents it started too, so it asks first, listing them (features/swarms).
@@ -483,6 +540,8 @@ export function ChatPanel({
       platform,
       // An input the API cut short can't be allowed: the person hasn't seen all of it.
       allowable: canAllow(myApproval),
+      // Nor always allowed where the card doesn't offer it: a run in Ask, a card that asks every time.
+      alwaysAllow: offersAlwaysAllow(myApproval, run.run),
     });
     if (!decision) return;
     event.preventDefault();
@@ -500,6 +559,62 @@ export function ChatPanel({
   const notes = useKnowledgeNotes(chatId ? { chatId } : null, running);
   const firstMessage = history.find((message) => message.role === "user");
   const title = chat.data?.title ?? (firstMessage ? titleFromMessage(firstMessage.content) : chatId ? "" : "New chat");
+  // The model picker (./model-picker.tsx): every agent and model, the built-in agent's effort, favorites.
+  const favorites = useModelFavorites(workspaceId);
+  const pickerRowsHere = useMemo(
+    () => pickerRows({ agents, providers: providers.data, defaultModel: settings.data?.defaultModel, canStart, ownPlan: onMac }),
+    [agents, providers.data, settings.data?.defaultModel, canStart, onMac],
+  );
+  const picker: PickerChoice = {
+    rows: pickerRowsHere,
+    picked: pickedRowKey(agent, model, onMac),
+    label: triggerLabel({ agent, model, effort: takesEffort && !onMac ? effort : null, ownPlan: onMac }),
+    favorites: favorites.favorites,
+    onToggleFavorite: favorites.toggle,
+    // Effort is the built-in agent's; on the person's own plan the agent's CLI decides.
+    effort: onMac ? null : { value: effort, onChange: (next) => setPickedEffort({ chatId, effort: next }) },
+    onPick: (row) => {
+      setPicked({ chatId, agentId: row.agent.id });
+      if (!chatId) setLastAgent(row.agent.id);
+      const pickedModel = row.model;
+      if (pickedModel) setModelMemory((previous) => ({ ...previous, [row.agent.id]: pickedModel.key }));
+    },
+    onManage: () => void navigate(at.settings("api-keys")),
+    open: pickerOpen,
+    onOpenChange: setPickerOpen,
+  };
+  const modeChoice: ModeChoice = {
+    value: chatMode.mode,
+    onChange: chatMode.onChange,
+    modes: offeredModes(modeContext),
+    blocked: (mode) => modeBlocked(mode, modeContext),
+  };
+
+  // Who can see the chat, in the Tools menu (./tools-menu.tsx): through chat sharing (contracts/chat-sharing.md).
+  const sharingNow = chatMembers.data;
+  const sharedWith = [
+    ...(sharingNow && sharingNow.creator.userId !== me.user.id ? [sharingNow.creator.name] : []),
+    ...(sharingNow?.members ?? []).filter((member) => member.userId !== me.user.id).map((member) => member.name),
+  ];
+  const ownsChat = (chat.data?.access ?? "owner") === "owner";
+  const access: AccessChoice | null = !chatId
+    ? { state: "private", people: [], canManage: true, pending: true, onShare: () => undefined, onMakePrivate: async () => undefined }
+    : sharingNow === null || !chat.data
+      ? null
+      : {
+          state: chatSharing.shared ? "people" : "private",
+          people: sharedWith,
+          canManage: ownsChat,
+          pending: false,
+          onShare: () => (ownsChat ? setSharing(true) : setPeople(true)),
+          onMakePrivate: async () => {
+            for (const member of sharingNow?.members ?? []) await chatsApi.removeChatMember(chatId, member.userId);
+            void queryClient.invalidateQueries({ queryKey: chatKeys.chatMembers(chatId) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
+          },
+        };
+
   const wide = where === "chats";
   const column = wide ? "mx-auto w-full max-w-[760px]" : "";
   const readOnly = chat.data?.access === "view";
@@ -655,26 +770,19 @@ export function ChatPanel({
                 <ViewOnlyBar chatId={chatId} creatorName={chatSharing.creator?.name ?? null} />
               ) : (
                 <Composer
+                  workspaceId={workspaceId}
                   draftKey={chatId ?? "new"}
                   chatFor={chatFor}
                   myFiles={myFiles}
-                  planFirst={planFirst}
+                  mode={modeChoice}
+                  focus={focusChoice}
+                  access={access}
                   shared={(chat.data?.memberCount ?? 0) > 0}
                   activeFile={activeFile}
-                  agents={agents}
-                  agent={agent}
-                  onAgentChange={(agentId) => {
-                    setPicked({ chatId, agentId });
-                    if (!chatId) setLastAgent(agentId);
-                  }}
-                  models={models}
-                  model={model}
-                  onModelChange={(key) => agent && setModelMemory((previous) => ({ ...previous, [agent.id]: key }))}
-                  effort={takesEffort ? { value: effort, onChange: (next) => setPickedEffort({ chatId, effort: next }) } : null}
-                  where={{ options: whereChoices, value: runPlace, onChange: (next) => setWantedWhere(next), places: placePick }}
-                  canStartAgent={canStart}
-                  agentMenuOpen={agentMenuOpen}
-                  onAgentMenuOpenChange={setAgentMenuOpen}
+                  picker={picker}
+                  where={whereChoice}
+                  whereMenuOpen={whereMenuOpen}
+                  onWhereMenuOpenChange={setWhereMenuOpen}
                   running={running}
                   heldForNext={running && !sendsIntoRun(run.run, me.user.id)}
                   stopping={run.stopping}

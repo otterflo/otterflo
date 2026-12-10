@@ -44,6 +44,24 @@ The chat beside your files has tabs, like the files do. Each open chat is a tab;
 
 The chat's buttons sit at the right of its tabs: **···** (open in Chats, rename, start fresh and more), share, the agent's session (ready, paused or resuming: point at it to see), and close or show the file panel. Earlier chats are in the side panel's Chats (**Show more**), the Chats page (its **Show** filter has **Archived**), and ⌘K.
 
+## The message box
+
+Above the box:
+
+- **Focus** keeps the chat within one of your teamspaces or projects, or **All of** your workspace. The menu lists the teamspaces you're in and the projects you can open, by teamspace; search them by name. **New project** makes one, and **Manage projects** opens the projects page. A chat you start from a teamspace's ask box is focused on that teamspace. It shows once your server has chat focus.
+- **Where** says where the message's run goes, with a dot for its state: green when it's ready, amber while it waits (a Mac asleep), gray when it's away. **Automatic** follows your run order. It shows when you have somewhere besides Otterflo cloud: your team's servers, your own Mac or server.
+
+In the box, under your message:
+
+- **+** adds files: **Upload files** (⌘U) picks them from your computer, as pasting or dropping them does, and **Add files from the workspace** opens the @ list.
+- **Tools** (the sliders): **Access** says who can see the chat, **Only you** or **Specific people**, and **Share with people…** opens the chat's sharing, as its header's share button does. **Use Private files** lets the agent read your own files in this chat. A dot on the button means one of them is on.
+- **The model picker** picks the agent and its model (below).
+- **Mode**, at the right, says how the run goes about changes. **Auto** (the default) works on its own and asks before anything destructive. **Ask** asks before each change: its cards offer **Allow once** and **Deny**, never **Always allow**, and the run's steps say **Ask** beside the model. **Plan first** plans and waits for your approval before it changes anything. The chat keeps its mode on this device. Plan first runs on Otterflo's runners and your team's servers, not yet on your own computer, server or cloud machine: there the menu says so, and the message goes in Auto.
+- **The mic** turns what you say into text, where your browser or workspace can.
+- **Send** (↵), and while an agent works, **Stop** and the queue button (below).
+
+Every menu works from the keyboard, and the focus goes back to your message after a pick.
+
 ## Messages while an agent works
 
 You can keep writing while an agent works in the chat. The agent keeps going, and **Stop** stays where it is.
@@ -57,10 +75,13 @@ You can keep writing while an agent works in the chat. The agent keeps going, an
 
 ## Model and effort
 
-The agent menu under the message box picks the agent and its model. With the built-in agent:
+The model picker under the message box picks the agent and its model, in one list you can search:
 
-- **Auto** is first in the model list when your workspace can use more than one model. It picks the model for each thing the agent does: a quick model for a short question, a stronger one for analysis or a hard problem, one that sees images for a screenshot. A new chat starts on Auto until you pick a model; the menu remembers your pick.
-- **Effort**, beside the agent menu, says how hard the agent thinks: **Low**, **Medium** (the default), **High**, **Extra high**, **Max** or **Ultra**. More effort takes longer and costs more; your run's budget still applies. **Ultra** uses the strongest model at its deepest thinking, and the agent checks its own work before it answers.
+- **Auto** is first when your workspace can use more than one model. It picks the model for each thing the agent does: a quick model for a short question, a stronger one for analysis or a hard problem, one that sees images for a screenshot. A new chat starts on Auto until you pick a model; the picker remembers your pick.
+- **Your favorites** come next. Point at a model (or move to it with ↑ ↓) and choose **Add to favorites** in the panel beside the list. Favorites are yours, on this device.
+- Then the built-in agent's models by provider, then the other agents (Claude Code, Codex and the rest), each with its models. Each model shows its price per million tokens, input / output, when Otterflo has one, and **Included** when it's one of your deployment's included models.
+- The panel beside the list tells you about the model you're on: its agent and provider, its price, and, for the built-in agent, **Effort**.
+- **Effort** says how hard the agent thinks: **Low**, **Medium** (the default), **High**, **Extra high**, **Max** or **Ultra**. More effort takes longer and costs more; your run's budget still applies. **Ultra** uses the strongest model at its deepest thinking, and the agent checks its own work before it answers. The button under the message box shows the model and effort, such as "Auto · Medium".
 - A chat keeps the effort you picked for its next messages. Your own default is in Settings › Account, and the workspace's in Settings › Models. Task runs and routines pick an effort next to their model.
 - On Auto, the chat shows a quiet line when the agent moves to another model, such as "Auto → claude-opus-5-5 · high".
 

@@ -13,7 +13,7 @@ Every chat, task run, routine and connected agent works in one mode. **Auto** is
 | **Auto** (the default) | Every change you can undo, below. Deleting, sending, spending and sharing access ask |
 | **Full access** | Everything that isn't turned off |
 
-Pick a mode when you start a task ("Start with an agent"), in a routine's editor, or for a connected agent in Settings › API keys and agents. Owners and admins can set the highest mode anyone in the workspace may use; a run never goes above it.
+Pick a mode when you start a task ("Start with an agent"), in a routine's editor, or for a connected agent in Settings › API keys and agents. In a chat, the **Mode** menu beside Send has **Auto**, **Ask** (every change asks first) and **Plan first**. Owners and admins can set the highest mode anyone in the workspace may use; a run never goes above it.
 
 ## Plan first
 
@@ -27,7 +27,7 @@ Only the person the run works for answers a plan. Everyone else, in a shared cha
 
 A run keeps planning wherever it goes on before its plan is approved: when you answer a question it asked, when someone allows it past a budget, and when it moves to another place.
 
-Turn it on with **Plan first** next to the agent menu in the chat's message box, under Approvals in "Start with an agent" for a task, or in a routine's editor, under Mode. It works on Otterflo's own runners and on your team's runners, not yet for runs on your own computer, server or cloud machine.
+Turn it on with **Plan first** in the **Mode** menu beside Send in the chat's message box, under Approvals in "Start with an agent" for a task, or in a routine's editor, under Mode. It works on Otterflo's own runners and on your team's runners, not yet for runs on your own computer, server or cloud machine.
 
 ## What runs in Auto, and what still asks
 

@@ -52,6 +52,7 @@ import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepK
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 import { routedLine } from "@/lib/effort";
+import { isAskRun } from "../approval-text";
 import { RoutedLine } from "../routed-line";
 import { DoneLine } from "@/features/runs/done-line";
 
@@ -124,6 +125,11 @@ export function SessionPanel({
   );
 }
 
+/** The line under the agent's name: its model, "Ask" for a run in Ask (contracts/agent-runs.md, "Ask"), whose access, what it used. */
+export function sessionMeta(parts: { model: string | null; ask: boolean; access: string | null; cost: string | null }): string[] {
+  return [parts.model, parts.ask ? "Ask" : null, parts.access, parts.cost].filter((part): part is string => Boolean(part));
+}
+
 /** What SessionPanel shows, from the run's state: no data of its own, so the dev preview can draw it. */
 export function SessionPanelBody({
   run,
@@ -154,7 +160,7 @@ export function SessionPanelBody({
 }) {
   const steps = runSteps(run);
   const person = run.run?.startedBy;
-  const meta = [model, person ? `with ${person.userId === viewerId ? "your" : `${firstName(person.name)}'s`} access` : null, runCostLine(run, now)].filter(Boolean);
+  const meta = sessionMeta({ model, ask: isAskRun(run.run), access: person ? `with ${person.userId === viewerId ? "your" : `${firstName(person.name)}'s`} access` : null, cost: runCostLine(run, now) });
 
   return (
     <aside

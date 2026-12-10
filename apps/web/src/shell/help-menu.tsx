@@ -202,6 +202,7 @@ const SECTIONS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [str
   {
     title: "Chats and approvals",
     keys: [
+      ["Upload files to a message", "mod+u"],
       ["Stop the agent", "mod+."],
       ["Allow once", "mod+enter"],
       ["Always allow", "alt+mod+enter"],

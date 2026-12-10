@@ -271,6 +271,15 @@ export class AgentSettingsDto {
   agents: AgentOptionDto[];
 }
 
+/** A model's price today, in US dollars per million tokens. */
+export class AgentModelPriceDto {
+  @ApiProperty({ example: 2 })
+  input: number;
+
+  @ApiProperty({ example: 10 })
+  output: number;
+}
+
 export class AgentModelDto {
   @ApiProperty({ example: 'claude-sonnet-5-5' })
   id: string;
@@ -280,6 +289,13 @@ export class AgentModelDto {
 
   @ApiProperty({ example: 'anthropic', description: 'Its provider: start a run with `model: { provider, id }`.' })
   provider: string;
+
+  @ApiPropertyOptional({
+    type: AgentModelPriceDto,
+    nullable: true,
+    description: "Today's price for a call of ordinary length, in US dollars per million tokens, from Otterflo's price table. Null when the table has none (Auto, a workspace's own endpoint).",
+  })
+  price?: AgentModelPriceDto | null;
 }
 
 /** An agent as pickers and the agent settings list it (`GET /v1/workspaces/:id/agents`). */
