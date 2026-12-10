@@ -22,6 +22,11 @@ pub const NODE_IMAGE: &str = "node:26.13.1-trixie-slim";
 pub const COREPACK_VERSION: &str = "0.36.0";
 /// The Rust toolchain in the coding agents' images: this repository's (rust-toolchain.toml).
 pub const RUST_TOOLCHAIN: &str = "1.100.0";
+/// pnpm in the built-in agent's build steps: the coding base's, through Corepack's shim, at the
+/// version package.json names (`packageManager`). E2B has no stages, so the Dockerfile's build
+/// stage's pnpm from npm would collide with the shim. A RUN step gets none of the template's ENV,
+/// so the command says not to prompt before Corepack fetches that version.
+const BUILD_PNPM: &str = "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_ENABLE_AUTO_PIN=0 pnpm";
 /// Where `otterflo-fuse` is built inside a coding agent's template, then removed.
 const FUSE_BUILD_DIR: &str = "/opt/otterflo-fuse-build";
 /// The crates `otterflo-fuse` is built from, copied into its build folder.
@@ -249,9 +254,6 @@ pub fn definitions() -> Vec<Definition> {
             dest: into("pnpm-workspace.yaml"),
         },
         Step::Workdir(BUILD_DIR),
-        run(
-            "npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier \"pnpm@$(node -p \"require('./package.json').packageManager.split('@')[1].split('+')[0]\")\" && npm cache clean --force",
-        ),
         Step::Copy {
             source: "packages/typescript-config",
             dest: into("packages/typescript-config"),
@@ -260,19 +262,23 @@ pub fn definitions() -> Vec<Definition> {
             source: "apps/agent/package.json",
             dest: into("apps/agent/package.json"),
         },
-        run("pnpm install --frozen-lockfile --filter @otterflo/agent..."),
+        run(format!(
+            "{BUILD_PNPM} install --frozen-lockfile --filter @otterflo/agent..."
+        )),
         Step::Copy {
             source: "apps/agent",
             dest: into("apps/agent"),
         },
-        run(
-            "pnpm --filter @otterflo/agent build && pnpm --filter @otterflo/agent deploy --legacy --prod /opt/otterflo-agent && rm -rf /opt/otterflo-agent/src /opt/otterflo-agent/test /opt/otterflo-agent/tsconfig*.json /opt/otterflo-agent/vitest.config*.ts",
-        ),
-        // The image has no build tree and no pnpm, as the Dockerfile's last stage. Steps run in
-        // the WORKDIR, so it leaves the build tree first.
+        run(format!(
+            "{BUILD_PNPM} --filter @otterflo/agent build && {BUILD_PNPM} --filter @otterflo/agent deploy --legacy --prod /opt/otterflo-agent && rm -rf /opt/otterflo-agent/src /opt/otterflo-agent/test /opt/otterflo-agent/tsconfig*.json /opt/otterflo-agent/vitest.config*.ts"
+        )),
+        // The image has no build tree and none of the build's pnpm, as the Dockerfile's last
+        // stage: Corepack keeps the version it fetched in root's cache. The base's shim stays, as
+        // every coding agent's image has it. Steps run in the WORKDIR, so it leaves the build
+        // tree first.
         Step::Workdir("/"),
         run(format!(
-            "rm -rf {BUILD_DIR} /root/.local/share/pnpm /root/.cache && npm uninstall --global pnpm && npm cache clean --force"
+            "rm -rf {BUILD_DIR} /root/.local/share/pnpm /root/.cache && npm cache clean --force"
         )),
         run(
             "printf '#!/bin/sh\\nexec node /opt/otterflo-agent/dist/main.js \"$@\"\\n' > /usr/local/bin/otterflo-agent && chmod 0755 /usr/local/bin/otterflo-agent",
@@ -1700,6 +1706,49 @@ mod tests {
         .unwrap();
         assert_eq!(e2b.with(|s| s.template_requests.len()), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_built_in_agents_template_builds_with_the_bases_pnpm() {
+        // E2B has no stages: the coding base's Corepack shim is the template's only pnpm. Installing
+        // pnpm from npm over it fails (EEXIST), and uninstalling it would take the shim away from
+        // every agent in the sandbox.
+        let built_in = definitions()
+            .into_iter()
+            .find(|d| d.harness == BUILT_IN_HARNESS)
+            .unwrap();
+        let runs: Vec<&str> = built_in
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run { command, .. } => Some(command.as_str()),
+                _ => None,
+            })
+            .collect();
+        let shim = runs
+            .iter()
+            .position(|command| command.contains("corepack enable pnpm"))
+            .expect("the base enables Corepack's pnpm");
+        let mut built = 0;
+        for (at, command) in runs.iter().enumerate() {
+            assert!(!command.contains("npm uninstall"), "{command}");
+            for part in command.split("&&").map(str::trim) {
+                assert!(
+                    !(part.starts_with("npm install") && part.contains("pnpm")),
+                    "pnpm from npm: {command}"
+                );
+                // The command a part runs: its first word after any `NAME=value`.
+                let runs_pnpm =
+                    part.split_whitespace().find(|word| !word.contains('=')) == Some("pnpm");
+                if runs_pnpm {
+                    // Never a prompt before Corepack fetches the version package.json names.
+                    assert!(part.starts_with(BUILD_PNPM), "{part}");
+                    assert!(at > shim, "pnpm before the shim: {part}");
+                    built += 1;
+                }
+            }
+        }
+        assert_eq!(built, 3, "install, build and deploy");
     }
 
     #[test]
