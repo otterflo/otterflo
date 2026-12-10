@@ -263,6 +263,11 @@ pub fn definitions() -> Vec<Definition> {
             source: "packages/typescript-config",
             dest: into("packages/typescript-config"),
         },
+        // What the agent keeps out of its steps' input (@otterflo/policy): plain JavaScript, no build.
+        Step::Copy {
+            source: "packages/policy",
+            dest: into("packages/policy"),
+        },
         Step::Copy {
             source: "apps/agent/package.json",
             dest: into("apps/agent/package.json"),
@@ -1226,6 +1231,60 @@ mod tests {
 
     fn collapsed(text: &str) -> String {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The sources of each plain `COPY` (not `COPY --from`) in a Dockerfile's stage.
+    fn dockerfile_copies(text: &str, stage: &str) -> Vec<String> {
+        let mut inside = false;
+        let mut sources = Vec::new();
+        for line in text.lines().map(str::trim) {
+            if let Some(from) = line.strip_prefix("FROM ") {
+                inside = from.ends_with(&format!(" AS {stage}"));
+            } else if inside && let Some(args) = line.strip_prefix("COPY ") {
+                if args.starts_with("--") {
+                    continue;
+                }
+                let parts: Vec<&str> = args.split_whitespace().collect();
+                sources.extend(
+                    parts[..parts.len() - 1]
+                        .iter()
+                        .map(|source| source.trim_end_matches('/').to_string()),
+                );
+            }
+        }
+        sources
+    }
+
+    #[test]
+    fn the_built_in_agents_template_copies_what_its_dockerfiles_build_stage_copies() {
+        // E2B has no stages, so the template repeats the build stage's COPY steps by hand. A
+        // package the Dockerfile copies and the template doesn't fails only in the deploy's
+        // template build (0.23.3: @otterflo/policy), so pin them here.
+        let dockerfile =
+            std::fs::read_to_string(default_repo().join("sandbox/agent.Dockerfile")).unwrap();
+        let wanted = dockerfile_copies(&dockerfile, "build");
+        assert!(
+            wanted.iter().any(|source| source == "packages/policy"),
+            "{wanted:?}"
+        );
+        let built_in = definitions()
+            .into_iter()
+            .find(|definition| definition.harness == BUILT_IN_HARNESS)
+            .expect("the built-in agent's template");
+        let copied: Vec<&str> = built_in
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Copy { source, .. } => Some(*source),
+                _ => None,
+            })
+            .collect();
+        for source in &wanted {
+            assert!(
+                copied.contains(&source.as_str()),
+                "agent.Dockerfile's build stage copies {source}, and the E2B template doesn't"
+            );
+        }
     }
 
     #[test]
