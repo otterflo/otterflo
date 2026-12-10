@@ -41,6 +41,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | `crates/otterflo-fuse` | The lazy, per-person workspace view for agents' sandboxes: listed on demand, read by chunk, saved back from a draft | Rust, FUSE (Linux) | In progress: E2B runs mount it by default |
 | `crates/otterflo-save-rules` | What an agent's run may save into a workspace, for the runner, the workspace view and the desktop app | Rust | In progress |
 | `crates/otterflo-core` | Client core for the desktop and mobile apps, with Swift and Kotlin bindings | Rust, UniFFI | Planned |
+| `packages/model-prices` | Every model price Otterflo counts with, in one file the runner and the API both read | JSON | In progress |
 | `packages/ui` | shadcn/ui components with the Otterflo theme | React, Tailwind | In progress |
 | `packages/typescript-config` | Shared TypeScript settings | | |
 | `ee/` | Enterprise features under a commercial license | | Planned |

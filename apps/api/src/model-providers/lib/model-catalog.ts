@@ -1,6 +1,8 @@
-// Model providers and the models people can pick for each. Framework-free with relative
-// imports only, so entity files can use it. Prices live in the runner
-// (apps/runner/src/prices.rs); keep the two lists in step.
+// Model providers and the models people can pick for each. Framework-free, with relative imports
+// and the price table's plain JavaScript only, so entity files can use it. Prices, and which models
+// see images, are in Otterflo's price table (packages/model-prices/prices.json); a test checks
+// every model offered here has a price.
+import PRICES from '@otterflo/model-prices';
 
 export const MODEL_PROVIDERS = ['anthropic', 'openai', 'google', 'mistral', 'openai-compatible'] as const;
 export type ModelProviderKind = (typeof MODEL_PROVIDERS)[number];
@@ -71,27 +73,10 @@ export const FALLBACK_MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-5' }
 
 /**
  * The models that see images, as `<provider>/<model>` (contracts/agent-runs.md, "Images in a run"):
- * the runner's price table says the same (`images` in apps/runner/src/prices.rs; a test keeps them
- * in step). An OpenAI-compatible model doesn't, until a workspace can say so.
+ * the price table's `images` (packages/model-prices/prices.json), which the runner reads too. An
+ * OpenAI-compatible model doesn't, until a workspace can say so.
  */
-export const IMAGE_MODELS: ReadonlySet<string> = new Set([
-  'anthropic/claude-opus-5-5',
-  'anthropic/claude-sonnet-5-5',
-  'anthropic/claude-haiku-5-5',
-  'anthropic/claude-fable-5-2',
-  'openai/gpt-6.2-sol',
-  'openai/gpt-6.2-astra',
-  'openai/gpt-6.1-sol',
-  'openai/gpt-6.1-terra',
-  'openai/gpt-6-luna',
-  'openai/gpt-6-sol',
-  'google/gemini-4-hydrogen',
-  'google/gemini-4-carbon',
-  'google/gemini-4-argon',
-  'google/gemini-3.8-flash',
-  'mistral/mistral-large-4',
-  'mistral/mistral-small-2603',
-]);
+export const IMAGE_MODELS: ReadonlySet<string> = new Set(PRICES.models.filter((model) => model.images).map((model) => `${model.provider}/${model.id}`));
 
 /**
  * Whether a run's model sees images. A run on its person's own plan (model id `default`) uses

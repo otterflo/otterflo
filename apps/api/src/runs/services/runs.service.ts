@@ -47,7 +47,7 @@ import {
 import { readableChats } from '../../chats/lib/readable-chats.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { monthOf } from '../../spend/lib/budget-math.js';
-import type { CustomPrice } from '../../spend/lib/prices.js';
+import { type CustomPrice, pricesForCall } from '../../spend/lib/prices.js';
 import { checkCap } from '../../spend/lib/role-caps.js';
 import { spendError } from '../../spend/lib/spend-errors.js';
 import { SLICE_CENTS } from '../../spend/lib/spend-types.js';
@@ -1408,13 +1408,15 @@ export class RunsService {
     return { ...reach, ...SCOPED_RUN_OFF, ...FIX_RUN_OFF, ...save };
   }
 
-  /** The prices a run's context carries: the workspace's, the deployment's for included models, Otterflo Cloud's for its models. */
+  /**
+   * The prices a run's context carries: Otterflo Cloud's for its models, the operator's alone when the
+   * included models serve the run, else the workspace's own (pricesForCall).
+   */
   private async pricesFor(workspaceId: string, model: RunModel): Promise<CustomPrice[]> {
     if (await this.providers.servesCloud(workspaceId, model)) return this.providers.cloudPricesFor(model.provider);
-    const custom = await this.modelPrices.forProvider(workspaceId, model.provider);
     const included = this.providers.included;
-    if (!included || !(await this.providers.servesIncluded(workspaceId, model))) return custom;
-    return [...custom, ...included.prices.filter((price) => !custom.some((own) => own.model === price.model))];
+    const operator = included && (await this.providers.servesIncluded(workspaceId, model)) ? included.prices : null;
+    return pricesForCall(operator ? [] : await this.modelPrices.forProvider(workspaceId, model.provider), operator);
   }
 
   /**

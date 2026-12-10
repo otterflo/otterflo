@@ -322,13 +322,14 @@ services:
     image: otterflo-rust-dev:local
     working_dir: /repo
     # cargo-watch rebuilds and restarts the runner on change, its agents' versions in
-    # sandbox/versions.ts included (apps/runner/build.rs reads them). On a stop, the runner itself
+    # sandbox/versions.ts included (apps/runner/build.rs reads them), and the model prices in
+    # packages/model-prices/prices.json (the model proxy crate reads them). On a stop, the runner itself
     # gets SIGTERM and time to end its runs; cargo-watch alone would kill it at once.
     command:
       - sh
       - -c
       - |
-        cargo watch -w apps/runner -w sandbox/versions.ts -x "run -p otterflo-runner" &
+        cargo watch -w apps/runner -w sandbox/versions.ts -w packages/model-prices/prices.json -x "run -p otterflo-runner" &
         watcher=$$!
         stop() {
           pkill -TERM -x otterflo-runner
@@ -436,7 +437,7 @@ services:
       - sh
       - -c
       - |
-        cargo watch -w apps/runner -w sandbox/versions.ts -x "run -p otterflo-runner -- remote" &
+        cargo watch -w apps/runner -w sandbox/versions.ts -w packages/model-prices/prices.json -x "run -p otterflo-runner -- remote" &
         watcher=$$!
         stop() {
           pkill -TERM -f "otterflo-runner remote"

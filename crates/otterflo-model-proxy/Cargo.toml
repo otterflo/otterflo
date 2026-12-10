@@ -1,6 +1,6 @@
 [package]
 name = "otterflo-model-proxy"
-description = "The rules Otterflo's model proxies apply to agents' model calls: routes, request checks, headers, usage reading and pricing"
+description = "The rules Otterflo's model proxies apply to agents' model calls: routes, request checks, headers, usage reading and pricing, with Otterflo's model prices"
 version.workspace = true
 license = "MIT"
 edition.workspace = true
@@ -16,3 +16,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+# build.rs reads and checks packages/model-prices/prices.json (src/price_file.rs) before the crate compiles.
+[build-dependencies]
+serde.workspace = true
+serde_json.workspace = true

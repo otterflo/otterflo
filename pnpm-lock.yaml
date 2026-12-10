@@ -266,6 +266,9 @@ importers:
       '@otterflo/design':
         specifier: workspace:*
         version: link:../../packages/design
+      '@otterflo/model-prices':
+        specifier: workspace:*
+        version: link:../../packages/model-prices
       '@otterflo/net-policy':
         specifier: workspace:*
         version: link:../../packages/net-policy
@@ -599,6 +602,8 @@ importers:
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/model-prices: {}
 
   packages/net-policy: {}
 

@@ -15,8 +15,8 @@ const included: IncludedModels = {
 };
 const cloudList: CloudModelList = {
   models: [
-    { id: 'claude-sonnet-5-5', provider: 'anthropic', name: 'Claude Sonnet 5.5', fast: false, default: true, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null } },
-    { id: 'gpt-6.2-sol', provider: 'openai', name: 'GPT-6.2 Sol', fast: false, default: false, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null } },
+    { id: 'claude-sonnet-5-5', provider: 'anthropic', name: 'Claude Sonnet 5.5', fast: false, default: true, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null, longContext: null } },
+    { id: 'gpt-6.2-sol', provider: 'openai', name: 'GPT-6.2 Sol', fast: false, default: false, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null, longContext: null } },
   ],
   fastModel: null,
 };

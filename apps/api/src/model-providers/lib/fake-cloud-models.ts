@@ -8,13 +8,34 @@ import type { FakeAnswer, FakeCloud, FakeInstance, FakeRequest } from '../../clo
 import { FakeError } from '../../cloud/lib/fake-cloud.js';
 import type { CloudImageModel, CloudModel } from './cloud-models.js';
 
-/** The fake's models: the cloud's catalog (otterflo-cloud's models/lib/catalog.ts), its rates included. */
+/** The fake's models: the cloud's catalog, its rates and long-context tiers included, as its list sends them. */
 export const FAKE_CLOUD_MODELS: CloudModel[] = [
-  { id: 'claude-sonnet-5-5', provider: 'anthropic', name: 'Claude Sonnet 5.5', fast: false, default: true, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5 } },
-  { id: 'claude-opus-5-5', provider: 'anthropic', name: 'Claude Opus 5.5', fast: false, default: false, prices: { input: 4, output: 20, cachedInput: 0.2, cacheWrite: 5 } },
-  { id: 'claude-haiku-5-5', provider: 'anthropic', name: 'Claude Haiku 5.5', fast: true, default: false, prices: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: 0.125 } },
-  { id: 'gpt-6.2-sol', provider: 'openai', name: 'GPT-6.2 Sol', fast: false, default: false, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null } },
-  { id: 'gpt-6-luna', provider: 'openai', name: 'GPT-6 Luna', fast: true, default: false, prices: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: null } },
+  { id: 'claude-sonnet-5-5', provider: 'anthropic', name: 'Claude Sonnet 5.5', fast: false, default: true, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5, longContext: null } },
+  { id: 'claude-opus-5-5', provider: 'anthropic', name: 'Claude Opus 5.5', fast: false, default: false, prices: { input: 4, output: 20, cachedInput: 0.2, cacheWrite: 5, longContext: null } },
+  {
+    id: 'claude-haiku-5-5',
+    provider: 'anthropic',
+    name: 'Claude Haiku 5.5',
+    fast: true,
+    default: false,
+    prices: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: 0.125, longContext: { over: 100_000, input: 0.5, output: 2.5, cachedInput: 0.05, cacheWrite: 0.625 } },
+  },
+  {
+    id: 'gpt-6.2-sol',
+    provider: 'openai',
+    name: 'GPT-6.2 Sol',
+    fast: false,
+    default: false,
+    prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null, longContext: { over: 272_000, input: 4, output: 15, cachedInput: 0.2, cacheWrite: null } },
+  },
+  {
+    id: 'gpt-6-luna',
+    provider: 'openai',
+    name: 'GPT-6 Luna',
+    fast: true,
+    default: false,
+    prices: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: null, longContext: { over: 272_000, input: 0.2, output: 0.75, cachedInput: 0.02, cacheWrite: null } },
+  },
 ];
 
 /** The fake's image models, as the cloud lists them (`images`): Google's, at Google's own rates. */
