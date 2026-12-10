@@ -317,6 +317,76 @@ pub fn routed_routes(
     routes
 }
 
+/// With ALLOW_PRIVATE_MODEL_ENDPOINTS off, leaves out of a run's routes Auto's models whose
+/// endpoint is on a private network (contracts/model-routing.md, "Model proxy"), as the run's own
+/// model is refused at start (`refused_endpoint`), each address checked once: on a server runner
+/// the addresses the API sent (`routing.credentials`), on a remote runner its own
+/// OpenAI-compatible endpoint, the one address it takes from its settings. The run file leaves
+/// them out with them (`run_file_routing`), so the agent never routes to a model the proxy would
+/// refuse at its first call.
+pub async fn drop_private_routes(
+    route: &mut ProxyRoute,
+    routing: &ContextRouting,
+    local: Option<&LocalKeys>,
+    allow_private: bool,
+) {
+    if allow_private || route.routed.is_empty() {
+        return;
+    }
+    let endpoints: Vec<(String, String)> = match local {
+        Some(local) => local
+            .compatible_url
+            .clone()
+            .filter(|url| !url.trim().is_empty())
+            .map(|url| vec![("openai-compatible".to_string(), url)])
+            .unwrap_or_default(),
+        None => routing
+            .credentials
+            .iter()
+            .filter_map(|credential| {
+                credential
+                    .base_url
+                    .clone()
+                    .filter(|base| !base.trim().is_empty())
+                    .map(|base| (credential.provider.clone(), base))
+            })
+            .collect(),
+    };
+    let mut checked: HashMap<String, bool> = HashMap::new();
+    let mut private: Vec<String> = Vec::new();
+    for (provider, base) in endpoints {
+        if !route
+            .routed
+            .iter()
+            .any(|routed| routed.provider == provider)
+        {
+            continue;
+        }
+        let refused = match checked.get(&base) {
+            Some(refused) => *refused,
+            None => {
+                let refused = private_endpoint_problem(&base).await.is_some();
+                checked.insert(base, refused);
+                refused
+            }
+        };
+        if refused {
+            private.push(provider);
+        }
+    }
+    route.routed.retain(|routed| {
+        let keep = !private.contains(&routed.provider);
+        if !keep {
+            tracing::debug!(
+                "Auto leaves out {}/{}: its endpoint is on a private network",
+                routed.provider,
+                routed.model
+            );
+        }
+        keep
+    });
+}
+
 /// Auto's classifier (contracts/model-routing.md, "Classifier"), when the context has one the
 /// proxy can forward: its wire format is `typesafe-system-one`, with an address, a key and a
 /// price per call that is a number of cents, 0 or more.
@@ -1070,6 +1140,7 @@ impl Coding {
                 Some(_) => None,
                 None => classifier_route(routing),
             };
+            drop_private_routes(route, routing, self.local_keys.as_ref(), self.allow_private).await;
         }
         let storage_url = self.storage_url.clone().or_else(|| ctx.storage_url.clone());
         if !built_in && ctx.folder.is_some() && storage_url.is_none() {
@@ -2047,6 +2118,100 @@ mod tests {
         let names: Vec<&str> = remote.iter().map(|r| r.model.as_str()).collect();
         assert_eq!(names, ["mistral-large-4", "mistral-small-2603"]);
         assert_eq!(remote[0].api_key.as_deref(), Some("sk-local-mistral"));
+    }
+
+    /// With private endpoints off, Auto's models on a private network are left out of the routes
+    /// and the run file at start; with them on, they stay. The run's own model keeps its own check
+    /// (`refused_endpoint`).
+    #[tokio::test]
+    async fn leaves_out_autos_models_on_private_endpoints_when_they_are_off() {
+        let body = json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-ant-real", "providerId": "p-ant" },
+            "mcp": { "url": "http://api:4302/mcp", "token": "t" }, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "routing": {
+                "classes": ["analysis"],
+                "table": { "analysis": { "high": [
+                    { "provider": "openai", "id": "gpt-6.2-sol", "thinking": "high", "images": true },
+                    { "provider": "openai-compatible", "id": "local-model", "thinking": "high", "images": false },
+                    { "provider": "google", "id": "gemini-4-carbon", "thinking": "high", "images": true }
+                ] } },
+                "default": { "provider": "anthropic", "id": "claude-sonnet-5-5", "thinking": "high", "images": true },
+                "credentials": [
+                    { "provider": "anthropic", "apiKey": "sk-ant-real", "baseUrl": null, "providerId": "p-ant", "keyUnreadable": false, "prices": [] },
+                    { "provider": "openai", "apiKey": "sk-oai-real", "baseUrl": "http://10.0.0.5/v1", "providerId": "p-oai", "keyUnreadable": false, "prices": [] },
+                    { "provider": "openai-compatible", "apiKey": null, "baseUrl": "https://8.8.8.8/v1", "providerId": "p-loc", "keyUnreadable": false,
+                      "prices": [{ "model": "local-model", "input": 1, "output": 2, "cachedInput": null }] },
+                    { "provider": "google", "apiKey": "sk-goo-real", "baseUrl": null, "providerId": "p-goo", "keyUnreadable": false, "prices": [] }
+                ]
+            }
+        });
+        let ctx = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        let routing = ctx.routing.as_ref().unwrap();
+        let started = |allow_private: bool| {
+            let ctx = &ctx;
+            async move {
+                let mut run = proxy_route(
+                    &ctx.model,
+                    &DevKeys::default(),
+                    "https://api.anthropic.com",
+                    None,
+                )
+                .unwrap();
+                run.routed = routed_routes(routing, &run, false, |model| {
+                    proxy_route(
+                        model,
+                        &DevKeys::default(),
+                        "https://api.anthropic.com",
+                        None,
+                    )
+                });
+                drop_private_routes(&mut run, routing, None, allow_private).await;
+                let routed: Vec<String> = run.routed.iter().map(|r| r.model.clone()).collect();
+                let file = built_in_run_file(ctx, &run, "ofp_token", "http://p");
+                let listed: Vec<String> = file["routing"]["table"]["analysis"]["high"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c["id"].as_str().unwrap().to_string())
+                    .collect();
+                (routed, listed)
+            }
+        };
+        // Off: OpenAI on 10.0.0.5 is left out; the public endpoint and Google's own address stay.
+        let (routed, listed) = started(false).await;
+        assert_eq!(routed, ["local-model", "gemini-4-carbon"]);
+        assert_eq!(listed, ["local-model", "gemini-4-carbon"]);
+        // On: every model stays.
+        let (routed, listed) = started(true).await;
+        assert_eq!(routed, ["gpt-6.2-sol", "local-model", "gemini-4-carbon"]);
+        assert_eq!(listed, ["gpt-6.2-sol", "local-model", "gemini-4-carbon"]);
+
+        // A remote runner checks its own OpenAI-compatible endpoint, not the API's addresses.
+        let local = LocalKeys {
+            openai: Some("sk-local-openai".into()),
+            google: Some("sk-local-google".into()),
+            compatible_url: Some("http://192.168.1.20:11434/v1".into()),
+            ..LocalKeys::default()
+        };
+        let mut remote = remote_route(
+            &ctx.model,
+            &LocalKeys {
+                anthropic: Some("sk-local-ant".into()),
+                ..local.clone()
+            },
+            "https://api.anthropic.com",
+            None,
+        )
+        .unwrap();
+        remote.routed = routed_routes(routing, &remote, true, |model| {
+            remote_route(model, &local, "https://api.anthropic.com", None)
+        });
+        drop_private_routes(&mut remote, routing, Some(&local), false).await;
+        let names: Vec<&str> = remote.routed.iter().map(|r| r.model.as_str()).collect();
+        assert_eq!(names, ["gpt-6.2-sol", "gemini-4-carbon"]);
     }
 
     #[test]
