@@ -269,3 +269,33 @@ describe("run events reducer", () => {
     expect(answered.decidedBy["ap-1"]).toEqual(alex);
   });
 });
+
+describe("an image's step (contracts/model-routing.md, \"Images\")", () => {
+  const image = (stepId: string, saveTo?: string): [string, Record<string, unknown>] => [
+    "step.started",
+    { stepId, tool: { name: "generate_image", server: "otterflo" }, title: "Generate image", input: { prompt: "A cover", ...(saveTo ? { saveTo } : {}) } },
+  ];
+  const done = (path: string, mediaType = "image/png"): [string, Record<string, unknown>] => [
+    "action.done",
+    { tool: "generate_image", text: `Generated ${path.split("/").at(-1)}`, path, undo: null, image: { nodeId: "6f9b1a2c-3d4e-4f50-8a6b-7c8d9e0f1a2b", mediaType, size: 10 } },
+  ];
+  const stepsOf = (state: RunState) => state.blocks.flatMap((block) => (block.kind === "steps" ? block.steps : []));
+
+  it("is named for the file it saved, a JPEG beside its saveTo or another place, never what saveTo asked", () => {
+    const state = replay(image("s1", "/Marketing/hero.png"), done("/Marketing/hero 2.jpg", "image/jpeg"), ["step.finished", { stepId: "s1", status: "ok", summary: "Done" }]);
+    expect(stepsOf(state)[0]!.saved).toEqual({ path: "/Marketing/hero 2.jpg", mediaType: "image/jpeg" });
+    // Kept elsewhere when saveTo couldn't take it: the place it went.
+    const moved = replay(image("s1", "/Finance/cover.png"), done("/Marketing/Projects/Spring launch/Image 2026-12-09 at 18.42.07.png"));
+    expect(stepsOf(moved)[0]!.saved?.path).toBe("/Marketing/Projects/Spring launch/Image 2026-12-09 at 18.42.07.png");
+  });
+
+  it("pairs each image with its own step when several run at once", () => {
+    const state = replay(image("s1", "/Marketing/a.png"), image("s2", "/Marketing/b.png"), done("/Marketing/b.png"), done("/Marketing/a.png"));
+    expect(stepsOf(state).map((step) => step.saved?.path)).toEqual(["/Marketing/a.png", "/Marketing/b.png"]);
+  });
+
+  it("leaves a step whose image wasn't saved as it is", () => {
+    const state = replay(image("s1", "/Marketing/hero.png"), ["step.finished", { stepId: "s1", status: "error", summary: "Blocked." }]);
+    expect(stepsOf(state)[0]!.saved).toBeUndefined();
+  });
+});

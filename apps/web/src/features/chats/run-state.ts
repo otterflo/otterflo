@@ -19,6 +19,7 @@ import type { PlanLimit } from "@/features/machines/plan-limit";
 import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
 import type { DoneAction } from "@/features/runs/done-actions";
+import { stepKind } from "@otterflo/agent-registry/step-names";
 import type { RoutedModel } from "@/lib/effort";
 
 /**
@@ -46,6 +47,8 @@ export interface StepView {
   paths?: string[];
   /** The tool's input, when the server sent it: for the step's details. */
   input?: Record<string, unknown>;
+  /** What it saved, once its run said (generate_image's `action.done`): its name says that, never its input's saveTo. */
+  saved?: { path: string; mediaType: string | null };
 }
 
 /** The agent's thinking between two other things it did (`thought.delta`), as one block. */
@@ -244,6 +247,32 @@ function findStep(blocks: RunBlock[], stepId: string): { block: number; step: nu
     if (step !== -1) return { block, step };
   }
   return null;
+}
+
+/** "/Marketing/hero 2.jpg" → "/marketing/hero": a path without its extension or a free name's number, to match a saveTo. */
+const stemOf = (path: string) =>
+  `/${path.split("/").filter(Boolean).join("/")}`
+    .replace(/( \d+)?\.[a-z0-9]+$/i, "")
+    .toLowerCase();
+
+/**
+ * The generate_image step an image it saved came from (`action.done` names the file): of the steps no
+ * image is paired with yet, the one whose saveTo it was saved by, else one still running, else the last.
+ */
+function imageStepOf(blocks: RunBlock[], path: string): { block: number; step: number } | null {
+  const open: Array<{ block: number; step: number; item: StepView }> = [];
+  blocks.forEach((candidate, block) => {
+    if (candidate.kind !== "steps") return;
+    candidate.steps.forEach((item, step) => {
+      if (!item.saved && item.tool.name && stepKind(item.tool) === "image") open.push({ block, step, item });
+    });
+  });
+  const stem = stemOf(path);
+  const found =
+    open.find(({ item }) => typeof item.input?.saveTo === "string" && stemOf(item.input.saveTo) === stem) ??
+    open.find(({ item }) => item.status === "running") ??
+    open.at(-1);
+  return found ? { block: found.block, step: found.step } : null;
 }
 
 function updateStep(blocks: RunBlock[], at: { block: number; step: number }, change: Partial<StepView>): RunBlock[] {
@@ -494,6 +523,7 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
           answer: undefined,
           paths: undefined,
           input: undefined,
+          saved: undefined,
         });
         return next;
       }
@@ -589,6 +619,11 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       const key = `done-${event.seq}`;
       if (state.blocks.some((block) => block.key === key)) return next;
       next.blocks = [...state.blocks, { kind: "done", key, action: event.action }];
+      // An image: its step is named for the file it saved.
+      if (event.action.tool === "generate_image" && event.action.path) {
+        const at = imageStepOf(next.blocks, event.action.path);
+        if (at) next.blocks = updateStep(next.blocks, at, { saved: { path: event.action.path, mediaType: event.action.image?.mediaType ?? null } });
+      }
       return next;
     }
 

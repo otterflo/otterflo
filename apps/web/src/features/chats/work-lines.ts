@@ -205,7 +205,7 @@ function lineOf(key: string, entries: Entry[], live: boolean, standing: Approval
 
 /** A step's name: live while it runs ("Reading brand.md"), done once it ended ("Read brand.md"). */
 export function stepNameOf(step: StepView, tense: "live" | "done" = step.status === "running" ? "live" : "done"): NamePart[] {
-  return stepName({ tool: step.tool, title: step.title, input: step.input, paths: step.paths, summary: step.summary, status: step.status }, tense);
+  return stepName({ tool: step.tool, title: step.title, input: step.input, paths: step.paths, summary: step.summary, status: step.status, saved: step.saved ?? null }, tense);
 }
 
 /** The same, as text. A hidden step says where it worked: "A step in Customer data". */

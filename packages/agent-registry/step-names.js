@@ -242,6 +242,8 @@ const PATH_KEYS = ['path', 'file_path', 'filePath', 'filepath', 'notebook_path',
 
 /** A part of a name that opens something: a workspace file or folder, or a task. */
 const fileAt = (path) => ({ text: pathName(path), path });
+/** An image's type, as people say it. */
+const IMAGE_TYPES = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/webp': 'WebP' };
 const taskPart = (taskId) => ({ text: taskId, taskId });
 
 const TASK_KEY = /(?<![\w-])([A-Z]{2,5}-[0-9]{1,9})(?![\w-])/;
@@ -267,6 +269,8 @@ function factsOf(step) {
   const summary = str(step.summary) ?? '';
   const paths = Array.isArray(step.paths) ? step.paths.filter((path) => typeof path === 'string' && path.startsWith('/')) : [];
   const inputPath = PATH_KEYS.map((key) => str(input[key])).find(Boolean) ?? null;
+  // What the step saved, when its run said (generate_image's `action.done`): never what its input asked for.
+  const saved = step.saved && typeof step.saved.path === 'string' && step.saved.path.startsWith('/') ? { path: step.saved.path, mediaType: str(step.saved.mediaType) } : null;
   // The runner's generic title: `Create task "Brief"`, `Design create artboard "Home"`, `Get task /Marketing/…`.
   const generic = (() => {
     const lead = sentence(tool.name);
@@ -274,7 +278,7 @@ function factsOf(step) {
     const rest = withoutPlace(title.slice(lead.length)).trim();
     return rest || null;
   })();
-  return { tool, input, title, summary, paths, inputPath, generic, status: step.status ?? 'ok' };
+  return { tool, input, title, summary, paths, inputPath, generic, saved, status: step.status ?? 'ok' };
 }
 
 /**
@@ -543,13 +547,11 @@ const NAMES = {
     done: () => ['Added an image'],
     many: (n) => `Added ${plural(n, 'image', 'images')}`,
   },
-  // generate_image: the file it saved, when the agent named where (`saveTo`); its "Done · Undo" line names the rest.
+  // generate_image: the file it saved and its type, once its run said (`saved`, from its "Done · Undo" line), never the
+  // saveTo it asked for: a JPEG goes beside it, and a place it couldn't write leaves the image elsewhere.
   image: {
     live: () => ['Generating an image'],
-    done: (f) => {
-      const saveTo = str(f.input.saveTo);
-      return saveTo && saveTo.startsWith('/') && f.tool.server === 'otterflo' ? ['Generated ', fileAt(saveTo)] : ['Generated an image'];
-    },
+    done: (f) => (f.saved ? ['Generated ', fileAt(f.saved.path), ...(IMAGE_TYPES[f.saved.mediaType] ? [` (${IMAGE_TYPES[f.saved.mediaType]})`] : [])] : ['Generated an image']),
     many: (n) => `Generated ${plural(n, 'image', 'images')}`,
   },
   design_layers: {
