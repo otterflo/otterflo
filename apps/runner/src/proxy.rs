@@ -820,6 +820,9 @@ enum Next {
     },
 }
 
+/// Why a call of a run whose cost can't be counted is refused while a budget charges the run.
+const UNKNOWN_COST: &str = "This run's cost can't be counted (its model has no price), and a spending budget charges it, so Otterflo can't keep its calls inside it. An owner or admin can set the model's price under model providers.";
+
 /// An admitted call: its ticket, and the output limit it goes with when it had to be lowered.
 struct Admitted {
     ticket: Ticket,
@@ -868,6 +871,17 @@ async fn admit(
                     format!(
                         "{model} has no price, and a spending budget charges this run, so Otterflo can't keep it inside it. An owner or admin can set its price under model providers."
                     ),
+                ));
+            }
+            // Nor can a run whose cost is unknown (it started on a model with no price, such as an
+            // Auto run's default), whatever this call's own price: a priced call would go with
+            // nothing held and nothing added to a known cost (contracts/model-routing.md, "Spend").
+            // The classifier's calls are held here too.
+            if meter.spent_cents().is_none() && entry.run.lending.is_some() {
+                return Err(ProxyError::new(
+                    StatusCode::FORBIDDEN,
+                    "permission_error",
+                    UNKNOWN_COST,
                 ));
             }
             if flight.calls < MAX_IN_FLIGHT {
@@ -1999,6 +2013,14 @@ mod tests {
                     spent: Some(0.0),
                     ..Default::default()
                 }),
+            })
+        }
+        /// A run whose model has no price: its cost is unknown from the start, as a segment's is.
+        fn unpriced(provider: &str, budget: f64) -> Arc<TestMeter> {
+            Arc::new(TestMeter {
+                provider: provider.into(),
+                budget,
+                state: Mutex::new(MeterState::default()),
             })
         }
         fn counted(&self) -> Vec<(StepUsage, String)> {
@@ -4139,6 +4161,253 @@ mod tests {
         );
         assert!(setup.upstream.seen().is_empty());
         assert!(lender.asked().is_empty());
+    }
+
+    /// A lent run on `route` with short waits.
+    fn open_lent(
+        setup: &Setup,
+        route: ProxyRoute,
+        meter: Arc<TestMeter>,
+        lender: Arc<FakeLender>,
+    ) -> Opened {
+        setup.proxy.open(ProxyRun {
+            run_id: "run-1".into(),
+            route,
+            meter,
+            web: false,
+            lending: Some(Lending {
+                lender,
+                slice_cents: 100.0,
+                waits: quick(),
+            }),
+        })
+    }
+
+    /// A run on Haiku whose router picked Opus (contracts/model-routing.md, "Model proxy"): the
+    /// call is held and borrowed for at Opus's worst case, and counted at Opus's rates, never at
+    /// the run's own model's.
+    #[tokio::test]
+    async fn holds_and_counts_a_routed_call_at_its_own_models_rates() {
+        let setup = setup().await;
+        opus_answer(&setup);
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Want]);
+        let mut run = route_to(&setup, Api::Anthropic, "anthropic", "claude-haiku-5-5");
+        run.routed = vec![route_to(
+            &setup,
+            Api::Anthropic,
+            "anthropic",
+            "claude-opus-5-5",
+        )];
+        let opened = open_lent(&setup, run, meter.clone(), lender.clone());
+        let response = post(
+            format!("{}/v1/messages", setup.proxy.local_url()),
+            &opened.token,
+            true,
+            agents_call(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        let seen = setup.upstream.seen();
+        assert_eq!(seen[0].body["model"], "claude-opus-5-5");
+        // Not lowered: it borrowed all of Opus's worst case (about $1.52), past the $1 slice. At
+        // Haiku's rates the same call could cost under 4 cents.
+        assert_eq!(seen[0].body["max_tokens"], 64_000);
+        let (_, _, want) = lender.asked()[0];
+        let worst = opus_worst(&seen[0]);
+        assert!(worst > 140.0, "Opus's worst {worst}");
+        assert!(
+            (want - worst).abs() < 1.0,
+            "borrowed {want}, Opus's worst {worst}"
+        );
+        // Counted at Opus's rates: 30,000 in and 500 out.
+        let at_opus = crate::prices::step_cost_cents(
+            "anthropic",
+            "claude-opus-5-5",
+            StepUsage::tokens(30_000, 500, 0),
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        assert!(
+            (meter.spent().unwrap() - at_opus).abs() < 1e-9,
+            "{:?} vs {at_opus}",
+            meter.spent()
+        );
+        assert_eq!(meter.counted()[0].1, "claude-opus-5-5");
+    }
+
+    /// One of Auto's models without a price, while the run borrows: refused before anything goes,
+    /// as the run's own model would be.
+    #[tokio::test]
+    async fn refuses_an_unpriced_routed_model_while_the_run_borrows() {
+        let setup = setup().await;
+        let lender = FakeLender::new(vec![Lend::Want]);
+        let mut run = route_to(&setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5");
+        run.routed = vec![route_to(
+            &setup,
+            Api::OpenAi,
+            "openai-compatible",
+            "local-model",
+        )];
+        let opened = open_lent(
+            &setup,
+            run,
+            TestMeter::new("anthropic", 500.0),
+            lender.clone(),
+        );
+        let (status, error) = error_of(
+            post(
+                format!("{}/v1/chat/completions", setup.proxy.local_url()),
+                &opened.token,
+                false,
+                serde_json::json!({ "model": "local-model", "messages": [] }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, 403, "{error}");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("local-model has no price, and a spending budget charges this run"),
+            "{error}"
+        );
+        assert!(setup.upstream.seen().is_empty());
+        assert!(lender.asked().is_empty());
+    }
+
+    /// An Auto run whose default has no price: its cost is unknown from the start, so while it
+    /// borrows, a priced routed call and a classifier call are refused too, with nothing held,
+    /// sent or counted. Without a budget charging the run, they go, as before.
+    #[tokio::test]
+    async fn refuses_every_call_of_a_run_whose_cost_is_unknown_while_it_borrows() {
+        let setup = setup().await;
+        let auto_on_local = || {
+            let mut run = route_to(&setup, Api::OpenAi, "openai-compatible", "local-model");
+            run.routed = vec![route_to(
+                &setup,
+                Api::Anthropic,
+                "anthropic",
+                "claude-opus-5-5",
+            )];
+            run.classifier = Some(ClassifierRoute {
+                provider: "typesafe".into(),
+                model: "jev-latest".into(),
+                base_url: format!("{}/v1", setup.upstream_url),
+                api_key: "ts-real-key".into(),
+                cents_per_call: 0.25,
+            });
+            run
+        };
+        let messages = format!("{}/v1/messages", setup.proxy.local_url());
+        let systemone = format!("{}/v1/systemone", setup.proxy.local_url());
+        let routed_call = |token: String| {
+            let url = messages.clone();
+            async move {
+                post(
+                    url,
+                    &token,
+                    true,
+                    serde_json::json!({ "model": "claude-opus-5-5", "max_tokens": 100, "messages": [] }),
+                )
+                .await
+            }
+        };
+        let classify = |token: String| {
+            let url = systemone.clone();
+            async move {
+                post(
+                    url,
+                    &token,
+                    false,
+                    serde_json::json!({ "state": {}, "questions": {} }),
+                )
+                .await
+            }
+        };
+        let lender = FakeLender::new(vec![Lend::Want, Lend::Want]);
+        let meter = TestMeter::unpriced("openai-compatible", 500.0);
+        let opened = open_lent(&setup, auto_on_local(), meter.clone(), lender.clone());
+        for response in [
+            routed_call(opened.token.clone()).await,
+            classify(opened.token.clone()).await,
+        ] {
+            let (status, error) = error_of(response).await;
+            assert_eq!(status, 403, "{error}");
+            assert_eq!(error["error"]["message"], UNKNOWN_COST);
+        }
+        assert!(setup.upstream.seen().is_empty());
+        assert!(lender.asked().is_empty());
+        assert!(meter.counted().is_empty());
+        assert_eq!(meter.spent(), None);
+
+        // No budget charges the run: only its time limit applies, as for any unpriced run.
+        let free = open(
+            &setup,
+            auto_on_local(),
+            TestMeter::unpriced("openai-compatible", 500.0),
+        );
+        assert_eq!(routed_call(free.token.clone()).await.status(), 200);
+        assert_eq!(classify(free.token.clone()).await.status(), 200);
+        assert_eq!(setup.upstream.seen().len(), 2);
+    }
+
+    /// A routed call lowered to what the run's limit pays for gets its own provider's output
+    /// field: OpenAI's own models `max_completion_tokens`, every other OpenAI-style provider
+    /// `max_tokens`, whatever the run's own provider.
+    #[tokio::test]
+    async fn lowers_a_routed_call_with_its_own_providers_output_field() {
+        let setup = setup().await;
+        let chat = format!("{}/v1/chat/completions", setup.proxy.local_url());
+        for (provider, model, budget, field, other) in [
+            (
+                "openai",
+                "gpt-6.2-astra",
+                100.0,
+                "max_completion_tokens",
+                "max_tokens",
+            ),
+            (
+                "google",
+                "gemini-4-carbon",
+                100.0,
+                "max_tokens",
+                "max_completion_tokens",
+            ),
+            (
+                "mistral",
+                "mistral-large-4",
+                10.0,
+                "max_tokens",
+                "max_completion_tokens",
+            ),
+        ] {
+            let mut run = route_to(&setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5");
+            run.routed = vec![route_to(&setup, Api::OpenAi, provider, model)];
+            let meter = TestMeter::new("anthropic", budget);
+            let opened = open(&setup, run, meter.clone());
+            // No output limit: its worst case is 128,000 tokens out, more than the run's limit pays for.
+            let response = post(
+                chat.clone(),
+                &opened.token,
+                false,
+                serde_json::json!({ "model": model, "messages": [] }),
+            )
+            .await;
+            assert_eq!(response.status(), 200, "{model}");
+            let _ = response.bytes().await;
+            let seen = setup.upstream.seen().pop().unwrap();
+            assert_eq!(seen.body["model"], model);
+            let lowered = seen.body[field].as_u64().unwrap_or(0);
+            assert!(
+                (MIN_OUTPUT_TOKENS..DEFAULT_MAX_OUTPUT_TOKENS).contains(&lowered),
+                "{model}: {field} {lowered}"
+            );
+            assert!(seen.body.get(other).is_none(), "{model}: {other} sent too");
+            assert_eq!(meter.state.lock().unwrap().stopped_ahead, 0, "{model}");
+        }
     }
 
     async fn message(setup: &Setup, token: &str, max_tokens: u64) -> reqwest::Response {
