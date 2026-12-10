@@ -369,7 +369,8 @@ describe('what a run that plans first is kept from (contracts/agent-runs.md, "Pl
 
   it('keeps what only reads, talking to its person, plugin reads, the web and propose_plan itself', () => {
     for (const tool of ['read_file', 'search', 'query_source', 'read', 'grep', 'web_search', 'web_fetch']) expect(planLocks(tool, true)).toBe(false);
-    for (const tool of ['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'webfetch', 'use_secret']) {
+    // The web tools read the web under their own rules, however they are annotated.
+    for (const tool of ['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'web_search', 'web_fetch', 'webfetch', 'use_secret']) {
       expect(PLAN_KEEPS.has(tool)).toBe(true);
       expect(planLocks(tool, false)).toBe(false);
     }

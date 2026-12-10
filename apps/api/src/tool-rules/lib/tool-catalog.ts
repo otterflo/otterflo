@@ -519,11 +519,12 @@ export function writeSandboxRules(rules: Record<string, ToolRuleValue>, place: R
 }
 
 /**
- * Plan first (contracts/agent-runs.md, "Plan first"): the tools that change something but stay on
- * while a run plans. `propose_plan` is how it ends planning; posting, asking and closing its own
- * card talk to its person; `run_plugin_api` keeps its reads (its writes are refused while the run
- * plans); `webfetch` is the sandbox's network, which reads; `use_secret` asks before the run starts.
- * The rest are offered only to people (buttons, chat lists).
+ * Plan first (contracts/agent-runs.md, "Plan first"): the tools that stay on while a run plans,
+ * whatever their `readOnlyHint` says. `propose_plan` is how it ends planning; posting, asking and
+ * closing its own card talk to its person; `run_plugin_api` keeps its reads (its writes are refused
+ * while the run plans); the web tools and the sandbox's `webfetch` read the web, under their own
+ * rules; `use_secret` asks before the run starts. The rest are offered only to people (buttons,
+ * chat lists).
  */
 export const PLAN_KEEPS: ReadonlySet<string> = new Set([
   'propose_plan',
@@ -531,6 +532,8 @@ export const PLAN_KEEPS: ReadonlySet<string> = new Set([
   'ask_person',
   'close_card',
   'run_plugin_api',
+  'web_search',
+  'web_fetch',
   'webfetch',
   'use_secret',
   'fix_file',
