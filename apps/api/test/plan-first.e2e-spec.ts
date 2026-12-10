@@ -163,4 +163,52 @@ describe('plan first (e2e)', () => {
     expect(await propose(client)).toEqual({ content: [{ type: 'text', text: 'Not in plan mode; go ahead.' }], structuredContent: { status: 'not_planning' } });
     await alex.agent.post(`/v1/runs/${run.id}/stop`).expect(202);
   });
+
+  it("plans first again in the task run a card's answer starts, when its run asked while it planned", async () => {
+    const { run, client } = await startedRun(true);
+    const asked = (await client.callTool({
+      name: 'ask_person',
+      arguments: { id: 'faq', title: 'Keep the FAQ on the pricing page?', options: [{ label: 'Keep it' }, { label: 'Move it' }] },
+    })) as ToolResult;
+    expect(asked.isError).toBeFalsy();
+    const card = await eventually(async () =>
+      ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === run.id && one.tool === 'ask_person'),
+    );
+    // Its run ends before anyone answers, its plan never approved.
+    await emit(run.id, 'run.finished', { status: 'finished', summary: 'Asked about the FAQ.', usage: { inputTokens: 10, outputTokens: 5, costCents: 1 }, changedFiles: [] });
+    await eventually(async () => ((await alex.agent.get(`/v1/runs/${run.id}`).expect(200)).body.finishedAt ? true : undefined));
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once', message: 'Move it' }).expect(200);
+    // The answer starts the task's next run, which plans first too: the answer never opens changes nobody approved.
+    const next = await eventually(async () =>
+      ((await alex.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me&limit=50`).expect(200)).body as Json[]).find((one) => one.taskId === run.taskId && one.id !== run.id),
+    );
+    expect(next).toMatchObject({ planFirst: true, planStatus: 'planning' });
+    expect((await contextOf(next.id)).plan).toMatchObject({ status: 'planning' });
+    await alex.agent.post(`/v1/runs/${next.id}/stop`).expect(202);
+  });
+
+  it("plans first again in the chat run a card's answer starts, when its run asked while it planned", async () => {
+    const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Pricing FAQ' }).expect(201)).body.id as string;
+    const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Tidy the pricing FAQ.', agent: { id: 'otterflo', planFirst: true } }).expect(201)).body
+      .runId as string;
+    const context = await contextOf(runId);
+    await emit(runId, 'run.started', { run: (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body });
+    const client = new Client({ name: 'otterflo-agent', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${context.mcp.token}` } } }));
+    clients.push(client);
+    const asked = (await client.callTool({ name: 'ask_person', arguments: { id: 'tone', title: 'Formal or casual?', options: [{ label: 'Formal' }, { label: 'Casual' }] } })) as ToolResult;
+    expect(asked.isError).toBeFalsy();
+    const card = await eventually(async () =>
+      ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId && one.tool === 'ask_person'),
+    );
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Asked about the tone.', usage: { inputTokens: 10, outputTokens: 5, costCents: 1 }, changedFiles: [] });
+    await eventually(async () => ((await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body.finishedAt ? true : undefined));
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once', message: 'Casual' }).expect(200);
+    // The answer is the person's message in the chat, and the run it starts plans first too.
+    const said = await eventually(async () =>
+      ((await alex.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).find((message) => message.role === 'user' && message.content === 'Casual (on tone)' && message.runId),
+    );
+    expect((await alex.agent.get(`/v1/runs/${said.runId}`).expect(200)).body).toMatchObject({ planFirst: true, planStatus: 'planning' });
+    await alex.agent.post(`/v1/runs/${said.runId}/stop`).expect(202);
+  });
 });
