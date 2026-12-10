@@ -114,6 +114,8 @@ export interface AnswerOutcome {
   outputTokens: number;
   /** A dictation's audio, in seconds, as the provider counted it (else as Otterflo knew it). */
   seconds?: number;
+  /** A dictation's model that answered, when another than the one held for (a fallback engine). */
+  model?: RunModel | null;
 }
 
 /**
@@ -1098,7 +1100,11 @@ export class LedgerService {
         [answerId, outcome.status, charge, outcome.costCents === null ? null : cents(outcome.costCents), Math.max(0, Math.round(outcome.inputTokens)), Math.max(0, Math.round(outcome.outputTokens))],
       );
       if (table === 'dictations') {
-        await tx.query(`UPDATE "dictations" SET "seconds" = $2 WHERE "id" = $1`, [answerId, Math.max(0, Math.round((outcome.seconds ?? 0) * 100) / 100)]);
+        await tx.query(`UPDATE "dictations" SET "seconds" = $2, "model" = COALESCE($3::jsonb, "model") WHERE "id" = $1`, [
+          answerId,
+          Math.max(0, Math.round((outcome.seconds ?? 0) * 100) / 100),
+          outcome.model ? JSON.stringify({ provider: outcome.model.provider, id: outcome.model.id }) : null,
+        ]);
       }
       return { row, charge };
     });

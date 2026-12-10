@@ -76,6 +76,34 @@ function fakeServer(answer: (call: Call) => { status: number; body: unknown; hea
   return { server, calls };
 }
 
+/** Speech providers' fake APIs, ElevenLabs', AssemblyAI's and Deepgram's paths on one server. Keeps what each was sent. */
+function speechServer() {
+  const calls: Array<{ method: string; path: string; auth: string | null; type: string | null; bytes: number; body: string }> = [];
+  const state = { elevenLabsDown: false };
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const auth = (req.headers['xi-api-key'] ?? req.headers.authorization ?? null) as string | null;
+      calls.push({ method: req.method ?? '', path: req.url ?? '', auth, type: (req.headers['content-type'] as string | undefined) ?? null, bytes: body.length, body: body.toString('latin1') });
+      const json = (status: number, value: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      const path = (req.url ?? '').split('?')[0];
+      if (path === '/v1/speech-to-text') {
+        if (state.elevenLabsDown) return json(503, { detail: { status: 'system_busy', message: 'Try again later.' } });
+        return json(200, { language_code: 'eng', language_probability: 0.99, text: 'From ElevenLabs.', audio_duration_secs: 6, words: [] });
+      }
+      if (path === '/v1/listen') return json(200, { metadata: { duration: 9 }, results: { channels: [{ alternatives: [{ transcript: 'From Deepgram.' }] }] } });
+      if (path === '/v2/upload') return json(200, { upload_url: 'https://cdn.assemblyai.example/upload/u1' });
+      if (path === '/v2/transcript' && req.method === 'POST') return json(200, { id: 'tr_1', status: 'queued' });
+      if (path === '/v2/transcript/tr_1' && req.method === 'GET') return json(200, { id: 'tr_1', status: 'completed', text: 'From AssemblyAI.', audio_duration: 5 });
+      if (path === '/v2/transcript/tr_1' && req.method === 'DELETE') return json(200, { id: 'tr_1' });
+      json(404, { error: 'Not found' });
+    });
+  });
+  return { server, calls, state };
+}
+
 const listen = async (server: http.Server) => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -96,6 +124,10 @@ describe('dictation (e2e)', () => {
   /** What the fake gateway answers next; `ok` by default. */
   let gatewayMode: 'ok' | 'off' = 'ok';
   let models: Json;
+  let speech: ReturnType<typeof speechServer>;
+  let speechUrl: string;
+  /** Alex's third workspace, with speech providers only. */
+  let studio: string;
 
   const info = async (person: Person, workspaceId: string) => (await person.agent.get(`/v1/workspaces/${workspaceId}/dictation`).expect(200)).body as Json;
   const dictate = (person: Person, workspaceId: string, audio: Buffer, fields: Record<string, string> = {}, filename = 'recording.webm') => {
@@ -120,6 +152,8 @@ describe('dictation (e2e)', () => {
       return { status: 200, body: { text: 'Ship the release on Friday.', usage: { type: 'duration', seconds: 8 } }, headers: { 'x-otterflo-charged': 'used', 'x-otterflo-charged-micros': '600' } };
     });
     const gatewayUrl = await listen(gateway.server);
+    speech = speechServer();
+    speechUrl = await listen(speech.server);
     const seed = join(mkdtempSync(join(tmpdir(), 'otterflo-dictation-')), 'seed.json');
     writeFileSync(seed, JSON.stringify({ cloud: { models: { gatewayUrl } } }));
 
@@ -135,6 +169,8 @@ describe('dictation (e2e)', () => {
     sam = await signUpWith(t, 'Sam Taylor', `sam.${Date.now()}@acme.example`);
     ws = (await t.createWorkspace(alex.agent, 'Acme')).id;
     bare = (await t.createWorkspace(alex.agent, 'Acme Labs')).id;
+    studio = (await t.createWorkspace(alex.agent, 'Acme Studio')).id;
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [studio, sam.userId]);
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sam.userId]);
   });
   afterAll(async () => {
@@ -142,6 +178,7 @@ describe('dictation (e2e)', () => {
     await t?.close();
     provider?.server.close();
     gateway?.server.close();
+    speech?.server.close();
   });
 
   it('says no server engine while nothing can transcribe, and refuses a recording with dictation_unavailable', async () => {
@@ -219,6 +256,72 @@ describe('dictation (e2e)', () => {
     expect((await rows(ws)).length).toBe(before);
   });
 
+  it('lets a workspace add speech providers as it adds model providers, never as a model provider', async () => {
+    const add = (provider: string, extra: Json = {}) => alex.agent.post(`/v1/workspaces/${studio}/model-providers`).send({ provider, apiKey: `${provider}-test-key-0000000000`, baseUrl: speechUrl, ...extra });
+    const deepgram = (await add('deepgram').expect(201)).body as Json;
+    expect(deepgram).toMatchObject({ provider: 'deepgram', label: expect.stringContaining('Deepgram'), models: [], hasKey: true, isDefault: false });
+    expect(JSON.stringify(deepgram)).not.toContain('deepgram-test-key');
+    await add('assemblyai').expect(201);
+    await add('elevenlabs').expect(201);
+    // A key is required, and a speech provider serves no models.
+    await alex.agent.post(`/v1/workspaces/${studio}/model-providers`).send({ provider: 'elevenlabs' }).expect(400);
+    await add('deepgram', { models: ['nova-3'] }).expect(400);
+    // Only owners and admins add them.
+    await sam.agent.post(`/v1/workspaces/${studio}/model-providers`).send({ provider: 'deepgram', apiKey: 'deepgram-test-key-1111111111' }).expect(403);
+    // Settings' model providers list doesn't show them, and runs' models don't change.
+    expect((await alex.agent.get(`/v1/workspaces/${studio}/model-providers`).expect(200)).body).toEqual([]);
+    const engines = (await sam.agent.get(`/v1/workspaces/${studio}/dictation/engines`).expect(200)).body as Json;
+    expect(engines.engines.map((engine: Json) => [engine.provider, engine.model.id, engine.dollarsPerMinute])).toEqual([
+      ['elevenlabs', 'scribe_v3', expect.closeTo(0.2 / 60, 12)],
+      ['assemblyai', 'assemblyai-stt-3-7', 0.0035],
+      ['deepgram', 'nova-3', 0.0043],
+    ]);
+    expect(engines).toMatchObject({ pick: null, active: { label: expect.stringContaining('ElevenLabs'), cloud: false }, canPick: false });
+    expect(JSON.stringify(engines)).not.toContain('test-key');
+  });
+
+  it('transcribes on the best engine the workspace has, falls back when it is out, and on the one it picked', async () => {
+    const res = await dictate(sam, studio, WEBM, { language: 'de', seconds: '6' }).expect(200);
+    expect(res.body).toEqual({ text: 'From ElevenLabs.', seconds: 6 });
+    const call = speech.calls.at(-1)!;
+    expect(call).toMatchObject({ method: 'POST', path: '/v1/speech-to-text', auth: 'elevenlabs-test-key-0000000000' });
+    expect(call.body).toContain('name="model_id"\r\n\r\nscribe_v3');
+    expect(call.body).toContain('name="language_code"\r\n\r\nde');
+    expect((await rows(studio)).at(-1)).toMatchObject({ status: 'finished', model: { provider: 'elevenlabs', id: 'scribe_v3' }, seconds: '6.00', held_cents: '0.0000' });
+
+    // ElevenLabs out: AssemblyAI answers, uploads, polls and deletes, and is charged at its own price.
+    speech.state.elevenLabsDown = true;
+    const before = speech.calls.length;
+    expect((await dictate(sam, studio, WEBM).expect(200)).body).toEqual({ text: 'From AssemblyAI.', seconds: 5 });
+    expect(speech.calls.slice(before).map((one) => `${one.method} ${one.path.split('?')[0]}`)).toEqual([
+      'POST /v1/speech-to-text',
+      'POST /v2/upload',
+      'POST /v2/transcript',
+      'GET /v2/transcript/tr_1',
+      'DELETE /v2/transcript/tr_1',
+    ]);
+    expect(JSON.parse(speech.calls.find((one) => one.path === '/v2/transcript')!.body)).toEqual({ audio_url: 'https://cdn.assemblyai.example/upload/u1', speech_models: ['assemblyai-stt-3-7', 'universal-2'], language_detection: true });
+    // 5 seconds at $0.21 an hour.
+    expect((await rows(studio)).at(-1)).toMatchObject({ status: 'finished', model: { provider: 'assemblyai', id: 'assemblyai-stt-3-7' }, spent_cents: '0.0292' });
+    speech.state.elevenLabsDown = false;
+
+    // Only owners and admins pick; a pick goes first.
+    const engines = (await alex.agent.get(`/v1/workspaces/${studio}/dictation/engines`).expect(200)).body as Json;
+    const deepgram = engines.engines.find((engine: Json) => engine.provider === 'deepgram').id as string;
+    await sam.agent.put(`/v1/workspaces/${studio}/dictation/engine`).send({ engine: deepgram }).expect(403);
+    await alex.agent.put(`/v1/workspaces/${studio}/dictation/engine`).send({ engine: '00000000-0000-4000-8000-000000000000' }).expect(400);
+    const picked = (await alex.agent.put(`/v1/workspaces/${studio}/dictation/engine`).send({ engine: deepgram }).expect(200)).body as Json;
+    expect(picked).toMatchObject({ pick: deepgram, active: { id: deepgram }, canPick: true });
+    expect((await dictate(sam, studio, WEBM, { language: 'auto' }).expect(200)).body).toEqual({ text: 'From Deepgram.', seconds: 9 });
+    const listened = speech.calls.at(-1)!;
+    expect(listened).toMatchObject({ method: 'POST', auth: 'Token deepgram-test-key-0000000000', type: 'audio/webm', bytes: WEBM.length });
+    expect(listened.path).toBe('/v1/listen?model=nova-3&smart_format=true&punctuate=true&detect_language=true');
+
+    // Removing the picked provider clears the pick.
+    await alex.agent.delete(`/v1/workspaces/${studio}/model-providers/${deepgram}`).expect(204);
+    expect(((await alex.agent.get(`/v1/workspaces/${studio}/dictation/engines`).expect(200)).body as Json).pick).toBeNull();
+  });
+
   it("transcribes through Otterflo Cloud's gateway for a workspace with no provider of its own, charged as the gateway said", async () => {
     expect((await info(alex, bare)).engine).toBeNull();
     await linkWithKey(admin);
@@ -227,11 +330,11 @@ describe('dictation (e2e)', () => {
     expect(res.body).toEqual({ text: 'Ship the release on Friday.', seconds: 8 });
     const call = gateway.calls.at(-1)!;
     expect(call.path).toBe('/openai/v1/audio/transcriptions');
-    expect(call.fields).toEqual({ model: 'gpt-transcribe', response_format: 'json' });
+    expect(call.fields).toEqual({ model: 'otterflo-dictation', response_format: 'json' });
     // One token for the recording, its worst case as its limit, revoked once it ended.
     const token = [...(models.fake.tokens as Map<string, Json>).values()].at(-1)!;
-    expect(token).toMatchObject({ models: ['gpt-transcribe'], maxCostCents: 5, revoked: true, web: false });
-    expect((await rows(bare)).at(-1)).toMatchObject({ status: 'finished', spent_cents: '0.0600', cost_cents: '0.0600', model: { provider: 'openai', id: 'gpt-transcribe' } });
+    expect(token).toMatchObject({ models: ['otterflo-dictation'], maxCostCents: 5, revoked: true, web: false });
+    expect((await rows(bare)).at(-1)).toMatchObject({ status: 'finished', spent_cents: '0.0600', cost_cents: '0.0600', model: { provider: 'otterflo', id: 'otterflo-dictation' } });
   });
 
   it("goes back to the browser's speech recognition when the gateway says dictation isn't set up", async () => {

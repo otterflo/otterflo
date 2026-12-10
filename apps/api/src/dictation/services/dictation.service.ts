@@ -2,18 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError, invalid, rateLimited, unavailable } from '../../common/lib/errors.js';
-import { chargeReportOf, type ChargeReport, EDGE_FAILURES } from '../../images/lib/interactions.js';
+import type { ChargeReport } from '../../images/lib/interactions.js';
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { ModelHttpError, postBody, type StreamedResponse } from '../../search-answers/lib/model-http.js';
+import type { RunModel } from '../../runs/lib/run-types.js';
+import { ModelHttpError, postBody } from '../../search-answers/lib/model-http.js';
 import { monthOf } from '../../spend/lib/budget-math.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import type { DictationInfoDto, DictationResultDto } from '../dto/dictation.dto.js';
+import type { DictationEnginesDto, DictationInfoDto, DictationResultDto } from '../dto/dictation.dto.js';
 import { audioKind, providerLanguage, wavSeconds } from '../lib/audio.js';
-import { describeTranscriptionRefusal, readTranscription, transcriptionRequest, type TranscriptionTarget } from '../lib/transcribe-call.js';
+import { EngineError, type EngineHttp, type TranscribeInput } from '../lib/engines/engine.js';
 import { DICTATION_LIMITS, dictationWorstCents, transcriptionCharge } from '../lib/transcription.js';
-import { type DictationEngine, DictationEnginesService } from './dictation-engines.service.js';
+import { DictationEnginesService } from './dictation-engines.service.js';
 
 /** At most this many recordings a minute for one person, counted in Redis. */
 export const DICTATIONS_PER_MINUTE = 30;
@@ -49,23 +50,15 @@ export async function limitDictationRate(redis: { incr(key: string): Promise<num
   if (count > DICTATIONS_PER_MINUTE) throw rateLimited(`At most ${DICTATIONS_PER_MINUTE} recordings a minute. Wait a moment, then try again.`);
 }
 
-async function readAll(response: StreamedResponse, max: number): Promise<string> {
-  let text = '';
-  for await (const chunk of response.chunks) {
-    text += chunk;
-    if (text.length > max) throw new Error('the answer was too large');
-  }
-  return text;
-}
-
 const tooLarge = (message: string) => new AppError('too_large', message, 413);
+const canceled = () => new AppError('transcription_failed', 'The recording was canceled.', 499);
 
 /**
  * Dictation (contracts/product-api.md, "Dictation"): whether a person's recordings can be
- * transcribed on the server, and transcribing one, on the workspace's own OpenAI (or
- * OpenAI-compatible) key or Otterflo Cloud's transcription model, held and charged through the
- * ledger at cost (contracts/spend.md, "Dictation"). The audio is never stored or logged: it goes
- * from the request to the provider and is dropped; nor is the transcript.
+ * transcribed on the server, which engines the workspace has and picked, and transcribing one,
+ * on the first engine that can, held and charged through the ledger at cost (contracts/spend.md,
+ * "Dictation"). The audio is never stored or logged: it goes from the request to the provider and
+ * is dropped; nor is the transcript.
  */
 @Injectable()
 export class DictationService {
@@ -81,15 +74,45 @@ export class DictationService {
 
   /** How calls go out: replaced by a fake provider in unit tests. */
   post: typeof postBody = postBody;
+  /** How an engine waits between polls: replaced in unit tests. */
+  sleep = (ms: number, signal: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      if (signal.aborted) return reject(new ModelHttpError('aborted', 'The recording was canceled.', true));
+      const timer = setTimeout(resolve, ms);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(new ModelHttpError('aborted', 'The recording was canceled.', true));
+      }, { once: true });
+    });
 
   /** `server` when the workspace can transcribe this person's recordings now; null otherwise. Any member may ask. */
   async info(actor: Actor, workspaceId: string): Promise<DictationInfoDto> {
     await this.access.membership(actor, workspaceId);
-    const engine = await this.engines.engineFor(workspaceId, actor.userId).catch((error: unknown) => {
-      this.logger.warn(`Dictation's engine for ${workspaceId} couldn't be found: ${String(error)}`);
-      return null;
+    const choices = await this.engines.candidates(workspaceId, actor.userId).catch((error: unknown) => {
+      this.logger.warn(`Dictation's engines for ${workspaceId} couldn't be found: ${String(error)}`);
+      return [];
     });
-    return { engine: engine ? 'server' : null, maxSeconds: DICTATION_LIMITS.maxSeconds, maxBytes: DICTATION_LIMITS.maxBytes };
+    return { engine: choices.length ? 'server' : null, maxSeconds: DICTATION_LIMITS.maxSeconds, maxBytes: DICTATION_LIMITS.maxBytes };
+  }
+
+  /** The engines the workspace has, its pick, and what transcribes now (Settings › Models). Any member may look; never a key. */
+  async listEngines(actor: Actor, workspaceId: string): Promise<DictationEnginesDto> {
+    const membership = await this.access.membership(actor, workspaceId);
+    const [configured, pick, choices] = await Promise.all([this.engines.configured(workspaceId), this.engines.pick(workspaceId), this.engines.candidates(workspaceId, actor.userId)]);
+    const first = choices[0];
+    return {
+      engines: configured.map(({ id, provider, label, model, dollarsPerMinute }) => ({ id, provider, label, model, dollarsPerMinute })),
+      pick: configured.some((engine) => engine.id === pick) ? pick : null,
+      active: first ? { id: first.id, label: first.label, cloud: first.cloud } : null,
+      canPick: membership.role === 'owner' || membership.role === 'admin',
+    };
+  }
+
+  /** Picks the engine that transcribes first, or none for the first configured: owners and admins. */
+  async pickEngine(actor: Actor, workspaceId: string, engine: string | null): Promise<DictationEnginesDto> {
+    await this.access.requireAdmin(actor, workspaceId, 'pick the dictation engine');
+    await this.engines.setPick(workspaceId, engine);
+    return this.listEngines(actor, workspaceId);
   }
 
   /** Transcribes one recording. `signal` aborts when the person's request goes away. */
@@ -107,117 +130,116 @@ export class DictationService {
     if (knownSeconds !== null && knownSeconds > DICTATION_LIMITS.maxSeconds + 1) throw tooLarge('This recording is longer than 10 minutes. Keep recordings under 10 minutes.');
 
     await limitDictationRate(this.redis.client, actor.userId);
-    const engine = await this.engines.engineFor(workspaceId, actor.userId);
-    if (!engine) throw new AppError('dictation_unavailable', "Nothing can transcribe recordings in this workspace right now. An owner or admin can add an OpenAI key in Settings › Models.", 503);
-    if (engine.kind === 'cloud') await this.providers.cloud.checkStart();
+    const choices = await this.engines.candidates(workspaceId, actor.userId);
+    if (!choices.length) throw new AppError('dictation_unavailable', 'Nothing can transcribe recordings in this workspace right now. An owner or admin can add a speech provider or an OpenAI key in Settings › Models.', 503);
+    if (choices.some((choice) => choice.cloud)) await this.providers.cloud.checkStart();
 
     const id = randomUUID();
-    const worstCents = dictationWorstCents(engine.rate);
+    // Room for the dearest engine it may go to.
+    const worstCents = Math.max(...choices.map((choice) => dictationWorstCents(choice.dollarsPerMinute)));
     await this.ledger.settleStaleAnswers(workspaceId, 15, 'dictations').catch((error: unknown) => this.logger.warn(`Stale dictations in ${workspaceId}: ${String(error)}`));
     await this.ledger.holdAnswer({
       answerId: id,
       workspaceId,
       userId: actor.userId,
       parentId: null,
-      model: engine.model,
+      model: choices[0]!.model,
       month: monthOf(new Date()),
       included: false,
       worstCents,
-      priced: engine.rate !== null,
+      // As the engine expected to answer is: a fallback without a price is charged nothing.
+      priced: choices[0]!.dollarsPerMinute !== null,
       dictation: true,
     });
 
-    let target: TranscriptionTarget;
-    let release: () => Promise<void> = async () => undefined;
-    try {
-      if (engine.kind === 'cloud') {
-        const token = await this.providers.cloud.forTranscription({ id, workspaceId, userId: actor.userId }, engine.model.id, worstCents);
-        target = { baseUrl: token.baseUrl, apiKey: token.apiKey, model: engine.model.id };
-        release = () => this.providers.cloud.revokeToken(token.tokenId);
-      } else {
-        target = { baseUrl: engine.baseUrl, apiKey: engine.apiKey, model: engine.model.id };
-      }
-    } catch (error) {
-      await this.settle(id, 'failed', { chargeCents: 0, costCents: null }, 0);
-      throw error;
-    }
-
-    try {
-      return await this.call(id, engine, target, { audio, kind, language, knownSeconds }, signal, worstCents);
-    } finally {
-      await release().catch((error: unknown) => this.logger.warn(`Dictation ${id}: its model token wasn't revoked: ${String(error)}`));
-    }
-  }
-
-  /** The call itself, its charge settled whatever happens, and its answer or refusal. */
-  private async call(
-    id: string,
-    engine: DictationEngine,
-    target: TranscriptionTarget,
-    recording: { audio: Buffer; kind: NonNullable<ReturnType<typeof audioKind>>; language: string | null; knownSeconds: number | null },
-    signal: AbortSignal,
-    worstCents: number,
-  ): Promise<DictationResultDto> {
-    const throughCloud = engine.kind === 'cloud';
-    const request = transcriptionRequest(target, recording);
     const controller = new AbortController();
     const hangUp = () => controller.abort();
-    if (signal.aborted) {
-      await this.settle(id, 'canceled', { chargeCents: 0, costCents: null }, 0);
-      throw new AppError('transcription_failed', 'The recording was canceled.', 499);
-    }
     signal.addEventListener('abort', hangUp, { once: true });
-    // What the gateway said it charged, once its answer said it.
-    let report: ChargeReport | null = null;
+    const http: EngineHttp = {
+      send: async (request) => {
+        const response = await this.post(request.url, request.headers, request.body, { signal: controller.signal, allowPrivate: this.engines.allowPrivate, headersTimeoutMs: TRANSCRIBE_TIMEOUT_MS, method: request.method });
+        return {
+          status: response.status,
+          headers: response.headers ?? {},
+          read: async (max = MAX_ANSWER_BYTES) => {
+            let text = '';
+            for await (const chunk of response.chunks) {
+              text += chunk;
+              if (text.length > max) throw new Error('the answer was too large');
+            }
+            return text;
+          },
+        };
+      },
+      wait: (ms) => this.sleep(ms, controller.signal),
+    };
+    const input: TranscribeInput = { audio, kind, language };
+    // What the calls so far are charged: a provider may bill a call that failed after it went out.
+    let chargeCents = 0;
+    let costCents: number | null = 0;
+    const add = (charge: { chargeCents: number; costCents: number | null }) => {
+      chargeCents += charge.chargeCents;
+      costCents = costCents === null || charge.costCents === null ? null : costCents + charge.costCents;
+    };
     const reported = (charged: ChargeReport) => ({ chargeCents: charged.cents, costCents: charged.kind === 'used' ? charged.cents : null });
-    const estimate = () => transcriptionCharge(engine.rate, { sent: true, refused: false, usageSeconds: null, knownSeconds: recording.knownSeconds });
+
     try {
-      const response = await this.post(request.url, request.headers, request.body, { signal: controller.signal, allowPrivate: this.engines.allowPrivate, headersTimeoutMs: TRANSCRIBE_TIMEOUT_MS });
-      report = throughCloud ? chargeReportOf(response.headers) : null;
-      if (response.status < 200 || response.status >= 300) {
-        const text = await response.text();
-        // Refused: nothing, unless the gateway charged it; through the cloud with no word of it, an edge's failure may have
-        // cut a call the provider finishes, so it counts as the gateway counts it, at its worst case.
-        const charge = report ? reported(report) : throughCloud && EDGE_FAILURES.has(response.status) ? { chargeCents: worstCents, costCents: null } : { chargeCents: 0, costCents: null };
-        await this.settle(id, 'failed', charge, 0);
-        const refusal = describeTranscriptionRefusal(engine.label, response.status, text, { throughCloud, keys: [target.apiKey] });
-        if (refusal.cloudUnavailable) this.engines.markCloudUnavailable();
-        throw new AppError(refusal.code, refusal.message, refusal.status);
+      for (const [index, choice] of choices.entries()) {
+        if (signal.aborted) {
+          await this.settle(id, 'canceled', chargeCents, costCents, 0, null);
+          throw canceled();
+        }
+        let opened: Awaited<ReturnType<typeof choice.open>>;
+        try {
+          opened = await choice.open({ id, workspaceId, userId: actor.userId, worstCents });
+        } catch (error) {
+          if (index < choices.length - 1) continue;
+          await this.settle(id, 'failed', chargeCents, costCents, 0, null);
+          throw error;
+        }
+        const { engine } = opened;
+        try {
+          const result = await engine.transcribe(input, http);
+          const rate = engine.rateOf(result.model);
+          add(result.charged ? reported(result.charged) : transcriptionCharge(rate, { sent: true, refused: false, usageSeconds: result.seconds, knownSeconds }));
+          // Without its length a recording costs what Otterflo knows of it, else its worst case: said in the log, so a field
+          // a provider renames shows up before every bill does. Never the text.
+          if (result.seconds === null && !result.charged && rate !== null) {
+            this.logger.warn(`Dictation ${id}: ${result.model.provider}/${result.model.id}'s answer had no duration, so it is charged by ${knownSeconds === null ? 'its worst case' : "the recorder's count"}.`);
+          }
+          const seconds = result.seconds ?? knownSeconds ?? 0;
+          await this.settle(id, 'finished', chargeCents, costCents, seconds, result.model);
+          if (!result.text) throw new AppError('nothing_heard', 'Nothing was heard in this recording. Check the microphone in the menu, then try again.', 422);
+          return { text: result.text, seconds: Math.round(seconds * 10) / 10 };
+        } catch (error) {
+          if (!(error instanceof EngineError)) throw error;
+          const rate = engine.rate;
+          add(error.charged ? reported(error.charged) : error.failure === 'cut' ? transcriptionCharge(rate, { sent: true, refused: false, usageSeconds: null, knownSeconds }) : { chargeCents: 0, costCents: 0 });
+          if (error.cloudOff) this.engines.markCloudUnavailable();
+          const tryNext = (error.failure === 'unreached' || error.failure === 'unavailable') && index < choices.length - 1 && !signal.aborted;
+          if (tryNext) {
+            this.logger.warn(`Dictation ${id}: ${choice.label} couldn't take it (${error.message}); trying the next engine.`);
+            continue;
+          }
+          await this.settle(id, signal.aborted ? 'canceled' : 'failed', chargeCents, costCents, error.failure === 'cut' ? (knownSeconds ?? 0) : 0, null);
+          if (signal.aborted) throw canceled();
+          throw new AppError(error.code, error.message, error.status);
+        } finally {
+          await opened.release().catch((error: unknown) => this.logger.warn(`Dictation ${id}: its model token wasn't revoked: ${String(error)}`));
+        }
       }
-      const answer = readTranscription(JSON.parse(await readAll(response, MAX_ANSWER_BYTES)) as unknown);
-      const charge = report ? reported(report) : transcriptionCharge(engine.rate, { sent: true, refused: false, usageSeconds: answer.seconds, knownSeconds: recording.knownSeconds });
-      // Without its usage a recording costs what Otterflo knows of its length, else its worst case: said in the log, so a
-      // field a provider renames shows up before every bill does. Never the text.
-      if (answer.seconds === null && (!report || report.kind === 'worst') && engine.rate !== null) {
-        this.logger.warn(`Dictation ${id}: ${engine.model.id}'s answer had no duration, so it is charged $${(charge.chargeCents / 100).toFixed(4)}.`);
-      }
-      const seconds = answer.seconds ?? recording.knownSeconds ?? 0;
-      await this.settle(id, 'finished', charge, seconds);
-      if (!answer.text) throw new AppError('nothing_heard', 'Nothing was heard in this recording. Check the microphone in the menu, then try again.', 422);
-      return { text: answer.text, seconds: Math.round(seconds * 10) / 10 };
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      const canceled = signal.aborted;
-      // Never connected: the provider never saw it, so it costs nothing.
-      if (error instanceof ModelHttpError && !error.sent) {
-        await this.settle(id, canceled ? 'canceled' : 'failed', { chargeCents: 0, costCents: null }, 0);
-        if (error.code === 'private_address') throw new AppError('transcription_failed', error.message, 502);
-        throw new AppError('transcription_failed', `${engine.label} can't be reached right now. Try again in a few minutes.`, 502);
-      }
-      // It went out: the provider finishes a call that isn't streamed, so it counts, as the gateway said, else by its length.
-      await this.settle(id, canceled ? 'canceled' : 'failed', report ? reported(report) : estimate(), recording.knownSeconds ?? 0);
-      if (canceled) throw new AppError('transcription_failed', 'The recording was canceled.', 499);
-      const timedOut = error instanceof ModelHttpError && error.code === 'timeout';
-      throw new AppError('transcription_failed', timedOut ? `${engine.label} took too long to transcribe this recording. Try again.` : `${engine.label}'s answer couldn't be read. Try again.`, 502);
+      // Every engine was passed over without an answer (each refused before the call went out).
+      await this.settle(id, 'failed', chargeCents, costCents, 0, null);
+      throw new AppError('dictation_unavailable', 'Nothing can transcribe recordings in this workspace right now. Try again in a few minutes.', 503);
     } finally {
       signal.removeEventListener('abort', hangUp);
       controller.abort();
     }
   }
 
-  private async settle(id: string, status: 'finished' | 'failed' | 'canceled', charge: { chargeCents: number; costCents: number | null }, seconds: number): Promise<void> {
+  private async settle(id: string, status: 'finished' | 'failed' | 'canceled', chargeCents: number, costCents: number | null, seconds: number, model: RunModel | null): Promise<void> {
     try {
-      await this.ledger.settleAnswer(id, { status, chargeCents: charge.chargeCents, costCents: charge.costCents, inputTokens: 0, outputTokens: 0, seconds }, 'dictations');
+      await this.ledger.settleAnswer(id, { status, chargeCents, costCents, inputTokens: 0, outputTokens: 0, seconds, model }, 'dictations');
     } catch (error) {
       // Left holding: the next recording in the workspace settles it at its worst case.
       this.logger.error(`Dictation ${id} wasn't settled: ${String(error)}`);

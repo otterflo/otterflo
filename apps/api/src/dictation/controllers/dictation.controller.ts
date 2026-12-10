@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Req, Res } from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
   ApiBadRequestResponse,
@@ -20,7 +20,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { AppError, invalid } from '../../common/lib/errors.js';
 import { parseMultipart } from '../../skills/lib/skill-upload.js';
-import { DictationInfoDto, DictationResultDto } from '../dto/dictation.dto.js';
+import { DictationEnginesDto, DictationInfoDto, DictationResultDto, PickDictationEngineDto } from '../dto/dictation.dto.js';
 import { secondsHint } from '../lib/audio.js';
 import { DICTATION_LIMITS } from '../lib/transcription.js';
 import { DictationService } from '../services/dictation.service.js';
@@ -53,6 +53,25 @@ export class DictationController {
   @ApiOkResponse({ type: DictationInfoDto })
   info(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<DictationInfoDto> {
     return this.dictation.info(actor, id);
+  }
+
+  @Get('workspaces/:id/dictation/engines')
+  @ApiOperation({
+    summary: 'The engines that transcribe dictation here',
+    description: 'The workspace’s engines (its OpenAI key, its speech providers, an OpenAI-compatible transcription model), in the order they transcribe, the pick, and what transcribes now. Any member; never a key.',
+  })
+  @ApiOkResponse({ type: DictationEnginesDto })
+  engines(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<DictationEnginesDto> {
+    return this.dictation.listEngines(actor, id);
+  }
+
+  @Put('workspaces/:id/dictation/engine')
+  @ApiOperation({ summary: 'Pick the engine that transcribes first', description: 'Owners and admins. `null`: the first of the workspace’s engines.' })
+  @ApiOkResponse({ type: DictationEnginesDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'Not one of the workspace’s engines.' })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'Not an owner or admin.' })
+  pick(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: PickDictationEngineDto): Promise<DictationEnginesDto> {
+    return this.dictation.pickEngine(actor, id, body.engine);
   }
 
   @Post('workspaces/:id/dictation')

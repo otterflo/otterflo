@@ -58,8 +58,8 @@ export const FAKE_CLOUD_IMAGE_MODELS: CloudImageModel[] = [
   },
 ];
 
-/** The fake's transcription models, as the cloud lists them (`transcription`): OpenAI's, at OpenAI's own rate. */
-export const FAKE_CLOUD_TRANSCRIPTION_MODELS: CloudTranscriptionModel[] = [{ id: 'gpt-transcribe', provider: 'openai', name: 'GPT Transcribe', prices: { perMinute: 0.0045 } }];
+/** The fake's transcription model, as the cloud lists it (`transcription`): the cloud's own dictation, at its dearest rate. */
+export const FAKE_CLOUD_TRANSCRIPTION_MODELS: CloudTranscriptionModel[] = [{ id: 'otterflo-dictation', provider: 'otterflo', name: 'Otterflo Cloud dictation', prices: { perMinute: 0.0045 } }];
 
 /** Where the fake's tokens send runs when no seed says: nowhere a runner can reach. */
 export const FAKE_GATEWAY_URL = 'https://models.fake.invalid';

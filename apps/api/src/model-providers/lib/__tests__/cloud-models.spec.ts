@@ -28,7 +28,7 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
     expect(read.images).toEqual([]);
   });
 
-  it('reads the transcription models apart from the run models, keeping only priced OpenAI ones (contracts/product-api.md, "Dictation")', () => {
+  it('reads the transcription models apart from the run models, keeping only priced ones of Otterflo Cloud or OpenAI (contracts/product-api.md, "Dictation")', () => {
     const read = readModelList({
       models: FAKE_CLOUD_MODELS,
       fastModel: 'claude-haiku-5-5',
@@ -41,7 +41,7 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
       ],
     });
     expect(read.transcription).toEqual([
-      { id: 'gpt-transcribe', provider: 'openai', name: 'GPT Transcribe', prices: { perMinute: 0.0045 } },
+      { id: 'otterflo-dictation', provider: 'otterflo', name: 'Otterflo Cloud dictation', prices: { perMinute: 0.0045 } },
       { id: 'unnamed-transcribe', provider: 'openai', name: 'unnamed-transcribe', prices: { perMinute: 0.002 } },
     ]);
     // A cloud from before transcription models lists none.

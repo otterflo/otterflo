@@ -53,11 +53,12 @@ export interface CloudImageModel {
 /**
  * One transcription model of `GET /v1/models`'s `transcription` (contracts/product-api.md,
  * "Dictation"): for dictation only, never a run's model. Priced in US dollars per minute of audio,
- * as the gateway counts the call.
+ * at most what the gateway counts the call at. `otterflo`: the cloud's own dictation, whichever
+ * engine it uses.
  */
 export interface CloudTranscriptionModel {
   id: string;
-  provider: 'openai';
+  provider: 'otterflo' | 'openai';
   name: string;
   prices: { perMinute: number };
 }
@@ -164,15 +165,15 @@ export function readImageModels(value: unknown): CloudImageModel[] {
   return images;
 }
 
-/** The list's transcription models, keeping only well-formed OpenAI ones with a price. */
+/** The list's transcription models, keeping only well-formed ones with a price. */
 export function readTranscriptionModels(value: unknown): CloudTranscriptionModel[] {
   const found: CloudTranscriptionModel[] = [];
   for (const entry of Array.isArray(value) ? value : []) {
     const m = entry as Partial<CloudTranscriptionModel> | null;
-    if (!m || typeof m.id !== 'string' || !m.id || m.provider !== 'openai') continue;
+    if (!m || typeof m.id !== 'string' || !m.id || (m.provider !== 'otterflo' && m.provider !== 'openai')) continue;
     const prices = (m.prices ?? {}) as Partial<CloudTranscriptionModel['prices']>;
     if (!price(prices.perMinute)) continue;
-    found.push({ id: m.id, provider: 'openai', name: typeof m.name === 'string' && m.name ? m.name : m.id, prices: { perMinute: prices.perMinute } });
+    found.push({ id: m.id, provider: m.provider, name: typeof m.name === 'string' && m.name ? m.name : m.id, prices: { perMinute: prices.perMinute } });
   }
   return found;
 }
