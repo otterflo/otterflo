@@ -43,6 +43,9 @@ export type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refu
 /** A model call that failed; its message is plain text for the run's error. */
 export class ModelCallError extends Error {}
 
+/** An MCP server of session/new that can't be reached, or didn't list its tools in time. */
+export class ToolsUnreachableError extends Error {}
+
 /** A message a person sent while the agent works (contracts/builtin-agent.md, "Steering"). */
 export interface SteerMessage {
   messageId: string;
@@ -158,8 +161,8 @@ export class Session {
   /** Calls the runner refused or cut, by id: their update says so. */
   readonly #refused = new Map<string, 'denied' | 'canceled'>();
   readonly #pendingPermissions = new Set<(permission: Permission) => void>();
-  /** Messages sent while it works, not yet seen in the conversation. */
-  readonly #steers: SteerMessage[] = [];
+  /** Messages sent while it works, as they were queued, not yet seen in the conversation. */
+  readonly #steers: Array<SteerMessage & { queued: string }> = [];
   #prompting = false;
   #canceled = false;
   /** Model calls this prompt, and whether it stopped at its step limit. */
@@ -307,7 +310,11 @@ export class Session {
     session.subscribe((event) => this.#event(event));
     // Starts the extensions: the MCP servers connect now.
     await session.bindExtensions({});
-    await this.#mcp.connected();
+    try {
+      await this.#mcp.connected();
+    } catch (error) {
+      throw new ToolsUnreachableError(errorSummary(error));
+    }
   }
 
   /**
@@ -577,7 +584,7 @@ export class Session {
 
   /** A message sent while it worked entered the conversation: said once, with its id. */
   #delivered(text: string) {
-    const at = this.#steers.findIndex((steer) => personText(this.#file, steer.name, steer.text) === text);
+    const at = this.#steers.findIndex((steer) => steer.queued === text);
     if (at === -1) return;
     const [steer] = this.#steers.splice(at, 1);
     this.#options.update({
@@ -605,7 +612,10 @@ export class Session {
       thrown = error;
     } finally {
       this.#prompting = false;
+      // A message the prompt ended before (a cancel, or the last moment) never enters a later prompt
+      // on its own: it had no user_message_chunk, so the runner knows it wasn't delivered.
       this.#steers.length = 0;
+      this.#session.clearQueue();
     }
     for (const id of [...this.#open.keys()]) this.#finished(id, { content: [{ type: 'text', text: this.#canceled ? 'Stopped' : 'Did not finish' }] }, true);
     if (this.#canceled) return 'cancelled';
@@ -633,13 +643,15 @@ export class Session {
    */
   steer(message: SteerMessage): boolean {
     if (!this.#prompting || this.#canceled) return false;
-    this.#steers.push(message);
     const text = personText(this.#file, message.name, message.text);
     const behavior = message.delivery === 'follow_up' ? 'followUp' : 'steer';
-    const queued = this.#session.isStreaming
-      ? this.#session.prompt(text, { expandPromptTemplates: false, streamingBehavior: behavior })
-      : // A slash at the start would read as an extension command.
-        this.#session[behavior](text.startsWith('/') ? ` ${text}` : text);
+    const streaming = this.#session.isStreaming;
+    // Between two runs of the loop, a slash at the start would read as an extension command.
+    const queuedText = streaming || !text.startsWith('/') ? text : ` ${text}`;
+    this.#steers.push({ ...message, queued: queuedText });
+    const queued = streaming
+      ? this.#session.prompt(queuedText, { expandPromptTemplates: false, streamingBehavior: behavior })
+      : this.#session[behavior](queuedText);
     void Promise.resolve(queued).catch((error: unknown) => this.#options.log(`A message could not be queued: ${errorSummary(error)}`));
     return true;
   }

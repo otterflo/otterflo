@@ -782,6 +782,23 @@ describe('the live checklist, tool search and steering', () => {
     expect(client.messages()).toEqual(['Intro written.', 'Summary added.']);
     expect(client.updates.filter((update) => update.sessionUpdate === 'user_message_chunk').map((update) => update._meta.otterflo)).toEqual([{ messageId: 'm-2', delivery: 'follow_up' }]);
   });
+
+  it("drops a message the prompt ended before: it never enters a later prompt, and has no user_message_chunk", async () => {
+    const client = start();
+    const sessionId = await session(client);
+    model.queue({ hang: true });
+    const answered = prompt(client, sessionId, 'Write the intro.');
+    await client.until(() => model.calls.length === 1, 'the model call');
+    client.notify('_otterflo/steer', { sessionId, messageId: 'm-9', text: 'Make it shorter.', name: 'Sam Taylor', delivery: 'steer' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    client.notify('session/cancel', { sessionId });
+    expect(await answered).toEqual({ stopReason: 'cancelled' });
+    model.clear();
+    model.queue({ text: 'Fresh start.' });
+    expect(await prompt(client, sessionId, 'Now the outro.')).toEqual({ stopReason: 'end_turn' });
+    expect(JSON.stringify(model.calls.at(-1)!.body.messages)).not.toContain('Make it shorter.');
+    expect(client.updates.filter((update) => update.sessionUpdate === 'user_message_chunk')).toEqual([]);
+  });
 });
 
 describe('the routing hook', () => {

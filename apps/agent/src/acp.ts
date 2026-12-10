@@ -6,7 +6,7 @@ import type { Readable, Writable } from 'node:stream';
 import { IMAGE_TYPES, type PromptImage } from './prompt.js';
 import { type RunFile, readRunFile } from './run-file.js';
 import type { LoadRouter } from './router-hook.js';
-import { ModelCallError, Session } from './session.js';
+import { ModelCallError, Session, ToolsUnreachableError } from './session.js';
 import { errorSummary } from './titles.js';
 import type { HttpServer } from './tools.js';
 
@@ -116,7 +116,8 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
             requestPermission: (params) => request('session/request_permission', { sessionId: id, ...params }),
           });
         } catch (error) {
-          throw new AcpError(ERRORS.internal, `The agent could not reach the workspace's tools: ${errorSummary(error)}`);
+          if (error instanceof ToolsUnreachableError) throw new AcpError(ERRORS.internal, `The agent could not reach the workspace's tools: ${error.message}`);
+          throw new AcpError(ERRORS.internal, `The agent could not start: ${errorSummary(error)}`);
         }
         // Nothing on stderr when all is well: the runner may show it with a run's error.
         session = { id, file, session: opened, prompt: null };
