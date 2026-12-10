@@ -132,6 +132,14 @@ describe("the web", () => {
     expect(many(sandbox("webfetch", "x"), 5)).toBe("Read 5 pages");
     expect(countedName({ name: "webfetch", server: "sandbox" }, 4, 10)).toBe("Reading page 4 of 10");
   });
+
+  it("names Otterflo's own web_search and web_fetch as the agents' (contracts/web-tools.md)", () => {
+    expect(names(otterflo("web_search", "Search the web", { input: { query: "acme spring launch" } }))).toEqual(['Searching the web for "acme spring launch"', 'Searched the web for "acme spring launch"']);
+    expect(names(otterflo("web_fetch", "Read a web page", { input: { url: "https://www.acme.example/pricing" } }))).toEqual(["Reading acme.example", "Read acme.example"]);
+    expect(names(agent("mcp__otterflo__web_fetch", "Read a web page", { input: { url: "https://news.acme.example/x" } }))).toEqual(["Reading news.acme.example", "Read news.acme.example"]);
+    expect(many(otterflo("web_search", "x"), 2)).toBe("Searched the web twice");
+    expect(many(otterflo("web_fetch", "x"), 4)).toBe("Read 4 pages");
+  });
 });
 
 describe("code and GitHub", () => {

@@ -149,9 +149,12 @@ export const SERVICE_ABOUT: Record<CloudServiceName, { line: string; without: st
     neverStored: false,
   },
   models: {
-    line: "Models included in your plan, for workspaces with no key of their own",
+    line: "Models included in your plan, for workspaces with no key of their own, and web search for agents",
     without: "Each workspace’s own model keys",
-    sends: [{ icon: "chat", text: "Prompts, passed through" }],
+    sends: [
+      { icon: "chat", text: "Prompts, passed through" },
+      { icon: "arrows", text: "Web searches and pages, passed through" },
+    ],
     neverStored: true,
   },
   github: {

@@ -422,7 +422,7 @@ function Line({ icon, children, className }: { icon: ReactNode; children: ReactN
 function toolIcon(tool: string): IconSvgElement {
   if (tool === "shell" || tool === "bash") return ComputerTerminal01Icon;
   if (tool === "edit" || tool === "write" || tool === "patch") return PencilEdit02Icon;
-  if (tool === "webfetch") return Globe02Icon;
+  if (tool === "webfetch" || tool === "web_search" || tool === "web_fetch") return Globe02Icon;
   if (tool === "write_file") return FileEditIcon;
   if (tool === "restore_version") return HistoryIcon;
   if (tool === "create_task" || tool === "update_task") return CheckmarkSquare02Icon;

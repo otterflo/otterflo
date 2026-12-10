@@ -60,6 +60,9 @@ describe("Settings › Otterflo Cloud, not linked (W126)", () => {
       "Workspace names",
       "Each call and its input",
       "Prompts, passed through",
+      // contracts/web-tools.md: the web tools come with models.
+      "and web search for agents",
+      "Web searches and pages, passed through",
       "Never stored",
       "Files, encrypted on this server first",
       "Rules, approvals and budgets stay on this server. The cloud never gets your people’s names or emails.",
