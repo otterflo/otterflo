@@ -27,7 +27,8 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/co
 import { Input } from "@otterflo/ui/components/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Add01Icon, AgentSparkleIcon, AiChipIcon, Clock01Icon, CloudIcon, ComputerIcon, Delete02Icon, HugeiconsIcon, SquareLock02Icon, StarIcon } from "@otterflo/ui/lib/icons";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { Add01Icon, AgentSparkleIcon, AiChipIcon, Clock01Icon, CloudIcon, ComputerIcon, Delete02Icon, HugeiconsIcon, Mic01Icon, SquareLock02Icon, StarIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { AUTO_DETAIL } from "@/lib/effort";
@@ -55,9 +56,11 @@ import {
 } from "./agent-rules";
 import {
   agentSettingsQuery,
+  dictationEnginesQuery,
   modelProvidersQuery,
   useAddProvider,
   useRemoveProvider,
+  useSetDictationEngine,
   useUpdateAgentSettings,
   type AgentSettingsInput,
   type CloudModels,
@@ -66,6 +69,20 @@ import {
   type ModelRef,
 } from "./api";
 import { allowanceMonth, allowancePercent, cloudModelsRow, cloudRowLine, modelDotClass, ownProviders } from "./cloud-models";
+import {
+  activeLine,
+  AUTOMATIC_ENGINE,
+  engineChoices,
+  engineLine,
+  engineName,
+  formatPerMinute,
+  isSpeechProvider,
+  SPEECH_PROVIDER_KINDS,
+  SPEECH_PROVIDER_NAMES,
+  type DictationEngine,
+  type DictationEngines,
+  type SpeechProviderKind,
+} from "./dictation-engines";
 import { ProviderLogo } from "./provider-logo";
 import { canManageWorkspace } from "./permissions";
 import {
@@ -91,8 +108,9 @@ export function ModelsPage() {
   const providers = useQuery(modelProvidersQuery(workspace.id));
   const settings = useQuery(agentSettingsQuery(workspace.id));
   const update = useUpdateAgentSettings(workspace.id);
-  const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<ModelProvider | null>(null);
+  const engines = useQuery(dictationEnginesQuery(workspace.id));
+  const [adding, setAdding] = useState<"models" | "speech" | null>(null);
+  const [removing, setRemoving] = useState<RemovedProvider | null>(null);
   const cloud = cloudModelsRow(providers.data);
 
   function save(input: AgentSettingsInput, what: string) {
@@ -108,7 +126,7 @@ export function ModelsPage() {
       description={`The models ${workspace.name}’s agents run on.`}
       action={
         manage ? (
-          <Button variant="outline" shortcut="mod+enter" onClick={() => setAdding(true)} className="h-8 pr-3 pl-2.5">
+          <Button variant="outline" shortcut="mod+enter" onClick={() => setAdding("models")} className="h-8 pr-3 pl-2.5">
             <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
             Add provider
           </Button>
@@ -138,7 +156,7 @@ export function ModelsPage() {
                 manage={manage}
                 busy={update.isPending}
                 onMakeDefault={(model) => save({ defaultModel: model }, "Default model")}
-                onRemove={() => setRemoving(provider)}
+                onRemove={() => setRemoving({ id: provider.id, name: providerName(provider), speech: false })}
               />
             ))}
           </SettingsCard>
@@ -146,6 +164,14 @@ export function ModelsPage() {
       </SettingsSection>
 
       {cloud ? <WhenOwnProvider workspaceName={workspace.name} /> : null}
+
+      <DictationSection
+        query={engines}
+        workspaceId={workspace.id}
+        manage={manage}
+        onAdd={() => setAdding("speech")}
+        onRemove={(engine) => setRemoving({ id: engine.id, name: engineName(engine), speech: true })}
+      />
 
       <SettingsSection title="Defaults">
         {settings.isPending ? (
@@ -219,7 +245,9 @@ export function ModelsPage() {
         )}
       </SettingsSection>
 
-      {manage ? <AddProviderDialog open={adding} onOpenChange={setAdding} workspaceId={workspace.id} /> : null}
+      {manage ? (
+        <AddProviderDialog open={adding !== null} mode={adding ?? "models"} onOpenChange={(open) => !open && setAdding(null)} workspaceId={workspace.id} />
+      ) : null}
       <RemoveProviderDialog provider={removing} workspaceId={workspace.id} onClose={() => setRemoving(null)} />
     </SettingsPage>
   );
@@ -290,6 +318,159 @@ function ProviderRow({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * Dictation (contracts/product-api.md, "Dictation"): the engines that turn the composer's
+ * microphone into text here, in the order they go when none is picked, which one goes first, and
+ * what transcribes now. Speech providers are added and removed here; an OpenAI key or an
+ * OpenAI-compatible server comes from Providers above.
+ */
+function DictationSection({
+  query,
+  workspaceId,
+  manage,
+  onAdd,
+  onRemove,
+}: {
+  query: { isPending: boolean; isError: boolean; error: Error | null; data?: DictationEngines; refetch: () => unknown };
+  workspaceId: string;
+  manage: boolean;
+  onAdd: () => void;
+  onRemove: (engine: DictationEngine) => void;
+}) {
+  const pick = useSetDictationEngine(workspaceId);
+  const data = query.data;
+  const add = manage ? (
+    <Button variant="outline" size="sm" onClick={onAdd} className="pr-3 pl-2.5">
+      <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
+      Add speech provider
+    </Button>
+  ) : undefined;
+  return (
+    <SettingsSection title="Dictation" count={data?.engines.length} aside="The composer’s microphone">
+      {query.isPending ? (
+        <SkeletonRows rows={1} height="h-[57px]" />
+      ) : query.isError || !data ? (
+        <LoadError error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <>
+          {data.engines.length === 0 ? (
+            <EmptyBox icon={Mic01Icon} action={add}>
+              No engine of its own yet. Add ElevenLabs, AssemblyAI or Deepgram, best quality per dollar first, or an OpenAI key in Providers.
+            </EmptyBox>
+          ) : (
+            <SettingsCard>
+              {data.engines.map((engine) => (
+                <EngineRow key={engine.id} engine={engine} inUse={data.active?.id === engine.id} manage={manage} onRemove={() => onRemove(engine)} />
+              ))}
+            </SettingsCard>
+          )}
+          {data.engines.length >= 2 ? (
+            <SettingsCard>
+              <SettingsRow label="Engine" description="The one that transcribes first" labelId="dictation-engine-label">
+                <EngineSelect
+                  labelId="dictation-engine-label"
+                  data={data}
+                  disabled={pick.isPending}
+                  onChange={(engine) =>
+                    pick.mutate(engine, {
+                      onSuccess: () => toast.success("Dictation engine saved"),
+                      onError: (error) => toast.error("Couldn't save the dictation engine", { description: error.message }),
+                    })
+                  }
+                />
+              </SettingsRow>
+            </SettingsCard>
+          ) : null}
+          <div className="flex flex-col gap-1.5 px-1 pt-1">
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <HugeiconsIcon icon={Mic01Icon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" />
+              {activeLine(data.active, data.engines)}
+            </p>
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" />
+              Recordings go to the engine to be turned into text. Otterflo never stores them.
+            </p>
+          </div>
+          {data.engines.length > 0 && add ? <div className="flex px-1">{add}</div> : null}
+        </>
+      )}
+    </SettingsSection>
+  );
+}
+
+/** One engine: its mark, name and model, its price a minute, "In use" for the one transcribing now, and Remove for a speech provider. */
+function EngineRow({ engine, inUse, manage, onRemove }: { engine: DictationEngine; inUse: boolean; manage: boolean; onRemove: () => void }) {
+  const speech = isSpeechProvider(engine.provider);
+  return (
+    <div className="flex items-center gap-3 border-b border-border px-3.5 py-3 last:border-b-0">
+      <ProviderLogo provider={engine.provider} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium">{engineName(engine)}</span>
+          {inUse ? (
+            <Badge variant="tint" className="rounded-[5px]">
+              In use
+            </Badge>
+          ) : null}
+        </div>
+        <span className="truncate text-xs text-muted-foreground">{engineLine(engine)}</span>
+      </div>
+      <span className="w-[150px] shrink-0 text-xs text-muted-foreground tabular-nums">{formatPerMinute(engine.dollarsPerMinute)}</span>
+      <div className="flex w-6 shrink-0 justify-center">
+        {manage && speech ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<RowMenuButton label={`More for ${engineName(engine)}`} />} />
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem variant="destructive" onClick={onRemove}>
+                <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+                Remove
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** The engine picker: Automatic, then each engine; off, with why, for members who can't pick. */
+function EngineSelect({ labelId, data, disabled, onChange }: { labelId: string; data: DictationEngines; disabled: boolean; onChange: (engine: string | null) => void }) {
+  const select = (
+    <Select
+      value={data.pick ?? AUTOMATIC_ENGINE}
+      disabled={disabled || !data.canPick}
+      onValueChange={(value) => {
+        const next = value === AUTOMATIC_ENGINE ? null : String(value);
+        if (next !== data.pick) onChange(next);
+      }}
+      items={engineChoices(data.engines)}
+    >
+      <SelectTrigger aria-labelledby={labelId} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={AUTOMATIC_ENGINE}>
+          <AutoMark />
+          {engineChoices([])[AUTOMATIC_ENGINE]}
+        </SelectItem>
+        {data.engines.map((engine) => (
+          <SelectItem key={engine.id} value={engine.id}>
+            <ProviderLogo provider={engine.provider} size={16} />
+            {engineChoices([engine])[engine.id]}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  if (data.canPick) return select;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span tabIndex={0} className="flex w-full outline-none" />}>{select}</TooltipTrigger>
+      <TooltipContent>Only owners and admins can pick the engine.</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -545,27 +726,42 @@ function CloudNotes({ workspaceName }: { workspaceName: string }) {
 
 type ProviderErrors = Partial<Record<ProviderField, string>>;
 
-/** Add a provider (no board yet: the kit's dialog with the fields the lead listed). */
+type ProviderChoice = ModelProviderKind | SpeechProviderKind;
+
+/** Every provider's name, model and speech providers alike. */
+const ANY_PROVIDER_NAMES: Record<ProviderChoice, string> = { ...PROVIDER_NAMES, ...SPEECH_PROVIDER_NAMES };
+
+/**
+ * Add a provider (no board yet: the kit's dialog with the fields the lead listed). `speech`: the
+ * same dialog for a speech provider (dictation): a key, and a base URL only for a proxy or a
+ * regional address.
+ */
 function AddProviderDialog({
   open,
+  mode,
   onOpenChange,
   workspaceId,
 }: {
   open: boolean;
+  mode: "models" | "speech";
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
 }) {
   const add = useAddProvider(workspaceId);
-  const [kind, setKind] = useState<ModelProviderKind>("anthropic");
+  const speech = mode === "speech";
+  const kinds: readonly ProviderChoice[] = speech ? SPEECH_PROVIDER_KINDS : PROVIDER_KINDS;
+  const [chosen, setKind] = useState<ProviderChoice>("anthropic");
+  // A dialog opened for the other mode starts on its own first kind.
+  const kind: ProviderChoice = kinds.includes(chosen) ? chosen : kinds[0]!;
   const [label, setLabel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [models, setModels] = useState("");
   const [errors, setErrors] = useState<ProviderErrors>({});
-  const compatible = isCompatible(kind);
+  const compatible = !isSpeechProvider(kind) && isCompatible(kind);
 
   function reset() {
-    setKind("anthropic");
+    setKind(kinds[0]!);
     setLabel("");
     setApiKey("");
     setBaseUrl("");
@@ -575,11 +771,9 @@ function AddProviderDialog({
 
   async function submit() {
     const problems: ProviderErrors = {};
-    if (!compatible && !apiKey.trim()) problems.apiKey = `Paste your ${PROVIDER_NAMES[kind]} key.`;
-    if (compatible) {
-      if (!baseUrl.trim()) problems.baseUrl = "Enter the endpoint's address.";
-      else if (!/^https?:\/\/\S+$/i.test(baseUrl.trim())) problems.baseUrl = "Use an http or https address.";
-    }
+    if (!compatible && !apiKey.trim()) problems.apiKey = `Paste your ${ANY_PROVIDER_NAMES[kind]} key.`;
+    if (compatible && !baseUrl.trim()) problems.baseUrl = "Enter the endpoint's address.";
+    else if ((compatible || speech) && baseUrl.trim() && !/^https?:\/\/\S+$/i.test(baseUrl.trim())) problems.baseUrl = "Use an http or https address.";
     if (Object.keys(problems).length) {
       setErrors(problems);
       return;
@@ -590,10 +784,10 @@ function AddProviderDialog({
         provider: kind,
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-        ...(compatible ? { baseUrl: baseUrl.trim() } : {}),
+        ...(compatible || (speech && baseUrl.trim()) ? { baseUrl: baseUrl.trim() } : {}),
         ...(compatible && parseModelList(models).length ? { models: parseModelList(models) } : {}),
       });
-      toast.success(`Added ${compatible ? provider.label : PROVIDER_NAMES[provider.provider]}`);
+      toast.success(`Added ${compatible ? provider.label : ANY_PROVIDER_NAMES[provider.provider as ProviderChoice]}`);
       onOpenChange(false);
       reset();
     } catch (error) {
@@ -612,8 +806,10 @@ function AddProviderDialog({
     >
       <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle>Add provider</DialogTitle>
-          <DialogDescription>Agents in this workspace run on its models.</DialogDescription>
+          <DialogTitle>{speech ? "Add speech provider" : "Add provider"}</DialogTitle>
+          <DialogDescription>
+            {speech ? "It turns the composer’s microphone into text. Recordings go to it and Otterflo never stores them." : "Agents in this workspace run on its models."}
+          </DialogDescription>
         </DialogHeader>
         <form
           id="add-provider"
@@ -630,26 +826,26 @@ function AddProviderDialog({
               <Select
                 value={kind}
                 onValueChange={(value) => {
-                  setKind(value as ModelProviderKind);
+                  setKind(value as ProviderChoice);
                   setErrors({});
                 }}
-                items={PROVIDER_NAMES}
+                items={Object.fromEntries(kinds.map((item) => [item, ANY_PROVIDER_NAMES[item]]))}
               >
                 <SelectTrigger aria-labelledby="provider-kind-label" className="w-full">
                   <SelectValue>
-                    {(value: ModelProviderKind) => (
+                    {(value: ProviderChoice) => (
                       <span className="flex min-w-0 items-center gap-2">
                         <ProviderLogo provider={value} size={16} />
-                        <span className="truncate">{PROVIDER_NAMES[value]}</span>
+                        <span className="truncate">{ANY_PROVIDER_NAMES[value]}</span>
                       </span>
                     )}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {PROVIDER_KINDS.map((item) => (
+                  {kinds.map((item) => (
                     <SelectItem key={item} value={item}>
                       <ProviderLogo provider={item} size={16} />
-                      {PROVIDER_NAMES[item]}
+                      {ANY_PROVIDER_NAMES[item]}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -661,7 +857,7 @@ function AddProviderDialog({
                 id="provider-label"
                 autoComplete="off"
                 maxLength={80}
-                placeholder={compatible ? "Local models" : PROVIDER_NAMES[kind]}
+                placeholder={compatible ? "Local models" : ANY_PROVIDER_NAMES[kind]}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
               />
@@ -687,6 +883,27 @@ function AddProviderDialog({
             />
             <FieldError>{errors.apiKey}</FieldError>
           </Field>
+
+          {speech ? (
+            <Field>
+              <FieldLabel htmlFor="provider-url">Base URL (optional)</FieldLabel>
+              <Input
+                id="provider-url"
+                type="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Its own address"
+                value={baseUrl}
+                aria-invalid={errors.baseUrl ? true : undefined}
+                onChange={(event) => {
+                  setBaseUrl(event.target.value);
+                  if (errors.baseUrl) setErrors((previous) => ({ ...previous, baseUrl: undefined }));
+                }}
+                className="font-mono"
+              />
+              {errors.baseUrl ? <FieldError>{errors.baseUrl}</FieldError> : <FieldDescription>Only for a proxy or a regional address.</FieldDescription>}
+            </Field>
+          ) : null}
 
           {compatible ? (
             <>
@@ -740,7 +957,7 @@ function AddProviderDialog({
           </span>
           <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
           <Button type="submit" form="add-provider" shortcut="mod+enter" loading={add.isPending}>
-            Add provider
+            {speech ? "Add speech provider" : "Add provider"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -748,20 +965,30 @@ function AddProviderDialog({
   );
 }
 
+/** What Remove removes: a model provider, or a speech provider (dictation). */
+interface RemovedProvider {
+  id: string;
+  name: string;
+  speech: boolean;
+}
+
+/** A model provider's name as its row shows it. */
+const providerName = (provider: ModelProvider) => (isCompatible(provider.provider) ? provider.label : PROVIDER_NAMES[provider.provider]);
+
 function RemoveProviderDialog({
   provider,
   workspaceId,
   onClose,
 }: {
-  provider: ModelProvider | null;
+  provider: RemovedProvider | null;
   workspaceId: string;
   onClose: () => void;
 }) {
   const remove = useRemoveProvider(workspaceId);
-  const shown = useRef<ModelProvider | null>(null);
+  const shown = useRef<RemovedProvider | null>(null);
   if (provider) shown.current = provider;
   const current = provider ?? shown.current;
-  const name = current ? (isCompatible(current.provider) ? current.label : PROVIDER_NAMES[current.provider]) : "";
+  const name = current?.name ?? "";
   return (
     <AlertDialog open={provider !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
@@ -770,7 +997,9 @@ function RemoveProviderDialog({
             <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
           </AlertDialogMedia>
           <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
-          <AlertDialogDescription>Its key is deleted, and agents stop using its models.</AlertDialogDescription>
+          <AlertDialogDescription>
+            {current?.speech ? "Its key is deleted, and dictation stops using it." : "Its key is deleted, and agents stop using its models."}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>

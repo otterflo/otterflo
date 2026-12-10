@@ -1,15 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUrl, Length, Matches } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
-import { MODEL_PROVIDERS, type ModelProviderKind } from '../lib/model-catalog.js';
+import { PROVIDER_KINDS, type ProviderKind } from '../lib/model-catalog.js';
 
 /** Model ids such as `claude-sonnet-5-5`, `gpt-6.2-sol` or `llama3.3:70b`. */
 export const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$/;
 
 export class CreateModelProviderDto {
-  @ApiProperty({ enum: MODEL_PROVIDERS, example: 'anthropic' })
-  @IsIn(MODEL_PROVIDERS)
-  provider: ModelProviderKind;
+  @ApiProperty({
+    enum: PROVIDER_KINDS,
+    example: 'anthropic',
+    description: 'A model provider, or a speech provider (`elevenlabs`, `assemblyai`, `deepgram`) that transcribes dictation only (contracts/product-api.md, "Dictation").',
+  })
+  @IsIn(PROVIDER_KINDS)
+  provider: ProviderKind;
 
   @ApiPropertyOptional({
     description: 'Stored encrypted and never returned. Required except for openai-compatible endpoints that take none.',
@@ -24,7 +28,7 @@ export class CreateModelProviderDto {
 
   @ApiPropertyOptional({
     example: 'http://localhost:11434/v1',
-    description: 'Required for openai-compatible, optional for openai (a proxy), not used by the others.',
+    description: 'Required for openai-compatible, optional for openai and the speech providers (a proxy or a regional address), not used by the others.',
   })
   @IsOptional()
   @Trim()
@@ -105,8 +109,8 @@ export class ModelProviderDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ enum: MODEL_PROVIDERS })
-  provider: ModelProviderKind;
+  @ApiProperty({ enum: PROVIDER_KINDS })
+  provider: ProviderKind;
 
   @ApiProperty({ example: 'Anthropic' })
   label: string;
