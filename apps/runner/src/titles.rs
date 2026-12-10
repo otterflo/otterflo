@@ -268,6 +268,16 @@ pub fn step_title(tool: &ToolRef, input: &Value, workdir: &str) -> String {
                 "Save {}",
                 field_text(input, "outputPath").unwrap_or_else(|| "a document".into())
             )),
+            // The built-in agent's copies between the workspace and its sandbox
+            // (contracts/builtin-agent.md, "Files in and out"): the workspace path is the one named.
+            "fetch_file" => Some(format!(
+                "Copy {} into the sandbox",
+                field_text(input, "from").unwrap_or_else(|| "a workspace file".into())
+            )),
+            "save_file" => Some(format!(
+                "Save {}",
+                field_text(input, "to").unwrap_or_else(|| "a workspace file".into())
+            )),
             "restore_version" => Some(
                 format!(
                     "Restore {} to version {}",
@@ -618,6 +628,21 @@ mod tests {
         assert_eq!(
             title("otterflo_list_files", json!({})),
             "List the team folders"
+        );
+        // The built-in agent's copies name the workspace file, never the sandbox's.
+        assert_eq!(
+            title(
+                "otterflo_fetch_file",
+                json!({ "from": "/Finance/q4.csv", "to": "/home/agent/scratch/q4.csv" })
+            ),
+            "Copy /Finance/q4.csv into the sandbox"
+        );
+        assert_eq!(
+            title(
+                "otterflo_save_file",
+                json!({ "from": "/home/agent/scratch/chart.png", "to": "/Finance/chart.png" })
+            ),
+            "Save /Finance/chart.png"
         );
         assert_eq!(
             title("otterflo_workspace_map", json!({})),

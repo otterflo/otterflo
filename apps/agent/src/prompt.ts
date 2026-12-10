@@ -122,18 +122,49 @@ export function toolSearchLine(sandbox: boolean): string {
  * (contracts/builtin-agent.md, "The prompt").
  */
 export function sandboxSection(sandbox: RunSandbox, seesImages: boolean): string {
+  const saved = sandbox.saved === 'folder';
   return [
-    `You have a computer: a Linux sandbox with bash, read, edit, write, grep, find and ls. Your working folder is ${sandbox.workspace}: it holds this run's workspace files, and what you save there is saved to the workspace for people to see.`,
-    `Put throwaway scripts, downloads and intermediate data in ${sandbox.scratch}, never in the workspace. Only finished results meant for people go in ${sandbox.workspace}.`,
+    `You have a computer: a Linux sandbox with bash, read, edit, write, grep, find and ls. Your working folder is ${sandbox.workspace}.`,
+    sandboxFilesLine(sandbox),
+    saved
+      ? `Put throwaway scripts, downloads and intermediate data in ${sandbox.scratch}, never in your working folder: only finished results meant for people go there.`
+      : `Put throwaway scripts, downloads and intermediate data in ${sandbox.scratch}.`,
     'Start a long-running command (a dev server, a long build) with bash and background: true, check on it with command_output, and stop it with stop_command. Background commands end with your run.',
     'For data work, write and run code: Python 3 with pandas, numpy and matplotlib, or Node. Install anything else with pip, uv or npm if you need it.',
     'Deliver finished files, not instructions: charts as PNG or SVG, spreadsheets as .xlsx (openpyxl or xlsxwriter), documents as .docx (python-docx) and decks as .pptx (python-pptx). Give them clear names.',
     ...(seesImages
       ? ['Before you say a chart or an image is done, open it with read and look at it: fix overlapping labels, cut-off text, empty plots and wrong numbers, then check again.']
       : ['Before you say a file is done, check it with a script: open it again and test what it holds.']),
-    'Use codemode for bulk work with the workspace\'s tools and for big results: a script can call many tools at once, save what they return to a file in scratch, and return only a short summary.',
-    "To change an existing workspace document, use the workspace's tools (read_file, then write_file with baseVersion), so nobody's change is lost.",
+    'When you save files for people, say where each one is in the workspace, linked with the url its tool gave when it gave one.',
+    "Use codemode for bulk work with the workspace's tools and for big results: a script can call many tools at once, save what they return to a file in scratch, and return only a short summary.",
+    "To change an existing workspace file, read it first and save it with the version you read as baseVersion (write_file for text, save_file for a file from your sandbox), so nobody's change is lost.",
   ].join(' ');
+}
+
+/**
+ * Where the workspace's files are in the sandbox, and how a finished file reaches people
+ * (contracts/builtin-agent.md, "Run file"): straight from the working folder when it is saved,
+ * else with save_file. The runner says which (`sandbox.view` and `sandbox.saved`).
+ */
+export function sandboxFilesLine(sandbox: RunSandbox): string {
+  const { workspace, scratch, folder } = sandbox;
+  const example = 'such as /General/reports/q4-chart.png';
+  if (sandbox.view === 'full') {
+    // The view's top: the working folder is the run's folder under it.
+    const top = folder && workspace.endsWith(folder) ? workspace.slice(0, -folder.length) : workspace;
+    const view = `${top || '/'} is a live view of the workspace: every file you can open is there at its workspace path (${top}/General/notes.md is /General/notes.md), read as you open it.`;
+    return sandbox.saved === 'folder'
+      ? `${view} What you save in your working folder is saved to ${folder ?? 'the workspace'} as you go; the rest of the view is read only, so save a finished file anywhere else with save_file.`
+      : `${view} The view is read only: save a finished file for people with save_file, at a workspace path in a team folder, ${example}.`;
+  }
+  const copies = `fetch_file copies a workspace file into your sandbox (into ${scratch} unless you say where)`;
+  if (sandbox.view === 'folder') {
+    const named = folder ?? "the run's folder";
+    return sandbox.saved === 'folder'
+      ? `It holds a copy of ${named}, and what you save there is saved to ${named} when the run ends. For any other workspace file, ${copies}, and save_file saves a file anywhere else in the workspace.`
+      : `It holds a copy of ${named}, and nothing you change there is saved. For any other workspace file, ${copies}.`;
+  }
+  return `It holds no workspace files, and nothing in it is saved. ${copies}, and save_file saves a finished file from your sandbox to the workspace, at a path in a team folder, ${example}.`;
 }
 
 /**

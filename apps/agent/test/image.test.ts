@@ -60,6 +60,7 @@ describe.skipIf(!hasImage)(`the built-in agent's image (${IMAGE})`, () => {
     for (const agent of agents.splice(0)) agent.kill();
     clients.length = 0;
     mcp.calls.length = 0;
+    mcp.files.clear();
     mcp.autoAnswer = null;
     model.calls.length = 0;
     model.clear();
@@ -199,6 +200,32 @@ describe.skipIf(!hasImage)(`the built-in agent's image (${IMAGE})`, () => {
     expect(docker('exec', container, 'sh', '-c', 'ls /workspace /home/agent/scratch')).toBe('/home/agent/scratch:\nsales.csv\n\n/workspace:\nsales.png\nsales.xlsx');
     expect(docker('exec', container, 'sh', '-c', 'head -c 4 /workspace/sales.png | od -An -c | tr -d " "')).toContain('PNG');
     expect(JSON.stringify(model.calls[2]!.body.messages)).toContain('sales.png');
+  });
+
+  it('copies a workspace file in with fetch_file and saves the chart it made with save_file, whole, as a chat on Docker does', async () => {
+    // A chat's sandbox on Docker: no workspace files in /workspace, and nothing there is saved.
+    writeRunFile({}, { sandbox: { workspace: '/workspace', scratch: '/home/agent/scratch', view: 'none', saved: 'none' } });
+    mcp.autoAnswer = 'allow';
+    mcp.files.set('/Finance/q4.csv', { bytes: Buffer.from('month,total\nJan,3\nFeb,5\nMar,4\n'), version: 2, mediaType: 'text/csv' });
+    const { client, sessionId } = await startAgent();
+    const chart = "import pandas as pd; f = pd.read_csv('/home/agent/scratch/q4.csv'); f.plot(x='month', y='total').get_figure().savefig('/home/agent/scratch/q4-chart.png')";
+    model.queue(
+      { tools: [{ name: 'fetch_file', args: { from: '/Finance/q4.csv' } }] },
+      { tools: [{ name: 'bash', args: { command: `python3 -c "${chart}"` } }] },
+      { tools: [{ name: 'save_file', args: { from: '/home/agent/scratch/q4-chart.png', to: '/Finance/reports/q4-chart.png' } }] },
+      { text: 'The chart is at /Finance/reports/q4-chart.png.' },
+    );
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    expect(client.toolUpdates().filter((update) => update.sessionUpdate === 'tool_call_update').map((update) => update.status)).toEqual(['completed', 'completed', 'completed']);
+    // The chart in the workspace is the one in the sandbox, byte for byte.
+    const saved = mcp.files.get('/Finance/reports/q4-chart.png')!;
+    expect(saved.bytes.subarray(1, 4).toString('latin1')).toBe('PNG');
+    expect(Buffer.from(docker('exec', container, 'base64', '-w0', '/home/agent/scratch/q4-chart.png'), 'base64').equals(saved.bytes)).toBe(true);
+    // Only bash asked the runner: the copies are the MCP server's to rule.
+    expect(client.requests.map((request) => request.params.toolCall._meta.otterflo.tool)).toEqual(['shell']);
+    // Its prompt said where files go for a chat like this one.
+    expect(JSON.stringify(model.calls[0]!.body.messages[0].content)).toContain('It holds no workspace files, and nothing in it is saved.');
+    docker('exec', '-u', 'agent', container, 'sh', '-c', 'rm -f /home/agent/scratch/q4.csv /home/agent/scratch/q4-chart.png');
   });
 
   it("never runs an fd or rg a command planted where Pi looks first: its folder is root's and empty", async () => {

@@ -45,6 +45,8 @@ Otterflo's agent has a computer of its own for each run, like a coding agent's: 
 
 For longer work it keeps a checklist you can follow as it goes, above its steps. A script it runs to do many things at once shows as one step that opens on each thing it did. Its commands and code edits follow the same rules as a coding agent's, above.
 
+When its computer doesn't hold the files it needs, as in a chat, it copies a workspace file in (**Copied q4.csv into the sandbox**) and saves a finished file back (**Saved q4-chart.png**), up to 25 MB each. Copying in follows your rule for reading files, and saving follows your rule for saving them: a save that asks first waits for your answer, as any other save does. It tells you where it saved each file.
+
 ## Done · Undo
 
 When an agent restores a version, makes or changes a task, or changes the Guide without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo** or **Changed the Guide for Marketing · Undo**. Undo puts it back: the version before, or no task at all for one the agent made. Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.

@@ -256,6 +256,48 @@ fn cloud_route(
     })
 }
 
+/// What the built-in agent's working folder holds, and whether what it writes there is saved:
+/// the run file's `sandbox.view` and `sandbox.saved` (contracts/builtin-agent.md, "Run file").
+/// The agent saves a file for people with save_file when its folder isn't saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SandboxFiles {
+    /// `full`: the workspace view, every folder the run can open at its workspace path under the
+    /// mount; `folder`: a copy of the run's folder; `none`: no workspace files.
+    pub view: &'static str,
+    /// What the agent writes in its working folder reaches the workspace: as it writes through
+    /// the view, or from the copy when the run ends. Never a chat's (its view is read only, and
+    /// without the view its folder is a scratch one), nor a helper's that may change nothing.
+    pub saved: bool,
+}
+
+impl SandboxFiles {
+    pub fn of(ctx: &RunContext, view: bool) -> Self {
+        // A helper's changes go only to its scope's `write` paths (contracts/agent-swarms.md, "Scope").
+        let scope_writes = ctx
+            .swarm
+            .as_ref()
+            .and_then(|swarm| swarm.scope())
+            .map(|scope| !scope.write.is_empty());
+        if view {
+            // As the view lets changes go (`ViewRun::writes`): a helper's paths, else the task's folder.
+            Self {
+                view: "full",
+                saved: scope_writes.unwrap_or(false) || ctx.folder.is_some(),
+            }
+        } else if ctx.folder.is_some() {
+            Self {
+                view: "folder",
+                saved: scope_writes.unwrap_or(true),
+            }
+        } else {
+            Self {
+                view: "none",
+                saved: false,
+            }
+        }
+    }
+}
+
 /// The built-in agent's run file (contracts/builtin-agent.md): the context's own values, and the
 /// model as the agent calls it, through the proxy with the run's token. No real key, no MCP token.
 pub fn built_in_run_file(
@@ -265,6 +307,7 @@ pub fn built_in_run_file(
     proxy_base: &str,
     fast_id: Option<&str>,
     workdir: &str,
+    files: SandboxFiles,
 ) -> Value {
     // The proxy root plus /v1 for both APIs: the agent adds /messages or /chat/completions.
     let base = proxy_base.trim_end_matches('/');
@@ -299,10 +342,16 @@ pub fn built_in_run_file(
         "mcpToolTimeoutMs".into(),
         json!(((timeout + 60.0) * 1000.0).round() as u64),
     );
-    // Its sandbox, as a coding agent's: where the workspace's files are, and its own scratch folder.
+    // Its sandbox, as a coding agent's: its working folder, what that holds and whether it is
+    // saved, and its own scratch folder.
     file.insert(
         "sandbox".into(),
-        json!({ "workspace": workdir, "scratch": BUILT_IN_SCRATCH }),
+        json!({
+            "workspace": workdir,
+            "scratch": BUILT_IN_SCRATCH,
+            "view": files.view,
+            "saved": if files.saved { "folder" } else { "none" },
+        }),
     );
     Value::Object(file)
 }
@@ -1084,6 +1133,7 @@ impl Coding {
                 &opened.base_url,
                 fast_id.as_deref(),
                 &workdir,
+                SandboxFiles::of(&ctx, view),
             )),
             _ => None,
         };
@@ -2471,6 +2521,53 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
+    #[test]
+    fn tells_the_built_in_agent_what_its_working_folder_holds_and_whether_it_is_saved() {
+        let context = |kind: &str, folder: Option<&str>, swarm: Value| {
+            let body = json!({
+                "run": { "id": RUN, "workspaceId": "w", "kind": kind, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+                "instruction": "Make the chart.",
+                "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-x", "baseUrl": null },
+                "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
+                "rules": {}, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+                "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+                "folder": folder, "storageUrl": "http://storage.test", "swarm": swarm,
+            });
+            RunContext::parse(body.to_string().as_bytes()).unwrap()
+        };
+        let files = |view: &'static str, saved: bool| SandboxFiles { view, saved };
+        let task = context("task", Some("/Marketing/Spring launch"), Value::Null);
+        let chat = context("chat", None, Value::Null);
+        // A task's folder is saved: as it writes through the view, or from its copy at the end.
+        assert_eq!(SandboxFiles::of(&task, true), files("full", true));
+        assert_eq!(SandboxFiles::of(&task, false), files("folder", true));
+        // A chat's view is read only, and without it its working folder holds nothing of the
+        // workspace: it saves files for people with save_file.
+        assert_eq!(SandboxFiles::of(&chat, true), files("full", false));
+        assert_eq!(SandboxFiles::of(&chat, false), files("none", false));
+        // A helper's copy is saved only when its scope has paths to change.
+        let helper = |write: Value| {
+            context(
+                "task",
+                Some("/Engineering/web"),
+                json!({ "role": "helper", "depth": 1, "canStartHelpers": false,
+                        "helper": { "leadAgent": "Otterflo", "scope": { "write": write, "shared": [] } } }),
+            )
+        };
+        assert_eq!(
+            SandboxFiles::of(&helper(json!([])), false),
+            files("folder", false)
+        );
+        assert_eq!(
+            SandboxFiles::of(&helper(json!(["/Engineering/web/src"])), false),
+            files("folder", true)
+        );
+        assert_eq!(
+            SandboxFiles::of(&helper(json!(["/Engineering/web/src"])), true),
+            files("full", true)
+        );
+    }
+
     #[tokio::test]
     async fn runs_the_built_in_agent_in_a_coding_agents_sandbox_with_its_run_file() {
         let setup = setup(Box::new(|_run, _callbacks, _stop| {
@@ -2516,10 +2613,11 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "/Marketing/Spring launch"
         );
         assert_eq!(run.network, SandboxNetwork::Internal);
-        // The run file says where: the workspace and its scratch folder.
+        // The run file says where: its working folder, a copy of the task's folder saved when
+        // the run ends, and its scratch folder.
         assert_eq!(
             run.run_file.as_ref().unwrap()["sandbox"],
-            json!({ "workspace": "/workspace", "scratch": "/home/agent/scratch" })
+            json!({ "workspace": "/workspace", "scratch": "/home/agent/scratch", "view": "folder", "saved": "folder" })
         );
         // No copies of skills: its guide lists them (contracts/skills.md, "Delivery").
         assert!(run.skills.is_none());

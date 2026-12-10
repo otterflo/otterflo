@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, sandboxSection, toolSearchLine } from '../prompt.js';
+import { CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -135,11 +135,12 @@ describe('the prompt', () => {
 
   it('tells an agent with a sandbox how to work there: scratch, data code, finished files it checks, codemode', () => {
     const now = new Date('2026-12-09T12:00:00Z');
-    const sandbox = { workspace: '/workspace', scratch: '/home/agent/scratch' };
+    const sandbox = { workspace: '/workspace', scratch: '/home/agent/scratch', view: 'none' as const, saved: 'none' as const, folder: null };
     const withSandbox = { ...file('chat'), sandbox };
     const prompt = instructionsFor(withSandbox, { now });
     expect(prompt).toContain(sandboxSection(sandbox, false));
-    expect(prompt).toContain('Put throwaway scripts, downloads and intermediate data in /home/agent/scratch, never in the workspace.');
+    expect(prompt).toContain('Put throwaway scripts, downloads and intermediate data in /home/agent/scratch.');
+    expect(prompt).toContain('say where each one is in the workspace, linked with the url its tool gave');
     expect(prompt).toContain('Python 3 with pandas, numpy and matplotlib, or Node');
     expect(prompt).toContain('charts as PNG or SVG, spreadsheets as .xlsx (openpyxl or xlsxwriter), documents as .docx (python-docx) and decks as .pptx (python-pptx)');
     expect(prompt).toContain('Use codemode for bulk work');
@@ -151,6 +152,37 @@ describe('the prompt', () => {
     expect(prompt.indexOf('You have a computer')).toBeLessThan(prompt.indexOf('Today is 2026-12-09.'));
     // Without a sandbox (a runner from before it): nothing of it.
     expect(instructionsFor(file('chat'), { now })).not.toContain('You have a computer');
+  });
+
+  it('says what its working folder holds and how a finished file reaches people, as the runner says (fix and chat runs included)', () => {
+    const box = (view: 'full' | 'folder' | 'none', saved: 'folder' | 'none', workspace = '/workspace', folder: string | null = null) => ({
+      workspace,
+      scratch: '/home/agent/scratch',
+      view,
+      saved,
+      folder,
+    });
+    // A task's folder in the view: saved as it goes, the rest read only, save_file for elsewhere.
+    const task = sandboxSection(box('full', 'folder', '/workspace/Marketing/Spring launch', '/Marketing/Spring launch'), false);
+    expect(task).toContain('Your working folder is /workspace/Marketing/Spring launch.');
+    expect(task).toContain('/workspace is a live view of the workspace: every file you can open is there at its workspace path (/workspace/General/notes.md is /General/notes.md)');
+    expect(task).toContain('What you save in your working folder is saved to /Marketing/Spring launch as you go; the rest of the view is read only, so save a finished file anywhere else with save_file.');
+    expect(task).toContain('never in your working folder: only finished results meant for people go there.');
+    // A chat's view: read only, so files for people go through save_file.
+    const chat = sandboxSection(box('full', 'none'), false);
+    expect(chat).toContain('The view is read only: save a finished file for people with save_file, at a workspace path in a team folder');
+    expect(chat).not.toContain('is saved to');
+    // A copy of the task's folder, saved when the run ends.
+    const copy = sandboxFilesLine(box('folder', 'folder', '/workspace', '/Sales'));
+    expect(copy).toBe(
+      'It holds a copy of /Sales, and what you save there is saved to /Sales when the run ends. For any other workspace file, fetch_file copies a workspace file into your sandbox (into /home/agent/scratch unless you say where), and save_file saves a file anywhere else in the workspace.',
+    );
+    expect(sandboxFilesLine(box('folder', 'none', '/workspace', '/Sales'))).toContain('nothing you change there is saved');
+    // No workspace files at all (a chat on Docker): fetch_file in, save_file out, never "saved to the workspace".
+    const none = sandboxSection(box('none', 'none'), false);
+    expect(none).toContain('It holds no workspace files, and nothing in it is saved. fetch_file copies a workspace file into your sandbox');
+    expect(none).toContain('save_file saves a finished file from your sandbox to the workspace, at a path in a team folder');
+    expect(none).not.toMatch(/what you save there is saved|saved to the workspace for people/);
   });
 
   it("tells a lead how to start helpers, and a helper whose it is, what it may change and where its summary goes", () => {

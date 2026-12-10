@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +31,7 @@ afterEach(async () => {
     await agent.done;
   }
   mcp.calls.length = 0;
+  mcp.files.clear();
   mcp.autoAnswer = null;
   mcp.posting = false;
   model.calls.length = 0;
@@ -64,13 +66,20 @@ function runFile(overrides: Record<string, unknown> = {}, modelOverrides: Record
   return path;
 }
 
-/** A sandbox of its own: the workspace folder and scratch, as the runner writes them in the run file. */
-function sandbox(): { workspace: string; scratch: string } {
+/**
+ * A sandbox of its own: the working folder and scratch, as the runner writes them in the run file,
+ * and what the working folder holds (`view`, `saved`) when the test says.
+ */
+function sandbox(holds: { view?: string; saved?: string } = {}): { workspace: string; scratch: string; view?: string; saved?: string } {
   const root = mkdtempSync(join(dir, 'sandbox-'));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
-  return { workspace, scratch: join(root, 'home', 'scratch') };
+  return { workspace, scratch: join(root, 'home', 'scratch'), ...holds };
 }
+
+/** The tool results the model read on its last call, oldest first. */
+const toolResults = () =>
+  (model.calls.at(-1)!.body.messages as Array<{ role: string; content: unknown }>).filter((message) => message.role === 'tool').map((message) => textOf(message.content));
 
 const anthropic = { provider: 'anthropic', id: 'claude-sonnet-5-5', api: 'anthropic' };
 
@@ -661,6 +670,171 @@ describe('the built-in agent in its sandbox', () => {
     expect(client.requests.map((request) => request.params.toolCall._meta.otterflo)).toEqual([{ tool: 'read', server: 'sandbox', parentToolCallId: script.toolCallId }]);
     expect(mcp.calls.map((call) => call.tool)).toEqual(['read_file']);
     expect(updates.find((update) => update.sessionUpdate === 'tool_call_update' && update.toolCallId === script.toolCallId)).toMatchObject({ status: 'completed' });
+  });
+
+  it('copies a PNG and an .xlsx between the workspace and its sandbox, through read_file and write_file, the bytes never reaching the model', async () => {
+    const box = sandbox();
+    // A chart and a spreadsheet, as matplotlib and openpyxl make them: binary, with bytes no text has.
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(4096)]);
+    const xlsx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), randomBytes(8192)]);
+    mcp.files.set('/Finance/q4-sales.xlsx', { bytes: xlsx, version: 2, mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    mcp.autoAnswer = 'allow';
+    const client = start(runFile({ sandbox: box }));
+    const sessionId = await session(client);
+    // The chart a script made in scratch.
+    writeFileSync(join(box.scratch, 'q4-chart.png'), png);
+    const initialized = mcp.initializes;
+    model.queue(
+      { tools: [{ name: 'fetch_file', args: { from: '/Finance/q4-sales.xlsx' } }] },
+      { tools: [{ name: 'save_file', args: { from: join(box.scratch, 'q4-chart.png'), to: '/Finance/reports/q4-chart.png' } }] },
+      { tools: [{ name: 'save_file', args: { from: join(box.scratch, 'q4-sales.xlsx'), to: '/Finance/reports/q4-sales.xlsx' } }] },
+      // A new version of the chart, then one based on a version that is no longer the latest.
+      { tools: [{ name: 'save_file', args: { from: join(box.scratch, 'q4-chart.png'), to: '/Finance/reports/q4-chart.png', baseVersion: 1 } }] },
+      { tools: [{ name: 'save_file', args: { from: join(box.scratch, 'q4-chart.png'), to: '/Finance/reports/q4-chart.png', baseVersion: '1' } }] },
+      { text: 'The chart and the spreadsheet are in /Finance/reports.' },
+    );
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    // Whole, both ways.
+    expect(readFileSync(join(box.scratch, 'q4-sales.xlsx')).equals(xlsx)).toBe(true);
+    expect(mcp.files.get('/Finance/reports/q4-chart.png')!.bytes.equals(png)).toBe(true);
+    expect(mcp.files.get('/Finance/reports/q4-chart.png')!.version).toBe(2);
+    expect(mcp.files.get('/Finance/reports/q4-sales.xlsx')!.bytes.equals(xlsx)).toBe(true);
+    // Through the MCP server's file tools, under their rules: read_file as base64, write_file with contentBase64.
+    expect(mcp.calls.map((call) => [call.tool, call.args.path, call.args.as ?? (typeof call.args.contentBase64 === 'string' ? 'contentBase64' : null)])).toEqual([
+      ['read_file', '/Finance/q4-sales.xlsx', 'base64'],
+      ['write_file', '/Finance/reports/q4-chart.png', 'contentBase64'],
+      ['write_file', '/Finance/reports/q4-sales.xlsx', 'contentBase64'],
+      ['write_file', '/Finance/reports/q4-chart.png', 'contentBase64'],
+      ['write_file', '/Finance/reports/q4-chart.png', 'contentBase64'],
+    ]);
+    expect(mcp.calls.at(-1)!.args.baseVersion).toBe(1);
+    // The model read where each file is, its size and its version: never its bytes.
+    const seen = JSON.stringify(model.calls.map((call) => call.body));
+    expect(seen).not.toContain(xlsx.toString('base64').slice(8, 72));
+    expect(seen).not.toContain(png.toString('base64').slice(8, 72));
+    const results = toolResults();
+    expect(JSON.parse(results[0]!)).toEqual({ path: join(box.scratch, 'q4-sales.xlsx'), size: xlsx.length, version: 2, mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    expect(JSON.parse(results[1]!)).toEqual({ path: '/Finance/reports/q4-chart.png', size: png.length, version: 1, created: true, url: 'https://otterflo.example/files/Finance/reports/q4-chart.png' });
+    expect(results[4]).toBe('Not saved: /Finance/reports/q4-chart.png changed after version 1. It is now at version 2.');
+    // Their steps: the workspace file each names, what changed, and nothing asked of the runner.
+    expect(client.requests).toEqual([]);
+    const updates = client.toolUpdates();
+    expect(updates.filter((update) => update.sessionUpdate === 'tool_call').map((update) => [update.title, update.kind, update._meta.otterflo, update.locations])).toEqual([
+      ['Copy q4-sales.xlsx into the sandbox', 'read', { tool: 'fetch_file', server: 'otterflo' }, [{ path: '/Finance/q4-sales.xlsx' }]],
+      ['Save q4-chart.png', 'edit', { tool: 'save_file', server: 'otterflo' }, [{ path: '/Finance/reports/q4-chart.png' }]],
+      ['Save q4-sales.xlsx', 'edit', { tool: 'save_file', server: 'otterflo' }, [{ path: '/Finance/reports/q4-sales.xlsx' }]],
+      ['Save q4-chart.png', 'edit', { tool: 'save_file', server: 'otterflo' }, [{ path: '/Finance/reports/q4-chart.png' }]],
+      ['Save q4-chart.png', 'edit', { tool: 'save_file', server: 'otterflo' }, [{ path: '/Finance/reports/q4-chart.png' }]],
+    ]);
+    expect(updates.filter((update) => update.sessionUpdate === 'tool_call_update').map((update) => [update.status, update.content[0].content.text, update._meta.otterflo.changedPaths])).toEqual([
+      ['completed', 'Copied 8 KB (version 2)', undefined],
+      ['completed', 'Created version 1', ['/Finance/reports/q4-chart.png']],
+      ['completed', 'Created version 1', ['/Finance/reports/q4-sales.xlsx']],
+      ['completed', 'Saved version 2', ['/Finance/reports/q4-chart.png']],
+      ['failed', 'Not saved: /Finance/reports/q4-chart.png changed after version 1. It is now at version 2.', undefined],
+    ]);
+    // The agent's own client connected once, for every copy.
+    expect(mcp.initializes - initialized).toBe(1);
+  });
+
+  it("saves a file only once the person allows write_file, and says why when they don't", async () => {
+    const box = sandbox();
+    const client = start(runFile({ sandbox: box }));
+    const sessionId = await session(client);
+    writeFileSync(join(box.scratch, 'chart.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    model.queue({ tools: [{ name: 'save_file', args: { from: join(box.scratch, 'chart.png'), to: '/Finance/chart.png' } }] }, { text: 'Left it.' });
+    const answered = prompt(client, sessionId);
+    const held = await mcp.nextHeld();
+    expect(held.path).toBe('/Finance/chart.png');
+    held.answer('deny');
+    expect(await answered).toEqual({ stopReason: 'end_turn' });
+    expect(client.toolUpdates().at(-1)).toMatchObject({
+      sessionUpdate: 'tool_call_update',
+      status: 'failed',
+      content: [{ content: { text: "The person you work for said no to write_file. Don't try it again; carry on without it, or say what you need in your last message." } }],
+      _meta: { otterflo: { tool: 'save_file', server: 'otterflo', approval: 'denied' } },
+    });
+    expect(mcp.files.has('/Finance/chart.png')).toBe(false);
+  });
+
+  it('hangs up a save held for an approval when the prompt is canceled, and saves again after', async () => {
+    const box = sandbox();
+    const client = start(runFile({ sandbox: box }));
+    const sessionId = await session(client);
+    writeFileSync(join(box.scratch, 'chart.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    model.queue({ tools: [{ name: 'save_file', args: { from: join(box.scratch, 'chart.png'), to: '/Finance/chart.png' } }] });
+    const answered = prompt(client, sessionId);
+    const held = await mcp.nextHeld();
+    client.notify('session/cancel', { sessionId });
+    expect(await answered).toEqual({ stopReason: 'cancelled' });
+    await held.hungUp;
+    expect(client.toolUpdates().at(-1)).toMatchObject({ status: 'failed', content: [{ content: { text: 'Stopped' } }], _meta: { otterflo: { tool: 'save_file' } } });
+    mcp.autoAnswer = 'allow';
+    model.queue({ tools: [{ name: 'save_file', args: { from: join(box.scratch, 'chart.png'), to: '/Finance/chart.png' } }] }, { text: 'Saved.' });
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    expect(client.toolUpdates().at(-1)).toMatchObject({ status: 'completed', content: [{ content: { text: 'Created version 1' } }] });
+  });
+
+  it('keeps copies to the sandbox folders it may use, out of a saved working folder, and within 25 MB', async () => {
+    const box = sandbox({ view: 'folder', saved: 'folder' });
+    mcp.files.set('/Finance/q4.csv', { bytes: Buffer.from('month,total\nJan,3\n'), version: 1, mediaType: 'text/csv' });
+    mcp.autoAnswer = 'allow';
+    const client = start(runFile({ sandbox: box, folder: '/Sales' }));
+    const sessionId = await session(client);
+    const big = join(box.scratch, 'big.bin');
+    writeFileSync(big, Buffer.alloc(26 * 1024 * 1024));
+    model.queue(
+      // Into the working folder, which is saved to the workspace: no, that would change the workspace without write_file.
+      { tools: [{ name: 'fetch_file', args: { from: '/Finance/q4.csv', to: 'q4.csv' } }] },
+      // From outside the folders it works in, such as the runner's run file.
+      { tools: [{ name: 'save_file', args: { from: '/etc/hosts', to: '/Finance/hosts.txt' } }] },
+      { tools: [{ name: 'save_file', args: { from: big, to: '/Finance/big.bin' } }] },
+      { tools: [{ name: 'fetch_file', args: { from: '/Finance/missing.csv' } }] },
+      // Into a folder of scratch, under its own name.
+      { tools: [{ name: 'fetch_file', args: { from: '/Finance/q4.csv', to: `${box.scratch}/data/` } }] },
+      { text: 'Done.' },
+    );
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const results = toolResults();
+    expect(results.slice(0, 4)).toEqual([
+      `${box.workspace} is saved to the workspace: fetch the file into ${box.scratch}, and save a file there with save_file.`,
+      `save_file saves files from your working folder, ${box.scratch}, your home or /tmp, not /etc/hosts.`,
+      `${big} is 26 MB; save_file saves files up to 25 MB.`,
+      'There is no file at /Finance/missing.csv.',
+    ]);
+    expect(existsSync(join(box.workspace, 'q4.csv'))).toBe(false);
+    expect(readFileSync(join(box.scratch, 'data', 'q4.csv'), 'utf8')).toBe('month,total\nJan,3\n');
+    // Only the copies that could be made reached the MCP server.
+    expect(mcp.calls.map((call) => [call.tool, call.args.path])).toEqual([
+      ['read_file', '/Finance/missing.csv'],
+      ['read_file', '/Finance/q4.csv'],
+    ]);
+    // What its prompt says of a copy of the task's folder.
+    expect(systemOf(model.calls[0]!.body)).toContain('It holds a copy of /Sales, and what you save there is saved to /Sales when the run ends.');
+  });
+
+  it('lets a codemode script fetch and save files, each a step under the script, the script getting their answers', async () => {
+    const box = sandbox();
+    mcp.files.set('/Finance/q4.csv', { bytes: Buffer.from('month,total\nJan,3\n'), version: 4, mediaType: 'text/csv' });
+    mcp.autoAnswer = 'allow';
+    const client = start(runFile({ sandbox: box }));
+    const sessionId = await session(client);
+    const code = [
+      "const fetched = await tools.fetch_file({ from: '/Finance/q4.csv' });",
+      "const saved = await tools.save_file({ from: fetched.path, to: '/Finance/reports/q4.csv' });",
+      'return { fetched: fetched.version, saved: saved.version, created: saved.created };',
+    ].join('\n');
+    model.queue({ tools: [{ name: 'codemode', args: { code } }] }, { text: 'Copied it.' });
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const updates = client.toolUpdates();
+    const script = updates.find((update) => update.sessionUpdate === 'tool_call' && update._meta.otterflo.tool === 'codemode')!;
+    expect(updates.filter((update) => update.sessionUpdate === 'tool_call' && update._meta.otterflo.parentToolCallId === script.toolCallId).map((update) => update._meta.otterflo)).toEqual([
+      { tool: 'fetch_file', server: 'otterflo', parentToolCallId: script.toolCallId },
+      { tool: 'save_file', server: 'otterflo', parentToolCallId: script.toolCallId },
+    ]);
+    expect(toolResults()[0]).toContain('"fetched":4');
+    expect(toolResults()[0]).toContain('"created":true');
+    expect(mcp.files.get('/Finance/reports/q4.csv')!.bytes.toString('utf8')).toBe('month,total\nJan,3\n');
   });
 
   it('runs a command in the background, reads its output, stops it, and keeps at most five', async () => {

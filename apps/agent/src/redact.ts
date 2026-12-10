@@ -4,6 +4,15 @@
 import { safeText } from './text.js';
 
 const SECRET_KEY = /(pass(word)?|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)/i;
+/** write_file's binary content (contracts/agent-runs.md, "Files as base64"), as the API's cards show it: its size. */
+const BASE64_KEY = 'contentBase64';
+
+/** "[a binary file of 3.0 MB]": a file sent as base64, by its size, never its bytes, as the API words it. */
+export function base64Summary(value: string): string {
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  const bytes = Math.max(0, Math.floor((value.length * 3) / 4) - padding);
+  return `[a binary file of ${bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`}]`;
+}
 /** The most of a tool's input an approval card keeps, as JSON. */
 export const MAX_CARD_INPUT_BYTES = 64 * 1024;
 const MAX_DEPTH = 12;
@@ -67,7 +76,7 @@ function clean(value: unknown, depth: number, budget: Budget): unknown {
     }
     const name = safeText(key);
     budget.left -= Buffer.byteLength(name) + 4;
-    out[name] = SECRET_KEY.test(key) ? '[removed]' : clean(item, depth + 1, budget);
+    out[name] = SECRET_KEY.test(key) ? '[removed]' : key === BASE64_KEY && typeof item === 'string' ? clean(base64Summary(item), depth + 1, budget) : clean(item, depth + 1, budget);
   }
   return out;
 }

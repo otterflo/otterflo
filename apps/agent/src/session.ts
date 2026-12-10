@@ -29,13 +29,14 @@ import {
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
 import { BackgroundCommands, CommandError } from './background.js';
+import { COPY_TOOLS, type CopyResult, FETCH_OUTPUT, FETCH_TOOL, FileCopies, SAVE_OUTPUT, SAVE_TOOL, sizeWords } from './files.js';
 import { describeModelError, isRefusal, registerProxyModels, thinkingFor } from './model.js';
 import { historyOf, instructionsFor, POST_TOOL, personText, type PromptImage } from './prompt.js';
 import { redactInput } from './redact.js';
 import { effortLines, type LoadRouter, loadRouter, routedModel } from './router-hook.js';
 import type { RunFile } from './run-file.js';
 import { clipText, safeText } from './text.js';
-import { CHECKLIST_TOOL, CODEMODE_TOOL, changedPaths, errorSummary, SANDBOX_TOOLS, sandboxTitle, stepSummary, stepTitle, type ToolKind, toolKind } from './titles.js';
+import { CHECKLIST_TOOL, CODEMODE_TOOL, changedPaths, errorSummary, fileName, SANDBOX_TOOLS, sandboxTitle, stepSummary, stepTitle, type ToolKind, toolKind } from './titles.js';
 import { type HttpServer, RunMcp } from './tools.js';
 
 export type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
@@ -73,7 +74,18 @@ export interface SessionOptions {
 }
 
 /** Pi's tools of a sandbox run. MCP tools (`mcp__*`), tool_search and the checklist are on in every run. */
-const SANDBOX_TOOL_NAMES = [...Object.keys(SANDBOX_TOOLS), CODEMODE_TOOL];
+const SANDBOX_TOOL_NAMES = [...Object.keys(SANDBOX_TOOLS), ...COPY_TOOLS, CODEMODE_TOOL];
+
+/** The Otterflo MCP server's name in session/new: fetch_file and save_file call its file tools. */
+const OTTERFLO_SERVER = 'otterflo';
+
+/** A copy's answer as a Pi tool result: its text for the model, its details for its step. */
+const copyResult = (result: CopyResult) => ({
+  content: [{ type: 'text' as const, text: result.text }],
+  details: result.details,
+  ...(result.value ? { structuredContent: result.value } : {}),
+  ...(result.isError ? { isError: true } : {}),
+});
 const EVERY_RUN_TOOLS = ['mcp__*', 'tool_search', CHECKLIST_TOOL];
 
 /** A checklist item's status, and ACP's for it. */
@@ -152,6 +164,8 @@ export class Session {
   readonly #file: RunFile;
   readonly #mcp: RunMcp;
   readonly #background: BackgroundCommands | null;
+  /** fetch_file and save_file, in a sandbox run (contracts/builtin-agent.md, "Files in and out"). */
+  readonly #copies: FileCopies | null;
   #session!: AgentSession;
   /** Numbers each assistant message across the session: `msg_1`, `msg_2`, … */
   #messages = 0;
@@ -187,6 +201,13 @@ export class Session {
     this.#mcp = new RunMcp(options.servers, options.file.mcpToolTimeoutMs, options.log, { lead: options.file.swarm?.canStartHelpers === true });
     this.#background = options.file.sandbox ? new BackgroundCommands(options.file.sandbox.workspace) : null;
     if (this.#background) liveBackgrounds.add(this.#background);
+    this.#copies = options.file.sandbox
+      ? new FileCopies(
+          options.file.sandbox,
+          (tool, args, signal) => this.#mcp.callTool(OTTERFLO_SERVER, tool, args, signal),
+          (tool) => this.#mcp.offers(OTTERFLO_SERVER, tool),
+        )
+      : null;
   }
 
   /** Opens the session: the model, the MCP servers (all of them reached, or it throws), the sandbox. */
@@ -425,6 +446,46 @@ export class Session {
         },
       } as never);
     }
+    const copies = this.#copies;
+    if (copies) {
+      const scratch = this.#file.sandbox!.scratch;
+      pi.registerTool({
+        name: FETCH_TOOL,
+        label: 'Fetch file',
+        description:
+          'Copy a workspace file into your sandbox, whole: any kind up to 25 MB (a CSV, a spreadsheet, an image, a PDF), for your scripts and tools to use. ' +
+          "Its bytes never pass through you: the answer is where it is in your sandbox, its size and its version. It reads through read_file, under read_file's rules.",
+        parameters: {
+          type: 'object',
+          properties: {
+            from: { type: 'string', description: 'The workspace path, such as /Finance/q4-sales.csv.' },
+            to: { type: 'string', description: `Where in your sandbox: a file, or a folder for it. Defaults to ${scratch}/ and its own name.` },
+          },
+          required: ['from'],
+        } as never,
+        outputSchema: FETCH_OUTPUT as never,
+        execute: async (_id: string, params: unknown, signal?: AbortSignal) => copyResult(await copies.fetch(params, signal)),
+      } as never);
+      pi.registerTool({
+        name: SAVE_TOOL,
+        label: 'Save file',
+        description:
+          'Save a file from your sandbox to the workspace, whole: any kind up to 25 MB (a chart, a spreadsheet, a document, a deck), as a new file or a new version of one. ' +
+          "It is write_file with the file's bytes, under write_file's rules and approvals. To replace a file someone may have changed, pass the version you read as baseVersion. " +
+          'The answer is its workspace path, version, size and url.',
+        parameters: {
+          type: 'object',
+          properties: {
+            from: { type: 'string', description: `The file in your sandbox, such as ${scratch}/q4-chart.png.` },
+            to: { type: 'string', description: 'The workspace path to save it at, in a team folder, such as /Finance/reports/q4-chart.png.' },
+            baseVersion: { type: 'integer', description: 'The version you based it on. Leave it out to create a file, or to save over the latest version.' },
+          },
+          required: ['from', 'to'],
+        } as never,
+        outputSchema: SAVE_OUTPUT as never,
+        execute: async (_id: string, params: unknown, signal?: AbortSignal) => copyResult(await copies.save(params, signal)),
+      } as never);
+    }
     // The prompt is settling: messages from now on miss it (`taken: false`, "Steering").
     pi.on('agent_before_settle', () => {
       this.#finishing = true;
@@ -496,10 +557,13 @@ export class Session {
       ? { tool: sandbox.key, server: 'sandbox' }
       : name === CODEMODE_TOOL
         ? { tool: CODEMODE_TOOL, server: 'agent' }
-        : (() => {
-            const tool = this.#mcp.toolOf(name);
-            return { tool: tool?.name ?? name, server: tool?.server ?? '' };
-          })();
+        : COPY_TOOLS.includes(name)
+          ? // The workspace's tools, run by the agent (contracts/builtin-agent.md, "Files in and out").
+            { tool: name, server: OTTERFLO_SERVER }
+          : (() => {
+              const tool = this.#mcp.toolOf(name);
+              return { tool: tool?.name ?? name, server: tool?.server ?? '' };
+            })();
     return parent ? { ...base, parentToolCallId: parent } : base;
   }
 
@@ -507,6 +571,8 @@ export class Session {
     const sandbox = SANDBOX_TOOLS[name];
     if (sandbox) return { title: sandboxTitle(name, args, (id) => this.#background?.commandOf(id) ?? null), kind: sandbox.kind };
     if (name === CODEMODE_TOOL) return { title: sandboxTitle(name, args), kind: 'execute' };
+    if (name === FETCH_TOOL) return { title: `Copy ${fileName(typeof args.from === 'string' ? args.from : null)} into the sandbox`, kind: 'read' };
+    if (name === SAVE_TOOL) return { title: `Save ${fileName(typeof args.to === 'string' ? args.to : null)}`, kind: 'edit' };
     const tool = this.#mcp.toolOf(name);
     const toolName = tool?.name ?? name;
     return { title: stepTitle(toolName, args, tool?.title), kind: toolKind(toolName, tool?.readOnly ?? false) };
@@ -552,6 +618,8 @@ export class Session {
         const meta = this.#meta(event.toolName, parent);
         this.#open.set(event.toolCallId, { name: event.toolName, args, meta, parent });
         const { title, kind } = this.#title(event.toolName, args);
+        // A copy's workspace file, as ACP locations: the runner gives the step its path.
+        const place = event.toolName === FETCH_TOOL ? args.from : event.toolName === SAVE_TOOL ? args.to : null;
         update({
           sessionUpdate: 'tool_call',
           toolCallId: event.toolCallId,
@@ -559,6 +627,7 @@ export class Session {
           kind,
           status: 'in_progress',
           rawInput: redactInput(args),
+          ...(typeof place === 'string' && place.startsWith('/') ? { locations: [{ path: safeText(place) }] } : {}),
           _meta: { otterflo: meta },
         });
         break;
@@ -584,7 +653,20 @@ export class Session {
     let status: 'completed' | 'failed' = 'completed';
     let text: string;
     const structured = object(result)?.structuredContent ?? result;
-    if (this.#canceled && (isError || refused)) {
+    // fetch_file and save_file say what they did in their details: never the file.
+    const copy = COPY_TOOLS.includes(call.name) ? (object(object(result)?.details) as CopyResult['details'] | null) : null;
+    if (copy && (isError || refused) && !this.#canceled) {
+      status = 'failed';
+      text = firstLine(resultText(result)) || 'Failed';
+      if (copy.approval) extra.approval = copy.approval;
+    } else if (copy && !isError && !refused) {
+      if (call.name === SAVE_TOOL) {
+        text = copy.created ? 'Created version 1' : copy.version ? `Saved version ${copy.version}` : 'Saved';
+        if (copy.workspacePath?.startsWith('/')) extra.changedPaths = [copy.workspacePath];
+      } else {
+        text = `Copied ${sizeWords(copy.size ?? 0)}${copy.version ? ` (version ${copy.version})` : ''}`;
+      }
+    } else if (this.#canceled && (isError || refused)) {
       status = 'failed';
       text = 'Stopped';
     } else if (isError || refused) {

@@ -83,6 +83,24 @@ describe("files", () => {
     expect(many(otterflo("write_file", "Save /Marketing/plan.md"), 2)).toBe("Saved 2 files");
   });
 
+  it("names the built-in agent's copies by their workspace file: in to the sandbox, and saved from it", () => {
+    // contracts/builtin-agent.md, "Files in and out": the runner gives each its workspace path.
+    const fetched = otterflo("fetch_file", "Copy /Finance/q4.csv into the sandbox", { paths: ["/Finance/q4.csv"], input: { from: "/Finance/q4.csv", to: "/home/agent/scratch/q4.csv" } });
+    expect(names(fetched)).toEqual(["Copying q4.csv into the sandbox", "Copied q4.csv into the sandbox"]);
+    expect(stepName(fetched, "done")).toEqual(["Copied ", { text: "q4.csv", path: "/Finance/q4.csv" }, " into the sandbox"]);
+    // From its input or its title alone, as an older event has it.
+    expect(names(otterflo("fetch_file", "Copy /Finance/q4.csv into the sandbox"))).toEqual(["Copying q4.csv into the sandbox", "Copied q4.csv into the sandbox"]);
+    expect(names(otterflo("fetch_file", "Fetch file", { input: { from: "/Finance/q4.csv" } }))).toEqual(["Copying q4.csv into the sandbox", "Copied q4.csv into the sandbox"]);
+    expect(many(fetched, 3)).toBe("Copied 3 files into the sandbox");
+    expect(countedName(fetched.tool, 2, 3)).toBe("Copying file 2 of 3 into the sandbox");
+    // save_file is a save like write_file's, and groups with them.
+    const saved = otterflo("save_file", "Save /Finance/reports/q4-chart.png", { paths: ["/Finance/reports/q4-chart.png"], summary: "Saved version 2", input: { from: "/home/agent/scratch/q4-chart.png", to: "/Finance/reports/q4-chart.png" } });
+    expect(names(saved)).toEqual(["Saving q4-chart.png", "Saved q4-chart.png (version 2)"]);
+    expect(names(otterflo("save_file", "Save /Finance/reports/q4-chart.png", { summary: "Created version 1" }))).toEqual(["Saving q4-chart.png", "Saved q4-chart.png (version 1)"]);
+    expect(stepKind(saved.tool)).toBe(stepKind({ name: "write_file", server: "otterflo" }));
+    expect(groupName([saved, otterflo("write_file", "Save /Finance/notes.md")])).toBe("Saved 2 files");
+  });
+
   it("edits a file, with the lines it changed when known", () => {
     expect(names(sandbox("edit", "Edit plan.md", { summary: "+12 −3" }))).toEqual(["Editing plan.md", "Edited plan.md (+12 −3)"]);
     expect(names(agent("Edit", "Edit", { input: { file_path: "/work/plan.md" } }))).toEqual(["Editing plan.md", "Edited plan.md"]);

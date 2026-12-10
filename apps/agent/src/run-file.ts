@@ -89,12 +89,28 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 /**
- * The run's sandbox, as the runner made it (contracts/builtin-agent.md, "Run file"): the workspace
- * view the agent works in, and a scratch folder of its own for throwaway scripts and data.
+ * The run's sandbox, as the runner made it (contracts/builtin-agent.md, "Run file"): the agent's
+ * working folder, what it holds and whether it is saved, and a scratch folder of its own for
+ * throwaway scripts and data.
  */
 export interface RunSandbox {
+  /** The working folder. */
   workspace: string;
   scratch: string;
+  /**
+   * What the working folder holds: `full`, the workspace view, every file the run can open at its
+   * workspace path under the view's top; `folder`, a copy of the run's folder; `none`, no
+   * workspace files. `none` when the run file doesn't say.
+   */
+  view: 'full' | 'folder' | 'none';
+  /**
+   * `folder`: what the agent writes in its working folder is saved to the workspace (through the
+   * view as it writes; from a copy when the run ends). `none`: nothing there is saved, and a file
+   * for people is saved with save_file. `none` when the run file doesn't say.
+   */
+  saved: 'folder' | 'none';
+  /** The working folder's workspace path (`folder`), or null: a chat's, or one the run file doesn't name. */
+  folder: string | null;
 }
 
 /** A run file that can't be used; its message says why, plainly. */
@@ -111,12 +127,24 @@ const sandboxPath = (value: unknown): string | null => {
   return path.length > 1 ? path.replace(/\/+$/, '') : path;
 };
 
-/** The run file's `sandbox`, or null when it has none it can use. */
-function sandboxOf(value: unknown): RunSandbox | null {
+/** A workspace folder's path, `/Team/Project`, without a trailing `/`, or null. */
+const folderPath = (value: unknown): string | null => {
+  const path = text(value)?.trim();
+  if (!path || /[\0\n\r]/.test(path) || path.split('/').includes('..')) return null;
+  const trimmed = path.replace(/^\/+|\/+$/g, '');
+  return trimmed ? `/${trimmed}` : null;
+};
+
+/** The run file's `sandbox`, or null when it has none it can use. `folder` is the run file's own. */
+function sandboxOf(value: unknown, folder: unknown): RunSandbox | null {
   const sandbox = object(value);
   const workspace = sandboxPath(sandbox?.workspace);
   const scratch = sandboxPath(sandbox?.scratch);
-  return workspace && scratch ? { workspace, scratch } : null;
+  if (!workspace || !scratch) return null;
+  const view = sandbox?.view === 'full' || sandbox?.view === 'folder' ? sandbox.view : 'none';
+  // Saved only when the runner says so: otherwise files for people go through save_file.
+  const saved = sandbox?.saved === 'folder' && view !== 'none' ? 'folder' : 'none';
+  return { workspace, scratch, view, saved, folder: folderPath(folder) };
 }
 
 const paths = (value: unknown): string[] =>
@@ -209,6 +237,6 @@ export function parseRunFile(parsed: unknown): RunFile {
     swarm: swarmOf(file.swarm),
     effort: EFFORTS.includes(file.effort as Effort) ? (file.effort as Effort) : null,
     routing: object(file.routing),
-    sandbox: sandboxOf(file.sandbox),
+    sandbox: sandboxOf(file.sandbox, file.folder),
   };
 }

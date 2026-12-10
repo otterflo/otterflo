@@ -108,6 +108,10 @@ const OTTERFLO_TOOLS = {
   read_file: 'read',
   read_document: 'read',
   write_file: 'write',
+  // The built-in agent's copies between the workspace and its sandbox (contracts/builtin-agent.md,
+  // "Files in and out"): a workspace file in, a file from the sandbox saved like write_file's.
+  fetch_file: 'copy_in',
+  save_file: 'write',
   convert_document: 'write',
   list_files: 'list',
   search_files: 'grep',
@@ -293,6 +297,17 @@ function targets(f, titleVerbs) {
   return [raw.includes('/') ? pathName(raw) : raw];
 }
 
+/**
+ * The workspace file fetch_file copied into the sandbox: its `paths`, else its input's `from`, else
+ * the built-in agent's title ("Copy /Finance/q4.csv into the sandbox").
+ */
+function copiedIn(f) {
+  if (f.paths.length) return f.paths.map(fileAt);
+  const from = str(f.input.from) ?? /^Copy (.+) into the sandbox$/.exec(f.title)?.[1] ?? null;
+  if (!from) return [];
+  return [from.startsWith('/') ? fileAt(from) : pathName(from)];
+}
+
 /** One target or a few: "plan.md", "plan.md and brief.md", "plan.md and 3 more". */
 function some(parts, fallback) {
   if (parts.length === 0) return [fallback];
@@ -430,6 +445,12 @@ const NAMES = {
     done: (f) => ['Read ', ...some(targets(f, ['Read']), 'a file')],
     many: (n) => `Read ${plural(n, 'file', 'files')}`,
     counted: (i, n) => `Reading file ${i} of ${n}`,
+  },
+  copy_in: {
+    live: (f) => ['Copying ', ...some(copiedIn(f), 'a file'), ' into the sandbox'],
+    done: (f) => ['Copied ', ...some(copiedIn(f), 'a file'), ' into the sandbox'],
+    many: (n) => `Copied ${plural(n, 'file', 'files')} into the sandbox`,
+    counted: (i, n) => `Copying file ${i} of ${n} into the sandbox`,
   },
   write: {
     live: (f) => ['Saving ', ...some(targets(f, ['Save', 'Write', 'Create']), 'a file')],

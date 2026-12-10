@@ -56,6 +56,10 @@ describe('steps', () => {
 
   it('redacts a call’s input as approval cards do', () => {
     expect(redactInput({ path: '/a.md', password: 'x', nested: { apiKey: 'y' } })).toEqual({ path: '/a.md', password: '[removed]', nested: { apiKey: '[removed]' } });
+    // A binary file sent as base64 shows as its size, as the API's cards show it: never its bytes, never cut.
+    const file = Buffer.alloc(3 * 1024 * 1024, 7).toString('base64');
+    expect(redactInput({ path: '/General/chart.png', contentBase64: file, baseVersion: 2 })).toEqual({ path: '/General/chart.png', contentBase64: '[a binary file of 3.0 MB]', baseVersion: 2 });
+    expect(redactInput({ path: '/General/tiny.png', contentBase64: 'iVBORw0KGgo=' })).toEqual({ path: '/General/tiny.png', contentBase64: '[a binary file of 1 KB]' });
     const cut = redactInput({ path: '/a.md', content: 'x'.repeat(70 * 1024) });
     expect(cut.inputTruncated).toBe(true);
     expect(cut.path).toBe('/a.md');

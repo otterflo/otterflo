@@ -2631,6 +2631,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn names_and_places_the_built_in_agents_copies_by_their_workspace_files() {
+        // fetch_file and save_file (contracts/builtin-agent.md, "Files in and out"): Otterflo's
+        // tools to the runner, placed by the workspace file their ACP locations name, never by
+        // the sandbox path in their input.
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.tool(json!({ "toolCallId": "call_1", "title": "Copy q4.csv into the sandbox", "kind": "read", "status": "in_progress",
+                    "rawInput": { "from": "/Finance/q4.csv" }, "locations": [{ "path": "/Finance/q4.csv" }],
+                    "_meta": { "otterflo": { "tool": "fetch_file", "server": "otterflo" } } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed",
+                    "content": [{ "type": "content", "content": { "type": "text", "text": "Copied 12 KB (version 3)" } }],
+                    "_meta": { "otterflo": { "tool": "fetch_file", "server": "otterflo" } } }));
+                c.tool(json!({ "toolCallId": "call_2", "title": "Save q4-chart.png", "kind": "edit", "status": "in_progress",
+                    "rawInput": { "from": "/home/agent/scratch/q4-chart.png", "to": "/Finance/reports/q4-chart.png" },
+                    "locations": [{ "path": "/Finance/reports/q4-chart.png" }],
+                    "_meta": { "otterflo": { "tool": "save_file", "server": "otterflo" } } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_2", "status": "completed",
+                    "content": [{ "type": "content", "content": { "type": "text", "text": "Created version 1" } }],
+                    "_meta": { "otterflo": { "tool": "save_file", "server": "otterflo", "changedPaths": ["/Finance/reports/q4-chart.png"] } } }));
+                c.say("The chart is in /Finance/reports.", "msg_1");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _provider) = make(crate::agents::otterflo_agent(), fake);
+        let mut built_in = run(
+            model(
+                "anthropic",
+                "claude-sonnet-5-5",
+                Some("ofp_token"),
+                Some("http://models.otterflo.internal:4310"),
+            ),
+            crate::rules::Rules::new(),
+        );
+        built_in.workdir = crate::agents::BUILT_IN_HOME.into();
+        built_in.run_file = Some(
+            json!({ "version": 1, "instruction": "Chart Q4.", "model": { "apiKey": "ofp_token" } }),
+        );
+        let recorder = Recorder::new(|_| None);
+        let result = harness
+            .run(built_in, recorder.clone(), CancellationToken::new())
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        let events = recorder.events();
+        let started: Vec<(String, String, Vec<String>)> = events
+            .iter()
+            .filter_map(|event| match event {
+                HarnessEvent::StepStarted {
+                    name, title, paths, ..
+                } => Some((name.clone(), title.clone(), paths.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            started,
+            [
+                (
+                    "fetch_file".into(),
+                    "Copy /Finance/q4.csv into the sandbox".into(),
+                    vec!["/Finance/q4.csv".to_string()]
+                ),
+                (
+                    "save_file".into(),
+                    "Save /Finance/reports/q4-chart.png".into(),
+                    vec!["/Finance/reports/q4-chart.png".to_string()]
+                ),
+            ]
+        );
+        // The saved file is the run's changed file; the fetched one changed nothing.
+        assert!(events.contains(&HarnessEvent::Changed(vec![
+            "/Finance/reports/q4-chart.png".into()
+        ])));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, HarnessEvent::Changed(_)))
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
     async fn runs_the_built_in_agent_by_its_meta_with_its_run_file_and_no_workspace() {
         let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
             Box::pin(async move {

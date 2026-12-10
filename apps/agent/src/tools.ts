@@ -10,8 +10,12 @@
 //   call did not run (`_meta.otterflo.approval`, contracts/builtin-agent.md, "Approvals");
 // - it says when each server is reachable, so session/new fails plainly when one isn't;
 // - and it hangs up on every call at once on a cancel.
+//
+// The agent's own calls (fetch_file's read_file, save_file's write_file: contracts/builtin-agent.md,
+// "Files in and out") go through a client of RunMcp's, outside Pi, so a file's bytes never reach
+// the model, Pi's results or a step: `callTool`.
 import { createHash } from 'node:crypto';
-import { createMcpToolName, type JsonRpcMessage, type McpTransport, StreamableHttpTransport } from '@earendil-works/pi-mcp';
+import { createMcpToolName, type JsonRpcMessage, McpClient, type McpTransport, StreamableHttpTransport } from '@earendil-works/pi-mcp';
 import type { McpServerEntry, McpTransportFactory } from '@earendil-works/pi-coding-agent';
 import { safeText } from './text.js';
 import { errorSummary } from './titles.js';
@@ -81,6 +85,12 @@ const APPROVALS = new Set(['denied', 'expired', 'canceled']);
 /** How long session/new waits for the servers to list their tools. */
 const CONNECT_TIMEOUT_MS = 30_000;
 
+/**
+ * The largest MCP message either way: a 25 MB file as base64 (about 33.4 MiB) in a read_file
+ * answer or a write_file call, with room around it (contracts/agent-runs.md, "Files as base64").
+ */
+export const MAX_MESSAGE_BYTES = 48 * 1024 * 1024;
+
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
@@ -107,6 +117,8 @@ export class RunMcp {
   readonly #servers = new Map<string, ServerState>();
   /** Calls answered with an approval outcome, by key, oldest first. */
   readonly #approvals = new Map<string, string[]>();
+  /** The agent's own client of each server, for its own calls (`callTool`). */
+  readonly #clients = new Map<string, Promise<McpClient>>();
   #closed = false;
 
   constructor(
@@ -200,7 +212,71 @@ export class RunMcp {
 
   async close(): Promise<void> {
     this.#closed = true;
+    const clients = [...this.#clients.values()];
+    this.#clients.clear();
+    await Promise.allSettled(clients.map(async (client) => (await client).close()));
     await this.hangUp();
+  }
+
+  /** Whether a server offers a tool to this run: a tool its rules turned off isn't listed. */
+  offers(server: string, tool: string): boolean {
+    return this.info.get(createMcpToolName(server, tool))?.server === server;
+  }
+
+  /**
+   * One of the agent's own calls, outside Pi (fetch_file's and save_file's): the whole answer,
+   * `_meta` included, never shown to the model as it is. Waits as long as a model's call, for an
+   * approval; a cancel hangs up on it with the rest.
+   */
+  async callTool(server: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal) {
+    const client = await this.#client(server);
+    return client.callTool(tool, args, { signal, timeoutMs: this.timeoutMs });
+  }
+
+  /** The agent's client of a server: connected once, and again after a hang-up closed it. */
+  async #client(server: string): Promise<McpClient> {
+    const state = this.#servers.get(server);
+    if (!state || this.#closed) throw new Error(`The MCP server ${server} is not one of the run's.`);
+    const known = this.#clients.get(server);
+    if (known) {
+      const client = await known.catch(() => null);
+      if (client?.connectionState === 'connected') return client;
+      if (this.#clients.get(server) === known) this.#clients.delete(server);
+      if (this.#clients.has(server)) return this.#client(server);
+    }
+    const opening = (async () => {
+      const client = new McpClient({ name: 'otterflo-agent', version: '1', requestTimeoutMs: this.timeoutMs });
+      await client.connect(this.#transport(state));
+      return client;
+    })();
+    this.#clients.set(server, opening);
+    opening.catch(() => {
+      if (this.#clients.get(server) === opening) this.#clients.delete(server);
+    });
+    return opening;
+  }
+
+  /** A server's transport: its headers as they are, room for a whole file, hung up with the rest. */
+  #transport(state: ServerState): McpTransport {
+    const inner = new StreamableHttpTransport({
+      url: state.server.url,
+      headers: Object.fromEntries(state.server.headers.map((header) => [header.name, header.value])),
+      maxMessageBytes: MAX_MESSAGE_BYTES,
+    });
+    const transport: McpTransport = {
+      start: () => inner.start(),
+      send: (message, options) => inner.send(message, options),
+      close: async () => {
+        state.transports.delete(transport);
+        await inner.close();
+      },
+      onMessage: (listener) => inner.onMessage(listener),
+      onError: (listener) => inner.onError(listener),
+      onClose: (listener) => inner.onClose(listener),
+      setProtocolVersion: (version) => inner.setProtocolVersion(version),
+    };
+    state.transports.add(transport);
+    return transport;
   }
 
   readonly createTransport: McpTransportFactory = (entry) => {
@@ -209,6 +285,8 @@ export class RunMcp {
     const inner = new StreamableHttpTransport({
       url: state.server.url,
       headers: Object.fromEntries(state.server.headers.map((header) => [header.name, header.value])),
+      // A script's read_file as base64 comes back whole, as the agent's own calls do.
+      maxMessageBytes: MAX_MESSAGE_BYTES,
     });
     return this.#watched(state, inner);
   };
