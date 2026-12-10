@@ -930,7 +930,7 @@ mod tests {
         assert_eq!(routing.classifier.as_ref().unwrap().cents_per_call, 0.1);
         let printed = format!("{context:?}");
         for secret in ["sk-ant", "sk-oai", "ts-secret", "ofr_secret"] {
-            assert!(!printed.contains(secret), "{secret} is in the log");
+            assert!(!printed.contains(secret), "a key is in the log");
         }
         // A context from before them: no effort, no routing, nothing passed on.
         let mut old = body.clone();

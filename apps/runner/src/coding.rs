@@ -2168,7 +2168,7 @@ mod tests {
             "ts-real",
             "ofr_secret",
         ] {
-            assert!(!text.contains(secret), "{secret} is in the run file");
+            assert!(!text.contains(secret), "a key is in the run file");
         }
         // Without a default the proxy serves, the agent works on its model alone.
         let mut other = body.clone();
