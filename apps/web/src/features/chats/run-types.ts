@@ -200,6 +200,8 @@ export type RunEvent = (
       paths?: string[];
       /** The tool's input, when a server sends it (shown in the step's details). */
       input?: Record<string, unknown>;
+      /** The step it runs inside: a script's call (the built-in agent's code mode). The run view folds it under that step. */
+      parentStepId?: string;
       /** The folder, data source or app account the step used, by name, when it is hidden from this reader. */
       hidden?: string;
       /** What `hidden` names: a folder (`source`), a data source (`dataSource`) or an app account (`plugin`). */
@@ -483,7 +485,17 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as Data) : {};
       const name = str(tool.name);
       if (!stepId || !name) return null;
-      return { type, seq, stepId, tool: { name, server: str(tool.server) ?? "otterflo" }, title: str(data.title) || name, ...stepPaths(data.paths), ...stepInput(data.input) };
+      const parentStepId = str(data.parentStepId);
+      return {
+        type,
+        seq,
+        stepId,
+        tool: { name, server: str(tool.server) ?? "otterflo" },
+        title: str(data.title) || name,
+        ...stepPaths(data.paths),
+        ...stepInput(data.input),
+        ...(parentStepId ? { parentStepId } : {}),
+      };
     }
     case "step.finished": {
       const stepId = str(data.stepId);

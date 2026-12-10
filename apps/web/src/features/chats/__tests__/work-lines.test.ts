@@ -388,3 +388,31 @@ describe("the run's status line", () => {
     });
   });
 });
+
+describe("a script's calls (the built-in agent's code mode)", () => {
+  it("folds them under the script's step: the live line says the call it is on, the closed line what they did", () => {
+    const script = step("c1", "codemode", "agent", "Run a script");
+    const calls = [
+      step("c1/1", "read_file", "otterflo", "Read /Sales/q4.md", { parentStepId: "c1" }),
+      step("c1/2", "read", "sandbox", "Read sales.csv", { parentStepId: "c1", input: { path: "/workspace/Sales/sales.csv" } }),
+    ];
+    const live = stateOf([started, script, calls[0]!, done("c1/1"), calls[1]!]);
+    const [line] = lines(runPieces(live));
+    expect(line!.items).toHaveLength(1);
+    const item = line!.items[0]!;
+    expect(item.kind === "step" ? [item.step.stepId, item.children?.map((call) => call.stepId)] : null).toEqual(["c1", ["c1/1", "c1/2"]]);
+    expect(line!.stepCount).toBe(3);
+    // One live line: the call the script is on.
+    expect(liveOf(line!)).toBe("Reading sales.csv");
+    const ended = stateOf([started, script, calls[0]!, done("c1/1"), calls[1]!, done("c1/2"), done("c1", "Script completed"), says("Both read.")]);
+    const [closed] = lines(runPieces(ended));
+    expect(summaryOf(closed!)).toBe("Ran a script and read 2 files");
+  });
+
+  it("keeps a call whose script the run doesn't have as a step of its own", () => {
+    const state = stateOf([started, step("x/1", "read_file", "otterflo", "Read /Sales/q4.md", { parentStepId: "x" }), done("x/1"), says("Read it.")]);
+    const [line] = lines(runPieces(state));
+    expect(line!.items.map((item) => item.kind)).toEqual(["step"]);
+    expect(summaryOf(line!)).toBe("Read q4.md");
+  });
+});

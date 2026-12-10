@@ -174,6 +174,8 @@ export interface StepStarted {
   title: string;
   /** The workspace paths it acts on (`cleanStepPaths`); left out when the runner sent none. */
   paths?: string[];
+  /** The step it runs inside, such as a script's call (contracts/agent-runs.md, "Step events"); left out when none. */
+  parentStepId?: string;
 }
 
 /** `{ paths }` when the event has a list of them, else nothing. */
@@ -187,7 +189,14 @@ export function cleanStepStarted(data: Record<string, unknown>): StepStarted | n
   const tool = (data.tool && typeof data.tool === 'object' ? data.tool : {}) as Record<string, unknown>;
   const name = text(tool.name, 100);
   if (!stepId || !name) return null;
-  return { stepId, tool: { name, server: text(tool.server, 100) ?? 'otterflo' }, title: text(data.title, 200) ?? name, ...withPaths(data) };
+  const parentStepId = text(data.parentStepId, 200);
+  return {
+    stepId,
+    tool: { name, server: text(tool.server, 100) ?? 'otterflo' },
+    title: text(data.title, 200) ?? name,
+    ...withPaths(data),
+    ...(parentStepId ? { parentStepId } : {}),
+  };
 }
 
 export interface StepFinished {

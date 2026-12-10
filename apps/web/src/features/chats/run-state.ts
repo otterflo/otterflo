@@ -45,6 +45,8 @@ export interface StepView {
   paths?: string[];
   /** The tool's input, when the server sent it: for the step's details. */
   input?: Record<string, unknown>;
+  /** The step it runs inside (a script's call): it folds under that step (./work-lines.ts). */
+  parentStepId?: string;
 }
 
 /** The agent's thinking between two other things it did (`thought.delta`), as one block. */
@@ -459,6 +461,7 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
         status: "running",
         summary: null,
         ...facts,
+        ...(event.parentStepId ? { parentStepId: event.parentStepId } : {}),
         ...(event.hidden !== undefined ? { hidden: event.hidden, hiddenKind: event.hiddenKind ?? "folder" } : {}),
       };
       const last = state.blocks[state.blocks.length - 1];

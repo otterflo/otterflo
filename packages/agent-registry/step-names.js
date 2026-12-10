@@ -82,11 +82,15 @@ const AGENT_TOOLS = {
   start_helpers: 'agents',
   todowrite: 'plan',
   todo_write: 'plan',
+  // The built-in agent's live checklist (contracts/builtin-agent.md, "Checklist").
+  update_checklist: 'plan',
   todoread: 'plan',
   update_plan: 'plan',
   skill: 'skill',
   git_push: 'git_push',
   external_directory: 'outside',
+  // The built-in agent's script that calls its other tools (Pi's code mode).
+  codemode: 'script',
   move: 'move',
   delete: 'delete',
 };
@@ -329,12 +333,33 @@ function hostOf(url) {
 }
 
 /** A command in a few words: Claude Code's own description of it, the tests, or the command itself. */
+/** The built-in agent's background command steps, by their title: "Checking npm run dev". */
+const BACKGROUND_TITLES = [
+  { pattern: /^Running in background: (.+)$/, live: 'Running in background: ', done: 'Started in the background: ' },
+  { pattern: /^Checking (.+)$/, live: 'Checking ', done: 'Checked ' },
+  { pattern: /^Stopping (.+)$/, live: 'Stopping ', done: 'Stopped ' },
+];
+
+/** A background command's step (the built-in agent's own titles): its words, or null. */
+function backgroundStep(f, tense) {
+  if (f.tool.server !== 'sandbox') return null;
+  for (const title of BACKGROUND_TITLES) {
+    const match = title.pattern.exec(f.title);
+    if (match) return `${tense === 'live' ? title.live : title.done}${clip(match[1], 48)}`;
+  }
+  return null;
+}
+
+/** A command that runs a script the agent wrote (Python, Node): "Running code". */
+const CODE_COMMAND = /^(?:python3?|node|uv\s+run|bun|deno\s+run|tsx)(?:\s|$)/;
+
 function commandWords(f) {
   const description = str(f.input.description);
   if (description) return { live: lowerFirst(description).replace(/\.$/, ''), own: true };
   const raw = Array.isArray(f.input.command) ? f.input.command.join(' ') : (str(f.input.command) ?? str(f.input.cmd) ?? afterVerb(f.title, ['Run']));
   if (!raw) return null;
   const line = raw.split('\n')[0].replace(/^(?:\/bin\/)?(?:ba|z)?sh\s+-l?c\s+/, '').replace(/^["']|["']$/g, '');
+  if (CODE_COMMAND.test(line.trim())) return { live: 'code', own: false };
   if (/(^|\s)(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|vitest|jest|pytest|cargo\s+test|go\s+test|make\s+test)(\s|$)/.test(line)) return { live: 'the tests', own: false };
   return { live: clip(line, 48), own: false };
 }
@@ -569,12 +594,21 @@ const NAMES = {
     many: (n) => `Read ${plural(n, 'page', 'pages')}`,
     counted: (i, n) => `Reading page ${i} of ${n}`,
   },
+  script: {
+    live: () => ['Running a script'],
+    done: () => ['Ran a script'],
+    many: (n) => `Ran ${plural(n, 'script', 'scripts')}`,
+  },
   shell: {
     live: (f) => {
+      const background = backgroundStep(f, 'live');
+      if (background) return [background];
       const words = commandWords(f);
       return [words ? (words.own ? upperFirst(toPresent(words.live)) : `Running ${words.live}`) : 'Running a command'];
     },
     done: (f) => {
+      const background = backgroundStep(f, 'done');
+      if (background) return [background];
       const words = commandWords(f);
       const exit = /^Exited with code (\d+)$/i.exec(f.summary)?.[1];
       const base = words ? (words.own ? upperFirst(toPast(words.live)) : `Ran ${words.live}`) : 'Ran a command';

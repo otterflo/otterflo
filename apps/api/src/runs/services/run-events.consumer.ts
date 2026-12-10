@@ -650,9 +650,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           const used: StepUse = { roots: [], sources: null, plugins: { accounts: own, unplaced: false } };
           return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
         }
-        // A card the MCP server holds is for an Otterflo tool, and so is any card of the built-in
-        // agent, whose tools are all Otterflo's; a coding agent's own cards are for its sandbox's tools.
-        const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
+        // A card the MCP server holds is for an Otterflo tool; one the runner asks for is for a
+        // sandbox tool, the built-in agent's own included (contracts/builtin-agent.md, "Approvals").
+        const server = approval.source === 'mcp' ? OTTERFLO_SERVER : 'sandbox';
         const asked = await this.useFor(run, { name: approval.tool, server }, approval.input);
         // A write card's own account is its call's, as the MCP server picked it (contracts/chat-sharing.md, "Plugins").
         const account = cardAccount(approval.plugin);

@@ -167,7 +167,7 @@ function WorkItemRow({ item, run, viewerId, accessNote }: { item: WorkItem; run:
     case "thought":
       return <ThoughtRow thought={item.thought} />;
     case "step":
-      return <StepRow step={item.step} run={run} viewerId={viewerId} accessNote={accessNote} />;
+      return <StepRow step={item.step} calls={item.children} run={run} viewerId={viewerId} accessNote={accessNote} />;
     case "group":
       return <GroupRow steps={item.steps} run={run} viewerId={viewerId} />;
     case "hidden":
@@ -288,7 +288,8 @@ function StepDetails({ step, run, viewerId }: { step: StepView; run: RunState; v
   );
 }
 
-function StepRow({ step, run, viewerId, accessNote }: { step: StepView; run: RunState; viewerId: string; accessNote?: string | null }) {
+/** A step, and the calls it made when it is a script: they open under it, like a group's steps. */
+function StepRow({ step, calls, run, viewerId, accessNote }: { step: StepView; calls?: StepView[]; run: RunState; viewerId: string; accessNote?: string | null }) {
   // A database query opens on what it returned, as it did before the line folded.
   const [open, setOpen] = useState(step.answer?.tool === "query_source");
   const waiting = Boolean(waitingOf(run, step, viewerId));
@@ -301,7 +302,18 @@ function StepRow({ step, run, viewerId, accessNote }: { step: StepView; run: Run
       open={open}
       onToggle={() => setOpen((value) => !value)}
       toggleLabel={open ? "Hide the details" : "Show the details"}
-      body={<StepDetails step={step} run={run} viewerId={viewerId} />}
+      body={
+        <>
+          <StepDetails step={step} run={run} viewerId={viewerId} />
+          {calls?.length ? (
+            <ol aria-label="Calls in this step" className="mb-1 ml-[18px] flex flex-col border-l border-border pl-1.5">
+              {calls.map((call) => (
+                <StepRow key={call.stepId} step={call} run={run} viewerId={viewerId} />
+              ))}
+            </ol>
+          ) : null}
+        </>
+      }
       dim={step.status === "denied" || step.status === "interrupted"}
     >
       {stepKind(step.tool) === "skill" ? (
@@ -376,8 +388,8 @@ function ApprovalRow({ approval, run, viewerId }: { approval: Approval; run: Run
 }
 
 /** The agent's plan in one line above its work: "Plan · 2 of 4 · Read the brand voice", opening to the checklist. */
-export function PlanLine({ entries }: { entries: readonly PlanEntry[] }) {
-  const [open, setOpen] = useState(false);
+export function PlanLine({ entries, defaultOpen = false }: { entries: readonly PlanEntry[]; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const summary = planSummary(entries);
   return (
     <div data-plan-line className="rounded-lg border border-border bg-background text-sm">

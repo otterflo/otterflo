@@ -247,3 +247,30 @@ describe("memory and skills", () => {
     expect(names(otterflo("delete_skill", "delete_skill", { input: { skill: "launch-email" } }))).toEqual(["Deleting the launch-email skill", "Deleted the launch-email skill"]);
   });
 });
+
+describe("the built-in agent's sandbox", () => {
+  // Its steps name their rule key on `sandbox` (contracts/builtin-agent.md, "Sandbox tools"), with its own titles.
+  it("names its code by what it does: running code, reading, editing and searching files", () => {
+    expect(names(sandbox("shell", "Run python3 chart.py", { input: { command: "python3 chart.py" } }))).toEqual(["Running code", "Ran code"]);
+    expect(names(sandbox("shell", "Run node build.mjs", { input: { command: "node build.mjs" } }))).toEqual(["Running code", "Ran code"]);
+    expect(names(sandbox("shell", "Run ls -la", { input: { command: "ls -la" } }))).toEqual(["Running ls -la", "Ran ls -la"]);
+    expect(names(sandbox("read", "Read sales.csv", { input: { path: "/workspace/Sales/sales.csv" } }))).toEqual(["Reading sales.csv", "Read sales.csv"]);
+    expect(names(sandbox("edit", "Edit notes.md", { input: { path: "notes.md" } }))).toEqual(["Editing notes.md", "Edited notes.md"]);
+    expect(names(sandbox("grep", 'Search files for "total"', { input: { pattern: "total" } }))).toEqual(['Searching files for "total"', 'Searched files for "total"']);
+  });
+
+  it("names a background command's steps by its own titles", () => {
+    expect(names(sandbox("shell", "Running in background: npm run dev", { input: { command: "npm run dev", background: "true" } }))).toEqual([
+      "Running in background: npm run dev",
+      "Started in the background: npm run dev",
+    ]);
+    expect(names(sandbox("shell", "Checking npm run dev", { input: { commandId: "cmd_1" } }))).toEqual(["Checking npm run dev", "Checked npm run dev"]);
+    expect(names(sandbox("shell", "Stopping npm run dev", { input: { commandId: "cmd_1" } }))).toEqual(["Stopping npm run dev", "Stopped npm run dev"]);
+  });
+
+  it("names a code mode script, and its checklist as a plan tool with no row", () => {
+    expect(names(agent("codemode", "Run a script"))).toEqual(["Running a script", "Ran a script"]);
+    expect(many(agent("codemode", "Run a script"), 2)).toBe("Ran 2 scripts");
+    expect(isPlanTool({ name: "update_checklist", server: "agent" })).toBe(true);
+  });
+});
