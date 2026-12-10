@@ -1,5 +1,6 @@
 import { Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
 import {
+  ApiBadGatewayResponse,
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConsumes,
@@ -69,6 +70,7 @@ export class DictationController {
   @ApiPayloadTooLargeResponse({ type: ErrorResponse, description: '`too_large`: over 25 MiB or 10 minutes.' })
   @ApiUnprocessableEntityResponse({ type: ErrorResponse, description: '`nothing_heard`: the transcript was empty (still charged).' })
   @ApiTooManyRequestsResponse({ type: ErrorResponse })
+  @ApiBadGatewayResponse({ type: ErrorResponse, description: '`transcription_failed`: the provider refused or failed; its words with any key taken out.' })
   @ApiServiceUnavailableResponse({ type: ErrorResponse, description: '`dictation_unavailable`: nothing can transcribe here now; ask `GET` again.' })
   async transcribe(@CurrentActor() actor: Actor, @Param('id') id: string, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<DictationResultDto> {
     const type = String(req.headers['content-type'] ?? '');
