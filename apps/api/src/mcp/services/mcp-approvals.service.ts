@@ -12,6 +12,7 @@ import { macHoldSeconds } from '../../runners/lib/runner-types.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { approvalDetails, approvalTitle, type CardText, redactInput } from '../lib/approval-text.js';
+import { PLAN_TOOL } from '../../plans/lib/plan-words.js';
 import { MeEventsHub } from '../../agent-files/services/me-events.hub.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { agentLabel, LOCAL_CARD_SECONDS, NOBODY_ANSWERING_SECONDS, PROGRESS_EVERY_MS, type TerminalDecision } from '../lib/local-session.js';
@@ -192,6 +193,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     denied?: (denial: { approvalId: string; message: string | null }) => Promise<CallToolResult>;
     /** Its own answer when nobody answered in time, given how long the call was held. */
     expired?: (seconds: number) => CallToolResult;
+    /** How long to hold it, when not as long as any call under Ask (`holdSeconds`): a plan card for Codex (planHoldSeconds). */
+    seconds?: number;
   }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
     if ((await this.expiredCount(run.id)) >= MAX_EXPIRED_APPROVALS) {
@@ -202,7 +205,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     }
 
     const approvalId = randomUUID();
-    const seconds = this.holdSeconds(run);
+    const seconds = Math.min(input.seconds ?? Infinity, this.holdSeconds(run));
     const expiresAt = new Date(Date.now() + seconds * 1000);
     let wake: () => void = () => {};
     const woken = new Promise<void>((resolve) => (wake = resolve));
@@ -657,9 +660,11 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     return { status: 'expired' };
   }
 
+  /** The run's expired approvals; an unanswered plan isn't one of them (contracts/agent-runs.md, "Plan first"). */
   private async expiredCount(runId: string): Promise<number> {
-    const rows = (await this.dataSource.query(`SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired'`, [
+    const rows = (await this.dataSource.query(`SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired' AND "tool" <> $2`, [
       runId,
+      PLAN_TOOL,
     ])) as Array<{ count: number }>;
     return rows[0]?.count ?? 0;
   }

@@ -1269,10 +1269,11 @@ export class RunsService {
     return { status: 'expired', decision: null, message: null, expired: (await this.expiredCount(runId)) + (notStored ? 1 : 0) };
   }
 
+  /** The run's expired approvals; an unanswered plan isn't one of them (contracts/agent-runs.md, "Plan first"). */
   private async expiredCount(runId: string): Promise<number> {
     const rows: Array<{ count: number }> = await this.dataSource.query(
-      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired'`,
-      [runId],
+      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired' AND "tool" <> $2`,
+      [runId, PLAN_TOOL],
     );
     return rows[0]?.count ?? 0;
   }

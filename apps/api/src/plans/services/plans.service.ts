@@ -10,11 +10,22 @@ import type { PersonRef, PlanStatus, RunMode } from '../../runs/lib/run-types.js
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import type { PlanToolset } from '../lib/plan-tools.js';
-import { approvedText, CANCELED_TEXT, changeText, cleanPlan, expiredText, NOT_PLANNING_TEXT, PLAN_TOOL, planCardText, type PlanInput } from '../lib/plan-words.js';
+import {
+  approvedText,
+  CANCELED_TEXT,
+  changeText,
+  cleanPlan,
+  expiredText,
+  NOT_PLANNING_TEXT,
+  PLAN_TOOL,
+  planCardText,
+  planHoldSeconds,
+  type PlanInput,
+} from '../lib/plan-words.js';
 
-/** How often the new rules are sent to the runner before giving up on it. */
-const RULES_ATTEMPTS = 3;
-const RULES_RETRY_MS = 250;
+/** The first wait before the new rules are sent again, doubled each time up to RULES_RETRY_MAX_MS. */
+const RULES_RETRY_MS = 500;
+const RULES_RETRY_MAX_MS = 30_000;
 
 /** `RETURNING` rows from a `dataSource.query` UPDATE: Postgres answers `[rows, count]`. */
 const returned = <T>(result: unknown[]): T[] => (Array.isArray(result[0]) ? (result[0] as T[]) : (result as T[]));
@@ -24,12 +35,14 @@ const returned = <T>(result: unknown[]): T[] => (Array.isArray(result[0]) ? (res
  * that plans holds the call on a plan card, as a call under Ask waits (McpApprovalsService.hold).
  * Approved, the run's plan status becomes `approved`, so the MCP server applies its mode's rules
  * from its next call, and the runner gets the new rules (`rules` on `otterflo:run-control`) for
- * the agent's sandbox tools and pushes. Change plan answers with the person's feedback; Cancel
- * answers that the run ends (ApprovalsService stops it).
+ * the agent's sandbox tools and pushes, sent again until they go or the run ends. Change plan
+ * answers with the person's feedback; Cancel answers that the run ends (ApprovalsService stops it).
  */
 @Injectable()
 export class PlansService {
   private readonly logger = new Logger(PlansService.name);
+  /** The first wait before the new rules are sent again (tests shorten it). */
+  retryMs = RULES_RETRY_MS;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -49,17 +62,19 @@ export class PlansService {
       return { content: [{ type: 'text', text: NOT_PLANNING_TEXT }], structuredContent: { status: 'not_planning' } };
     }
     const plan = cleanPlan(input);
-    // The mode it works in once approved, lowered to the workspace's highest mode now.
-    const mode = await this.runs.modeIn(run.workspaceId, run.mode);
-    let allowedBy: string | null = null;
+    // The mode the card shows: the run's, lowered to the workspace's highest mode now. Read again at approval.
+    const shown = await this.runs.modeIn(run.workspaceId, run.mode);
+    const answered: { by: string; approvalId: string }[] = [];
     const refusal = await this.approvals.hold({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
       tool: PLAN_TOOL,
       args: { ...plan },
       signal,
-      card: { ...planCardText(run.agent.name, plan.summary), card: { kind: 'plan', plan, mode } },
-      onAllowed: ({ by }) => {
-        allowedBy = by;
+      // Less than an agent's own MCP timeout, so it hears how the plan ended (Codex: planHoldSeconds).
+      seconds: planHoldSeconds(run.agent.harness, this.approvals.timeoutSeconds),
+      card: { ...planCardText(run.agent.name, plan.summary), card: { kind: 'plan', plan, mode: shown } },
+      onAllowed: (allowed) => {
+        answered.push(allowed);
       },
       denied: async ({ approvalId, message }) =>
         (await this.answerOf(approvalId)) === 'canceled'
@@ -68,24 +83,31 @@ export class PlansService {
       expired: (seconds) => ({ isError: true, content: [{ type: 'text', text: expiredText(seconds) }] }),
     });
     if (refusal) return refusal;
-    await this.approve(run, plan.steps, mode, allowedBy ?? run.startedBy);
+    const mode = await this.approve(run, plan.steps, answered[0] ?? null);
     return { content: [{ type: 'text', text: approvedText(plan.steps) }], structuredContent: { status: 'approved', mode, steps: plan.steps } };
   }
 
   /**
    * The plan stands: the run leaves planning (once, whichever request gets there first), the runner
-   * gets the run's new rules, and the run's events say so, with the steps as its checklist.
+   * gets the run's new rules, and the run's events say so, with the steps as its checklist. Answers
+   * the mode it works in from now on, read now: the workspace's cap may have changed while the card
+   * waited, and the card says the same from now on.
    */
-  private async approve(run: Run, steps: readonly string[], mode: RunMode, by: string): Promise<void> {
+  private async approve(run: Run, steps: readonly string[], answered: { by: string; approvalId: string } | null): Promise<RunMode> {
+    const mode = await this.runs.modeIn(run.workspaceId, run.mode);
+    if (answered) {
+      await this.dataSource.query(`UPDATE "approvals" SET "card" = jsonb_set("card", '{mode}', to_jsonb($2::text)) WHERE "id" = $1 AND "card"->>'kind' = 'plan'`, [
+        answered.approvalId,
+        mode,
+      ]);
+    }
     const updated = returned<{ id: string }>(
       await this.dataSource.query(`UPDATE "runs" SET "plan_status" = 'approved', "updated_at" = now() WHERE "id" = $1 AND "plan_status" = 'planning' RETURNING "id"`, [run.id]),
     );
-    if (!updated.length) return;
-    const rules = await this.runs.rulesFor({ ...run, planStatus: 'approved' });
-    if (!(await this.sendRules(run.id, rules))) {
-      this.logger.error(`Run ${run.id}: its plan was approved, but its new rules could not reach the runner; its sandbox tools stay as they were while it plans.`);
-    }
-    const person = await this.personOf(by);
+    if (!updated.length) return mode;
+    // Sent before the call answers; if it can't go now, again and again in the background until it does or the run ends.
+    if (!(await this.sendRules(run))) void this.keepSending(run);
+    const person = await this.personOf(answered?.by ?? run.startedBy);
     await this.streams
       .appendEvent(run.id, 'run.plan_approved', { mode, by: person })
       .catch((error: unknown) => this.logger.warn(`Run ${run.id}: could not record that its plan was approved: ${String(error)}`));
@@ -93,19 +115,29 @@ export class PlansService {
     await this.streams
       .appendEvent(run.id, 'plan.updated', { entries: steps.map((content) => ({ content, status: 'pending' })) })
       .catch((error: unknown) => this.logger.warn(`Run ${run.id}: could not record its plan's steps: ${String(error)}`));
+    return mode;
   }
 
-  /** Sends the run's new rules to its runner, trying a few times. False when they never got through. */
-  private async sendRules(runId: string, rules: Record<string, string>): Promise<boolean> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await this.streams.rules(runId, rules);
-        return true;
-      } catch (error) {
-        this.logger.warn(`Run ${runId}: could not send its new rules (attempt ${attempt} of ${RULES_ATTEMPTS}): ${String(error)}`);
-        if (attempt >= RULES_ATTEMPTS) return false;
-        await sleep(RULES_RETRY_MS);
-      }
+  /** Sends the run's rules once its plan is approved, as they are now. False when they didn't go. */
+  private async sendRules(run: Run): Promise<boolean> {
+    try {
+      await this.streams.rules(run.id, await this.runs.rulesFor({ ...run, planStatus: 'approved' }));
+      return true;
+    } catch (error) {
+      this.logger.warn(`Run ${run.id}: its approved plan's rules didn't reach its runner yet: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Sends the rules again, waiting twice as long each time (up to 30 seconds), until they go or the
+   * run ends. Until then its runner keeps the planning rules: the agent's changes wait (it is told so).
+   */
+  async keepSending(run: Run): Promise<void> {
+    for (let wait = this.retryMs; ; wait = Math.min(wait * 2, RULES_RETRY_MAX_MS)) {
+      await sleep(wait, undefined, { ref: false });
+      if (await this.runs.hasEnded(run.id).catch(() => false)) return;
+      if (await this.sendRules(run)) return;
     }
   }
 
