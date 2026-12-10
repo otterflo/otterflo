@@ -63,9 +63,13 @@ describe('effort and Auto (e2e)', () => {
     const routing = context.routing as Json;
     expect(routing.classes).toEqual(['quick', 'writing', 'analysis', 'reasoning', 'design', 'vision']);
     expect(routing.default).toEqual({ provider: 'anthropic', id: 'claude-sonnet-5-5', thinking: 'high', images: true });
-    // The run's effort only, best first across both providers.
+    // The run's effort only, the best three across both providers (no Gemini here, so Sonnet comes third).
     expect(Object.keys(routing.table.analysis)).toEqual(['high']);
-    expect(routing.table.analysis.high.map((model: Json) => `${model.provider}/${model.id}`)).toEqual(['anthropic/claude-opus-5-5', 'openai/gpt-6.2-sol']);
+    expect(routing.table.analysis.high.map((model: Json) => `${model.provider}/${model.id}`)).toEqual([
+      'anthropic/claude-opus-5-5',
+      'openai/gpt-6.2-sol',
+      'anthropic/claude-sonnet-5-5',
+    ]);
     expect(routing.table.analysis.high[0]).toEqual({ provider: 'anthropic', id: 'claude-opus-5-5', thinking: 'high', images: true });
     const keys = Object.fromEntries((routing.credentials as Json[]).map((credential) => [credential.provider, credential.apiKey]));
     expect(keys).toEqual({ anthropic: ANTHROPIC_KEY, openai: OPENAI_KEY });
