@@ -125,6 +125,38 @@ export function permissionOf(result: unknown): Permission {
   return outcome.optionId.startsWith('reject') ? 'denied' : 'cancelled';
 }
 
+/** The runner's answer, and why it refused, when it says (contracts/builtin-agent.md, "Approvals"). */
+export interface PermissionAnswer {
+  permission: Permission;
+  /** The runner's words for the model: what happened and what to do (`_meta.otterflo.reason`). */
+  reason: string | null;
+  /** Why, for the agent: `plan_pending`, `rule_off`, `denied`… (`_meta.otterflo.code`). */
+  code: string | null;
+}
+
+/** The runner's answer, with its reason from `_meta.otterflo` beside the outcome (or in it). */
+export function permissionAnswerOf(result: unknown): PermissionAnswer {
+  const answer = object(result);
+  const meta = object(object(answer?._meta)?.otterflo) ?? object(object(object(answer?.outcome)?._meta)?.otterflo);
+  const reason = typeof meta?.reason === 'string' && meta.reason.trim() ? safeText(clipText(meta.reason.trim(), 1_000)) : null;
+  const code = typeof meta?.code === 'string' && meta.code.trim() ? meta.code.trim() : null;
+  return { permission: permissionOf(result), reason, code };
+}
+
+/** What the model hears after a refusal it shouldn't retry. */
+const CARRY_ON = "Don't try it again; carry on without it, or say what you need in your last message.";
+
+/**
+ * Why a sandbox call didn't run, as the model reads it: the runner's own reason when it gives one
+ * (a plan not approved yet says what to do, so it never adds "don't try again"); otherwise the
+ * person said no, as older runners' answers mean.
+ */
+export function refusalText(answer: PermissionAnswer, title: string): string {
+  if (answer.permission !== 'denied') return 'Stopped: this call did not run.';
+  if (!answer.reason) return `The person you work for said no to ${title}. ${CARRY_ON}`;
+  return answer.code === 'plan_pending' ? answer.reason : `${answer.reason} ${CARRY_ON}`;
+}
+
 /** The text of a Pi tool result, or of its first text block. */
 function resultText(result: unknown): string {
   const content = object(result)?.content;
@@ -496,21 +528,16 @@ export class Session {
       const tool = SANDBOX_TOOLS[event.toolName];
       if (!tool) return undefined;
       const input = (event.input ?? {}) as Record<string, unknown>;
-      const permission = await this.#ask(event.toolCallId, event.toolName, input, event.parentToolCallId ?? null);
-      if (permission === 'allowed') return undefined;
-      this.#refused.set(event.toolCallId, permission === 'denied' ? 'denied' : 'canceled');
-      return {
-        block: true,
-        reason:
-          permission === 'denied'
-            ? `The person you work for said no to ${sandboxTitle(event.toolName, input)}. Don't try it again; carry on without it, or say what you need in your last message.`
-            : 'Stopped: this call did not run.',
-      };
+      const answer = await this.#ask(event.toolCallId, event.toolName, input, event.parentToolCallId ?? null);
+      if (answer.permission === 'allowed') return undefined;
+      this.#refused.set(event.toolCallId, answer.permission === 'denied' ? 'denied' : 'canceled');
+      return { block: true, reason: refusalText(answer, sandboxTitle(event.toolName, input)) };
     });
   }
 
-  async #ask(id: string, name: string, args: Record<string, unknown>, parent: string | null): Promise<Permission> {
-    if (this.#canceled) return 'cancelled';
+  async #ask(id: string, name: string, args: Record<string, unknown>, parent: string | null): Promise<PermissionAnswer> {
+    const stopped = { permission: 'cancelled' as const, reason: null, code: null };
+    if (this.#canceled) return stopped;
     const call = this.#open.get(id);
     const tool = SANDBOX_TOOLS[name]!;
     const toolCall = {
@@ -526,11 +553,11 @@ export class Session {
     this.#pendingPermissions.add(settle);
     try {
       return await Promise.race([
-        this.#options.requestPermission({ toolCall, options: PERMISSION_OPTIONS }).then(permissionOf, (error: unknown) => {
+        this.#options.requestPermission({ toolCall, options: PERMISSION_OPTIONS }).then(permissionAnswerOf, (error: unknown) => {
           this.#options.log(`A permission request failed: ${errorSummary(error)}`);
-          return 'denied' as const;
+          return { permission: 'denied' as const, reason: null, code: null };
         }),
-        cut,
+        cut.then((permission) => ({ ...stopped, permission })),
       ]);
     } finally {
       this.#pendingPermissions.delete(settle);
