@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { ModelRegistry, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { registerProxyModels } from '../model.js';
 import { effortLines, loadRouter, routedModel, RouterLoadError, routerLoader, routingCandidates } from '../router-hook.js';
+import { ULTRA_CHECK_LINE } from '../routing/index.js';
 import { parseRunFile } from '../run-file.js';
 
 const candidate = (id: string, api = 'anthropic') => ({ provider: api === 'anthropic' ? 'anthropic' : 'openai', id, api, baseUrl: 'http://proxy/v1', apiKey: 'ofp_x', thinking: 'low', images: true });
@@ -83,5 +84,43 @@ describe('the routing hook', () => {
     await expect(routedModel(runtime, { ...file, routing: null }, none as never)).resolves.toBeNull();
     await expect(routedModel(runtime, file, null)).resolves.toBeNull();
     expect(efforts).toEqual(['low']);
+  });
+});
+
+describe("the routing hook with this build's router (./routing)", () => {
+  it("runs an Auto run on the router's virtual model, which picks the class's model at the run's effort", async () => {
+    const router = await loadRouter();
+    expect(router).not.toBeNull();
+    expect(effortLines(router, 'ultra')).toEqual([ULTRA_CHECK_LINE]);
+    expect(effortLines(router, 'high')).toEqual([]);
+    const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+    const file = parseRunFile({
+      version: 1,
+      run: { id: 'r', kind: 'chat', agent: { name: 'Otterflo' } },
+      model: { provider: 'anthropic', id: 'claude-sonnet-5-5', api: 'anthropic', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x' },
+      effort: 'high',
+      routing: {
+        classes: ['quick', 'writing', 'analysis'],
+        table: {
+          quick: { high: [candidate('claude-haiku-5-5')] },
+          writing: { high: [candidate('claude-sonnet-5-5')] },
+          analysis: { high: [candidate('gpt-6.1-terra', 'openai'), candidate('claude-opus-5-5')] },
+        },
+        default: candidate('claude-sonnet-5-5'),
+        classifier: null,
+      },
+    });
+    // As the session does: the run's model first, then the router's.
+    registerProxyModels(runtime, [file.model]);
+    expect(await routedModel(runtime, file, router)).toMatchObject({ provider: 'otterflo', id: 'auto' });
+    // Each routed model is found in Pi's registry under its own provider, as the router looks it up.
+    const definition = router!.createRouter(file.routing!, 'high')!;
+    const ctx = { modelRegistry: new ModelRegistry(runtime) };
+    const routeOf = async (content: string) => {
+      const route = (await definition.route({ reason: 'user', messages: [{ role: 'user', content }] } as never, ctx)) as { model: { provider: string; id: string }; thinkingLevel?: string };
+      return `${route.model.provider}/${route.model.id} ${route.thinkingLevel}`;
+    };
+    expect(await routeOf('Hi there')).toBe('anthropic/claude-haiku-5-5 low');
+    expect(await routeOf('Analyze the sales data in the attached CSV and compare Q3 with Q4 revenue by region.')).toBe('openai/gpt-6.1-terra low');
   });
 });

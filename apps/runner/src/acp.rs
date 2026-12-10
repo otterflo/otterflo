@@ -4752,6 +4752,85 @@ mod tests {
         assert_eq!(approvals[0].tool, "edit");
     }
 
+    /// contracts/agent-runs.md, "Plan first", with the built-in agent, whose sandbox calls are
+    /// named by `_meta.otterflo` (contracts/builtin-agent.md, "Sandbox tools"): its commands and
+    /// edits wait for the plan as a coding agent's do, and go by the approved rules after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_planning_run_holds_the_built_in_agents_sandbox_changes_back_until_its_plan_is_approved()
+     {
+        fn sandbox(id: &str, tool: &str, title: &str, input: Value) -> Value {
+            json!({ "toolCallId": id, "title": title, "kind": "execute", "status": "pending", "rawInput": input,
+                    "_meta": { "otterflo": { "tool": tool, "server": "sandbox" } } })
+        }
+        let (mut planning, live, approved) = planning_run();
+        planning.run_file = Some(json!({ "version": 1 }));
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let (live, approved) = (live.clone(), approved.clone());
+            Box::pin(async move {
+                if c.turn == 0 {
+                    let command = sandbox(
+                        "call_0",
+                        "shell",
+                        "npm test",
+                        json!({ "command": "npm test" }),
+                    );
+                    c.tool(command.clone());
+                    let asked = tokio::time::Instant::now();
+                    assert_eq!(c.ask(command).await["outcome"]["optionId"], "reject");
+                    assert_eq!(asked.elapsed(), Duration::ZERO);
+                    return json!({ "stopReason": "cancelled" });
+                }
+                // The plan card is answered, and the plan approved while the command waits.
+                live.answered();
+                let command = sandbox(
+                    "call_1",
+                    "shell",
+                    "npm test",
+                    json!({ "command": "npm test" }),
+                );
+                c.tool(command.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    live.set(approved);
+                });
+                assert_eq!(c.ask(command).await["outcome"]["optionId"], "once");
+                // An edit asks the person, as the approved rules say.
+                let edit = sandbox(
+                    "call_2",
+                    "edit",
+                    "Edit README.md",
+                    json!({ "path": "/workspace/README.md" }),
+                );
+                c.tool(edit.clone());
+                assert_eq!(c.ask(edit).await["outcome"]["optionId"], "once");
+                c.say("Fixed the test.", "m1");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(crate::agents::otterflo_agent(), fake);
+        let recorder = Recorder::new(|_| allow());
+        let result = harness
+            .run(planning, recorder.clone(), CancellationToken::new())
+            .await;
+        assert_eq!(
+            (result.status, result.summary.as_str()),
+            (Status::Finished, "Fixed the test.")
+        );
+        assert!(recorder.events().contains(&finished(
+            "call_0",
+            StepStatus::Denied,
+            &format!("Denied: {PLAN_REFUSAL}")
+        )));
+        let approvals = recorder.approvals.lock().unwrap().clone();
+        assert_eq!(
+            approvals
+                .iter()
+                .map(|a| a.tool.as_str())
+                .collect::<Vec<_>>(),
+            ["edit"]
+        );
+    }
+
     /// A stop while a call waits for the plan's approval answers it canceled, as any stop does.
     #[tokio::test(start_paused = true)]
     async fn a_stop_while_a_call_waits_for_the_plan_answers_it_canceled() {
