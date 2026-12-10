@@ -50,6 +50,17 @@ describe("a machine run's MCP call", () => {
   const onIt = { sandbox: { kind: 'machine', machineId: '6f1c3d20-0000-4000-8000-0000000000aa' } };
   const call = (args: unknown, id: unknown = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'write_file', arguments: args } });
 
+  it('is refused when a file it sends as base64 holds token-shaped text, in any file, binary or not', () => {
+    // contracts/agent-runs.md, "Files as base64": the bytes are read, never the letters.
+    const text = Buffer.from(`notes\nANTHROPIC_KEY=${TOKEN}\n`).toString('base64');
+    expect(machineTokenRefusal(onIt, call({ path: '/Notes/env.txt', contentBase64: text }))).toMatchObject({ result: { content: [{ text: TOKEN_REFUSED }], isError: true } });
+    const zipped = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]), Buffer.from(TOKEN), Buffer.from([0x00, 0x01])]).toString('base64');
+    expect(machineTokenRefusal(onIt, call({ path: '/Notes/keys.xlsx', contentBase64: zipped }))).toMatchObject({ result: { isError: true } });
+    // The prefix alone, or a file without it, goes through.
+    expect(machineTokenRefusal(onIt, call({ path: '/Notes/a.txt', contentBase64: Buffer.from('sk-ant- alone').toString('base64') }))).toBeNull();
+    expect(machineTokenRefusal(onIt, call({ path: '/Notes/a.png', contentBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64') }))).toBeNull();
+  });
+
   it('is refused as a tool error when its arguments hold token-shaped text', () => {
     expect(machineTokenRefusal(onIt, call({ path: '/Notes/keys.md', content: `the key: ${TOKEN}` }))).toEqual({
       jsonrpc: '2.0',
