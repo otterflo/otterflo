@@ -14,6 +14,11 @@ describe('approval titles and details', () => {
     expect(approvalTitle('restore_version', { path: '/General/a.md', version: 2 })).toBe('Restore a.md to version 2');
     expect(approvalDetails('OpenCode', 'create_task', { title: 'Ship it' })).toBe('OpenCode wants to create the task "Ship it".');
     expect(approvalTitle('send_invoice', {})).toBe('Send invoice');
+    // generate_image names where the image goes, the design too.
+    expect(approvalDetails('Otterflo', 'generate_image', { prompt: 'A cover', saveTo: '/Sales/cover.png', designId: '/Sales/Decks/Pitch' })).toBe(
+      'Otterflo wants to make an image (it costs a few cents) and save it as /Sales/cover.png and add it to the design /Sales/Decks/Pitch: "A cover".',
+    );
+    expect(approvalDetails('Otterflo', 'generate_image', { prompt: 'A cover' })).toBe('Otterflo wants to make an image (it costs a few cents): "A cover".');
     expect(approvalDetails('Codex', 'send_invoice', {})).toBe('Codex wants to use Send invoice.');
     // The chat tools (contracts/product-api.md, "Pin, archive and delete"): deleting says it is for everyone.
     expect(approvalTitle('delete_chat', { chatId: 'x' })).toBe('Delete a chat');

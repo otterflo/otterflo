@@ -138,7 +138,7 @@ export function approvalDetails(agentName: string, tool: string, args: Args): st
       case 'convert_document':
         return `${agentName} wants to save ${str(args.outputPath) ?? 'a file'}, made from ${path ?? 'a file'}.`;
       case 'generate_image':
-        return `${agentName} wants to make an image (it costs a few cents)${str(args.saveTo) ? ` and save it as ${str(args.saveTo)}` : ''}: "${clipText(str(args.prompt) ?? '', 120)}".`;
+        return `${agentName} wants to make an image (it costs a few cents)${str(args.saveTo) ? ` and save it as ${str(args.saveTo)}` : ''}${str(args.designId) ? ` and add it to the design ${str(args.designId)}` : ''}: "${clipText(str(args.prompt) ?? '', 120)}".`;
       case 'delete_chat':
         return `${agentName} wants to delete a chat for everyone it's shared with. It can't be undone.`;
       case 'use_skill':
