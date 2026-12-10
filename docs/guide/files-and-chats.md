@@ -44,6 +44,17 @@ The chat beside your files has tabs, like the files do. Each open chat is a tab;
 
 The chat's buttons sit at the right of its tabs: **···** (open in Chats, rename, start fresh and more), share, the agent's session (ready, paused or resuming: point at it to see), and close or show the file panel. Earlier chats are in the side panel's Chats (**Show more**), the Chats page (its **Show** filter has **Archived**), and ⌘K.
 
+## Messages while an agent works
+
+You can keep writing while an agent works in the chat. The agent keeps going, and **Stop** stays where it is.
+
+- **↵ (Send) steers it:** the agent reads your message after the step it's on, and changes course if it needs to. Until it does, your message waits at the end of the chat, marked **Sent while working**.
+- **The queue button beside Send (or ⌥↵) queues it:** the agent gets it once its current work is done, as the next thing to do. Until then it waits at the end of the chat, marked **Queued**.
+- **Take one back** with the **×** beside it, until the agent has it.
+- **Stop** stops what you queued too: those messages stay in the chat as you wrote them, and the agent doesn't get them.
+- Once the agent has it, your message shows where it came in, among the agent's work.
+- In a shared chat, a message from someone else waits until the agent's current run ends, then starts the next one, which works with their access.
+
 ## Closing and resizing
 
 - **Close the chat** with the ✕ in its header: the file takes the whole width. **Show chat** in the file panel's tab bar, or ⌘J, brings it back.

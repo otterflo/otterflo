@@ -32,6 +32,8 @@ import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPri
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
+import type { DeliveryMode } from "./run-messages";
+import { QueueButton, SEND_NOW_TIP } from "./steer-send";
 import { fitField, onWidthChange } from "./auto-grow";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
@@ -68,6 +70,8 @@ const MAX_MENTIONS = 8;
 export interface ComposerSubmit {
   content: string;
   attachments: string[];
+  /** While an agent works: `steer` (↵, Send) or `follow_up` (the queue control, ⌥↵). Unset otherwise. */
+  delivery?: DeliveryMode;
 }
 
 export function Composer({
@@ -339,7 +343,7 @@ export function Composer({
     },
   };
 
-  const send = async () => {
+  const send = async (delivery?: DeliveryMode) => {
     const content = text.trim();
     if (!content || sending || disabled || uploading) return;
     const kept = { text, picked, dismissed };
@@ -348,7 +352,11 @@ export function Composer({
     setPicked([]);
     try {
       // The file in view keeps riding along (W04, W05) until the person removes its chip.
-      await onSend({ content, attachments: [...new Set([...attachments, ...uploadedIds(uploads)])].slice(0, MAX_ATTACHMENTS) });
+      await onSend({
+        content,
+        attachments: [...new Set([...attachments, ...uploadedIds(uploads)])].slice(0, MAX_ATTACHMENTS),
+        ...(running ? { delivery: delivery ?? "steer" } : {}),
+      });
       clearUploads();
       setNote(null);
     } catch {
@@ -360,12 +368,15 @@ export function Composer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention) });
+    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention), running });
     if (!action) return;
     event.preventDefault();
     switch (action) {
       case "send":
         void send();
+        break;
+      case "queue":
+        void send("follow_up");
         break;
       case "mention-next":
         setMentionIndex((index) => (matches.length ? (index + 1) % matches.length : 0));
@@ -555,11 +566,13 @@ export function Composer({
         {running ? (
           <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
         ) : null}
+        {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
+        {running ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
-                aria-label={running ? "Send when the agent finishes" : "Send"}
+                aria-label={running ? "Send now" : "Send"}
                 aria-keyshortcuts="Enter"
                 variant={running ? "outline" : "default"}
                 disabled={!canSend}
@@ -574,7 +587,7 @@ export function Composer({
               ↵
             </Kbd>
           </TooltipTrigger>
-          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? "Sends when the agent finishes" : "Send"}</TooltipContent>
+          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? SEND_NOW_TIP : "Send"}</TooltipContent>
         </Tooltip>
       </div>
     </div>

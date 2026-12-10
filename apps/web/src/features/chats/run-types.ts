@@ -10,6 +10,7 @@ import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 import { parseSwarmEvent, type SwarmRunEvent } from "@/features/swarms/events";
 import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups";
+import { parseRunMessageEvent, type RunMessageEvent } from "./run-messages";
 import { parseApprovalLead } from "@/features/swarms/parse";
 import { parseDoneAction, type DoneAction } from "@/features/runs/done-actions";
 import type { ApprovalLead } from "@/features/swarms/types";
@@ -271,6 +272,8 @@ export type RunEvent = (
   | SwarmRunEvent
   /** On a helper's events: a message from its lead (features/swarms/follow-ups.ts). */
   | FollowUpEvent
+  /** A person's message sent while the run worked: taken, delivered or taken back (./run-messages.ts). */
+  | RunMessageEvent
   /** Something the agent did on its own that can be undone: a restore, a task, a Guide (features/runs/done-actions.ts). */
   | { type: "action.done"; seq: number; action: DoneAction }
 ) & { at?: number };
@@ -559,6 +562,10 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
     }
     case "run.follow_up":
       return parseFollowUp(seq, data);
+    case "message.queued":
+    case "message.delivered":
+    case "message.removed":
+      return parseRunMessageEvent(type, seq, data);
     case "action.done": {
       const action = parseDoneAction(seq, data);
       return action ? { type, seq, action } : null;

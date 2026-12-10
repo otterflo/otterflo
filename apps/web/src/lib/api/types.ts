@@ -218,6 +218,18 @@ export interface Message {
   model?: { provider: string; id: string } | null;
   /** On a report (`source: "report"`, contracts/agent-swarms.md, "A lead that stays"); null on every other message. */
   report?: MessageReport | null;
+  /**
+   * A message sent while an agent worked in the chat (contracts/agent-runs.md, "Messages while a run
+   * works"): `steer` reaches the agent after its current step, `follow_up` after its current work.
+   * `queued` until the agent has it. Null (or missing, on an older server) for every other message.
+   */
+  delivery?: MessageDelivery | null;
+}
+
+/** How a message sent while an agent worked reaches it, and whether it has. */
+export interface MessageDelivery {
+  mode: "steer" | "follow_up";
+  state: "queued" | "delivered";
 }
 
 /**

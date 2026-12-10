@@ -11,6 +11,7 @@ import {
 import { baseName, firstName } from "./format";
 import { hiddenStepsLead, type HiddenPlace } from "./hidden-text";
 import { isRunActive, type RunBlock, type RunState, type StepView, type ThoughtBlock } from "./run-state";
+import type { RunMessageBlock } from "./run-messages";
 import type { Approval, PersonRef, PlanEntry, Run } from "./run-types";
 import { workingText } from "./working-words";
 import { isMacRun, macPlanText } from "@/features/runners/macs";
@@ -59,7 +60,9 @@ export type RunPiece =
   /** A card that waits for an answer, or one hidden from the reader: it stands on its own. */
   | { kind: "approval"; key: string; approvalId: string }
   /** Something the agent did on its own that can be undone (`action.done`): its own line below its work line, with Undo. */
-  | { kind: "done"; key: string; action: DoneAction };
+  | { kind: "done"; key: string; action: DoneAction }
+  /** A person's message sent while it worked, where the agent got it (`message.delivered`). */
+  | { kind: "message"; key: string; block: RunMessageBlock };
 
 type Entry =
   | { kind: "thought"; thought: ThoughtBlock }
@@ -108,6 +111,12 @@ export function runPieces(state: RunState): RunPiece[] {
     }
     // A lead's message to an agent it started shows in that agent's session, not in a chat's lines.
     if (block.kind === "follow_up") continue;
+    // A person's message sent while it worked closes the line before, as the agent's own words do.
+    if (block.kind === "message") {
+      flush(false);
+      pieces.push({ kind: "message", key: block.key, block });
+      continue;
+    }
     // What it did on its own stands below the line it did it in, never folded into it.
     if (block.kind === "done") {
       done.push(block);

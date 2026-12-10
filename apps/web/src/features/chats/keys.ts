@@ -48,10 +48,14 @@ export function approvalKeyDecision(event: KeyEventLike, context: ApprovalKeyCon
   return null;
 }
 
-export type ComposerKeyAction = "send" | "mention-next" | "mention-previous" | "mention-pick" | "mention-close";
+/** `queue`: ⌥↵ sends it as a follow-up while an agent works (./run-messages.ts). */
+export type ComposerKeyAction = "send" | "queue" | "mention-next" | "mention-previous" | "mention-pick" | "mention-close";
 
-/** What a key in the composer's text field does; null leaves it to the field. */
-export function composerKeyAction(event: KeyEventLike, context: { mentionOpen: boolean }): ComposerKeyAction | null {
+/**
+ * What a key in the composer's text field does; null leaves it to the field. `running`: an agent
+ * works in the chat, so ⌥↵ queues; otherwise the field keeps ⌥↵ as it always had it.
+ */
+export function composerKeyAction(event: KeyEventLike, context: { mentionOpen: boolean; running?: boolean }): ComposerKeyAction | null {
   if (event.isComposing) return null;
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
   if (context.mentionOpen) {
@@ -61,5 +65,6 @@ export function composerKeyAction(event: KeyEventLike, context: { mentionOpen: b
     if (event.key === "Escape") return "mention-close";
   }
   if (event.key === "Enter" && plain) return "send";
+  if (context.running && event.key === "Enter" && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) return "queue";
   return null;
 }

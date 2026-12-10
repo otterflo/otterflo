@@ -38,6 +38,8 @@ import type { Approval, ApprovalDecision } from "../run-types";
 import type { RunViewProps } from "../run-view";
 import { useNow } from "../use-now";
 import { useRun, useRunsStore } from "../use-runs";
+import { SentInRun } from "../sent-while-working";
+import { useSharedChat } from "../shared-chat";
 import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, statusTone, stepCounts, type StepCount } from "./posts";
 import { ForChip } from "./session-panel";
 import { useSessionPanel } from "./session-split";
@@ -62,7 +64,7 @@ const COUNT_ICONS: Record<StepCount["kind"], IconSvgElement> = {
   web: Globe02Icon,
 };
 
-export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath, reports }: RunViewProps) {
+export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath, reports, sent, openFile }: RunViewProps) {
   const run = useRun(runId, { follow: live });
   const store = useRunsStore();
   const queryClient = useQueryClient();
@@ -94,6 +96,8 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
     <PostsRunBody
       run={run}
       posts={replies.filter((reply) => reply.role === "assistant")}
+      sent={sent}
+      openFile={openFile}
       agent={agent}
       agentName={agentName}
       person={person}
@@ -140,10 +144,15 @@ export function PostsRunBody({
   approvalCard,
   agents,
   agentsAt = null,
+  sent = [],
+  openFile = () => undefined,
 }: {
   run: RunState;
   /** The run's posts (and final answer), oldest first. */
   posts: readonly Message[];
+  /** People's messages it got while it worked (../run-messages.ts), oldest first: among its posts, by when it got them. */
+  sent?: readonly Message[];
+  openFile?: (nodeId: string) => void;
   agent: AgentLogoProps["agent"];
   agentName: string;
   person: { userId: string; name: string } | null;
@@ -172,20 +181,30 @@ export function PostsRunBody({
   const pending = pendingApprovals(run);
   const firstAt = posts[0]?.createdAt ?? run.run?.createdAt ?? null;
   // The posts from before its agents started, its agents card, then the rest (features/swarms).
-  const around = splitAroundAgents(posts, agentsAt);
-  // `index` counts every post (the first one's time is in the header); the steps bar follows the first one from before the agents.
-  const postBlock = (post: Message, index: number, withBar: boolean) => (
-    <div key={post.id} className="flex flex-col gap-2">
-      {index > 0 ? (
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          {clockTime(post.createdAt)}
-          {post.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
-        </span>
-      ) : null}
-      <Post post={post} onOpen={openPath} />
-      {withBar ? bar : null}
-    </div>
+  const around = splitAroundAgents(
+    [...posts, ...sent].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+    agentsAt,
   );
+  const { shared } = useSharedChat();
+  // `index` counts every post (the first one's time is in the header); the steps bar follows the first one from before the agents.
+  const postBlock = (post: Message, index: number, withBar: boolean) =>
+    post.role === "user" ? (
+      <div key={post.id} className="flex flex-col gap-2">
+        <SentInRun block={{ text: post.content, author: null }} message={post} shared={shared} onOpen={openFile} />
+        {withBar ? bar : null}
+      </div>
+    ) : (
+      <div key={post.id} className="flex flex-col gap-2">
+        {index > 0 ? (
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            {clockTime(post.createdAt)}
+            {post.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
+          </span>
+        ) : null}
+        <Post post={post} onOpen={openPath} />
+        {withBar ? bar : null}
+      </div>
+    );
 
   const bar =
     steps.length > 0 || run.ended ? (
