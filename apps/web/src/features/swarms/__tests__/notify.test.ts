@@ -52,7 +52,7 @@ describe("the grouped notification", () => {
       {
         id: "agents:ws-acme:run-lead",
         tree: "run-lead",
-        title: "2 agents Claude Code started need you",
+        title: "2 subagents Claude Code started need you",
         body: "Push 2 commits to otterflo/DEV-14-plan-comparison-copy · Push 3 commits to otterflo/DEV-13-pricing-table-component",
         cards: ["ap-push-1", "ap-push-2"],
       },
@@ -89,8 +89,8 @@ describe("the grouped notification", () => {
   });
 
   it("words several agents, and names notifications only as the app takes them", () => {
-    expect(needYouTitle(2, "Claude Code")).toBe("2 agents Claude Code started need you");
-    expect(needYouTitle(1, "")).toBe("1 agent an agent started needs you");
+    expect(needYouTitle(2, "Claude Code")).toBe("2 subagents Claude Code started need you");
+    expect(needYouTitle(1, "")).toBe("1 subagent an agent started needs you");
     expect(noticeId("ws acme", "connection:c1")).toBe("agents:ws-acme:connection:c1");
     expect(NOTICE_ID.test(noticeId("ws-acme", "run-lead"))).toBe(true);
     expect(readNoticeId("agents:ws-acme:connection:c1")).toEqual({ workspaceId: "ws-acme", tree: "connection:c1" });
@@ -109,8 +109,8 @@ describe("the app's side of it", () => {
     expect(desktopNotify(null)).toBeNull();
     const calls: unknown[] = [];
     const bridge = { notify: async (notice: unknown) => void calls.push(notice) } as unknown as Parameters<typeof desktopNotify>[0];
-    void desktopNotify(bridge)!({ id: "agents:ws:run", title: "2 agents Claude Code started need you", body: "Push" });
-    expect(calls).toEqual([{ id: "agents:ws:run", title: "2 agents Claude Code started need you", body: "Push" }]);
+    void desktopNotify(bridge)!({ id: "agents:ws:run", title: "2 subagents Claude Code started need you", body: "Push" });
+    expect(calls).toEqual([{ id: "agents:ws:run", title: "2 subagents Claude Code started need you", body: "Push" }]);
     expect(desktopNotify({} as Parameters<typeof desktopNotify>[0])).toBeNull();
   });
 

@@ -1,6 +1,6 @@
 // The estimate every `start_helpers` answer and card carries (contracts/agent-swarms.md, "Where
 // helpers run"), from the slices and the places, and its words. These words reach people on the
-// start card, so they say "agents" ("Screen words"). Framework-free.
+// start card, so they say "subagents" ("Screen words"). Framework-free.
 import type { RunBudget } from '../../runs/lib/run-types.js';
 import { dollars } from '../../spend/lib/budget-math.js';
 import type { HelperPlace, HelpersEstimate, HelperSlice } from './swarm-types.js';
@@ -33,7 +33,7 @@ export function buildEstimate(helpers: readonly EstimatedHelper[], includedMinut
   };
 }
 
-const agents = (count: number) => `${count} agent${count === 1 ? '' : 's'}`;
+const agents = (count: number) => `${count} subagent${count === 1 ? '' : 's'}`;
 
 /** Where they run, in words: "in Otterflo cloud on Acme's keys", "on Build server (2) and in Otterflo cloud (1) on Acme's keys". */
 function placesWords(estimate: HelpersEstimate, workspaceName: string): string {
@@ -47,8 +47,8 @@ function placesWords(estimate: HelpersEstimate, workspaceName: string): string {
 }
 
 /**
- * The estimate in a line: "Up to 4 agents · up to $4.00 and 60 minutes · in Otterflo cloud on Acme's
- * keys · up to 60 of the 540 included minutes left this month".
+ * The estimate in a line: "Up to 4 subagents · up to $4.00 and 60 minutes · in Otterflo cloud on
+ * Acme's keys · up to 60 of the 540 included minutes left this month".
  */
 export function estimateWords(estimate: HelpersEstimate, workspaceName: string): string {
   const parts = [`Up to ${agents(estimate.helpers)}`, `up to ${dollars(estimate.maxCostCents)} and ${estimate.maxMinutes} minutes`];
@@ -65,7 +65,7 @@ export function estimateWords(estimate: HelpersEstimate, workspaceName: string):
 }
 
 /**
- * The start card's question: "Start 3 agents? Up to $3.00 and 45 minutes of Otterflo cloud time,
+ * The start card's question: "Start 3 subagents? Up to $3.00 and 45 minutes of Otterflo cloud time,
  * from this run's $5.00 and 60 minutes."
  */
 export function startQuestion(estimate: HelpersEstimate, pool: RunBudget, who: 'run' | 'pool' = 'run'): string {

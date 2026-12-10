@@ -9,9 +9,9 @@ import { hasHelpersSettings, parseHelpersSettings } from "./parse";
 import { HELPERS_MOST, type HelpersSettings } from "./types";
 
 /*
- * Settings › Agent rules › "Agents that start agents" (contracts/agent-swarms.md, "Limits"):
- * whether runs may start agents at all, how many a run may start and how many work at once, one
- * level more, retries, routines' own limits, and whether agents may use people's own plans.
+ * Settings › Agent rules › "Subagents" (contracts/agent-swarms.md, "Limits"): whether runs may
+ * start subagents at all, how many a run may start and how many work at once, one level more,
+ * retries, routines' own limits, and whether subagents may use people's own plans.
  * Owners and admins change them; members see them. A server without the setting shows nothing.
  */
 
@@ -56,23 +56,23 @@ export interface HelpersSettingsViewProps {
 export function HelpersSettingsView({ settings, manage, saving, onChange }: HelpersSettingsViewProps) {
   const off = !manage || saving;
   return (
-    <SettingsSection title="Agents that start agents" aside={manage ? undefined : "Owners and admins change these"}>
+    <SettingsSection title="Subagents" aside={manage ? undefined : "Owners and admins change these"}>
       <SettingsCard>
-        <SettingsRow label="Runs can start agents" labelId="helpers-enabled-label" description="A run splits its work into tasks and starts agents on them, from its own budget." controlWidth="auto">
+        <SettingsRow label="Runs can start subagents" labelId="helpers-enabled-label" description="A run splits its work into tasks and starts subagents on them, from its own budget." controlWidth="auto">
           <Switch aria-labelledby="helpers-enabled-label" checked={settings.enabled} disabled={off} onCheckedChange={(checked) => onChange({ enabled: Boolean(checked) })} />
         </SettingsRow>
         {settings.enabled ? (
           <>
-            <SettingsRow label="Agents one run may start" description="Tries again and follow-ups count too.">
-              <NumberSelect label="Agents one run may start" value={settings.maxPerLead} choices={numberChoices(HELPERS_MOST.maxPerLead, settings.maxPerLead)} disabled={off} onChange={(maxPerLead) => onChange({ maxPerLead })} />
+            <SettingsRow label="Subagents one run may start" description="Tries again and follow-ups count too.">
+              <NumberSelect label="Subagents one run may start" value={settings.maxPerLead} choices={numberChoices(HELPERS_MOST.maxPerLead, settings.maxPerLead)} disabled={off} onChange={(maxPerLead) => onChange({ maxPerLead })} />
             </SettingsRow>
             <SettingsRow label="Working at once" description="More wait for a place, and start as one ends.">
               <NumberSelect label="Working at once" value={settings.maxAtOnce} choices={numberChoices(HELPERS_MOST.maxAtOnce, settings.maxAtOnce)} disabled={off} onChange={(maxAtOnce) => onChange({ maxAtOnce })} />
             </SettingsRow>
-            <SettingsRow label="Tries after the first" description="How often a run may start an agent again on the same task.">
+            <SettingsRow label="Tries after the first" description="How often a run may start a subagent again on the same task.">
               <NumberSelect label="Tries after the first" value={settings.retries} choices={numberChoices(HELPERS_MOST.retries, settings.retries, 0)} disabled={off} onChange={(retries) => onChange({ retries })} zero="None" />
             </SettingsRow>
-            <SettingsRow label="Agents they start can start agents" labelId="helpers-depth-label" description="One level more. Limits count the whole tree." controlWidth="auto">
+            <SettingsRow label="Subagents can start subagents" labelId="helpers-depth-label" description="One level more. Limits count the whole tree." controlWidth="auto">
               <Switch aria-labelledby="helpers-depth-label" checked={settings.maxDepth >= 2} disabled={off} onCheckedChange={(checked) => onChange({ maxDepth: checked ? 2 : 1 })} />
             </SettingsRow>
           </>
@@ -81,9 +81,9 @@ export function HelpersSettingsView({ settings, manage, saving, onChange }: Help
       {settings.enabled ? (
         <>
           <SettingsCard>
-            <SettingsRow label="Agents a routine's run may start" description="The most each routine's owner can set. Routines start none until their owner says how many.">
+            <SettingsRow label="Subagents a routine's run may start" description="The most each routine's owner can set. Routines start none until their owner says how many.">
               <NumberSelect
-                label="Agents a routine's run may start"
+                label="Subagents a routine's run may start"
                 value={settings.routines.maxPerLead}
                 choices={numberChoices(settings.maxPerLead, settings.routines.maxPerLead, 0)}
                 disabled={off}
@@ -97,7 +97,7 @@ export function HelpersSettingsView({ settings, manage, saving, onChange }: Help
           </SettingsCard>
           <SettingsCard>
             <SettingsRow
-              label="Agents can use people's own plans"
+              label="Subagents can use people's own plans"
               labelId="helpers-plans-label"
               description="Only for runs a person started themselves, on the same computer or cloud machine, after they say yes each time. Never for routines."
               controlWidth="auto"
@@ -116,7 +116,7 @@ export function HelpersSettingsSection({ workspaceId, manage }: { workspaceId: s
   const settings = useQuery(agentSettingsQuery(workspaceId));
   const update = useSetHelpersSettings(workspaceId);
   const raw = (settings.data as { helpers?: unknown } | undefined)?.helpers;
-  // A server from before agents started agents: nothing to set yet.
+  // A server from before subagents: nothing to set yet.
   if (!settings.data || !hasHelpersSettings(settings.data)) return null;
   return (
     <HelpersSettingsView

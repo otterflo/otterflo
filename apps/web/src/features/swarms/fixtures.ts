@@ -179,7 +179,7 @@ function approval(overrides: Partial<Approval> & Pick<Approval, "id" | "tool" | 
 export const START_CARD = approval({
   id: "ap-start",
   tool: "start_helpers",
-  title: "Start 3 agents",
+  title: "Start 3 subagents",
   input: {
     helpers: [
       { title: "Pricing table component", instructions: "Build the table.", agent: "opencode", scope: { write: ["/Engineering/web/src/pricing"] } },
@@ -234,7 +234,7 @@ export const START_CARD = approval({
 export const START_CARD_PRIVATE = approval({
   id: "ap-start-private",
   tool: "start_helpers",
-  title: "Start 2 agents",
+  title: "Start 2 subagents",
   input: { helpers: [{ title: "Renewal emails", instructions: "Draft them.", team: "Sales" }, { title: "Pipeline summary", instructions: "Sum it up.", team: "Sales" }] },
   start: {
     helpers: [
@@ -301,7 +301,7 @@ export const ASK_TO_MERGE_BLOCKED = approval({
   pullRequest: { title: "Plan badge colors", url: null, state: "open", checks: "failing", files: 2, lines: { added: 8, removed: 3 }, blocked: "A required check failed: test (web)." },
 });
 
-/** Cards a lead's agents ask, as the Inbox lists them: two pushes and a merge for one lead. */
+/** Cards a lead's subagents ask, as the Inbox lists them: two pushes and a merge for one lead. */
 const LEAD = { runId: "run-lead", connectionId: null, agent: { id: "claude-code", name: "Claude Code" }, kind: "task", chatId: null, taskId: "DEV-12", title: "Rebuild the pricing page" };
 
 export const INBOX_CARDS: Approval[] = [

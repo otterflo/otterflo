@@ -19,8 +19,8 @@ import { allowAllCards, leadGroups, mergeAllCards, type LeadGroup } from "./grou
 import { leadGroupTitle } from "./words";
 
 /*
- * The Inbox's group per lead ("What people see", Inbox): "Claude Code for Alex Morgan · 3 agents
- * it started", holding the cards its agents ask, their pushes and merges. Each card is answered
+ * The Inbox's group per lead ("What people see", Inbox): "Claude Code for Alex Morgan · 3 subagents
+ * it started", holding the cards its subagents ask, their pushes and merges. Each card is answered
  * on its own; Allow all answers the group's pushes (`git_push` only, every card's commits and
  * files in view), and Merge all its merge cards. The Inbox keeps counting cards: the group is a
  * way to see them together, so the badge reads none of these rows (./group.ts, `inLeadGroup`).
@@ -133,7 +133,7 @@ export function AgentsGroupView({ group, selected, viewerId, logoFor, deciding, 
       </div>
       {selected ? (
         <div className="flex flex-col gap-2 pl-10">
-          <ul aria-label={`Cards from the agents ${leadAgent} started`} className="flex flex-col gap-2">
+          <ul aria-label={`Cards from the subagents ${leadAgent} started`} className="flex flex-col gap-2">
             {group.cards.map((card) => (
               <GroupCard key={card.id} card={card} viewerId={viewerId} logoFor={logoFor} deciding={deciding} onDecide={(decision, message) => onDecide(card, decision, message)} />
             ))}

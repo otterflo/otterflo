@@ -312,10 +312,10 @@ mod tests {
 
     #[test]
     fn a_notice_needs_an_id_and_a_title() {
-        let asked = json!({ "id": "agents:ws-1:run_2.a", "title": "2 agents Claude Code started need you", "body": "Push otterflo/DEV-13" });
+        let asked = json!({ "id": "agents:ws-1:run_2.a", "title": "2 subagents Claude Code started need you", "body": "Push otterflo/DEV-13" });
         assert_eq!(
             notice(Some(&asked)).unwrap(),
-            Notice { id: "agents:ws-1:run_2.a".into(), title: "2 agents Claude Code started need you".into(), body: "Push otterflo/DEV-13".into() }
+            Notice { id: "agents:ws-1:run_2.a".into(), title: "2 subagents Claude Code started need you".into(), body: "Push otterflo/DEV-13".into() }
         );
         // No body is an empty one.
         assert_eq!(notice(Some(&json!({ "id": "a", "title": "Hi" }))).unwrap().body, "");

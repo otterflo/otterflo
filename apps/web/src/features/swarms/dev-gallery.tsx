@@ -54,7 +54,7 @@ import { HELPERS_DEFAULTS } from "./types";
 import { standingWord, treeCostLine } from "./words";
 
 /*
- * Development only (`/dev/agents`): agents that start agents in every state, with made-up data,
+ * Development only (`/dev/agents`): subagents in every state, with made-up data,
  * for review and screenshots. The screens themselves run against the API.
  */
 
@@ -71,7 +71,7 @@ const person = { name: ALEX.name, isViewer: true };
 function CardBoard() {
   return (
     <div className="flex flex-col gap-6">
-      <Group title="Waiting for its agents" note="W138: one ready, one needing the person, one working, with Stop all">
+      <Group title="Waiting for its subagents" note="W138: one ready, one needing the person, one working, with Stop all">
         <AgentsCardView leadAgent="Claude Code" rows={THREE} logoFor={logoFor} person={person} waiting pool={POOL} onOpenTask={noop} onReview={noop} onStopAll={noop} />
       </Group>
       <Group title="Every state" note="A row the reader can't see says only its team">
@@ -89,7 +89,7 @@ function StartBoard() {
   const always = readStartCard(START_CARD_PRIVATE)!;
   return (
     <div className="flex flex-col gap-6">
-      <Group title="Start 3 agents?" note="Each run as a row, the estimate, from this run's budget">
+      <Group title="Start 3 subagents?" note="Each run as a row, the estimate, from this run's budget">
         <StartAgentsView card={card} workspaceName="Acme" logoFor={logoFor} />
       </Group>
       <Group title="A start that always asks" note="On the person's plan, from a chat that used what Sales can't open">
@@ -126,12 +126,12 @@ function PanelBoard() {
   const [shown, setShown] = useState("run-lead");
   return (
     <div className="flex flex-col gap-6">
-      <Group title="The tree in the session panel" note="Picking an agent shows its session">
+      <Group title="The tree in the session panel" note="Picking a subagent shows its session">
         <div className="w-80">
-          <AgentsTreeView lead={{ runId: "run-lead", agentName: "Claude Code", detail: "Waiting for 2 of 3 agents" }} rows={[...THREE, HIDDEN]} shownRunId={shown} onPick={setShown} />
+          <AgentsTreeView lead={{ runId: "run-lead", agentName: "Claude Code", detail: "Waiting for 2 of 3 subagents" }} rows={[...THREE, HIDDEN]} shownRunId={shown} onPick={setShown} />
         </div>
       </Group>
-      <Group title="The stop confirm's list" note="Stop Claude Code and the 2 agents it started?">
+      <Group title="The stop confirm's list" note="Stop Claude Code and the 2 subagents it started?">
         <StopConfirmList rows={THREE.filter((row) => row.state !== "finished")} />
       </Group>
       <Group title="Review all" note="Beside the lead's own review">
@@ -163,17 +163,17 @@ const helperTask = (id: string, title: string, overrides: Partial<TaskSummary> =
 function TaskBoard() {
   return (
     <div className="flex flex-col gap-6">
-      <Group title="An agent's task" note="In its Properties panel: its lead's task or chat, then the lead's agent and state">
+      <Group title="A subagent's task" note="In its Properties panel: its lead's task or chat, then the lead's agent and state">
         <div className="flex w-[272px] flex-col gap-3 rounded-lg border border-border bg-background p-2">
           <StartedFromView
             of={{ runId: "run-lead", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: ALEX.name, parent: { id: "DEV-12", title: "Rebuild the pricing page" } }}
-            leadState="Waiting for its agents"
+            leadState="Waiting for its subagents"
             className="px-2"
           />
           <StartedFromView of={{ runId: "run-chat", leadAgent: "Claude Code", leadTaskId: null, startedFor: ALEX.name, parent: null }} leadState="Done" className="px-2" />
         </div>
       </Group>
-      <Group title="Agents it started" note="On a task lead's page">
+      <Group title="Subagents it started" note="On a task lead's page">
         <AgentsItStartedView
           tasks={[
             helperTask("DEV-13", "Pricing table component", { running: { runId: "r-13", agentName: "OpenCode", startedFor: ALEX.name, startedAt: "2026-12-06T10:00:00.000Z" }, lastRun: { status: "running", changedFiles: 0 } }),
@@ -270,7 +270,7 @@ function TaskPageBoard() {
   const [queryClient] = useState(() => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(taskBranchesQuery(ACTIVE.workspace.id, "DEV-13").queryKey, []);
-    // "Waiting for its agents": the agent's own run names its lead's, which waits.
+    // "Waiting for its subagents": the subagent's own run names its lead's, which waits.
     client.setQueryData(leadRunQuery(AGENT_RUN.id).queryKey, { ...AGENT_RUN, helper: { swarmId: "swarm-1", lead: { runId: LEAD_RUN.id, agent: CLAUDE } } } as never);
     client.setQueryData(leadRunQuery(LEAD_RUN.id).queryKey, LEAD_RUN as never);
     return client;
@@ -314,7 +314,7 @@ function InboxBoard() {
   const [selected, setSelected] = useState(true);
   return (
     <div className="flex flex-col gap-6" role="list">
-      <Group title="A group per lead" note="Its agents' cards, each answered on its own; Allow all for pushes, Merge all">
+      <Group title="A group per lead" note="Its subagents' cards, each answered on its own; Allow all for pushes, Merge all">
         <AgentsGroupView group={group} selected={selected} viewerId={ALEX.userId} logoFor={logoFor} deciding={{}} onSelect={() => setSelected(true)} onOpen={() => setSelected(false)} onDecide={noop} onAllowAll={noop} />
         <AgentsGroupView group={group} selected={false} viewerId={ALEX.userId} logoFor={logoFor} deciding={{}} onSelect={noop} onOpen={noop} onDecide={noop} onAllowAll={noop} />
       </Group>
@@ -345,7 +345,7 @@ function SettingsBoard() {
         saving={false}
         onChange={(patch) => setSettings((current) => ({ ...current, ...patch, routines: { ...current.routines, ...(patch.routines ?? {}) } }))}
       />
-      <Group title="A routine's form" note="Agents it may start, none by default">
+      <Group title="A routine's form" note="Subagents it may start, none by default">
         <div className="rounded-lg border border-border">
           <AgentsItMayStartView value={maxHelpers} most={settings.routines.maxPerLead} onChange={setMaxHelpers} />
         </div>
@@ -446,13 +446,13 @@ function RestBoard() {
         </div>
         <p className="text-xs text-muted-foreground">{hiddenReportsText(REPORTS.hidden)}</p>
       </Group>
-      <Group title="A lead's messages in an agent's session" note="Queued at its turn's end, or cut in">
+      <Group title="A lead's messages in a subagent's session" note="Queued at its turn's end, or cut in">
         <div className="flex w-80 flex-col gap-2">
           <FollowUpNote block={{ kind: "follow_up", key: "f1", from: { runId: "run-lead", agent: { id: "claude-code", name: "Claude Code" } }, text: "Keep the old row heights.", mode: "queue", at: null }} />
           <FollowUpNote block={{ kind: "follow_up", key: "f2", from: { runId: "run-lead", agent: { id: "claude-code", name: "Claude Code" } }, text: "Stop: the copy changed. Use the new **plan names**.", mode: "interrupt", at: null }} />
         </div>
       </Group>
-      <Group title="Waiting for its agents, in the Running list" note="No clock; the badge counts the agent at work only">
+      <Group title="Waiting for its subagents, in the Running list" note="No clock; the badge counts the agent at work only">
         <div className="flex w-[400px] flex-col gap-1 rounded-lg border border-border p-1.5">
           {rows.map((row) => (
             <RunningRowView key={row.id} row={row} now={now} onOpen={noop} onStop={noop} />
@@ -462,7 +462,7 @@ function RestBoard() {
           <RunningMark summary={runningSummary(rows)} /> The Running item
         </span>
       </Group>
-      <Group title="The app's notification" note="One agent by name; then, 30 seconds on, the group">
+      <Group title="The app's notification" note="One subagent by name; then, 30 seconds on, the group">
         <ul className="flex w-96 flex-col gap-2">
           {[one, grouped].map((notice) =>
             notice ? (
@@ -495,7 +495,7 @@ export function AgentsGallery() {
     <ActiveWorkspaceContext value={ACTIVE}>
       <div className="min-h-svh bg-muted/40 px-8 py-8">
         <div className="mx-auto flex max-w-[1180px] flex-col gap-10">
-          <h1 className="text-lg font-semibold">Agents that start agents: every state</h1>
+          <h1 className="text-lg font-semibold">Subagents: every state</h1>
           <div data-shot="card">
             <BoardPair id="card" number="01" title="The agents card, in a chat and in a task lead's activity" board={CardBoard} />
           </div>
@@ -509,10 +509,10 @@ export function AgentsGallery() {
             <BoardPair id="panel" number="04" title="The tree, the stop confirm and Review all" board={PanelBoard} />
           </div>
           <div data-shot="tasks">
-            <BoardPair id="tasks" number="05" title="Tasks: Started from, and Agents it started" board={TaskBoard} />
+            <BoardPair id="tasks" number="05" title="Tasks: Started from, and Subagents it started" board={TaskBoard} />
           </div>
           <div data-shot="task-page">
-            <BoardPair id="task-page" number="05b" title="An agent's task page" board={TaskPageBoard} stacked />
+            <BoardPair id="task-page" number="05b" title="A subagent's task page" board={TaskPageBoard} stacked />
           </div>
           <div data-shot="inbox">
             <BoardPair id="inbox" number="06" title="The Inbox" board={InboxBoard} />

@@ -58,14 +58,14 @@ describe("the agents card", () => {
   it("draws W138: three agents, the lead waiting for two, with Stop all", () => {
     const html = card({ waiting: true, pool: { spentCents: 140, maxCostCents: 500, spentMinutes: 22, maxMinutes: 60 }, onReview: noop, onOpenTask: noop, onStopAll: noop });
     const text = textOf(html);
-    expect(html).toContain('aria-label="Claude Code started 3 agents"');
-    expect(text).toContain("Claude Code started 3 agents");
+    expect(html).toContain('aria-label="Claude Code started 3 subagents"');
+    expect(text).toContain("Claude Code started 3 subagents");
     expect(text).toContain("1 needs you");
     expect(text).toContain("DEV-15 Check prices against Stripe");
     expect(text).toContain("Ready for review · 3 files +142 −8");
     expect(text).toContain("Needs you · git_push");
     expect(text).toContain("Working · 14 steps · Edit PricingTable.tsx");
-    expect(text).toContain("Waiting for 2 of 3 agents · $1.40 of $5.00 · 22 of 60 min");
+    expect(text).toContain("Waiting for 2 of 3 subagents · $1.40 of $5.00 · 22 of 60 min");
     // Review on the row ready for review only; Stop all while the lead waits.
     expect(buttons(html).filter((label) => label === "Review")).toHaveLength(1);
     expect(buttons(html)).toContain("Stop all");
@@ -83,7 +83,7 @@ describe("the agents card", () => {
     // Not waiting: no Stop all; costs only where it spent on keys.
     expect(buttons(html)).not.toContain("Stop all");
     expect(text).toContain("$0.41");
-    expect(text).toContain("Claude Code started 11 agents");
+    expect(text).toContain("Claude Code started 11 subagents");
   });
 
   it("says whom a card waits for to a teammate, and links a standing lead's plan", () => {
@@ -112,14 +112,14 @@ describe("the start card", () => {
     expect(text).toContain("Pricing table component");
     expect(text).toContain("OpenCode · Engineering · Otterflo cloud · /Engineering/web/src/pricing");
     expect(text).toContain("$1.20 · 15 min");
-    expect(text).toContain("Up to 3 agents · up to $3.00 and 45 minutes · in Otterflo cloud on Acme's keys · up to 45 of the 540 included minutes left this month");
+    expect(text).toContain("Up to 3 subagents · up to $3.00 and 45 minutes · in Otterflo cloud on Acme's keys · up to 45 of the 540 included minutes left this month");
     expect(text).not.toContain("plan's 5-hour limit");
   });
 
   it("draws the plan warning, the private-context line and the place's note", () => {
     const text = textOf(render(StartAgentsView, { card: readStartCard(START_CARD_PRIVATE)!, workspaceName: "Acme", logoFor }));
-    expect(text).toContain("This runs 2 agents on your Claude plan at once, with this run: 3 sessions drawing on one plan's 5-hour limit.");
-    expect(text).toContain("This chat used /Finance and sam@acme.example, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the agents do on them.");
+    expect(text).toContain("This runs 2 subagents on your Claude plan at once, with this run: 3 sessions drawing on one plan's 5-hour limit.");
+    expect(text).toContain("This chat used /Finance and sam@acme.example, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the subagents do on them.");
     expect(text).toContain("No repo checkout on Alex's MacBook Pro.");
   });
 });
@@ -137,7 +137,7 @@ describe("the start card in the approval card", () => {
   it("still draws the API's own reading when the call was cut, and says why it can't be allowed", () => {
     const text = input({ ...START_CARD, inputTruncated: true, input: { helpers: [], inputTruncated: true } });
     expect(text).toContain("Pricing table component");
-    expect(text).toContain("Part of this call was cut, so you can't allow it. Deny it and ask Claude Code to start fewer agents at once.");
+    expect(text).toContain("Part of this call was cut, so you can't allow it. Deny it and ask Claude Code to start fewer subagents at once.");
   });
 });
 
@@ -194,9 +194,9 @@ describe("decision cards", () => {
 
 describe("the tree in the session panel", () => {
   it("lists the lead and its agents; the selected one by color, never weight", () => {
-    const html = render(AgentsTreeView, { lead: { runId: "run-lead", agentName: "Claude Code", detail: "Waiting for 2 of 3 agents" }, rows: [...THREE, HIDDEN], shownRunId: "run-DEV-13", onPick: noop });
+    const html = render(AgentsTreeView, { lead: { runId: "run-lead", agentName: "Claude Code", detail: "Waiting for 2 of 3 subagents" }, rows: [...THREE, HIDDEN], shownRunId: "run-DEV-13", onPick: noop });
     const text = textOf(html);
-    expect(text).toContain("Claude Code Waiting for 2 of 3 agents");
+    expect(text).toContain("Claude Code Waiting for 2 of 3 subagents");
     expect(text).toContain("DEV-13 Pricing table component Working");
     expect(text).toContain("A run in Sales");
     const selected = html.match(/<button[^>]*aria-current="true"[^>]*>/)![0];
@@ -235,7 +235,7 @@ describe("stopping and reviewing a lead's agents", () => {
       ["DEV-15 Check prices against Stripe", 3],
     ]);
     const html = render(ReviewAllBarView, { leadAgent: "Claude Code", lines: lines.slice(0, 2), agents: 1, busy: null, onReview: noop });
-    expect(textOf(html)).toContain("Claude Code and its 1 agent changed 5 files");
+    expect(textOf(html)).toContain("Claude Code and its 1 subagent changed 5 files");
     expect(buttons(html)).toEqual(["Rewind all", "Keep all"]);
     expect(render(ReviewAllBarView, { leadAgent: "Claude Code", lines: [], agents: 0, busy: null, onReview: noop })).toBe("");
     expect(reviewAllOutcome("keep", { files: [{ path: "/a", nodeId: null, runId: null, decision: "keep", result: "kept" }, { path: "/b", nodeId: null, runId: null, decision: "keep", result: "conflict" }], tasks: [] })).toBe(
@@ -250,16 +250,16 @@ describe("the Inbox", () => {
     render(AgentsGroupView, { group, selected, viewerId, logoFor, deciding: {}, onSelect: noop, onOpen: noop, onDecide: noop, onAllowAll: noop });
 
   it("shows a group per lead, and its cards with Allow all once opened", () => {
-    expect(textOf(view(false))).toContain("Claude Code for Alex Morgan · 3 agents it started");
+    expect(textOf(view(false))).toContain("Claude Code for Alex Morgan · 3 subagents it started");
     expect(textOf(view(false))).toContain("Rebuild the pricing page · 2 pushes · 1 merge");
     expect(textOf(view(false))).toContain("3 cards");
-    expect(buttons(view(false))).toEqual(["Claude Code for Alex Morgan · 3 agents it started"]);
+    expect(buttons(view(false))).toEqual(["Claude Code for Alex Morgan · 3 subagents it started"]);
     const open = buttons(view(true));
     expect(open).toContain("Allow all 2 pushes");
     expect(open).toContain("Merge");
     expect(open.filter((label) => label === "Allow once")).toHaveLength(2);
     // A teammate sees the cards, not the buttons.
-    expect(buttons(view(true, SAM.userId))).toEqual(["Claude Code for Alex Morgan · 3 agents it started"]);
+    expect(buttons(view(true, SAM.userId))).toEqual(["Claude Code for Alex Morgan · 3 subagents it started"]);
   });
 
   it("offers Merge all when several merge cards are open", () => {
@@ -277,7 +277,7 @@ describe("In flight", () => {
     expect(text).toContain("Needs you 3");
     expect(text).toContain("Agents at work 1");
     expect(text).toContain("Claude Code · Rebuild the pricing page");
-    expect(text).toContain("Waiting for 2 of 3 agents · $1.40 of $5.00 · 22 of 60 min");
+    expect(text).toContain("Waiting for 2 of 3 subagents · $1.40 of $5.00 · 22 of 60 min");
     expect(text).toContain("Pull requests 2");
     expect(text).toContain("acme/web#482 Annual plan toggle Checks failing Watching DEV-16");
     expect(text).toContain("Working 3 2 in Otterflo cloud, 1 on Alex's MacBook Pro");
@@ -289,7 +289,7 @@ describe("In flight", () => {
     const html = render(InFlightView, { sections: inFlightSections(null, { cards: [], runs: [] }), logoFor, viewerName: ALEX.name, loading: false, onOpenCard: noop, onOpenLead: noop, onOpenTask: noop, onOpenFrom: noop, onOpenRun: noop });
     const text = textOf(html);
     expect(text).toContain("Nothing needs you right now.");
-    expect(text).toContain("No agent has started agents for you.");
+    expect(text).toContain("No agent has started subagents for you.");
     expect(text).toContain("No open pull requests from your conversations.");
     expect(text).toContain("Nothing is running.");
   });
@@ -299,7 +299,7 @@ describe("settings", () => {
   it("shows the workspace's limits to owners and admins", () => {
     const html = render(HelpersSettingsView, { settings: HELPERS_DEFAULTS, manage: true, saving: false, onChange: noop });
     const text = textOf(html);
-    for (const label of ["Agents that start agents", "Runs can start agents", "Agents one run may start", "Working at once", "Tries after the first", "Agents they start can start agents", "Agents a routine's run may start", "Agents can use people's own plans"]) {
+    for (const label of ["Subagents", "Runs can start subagents", "Subagents one run may start", "Working at once", "Tries after the first", "Subagents can start subagents", "Subagents a routine's run may start", "Subagents can use people's own plans"]) {
       expect(text).toContain(label);
     }
     expect(text).not.toContain("Owners and admins change these");
@@ -311,7 +311,7 @@ describe("settings", () => {
     expect(textOf(member)).toContain("Owners and admins change these");
     expect(member).toMatch(/data-disabled/);
     const off = textOf(render(HelpersSettingsView, { settings: { ...HELPERS_DEFAULTS, enabled: false }, manage: true, saving: false, onChange: noop }));
-    expect(off).toContain("Runs can start agents");
+    expect(off).toContain("Runs can start subagents");
     expect(off).not.toContain("Working at once");
   });
 
@@ -331,7 +331,7 @@ describe("settings", () => {
   });
 
   it("starts a routine's agents at none", () => {
-    expect(textOf(render(AgentsItMayStartView, { value: 0, most: 4, onChange: noop }))).toContain("Agents it may start");
+    expect(textOf(render(AgentsItMayStartView, { value: 0, most: 4, onChange: noop }))).toContain("Subagents it may start");
     expect(textOf(render(AgentsItMayStartView, { value: 0, most: 4, onChange: noop }))).toContain("None");
   });
 });

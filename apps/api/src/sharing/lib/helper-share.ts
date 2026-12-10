@@ -113,24 +113,24 @@ export function listWords(names: readonly string[]): string {
 /**
  * The start card's line (contracts/agent-swarms.md, "A private chat starting team tasks"): "This
  * chat used /Finance and sam@acme.example, which some of Sales can't open. Everyone on Sales will
- * see these 3 tasks and what the agents do on them." When all it holds against them is folders the
- * chat only listed (its workspace map), it says so: "This chat listed the workspace's folders,
- * including some Sales can't open. …"; with both, the used ones by name, then the listing.
+ * see these 3 tasks and what the subagents do on them." When all it holds against them is
+ * folders the chat only listed (its workspace map), it says so: "This chat listed the workspace's
+ * folders, including some Sales can't open. …"; with both, the used ones by name, then the listing.
  * Screens never say "helper".
  */
 export function shareWords(teams: readonly HelperShareTeam[]): string | null {
   const tasks = teams.reduce((sum, team) => sum + team.tasks, 0);
-  return sharedWords(teams, tasks === 1 ? 'this task and what the agent does on it' : `these ${tasks} tasks and what the agents do on them`);
+  return sharedWords(teams, tasks === 1 ? 'this task and what the subagent does on it' : `these ${tasks} tasks and what the subagents do on them`);
 }
 
 /**
  * The line of a card for `message_helper` (contracts/agent-swarms.md, "message_helper"): a message
- * to an agent is a share of the chat's context with its team too, which reads it in the agent's
- * run. "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this
- * message and what the agent does with it."
+ * to a subagent is a share of the chat's context with its team too, which reads it in the
+ * subagent's run. "This chat used /Finance, which some of Sales can't open. Everyone on Sales will
+ * see this message and what the subagent does with it."
  */
 export function messageShareWords(teams: readonly HelperShareTeam[]): string | null {
-  return sharedWords(teams, 'this message and what the agent does with it');
+  return sharedWords(teams, 'this message and what the subagent does with it');
 }
 
 function sharedWords(teams: readonly HelperShareTeam[], what: string): string | null {
