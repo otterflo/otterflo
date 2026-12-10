@@ -112,6 +112,8 @@ export interface FakeCloudSeed {
   models?: Record<string, unknown>;
   /** The GitHub service's installations and repos, as GITHUB_FAKE_SEED's (github/lib/fake-cloud-github.ts). */
   github?: Record<string, unknown>;
+  /** The web service's results and pages (web-tools/lib/fake-cloud-web.ts). */
+  web?: Record<string, unknown>;
 }
 
 export class FakeError extends Error {

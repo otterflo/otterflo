@@ -66,6 +66,20 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...valid, TURNSTILE_SECRET_KEY: '0x4AAAAAAA-secret' })).toThrow(/both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY/);
   });
 
+  it("takes a web service of the server's own with both its address and token, and prices web calls (contracts/web-tools.md)", () => {
+    const none = parseEnv(valid);
+    expect([none.WEB_SERVICE_URL, none.WEB_SERVICE_TOKEN, none.WEB_SEARCH_PRICE_CENTS, none.WEB_FETCH_PRICE_CENTS]).toEqual([undefined, undefined, 1, 0.5]);
+    expect(parseEnv({ ...valid, WEB_SERVICE_URL: 'https://web.acme.example/v1/', WEB_SERVICE_TOKEN: 'web-token-0123456789', WEB_FETCH_PRICE_CENTS: '0' })).toMatchObject({
+      WEB_SERVICE_URL: 'https://web.acme.example/v1',
+      WEB_SERVICE_TOKEN: 'web-token-0123456789',
+      WEB_FETCH_PRICE_CENTS: 0,
+    });
+    expect(() => parseEnv({ ...valid, WEB_SERVICE_URL: 'https://web.acme.example' })).toThrow(/WEB_SERVICE_URL: Set WEB_SERVICE_URL and WEB_SERVICE_TOKEN together, or neither/);
+    expect(() => parseEnv({ ...valid, WEB_SERVICE_TOKEN: 'web-token-0123456789' })).toThrow(/WEB_SERVICE_URL and WEB_SERVICE_TOKEN together/);
+    expect(() => parseEnv({ ...valid, WEB_SERVICE_URL: 'https://web.acme.example', WEB_SERVICE_TOKEN: 'short' })).toThrow(/WEB_SERVICE_TOKEN: must be at least 16 characters/);
+    expect(() => parseEnv({ ...valid, WEB_SEARCH_PRICE_CENTS: '-1' })).toThrow(/WEB_SEARCH_PRICE_CENTS/);
+  });
+
   it('reads who may sign up: open by default, invite with its lists', () => {
     expect(parseEnv(valid)).toMatchObject({ SIGNUP_MODE: 'open', SIGNUP_ALLOWED_EMAILS: [], SIGNUP_ALLOWED_DOMAINS: [] });
     expect(parseEnv({ ...valid, SIGNUP_MODE: 'invite', SIGNUP_ALLOWED_DOMAINS: 'acme.example, salesrevv.example', SIGNUP_WAITLIST_URL: 'https://otterflo.example/waitlist/' })).toMatchObject({

@@ -289,6 +289,17 @@ export const envSchema = z
     OTTERFLO_CLOUD_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
     /** Development: a JSON file the fake cloud starts with (providers, APIs, accounts). */
     OTTERFLO_CLOUD_FAKE_SEED: z.string().optional(),
+    /**
+     * The web service agents' web_search and web_fetch go through (contracts/web-tools.md, "Which
+     * web service"): a service of this server's own, at WEB_SERVICE_URL with WEB_SERVICE_TOKEN, both
+     * or neither. Unset: Otterflo Cloud's, on hosted Otterflo and on a server linked with `models`
+     * on; else the tools aren't listed. The token is never stored, returned or logged.
+     */
+    WEB_SERVICE_URL: httpUrl.optional(),
+    WEB_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
+    /** What one web_search and one web_fetch cost in the budgets, in cents (contracts/web-tools.md, "Spend"). */
+    WEB_SEARCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(1),
+    WEB_FETCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.5),
     /** Who manages the server's link: verified emails, comma-separated. Unset: the owners of the oldest workspace. */
     SERVER_ADMIN_EMAILS: list,
     /**
@@ -336,6 +347,10 @@ export const envSchema = z
   .refine((env) => !env.TURNSTILE_SITE_KEY === !env.TURNSTILE_SECRET_KEY, {
     message: 'Turnstile needs both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY, or neither',
     path: ['TURNSTILE_SECRET_KEY'],
+  })
+  .refine((env) => !env.WEB_SERVICE_URL === !env.WEB_SERVICE_TOKEN, {
+    message: 'Set WEB_SERVICE_URL and WEB_SERVICE_TOKEN together, or neither',
+    path: ['WEB_SERVICE_URL'],
   })
   .refine((env) => !(env.OTTERFLO_CLOUD_KEY && env.OTTERFLO_CLOUD_SERVICE_TOKEN), {
     message: 'Set OTTERFLO_CLOUD_KEY (a self-hosted server) or OTTERFLO_CLOUD_SERVICE_TOKEN (hosted Otterflo), not both',

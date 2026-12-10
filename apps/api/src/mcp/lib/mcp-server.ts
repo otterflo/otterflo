@@ -26,6 +26,7 @@ import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-to
 import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
 import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
 import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
+import { registerWebTools, type WebToolset } from '../../web-tools/lib/web-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -58,6 +59,7 @@ export const MCP_INSTRUCTIONS = [
   'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
   'Memory: recall searches what Otterflo remembers and past work; remember saves a lasting fact. Never edit a MEMORY.md file.',
+  'When web_search and web_fetch are listed, they look things up on the public web: search first, then read the pages that matter.',
   LINK_ITEMS,
 ].join(' ');
 
@@ -115,6 +117,8 @@ export function createMcpServer(
   memory?: () => MemoryToolset,
   /** list_skills and use_skill, and save_skill and delete_skill when agents may change skills (contracts/skills.md). */
   skills?: { toolset: () => SkillToolset; saves: boolean },
+  /** web_search and web_fetch, while the server has a web service (contracts/web-tools.md). */
+  web?: () => WebToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -253,6 +257,8 @@ export function createMcpServer(
   if (decisions) registerDecisionTools(server, decisions, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // list_skills, use_skill, save_skill and delete_skill (contracts/skills.md, "Using a skill").
   if (skills) registerSkillTools(server, skills.toolset, tools, skills.saves);
+  // web_search and web_fetch (contracts/web-tools.md): listed while the server has a web service.
+  if (web) registerWebTools(server, web, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   if (gate) applyGate(tools, gate);

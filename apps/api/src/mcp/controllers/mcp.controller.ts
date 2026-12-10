@@ -103,6 +103,8 @@ import { RECALL_TOOL, REMEMBER_TOOL } from '../../memory/lib/memory-tools.js';
 import { SkillToolsService } from '../../skills/services/skill-tools.service.js';
 import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
+import { WEB_TOOL_NAMES } from '../../web-tools/lib/web-tools.js';
+import { WebToolsService } from '../../web-tools/services/web-tools.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -273,6 +275,8 @@ export class McpController {
     // The skill tools (contracts/skills.md, "Using a skill"), and Settings › Skills for whether agents change skills.
     private readonly skillTools: SkillToolsService,
     private readonly skillSettings: SkillsService,
+    // web_search and web_fetch through the web service (contracts/web-tools.md).
+    private readonly webTools: WebToolsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -397,6 +401,9 @@ export class McpController {
     const memoryOn = usesTools(body) && listsOrCalls(body, MEMORY_TOOL_NAMES) ? await this.memoryTools.listed(key.workspaceId) : false;
     // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
     const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
+    // The web service that serves the web tools (contracts/web-tools.md, "Which web service"): read only for a request
+    // that lists or calls them, so another tool's call costs nothing more. None: the tools aren't listed.
+    const webBackend = usesTools(body) && listsOrCalls(body, WEB_TOOL_NAMES) ? await this.webTools.backend() : null;
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
       () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
@@ -536,6 +543,14 @@ export class McpController {
               }),
             saves: skillSaves,
           },
+      // web_search and web_fetch, for every caller, charged to the run (its limit and budgets) or to the caller's person.
+      webBackend
+        ? () =>
+            this.webTools.for(
+              { workspaceId: actor.apiKey!.workspaceId, userId: actor.userId, runId: run ? async () => (await run()).id : null, signal: hangUp.signal },
+              webBackend,
+            )
+        : undefined,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
