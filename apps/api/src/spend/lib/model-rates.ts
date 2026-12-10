@@ -42,6 +42,10 @@ export const MODEL_RATES: readonly ModelRates[] = [
   { key: 'google/gemini-3.8-flash', rates: rates(0.75, 3.75, 0.075), longContext: null, changes: [['2027-01-01', rates(1.5, 7.5, 0.15)]] },
   { key: 'mistral/mistral-large-4', rates: rates(0.7, 2.1, 0.07), longContext: null, changes: [] },
   { key: 'mistral/mistral-small-2603', rates: rates(0.15, 0.6, 0.015), longContext: null, changes: [] },
+  // TypeSafe's Jev, Auto's decision model: input tokens only (https://typesafe.ai/pricing, read 2026-12-10).
+  { key: 'typesafe/jev-1.14', rates: rates(0.042, 0.0, 0.042), longContext: null, changes: [] },
+  { key: 'typesafe/jev-1.13', rates: rates(0.042, 0.0, 0.042), longContext: null, changes: [] },
+  { key: 'typesafe/jev-latest', rates: rates(0.042, 0.0, 0.042), longContext: null, changes: [] },
 ];
 
 const BY_KEY = new Map(MODEL_RATES.map((entry) => [entry.key, entry]));

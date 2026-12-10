@@ -152,6 +152,31 @@ pub const PRICES: &[ModelPrice] = &[
         changes: &[],
         images: true,
     },
+    // TypeSafe's Jev, Auto's decision model (contracts/model-routing.md, "Classifier"): input
+    // tokens only, text and images alike; output is free. https://typesafe.ai/pricing and
+    // OpenRouter's TypeSafe models, read 2026-12-10. It decides; it isn't a run's model, so
+    // `images` stays false. `jev-latest` is always the newest.
+    ModelPrice {
+        key: "typesafe/jev-1.14",
+        rates: rates(0.042, 0.0, 0.042),
+        long_context: None,
+        changes: &[],
+        images: false,
+    },
+    ModelPrice {
+        key: "typesafe/jev-1.13",
+        rates: rates(0.042, 0.0, 0.042),
+        long_context: None,
+        changes: &[],
+        images: false,
+    },
+    ModelPrice {
+        key: "typesafe/jev-latest",
+        rates: rates(0.042, 0.0, 0.042),
+        long_context: None,
+        changes: &[],
+        images: false,
+    },
 ];
 
 /// A workspace's own price for a model the table doesn't have, in US dollars per million tokens
@@ -377,7 +402,9 @@ mod tests {
     fn says_which_models_see_images() {
         for price in PRICES {
             let (provider, model) = price.key.split_once('/').unwrap();
-            assert!(sees_images(provider, model), "{}", price.key);
+            // Auto's classifier decides; it is never a run's model.
+            let classifier = provider == "typesafe";
+            assert_eq!(sees_images(provider, model), !classifier, "{}", price.key);
         }
         assert!(!sees_images("openai-compatible", "llama3.3:70b"));
         assert!(!sees_images("anthropic", "claude-unknown"));
@@ -632,7 +659,13 @@ mod tests {
         );
         // Other models keep the table's.
         assert!(near(
-            step_cost_cents_with(&cloud, "anthropic", "claude-opus-5-5", StepUsage::tokens(1_000_000, 0, 0), now),
+            step_cost_cents_with(
+                &cloud,
+                "anthropic",
+                "claude-opus-5-5",
+                StepUsage::tokens(1_000_000, 0, 0),
+                now
+            ),
             400.0
         ));
     }
