@@ -13,6 +13,7 @@ import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups"
 import { parseRunMessageEvent, type RunMessageEvent } from "./run-messages";
 import { parseApprovalLead } from "@/features/swarms/parse";
 import { parseDoneAction, type DoneAction } from "@/features/runs/done-actions";
+import { readRouted, type Effort, type RoutedModel } from "@/lib/effort";
 import type { ApprovalLead } from "@/features/swarms/types";
 
 /**
@@ -94,6 +95,10 @@ export interface Run extends RunLocationFields {
    */
   routineId?: string | null;
   firingId?: string | null;
+  /** How hard the agent thinks (contracts/model-routing.md, "Effort"). Older servers leave it out. */
+  effort?: Effort;
+  /** The run is on Auto: `model` is its first model, and `model.routed` events say where each call went. */
+  auto?: boolean;
 }
 
 export type ApprovalStatus = "pending" | "allowed" | "denied" | "canceled" | "expired";
@@ -276,6 +281,8 @@ export type RunEvent = (
   | RunMessageEvent
   /** Something the agent did on its own that can be undone: a restore, a task, a Guide (features/runs/done-actions.ts). */
   | { type: "action.done"; seq: number; action: DoneAction }
+  /** An Auto run's model call went to another model or thinking level (contracts/model-routing.md, "In the run view"). */
+  | { type: "model.routed"; seq: number; routed: RoutedModel }
 ) & { at?: number };
 
 /**
@@ -569,6 +576,10 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
     case "action.done": {
       const action = parseDoneAction(seq, data);
       return action ? { type, seq, action } : null;
+    }
+    case "model.routed": {
+      const routed = readRouted(data);
+      return routed ? { type, seq, routed } : null;
     }
     default:
       return parseSwarmEvent(type, seq, data);

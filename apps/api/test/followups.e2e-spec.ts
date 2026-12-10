@@ -140,7 +140,8 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     const withOpenai = await agents();
     expect(withOpenai.find((agent) => agent.id === 'codex')!.models[0]).toEqual({ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: 'openai' });
     expect(withOpenai.find((agent) => agent.id === 'claude-code')!.models).toEqual([]);
-    expect(withOpenai.find((agent) => agent.id === 'otterflo')!.models.map((model: Json) => model.provider)).toEqual(['openai', 'openai', 'openai', 'openai']);
+    // Auto first: with more than one model, the built-in agent can pick among them (contracts/model-routing.md, "Auto").
+    expect(withOpenai.find((agent) => agent.id === 'otterflo')!.models.map((model: Json) => model.provider)).toEqual(['auto', 'openai', 'openai', 'openai', 'openai']);
     await t.db.query(`DELETE FROM model_providers WHERE workspace_id = $1`, [ws]);
   });
 

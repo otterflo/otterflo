@@ -48,6 +48,7 @@ import { TaskRunsController, WorkspaceTaskRunsController } from './controllers/t
 import { TaskRunsService } from './services/task-runs.service.js';
 import { WorkspaceRunsController } from './controllers/workspace-runs.controller.js';
 import { ActiveRunsService } from './services/active-runs.service.js';
+import { RunRoutingService } from './services/run-routing.service.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 import { SeatsModule } from '../seats/seats.module.js';
 
@@ -119,6 +120,8 @@ import { SeatsModule } from '../seats/seats.module.js';
     WaitingRuns,
     // A task's file deleted stops the runs going on it, a lead's agents with it (contracts/agent-swarms.md, "Stopping").
     DeletedTaskRuns,
+    // Auto's routing tables and their credentials (contracts/model-routing.md).
+    RunRoutingService,
   ],
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).

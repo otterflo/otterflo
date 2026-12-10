@@ -9,7 +9,7 @@ use crate::events::EventSink;
 use crate::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent};
 use crate::prices::{StepUsage, Usage, add_step_with, has_price_with};
 use crate::protocol::{Decision, RunContext};
-use crate::proxy::Meter;
+use crate::proxy::{Meter, Priced};
 use crate::titles::redact_input;
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
@@ -271,17 +271,45 @@ impl Segment {
 
     /// A finished model call's tokens, priced at the model that made it. Stops the run when its
     /// cost reaches the budget.
+    /// Counts a model call on the run's own model or its fast model.
     pub fn model_step(&self, usage: StepUsage, model: &str) {
+        self.priced_step(
+            usage,
+            Priced {
+                provider: &self.ctx.model.provider,
+                model,
+                prices: &self.ctx.model.prices,
+            },
+        );
+    }
+
+    /// Counts a model call at its route's provider and prices: on Auto, each model's own
+    /// (contracts/model-routing.md, "Model proxy").
+    pub fn priced_step(&self, usage: StepUsage, call: Priced<'_>) {
         {
             let mut state = self.state.lock().unwrap();
             state.committed = add_step_with(
-                &self.ctx.model.prices,
+                call.prices,
                 state.committed,
-                &self.ctx.model.provider,
-                model,
+                call.provider,
+                call.model,
                 usage,
                 Utc::now(),
             );
+        }
+        if self.over_budget() {
+            self.abort(StopReason::Cost);
+        }
+    }
+
+    /// Counts a call with a fixed price in cents (Auto's classifier, contracts/model-routing.md,
+    /// "Classifier"): no tokens. A run whose cost is already unknown stays so.
+    pub fn fixed_step(&self, cents: f64) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if let Some(cost) = state.committed.cost_cents.as_mut() {
+                *cost += cents.max(0.0);
+            }
         }
         if self.over_budget() {
             self.abort(StopReason::Cost);
@@ -630,8 +658,20 @@ impl Meter for Segment {
         self.ctx.budget.max_cost_cents
     }
 
-    fn count(&self, usage: StepUsage, model: &str) {
-        self.model_step(usage, model);
+    fn count(&self, usage: StepUsage, call: Priced<'_>) {
+        self.priced_step(usage, call);
+    }
+
+    fn count_cents(&self, cents: f64) {
+        self.fixed_step(cents);
+    }
+
+    /// contracts/model-routing.md, "In the run view": what the run view shows as "Auto → model · level".
+    fn routed(&self, provider: &str, model: &str, thinking: Option<&str>) {
+        self.events.send(
+            "model.routed",
+            json!({ "model": { "provider": provider, "id": model }, "thinking": thinking }),
+        );
     }
 
     fn refusal(&self) -> Option<String> {
@@ -1250,7 +1290,7 @@ pub(crate) mod tests {
             TestApprovals::never(0),
         );
         assert_eq!(segment.refusal(), None);
-        segment.count(StepUsage::tokens(260_000, 0, 0), "gpt-6.2-sol");
+        segment.model_step(StepUsage::tokens(260_000, 0, 0), "gpt-6.2-sol");
         assert_eq!(segment.stop_reason(), Some(StopReason::Cost));
         assert_eq!(
             segment.refusal().unwrap(),
@@ -1280,7 +1320,7 @@ pub(crate) mod tests {
             context((50.0, 30.0), ("openai-compatible", "scripted-model"), None),
             TestApprovals::never(0),
         );
-        unpriced.count(StepUsage::tokens(10_000_000, 0, 0), "scripted-model");
+        unpriced.model_step(StepUsage::tokens(10_000_000, 0, 0), "scripted-model");
         assert_eq!(unpriced.usage().cost_cents, None);
         assert_eq!(unpriced.stop_reason(), None);
     }
@@ -1323,7 +1363,7 @@ pub(crate) mod tests {
         let (segment, _) = make(ctx, TestApprovals::never(0));
         assert_eq!(segment.usage().cost_cents, Some(0.0));
         // 600,000 tokens in at $1 per million: 60 cents, over the 50-cent budget.
-        segment.count(StepUsage::tokens(600_000, 0, 0), "llama3.3:70b");
+        segment.model_step(StepUsage::tokens(600_000, 0, 0), "llama3.3:70b");
         assert_eq!(segment.usage().rounded().cost_cents, Some(60.0));
         assert_eq!(segment.stop_reason(), Some(StopReason::Cost));
     }

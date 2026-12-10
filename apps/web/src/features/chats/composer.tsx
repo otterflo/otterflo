@@ -34,6 +34,7 @@ import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
 import type { DeliveryMode } from "./run-messages";
 import { HELD_TIP, QueueButton, SEND_NOW_TIP } from "./steer-send";
+import type { EffortChoice } from "./effort-menu";
 import { fitField, onWidthChange } from "./auto-grow";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
@@ -82,6 +83,7 @@ export function Composer({
   models,
   model,
   onModelChange,
+  effort = null,
   where,
   canStartAgent,
   agentMenuOpen,
@@ -110,6 +112,8 @@ export function Composer({
   models: readonly ModelChoice[];
   model: ModelChoice | null;
   onModelChange: (key: string) => void;
+  /** The built-in agent's effort, beside the agent menu (contracts/model-routing.md); null for other agents. */
+  effort?: EffortChoice | null;
   /** Where the message's run goes (W102), for owners and admins with runners. */
   where?: WhereChoice | null;
   /** Whether an agent can start: on this server, or on one of the person's runners. */
@@ -568,6 +572,7 @@ export function Composer({
           onOpenChange={onAgentMenuOpenChange}
           disabled={disabled}
           myFiles={myFiles}
+          effort={effort}
         />
         {running ? (
           <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />

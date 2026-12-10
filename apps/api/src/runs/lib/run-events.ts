@@ -34,6 +34,9 @@ export const RUN_EVENT_TYPES = [
   'plan.updated',
   'step.started',
   'step.finished',
+  // The runner's, for a run on Auto: the model (and thinking level) its next model calls go to,
+  // each time it changes (`{ model: { provider, id }, thinking }`, contracts/model-routing.md, "In the run view").
+  'model.routed',
   'approval.requested',
   'approval.resolved',
   // The MCP server's: an agent's post (contracts/agent-runs.md, "Posts and the session").

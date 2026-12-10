@@ -54,6 +54,7 @@ import { SentInRun } from "./sent-while-working";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
 import { DoneLine } from "@/features/runs/done-line";
+import { RoutedLine } from "./routed-line";
 import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
 import { startPieceIndex } from "@/features/swarms/reports";
@@ -235,6 +236,7 @@ export function RunView({
               const message = sent.find((item) => item.id === piece.block.messageId) ?? null;
               return <SentInRun key={piece.key} block={piece.block} message={message} shared={shared} onOpen={openFile} />;
             }
+            if (piece.kind === "routed") return <RoutedLine key={piece.key} text={piece.text} />;
             const approval = run.approvals[piece.approvalId];
             if (!approval) return null;
             return (

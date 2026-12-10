@@ -22,6 +22,8 @@ describe('chats and messages (e2e)', () => {
       title: null,
       createdBy: owner.userId,
       agentId: null,
+      // The effort its messages last picked (contracts/model-routing.md, "Effort").
+      effort: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
       activeRun: null,

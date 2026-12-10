@@ -1,5 +1,6 @@
 import { minutesText, presenceOf } from "./status";
 import { whereOfSandbox } from "./where";
+import { restartModel, type Effort } from "@/lib/effort";
 import { ONLINE_SECONDS, RUNNER_GRACE_MINUTES, type Runner } from "./types";
 
 /*
@@ -144,20 +145,24 @@ export interface RunStartSettings {
   sandbox: { kind: string; runnerId?: string; name?: string } | null;
   budget: { maxCostCents: number; maxMinutes: number };
   mode: string;
+  /** On Auto, and how hard it worked (contracts/model-routing.md). Older servers leave them out. */
+  auto?: boolean;
+  effort?: Effort | null;
 }
 
 /**
- * The start that runs it again the same way (W103's Start again): the same agent, model, budget
- * and mode, on the same runner (`runner:<id>`) or Mac (`mac:<id>`), or the same kind of sandbox.
- * The built-in agent on the deployment's own runners has no sandbox and takes no `where`.
+ * The start that runs it again the same way (W103's Start again): the same agent, model (Auto when
+ * it ran on Auto), effort, budget and mode, on the same runner (`runner:<id>`) or Mac (`mac:<id>`),
+ * or the same kind of sandbox. The built-in agent on the deployment's own runners has no sandbox and
+ * takes no `where`.
  */
 export function startAgainInput<Mode extends string>(
   run: RunStartSettings & { mode: Mode },
-): { agent: string; model: { provider: string; id: string }; where?: string; budget: { maxCostCents: number; maxMinutes: number }; mode: Mode } {
+): { agent: string; model: { provider: string; id: string }; effort?: Effort; where?: string; budget: { maxCostCents: number; maxMinutes: number }; mode: Mode } {
   const where = whereOfSandbox(run.sandbox);
   return {
     agent: run.agent.id,
-    model: { provider: run.model.provider, id: run.model.id },
+    ...restartModel(run),
     ...(where ? { where } : {}),
     budget: { maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
     mode: run.mode,

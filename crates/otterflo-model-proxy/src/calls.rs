@@ -70,6 +70,9 @@ const MESSAGES_FIELDS: &[&str] = &[
     "service_tier",
     "cache_control",
     "context_management",
+    // Adaptive thinking's effort (contracts/model-routing.md, "Effort"): only `effort` and
+    // `format` pass (`output_config`).
+    "output_config",
 ];
 
 const CHAT_FIELDS: &[&str] = &[
@@ -224,6 +227,11 @@ impl Checked {
         }
     }
 
+    /// Leaves a field out.
+    fn remove(&mut self, key: &str) {
+        self.entries.retain(|(k, _)| k != key);
+    }
+
     /// The fields by name, for tests.
     #[cfg(test)]
     fn field(&self, key: &str) -> Option<Value> {
@@ -251,6 +259,12 @@ fn check_messages_call(
     allowance: Allowance,
 ) -> Result<(), String> {
     checked.max_output_tokens = positive(fields.get("max_tokens"));
+    if let Some(config) = fields.get("output_config") {
+        match output_config(config) {
+            Some(kept) => checked.replace("output_config", &kept),
+            None => checked.remove("output_config"),
+        }
+    }
     if let Some(tools) = fields.get_mut("tools") {
         let Some(list) = tools.as_array_mut() else {
             return Err("tools must be a list.".into());
@@ -299,6 +313,26 @@ fn check_messages_call(
         }
     }
     Ok(())
+}
+
+/// The efforts Anthropic's adaptive thinking takes (contracts/model-routing.md, "Effort").
+const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+/// An Anthropic call's `output_config`, with only what may go out: its `effort`, when it is one
+/// the API knows, and its structured output `format`. None: nothing of it goes out.
+fn output_config(config: &Value) -> Option<Value> {
+    let config = config.as_object()?;
+    let mut kept = Map::new();
+    if let Some(effort) = config
+        .get("effort")
+        .filter(|effort| effort.as_str().is_some_and(|e| EFFORTS.contains(&e)))
+    {
+        kept.insert("effort".into(), effort.clone());
+    }
+    if let Some(format) = config.get("format").filter(|format| format.is_object()) {
+        kept.insert("format".into(), format.clone());
+    }
+    (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
 /// One tool of an Anthropic call: the agent's own (custom) tools pass; web search and fetch
@@ -883,6 +917,44 @@ mod tests {
         );
         assert_eq!(checked.max_output_tokens, Some(1000));
         assert_eq!((checked.web_searches, checked.web_input_tokens), (0, 0));
+    }
+
+    #[test]
+    fn keeps_adaptive_thinking_and_only_the_effort_and_format_of_output_config() {
+        let call = json!({
+            "model": "m", "max_tokens": 1000, "messages": [],
+            "thinking": { "type": "adaptive" },
+            "output_config": { "effort": "xhigh", "format": { "type": "json_schema", "schema": {} }, "task_budget": 5 },
+        });
+        let checked = check(Shape::Messages, body(call), OFF).unwrap();
+        assert_eq!(
+            checked.field("thinking"),
+            Some(json!({ "type": "adaptive" }))
+        );
+        assert_eq!(
+            checked.field("output_config"),
+            Some(json!({ "effort": "xhigh", "format": { "type": "json_schema", "schema": {} } }))
+        );
+        // An effort the API doesn't know, or nothing that may go, leaves it out.
+        let unknown = json!({ "model": "m", "messages": [], "output_config": { "effort": "ultra", "region": "us" } });
+        assert_eq!(
+            check(Shape::Messages, body(unknown), OFF)
+                .unwrap()
+                .field("output_config"),
+            None
+        );
+        let odd = json!({ "model": "m", "messages": [], "output_config": "max" });
+        assert_eq!(
+            check(Shape::Messages, body(odd), OFF)
+                .unwrap()
+                .field("output_config"),
+            None
+        );
+        // Chat Completions doesn't take it.
+        let chat = json!({ "model": "m", "messages": [], "output_config": { "effort": "max" }, "reasoning_effort": "high" });
+        let checked = check(Shape::ChatCompletions, body(chat), OFF).unwrap();
+        assert_eq!(checked.field("output_config"), None);
+        assert_eq!(checked.field("reasoning_effort"), Some(json!("high")));
     }
 
     #[test]

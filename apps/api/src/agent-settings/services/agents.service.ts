@@ -3,6 +3,9 @@ import { type AgentDefinition, findAgent } from '@otterflo/agent-registry';
 import type { Actor } from '../../auth/lib/actor.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { modelName } from '../../model-providers/lib/model-catalog.js';
+import { autoChooses } from '../../model-providers/lib/model-routing.js';
+import { AUTO_MODEL, AUTO_NAME } from '../../model-providers/lib/routing-catalog.js';
+import { hasPrice } from '../../spend/lib/prices.js';
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -20,6 +23,9 @@ export function unavailableReason(agent: AgentDefinition, report: Pick<WorkerRep
 
 export function toAgentEntry(agent: AgentDefinition, report: Pick<WorkerReport, 'sandboxes'>, disabled: string[], models: RunModel[]): AgentEntryDto {
   const providers = new Set(agent.modelProviders);
+  const listed = agent.kind === 'mcp' ? [] : models.filter((model) => providers.has(model.provider)).map((model) => ({ id: model.id, name: modelName(model.id), provider: model.provider }));
+  // Auto first, for the built-in agent, when it has a choice to make (contracts/model-routing.md, "Auto").
+  const auto = agent.builtIn && autoChooses(models, (model) => hasPrice(model.provider, model.id)) ? [{ id: AUTO_MODEL.id, name: AUTO_NAME, provider: AUTO_MODEL.provider }] : [];
   return {
     id: agent.id,
     name: agent.name,
@@ -30,7 +36,7 @@ export function toAgentEntry(agent: AgentDefinition, report: Pick<WorkerReport, 
     unavailableReason: unavailableReason(agent, report),
     enabled: agent.builtIn || !disabled.includes(agent.id),
     personalSignIn: agent.personalSignIn,
-    models: agent.kind === 'mcp' ? [] : models.filter((model) => providers.has(model.provider)).map((model) => ({ id: model.id, name: modelName(model.id), provider: model.provider })),
+    models: [...auto, ...listed],
     modelProviders: [...agent.modelProviders],
   };
 }

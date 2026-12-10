@@ -130,6 +130,8 @@ describe('agent runs (e2e)', () => {
     expect(initial.body).toEqual({
       defaultAgent: null,
       defaultModel: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+      // Medium until an owner or admin picks one (contracts/model-routing.md, "Effort").
+      defaultEffort: null,
       defaultBudget: { maxCostCents: 500, maxMinutes: 30 },
       maxRunMode: 'full_access',
       fastModel: null,

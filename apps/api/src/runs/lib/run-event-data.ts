@@ -138,6 +138,28 @@ export function cleanPlanEntries(value: unknown): PlanEntry[] | null {
     .slice(0, MAX_PLAN_ENTRIES);
 }
 
+/** A `model.routed` event's data (contracts/model-routing.md, "In the run view"). */
+export interface RoutedModel {
+  model: { provider: string; id: string };
+  thinking: string | null;
+}
+
+const MODEL_PART = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
+const THINKING = /^[a-z]{1,16}$/;
+
+/**
+ * A `model.routed` event's data: the model a run on Auto calls now, and its thinking level. Null
+ * when the model isn't there or isn't a provider and model id; an odd level reads as none.
+ */
+export function cleanRouted(value: Record<string, unknown>): RoutedModel | null {
+  const model = (value.model && typeof value.model === 'object' ? value.model : {}) as Record<string, unknown>;
+  const provider = typeof model.provider === 'string' ? model.provider : '';
+  const id = typeof model.id === 'string' ? model.id : '';
+  if (!MODEL_PART.test(provider) || !MODEL_PART.test(id)) return null;
+  const thinking = typeof value.thinking === 'string' && THINKING.test(value.thinking) ? value.thinking : null;
+  return { model: { provider, id }, thinking };
+}
+
 /** At most this many paths on a step. */
 export const MAX_STEP_PATHS = 64;
 const MAX_PATH_CHARS = 4096;

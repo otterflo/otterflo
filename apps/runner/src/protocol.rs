@@ -5,6 +5,7 @@ use crate::prices::CustomPrice;
 use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// API → runners: `runId`.
@@ -286,6 +287,137 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+/// One model the router may pick (contracts/model-routing.md, "The routing table"): its thinking
+/// level, and whether it sees images.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteCandidate {
+    pub provider: String,
+    pub id: String,
+    #[serde(default)]
+    pub thinking: Option<String>,
+    #[serde(default)]
+    pub images: bool,
+}
+
+/// The key and address for one provider of a routing table: what the context's `model` carries
+/// for the run's own model. The key stays in memory: never log it or send it to Redis.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutingCredential {
+    pub provider: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub key_unreadable: bool,
+    #[serde(default)]
+    pub prices: Vec<CustomPrice>,
+}
+
+impl RoutingCredential {
+    /// The run's model as `model` would carry it, for one of this provider's candidates.
+    pub fn model(&self, id: &str) -> ContextModel {
+        ContextModel {
+            provider: self.provider.clone(),
+            id: id.to_string(),
+            api_key: self.api_key.clone(),
+            base_url: self.base_url.clone(),
+            provider_id: self.provider_id.clone(),
+            key_unreadable: self.key_unreadable,
+            prices: self.prices.clone(),
+        }
+    }
+}
+
+impl fmt::Debug for RoutingCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoutingCredential")
+            .field("provider", &self.provider)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[hidden]"))
+            .field("base_url", &self.base_url)
+            .field("provider_id", &self.provider_id)
+            .field("key_unreadable", &self.key_unreadable)
+            .field("prices", &self.prices)
+            .finish()
+    }
+}
+
+/// The deployment's classifier for Auto (contracts/model-routing.md, "Classifier"): server
+/// runners only. Each call costs `cents_per_call`. The key stays in memory: never log it.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClassifierContext {
+    pub provider: String,
+    pub id: String,
+    /// The classifier's wire format: `typesafe-system-one`, the only one the proxy forwards.
+    pub api: String,
+    pub base_url: String,
+    pub api_key: String,
+    #[serde(default)]
+    pub cents_per_call: f64,
+}
+
+impl fmt::Debug for ClassifierContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClassifierContext")
+            .field("provider", &self.provider)
+            .field("id", &self.id)
+            .field("api", &self.api)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[hidden]")
+            .field("cents_per_call", &self.cents_per_call)
+            .finish()
+    }
+}
+
+/// The classifier wire format the proxy forwards (`POST /systemone`).
+pub const CLASSIFIER_API: &str = "typesafe-system-one";
+
+/// A run on Auto (contracts/model-routing.md, "The routing table"): by class, then effort, the
+/// models the router tries in order; the default (the context's `model`); each provider's key;
+/// and the classifier, if the deployment has one.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextRouting {
+    #[serde(default)]
+    pub classes: Vec<String>,
+    #[serde(default)]
+    pub table: BTreeMap<String, BTreeMap<String, Vec<RouteCandidate>>>,
+    pub default: RouteCandidate,
+    #[serde(default)]
+    pub credentials: Vec<RoutingCredential>,
+    #[serde(default)]
+    pub classifier: Option<ClassifierContext>,
+}
+
+impl ContextRouting {
+    /// Every model the table names, the default first, each once.
+    pub fn models(&self) -> Vec<&RouteCandidate> {
+        let mut out: Vec<&RouteCandidate> = vec![&self.default];
+        for efforts in self.table.values() {
+            for candidates in efforts.values() {
+                for candidate in candidates {
+                    if !out
+                        .iter()
+                        .any(|seen| seen.provider == candidate.provider && seen.id == candidate.id)
+                    {
+                        out.push(candidate);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The key and address for a provider's models, if the API sent one.
+    pub fn credential(&self, provider: &str) -> Option<&RoutingCredential> {
+        self.credentials.iter().find(|c| c.provider == provider)
+    }
+}
+
 /// `GET /internal/runs/:runId/context`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -365,6 +497,14 @@ pub struct RunContext {
     /// API from before them.
     #[serde(default)]
     pub messages: Vec<crate::inbox::RunMessage>,
+    /// How hard the run works (contracts/model-routing.md, "Effort"): `low` to `ultra`. None: an
+    /// API from before it; the agent works at `medium`.
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// The run is on Auto: the models the built-in agent's router picks from
+    /// (contracts/model-routing.md). None: the run's `model` alone.
+    #[serde(default)]
+    pub routing: Option<ContextRouting>,
     /// The context's own values the built-in agent's run file passes on, as the API sent them
     /// (`SHARED_KEYS`). Never the model's key or the MCP token.
     #[serde(skip)]
@@ -374,7 +514,7 @@ pub struct RunContext {
 /// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
 /// `guide` is the instruction sections of the run's AGENTS.md, which coding agents read in their
 /// sandbox: the built-in agent has no sandbox files, so it gets them here.
-pub const SHARED_KEYS: [&str; 10] = [
+pub const SHARED_KEYS: [&str; 11] = [
     "instruction",
     "history",
     "person",
@@ -385,6 +525,8 @@ pub const SHARED_KEYS: [&str; 10] = [
     "guide",
     "workspaceMap",
     "swarm",
+    // contracts/model-routing.md, "Effort": the agent maps it to its model's thinking level.
+    "effort",
 ];
 
 /// `model.providerId` of a run on Otterflo Cloud's models (contracts/cloud-services.md, "How a run
@@ -400,6 +542,15 @@ impl RunContext {
         if context.model.is_cloud() {
             for price in &mut context.model.prices {
                 price.over_table = true;
+            }
+        }
+        if let Some(routing) = &mut context.routing {
+            for credential in &mut routing.credentials {
+                if credential.provider_id.as_deref() == Some(CLOUD_PROVIDER_ID) {
+                    for price in &mut credential.prices {
+                        price.over_table = true;
+                    }
+                }
             }
         }
         context.run_raw = raw.get("run").cloned().unwrap_or(Value::Null);
@@ -768,6 +919,70 @@ mod tests {
         // A context from before budgets: no spend terms, no prices.
         assert_eq!(context.spend, None);
         assert!(context.model.prices.is_empty());
+    }
+
+    #[test]
+    fn reads_effort_and_routing_and_keeps_their_keys_out_of_logs() {
+        let body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Plan the launch", "history": [],
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-ant", "baseUrl": null },
+            "mcp": { "url": "http://api:4302/mcp", "token": "ofr_secret", "expiresAt": "2026-11-22T00:00:00Z" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "effort": "high",
+            "routing": {
+                "classes": ["quick", "analysis"],
+                "table": {
+                    "quick": { "high": [{ "provider": "anthropic", "id": "claude-haiku-5-5", "thinking": "high", "images": true }] },
+                    "analysis": { "high": [
+                        { "provider": "openai", "id": "gpt-6.2-sol", "thinking": "high", "images": true },
+                        { "provider": "anthropic", "id": "claude-sonnet-5-5", "thinking": "high", "images": true }
+                    ] }
+                },
+                "default": { "provider": "anthropic", "id": "claude-sonnet-5-5", "thinking": "high", "images": true },
+                "credentials": [
+                    { "provider": "anthropic", "apiKey": "sk-ant", "baseUrl": null, "providerId": "cloud", "keyUnreadable": false,
+                      "prices": [{ "model": "claude-haiku-5-5", "input": 1, "output": 5, "cachedInput": null }] },
+                    { "provider": "openai", "apiKey": "sk-oai", "baseUrl": null, "providerId": "p-1", "keyUnreadable": false,
+                      "prices": [{ "model": "gpt-6.2-sol", "input": 1, "output": 5, "cachedInput": null }] }
+                ],
+                "classifier": { "provider": "typesafe", "id": "jev-latest", "api": "typesafe-system-one", "baseUrl": "https://classifier.example.com/v1", "apiKey": "ts-secret", "centsPerCall": 0.1 }
+            }
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(context.effort.as_deref(), Some("high"));
+        // The run file passes the effort on as it came.
+        assert_eq!(context.shared["effort"], "high");
+        let routing = context.routing.as_ref().unwrap();
+        let models: Vec<String> = routing
+            .models()
+            .iter()
+            .map(|m| format!("{}/{}", m.provider, m.id))
+            .collect();
+        assert_eq!(
+            models,
+            [
+                "anthropic/claude-sonnet-5-5",
+                "openai/gpt-6.2-sol",
+                "anthropic/claude-haiku-5-5"
+            ]
+        );
+        // A cloud credential's prices are the cloud's, over the table; a workspace's are not.
+        assert!(routing.credential("anthropic").unwrap().prices[0].over_table);
+        assert!(!routing.credential("openai").unwrap().prices[0].over_table);
+        assert_eq!(routing.classifier.as_ref().unwrap().cents_per_call, 0.1);
+        let printed = format!("{context:?}");
+        for secret in ["sk-ant", "sk-oai", "ts-secret", "ofr_secret"] {
+            assert!(!printed.contains(secret), "a key is in the log");
+        }
+        // A context from before them: no effort, no routing, nothing passed on.
+        let mut old = body.clone();
+        old.as_object_mut().unwrap().remove("effort");
+        old.as_object_mut().unwrap().remove("routing");
+        let context = RunContext::parse(old.to_string().as_bytes()).unwrap();
+        assert!(context.effort.is_none() && context.routing.is_none());
+        assert!(!context.shared.contains_key("effort"));
     }
 
     #[test]

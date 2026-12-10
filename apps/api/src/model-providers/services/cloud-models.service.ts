@@ -41,6 +41,8 @@ export interface CloudRunModel {
 /** forRun's answer: the context's part, and the token's real spending limit (the plan's left, when that is less). */
 export interface CloudRunToken extends CloudRunModel {
   maxCostCents: number;
+  /** The gateway's address for each provider: a run on Auto calls several (contracts/model-routing.md). */
+  baseUrls: Partial<Record<string, string>>;
 }
 
 /**
@@ -146,7 +148,14 @@ export class CloudModelsService {
    * last token a runner got works. Refusals answer as the contract says: the runner fails the run
    * with their message.
    */
-  async forRun(run: { id: string; workspaceId: string; startedBy?: string | null; maxCostCents: number; maxMinutes: number }, model: RunModel, fast: RunModel, web: boolean): Promise<CloudRunToken> {
+  async forRun(
+    run: { id: string; workspaceId: string; startedBy?: string | null; maxCostCents: number; maxMinutes: number },
+    model: RunModel,
+    fast: RunModel,
+    web: boolean,
+    /** A run on Auto: every other model its routing table names, so the token serves them too. */
+    routed: readonly RunModel[] = [],
+  ): Promise<CloudRunToken> {
     const state = await this.state();
     if (!state.on) {
       const row = await this.cloud.link();
@@ -154,7 +163,7 @@ export class CloudModelsService {
         ? new AppError('service_off', CLOUD_MODEL_MESSAGES.serviceOff, 403)
         : conflict(CLOUD_MODEL_MESSAGES.notLinked);
     }
-    const models = [...new Set([model.id, fast.id])];
+    const models = [...new Set([model.id, fast.id, ...routed.map((other) => other.id)])];
     const body = {
       workspaceId: run.workspaceId,
       runId: run.id,
@@ -184,7 +193,7 @@ export class CloudModelsService {
     // words (plan_limit), so the run's own limit stays as it is, and this is only said.
     const maxCostCents = mintedLimit(minted, body.maxCostCents);
     if (maxCostCents < body.maxCostCents) this.logger.log(`Run ${run.id}: the plan has ${maxCostCents}¢ of cloud models left, below the run's ${body.maxCostCents}¢`);
-    return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), maxCostCents };
+    return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), maxCostCents, baseUrls: { ...minted.baseUrls } };
   }
 
   /**

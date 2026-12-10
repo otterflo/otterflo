@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { isApiError } from "@/lib/http/errors";
+import type { Effort } from "@/lib/effort";
 import type { BudgetScope } from "./api";
 import { formatCents, monthLabel, resetsOn } from "./money";
 
@@ -79,10 +80,13 @@ export interface RunSpendState {
   request: SpendRequest | null;
 }
 
-/** What a request starts once allowed: the refused start as it was sent, or a stopped run. */
+/**
+ * What a request starts once allowed: the refused start as it was sent (its model, Auto included,
+ * and effort), or a stopped run, which the API carries on the same way.
+ */
 export type AskInput =
-  | { task: { taskId: string; agent: string; model?: { provider: string; id: string }; where?: string; budget?: { maxCostCents?: number; maxMinutes?: number }; mode?: string } }
-  | { chat: { chatId: string; content: string; attachments?: Array<{ nodeId: string }>; agent?: { id: string; model?: { provider: string; id: string } } } }
+  | { task: { taskId: string; agent: string; model?: { provider: string; id: string }; effort?: Effort; where?: string; budget?: { maxCostCents?: number; maxMinutes?: number }; mode?: string } }
+  | { chat: { chatId: string; content: string; attachments?: Array<{ nodeId: string }>; agent?: { id: string; model?: { provider: string; id: string }; effort?: Effort } } }
   | { runId: string };
 
 export type Decision = { decision: "allow" } | { decision: "deny" } | { decision: "raise"; amountCents: number };

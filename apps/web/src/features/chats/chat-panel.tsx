@@ -26,7 +26,8 @@ import { isStringArray, readStored, useStoredState, writeStored } from "@/lib/lo
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
-import { agentDisplayName, type AgentEntry } from "@/lib/agents";
+import { agentDisplayName, isBuiltInAgent, type AgentEntry } from "@/lib/agents";
+import { effortPickIn, effortPickLeft, effortPickMade, pickEffort, restartModel, type EffortPick } from "@/lib/effort";
 import { at } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
 import { useMyMacs } from "@/features/runners/macs-api";
@@ -38,6 +39,7 @@ import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ChatBranchStrip } from "@/features/github/chat-branches";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
+import { meSettingsQuery } from "@/features/settings/me-settings";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
 import { toastIncludedSpent } from "@/features/spend/included";
@@ -153,6 +155,17 @@ export function ChatPanel({
   const models = useMemo(() => modelChoices(agent, providers.data, settings.data?.defaultModel), [agent, providers.data, settings.data]);
   const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(personKey(`otterflo.chats.models.${workspaceId}`), {}, isModelMemory);
   const model = (agent && models.find((choice) => choice.key === modelMemory[agent.id])) || models[0] || null;
+  // How hard the built-in agent thinks (contracts/model-routing.md, "Effort"): picked here, else the
+  // chat's last, the person's default, the workspace's, Medium, as the API resolves it. Only a pick
+  // made here is sent; the rest the API fills in the same way. A new chat's pick is its own: it moves
+  // to the chat its first message makes, and goes when the composer moves to another chat, so the
+  // next new chat starts from the defaults.
+  const meSettings = useQuery({ ...meSettingsQuery(), staleTime: 60_000, retry: false });
+  const [pickedEffort, setPickedEffort] = useState<EffortPick | null>(null);
+  const effortHere = effortPickIn(pickedEffort, chatId);
+  useEffect(() => setPickedEffort(effortPickLeft), [chatId]);
+  const effort = pickEffort([effortHere, chat.data?.effort, meSettings.data?.defaultEffort, settings.data?.defaultEffort]);
+  const takesEffort = Boolean(agent && isBuiltInAgent(agent));
   // Where the message's run goes (W102): the place picked last, while it can take this agent and model.
   const [wantedWhere, setWantedWhere] = useStoredState<string>(personKey(`otterflo.chats.where.${workspaceId}`), "cloud", isString);
   const whereChoices = useMemo(
@@ -289,7 +302,13 @@ export function ChatPanel({
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
-      agent: { id: agent.id, ...(model && !onMac ? { model: model.model } : {}), ...(runner ? { where: runner } : {}), ...(myFiles.on ? { myFiles: true } : {}) },
+      agent: {
+        id: agent.id,
+        ...(model && !onMac ? { model: model.model } : {}),
+        ...(runner ? { where: runner } : {}),
+        ...(myFiles.on ? { myFiles: true } : {}),
+        ...(effortHere && takesEffort && !onMac ? { effort: effortHere } : {}),
+      },
     };
     await sendInput(input, delivery);
   };
@@ -380,6 +399,8 @@ export function ChatPanel({
         setLastAgent(input.agent.id);
         // A new chat keeps "Use My files" as it was picked for its first message.
         if (input.agent.myFiles) myFilesChats.set(result.chatId, true);
+        // And its effort pick, which the next new chat doesn't inherit.
+        setPickedEffort((picked) => effortPickMade(picked, result.chatId));
         setChatId(result.chatId);
       }
     } catch (error) {
@@ -402,8 +423,8 @@ export function ChatPanel({
   };
 
   // A run its runner ended (W103): Start again sends the message that started it once more, to the
-  // same agent, model and runner. Start elsewhere puts the message back in the composer and opens
-  // the agent menu, where "Where" picks another place.
+  // same agent, model (Auto when it ran on Auto), effort and runner. Start elsewhere puts the
+  // message back in the composer and opens the agent menu, where "Where" picks another place.
   const startedBy = (runId: string) => history.find((message) => message.role === "user" && message.runId === runId) ?? null;
   const startAgain = (runId: string) => {
     const message = startedBy(runId);
@@ -418,7 +439,7 @@ export function ChatPanel({
     void sendInput({
       content: message.content,
       attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
-      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : { model: ran.model }), ...(where ? { where } : {}) },
+      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : restartModel(ran)), ...(where ? { where } : {}) },
     }).catch(() => undefined);
   };
   const startElsewhere = (runId: string) => {
@@ -640,6 +661,7 @@ export function ChatPanel({
                   models={models}
                   model={model}
                   onModelChange={(key) => agent && setModelMemory((previous) => ({ ...previous, [agent.id]: key }))}
+                  effort={takesEffort ? { value: effort, onChange: (next) => setPickedEffort({ chatId, effort: next }) } : null}
                   where={{ options: whereChoices, value: runPlace, onChange: (next) => setWantedWhere(next), places: placePick }}
                   canStartAgent={canStart}
                   agentMenuOpen={agentMenuOpen}

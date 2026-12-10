@@ -162,6 +162,7 @@ export class TaskRunsService implements OnModuleInit {
       fixesCheck: fix,
       agent: agent.id,
       model: input.model ?? null,
+      effort: input.effort ?? null,
       budget: input.budget ?? null,
       mode: input.mode ?? null,
       where: input.where ?? null,

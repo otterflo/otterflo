@@ -259,6 +259,14 @@ mod tests {
         call.cap_output_tokens(Shape::Messages, 5_000, false);
         let out: Value = serde_json::from_slice(&call.to_bytes()).unwrap();
         assert_eq!(out["thinking"]["budget_tokens"], 2_000);
+        // Adaptive thinking has no budget: it and its effort go as they are (contracts/model-routing.md, "Effort").
+        let raw = br#"{"model":"m","max_tokens":64000,"messages":[],"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}"#;
+        let mut call = parse(raw, Shape::Messages, OFF).unwrap();
+        call.cap_output_tokens(Shape::Messages, 5_000, false);
+        let out: Value = serde_json::from_slice(&call.to_bytes()).unwrap();
+        assert_eq!(out["thinking"], serde_json::json!({ "type": "adaptive" }));
+        assert_eq!(out["output_config"], serde_json::json!({ "effort": "max" }));
+        assert_eq!(out["max_tokens"], 5_000);
         // A limit already below the cap stays.
         let mut small = parse(
             br#"{"model":"m","max_tokens":100,"messages":[]}"#,

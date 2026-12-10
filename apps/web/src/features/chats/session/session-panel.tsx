@@ -51,6 +51,8 @@ import { WorkingWord } from "../working-word";
 import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepKind } from "./posts";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { routedLine } from "@/lib/effort";
+import { RoutedLine } from "../routed-line";
 import { DoneLine } from "@/features/runs/done-line";
 
 /*
@@ -299,6 +301,8 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
         if (block.kind === "done") {
           return <DoneLine key={block.key} action={block.action} canUndo={run.run?.startedBy.userId === viewerId} className="px-1" />;
         }
+        // An Auto run moved to another model: a quiet line where it did.
+        if (block.kind === "routed") return run.run?.auto ? <RoutedLine key={block.key} text={routedLine(block.routed)} className="truncate px-1 text-xs text-muted-foreground" /> : null;
         const approval = run.approvals[block.approvalId];
         return approval ? <ApprovalRow key={block.key} approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} /> : null;
       })}

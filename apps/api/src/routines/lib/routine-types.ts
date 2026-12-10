@@ -1,5 +1,6 @@
 // Shapes from contracts/routines.md, shared by the entities, DTOs and services.
 // Framework-free with relative imports only, so entity files can use it.
+import type { Effort } from '../../runs/lib/effort.js';
 import type { GithubFiring, GithubTrigger } from '../../github/lib/github-types.js';
 import { GOING_RUN_STATUSES, type RunModel } from '../../runs/lib/run-types.js';
 import { HELPERS_SETTINGS_RANGE } from '../../swarms/lib/limits.js';
@@ -160,7 +161,10 @@ export type Action = ChatAction | TaskAction;
 export interface RoutineAgent {
   id: string;
   name: string;
+  /** A real model, or Auto (`{ provider: "auto", id: "auto" }`, the built-in agent only: contracts/model-routing.md). */
   model: RunModel;
+  /** The effort its runs start at (contracts/model-routing.md, "Effort"). Absent or null: its owner's default, else the workspace's. */
+  effort?: Effort | null;
   /**
    * A remote runner its runs go to, `runner:<id>` (contracts/remote-runners.md), or `auto`: where the
    * workspace sends runs Otterflo starts, at each firing (contracts/run-locations.md). Absent: the deployment's runners.

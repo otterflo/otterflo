@@ -4,6 +4,7 @@ import { hiddenNames } from "../hidden-text";
 import type { RunState, StepView } from "../run-state";
 import type { Approval, Run } from "../run-types";
 import { stepTextOf, thoughtLabel } from "../work-lines";
+import { routedLine } from "@/lib/effort";
 import { followUpAuthor } from "@/features/swarms/follow-ups";
 
 /*
@@ -242,6 +243,8 @@ export function sessionLog(state: RunState, agentName: string): string {
       lines.push(`- done: ${block.action.text}`);
     } else if (block.kind === "message") {
       lines.push(`${block.author?.name || "Someone"}:`, ...block.text.split("\n").map((line) => `> ${line}`));
+    } else if (block.kind === "routed") {
+      if (run?.auto) lines.push(`- ${routedLine(block.routed)}`);
     } else {
       const approval = state.approvals[block.approvalId];
       if (approval) {

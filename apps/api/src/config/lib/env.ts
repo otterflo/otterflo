@@ -204,6 +204,25 @@ export const envSchema = z
     INCLUDED_MONTHLY_CENTS: z.coerce.number().int().min(0).max(100_000_000).default(500),
     /** The whole deployment's included spend a day (UTC), in cents. */
     INCLUDED_DAILY_CENTS: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000),
+    /**
+     * Auto's decision model (contracts/model-routing.md, "Classifier"): a model that speaks the
+     * System One protocol, such as TypeSafe's Jev. Off unless the provider, model and key are set; the
+     * router then uses its own heuristic. The key lives here only: never stored, returned or logged,
+     * and it reaches only a server runner's model proxy, in a run's context, never a sandbox.
+     */
+    ROUTER_CLASSIFIER_PROVIDER: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'must be a provider id such as typesafe')
+      .optional(),
+    ROUTER_CLASSIFIER_MODEL: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/, 'must be a model id such as jev-latest')
+      .optional(),
+    /** Default for `typesafe`: https://api.typesafe.ai/v1. Any other provider needs it. */
+    ROUTER_CLASSIFIER_BASE_URL: httpUrl.optional(),
+    ROUTER_CLASSIFIER_KEY: z.string().optional(),
+    /** What one classification costs, in US cents: every call counts it against the run's budgets. */
+    ROUTER_CLASSIFIER_CENTS_PER_CALL: z.coerce.number().min(0).max(100).optional(),
     /** smtp://host:port. Unset: emails are written to the log instead. */
     SMTP_URL: z.string().optional(),
     MAIL_FROM: z.string().min(3).default('Otterflo <hello@otterflo.localhost>'),
@@ -380,6 +399,18 @@ export const envSchema = z
   .refine((env) => !env.INCLUDED_MODELS_BASE_URL || env.INCLUDED_MODELS_PROVIDER === 'openai' || env.INCLUDED_MODELS_PROVIDER === 'openai-compatible', {
     message: 'INCLUDED_MODELS_BASE_URL is for openai and openai-compatible included models',
     path: ['INCLUDED_MODELS_BASE_URL'],
+  })
+  .refine((env) => !(env.ROUTER_CLASSIFIER_PROVIDER || env.ROUTER_CLASSIFIER_MODEL || env.ROUTER_CLASSIFIER_KEY) || (!!env.ROUTER_CLASSIFIER_PROVIDER && !!env.ROUTER_CLASSIFIER_MODEL && !!env.ROUTER_CLASSIFIER_KEY), {
+    message: "Auto's decision model needs ROUTER_CLASSIFIER_PROVIDER, ROUTER_CLASSIFIER_MODEL and ROUTER_CLASSIFIER_KEY together",
+    path: ['ROUTER_CLASSIFIER_KEY'],
+  })
+  .refine((env) => !env.ROUTER_CLASSIFIER_PROVIDER || env.ROUTER_CLASSIFIER_PROVIDER === 'typesafe' || !!env.ROUTER_CLASSIFIER_BASE_URL, {
+    message: 'set ROUTER_CLASSIFIER_BASE_URL for a decision model not on typesafe',
+    path: ['ROUTER_CLASSIFIER_BASE_URL'],
+  })
+  .refine((env) => !env.ROUTER_CLASSIFIER_PROVIDER || env.ROUTER_CLASSIFIER_CENTS_PER_CALL !== undefined, {
+    message: "set ROUTER_CLASSIFIER_CENTS_PER_CALL: every classification counts against a run's budgets",
+    path: ['ROUTER_CLASSIFIER_CENTS_PER_CALL'],
   });
 
 export type Env = z.infer<typeof envSchema>;

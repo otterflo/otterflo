@@ -17,6 +17,7 @@ import { workingText } from "./working-words";
 import { isMacRun, macPlanText } from "@/features/runners/macs";
 import { planName } from "@/features/run-locations/words";
 import type { DoneAction } from "@/features/runs/done-actions";
+import { routedLine } from "@/lib/effort";
 
 /*
  * One work line between the agent's messages (the approved chat flow): every step, thought and
@@ -62,7 +63,9 @@ export type RunPiece =
   /** Something the agent did on its own that can be undone (`action.done`): its own line below its work line, with Undo. */
   | { kind: "done"; key: string; action: DoneAction }
   /** A person's message sent while it worked, where the agent got it (`message.delivered`). */
-  | { kind: "message"; key: string; block: RunMessageBlock };
+  | { kind: "message"; key: string; block: RunMessageBlock }
+  /** An Auto run moved to another model (`model.routed`): a quiet line before the work it does there. */
+  | { kind: "routed"; key: string; text: string };
 
 type Entry =
   | { kind: "thought"; thought: ThoughtBlock }
@@ -117,6 +120,13 @@ export function runPieces(state: RunState): RunPiece[] {
       pieces.push({ kind: "message", key: block.key, block });
       continue;
     }
+    // An Auto run's model changed: the line before closes, and the next work is on the new model.
+    if (block.kind === "routed") {
+      if (state.run?.auto !== true) continue;
+      flush(false);
+      pieces.push({ kind: "routed", key: block.key, text: routedLine(block.routed) });
+      continue;
+    }
     // What it did on its own stands below the line it did it in, never folded into it.
     if (block.kind === "done") {
       done.push(block);
@@ -143,7 +153,7 @@ export function runPieces(state: RunState): RunPiece[] {
     }
   }
   const going = isRunActive(state) && state.status !== "queued";
-  flush(going && (entries.length > 0 || standing.length > 0 || pieces.length === 0));
+  flush(going && (entries.length > 0 || standing.length > 0 || pieces.every((piece) => piece.kind === "routed")));
   return pieces;
 }
 

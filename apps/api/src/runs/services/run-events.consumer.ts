@@ -32,6 +32,7 @@ import {
   cleanMessageText,
   cleanPerson,
   cleanPlanEntries,
+  cleanRouted,
   cleanPushed,
   cleanStepFinished,
   cleanStepStarted,
@@ -500,6 +501,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // The agent's whole plan, each time it changes.
         const entries = cleanPlanEntries(data.entries);
         return entries ? { data: { entries } } : null;
+      }
+      case 'model.routed': {
+        // A run on Auto: the model its calls go to now (contracts/model-routing.md, "In the run view"). Display only.
+        if (!run.routing) return null;
+        const routed = cleanRouted(data);
+        return routed ? { data: { ...routed } } : null;
       }
       case 'message.completed': {
         const text = cleanMessageText(data.text);

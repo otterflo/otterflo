@@ -14,14 +14,16 @@ export class AccountSettingsService {
   async get(actor: Actor): Promise<AccountSettingsDto> {
     if (actor.apiKey) throw forbidden('Account settings are for the signed-in person, not an API key.');
     const row = await this.settings.findOneBy({ userId: actor.userId });
-    return { suggestToColleagues: row?.suggestToColleagues ?? true };
+    return { suggestToColleagues: row?.suggestToColleagues ?? true, defaultEffort: row?.defaultEffort ?? null };
   }
 
   async update(actor: Actor, input: UpdateAccountSettingsDto): Promise<AccountSettingsDto> {
     if (actor.apiKey) throw forbidden('Account settings are for the signed-in person, not an API key.');
-    if (input.suggestToColleagues !== undefined) {
-      await this.settings.upsert({ userId: actor.userId, suggestToColleagues: input.suggestToColleagues }, ['userId']);
-    }
+    // Each field alone: an upsert writes only the ones sent, so a change to one never resets the other.
+    const changes: Partial<Pick<UserSettings, 'suggestToColleagues' | 'defaultEffort'>> = {};
+    if (input.suggestToColleagues !== undefined) changes.suggestToColleagues = input.suggestToColleagues;
+    if (input.defaultEffort !== undefined) changes.defaultEffort = input.defaultEffort;
+    if (Object.keys(changes).length) await this.settings.upsert({ userId: actor.userId, ...changes }, ['userId']);
     return this.get(actor);
   }
 }

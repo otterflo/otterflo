@@ -1,3 +1,4 @@
+import { EFFORTS, type Effort } from '../lib/effort.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RunFallbackDto, RunLocationDto, RunWaitingDto } from '../../run-locations/dto/run-locations.dto.js';
 import { RunHelperDto, RunHelpersWaitDto, RunSwarmDto } from '../../swarms/dto/run-swarm-fields.dto.js';
@@ -128,6 +129,18 @@ export class RunDto {
     description: 'How much the agent may do without asking, on top of the tool rules: Ask before changes, Accept edits, Auto (the default) or Full access.',
   })
   mode: RunMode;
+
+  @ApiProperty({
+    enum: EFFORTS,
+    description: 'How hard the person asked the agent to work (contracts/model-routing.md, "Effort"): low, medium (the default), high, xhigh, max or ultra.',
+  })
+  effort: Effort;
+
+  @ApiProperty({
+    description:
+      'The run is on Auto (contracts/model-routing.md): the built-in agent picks the model for each request, and its events say which (`model.routed`). `model` is then its default.',
+  })
+  auto: boolean;
 
   @ApiProperty({ type: RunBudgetDto })
   budget: RunBudgetDto;

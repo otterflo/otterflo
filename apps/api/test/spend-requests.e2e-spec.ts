@@ -234,6 +234,24 @@ describe('asking to go over a budget (e2e)', () => {
     expect((await ask(alex, { runId: allowed.startedRunId }).expect(400)).body.error.code).toBe('invalid');
   });
 
+  it('carries on a run on Auto on Auto, at its effort (contracts/model-routing.md)', async () => {
+    const research = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Research', color: 'saffron' }).expect(201)).body as Json;
+    await setBudget({ scope: 'team', teamId: research.id, limitCents: 100 });
+    const taskId = await newTask('Rank the inbound leads', research.id);
+    const run = (await start(alex, taskId, { model: { provider: 'auto', id: 'auto' }, effort: 'xhigh' }).expect(201)).body;
+    expect(run).toMatchObject({ auto: true, effort: 'xhigh' });
+    expect((await borrow(run.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
+    expect((await borrow(run.id, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
+    await finish(run.id, 100, 'stopped');
+
+    const request = (await ask(alex, { runId: run.id }).expect(201)).body as Json;
+    const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
+    const again = (await alex.agent.get(`/v1/runs/${allowed.startedRunId}`).expect(200)).body;
+    // Its model is Auto's default, as the stopped run's was: `auto` and `effort` carry on.
+    expect(again).toMatchObject({ kind: 'task', taskId, auto: true, effort: 'xhigh', model: run.model });
+    await finish(allowed.startedRunId, 0);
+  });
+
   it('sends a chat message whose run a budget refused once it is allowed, and hides the chat from approvers', async () => {
     // Casey's runs spent $3.00 this month already (the allowed run above): $1.00 is left.
     const person = await setBudget({ scope: 'person', userId: casey.userId, limitCents: 400 });

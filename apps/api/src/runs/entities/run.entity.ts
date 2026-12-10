@@ -32,6 +32,8 @@ import {
   type RunUsage,
 } from '../lib/run-types.js';
 import type { RunFixesCheck } from '../lib/check-fix.js';
+import { EFFORTS, type Effort } from '../lib/effort.js';
+import type { RunRouting } from '../../model-providers/lib/model-routing.js';
 
 const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
 
@@ -73,6 +75,7 @@ export interface RunWriteScope {
 @Check(`"kind" IN (${list(RUN_KINDS)})`)
 @Check(`"status" IN (${list(RUN_STATUSES)})`)
 @Check(`"mode" IN (${list(RUN_MODES)})`)
+@Check(`"effort" IN (${list(EFFORTS)})`)
 export class Run {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -99,6 +102,17 @@ export class Run {
   /** Ask before changes, Accept edits, Auto or Full access, on top of the workspace's tool rules. */
   @Column({ type: 'text', default: 'auto' })
   mode: RunMode;
+
+  /** How hard the person asked the agent to work (contracts/model-routing.md, "Effort"). */
+  @Column({ type: 'text', default: 'medium' })
+  effort: Effort;
+
+  /**
+   * Auto's routing table (contracts/model-routing.md, "The routing table"), without keys; null for a
+   * run on one model. `model` is then the table's default.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  routing: RunRouting | null;
 
   // Written as Postgres prints it (keys sorted), so migration:generate sees no change.
   @Column({ type: 'jsonb', default: () => `'{"costCents": 0, "inputTokens": 0, "outputTokens": 0}'` })

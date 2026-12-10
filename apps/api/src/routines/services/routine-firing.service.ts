@@ -335,7 +335,7 @@ export class RoutineFiringService implements OnModuleInit {
     const run = await this.taskRuns.start(
       owner,
       taskId,
-      { agent: routine.agent.id, model: routine.agent.model, budget: options.budget, mode: options.mode, ...(routine.agent.where ? { where: routine.agent.where } : {}) },
+      { agent: routine.agent.id, model: routine.agent.model, effort: routine.agent.effort ?? undefined, budget: options.budget, mode: options.mode, ...(routine.agent.where ? { where: routine.agent.where } : {}) },
       routine.workspaceId,
       {
         routine: options.origin,
@@ -398,6 +398,7 @@ export class RoutineFiringService implements OnModuleInit {
           instruction: content,
           agent: routine.agent.id,
           model: routine.agent.model,
+          effort: routine.agent.effort ?? null,
           where: routine.agent.where ?? null,
           budget: options.budget,
           mode: options.mode,
@@ -470,6 +471,7 @@ export class RoutineFiringService implements OnModuleInit {
       instruction: routine.instruction,
       agent: routine.agent.id,
       model: routine.agent.model,
+      effort: routine.agent.effort ?? null,
       where: routine.agent.where ?? null,
       budget: options.budget,
       mode: options.mode,
@@ -485,7 +487,7 @@ export class RoutineFiringService implements OnModuleInit {
     const run = await this.taskRuns.start(
       owner,
       task.id!,
-      { agent: routine.agent.id, model: routine.agent.model, budget: options.budget, mode: options.mode, ...(routine.agent.where ? { where: routine.agent.where } : {}) },
+      { agent: routine.agent.id, model: routine.agent.model, effort: routine.agent.effort ?? undefined, budget: options.budget, mode: options.mode, ...(routine.agent.where ? { where: routine.agent.where } : {}) },
       routine.workspaceId,
       {
         routine: options.origin,

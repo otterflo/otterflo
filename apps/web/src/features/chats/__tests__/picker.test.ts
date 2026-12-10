@@ -77,4 +77,18 @@ describe("the chat's agents, from the shared agents list", () => {
     expect(modelChoices(geminiCli, providers, null)).toEqual([]);
     expect(modelChoices(null, providers, null)).toEqual([]);
   });
+
+  it("lists Auto first for the built-in agent when the list offers it, whatever the default", () => {
+    const providers = [{ provider: "anthropic", label: "Anthropic", models: ["claude-sonnet-5-5"] }];
+    const withAuto = { ...builtIn, models: [{ id: "auto", name: "Auto", provider: "auto" }, ...builtIn.models] };
+    const choices = modelChoices(withAuto, providers, { provider: "openai", id: "gpt-6.2-sol" });
+    expect(choices.map((choice) => [choice.key, choice.label, choice.detail])).toEqual([
+      ["auto/auto", "Auto", "Picks the model"],
+      ["openai/gpt-6.2-sol", "GPT-6.2 Sol", ""],
+      ["anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5", "Anthropic"],
+    ]);
+    expect(choices[0]!.model).toEqual({ provider: "auto", id: "auto" });
+    // Without it in the list (one model, or another agent), there is no Auto.
+    expect(modelChoices(builtIn, providers, null).some((choice) => choice.key === "auto/auto")).toBe(false);
+  });
 });

@@ -20,6 +20,7 @@ import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
 import { runMessageBlock, type DeliveryStates, type RunMessageBlock } from "./run-messages";
 import type { DoneAction } from "@/features/runs/done-actions";
+import type { RoutedModel } from "@/lib/effort";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -86,7 +87,9 @@ export type RunBlock =
   | RunMessageBlock
   | ThoughtBlock
   /** Something the agent did on its own that can be undone (`action.done`): its own line, with Undo. */
-  | { kind: "done"; key: string; action: DoneAction };
+  | { kind: "done"; key: string; action: DoneAction }
+  /** An Auto run's calls went to another model or thinking level (`model.routed`): a quiet line. */
+  | { kind: "routed"; key: string; routed: RoutedModel };
 
 export interface RunState {
   runId: string;
@@ -589,6 +592,13 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       next.deliveries = { ...state.deliveries, [event.messageId]: "delivered" };
       const block = runMessageBlock(event);
       if (block && !state.blocks.some((known) => known.key === block.key)) next.blocks = [...state.blocks, block];
+      return next;
+    }
+
+    case "model.routed": {
+      const key = `routed-${event.seq}`;
+      if (state.blocks.some((block) => block.key === key)) return next;
+      next.blocks = [...state.blocks, { kind: "routed", key, routed: event.routed }];
       return next;
     }
 

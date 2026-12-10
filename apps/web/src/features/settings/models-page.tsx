@@ -27,9 +27,11 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/co
 import { Input } from "@otterflo/ui/components/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Add01Icon, AiChipIcon, Clock01Icon, CloudIcon, ComputerIcon, Delete02Icon, HugeiconsIcon, SquareLock02Icon, StarIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, AgentSparkleIcon, AiChipIcon, Clock01Icon, CloudIcon, ComputerIcon, Delete02Icon, HugeiconsIcon, SquareLock02Icon, StarIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { AUTO_DETAIL } from "@/lib/effort";
+import { EffortSelect } from "@/features/chats/effort-select";
 import { CloudBanners } from "@/features/cloud/banners";
 import { isApiError } from "@/lib/http/errors";
 import {
@@ -37,6 +39,7 @@ import {
   budgetKey,
   budgetLabel,
   budgetOptions,
+  defaultModelOptions,
   isCompatible,
   modelKey,
   modelName,
@@ -156,9 +159,17 @@ export function ModelsPage() {
                 <ModelSelect
                   labelId="default-model-label"
                   value={settings.data.defaultModel}
-                  options={modelOptions(providers.data ?? [], [settings.data.defaultModel])}
+                  options={defaultModelOptions(modelOptions(providers.data ?? [], [settings.data.defaultModel]), settings.data.defaultModel)}
                   disabled={!manage || update.isPending}
                   onChange={(model) => model && save({ defaultModel: model }, "Default model")}
+                />
+              </SettingsRow>
+              <SettingsRow label="Effort" description="How hard the agent thinks by default" labelId="effort-label">
+                <EffortSelect
+                  labelId="effort-label"
+                  value={settings.data.defaultEffort ?? null}
+                  disabled={!manage || update.isPending}
+                  onChange={(effort) => effort && save({ defaultEffort: effort }, "Effort")}
                 />
               </SettingsRow>
               <SettingsRow label="Fast model" description="For quick, small steps" labelId="fast-model-label">
@@ -345,9 +356,10 @@ function ModelSelect({
         ) : null}
         {options.map((option) => (
           <SelectItem key={option.key} value={option.key}>
-            {option.source === "cloud" ? <ModelDot provider={option.provider} /> : <ProviderLogo provider={option.provider} size={16} />}
+            {option.source === "auto" ? <AutoMark /> : option.source === "cloud" ? <ModelDot provider={option.provider} /> : <ProviderLogo provider={option.provider} size={16} />}
             {option.label}
             {option.source === "cloud" ? <span className="ml-auto pl-2 text-xs text-muted-foreground">Otterflo Cloud</span> : null}
+            {option.source === "auto" ? <span className="ml-auto pl-2 text-xs text-muted-foreground">{AUTO_DETAIL}</span> : null}
           </SelectItem>
         ))}
       </SelectContent>
@@ -357,6 +369,14 @@ function ModelSelect({
 
 /** A chosen model in its select: the provider's logo and the name; a cloud model's dot, its name and "Otterflo Cloud" (W133). */
 function OptionLabel({ option }: { option: ModelOption }) {
+  if (option.source === "auto") {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <AutoMark />
+        <span className="truncate">{option.label}</span>
+      </span>
+    );
+  }
   if (option.source === "cloud") {
     return (
       <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -372,6 +392,11 @@ function OptionLabel({ option }: { option: ModelOption }) {
       <span className="truncate">{option.label}</span>
     </span>
   );
+}
+
+/** Auto's mark in a model select: the agent sparkle, where a provider's logo goes. */
+function AutoMark() {
+  return <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
 }
 
 /** A cloud model's provider as a small dot (W133): 10 in selects, 12 in the row's chips. */

@@ -331,7 +331,7 @@ function copyShape(candidate: CopyCandidate): Record<string, unknown> | null {
     instruction: lower(asLaneTemplate(candidate.instruction.trim(), folder)),
     action,
     triggers: candidate.triggers.map((trigger) => (trigger.kind === 'schedule' ? { kind: 'schedule', cron: trigger.cron, timeZone: trigger.timeZone } : { kind: trigger.kind })),
-    agent: { id: candidate.agent.id, model: candidate.agent.model, where: candidate.agent.where ?? null },
+    agent: { id: candidate.agent.id, model: candidate.agent.model, effort: candidate.agent.effort ?? null, where: candidate.agent.where ?? null },
     mode: candidate.mode,
     budget: { maxCostCents: candidate.budget.maxCostCents, maxMinutes: candidate.budget.maxMinutes },
     maxRunsPerDay: candidate.maxRunsPerDay,

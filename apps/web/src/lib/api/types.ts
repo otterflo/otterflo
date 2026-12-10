@@ -1,6 +1,7 @@
 /**
  * Product API types, from contracts/product-api.md. Times are ISO 8601 strings.
  */
+import type { Effort } from "@/lib/effort";
 
 export type WorkspaceRole = "owner" | "admin" | "member";
 
@@ -109,6 +110,8 @@ export interface Chat {
   createdBy: string;
   /** The agent that answers here: the last one a message named; null for the workspace's default. */
   agentId?: string | null;
+  /** The effort the last message named (contracts/model-routing.md); null or left out: the defaults. */
+  effort?: Effort | null;
   /** The run going in the chat, in the list (`GET /v1/workspaces/:id/chats`); older servers leave it out. */
   activeRun?: { id: string; status: "queued" | "running" | "waiting_approval" } | null;
   /** The caller's access (contracts/chat-sharing.md); servers without sharing leave it out. */
@@ -253,6 +256,8 @@ export interface PostMessageInput {
     where?: "auto" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}`;
     /** Let the run read the sender's own My files, read-only (contracts/product-api.md, "Runs and My files"). */
     myFiles?: boolean;
+    /** How hard the built-in agent thinks; the chat keeps it for later messages (contracts/model-routing.md). */
+    effort?: Effort;
   };
 }
 
