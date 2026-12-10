@@ -118,6 +118,8 @@ export interface RouterRegistry<M extends RoutedModel = RoutedModel> {
   find(provider: string, id: string): M | undefined;
   findOfType?(type: 'classifier', provider: string, id: string): RoutedModel | undefined;
   classify?(model: RoutedModel, context: ClassifierRequest, options?: { signal?: AbortSignal }): Promise<ClassifierResult>;
+  /** Pi's `registerProvider(name, config)`: the router points the decision model's provider at the proxy with it. */
+  registerProvider?(name: string, config: Record<string, unknown>): void;
 }
 
 /** What one routing decision was, for the run's events and logs (never with a key). */

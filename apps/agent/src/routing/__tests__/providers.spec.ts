@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { setupRouting } from '../index.js';
 import { parseRouting } from '../parse.js';
-import { classifierProvider, providerIdOf, routingProviders } from '../providers.js';
+import { classifierProvider, literalValue, providerIdOf, routingProviders } from '../providers.js';
 import { ULTRA_CHECK_LINE } from '../effort.js';
 import { PROXY, TOKEN, candidate, routingFile } from './fixtures.js';
 
 describe('the providers Auto routes to', () => {
+  it('passes keys to Pi as literals', () => {
+    expect(literalValue('ofp_abc-DEF_123')).toBe('ofp_abc-DEF_123');
+    // Pi reads a dollar sign as an environment variable and a leading exclamation mark as a command.
+    expect(literalValue('a$b')).toBe('a$$b');
+    expect(literalValue('!rm')).toBe('$!rm');
+  });
+
   it('redirects Pi’s own Anthropic and OpenAI providers to the proxy', () => {
     expect(providerIdOf({ provider: 'anthropic' })).toBe('anthropic');
     expect(providerIdOf({ provider: 'openai' })).toBe('openai');
-    expect(providerIdOf({ provider: 'mistral' })).toBe('otterflo-mistral');
+    expect(providerIdOf({ provider: 'mistral' })).toBe('mistral');
     const routing = parseRouting(
       routingFile({ table: { writing: { medium: [candidate('openai', 'gpt-6.2-sol', 'medium')] } } }),
     )!;
@@ -27,7 +34,7 @@ describe('the providers Auto routes to', () => {
         },
       }),
     )!;
-    const google = routingProviders(routing).find((registration) => registration.name === 'otterflo-google')!;
+    const google = routingProviders(routing).find((registration) => registration.name === 'google')!;
     expect(google.config).toMatchObject({ baseUrl: PROXY, apiKey: TOKEN, api: 'openai-completions', compat: { supportsReasoningEffort: true, thinkingFormat: 'openai' } });
     expect(google.config.models).toEqual([
       {
@@ -41,13 +48,13 @@ describe('the providers Auto routes to', () => {
         maxTokens: 32_768,
       },
     ]);
-    const mistral = routingProviders(routing).find((registration) => registration.name === 'otterflo-mistral')!;
+    const mistral = routingProviders(routing).find((registration) => registration.name === 'mistral')!;
     expect(mistral.config.models).toEqual([expect.objectContaining({ id: 'mistral-small-2603', input: ['text'], contextWindow: 262_144, maxTokens: 256_000 })]);
   });
 
   it('gives a model it has no limits for Pi’s defaults, and no thinking when it only runs at off', () => {
     const routing = parseRouting(routingFile({ table: { quick: { low: [candidate('openai-compatible', 'llama-local', 'off', false)] } } }))!;
-    const local = routingProviders(routing).find((registration) => registration.name === 'otterflo-openai-compatible')!;
+    const local = routingProviders(routing).find((registration) => registration.name === 'openai-compatible')!;
     expect(local.config.models).toEqual([expect.objectContaining({ id: 'llama-local', reasoning: false, contextWindow: 128_000, maxTokens: 16_384 })]);
     expect((local.config.models as Array<Record<string, unknown>>)[0]).not.toHaveProperty('thinkingLevelMap');
   });
@@ -72,6 +79,6 @@ describe('the session’s one call', () => {
   it('with routing: Auto and every provider to register first', () => {
     const setup = setupRouting({ effort: 'high', routing: routingFile({ classifier: { provider: 'typesafe', id: 'jev-latest', api: 'typesafe-system-one', baseUrl: PROXY, apiKey: TOKEN } }) });
     expect(setup.auto).toMatchObject({ provider: 'otterflo', id: 'auto', thinkingLevels: ['high'] });
-    expect(setup.providers.map((registration) => registration.name)).toEqual(['anthropic', 'otterflo-google', 'typesafe']);
+    expect(setup.providers.map((registration) => registration.name)).toEqual(['anthropic', 'google', 'typesafe']);
   });
 });

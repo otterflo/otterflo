@@ -7,7 +7,7 @@ import { assistant, registry, routingFile, user } from './fixtures.js';
 const JEV = { provider: 'typesafe', id: 'jev-latest', api: 'typesafe-system-one', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x' };
 const sonnet: RoutedModel = { provider: 'anthropic', id: 'claude-sonnet-5-5' };
 const opus: RoutedModel = { provider: 'anthropic', id: 'claude-opus-5-5' };
-const carbon: RoutedModel = { provider: 'otterflo-google', id: 'gemini-4-carbon' };
+const carbon: RoutedModel = { provider: 'google', id: 'gemini-4-carbon' };
 
 const ask = (content: unknown, extra: Partial<RouteRequest> = {}): RouteRequest => ({ reason: 'user', messages: [user(content)], ...extra });
 
@@ -75,6 +75,25 @@ describe('a message from a person', () => {
     expect(await auto.route(ask('Hi there, quick one'), { modelRegistry: failing })).toMatchObject({ state: { class: 'quick', by: 'heuristic' } });
   });
 
+  it("points the decision model's provider at the proxy once, before its first call", async () => {
+    const calls: string[] = [];
+    const registerProvider = vi.fn((name: string) => calls.push(`register ${name}`));
+    const classify = vi.fn(async () => {
+      calls.push('classify');
+      return { stopReason: 'stop', answers: { work: { type: 'choice', choice: 'writing', probabilities: { writing: 0.8 } } } };
+    });
+    const auto = createRouter(routingFile({ classifier: JEV }), 'medium')!;
+    const modelRegistry = registry({ classify, registerProvider });
+    await auto.route(ask('Draft the notes'), { modelRegistry });
+    await auto.route(ask('And the follow-up'), { modelRegistry });
+    expect(calls).toEqual(['register typesafe', 'classify', 'classify']);
+    expect(registerProvider).toHaveBeenCalledWith('typesafe', { baseUrl: 'http://proxy/v1', apiKey: 'ofp_x' });
+    // Without a decision model, nothing is registered.
+    const plain = vi.fn();
+    await createRouter(routingFile(), 'medium')!.route(ask('Draft the notes'), { modelRegistry: registry({ registerProvider: plain }) });
+    expect(plain).not.toHaveBeenCalled();
+  });
+
   it('returns no new state when the class is the same', async () => {
     const auto = createRouter(routingFile(), 'medium')!;
     const route = await auto.route(ask('Hello again', { state: { class: 'quick', by: 'heuristic' } }), { modelRegistry: registry() });
@@ -84,7 +103,7 @@ describe('a message from a person', () => {
   it('skips a candidate the registry lacks, then the default', async () => {
     const lacking = registry();
     const find = lacking.find;
-    lacking.find = (provider, id) => (provider === 'otterflo-google' ? undefined : find(provider, id));
+    lacking.find = (provider, id) => (provider === 'google' ? undefined : find(provider, id));
     const auto = createRouter(routingFile(), 'medium')!;
     expect((await auto.route(ask('Analyze the churn numbers in the spreadsheet'), { modelRegistry: lacking })).model).toEqual(sonnet);
     const empty = { find: () => undefined };

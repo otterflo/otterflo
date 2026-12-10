@@ -39,7 +39,7 @@ export function routingFile(overrides: Record<string, unknown> = {}): Record<str
 
 /** Pi's registry over the routed models, as the session registers them (providerIdOf). */
 export function registry(extra: Partial<RouterRegistry> = {}): RouterRegistry & { found: string[] } {
-  const known = new Set(['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'otterflo-google/gemini-4-carbon']);
+  const known = new Set(['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'google/gemini-4-carbon']);
   const found: string[] = [];
   return {
     found,

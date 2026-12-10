@@ -1,20 +1,31 @@
 // The physical models Auto routes to, as Pi providers (contracts/model-routing.md, "In the
 // agent"). Pi's router may only return models of its catalog whose provider has credentials, so
 // the session registers these before the virtual model. Every one calls the run's model proxy
-// with the run's token:
+// with the run's token, under its own provider's id (`anthropic`, `google`…), as the session
+// registers the run's own model:
 // - Anthropic and OpenAI: Pi's own providers, redirected to the proxy. Their catalog (context
 //   windows, output limits, thinking levels, compatibility) stays Pi's.
-// - Google, Mistral and OpenAI-compatible: the proxy speaks OpenAI Chat Completions to them, so each
-//   is a provider of its own (`otterflo-<provider>`) on Pi's `openai-completions` API, with the
-//   routed models and the facts below.
+// - Google, Mistral and OpenAI-compatible: the proxy speaks OpenAI Chat Completions to them, so
+//   each is registered on Pi's `openai-completions` API with the routed models and the facts below.
 import type { RouteCandidate, RunRouting, ThinkingLevel } from './types.js';
 
 /** Pi's own providers the proxy serves with their native APIs: redirected, not replaced. */
 const NATIVE = new Set(['anthropic', 'openai']);
 
-/** The Pi provider a candidate is registered under. */
+/** The Pi provider a candidate is registered under: its own provider's id. */
 export function providerIdOf(candidate: Pick<RouteCandidate, 'provider'>): string {
-  return NATIVE.has(candidate.provider) ? candidate.provider : `otterflo-${candidate.provider}`;
+  return candidate.provider;
+}
+
+/**
+ * A literal for Pi's config values, which read a dollar sign as the start of an environment
+ * variable and a leading exclamation mark as a command: each dollar sign is doubled, and a leading
+ * exclamation mark gets a dollar sign before it. Proxy tokens have neither, but a key is never
+ * left to chance.
+ */
+export function literalValue(value: string): string {
+  const escaped = value.split('$').join('$$');
+  return escaped.startsWith('!') ? `$${escaped}` : escaped;
 }
 
 /**
@@ -80,12 +91,9 @@ export function routingProviders(routing: RunRouting): ProviderRegistration[] {
   const registrations: ProviderRegistration[] = [];
   for (const [provider, models] of modelsByProvider(routing)) {
     const first = models[0]!;
-    if (provider === 'anthropic') {
-      registrations.push({ name: 'anthropic', config: { baseUrl: root(first.baseUrl), apiKey: first.apiKey } });
-      continue;
-    }
-    if (provider === 'openai') {
-      registrations.push({ name: 'openai', config: { baseUrl: first.baseUrl, apiKey: first.apiKey } });
+    if (NATIVE.has(provider)) {
+      // Anthropic's SDK adds /v1 itself.
+      registrations.push({ name: provider, config: { baseUrl: provider === 'anthropic' ? root(first.baseUrl) : first.baseUrl, apiKey: literalValue(first.apiKey) } });
       continue;
     }
     registrations.push({
@@ -93,7 +101,7 @@ export function routingProviders(routing: RunRouting): ProviderRegistration[] {
       config: {
         name: `${provider} through Otterflo`,
         baseUrl: first.baseUrl,
-        apiKey: first.apiKey,
+        apiKey: literalValue(first.apiKey),
         api: 'openai-completions',
         // The proxy's URL tells Pi nothing about the provider behind it: say what the proxy takes.
         compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, thinkingFormat: 'openai', maxTokensField: 'max_tokens' },
@@ -124,5 +132,5 @@ export function routingProviders(routing: RunRouting): ProviderRegistration[] {
 export function classifierProvider(routing: RunRouting): ProviderRegistration | null {
   const classifier = routing.classifier;
   if (!classifier) return null;
-  return { name: classifier.provider, config: { baseUrl: classifier.baseUrl, apiKey: classifier.apiKey } };
+  return { name: classifier.provider, config: { baseUrl: classifier.baseUrl, apiKey: literalValue(classifier.apiKey) } };
 }

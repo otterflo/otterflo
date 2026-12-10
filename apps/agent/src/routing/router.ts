@@ -6,7 +6,7 @@ import { classifyMessage } from './classifier.js';
 import { thinkingFor } from './effort.js';
 import { heuristicClass, latestUserMessage } from './heuristic.js';
 import { parseEffort, parseRouting } from './parse.js';
-import { providerIdOf } from './providers.js';
+import { classifierProvider, providerIdOf } from './providers.js';
 import {
   EFFORTS,
   type Effort,
@@ -106,6 +106,16 @@ export function createRouter<M extends RoutedModel = RoutedModel>(routingValue: 
     return registry;
   };
 
+  // The decision model's provider, pointed at the model proxy with the run's token before its
+  // first use (Pi's own `typesafe` provider keeps its catalog), so its calls never leave the proxy.
+  const redirect = classifierProvider(routing);
+  let redirected = false;
+  const pointClassifier = (registry: RouterRegistry<M>) => {
+    if (redirected || !redirect) return;
+    redirected = true;
+    registry.registerProvider?.(redirect.name, redirect.config);
+  };
+
   /** The first of `list` the registry knows, with its thinking level; else the default; else null. */
   const resolve = (registry: RouterRegistry<M>, list: readonly RouteCandidate[], skip?: RoutedModel): { model: M; candidate: RouteCandidate } | null => {
     for (const candidate of [...list, routing.default]) {
@@ -166,6 +176,7 @@ export function createRouter<M extends RoutedModel = RoutedModel>(routingValue: 
           // An image goes to a model that sees it, without asking the decision model.
           if (facts && facts.images > 0 && routing.classes.includes('vision')) state = { class: 'vision', by: 'heuristic' };
           if (!state && facts && routing.classifier) {
+            pointClassifier(registry);
             const found = await classifyMessage(registry, routing.classifier, facts, routing.classes, {
               signal: request.signal,
               timeoutMs: options.classifierTimeoutMs,

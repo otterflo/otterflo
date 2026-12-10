@@ -1,11 +1,16 @@
 // Effort and Auto in the built-in agent (contracts/model-routing.md, "In the agent").
 //
-// The session makes one call, `setupRouting(file)`, and then:
-// 1. registers each of `providers` (`registerProvider(name, config)`);
-// 2. registers `auto` when it isn't null (`registerVirtualModel(auto)`) and selects
-//    `otterflo/auto`; else it keeps `file.model`;
-// 3. selects `thinkingLevel`, and adds `systemPromptLines` to the system prompt.
-// `createRouter(file.routing, file.effort)` alone returns the same virtual model.
+// The session's hook (`router-hook.ts`) registers every model `routing` names under its own
+// provider's id, then `createRouter(file.routing, file.effort)` and registers the virtual model it
+// returns (null: no usable routing, so the run stays on `file.model`). The router points the
+// decision model's provider at the proxy itself, through the registry. Ultra's line,
+// `effortPromptLines(file.effort)`, goes in the system prompt of every run, on Auto or not.
+//
+// `setupRouting(file)` works the same out in one call for a session without that hook:
+// 1. register each of `providers` (`registerProvider(name, config)`);
+// 2. register `auto` when it isn't null (`registerVirtualModel(auto)`) and select `otterflo/auto`;
+//    else keep `file.model`;
+// 3. select `thinkingLevel`, and add `systemPromptLines` to the system prompt.
 import { effortPromptLines, thinkingFor } from './effort.js';
 import { parseEffort, parseRouting } from './parse.js';
 import { classifierProvider, type ProviderRegistration, routingProviders } from './providers.js';
