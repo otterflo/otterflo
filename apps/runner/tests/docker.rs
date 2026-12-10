@@ -951,7 +951,8 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
                 "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
                 "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "api": "anthropic", "baseUrl": "http://127.0.0.1:9/v1", "apiKey": "ofp_not-a-real-token", "fastId": null },
                 "mcpToolTimeoutMs": 360_000,
-                "sandbox": { "workspace": "/workspace", "scratch": "/home/agent/scratch" },
+                // A chat on Docker: no workspace files in /workspace, and nothing there saved.
+                "sandbox": { "workspace": "/workspace", "scratch": "/home/agent/scratch", "view": "none", "saved": "none" },
             })
         }),
         workspace_map: None,
