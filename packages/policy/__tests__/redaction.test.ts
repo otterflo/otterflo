@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_INPUT_BYTES, namesSecret, redactInput, SECRET_WORDS } from '../index.js';
+import { foldBudget, hidesValue, MAX_INPUT_BYTES, namesSecret, redactInput, SECRET_WORDS } from '../index.js';
 import { expandCase as expand, readCases } from '../cases.js';
 
-const { cases } = readCases('redaction');
+const { cases, budgets } = readCases('redaction');
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 describe('a tool input on a card or a step (cases/redaction.json)', () => {
@@ -12,6 +12,22 @@ describe('a tool input on a card or a step (cases/redaction.json)', () => {
     expect(bytes(output)).toBeLessThanOrEqual(MAX_INPUT_BYTES);
     // What the runner and the agent send, the API redacts again on its way in: nothing changes.
     expect(redactInput(output)).toEqual(output);
+  });
+});
+
+describe('the folding budget, one per input (cases/redaction.json, budgets)', () => {
+  it.each(budgets.map((each) => [each.name, each] as const))('%s', (_name, each) => {
+    const budget = foldBudget(each.budget);
+    expect(each.keys.map(([key, value]) => hidesValue(expand(key) as string, expand(value), budget))).toEqual(each.hidden);
+  });
+
+  it('keeps a hostile input cheap: keys that fold 18 times over stop at the budget', () => {
+    // 2,400 keys of about 4,000 ligatures each, 9.6 MB of JSON: folded whole, 170 million characters.
+    const input = Array.from({ length: 12 }, (_, group) => Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`${'\ufdfa'.repeat(3990)}${group}_${i}`, 1])));
+    const started = performance.now();
+    const output = redactInput(input);
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(output).toEqual({ note: 'The input was too large to show.', inputTruncated: true });
   });
 });
 

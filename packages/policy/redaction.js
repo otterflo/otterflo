@@ -20,7 +20,7 @@ export const MAX_INPUT_KEYS = 200;
  */
 export const MAX_INPUT_DEPTH = 32;
 /**
- * Words that name a secret anywhere in a key, once it is folded (`foldKey`) and its separators are
+ * Words that name a secret anywhere in a key, once it is folded (`secretKind`) and all but its letters and digits are
  * gone: `accessToken`, `db_password`, `x-api-key`, `apiKeys` and `CLIENT_SECRET` all hold one.
  */
 export const SECRET_WORDS = Object.freeze([
@@ -42,8 +42,34 @@ export const ORDINARY_WORDS = Object.freeze(['tokenization', 'tokenized', 'token
 export const PASS_WORDS = Object.freeze(['bypass', 'compass', 'encompass', 'overpass', 'underpass', 'surpass', 'trespass']);
 /** A key longer than this, before or after folding, has its value removed unread: nothing past it goes unchecked. */
 export const MAX_KEY_CHARS = 4096;
-/** How much of a key is split into words for the `pass` rule. */
-export const MAX_WORD_CHARS = 256;
+/**
+ * The most characters folding may make for one input, all its keys together. Once spent, every key
+ * not yet read has its value removed unread, so a hostile input costs at most this much folding.
+ */
+export const FOLD_BUDGET = 2_000_000;
+/**
+ * Words that make `token` a number of tokens when they stand next to it (`max_token`,
+ * `token_count`); `tokens` alone reads so too (`input_tokens`). Only such a key keeps a number or a
+ * boolean under it.
+ */
+export const COUNT_WORDS = Object.freeze([
+  'max',
+  'min',
+  'num',
+  'count',
+  'total',
+  'used',
+  'usage',
+  'limit',
+  'budget',
+  'remaining',
+  'input',
+  'output',
+  'prompt',
+  'completion',
+  'cached',
+  'reasoning',
+]);
 /** What a secret's value becomes. */
 export const REMOVED = '[removed]';
 /** What an input becomes when even its shortest form is over MAX_INPUT_BYTES. */
@@ -54,48 +80,23 @@ const BASE64_KEY = 'contentBase64';
 const FLAG = 'inputTruncated';
 const CUT = '…';
 const MIB = 1024 * 1024;
-const INVISIBLE = /[\u00AD\u200B\u200C\u200D\u2060\uFEFF]/g;
-const SEPARATORS = /[ _.\-\u00AD\u200B\u200C\u200D\u2060\uFEFF]/g;
-const MARKS = /\p{M}/gu;
-
-/**
- * A key as the secret rule reads it: compatibility-decomposed (NFKD, so fullwidth letters, `ſ` and
- * accented letters come apart), lowered with Unicode's rules, and without combining marks
- * (\p{M}): `ＰＡＳＳＷＯＲＤ`, `paſsword`, `pásswörd` and `CREDENTİAL` are plain letters.
- */
-export function foldKey(text) {
-  return text.normalize('NFKD').toLowerCase().replace(MARKS, '');
-}
-
-/** Whether `text` holds more than `max` characters (code points), read only as far as it takes. */
-function longerThan(text, max) {
-  if (text.length <= max) return false;
-  if (text.length > max * 2) return true;
-  let count = 0;
-  for (const _character of text) if (++count > max) return true;
-  return false;
-}
-
-/** The first `max` characters of `text`, read only as far as it takes. */
-function firstCharacters(text, max) {
-  if (text.length <= max) return text;
-  let out = '';
-  let count = 0;
-  for (const character of text) {
-    if (count++ === max) break;
-    out += character;
-  }
-  return out;
-}
-
+const MARK = /\p{M}/u;
+const LETTER_OR_DIGIT = /[\p{Alphabetic}\p{N}]/u;
 const UPPERCASE = /\p{Uppercase}/u;
 const LOWERCASE = /\p{Lowercase}/u;
 const NUMBER = /\p{N}/u;
 const ALPHABETIC = /\p{Alphabetic}/u;
+/** Format characters no one sees in a key: they never split it into words. */
+const INVISIBLE = /^[­͏؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿]$/;
+const SECRET = new Set(SECRET_WORDS);
+const COUNT = new Set(COUNT_WORDS);
+const PASS = new Set(PASS_WORDS);
+/** Where a word of the rule can start: the first letters of the secret and ordinary words. */
+const STARTS = new Set([...SECRET_WORDS, ...ORDINARY_WORDS].map((word) => word[0]));
 
 /**
- * A character's kind for splitting a key: `U` uppercase, `L` lowercase, `D` a digit or other number,
- * `A` another letter, `S` anything else, which separates. The Unicode properties Rust's
+ * A character's kind for splitting a key into words: `U` uppercase, `L` lowercase, `D` a digit or
+ * other number, `A` another letter, `S` anything else. The Unicode properties Rust's
  * `is_uppercase`, `is_lowercase`, `is_numeric` and `is_alphabetic` read, in that order.
  */
 function kindOf(character) {
@@ -114,54 +115,128 @@ function kindOf(character) {
 }
 
 /**
- * A key's words, each folded (`foldKey`): its runs of letters and digits, split again before an
- * uppercase letter after a lowercase one (`userPass`), before the last of a run of uppercase
- * letters followed by a lowercase one (`DBPass`: DB, Pass), and between digits and letters
- * (`pass2`: pass, 2).
+ * One character folded, as the rule reads keys: compatibility-decomposed (NFKD, so fullwidth letters,
+ * `ſ` and accented letters come apart), each part lowered with Unicode's rules, combining marks
+ * dropped (`İ` is `i`). Character by character, so folding can stop at any point.
  */
-export function keyWords(key) {
-  const characters = Array.from(key);
-  const kinds = characters.map(kindOf);
-  const words = [];
-  let word = '';
-  const endWord = () => {
-    if (word) words.push(foldKey(word));
-    word = '';
-  };
-  for (let i = 0; i < characters.length; i++) {
-    const kind = kinds[i];
-    if (kind === 'S') {
-      endWord();
-      continue;
-    }
-    const before = kinds[i - 1];
-    const after = kinds[i + 1];
-    if (word && ((before === 'L' && kind === 'U') || (before === 'U' && kind === 'U' && after === 'L') || (before === 'D') !== (kind === 'D'))) endWord();
-    word += characters[i];
+function foldCharacter(character) {
+  const code = character.codePointAt(0);
+  if (code < 0x80) return [code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 32) : character];
+  const out = [];
+  for (const part of character.normalize('NFKD')) {
+    for (const lowered of part.toLowerCase()) if (!MARK.test(lowered)) out.push(lowered);
   }
-  endWord();
-  return words;
+  return out;
+}
+
+const isLetterOrDigit = (character) => {
+  const code = character.codePointAt(0);
+  if (code < 0x80) return (code >= 0x61 && code <= 0x7a) || (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a);
+  return LETTER_OR_DIGIT.test(character);
+};
+
+/** Whether `text` holds more than `max` characters (code points), read only as far as it takes. */
+function longerThan(text, max) {
+  if (text.length <= max) return false;
+  if (text.length > max * 2) return true;
+  let count = 0;
+  for (const _character of text) if (++count > max) return true;
+  return false;
+}
+
+/** A fresh budget for one input: FOLD_BUDGET characters of folding. */
+export function foldBudget(left = FOLD_BUDGET) {
+  return { left };
 }
 
 /**
- * How a key names a secret: `secret`, `token` when `token` is all it holds, or null. A key holds a
- * secret word anywhere once folded and rid of separators (`_ - .`, spaces, soft hyphens and
- * zero-width characters), ordinary words aside (`ORDINARY_WORDS`). `pass` counts only as a word of
- * its own among the first MAX_WORD_CHARS characters' words, or as the end of one (`userpass`) that
- * isn't an ordinary word (`PASS_WORDS`). A key longer than MAX_KEY_CHARS, before or after folding,
- * is a secret unread.
+ * How a key names a secret, read in one pass, at most FOLD_BUDGET characters of folding per input
+ * (`budget`, shared by its keys): `secret`; `count` (`token` is its only secret word and it reads
+ * as a number of tokens); `token` (`token` is its only secret word); or null.
+ *
+ * - The key is folded one character at a time, as `foldCharacter` folds them. A key longer than
+ *   MAX_KEY_CHARS, before or after folding, or one met once the budget is spent, is a secret unread.
+ * - Its letters and digits, all else dropped (`_ - . : /`, spaces, dashes, format characters),
+ *   hold a secret word anywhere (`SECRET_WORDS`), ordinary words aside (`ORDINARY_WORDS`). One
+ *   scan reads them: at each place an ordinary word is passed over whole, else every secret word
+ *   starting there counts.
+ * - Its words split at what isn't a letter or digit (format characters and marks aside), before an
+ *   uppercase letter after a lowercase one (`userPass`), before the last of a run of uppercase
+ *   letters followed by a lowercase one (`DBPass`), and between digits and letters (`pass2`). A
+ *   word that is or ends in `pass` is a secret, the words of `PASS_WORDS` aside.
  */
-export function secretKind(key) {
-  if (longerThan(key, MAX_KEY_CHARS)) return 'secret';
-  const folded = foldKey(key).replace(SEPARATORS, '');
-  if (longerThan(folded, MAX_KEY_CHARS)) return 'secret';
-  let plain = folded;
-  for (const word of ORDINARY_WORDS) plain = plain.replaceAll(word, '|');
-  const found = SECRET_WORDS.filter((word) => plain.includes(word));
-  if (found.some((word) => word !== 'token')) return 'secret';
-  const words = keyWords(firstCharacters(key, MAX_WORD_CHARS).replace(INVISIBLE, ''));
-  if (words.some((word) => word === 'pass' || (word.endsWith('pass') && !PASS_WORDS.includes(word)))) return 'secret';
-  return found.length ? 'token' : null;
+export function secretKind(key, budget = foldBudget()) {
+  if (budget.left <= 0 || longerThan(key, MAX_KEY_CHARS)) return 'secret';
+  let letters = '';
+  let made = 0;
+  const words = [];
+  let word = '';
+  let before = null;
+  let pass = false;
+  const endWord = () => {
+    if (!word) return;
+    words.push(word);
+    if (word === 'pass' || (word.endsWith('pass') && !PASS.has(word))) pass = true;
+    word = '';
+  };
+  const characterAt = (i) => (i < key.length ? String.fromCodePoint(key.codePointAt(i)) : null);
+  let next = characterAt(0);
+  let nextKind = next === null ? 'S' : kindOf(next);
+  for (let i = 0; next !== null; ) {
+    const character = next;
+    const kindHere = nextKind;
+    i += character.length;
+    next = characterAt(i);
+    nextKind = next === null ? 'S' : kindOf(next);
+    const code = character.charCodeAt(0);
+    // ASCII folds to itself, lowered: no arrays for the common case.
+    const folded = code < 0x80 ? null : foldCharacter(character);
+    const count = folded === null ? 1 : folded.length;
+    made += count;
+    budget.left -= count;
+    if (budget.left < 0) {
+      budget.left = 0;
+      return 'secret';
+    }
+    if (made > MAX_KEY_CHARS) return 'secret';
+    const kept = folded === null ? (kindHere === 'S' ? '' : kindHere === 'U' ? String.fromCharCode(code + 32) : character) : folded.filter(isLetterOrDigit).join('');
+    if (!kept) {
+      // A mark or a format character joins what is either side of it; anything else separates.
+      if (count && !INVISIBLE.test(character)) {
+        endWord();
+        before = null;
+      }
+      continue;
+    }
+    const kind = kindHere === 'S' ? 'A' : kindHere;
+    if (word && ((before === 'L' && kind === 'U') || (before === 'U' && kind === 'U' && nextKind === 'L') || (before === 'D') !== (kind === 'D'))) endWord();
+    word += kept;
+    letters += kept;
+    before = kind;
+  }
+  endWord();
+  if (pass) return 'secret';
+  let token = false;
+  for (let i = 0; i < letters.length; ) {
+    if (!STARTS.has(letters[i])) {
+      i++;
+      continue;
+    }
+    const ordinary = ORDINARY_WORDS.find((word) => letters.startsWith(word, i));
+    if (ordinary) {
+      i += ordinary.length;
+      continue;
+    }
+    for (const word of SECRET) {
+      if (!letters.startsWith(word, i)) continue;
+      if (word !== 'token') return 'secret';
+      token = true;
+    }
+    i++;
+  }
+  if (!token) return null;
+  const counted = words.some((word, i) => word === 'tokens' || (word === 'token' && (COUNT.has(words[i - 1]) || COUNT.has(words[i + 1]))));
+  return counted ? 'count' : 'token';
 }
 
 /** Whether a key names a secret, `token` alone included. */
@@ -170,12 +245,14 @@ export function namesSecret(key) {
 }
 
 /**
- * Whether the value under `key` is removed. A key whose only secret word is `token` keeps a number
- * or a boolean (`max_tokens: 4096`, `tokens_used: 3`): those count tokens. Any other value goes.
+ * Whether the value under `key` is removed. A key whose only secret word is `token` and that reads
+ * as a number of tokens (`max_tokens`, `token_count`, `input_tokens`) keeps a number or a boolean
+ * under it; any other value goes, and so does any value under any other secret-named key.
  */
-export function hidesValue(key, value) {
-  const kind = secretKind(key);
-  return kind === 'secret' || (kind === 'token' && typeof value !== 'number' && typeof value !== 'boolean');
+export function hidesValue(key, value, budget = foldBudget()) {
+  const kind = secretKind(key, budget);
+  if (kind === null) return false;
+  return !(kind === 'count' && (typeof value === 'number' || typeof value === 'boolean'));
 }
 
 /** "48 KB", "3.0 MB", "12 MB": halves round up, in whole numbers, so both languages agree. */
@@ -292,14 +369,22 @@ function prepare(value, depth, shape) {
     if (value.length > MAX_INPUT_ITEMS) shape.cut = true;
     return { list: value.slice(0, MAX_INPUT_ITEMS).map((item) => prepare(item, depth + 1, shape)) };
   }
-  return {
-    object: keptEntries(value, shape).map(([key, item]) => {
-      if (hidesValue(key, item)) return [key, { fixed: REMOVED }];
-      // A file deeper than the input's own (withFileShown): its size, never its bytes, so a card for one is never cut.
-      const size = key === BASE64_KEY && depth > 0 && typeof item === 'string' ? base64Size(item) : -1;
-      return [key, size >= 0 ? { fixed: `[a binary file of ${sizeWords(size)}]` } : prepare(item, depth + 1, shape)];
-    }),
-  };
+  const entries = keptEntries(value, shape);
+  // Keys are read in code point order, depth first, so the folding budget runs out at the same key
+  // in every language. The card keeps the object's own order.
+  const order = entries.map((_entry, i) => i).sort((a, b) => compareCodePoints(entries[a][0], entries[b][0]));
+  const nodes = new Array(entries.length);
+  for (const i of order) {
+    const [key, item] = entries[i];
+    if (hidesValue(key, item, shape.budget)) {
+      nodes[i] = [key, { fixed: REMOVED }];
+      continue;
+    }
+    // A file deeper than the input's own (withFileShown): its size, never its bytes, so a card for one is never cut.
+    const size = key === BASE64_KEY && depth > 0 && typeof item === 'string' ? base64Size(item) : -1;
+    nodes[i] = [key, size >= 0 ? { fixed: `[a binary file of ${sizeWords(size)}]` } : prepare(item, depth + 1, shape)];
+  }
+  return { object: nodes };
 }
 
 /** A prepared value with every string at most `limit` characters. Notes in `state` when one was cut. */
@@ -326,7 +411,7 @@ function cutTo(node, limit, state) {
 export function redactInput(given) {
   const object = given === undefined || given === null ? {} : typeof given === 'object' && !Array.isArray(given) ? given : { value: given };
   // Keys as they are stored, before anything reads them, so a second pass reads the same keys.
-  const shape = { cut: false };
+  const shape = { cut: false, budget: foldBudget() };
   let input = Object.fromEntries(safeEntries(object, shape));
   if (Object.hasOwn(input, FLAG) && input[FLAG] === true) {
     shape.cut = true;

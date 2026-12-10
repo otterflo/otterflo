@@ -779,9 +779,10 @@ impl Callbacks for Segment {
     }
 }
 
-/// A card's input as the event carries it: the run's secrets masked in the input as it came, then
-/// cut to a card's 64 KiB (`otterflo_policy::redact_input`), so no secret is cut in two and left
-/// half shown. The event masks it again.
+/// A card's input as the event carries it, the one place a card's input is redacted: the run's
+/// secrets masked in the input as it came, then secret-named keys removed and cut to a card's
+/// 64 KiB (`otterflo_policy::redact_input`), so no secret is cut in two and left half shown. The
+/// event masks it again.
 pub(crate) fn card_input(
     run_id: &str,
     input: &serde_json::Value,

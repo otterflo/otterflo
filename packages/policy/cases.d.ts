@@ -15,7 +15,15 @@ export interface CredentialCases {
 }
 
 /** A case file as written, its generators unexpanded. */
-export function readCases(name: 'redaction'): { about: string; cases: RedactionCase[] };
+/** Keys read one after another with one folding budget, as an input's keys are. */
+export interface BudgetCase {
+  name: string;
+  budget: number;
+  keys: Array<[unknown, unknown]>;
+  hidden: boolean[];
+}
+
+export function readCases(name: 'redaction'): { about: string; cases: RedactionCase[]; budgets: BudgetCase[] };
 export function readCases(name: 'credentials'): CredentialCases & { about: string };
 /** `value` with every generator (`$repeat`, `$base64`, `$nest`, …) expanded. */
 export function expandCase(value: unknown): unknown;

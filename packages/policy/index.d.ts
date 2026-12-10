@@ -30,23 +30,30 @@ export const ORDINARY_WORDS: readonly string[];
 export const PASS_WORDS: readonly string[];
 /** A key longer than this (4096 characters), before or after folding, has its value removed unread. */
 export const MAX_KEY_CHARS: number;
-/** How much of a key (256 characters) is split into words for the `pass` rule. */
-export const MAX_WORD_CHARS: number;
+/** The most characters folding may make for one input (2,000,000); past it, keys are hidden unread. */
+export const FOLD_BUDGET: number;
+/** Words that make `token` beside them a number of tokens (`max_token`, `token_count`). */
+export const COUNT_WORDS: readonly string[];
 /** What a secret's value becomes: "[removed]". */
 export const REMOVED: string;
 /** The note an input too large to show at all becomes. */
 export const TOO_LARGE_NOTE: string;
 
-/** A key folded: NFKD, lowered with Unicode's rules, combining marks dropped. */
-export function foldKey(key: string): string;
-/** A key's words (runs of letters and digits, split again at camelCase, acronyms and digits), each folded. */
-export function keyWords(key: string): string[];
-/** How a key names a secret: `secret`, `token` when that is its only secret word, or null. */
-export function secretKind(key: string): 'secret' | 'token' | null;
+/** Folding left for one input; `secretKind` and `hidesValue` spend it. */
+export interface FoldBudget {
+  left: number;
+}
+/** A fresh budget: FOLD_BUDGET characters, or `left`. */
+export function foldBudget(left?: number): FoldBudget;
+/**
+ * How a key names a secret: `secret`; `count` (`token` is its only secret word and it reads as a
+ * number of tokens); `token` (`token` is its only secret word); or null. Spends `budget`.
+ */
+export function secretKind(key: string, budget?: FoldBudget): 'secret' | 'count' | 'token' | null;
 /** Whether a key names a secret, `token` alone included. */
 export function namesSecret(key: string): boolean;
-/** Whether the value under `key` is removed: a `token`-only key keeps a number or a boolean. */
-export function hidesValue(key: string, value: unknown): boolean;
+/** Whether the value under `key` is removed: only a `count` key keeps a number or a boolean. */
+export function hidesValue(key: string, value: unknown, budget?: FoldBudget): boolean;
 /**
  * A copy of a tool's input that is safe to show and store: secret-named keys' values removed, a
  * file sent as base64 shown as text or summed up, and as much of the rest as fits in

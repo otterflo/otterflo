@@ -16,15 +16,15 @@ export {
 } from './credentials.js';
 export {
   binarySummary,
-  foldKey,
+  COUNT_WORDS,
+  FOLD_BUDGET,
+  foldBudget,
   hidesValue,
-  keyWords,
   MAX_INPUT_BYTES,
   MAX_INPUT_DEPTH,
   MAX_INPUT_ITEMS,
   MAX_INPUT_KEYS,
   MAX_KEY_CHARS,
-  MAX_WORD_CHARS,
   namesSecret,
   ORDINARY_WORDS,
   PASS_WORDS,

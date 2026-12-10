@@ -10,8 +10,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 /// The most of a tool's input a card keeps: UTF-8 bytes of compact JSON.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024;
@@ -62,8 +61,30 @@ pub const PASS_WORDS: [&str; 7] = [
 /// A key longer than this, before or after folding, has its value removed unread: nothing past it
 /// goes unchecked.
 pub const MAX_KEY_CHARS: usize = 4096;
-/// How much of a key is split into words for the `pass` rule.
-pub const MAX_WORD_CHARS: usize = 256;
+/// The most characters folding may make for one input, all its keys together. Once spent, every
+/// key not yet read has its value removed unread, so a hostile input costs at most this much folding.
+pub const FOLD_BUDGET: usize = 2_000_000;
+/// Words that make `token` a number of tokens when they stand next to it (`max_token`,
+/// `token_count`); `tokens` alone reads so too (`input_tokens`). Only such a key keeps a number or a
+/// boolean under it.
+pub const COUNT_WORDS: [&str; 16] = [
+    "max",
+    "min",
+    "num",
+    "count",
+    "total",
+    "used",
+    "usage",
+    "limit",
+    "budget",
+    "remaining",
+    "input",
+    "output",
+    "prompt",
+    "completion",
+    "cached",
+    "reasoning",
+];
 /// What a secret's value becomes.
 pub const REMOVED: &str = "[removed]";
 /// What an input becomes when even its shortest form is over MAX_INPUT_BYTES.
@@ -112,29 +133,34 @@ fn kind_of(c: char) -> Kind {
     }
 }
 
-/// Soft hyphens and zero-width characters, which no one sees in a key.
+/// Format characters no one sees in a key: they never split it into words.
 fn is_invisible(c: char) -> bool {
     matches!(
         c,
-        '\u{AD}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}'
+        '\u{AD}'
+            | '\u{34F}'
+            | '\u{61C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
     )
 }
 
-/// What joins a key's words: `_`, `-`, `.`, a space, and the invisible characters.
-fn is_separator(c: char) -> bool {
-    matches!(c, ' ' | '_' | '-' | '.') || is_invisible(c)
-}
-
-/// A key as the secret rule reads it: compatibility-decomposed (NFKD, so fullwidth letters, `ſ` and
-/// accented letters come apart), lowered with Unicode's rules, and without combining marks
-/// (General_Category=Mark): `ＰＡＳＳＷＯＲＤ`, `paſsword`, `pásswörd` and `CREDENTİAL` are plain letters.
-pub fn fold_key(text: &str) -> String {
-    text.nfkd()
-        .collect::<String>()
-        .to_lowercase()
-        .chars()
-        .filter(|c| !is_combining_mark(*c))
-        .collect()
+/// One character folded, as the rule reads keys: compatibility-decomposed (NFKD, so fullwidth
+/// letters, `ſ` and accented letters come apart), each part lowered with Unicode's rules, combining
+/// marks dropped (`İ` is `i`). Character by character, so folding can stop at any point.
+fn fold_character(c: char, out: &mut Vec<char>) {
+    out.clear();
+    decompose_compatible(c, |part| {
+        for lowered in part.to_lowercase() {
+            if !is_combining_mark(lowered) {
+                out.push(lowered);
+            }
+        }
+    });
 }
 
 /// Whether `text` holds more than `max` characters, read only as far as it takes.
@@ -142,90 +168,158 @@ fn longer_than(text: &str, max: usize) -> bool {
     text.len() > max && text.chars().nth(max).is_some()
 }
 
-/// A key's words, each folded (`fold_key`): its runs of letters and digits, split again before an
-/// uppercase letter after a lowercase one (`userPass`), before the last of a run of uppercase
-/// letters followed by a lowercase one (`DBPass`: DB, Pass), and between digits and letters
-/// (`pass2`: pass, 2).
-pub fn key_words(key: &str) -> Vec<String> {
-    let chars: Vec<char> = key.chars().collect();
-    let kinds: Vec<Kind> = chars.iter().map(|c| kind_of(*c)).collect();
-    let mut words = Vec::new();
-    let mut word = String::new();
-    for (i, c) in chars.iter().enumerate() {
-        let kind = kinds[i];
-        if kind == Kind::Other {
-            if !word.is_empty() {
-                words.push(fold_key(&word));
-                word.clear();
-            }
-            continue;
-        }
-        let before = i.checked_sub(1).map(|j| kinds[j]);
-        let after = kinds.get(i + 1).copied();
-        let splits = (before == Some(Kind::Lower) && kind == Kind::Upper)
-            || (before == Some(Kind::Upper) && kind == Kind::Upper && after == Some(Kind::Lower))
-            || ((before == Some(Kind::Digit)) != (kind == Kind::Digit));
-        if !word.is_empty() && splits {
-            words.push(fold_key(&word));
-            word.clear();
-        }
-        word.push(*c);
-    }
-    if !word.is_empty() {
-        words.push(fold_key(&word));
-    }
-    words
-}
-
 /// How a key names a secret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecretKind {
     /// A secret: its value is removed, whatever it holds.
     Secret,
-    /// `token` is all it holds: a number or a boolean under it counts tokens and stays.
+    /// `token` is its only secret word and it reads as a number of tokens (`max_tokens`,
+    /// `token_count`, `input_tokens`): a number or a boolean under it stays.
+    Count,
+    /// `token` is its only secret word: its value is removed.
     Token,
 }
 
-/// How a key names a secret, if it does. A key holds a secret word anywhere once folded and rid of
-/// separators (`_ - .`, spaces, soft hyphens and zero-width characters), ordinary words aside
-/// (`ORDINARY_WORDS`). `pass` counts only as a word of its own among the first MAX_WORD_CHARS
-/// characters' words, or as the end of one (`userpass`) that isn't an ordinary word
-/// (`PASS_WORDS`). A key longer than MAX_KEY_CHARS, before or after folding, is a secret unread.
-pub fn secret_kind(key: &str) -> Option<SecretKind> {
-    if longer_than(key, MAX_KEY_CHARS) {
+/// A word that is or ends in `pass` and isn't an ordinary word.
+fn is_pass_word(word: &str) -> bool {
+    word == "pass" || (word.ends_with("pass") && !PASS_WORDS.contains(&word))
+}
+
+/// How a key names a secret, read in one pass with at most `budget` characters of folding left for
+/// its input (shared by the input's keys); see `packages/policy/README.md`.
+///
+/// - The key is folded one character at a time (`fold_character`). A key longer than
+///   MAX_KEY_CHARS, before or after folding, or one met once the budget is spent, is a secret
+///   unread.
+/// - Its letters and digits, all else dropped (`_ - . : /`, spaces, dashes, format characters),
+///   hold a secret word anywhere (`SECRET_WORDS`), ordinary words aside (`ORDINARY_WORDS`). One
+///   scan reads them: at each place an ordinary word is passed over whole, else every secret word
+///   starting there counts.
+/// - Its words split at what isn't a letter or digit (format characters and marks aside), before an
+///   uppercase letter after a lowercase one (`userPass`), before the last of a run of uppercase
+///   letters followed by a lowercase one (`DBPass`), and between digits and letters (`pass2`). A
+///   word that is or ends in `pass` is a secret, the words of `PASS_WORDS` aside.
+pub fn secret_kind_within(key: &str, budget: &mut usize) -> Option<SecretKind> {
+    if *budget == 0 || longer_than(key, MAX_KEY_CHARS) {
         return Some(SecretKind::Secret);
     }
-    let folded: String = fold_key(key)
-        .chars()
-        .filter(|c| !is_separator(*c))
-        .collect();
-    if longer_than(&folded, MAX_KEY_CHARS) {
-        return Some(SecretKind::Secret);
+    let chars: Vec<char> = key.chars().collect();
+    let kinds: Vec<Kind> = chars.iter().map(|c| kind_of(*c)).collect();
+    let mut letters = String::new();
+    let mut made = 0usize;
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut before: Option<Kind> = None;
+    let mut pass = false;
+    let mut folded: Vec<char> = Vec::new();
+    let mut kept = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let here = kinds[i];
+        kept.clear();
+        let count = if c.is_ascii() {
+            if here != Kind::Other {
+                kept.push(c.to_ascii_lowercase());
+            }
+            1
+        } else {
+            fold_character(c, &mut folded);
+            kept.extend(
+                folded
+                    .iter()
+                    .filter(|f| f.is_alphabetic() || f.is_numeric()),
+            );
+            folded.len()
+        };
+        made += count;
+        if count > *budget {
+            *budget = 0;
+            return Some(SecretKind::Secret);
+        }
+        *budget -= count;
+        if made > MAX_KEY_CHARS {
+            return Some(SecretKind::Secret);
+        }
+        if kept.is_empty() {
+            // A mark or a format character joins what is either side of it; anything else separates.
+            if count > 0 && !is_invisible(c) {
+                if !word.is_empty() {
+                    pass |= is_pass_word(&word);
+                    words.push(std::mem::take(&mut word));
+                }
+                before = None;
+            }
+            continue;
+        }
+        let kind = if here == Kind::Other {
+            Kind::Letter
+        } else {
+            here
+        };
+        let after = kinds.get(i + 1).copied().unwrap_or(Kind::Other);
+        let splits = (before == Some(Kind::Lower) && kind == Kind::Upper)
+            || (before == Some(Kind::Upper) && kind == Kind::Upper && after == Kind::Lower)
+            || ((before == Some(Kind::Digit)) != (kind == Kind::Digit));
+        if !word.is_empty() && splits {
+            pass |= is_pass_word(&word);
+            words.push(std::mem::take(&mut word));
+        }
+        word.push_str(&kept);
+        letters.push_str(&kept);
+        before = Some(kind);
     }
-    let mut plain = folded;
-    for word in ORDINARY_WORDS {
-        plain = plain.replace(word, "|");
+    if !word.is_empty() {
+        pass |= is_pass_word(&word);
+        words.push(word);
     }
-    let found: Vec<&str> = SECRET_WORDS
-        .iter()
-        .copied()
-        .filter(|word| plain.contains(word))
-        .collect();
-    if found.iter().any(|word| *word != "token") {
-        return Some(SecretKind::Secret);
-    }
-    let head: String = key
-        .chars()
-        .take(MAX_WORD_CHARS)
-        .filter(|c| !is_invisible(*c))
-        .collect();
-    let pass = key_words(&head).iter().any(|word| {
-        word == "pass" || (word.ends_with("pass") && !PASS_WORDS.contains(&word.as_str()))
-    });
     if pass {
         return Some(SecretKind::Secret);
     }
-    (!found.is_empty()).then_some(SecretKind::Token)
+    let bytes = letters.as_bytes();
+    let mut token = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if !matches!(bytes[i], b'p' | b't' | b's' | b'a' | b'c' | b'b') {
+            i += 1;
+            continue;
+        }
+        if let Some(ordinary) = ORDINARY_WORDS
+            .iter()
+            .find(|word| bytes[i..].starts_with(word.as_bytes()))
+        {
+            i += ordinary.len();
+            continue;
+        }
+        for word in SECRET_WORDS {
+            if bytes[i..].starts_with(word.as_bytes()) {
+                if word != "token" {
+                    return Some(SecretKind::Secret);
+                }
+                token = true;
+            }
+        }
+        i += 1;
+    }
+    if !token {
+        return None;
+    }
+    let counts = |at: Option<usize>| {
+        at.and_then(|at| words.get(at))
+            .is_some_and(|word| COUNT_WORDS.contains(&word.as_str()))
+    };
+    let counted = words.iter().enumerate().any(|(at, word)| {
+        word == "tokens" || (word == "token" && (counts(at.checked_sub(1)) || counts(Some(at + 1))))
+    });
+    Some(if counted {
+        SecretKind::Count
+    } else {
+        SecretKind::Token
+    })
+}
+
+/// How a key names a secret, with a budget of its own.
+pub fn secret_kind(key: &str) -> Option<SecretKind> {
+    let mut budget = FOLD_BUDGET;
+    secret_kind_within(key, &mut budget)
 }
 
 /// Whether a key names a secret, `token` alone included.
@@ -233,14 +327,21 @@ pub fn names_secret(key: &str) -> bool {
     secret_kind(key).is_some()
 }
 
-/// Whether the value under `key` is removed. A key whose only secret word is `token` keeps a number
-/// or a boolean (`max_tokens: 4096`, `tokens_used: 3`): those count tokens. Any other value goes.
-pub fn hides_value(key: &str, value: &Value) -> bool {
-    match secret_kind(key) {
-        Some(SecretKind::Secret) => true,
-        Some(SecretKind::Token) => !(value.is_number() || value.is_boolean()),
+/// Whether the value under `key` is removed, spending `budget`. A key whose only secret word is
+/// `token` and that reads as a number of tokens keeps a number or a boolean under it; any other
+/// value goes, and so does any value under any other secret-named key.
+pub fn hides_value_within(key: &str, value: &Value, budget: &mut usize) -> bool {
+    match secret_kind_within(key, budget) {
         None => false,
+        Some(SecretKind::Count) => !(value.is_number() || value.is_boolean()),
+        Some(_) => true,
     }
+}
+
+/// Whether the value under `key` is removed, with a budget of its own (`hides_value_within`).
+pub fn hides_value(key: &str, value: &Value) -> bool {
+    let mut budget = FOLD_BUDGET;
+    hides_value_within(key, value, &mut budget)
 }
 
 /// "48 KB", "3.0 MB", "12 MB": halves round up, in whole numbers, so both languages agree.
@@ -417,8 +518,8 @@ enum Node<'a> {
     Object(Vec<(String, Node<'a>)>),
 }
 
-/// `value`, at `depth`, prepared. Sets `cut` when anything went.
-fn prepare<'a>(value: &'a Value, depth: usize, cut: &mut bool) -> Node<'a> {
+/// `value`, at `depth`, prepared. Sets `cut` when anything went; spends `budget` reading keys.
+fn prepare<'a>(value: &'a Value, depth: usize, cut: &mut bool, budget: &mut usize) -> Node<'a> {
     match value {
         Value::String(text) => Node::Text(text),
         Value::Array(_) | Value::Object(_) if depth >= MAX_INPUT_DEPTH => {
@@ -431,7 +532,7 @@ fn prepare<'a>(value: &'a Value, depth: usize, cut: &mut bool) -> Node<'a> {
                 items
                     .iter()
                     .take(MAX_INPUT_ITEMS)
-                    .map(|item| prepare(item, depth + 1, cut))
+                    .map(|item| prepare(item, depth + 1, cut, budget))
                     .collect(),
             )
         }
@@ -439,21 +540,29 @@ fn prepare<'a>(value: &'a Value, depth: usize, cut: &mut bool) -> Node<'a> {
             object.iter().map(|(key, item)| (key.as_str(), item)),
             depth,
             cut,
+            budget,
         ),
         other => Node::Plain(other),
     }
 }
 
-/// An object's entries prepared, the object being at `depth`.
+/// An object's entries prepared, the object being at `depth`. Keys are read in code point order,
+/// depth first, so the folding budget runs out at the same key in every language; the card keeps
+/// the object's own order.
 fn prepare_entries<'a>(
     entries: impl Iterator<Item = (&'a str, &'a Value)>,
     depth: usize,
     cut: &mut bool,
+    budget: &mut usize,
 ) -> Node<'a> {
-    let mut out = Vec::new();
-    for (key, item) in kept_entries(entries, cut) {
+    let entries = kept_entries(entries, cut);
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|a, b| entries[*a].0.cmp(&entries[*b].0));
+    let mut nodes: Vec<Option<Node<'a>>> = (0..entries.len()).map(|_| None).collect();
+    for at in order {
+        let (key, item) = (&entries[at].0, entries[at].1);
         let node = match item {
-            _ if hides_value(&key, item) => Node::Fixed(REMOVED.into()),
+            _ if hides_value_within(key, item, budget) => Node::Fixed(REMOVED.into()),
             // A file deeper than the input's own (show_file): its size, never its bytes, so a card
             // for one is never cut.
             Value::String(letters) if key == BASE64_KEY && depth > 0 => {
@@ -462,11 +571,17 @@ fn prepare_entries<'a>(
                     None => Node::Text(letters),
                 }
             }
-            _ => prepare(item, depth + 1, cut),
+            _ => prepare(item, depth + 1, cut, budget),
         };
-        out.push((key, node));
+        nodes[at] = Some(node);
     }
-    Node::Object(out)
+    Node::Object(
+        entries
+            .into_iter()
+            .zip(nodes)
+            .map(|((key, _), node)| (key, node.expect("every entry is read")))
+            .collect(),
+    )
 }
 
 /// A prepared value with every string at most `limit` characters. Sets `cut` when one was cut.
@@ -596,12 +711,14 @@ pub fn redact_input(input: &Value) -> Map<String, Value> {
         entries.remove(at);
     }
     show_file(&mut entries);
+    let mut budget = FOLD_BUDGET;
     let prepared = prepare_entries(
         entries
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_ref())),
         0,
         &mut shaped,
+        &mut budget,
     );
     let within = |limit: usize| {
         let mut cut = shaped;
@@ -672,6 +789,60 @@ mod tests {
                 "{name}: not the same again"
             );
         }
+    }
+
+    #[test]
+    fn spends_one_folding_budget_across_keys_as_the_shared_cases_say() {
+        let cases = read_cases("redaction");
+        for case in cases["budgets"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let mut budget = case["budget"].as_u64().unwrap() as usize;
+            let hidden: Vec<bool> = case["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pair| {
+                    let key = expand(&pair[0]);
+                    hides_value_within(key.as_str().unwrap(), &expand(&pair[1]), &mut budget)
+                })
+                .collect();
+            let expected: Vec<bool> = case["hidden"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|flag| flag == true)
+                .collect();
+            assert_eq!(hidden, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn keeps_a_hostile_input_cheap() {
+        // 2,400 keys of about 4,000 ligatures each, 9.6 MB of JSON: folded whole, 170 million
+        // characters. The budget stops it at two million.
+        let input = Value::Array(
+            (0..12)
+                .map(|group| {
+                    Value::Object(
+                        (0..200)
+                            .map(|i| (format!("{}{group}_{i}", "\u{FDFA}".repeat(3990)), json!(1)))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        );
+        let started = std::time::Instant::now();
+        let output = redact_input(&input);
+        // Generous for an unoptimized test build on a slow machine.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            Value::Object(output),
+            json!({ "note": TOO_LARGE_NOTE, "inputTruncated": true })
+        );
     }
 
     #[test]

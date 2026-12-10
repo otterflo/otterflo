@@ -1437,10 +1437,9 @@ impl Session {
             tool: tool.rule_key.clone(),
             title: title.clone(),
             details: approval_details(&tool, &input),
-            // The run's secrets masked, then secret-named keys removed and cut to a card's 64 KiB,
-            // flagged when cut, as every card's input is (packages/policy/README.md); the event
-            // takes it again (segment.rs).
-            input: Value::Object(crate::segment::card_input(&self.run.run_id, &input)),
+            // As the agent sent it: the card's event masks the run's secrets in it, then removes
+            // secret-named keys and cuts it to 64 KiB, once (segment.rs, `card_input`).
+            input,
         };
         let decision = tokio::select! {
             decision = self.callbacks.request_approval(request) => decision,
@@ -4766,7 +4765,9 @@ mod tests {
             )
             .await;
         let approvals = recorder.approvals.lock().unwrap().clone();
-        let input = &approvals[0].input;
+        // The card's event redacts it once, as every card's input is.
+        assert_eq!(approvals[0].input, call["rawInput"]);
+        let input = &Value::Object(crate::segment::card_input("run-1", &approvals[0].input));
         assert_eq!(
             *input,
             Value::Object(otterflo_policy::redact_input(&call["rawInput"]))

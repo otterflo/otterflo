@@ -213,7 +213,7 @@
       }
     },
     {
-      "name": "a key whose only secret word is token keeps a number or a boolean: it counts tokens",
+      "name": "a key that reads as a number of tokens keeps a number or a boolean",
       "input": {
         "max_tokens": 4096,
         "maxTokens": 4096,
@@ -223,7 +223,17 @@
         "tokenCount": 1,
         "token_limit": 8,
         "TOKEN_BUDGET": 2,
-        "stream_tokens": true
+        "stream_tokens": true,
+        "max_token": 4096,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "prompt_tokens": 6,
+        "completion_tokens": 7,
+        "cached_tokens": 1,
+        "reasoning_tokens": 2,
+        "tokens_remaining": 99,
+        "total_token_count": 20,
+        "tokens": true
       },
       "output": {
         "max_tokens": 4096,
@@ -234,7 +244,36 @@
         "tokenCount": 1,
         "token_limit": 8,
         "TOKEN_BUDGET": 2,
-        "stream_tokens": true
+        "stream_tokens": true,
+        "max_token": 4096,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "prompt_tokens": 6,
+        "completion_tokens": 7,
+        "cached_tokens": 1,
+        "reasoning_tokens": 2,
+        "tokens_remaining": 99,
+        "total_token_count": 20,
+        "tokens": true
+      }
+    },
+    {
+      "name": "a token key that counts nothing hides a number too: it may be a code",
+      "input": {
+        "verification_token": 482913,
+        "auth_token": 1,
+        "otp_token": 123456,
+        "token": 7,
+        "tokenId": 42,
+        "session_token": false
+      },
+      "output": {
+        "verification_token": "[removed]",
+        "auth_token": "[removed]",
+        "otp_token": "[removed]",
+        "token": "[removed]",
+        "tokenId": "[removed]",
+        "session_token": "[removed]"
       }
     },
     {
@@ -288,6 +327,39 @@
         "CREDENTİAL": "[removed]",
         "TÓKEN": "[removed]",
         "ｂｅａｒｅｒ": "[removed]"
+      }
+    },
+    {
+      "name": "anything but letters and digits between the halves is no separation: dashes, colons, slashes, format characters",
+      "input": {
+        "api–key": "v",
+        "api:key": "v",
+        "api/key": "v",
+        "private‐key": "v",
+        "private:key": "v",
+        "api‎key": "v",
+        "api⁢key": "v",
+        "api‮key": "v",
+        "api⁦key": "v",
+        "pass‍word": "v",
+        "se·cret": "v",
+        "to|ken": "v",
+        "api key": "v"
+      },
+      "output": {
+        "api–key": "[removed]",
+        "api:key": "[removed]",
+        "api/key": "[removed]",
+        "private‐key": "[removed]",
+        "private:key": "[removed]",
+        "api‎key": "[removed]",
+        "api⁢key": "[removed]",
+        "api‮key": "[removed]",
+        "api⁦key": "[removed]",
+        "pass‍word": "[removed]",
+        "se·cret": "[removed]",
+        "to|ken": "[removed]",
+        "api key": "[removed]"
       }
     },
     {
@@ -819,7 +891,7 @@
       }
     },
     {
-      "name": "pass is read among a key's first 256 characters only; secret words throughout",
+      "name": "pass is read across the whole key, as are secret words",
       "input": {
         "$entries": [
           [
@@ -849,6 +921,20 @@
               ]
             },
             "v"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    3000
+                  ]
+                },
+                "Pass"
+              ]
+            },
+            "v"
           ]
         ]
       },
@@ -866,7 +952,7 @@
                 "_pass"
               ]
             },
-            "v"
+            "[removed]"
           ],
           [
             {
@@ -878,6 +964,20 @@
                   ]
                 },
                 "_password"
+              ]
+            },
+            "[removed]"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    3000
+                  ]
+                },
+                "Pass"
               ]
             },
             "[removed]"
@@ -920,6 +1020,118 @@
       "name": "a key named __proto__ is an ordinary key",
       "input": { "__proto__": { "password": "p" }, "b": 2 },
       "output": { "__proto__": { "password": "[removed]" }, "b": 2 }
+    }
+  ],
+  "budgets": [
+    {
+      "name": "a key read while the budget lasts is judged; the next, once it is spent, is hidden unread",
+      "budget": 10,
+      "keys": [
+        [
+          "abc",
+          "v"
+        ],
+        [
+          "defgh",
+          "v"
+        ],
+        [
+          "ij",
+          "v"
+        ],
+        [
+          "k",
+          "v"
+        ]
+      ],
+      "hidden": [
+        false,
+        false,
+        false,
+        true
+      ]
+    },
+    {
+      "name": "a key that runs the budget out midway is hidden unread",
+      "budget": 4,
+      "keys": [
+        [
+          "abc",
+          "v"
+        ],
+        [
+          "de",
+          "v"
+        ]
+      ],
+      "hidden": [
+        false,
+        true
+      ]
+    },
+    {
+      "name": "what folding makes is what counts: one ligature is 18 characters",
+      "budget": 40,
+      "keys": [
+        [
+          "ﷺ",
+          "v"
+        ],
+        [
+          "ﷺﷺ",
+          "v"
+        ]
+      ],
+      "hidden": [
+        false,
+        true
+      ]
+    },
+    {
+      "name": "a key named a secret spends the budget too",
+      "budget": 12,
+      "keys": [
+        [
+          "password",
+          "v"
+        ],
+        [
+          "name",
+          "v"
+        ],
+        [
+          "x",
+          "v"
+        ]
+      ],
+      "hidden": [
+        true,
+        false,
+        true
+      ]
+    },
+    {
+      "name": "a key longer than 4,096 characters spends nothing: it is hidden before it is read",
+      "budget": 3,
+      "keys": [
+        [
+          {
+            "$repeat": [
+              "a",
+              4097
+            ]
+          },
+          "v"
+        ],
+        [
+          "abc",
+          "v"
+        ]
+      ],
+      "hidden": [
+        true,
+        false
+      ]
     }
   ]
 }
