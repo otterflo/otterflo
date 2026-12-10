@@ -15,9 +15,9 @@ import { isHiddenHelper, type HelperRow, type HelperState } from "./types";
 import { goingCount, hiddenRowText, rowWords, waitingLine } from "./words";
 
 /*
- * The tree in the session panel ("What people see"): the lead with the agents it started below
+ * The tree in the session panel ("What people see"): the lead with the subagents it started below
  * it, each with its state dot; picking one shows its own session in the same panel. A workspace
- * that lets agents start agents (depth 2) indents their agents once more. An agent's own
+ * that lets subagents start subagents (depth 2) indents theirs once more. An agent's own
  * subagents on the person's own place stay inside its run's session, never here.
  */
 
@@ -133,7 +133,7 @@ export function TreeItem({ row, depth, shownRunId, onPick, nested }: { row: Help
 export function AgentsTreeView({ lead, rows, nested, shownRunId, onPick }: AgentsTreeViewProps) {
   if (rows.length === 0) return null;
   return (
-    <ul aria-label="The agents it started" className="flex flex-col gap-px">
+    <ul aria-label="The subagents it started" className="flex flex-col gap-px">
       <TreeRow
         depth={0}
         selected={shownRunId === lead.runId}
@@ -149,7 +149,7 @@ export function AgentsTreeView({ lead, rows, nested, shownRunId, onPick }: Agent
   );
 }
 
-/** The lead's own line in the tree: "Waiting for 2 of 3 agents", or how it is. */
+/** The lead's own line in the tree: "Waiting for 2 of 3 subagents", or how it is. */
 export function leadDetail(state: Pick<RunState, "status" | "ended">, rows: readonly HelperRow[]): string | null {
   if (state.status === "waiting_helpers") return waitingLine(goingCount(rows), rows.length);
   if (state.status === "running" || state.status === "waiting_approval") return "Working";

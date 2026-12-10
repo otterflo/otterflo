@@ -110,13 +110,13 @@ describe('tool groups for the agent rules page', () => {
       ['post_message', 'Post to people'],
       ['ask_person', 'Post to people'],
       ['close_card', 'Post to people'],
-      ['start_helpers', 'Start and manage agents'],
-      ['list_helpers', 'Start and manage agents'],
-      ['get_helper', 'Start and manage agents'],
-      ['get_helper_result', 'Start and manage agents'],
-      ['wait_for_helpers', 'Start and manage agents'],
-      ['message_helper', 'Start and manage agents'],
-      ['stop_helper', 'Start and manage agents'],
+      ['start_helpers', 'Start and manage subagents'],
+      ['list_helpers', 'Start and manage subagents'],
+      ['get_helper', 'Start and manage subagents'],
+      ['get_helper_result', 'Start and manage subagents'],
+      ['wait_for_helpers', 'Start and manage subagents'],
+      ['message_helper', 'Start and manage subagents'],
+      ['stop_helper', 'Start and manage subagents'],
     ]);
   });
 
@@ -141,7 +141,7 @@ describe('tool groups for the agent rules page', () => {
       'Use secrets',
       'Fetch web pages',
       'Post to people',
-      'Start and manage agents',
+      'Start and manage subagents',
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
@@ -335,8 +335,8 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('start_helpers', { start_helpers: 'ask' }, false)).toBe('ask');
     expect(ruleForTool('start_helpers', { '*': 'ask' }, false)).toBe('ask');
     expect(ruleForTool('message_helper', { '*': 'ask' }, false)).toBe('ask');
-    expect(HELPER_TOOLS.map((tool) => tool.title)).toEqual(['Start agents', 'List agents', 'Get an agent', "Get an agent's result", 'Wait for agents', 'Message an agent', 'Stop an agent']);
-    // Screens say agents, never helpers.
+    expect(HELPER_TOOLS.map((tool) => tool.title)).toEqual(['Start subagents', 'List subagents', 'Get a subagent', "Get a subagent's result", 'Wait for subagents', 'Message a subagent', 'Stop a subagent']);
+    // Screens say subagents, never helpers.
     expect(HELPER_TOOLS.every((tool) => !/helper/i.test(tool.title))).toBe(true);
   });
 

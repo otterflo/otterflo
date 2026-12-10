@@ -150,7 +150,7 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
     expect(await shareCheck.check(lead, ['Sales', sales.id])).toEqual({
       ask: true,
       teams: [{ teamId: sales.id, name: 'Sales', tasks: 2, people: 1, folders: ['/Finance'], listed: [], dataSources: [], plugins: [] }],
-      words: "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the agents do on them.",
+      words: "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the subagents do on them.",
     });
     // Finance (Dana, and Alex) opens everything the chat used: the call follows its rule.
     expect(await shareCheck.check(lead, [finance.id])).toEqual({ ask: false, teams: [], words: null });
@@ -180,7 +180,7 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
       code: 'budget_spent',
       message: "This run's spending limit of $5.00 is used up: $2.50 of it is for the agents it started.",
       budget: null,
-      summary: 'The run reached its spending limit of $5.00, with $2.50 of it for the agents it started.',
+      summary: 'The run reached its spending limit of $5.00, with $2.50 of it for the subagents it started.',
     });
     // A start that no longer fits is refused before anything is made.
     const tasks = (await alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body.length;
@@ -293,7 +293,7 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
     const listedOnly = {
       ask: true,
       teams: [{ teamId: sales.id, name: 'Sales', tasks: 1, people: 1, folders: ['/Finance'], listed: ['/Finance'], dataSources: [], plugins: [] }],
-      words: "This chat listed the workspace's folders, including some Sales can't open. Everyone on Sales will see this task and what the agent does on it.",
+      words: "This chat listed the workspace's folders, including some Sales can't open. Everyone on Sales will see this task and what the subagent does on it.",
     };
     expect(await shareCheck.check(privateLead, ['Sales'])).toEqual(listedOnly);
     // Asking for the map lists it again, and the agent's answer reads nothing more.
@@ -310,13 +310,13 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
     expect(await shareCheck.check(privateLead, ['Sales'])).toEqual({
       ask: true,
       teams: [{ teamId: sales.id, name: 'Sales', tasks: 1, people: 1, folders: ['/Finance'], listed: [], dataSources: [], plugins: [] }],
-      words: "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the agent does on it.",
+      words: "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the subagent does on it.",
     });
     // Dana, on Finance, opens Finance, but not Sales or Marketing, which the chat only listed.
     const forFinance = await shareCheck.check(privateLead, ['Finance']);
     expect(forFinance).toMatchObject({
       ask: true,
-      words: "This chat listed the workspace's folders, including some Finance can't open. Everyone on Finance will see this task and what the agent does on it.",
+      words: "This chat listed the workspace's folders, including some Finance can't open. Everyone on Finance will see this task and what the subagent does on it.",
     });
     expect([...forFinance.teams[0].listed].sort()).toEqual(['/Marketing', '/Sales']);
     await alex.agent.post(`/v1/runs/${privateLead}/stop`).expect(202);

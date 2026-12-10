@@ -19,9 +19,9 @@ import { isHiddenHelper, type HelperRow } from "./types";
 import { hiddenRowText, isGoing, rowText, rowWords, stopQuestion } from "./words";
 
 /*
- * The stop confirm ("What people see"): stopping a lead stops the agents it started too, so its
- * Stop asks first, "Stop Claude Code and the 3 agents it started?", listing the ones going. Their
- * saved work stays. A lead with no agent going stops at once, as any run does.
+ * The stop confirm ("What people see"): stopping a lead stops the subagents it started too, so its
+ * Stop asks first, "Stop Claude Code and the 3 subagents it started?", listing the ones going.
+ * Their saved work stays. A lead with no subagent going stops at once, as any run does.
  */
 
 export interface StopConfirmViewProps {
@@ -33,7 +33,7 @@ export interface StopConfirmViewProps {
 /** The confirm's list: each agent going, with its task and its state. */
 export function StopConfirmList({ rows }: { rows: readonly HelperRow[] }) {
   return (
-    <ul aria-label="Agents that stop" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-border">
+    <ul aria-label="Subagents that stop" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-border">
       {rows.map((row, index) =>
         isHiddenHelper(row) ? (
           <li key={row.key} className="flex h-8 items-center gap-2 border-b border-border px-2.5 text-xs text-muted-foreground last:border-b-0">

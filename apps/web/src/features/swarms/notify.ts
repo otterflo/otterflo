@@ -4,9 +4,9 @@ import { leadGroups, type LeadGroup } from "./group";
 import { agentsText } from "./words";
 
 /*
- * The grouped notification ("What people see", "Needs you" signals): when an agent a lead started
+ * The grouped notification ("What people see", "Needs you" signals): when a subagent a lead started
  * needs the person, the Otterflo app says so, only while the person isn't viewing that chat or
- * task, at most once per tree every 30 seconds ("2 agents Claude Code started need you"), and it
+ * task, at most once per tree every 30 seconds ("2 subagents Claude Code started need you"), and it
  * opens the lead's group in the Inbox. The web app in the app's window plans them from the
  * person's pending cards, and the app shows them (its bridge's `notify`). Plain data, with the
  * clock passed in, so the rules are tested without timers.
@@ -54,7 +54,7 @@ export function isViewing(group: Pick<LeadGroup, "lead" | "cards">, viewing: Vie
   return group.cards.some((card) => same(card.run?.taskId, viewing.taskId) || same(card.run?.chatId, viewing.chatId));
 }
 
-/** "2 agents Claude Code started need you". */
+/** "2 subagents Claude Code started need you". */
 export function needYouTitle(agents: number, leadAgent: string): string {
   return `${agentsText(agents)} ${leadAgent || "an agent"} started ${agents === 1 ? "needs" : "need"} you`;
 }

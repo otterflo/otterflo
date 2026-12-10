@@ -153,7 +153,7 @@ export function RunCard({
   // A lead whose turn ended while the agents it started work (features/swarms): its card below says how they do.
   const waitingOnAgents = state.status === WAITING_HELPERS;
   const right = waitingOnAgents ? (
-      <span className="text-xs whitespace-nowrap text-muted-foreground">Waiting for its agents</span>
+      <span className="text-xs whitespace-nowrap text-muted-foreground">Waiting for its subagents</span>
     ) : state.status === "waiting_approval" ? (
       // It keeps its sea while it waits; the words turn amber.
       <span className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-warning">
