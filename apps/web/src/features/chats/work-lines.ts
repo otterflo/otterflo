@@ -121,7 +121,7 @@ export function runPieces(state: RunState): RunPiece[] {
       entries.push({ kind: "thought", thought: block });
     } else if (block.kind === "steps") {
       for (const step of block.steps) {
-        if (isPlanStep(step) || (step.parentStepId && children.parents.has(step.parentStepId))) continue;
+        if (isPlanStep(step) || (step.parentStepId && step.hidden === undefined && children.parents.has(step.parentStepId))) continue;
         const own = children.of.get(step.stepId);
         entries.push(own?.length ? { kind: "step", step, children: own } : { kind: "step", step });
       }
@@ -145,15 +145,20 @@ export function runPieces(state: RunState): RunPiece[] {
   return pieces;
 }
 
-/** The steps a script ran, by the script's step id, and the ids of the run's steps that have some. */
+/**
+ * The steps a script ran, by the script's step id, and the ids of the run's steps that have some.
+ * Only a visible call folds, and only under a visible script: a hidden script names only its place,
+ * so the calls the reader may see stand as steps of their own, and a hidden call stands as its own
+ * hidden step.
+ */
 function childSteps(state: RunState): { of: Map<string, StepView[]>; parents: Set<string> } {
-  const ids = new Set<string>();
-  for (const block of state.blocks) if (block.kind === "steps") for (const step of block.steps) ids.add(step.stepId);
+  const visible = new Set<string>();
+  for (const block of state.blocks) if (block.kind === "steps") for (const step of block.steps) if (step.hidden === undefined) visible.add(step.stepId);
   const of = new Map<string, StepView[]>();
   for (const block of state.blocks) {
     if (block.kind !== "steps") continue;
     for (const step of block.steps) {
-      if (!step.parentStepId || !ids.has(step.parentStepId) || isPlanStep(step)) continue;
+      if (!step.parentStepId || !visible.has(step.parentStepId) || step.hidden !== undefined || isPlanStep(step)) continue;
       of.set(step.parentStepId, [...(of.get(step.parentStepId) ?? []), step]);
     }
   }
