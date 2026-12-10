@@ -88,6 +88,9 @@ pub struct HarnessRun {
     /// `turn-ended`, its instructions say what it may do, and a helper's saves keep to its scope.
     /// None: a run that neither leads nor helps, which ends with its agent's first answer.
     pub swarm: Option<RunSwarm>,
+    /// People's messages sent while the agent works (`inbox.rs`): steered in, or its next prompt.
+    /// None: nobody can send any (tests, and harnesses without a segment).
+    pub inbox: Option<Arc<crate::inbox::Inbox>>,
 }
 
 /// A lead's or a helper's part of a run.
@@ -170,6 +173,13 @@ pub enum HarnessEvent {
     /// Share roots the run's workspace view touched, not reported before (`view.roots`,
     /// contracts/workspace-view.md, "Reporting reads").
     ViewRoots(Vec<String>),
+    /// The agent got a person's message sent while it worked (`message.delivered`,
+    /// contracts/agent-runs.md, "Messages while a run works").
+    MessageDelivered {
+        message_id: String,
+        delivery: crate::inbox::Delivery,
+        via: crate::inbox::Via,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -929,6 +939,7 @@ mod tests {
             session: None,
             images: Vec::new(),
             swarm: None,
+            inbox: None,
         }
     }
 

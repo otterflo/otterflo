@@ -219,8 +219,16 @@ export interface RunnerSessionItem {
 
 export interface RunnerControl {
   runId: string;
-  type: 'stop' | 'resume' | 'hold' | 'release';
+  type: 'stop' | 'resume' | 'hold' | 'release' | 'message' | 'drop_message';
   approvalId?: string;
+  /** `message` and `drop_message`: a person's message sent while the run works (contracts/agent-runs.md, "Messages while a run works"). */
+  messageId?: string;
+  /** `message`: its words, with a line naming its attached files. */
+  text?: string;
+  /** `message`: who sent it. */
+  name?: string;
+  /** `message`: `steer` (after the agent's current step) or `follow_up` (after its current work). */
+  delivery?: 'steer' | 'follow_up';
   decision?: string;
   message?: string | null;
   by?: { userId: string; name: string } | null;

@@ -156,6 +156,8 @@ export class RunMovesService {
       }
     } catch (error) {
       await this.carry.failed(run, carried);
+      // Nothing carries it on: what its person sent it while it worked stays in the chat, as a stop leaves it.
+      await this.runs.handOffMessages(run, null).catch(() => undefined);
       throw error;
     }
     await this.carry.started(actor, run, created);
@@ -164,6 +166,9 @@ export class RunMovesService {
       if (run.messageId) {
         await this.dataSource.query(`UPDATE "chat_messages" SET "run_id" = $1 WHERE "id" = $2 AND "run_id" = $3`, [created.id, run.messageId, run.id]);
       }
+      // What its person sent it while it worked, and it didn't get, goes to the run that carries it on
+      // (contracts/agent-runs.md, "Messages while a run works").
+      await this.runs.handOffMessages(run, created.id);
     }
     const allowedBy: AllowedBy = cost.costs ? (options.allowedBy ?? 'person') : null;
     await this.locations.record(
@@ -296,7 +301,7 @@ export class RunMovesService {
   /** The old run's messages and steps, oldest first, for the handoff note. */
   private async handoffEvents(runId: string): Promise<HandoffEvent[]> {
     const rows: Array<{ type: string; data: Record<string, unknown> }> = await this.dataSource.query(
-      `SELECT "type", "data" FROM "run_events" WHERE "run_id" = $1 AND "type" IN ('message.delta', 'message.completed', 'step.started') ORDER BY "seq" DESC LIMIT $2`,
+      `SELECT "type", "data" FROM "run_events" WHERE "run_id" = $1 AND "type" IN ('message.delta', 'message.completed', 'step.started', 'message.delivered') ORDER BY "seq" DESC LIMIT $2`,
       [runId, HANDOFF_EVENTS],
     );
     return rows.reverse();

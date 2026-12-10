@@ -18,6 +18,7 @@ import { withPlaceKept } from "@/features/run-locations/place-events";
 import type { PlanLimit } from "@/features/machines/plan-limit";
 import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
+import { runMessageBlock, type DeliveryStates, type RunMessageBlock } from "./run-messages";
 import type { DoneAction } from "@/features/runs/done-actions";
 
 /**
@@ -81,6 +82,8 @@ export type RunBlock =
   | { kind: "approval"; key: string; approvalId: string }
   /** On a helper's session: a message from its lead (`run.follow_up`). */
   | FollowUpBlock
+  /** A person's message sent while the run worked, where the agent got it (`message.delivered`). */
+  | RunMessageBlock
   | ThoughtBlock
   /** Something the agent did on its own that can be undone (`action.done`): its own line, with Undo. */
   | { kind: "done"; key: string; action: DoneAction };
@@ -131,6 +134,8 @@ export interface RunState {
   deciding: Readonly<Record<string, ApprovalDecision>>;
   /** A lead: the agents it started, as its own events said (features/swarms/events.ts). */
   swarm?: SwarmLive;
+  /** The messages people sent while it worked, by id, as its events said (`message.*`). */
+  deliveries?: DeliveryStates;
 }
 
 export function emptyRunState(runId: string): RunState {
@@ -573,6 +578,19 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       // Where it came in: a queued one at the turn it reached, a steer where it cut in.
       next.blocks = [...state.blocks, followUpBlock(event)];
       return next;
+
+    // A person's message sent while it worked: the chat reads its messages again on each of these,
+    // and a delivered one shows where the agent got it.
+    case "message.queued":
+    case "message.removed":
+      next.deliveries = { ...state.deliveries, [event.messageId]: event.type === "message.queued" ? "queued" : "removed" };
+      return next;
+    case "message.delivered": {
+      next.deliveries = { ...state.deliveries, [event.messageId]: "delivered" };
+      const block = runMessageBlock(event);
+      if (block && !state.blocks.some((known) => known.key === block.key)) next.blocks = [...state.blocks, block];
+      return next;
+    }
 
     case "action.done": {
       // Read again after a reload, each event is one line.

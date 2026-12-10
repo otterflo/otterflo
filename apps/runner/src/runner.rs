@@ -222,8 +222,8 @@ fn fields(entry: &StreamId) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Applies a stop, a hold, an answer, a yield or a steer to a run of this process: `local` is the
-/// run's segment when it works here. False: nothing here took it. Server and remote runners share
+/// Applies a stop, a hold, an answer, a yield, a steer or a person's message (or its removal) to a
+/// run of this process: `local` is the run's segment when it works here. False: nothing here took it. Server and remote runners share
 /// it.
 pub fn apply_control(
     control: &Control,
@@ -254,6 +254,17 @@ pub fn apply_control(
         }
         (Control::Steer { .. }, Some(segment)) => {
             segment.steer();
+            true
+        }
+        // A person's message while the run works, and its removal (contracts/agent-runs.md,
+        // "Messages while a run works"): the run's harness takes it from the inbox. One that came
+        // already (from the context) is still taken here, so no other runner looks for the run.
+        (Control::Message { message, .. }, Some(segment)) => {
+            segment.inbox().put(message.clone());
+            true
+        }
+        (Control::DropMessage { message_id, .. }, Some(segment)) => {
+            segment.inbox().remove(message_id);
             true
         }
         (
@@ -391,6 +402,7 @@ pub async fn refresh_harnesses(
                 },
                 provider: provider.clone(),
                 stop_timeout: Duration::from_secs(15),
+                steer_wait: crate::acp::STEER_WAIT,
             });
             coding
                 .harnesses
@@ -1484,7 +1496,47 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_secs(60));
         // Not working here: nothing takes them.
         assert!(!apply_control(
-            &Control::Yield { run_id: run },
+            &Control::Yield {
+                run_id: run.clone()
+            },
+            None,
+            &approvals
+        ));
+        // A person's message goes to the run's inbox, and never ends its turn as a steer does.
+        let message = crate::inbox::RunMessage {
+            message_id: "3f8e1c2a-0000-4000-8000-0000000000aa".into(),
+            text: "Use the blue logo.".into(),
+            name: "Alex Morgan".into(),
+            delivery: crate::inbox::Delivery::Steer,
+        };
+        turns.begin(false);
+        assert!(apply_control(
+            &Control::Message {
+                run_id: run.clone(),
+                message: message.clone()
+            },
+            Some(segment.clone()),
+            &approvals
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), turns.cut())
+                .await
+                .is_err()
+        );
+        assert!(apply_control(
+            &Control::DropMessage {
+                run_id: run.clone(),
+                message_id: message.message_id.clone()
+            },
+            Some(segment.clone()),
+            &approvals
+        ));
+        assert!(segment.inbox().is_empty());
+        assert!(!apply_control(
+            &Control::Message {
+                run_id: run,
+                message
+            },
             None,
             &approvals
         ));

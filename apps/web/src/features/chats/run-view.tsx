@@ -49,7 +49,8 @@ import type { ApprovalDecision } from "./run-types";
 import { useNow } from "./use-now";
 import { useRun, useRunsStore } from "./use-runs";
 import { PlanLine, WorkLineView } from "./work-line";
-import { planText, runPieces, runStatusLine } from "./work-lines";
+import { planText, runPieces, runStatusLine, type RunPiece } from "./work-lines";
+import { SentInRun } from "./sent-while-working";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
 import { DoneLine } from "@/features/runs/done-line";
@@ -92,6 +93,10 @@ export interface RunViewProps {
   state?: RunState;
   /** Reports of the agents it started, posted in the chat (features/swarms/reports.ts): its agents card folds them. */
   reports?: readonly Message[];
+  /** People's messages it got while it worked (./run-messages.ts), oldest first. */
+  sent?: readonly Message[];
+  /** Opens a message's attached file. */
+  openFile?: (nodeId: string) => void;
 }
 
 export function RunView({
@@ -108,6 +113,8 @@ export function RunView({
   onStartElsewhere,
   state,
   reports,
+  sent = [],
+  openFile = () => undefined,
 }: RunViewProps) {
   const read = useRun(runId, { follow: live, enabled: !state });
   const run = state ?? read;
@@ -223,6 +230,11 @@ export function RunView({
             }
             // What it did on its own that can be undone: Undo is for the person it works for, as cards are.
             if (piece.kind === "done") return <DoneLine key={piece.key} action={piece.action} canUndo={forViewer} />;
+            // A person's message it got while it worked, where it came in (./run-messages.ts).
+            if (piece.kind === "message") {
+              const message = sent.find((item) => item.id === piece.block.messageId) ?? null;
+              return <SentInRun key={piece.key} block={piece.block} message={message} shared={shared} onOpen={openFile} />;
+            }
             const approval = run.approvals[piece.approvalId];
             if (!approval) return null;
             return (
@@ -242,14 +254,22 @@ export function RunView({
           })}
         </>
       ) : (
-        replies.map((reply) =>
-            reply.hidden ? (
+        byTime([...replies, ...sent]).map((reply) =>
+            reply.role === "user" ? (
+              <SentInRun key={reply.id} block={{ text: reply.content, author: null }} message={reply} shared={shared} onOpen={openFile} />
+            ) : reply.hidden ? (
               <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} plugins={reply.plugins} />
             ) : (
               <ChatMarkdown key={reply.id} text={reply.content} />
             ),
           )
       )}
+      {/* Messages it got whose events don't say where (an older server, or events still loading). */}
+      {loaded
+        ? unplacedSent(sent, pieces).map((message) => (
+            <SentInRun key={message.id} block={{ text: message.content, author: null }} message={message} shared={shared} onOpen={openFile} />
+          ))
+        : null}
 
       {agentsAt === -1 ? agents : null}
 
@@ -644,4 +664,15 @@ function HiddenRun({ run, agentName, personName }: { run: RunState; agentName: s
       />
     </RunList>
   );
+}
+
+/** Messages oldest first, as the chat has them. */
+function byTime(messages: readonly Message[]): Message[] {
+  return [...messages].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
+/** The messages a run got that none of its pieces places. */
+function unplacedSent(sent: readonly Message[], pieces: readonly RunPiece[]): Message[] {
+  const placed = new Set(pieces.flatMap((piece) => (piece.kind === "message" ? [piece.block.messageId] : [])));
+  return sent.filter((message) => !placed.has(message.id));
 }

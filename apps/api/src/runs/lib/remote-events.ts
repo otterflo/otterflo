@@ -20,6 +20,8 @@ export const REMOTE_EVENT_TYPES = [
   'run.finished',
   'run.failed',
   'run.parked',
+  // The agent got a person's message sent while it worked (contracts/agent-runs.md, "Messages while a run works").
+  'message.delivered',
 ] as const satisfies readonly RunEventType[];
 export type RemoteEventType = (typeof REMOTE_EVENT_TYPES)[number];
 

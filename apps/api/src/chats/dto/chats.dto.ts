@@ -23,7 +23,7 @@ import { Trim } from '../../common/dto/common.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
 import { NAMED_WHERE } from '../../runs/lib/run-types.js';
 import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
-import { MESSAGE_ROLES, type MessageRole } from '../entities/chat-message.entity.js';
+import { MESSAGE_DELIVERIES, MESSAGE_ROLES, type MessageDelivery, type MessageRole } from '../entities/chat-message.entity.js';
 
 /** The most messages one page holds, and the page's size when `limit` is left out. */
 export const MESSAGES_PAGE = 200;
@@ -115,6 +115,21 @@ export class CreateMessageDto {
   @ValidateNested()
   @Type(() => MessageAgentDto)
   agent?: MessageAgentDto;
+}
+
+/**
+ * `POST /v1/runs/:runId/messages`: a message to an agent while it works (contracts/agent-runs.md,
+ * "Messages while a run works"), with what `POST /v1/chats/:chatId/messages` takes.
+ */
+export class SendRunMessageDto extends CreateMessageDto {
+  @ApiProperty({
+    enum: MESSAGE_DELIVERIES,
+    description:
+      '`steer`: it reaches the agent after its current step, and the agent adjusts. `follow_up`: it runs after the current work finishes. ' +
+      "Either way the run goes on. When the run has ended, the message goes as the chat's next message.",
+  })
+  @IsIn(MESSAGE_DELIVERIES)
+  delivery: MessageDelivery;
 }
 
 /** `GET /v1/chats/:chatId/messages`: a page of the newest messages, oldest first. */
@@ -396,6 +411,17 @@ export class MessageAttachmentDto {
   name?: string | null;
 }
 
+export class MessageDeliveryDto {
+  @ApiProperty({ enum: MESSAGE_DELIVERIES, description: '`steer`: after the agent\'s current step. `follow_up`: after its current work.' })
+  mode: MessageDelivery;
+
+  @ApiProperty({
+    enum: ['queued', 'delivered'],
+    description: "`queued`: the agent doesn't have it yet, and its sender can remove it. `delivered`: the agent has it, or it started the chat's next run.",
+  })
+  state: 'queued' | 'delivered';
+}
+
 export class MessageDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -474,7 +500,20 @@ export class MessageDto {
   })
   report: MessageReportDto | null;
 
-  @ApiProperty({ type: String, format: 'date-time' })
+  @ApiProperty({
+    type: MessageDeliveryDto,
+    nullable: true,
+    description:
+      "A person's message sent while an agent worked: how it goes to the agent and whether the agent has it yet " +
+      '(contracts/agent-runs.md, "Messages while a run works"). Null on every other message.',
+  })
+  delivery: MessageDeliveryDto | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    description: "When it entered the conversation: for a message sent while an agent worked, when it was sent, then when the agent got it.",
+  })
   createdAt: Date;
 }
 

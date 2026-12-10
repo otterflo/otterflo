@@ -10,6 +10,7 @@ import { TokensModule } from '../tokens/tokens.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ChatsController } from './controllers/chats.controller.js';
+import { RunMessagesController } from './controllers/run-messages.controller.js';
 import { ChatFilesService } from './services/chat-files.service.js';
 import { ChatPostsService } from './services/chat-posts.service.js';
 import { ChatSweepService } from './services/chat-sweep.service.js';
@@ -39,7 +40,8 @@ import { Chat } from './entities/chat.entity.js';
     // Deleting a chat ends its sessions (contracts/product-api.md, "Pin, archive and delete").
     SessionsModule,
   ],
-  controllers: [ChatsController],
+  // RunMessagesController: messages to a chat's agent while it works (contracts/agent-runs.md, "Messages while a run works").
+  controllers: [ChatsController, RunMessagesController],
   // ChatPostsService: post_message on the MCP server (contracts/agent-runs.md, "Posts and the session").
   // ChatFilesService: a chat's own files (contracts/product-api.md, "Pasting and dropping files into a message").
   // ChatToolsService: list_chats, read_chat, update_chat and delete_chat on the MCP server (contracts/product-api.md, "Pin, archive and delete").

@@ -58,6 +58,10 @@ describe("composer keys", () => {
     expect(composerKeyAction(press({ key: "Enter" }), { mentionOpen: false })).toBe("send");
     expect(composerKeyAction(press({ key: "Enter", shiftKey: true }), { mentionOpen: false })).toBeNull();
     expect(composerKeyAction(press({ key: "Enter", isComposing: true }), { mentionOpen: false })).toBeNull();
+    // ⌥↵ queues a follow-up only while an agent works (./run-messages.ts); otherwise the field keeps it.
+    expect(composerKeyAction(press({ key: "Enter", altKey: true }), { mentionOpen: false, running: true })).toBe("queue");
+    expect(composerKeyAction(press({ key: "Enter", altKey: true }), { mentionOpen: false })).toBeNull();
+    expect(composerKeyAction(press({ key: "Enter", altKey: true, shiftKey: true }), { mentionOpen: false, running: true })).toBeNull();
   });
 
   it("steers the @ list while it is open", () => {

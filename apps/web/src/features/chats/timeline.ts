@@ -1,5 +1,6 @@
 import type { Chat, Message } from "@/lib/api/types";
 import { isReportMessage } from "@/features/swarms/reports";
+import { isWaitingMessage } from "./run-messages";
 
 /*
  * A chat's history as the panel draws it: each person's message, followed by the run it started.
@@ -19,6 +20,11 @@ export type TimelineItem =
       replies: Message[];
       /** Reports of the agents it started (features/swarms/reports.ts), folded into its agents card. */
       reports: Message[];
+      /**
+       * People's messages it got while it worked (./run-messages.ts), oldest first: the run's events
+       * draw each where the agent got it, and these stand in until they load.
+       */
+      sent: Message[];
     }
   /** An agent's message with no run, from an older server. */
   | { kind: "agent"; key: string; message: Message }
@@ -41,9 +47,18 @@ export function chatTimeline(messages: readonly Message[]): TimelineItem[] {
   const runs = new Map<string, Extract<TimelineItem, { kind: "run" }>>();
   for (const message of messages) {
     if (message.role === "user") {
+      // Sent while an agent worked: it waits at the bottom until the agent has it, then the run it
+      // reached shows it where it came in. One that started a run (its sender's, after the one it
+      // waited for) starts that run as any message does.
+      if (isWaitingMessage(message)) continue;
+      const reached = message.delivery && message.runId ? runs.get(message.runId) : undefined;
+      if (reached) {
+        reached.sent.push(message);
+        continue;
+      }
       items.push({ kind: "user", key: message.id, message });
       if (message.runId && !runs.has(message.runId)) {
-        const run = { kind: "run" as const, key: `run-${message.runId}`, runId: message.runId, startedBy: message, replies: [], reports: [] };
+        const run = { kind: "run" as const, key: `run-${message.runId}`, runId: message.runId, startedBy: message, replies: [], reports: [], sent: [] };
         runs.set(message.runId, run);
         items.push(run);
       }
@@ -56,7 +71,7 @@ export function chatTimeline(messages: readonly Message[]): TimelineItem[] {
     }
     let run = runs.get(message.runId);
     if (!run) {
-      run = { kind: "run", key: `run-${message.runId}`, runId: message.runId, startedBy: null, replies: [], reports: [] };
+      run = { kind: "run", key: `run-${message.runId}`, runId: message.runId, startedBy: null, replies: [], reports: [], sent: [] };
       runs.set(message.runId, run);
       items.push(run);
     }

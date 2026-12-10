@@ -360,6 +360,11 @@ pub struct RunContext {
     /// The run's history: a woken lead's agent that can't load its session starts from it.
     #[serde(default)]
     pub history: Vec<HistoryMessage>,
+    /// The run's messages its agent doesn't have yet (contracts/agent-runs.md, "Messages while a
+    /// run works"): sent before this runner held the run. Its inbox starts with them. Empty from an
+    /// API from before them.
+    #[serde(default)]
+    pub messages: Vec<crate::inbox::RunMessage>,
     /// The context's own values the built-in agent's run file passes on, as the API sent them
     /// (`SHARED_KEYS`). Never the model's key or the MCP token.
     #[serde(skip)]
@@ -466,6 +471,24 @@ pub enum Control {
         #[serde(rename = "runId")]
         run_id: String,
     },
+    /// A person's message for the run while its agent works (contracts/agent-runs.md, "Messages
+    /// while a run works"): to the agent after its current step (`steer`) or its current work
+    /// (`follow_up`), never ending its turn. Not the swarm `steer` above.
+    #[serde(rename = "message")]
+    Message {
+        #[serde(rename = "runId")]
+        run_id: String,
+        #[serde(flatten)]
+        message: crate::inbox::RunMessage,
+    },
+    /// Its sender took a message back before the agent had it.
+    #[serde(rename = "drop_message")]
+    DropMessage {
+        #[serde(rename = "runId")]
+        run_id: String,
+        #[serde(rename = "messageId")]
+        message_id: String,
+    },
 }
 
 impl Control {
@@ -476,7 +499,9 @@ impl Control {
             | Control::Hold { run_id, .. }
             | Control::Release { run_id, .. }
             | Control::Yield { run_id }
-            | Control::Steer { run_id } => run_id,
+            | Control::Steer { run_id }
+            | Control::Message { run_id, .. }
+            | Control::DropMessage { run_id, .. } => run_id,
         }
     }
 
@@ -548,6 +573,25 @@ pub fn parse_control_entry(fields: &[(String, String)]) -> Option<Control> {
         }),
         "yield" => Some(Control::Yield { run_id }),
         "steer" => Some(Control::Steer { run_id }),
+        "message" => Some(Control::Message {
+            run_id,
+            message: crate::inbox::RunMessage {
+                message_id: field(fields, "messageId")
+                    .filter(|id| is_uuid(id))?
+                    .to_string(),
+                text: field(fields, "text")
+                    .filter(|text| !text.trim().is_empty())?
+                    .to_string(),
+                name: field(fields, "name").unwrap_or_default().to_string(),
+                delivery: crate::inbox::Delivery::parse(field(fields, "delivery")?)?,
+            },
+        }),
+        "drop_message" => Some(Control::DropMessage {
+            run_id,
+            message_id: field(fields, "messageId")
+                .filter(|id| is_uuid(id))?
+                .to_string(),
+        }),
         "resume" => {
             let approval_id = approval()?;
             let decision = Decision::parse(field(fields, "decision")?)?;
@@ -964,5 +1008,99 @@ mod tests {
             serde_json::to_string(&Control::Yield { run_id: RUN.into() }).unwrap(),
             format!(r#"{{"type":"yield","runId":"{RUN}"}}"#)
         );
+    }
+
+    #[test]
+    fn reads_a_persons_message_for_a_working_run_apart_from_the_swarms_steer() {
+        const MESSAGE: &str = "3f8e1c2a-0000-4000-8000-0000000000aa";
+        let message = crate::inbox::RunMessage {
+            message_id: MESSAGE.into(),
+            text: "Use the blue logo.".into(),
+            name: "Alex Morgan".into(),
+            delivery: crate::inbox::Delivery::Steer,
+        };
+        assert_eq!(
+            parse_control_entry(&fields(&[
+                ("runId", RUN),
+                ("type", "message"),
+                ("messageId", MESSAGE),
+                ("text", "Use the blue logo."),
+                ("name", "Alex Morgan"),
+                ("delivery", "steer"),
+            ])),
+            Some(Control::Message {
+                run_id: RUN.into(),
+                message: message.clone()
+            })
+        );
+        assert_eq!(
+            parse_control_entry(&fields(&[
+                ("runId", RUN),
+                ("type", "drop_message"),
+                ("messageId", MESSAGE)
+            ])),
+            Some(Control::DropMessage {
+                run_id: RUN.into(),
+                message_id: MESSAGE.into()
+            })
+        );
+        // Nothing half-made.
+        for bad in [
+            vec![
+                ("runId", RUN),
+                ("type", "message"),
+                ("messageId", MESSAGE),
+                ("text", "x"),
+                ("delivery", "interrupt"),
+            ],
+            vec![
+                ("runId", RUN),
+                ("type", "message"),
+                ("messageId", "nope"),
+                ("text", "x"),
+                ("delivery", "steer"),
+            ],
+            vec![
+                ("runId", RUN),
+                ("type", "message"),
+                ("messageId", MESSAGE),
+                ("text", " "),
+                ("delivery", "steer"),
+            ],
+            vec![("runId", RUN), ("type", "drop_message")],
+        ] {
+            assert_eq!(parse_control_entry(&fields(&bad)), None);
+        }
+        // Between runners, and in a remote runner's work poll, as JSON.
+        let json = format!(
+            r#"{{"type":"message","runId":"{RUN}","messageId":"{MESSAGE}","text":"Use the blue logo.","name":"Alex Morgan","delivery":"steer"}}"#
+        );
+        let read: Control = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.run_id(), RUN);
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()
+        );
+        let dropped: Control = serde_json::from_str(&format!(
+            r#"{{"type":"drop_message","runId":"{RUN}","messageId":"{MESSAGE}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(dropped.run_id(), RUN);
+        // The context's messages, and an API from before them.
+        let context = RunContext::parse(
+            serde_json::json!({
+                "run": { "id": RUN, "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+                "instruction": "Draft the launch post.",
+                "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+                "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+                "budget": { "maxCostCents": 120, "maxMinutes": 15 },
+                "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+                "messages": [{ "messageId": MESSAGE, "text": "Use the blue logo.", "name": "Alex Morgan", "delivery": "steer" }],
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(context.messages, [message]);
     }
 }

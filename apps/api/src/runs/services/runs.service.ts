@@ -9,6 +9,7 @@ import { SHARED_WITH_YOU_NOTE } from '../../person-shares/lib/person-shares.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { sentSignedIn } from '../../chats/lib/queued-messages.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -65,7 +66,7 @@ import type { StoredRunEvent } from '../lib/run-events.js';
 import { REPLAY_PAGE } from '../lib/run-events.stream.js';
 import { type RunEndedListener, RunHooks } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
-import { RunStreamsService } from './run-streams.service.js';
+import { type RunMessageControl, RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
 import { RunCascades, type StopKind } from './run-cascades.js';
@@ -328,6 +329,12 @@ export interface RunContext {
    * `turn-ended` when each of its agent's prompts ends.
    */
   swarm: RunContextExtras['swarm'];
+  /**
+   * The run's messages its agent doesn't have yet (contracts/agent-runs.md, "Messages while a run
+   * works"): sent before a runner held the run, or before a lead woke. The runner starts its inbox
+   * with them; the `message` controls that follow carry the same ids.
+   */
+  messages: RunMessageControl[];
 }
 
 /** A file attached to the run's chat message, as the run's context carries it. */
@@ -868,11 +875,19 @@ export class RunsService {
    * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once,
    * and so does a lead waiting for its helpers, which no runner holds. Stopping a lead stops the
    * agents it started too: `helpersStopping` says how many (contracts/agent-swarms.md, "Stopping").
+   * `handoff`: another run carries this one on (Finish in Otterflo cloud): its `run.stopped` says so,
+   * so the messages people sent it while it worked wait for that run (handOffMessages).
    */
-  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }, saveFirst?: { from: string }): Promise<{ helpersStopping: number }> {
+  async stop(
+    actor: Actor,
+    runId: string,
+    movedTo?: { where: string; name: string },
+    saveFirst?: { from: string },
+    options: { handoff?: boolean } = {},
+  ): Promise<{ helpersStopping: number }> {
     const { run } = await this.findForActor(actor, runId, 'stop');
     if (!isGoingStatus(run.status)) return { helpersStopping: 0 };
-    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
+    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst, undefined, options.handoff);
   }
 
   /**
@@ -964,6 +979,7 @@ export class RunsService {
     suspended?: string,
     saveFirst?: { from: string },
     cascade?: 'lead_stopped' | 'lead_ended',
+    handoff?: boolean,
   ): Promise<{ helpersStopping: number }> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
     // (it may be starting it now), the stop goes to the runner, which ends the run. A lead waiting
@@ -971,7 +987,7 @@ export class RunsService {
     const waiting = run.status === 'waiting_helpers';
     const stoppedHere = (run.status === 'queued' && (await this.stopQueued(run.id, by))) || (waiting && (await this.stopWaiting(run.id, by)));
     const reason = movedTo ? { reason: 'moved', movedTo } : suspended ? { reason: 'workspace_suspended' } : cascade ? { reason: cascade } : {};
-    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason });
+    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason, ...(handoff ? { handoff: true } : {}) });
     // The agents a lead started stop with it, pending ones included.
     const kind: StopKind = movedTo ? 'moved' : suspended ? 'suspended' : 'stopped';
     const helpersStopping = await this.cascades.stopped(run, by, kind);
@@ -1136,7 +1152,92 @@ export class RunsService {
       // A cloud machine's run: never a secret that would take Claude Code off the person's plan.
       ...(machineId ? { secrets: machineSecrets(extras.secrets as Array<{ name: string }>), spend: null } : {}),
       machine: machineId ? { id: machineId } : null,
+      messages: await this.queuedMessages(run),
     };
+  }
+
+  /**
+   * A person's message sent while the run works, as its runner hears it (contracts/agent-runs.md,
+   * "Messages while a run works"): its words, then a line naming the files attached to it that the
+   * run's person can open, as a run's instruction names its own.
+   */
+  async messageForRunner(run: Run, message: ChatMessage): Promise<RunMessageControl> {
+    let paths: string[] = [];
+    if (message.attachments?.length) {
+      const user = await this.users.findOneBy({ id: run.startedBy });
+      if (user) {
+        const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
+        paths = (await this.attachedFiles(run, actor, message)).map((file) => file.path);
+      }
+    }
+    return {
+      messageId: message.id,
+      text: instructionOf(instructionParts({ ...run, instruction: message.content, posts: false }, paths)),
+      name: message.authorName,
+      delivery: message.delivery ?? 'follow_up',
+    };
+  }
+
+  /**
+   * Puts a person's message into a run at work: `message.queued` on its events, so everyone who
+   * reads the chat sees it waiting, then the `message` control for its runner. A runner that
+   * doesn't hold the run drops the control; the run's context, or its end, picks the message up.
+   */
+  async deliverMessage(run: Run, message: ChatMessage): Promise<void> {
+    const control = await this.messageForRunner(run, message);
+    await this.streams.appendEvent(run.id, 'message.queued', {
+      messageId: message.id,
+      delivery: control.delivery,
+      text: message.content,
+      author: { userId: message.authorUserId, name: message.authorName },
+    });
+    await this.streams.message(run.id, control);
+  }
+
+  /**
+   * A move carried a run on in another (contracts/agent-runs.md, "Messages while a run works"): the
+   * messages its person sent it while it worked, signed in, that it didn't get, go to the run that
+   * carries it on, under the chat's lock, with the `message` control again. `to` null: the move
+   * failed after the stop, so they stay in the chat as plain messages, as a stop leaves them. Held
+   * messages keep their turn either way.
+   */
+  async handOffMessages(from: Pick<Run, 'id' | 'chatId' | 'startedBy'>, to: string | null): Promise<void> {
+    if (!from.chatId) return;
+    const chatId = from.chatId;
+    const handed = await this.dataSource.transaction(async (tx) => {
+      await tx.query(`SELECT 1 FROM "chats" WHERE "id" = $1 FOR UPDATE`, [chatId]);
+      const queued = await tx.find(ChatMessage, { where: { chatId, runId: from.id, deliveryState: 'queued' }, order: { createdAt: 'ASC', id: 'ASC' } });
+      if (!to) {
+        for (const [index, message] of queued.entries()) {
+          await tx.query(
+            `UPDATE "chat_messages" SET "delivery_state" = NULL, "delivery" = NULL, "created_at" = now() + make_interval(secs => $1::double precision / 1000) WHERE "id" = $2`,
+            [index, message.id],
+          );
+        }
+        return [];
+      }
+      const mine = queued.filter((message) => message.authorUserId === from.startedBy && sentSignedIn(message));
+      if (mine.length) await tx.update(ChatMessage, { id: In(mine.map((message) => message.id)) }, { runId: to });
+      return mine.map((message) => Object.assign(message, { runId: to }));
+    });
+    const run = to && handed.length ? await this.runs.findOneBy({ id: to }) : null;
+    if (!run) return;
+    for (const message of handed) {
+      await this.deliverMessage(run, message).catch((error: unknown) => this.logger.warn(`Run ${run.id}: a handed-off message wasn't sent on: ${String(error)}`));
+    }
+  }
+
+  /** Its sender took a queued message back: `message.removed` on the run's events, and `drop_message` for its runner. */
+  async dropMessage(runId: string, messageId: string): Promise<void> {
+    await this.streams.appendEvent(runId, 'message.removed', { messageId });
+    await this.streams.dropMessage(runId, messageId);
+  }
+
+  /** The run's messages its agent doesn't have yet, oldest first, for its context. */
+  private async queuedMessages(run: Run): Promise<RunMessageControl[]> {
+    if (run.kind !== 'chat' || !run.chatId) return [];
+    const queued = await this.messages.find({ where: { chatId: run.chatId, runId: run.id, deliveryState: 'queued' }, order: { createdAt: 'ASC', id: 'ASC' }, take: 50 });
+    return Promise.all(queued.map((message) => this.messageForRunner(run, message)));
   }
 
   /**
@@ -1236,14 +1337,18 @@ export class RunsService {
     );
   }
 
-  private async attachedFiles(run: Run, actor: Actor): Promise<RunAttachment[]> {
-    if (!run.messageId) return [];
-    const message = await this.messages.findOneBy({ id: run.messageId });
-    const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
+  private async attachedFiles(run: Run, actor: Actor, sent?: ChatMessage): Promise<RunAttachment[]> {
+    // The run's message, and the messages a held batch started it with (contracts/agent-runs.md,
+    // "Messages while a run works"), or one message sent to it while it works.
+    const started = sent ? [] : await this.messages.find({ where: { startedRunId: run.id }, order: { createdAt: 'ASC', id: 'ASC' } });
+    const first = sent ?? (run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null);
+    const messages = [...(first ? [first] : []), ...started.filter((message) => message.id !== first?.id)];
+    const attachments = messages.flatMap((message) => message.attachments ?? []);
+    const nodeIds = [...new Set(attachments.map((attachment) => attachment.nodeId).filter(isUuid))];
     if (!nodeIds.length) return [];
     // A file attached from the person's My files counts as used from the run's start, as the map's
     // folders do: the agent is told to read it (contracts/chat-sharing.md, "Hidden parts", "My files").
-    const mine = [...new Set((message?.attachments ?? []).filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
+    const mine = [...new Set(attachments.filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
     if (mine.length && run.myFiles && run.kind === 'chat') await this.recordUsedAtStart(run.id, mine);
     try {
       // With the run named, the token also reaches the chat's own files (pasted and dropped ones:
@@ -1312,7 +1417,12 @@ export class RunsService {
     const start = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
     const before = start?.createdAt ?? run.createdAt;
     const rows = await this.messages.find({
-      where: { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before) },
+      // A message sent while an agent worked counts once the agent has it (contracts/agent-runs.md,
+      // "Messages while a run works"): never while queued, never once its sender removed it.
+      where: [
+        { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before), deliveryState: IsNull() },
+        { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before), deliveryState: 'delivered' },
+      ],
       order: { createdAt: 'DESC', id: 'DESC' },
       take: HISTORY_MESSAGES,
     });

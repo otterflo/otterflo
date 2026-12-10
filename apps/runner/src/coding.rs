@@ -1168,6 +1168,8 @@ impl Coding {
                 }),
                 history: ctx.history.clone(),
             }),
+            // People's messages while the agent works (contracts/agent-runs.md, "Messages while a run works").
+            inbox: Some(segment.inbox()),
         };
         // A person's cloud machine: a place on it, woken, signed in, the conversation's box.
         let network = run.network;
