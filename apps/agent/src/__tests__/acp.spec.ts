@@ -867,6 +867,32 @@ describe('the routing hook', () => {
     expect(model.calls[0]).toMatchObject({ path: '/v1/messages', headers: { 'x-api-key': PROXY_TOKEN }, body: { model: 'claude-haiku-5-5' } });
   });
 
+  it('stays on the run file model when the router has no usable default', async () => {
+    const loadRouter = async () => ({ createRouter: () => null });
+    const client = start(runFile({ routing: { classes: ['quick'], table: {}, default: null } }), { loadRouter: loadRouter as never });
+    const sessionId = await session(client);
+    model.queue({ text: 'Fixed.' });
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    expect(model.calls[0]!.body.model).toBe('test-model');
+  });
+
+  it("adds the effort's lines to the system prompt from the router module, with or without routing", async () => {
+    const loadRouter = async () => ({
+      createRouter: () => null,
+      effortPromptLines: (effort: string) => (effort === 'ultra' ? ['Before you answer, check your result: run it, open it, read it again.'] : []),
+    });
+    const ultra = start(runFile({ effort: 'ultra' }), { loadRouter: loadRouter as never });
+    model.queue({ text: 'Checked.' });
+    expect(await prompt(ultra, await session(ultra))).toEqual({ stopReason: 'end_turn' });
+    const system = systemOf(model.calls.at(-1)!.body);
+    expect(system).toContain('Before you answer, check your result: run it, open it, read it again.');
+    expect(system.indexOf('Before you answer, check your result')).toBeLessThan(system.indexOf('Today is'));
+    const medium = start(runFile({}), { loadRouter: loadRouter as never });
+    model.queue({ text: 'Done.' });
+    expect(await prompt(medium, await session(medium))).toEqual({ stopReason: 'end_turn' });
+    expect(systemOf(model.calls.at(-1)!.body)).not.toContain('check your result');
+  });
+
   it('uses the run file model when the router module is not there', async () => {
     const client = start(runFile({ routing: { classes: [], table: {} } }), { loadRouter: async () => null });
     const sessionId = await session(client);

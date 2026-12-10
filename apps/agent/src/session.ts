@@ -32,7 +32,7 @@ import { BackgroundCommands, CommandError } from './background.js';
 import { describeModelError, isRefusal, registerProxyModels, thinkingFor } from './model.js';
 import { historyOf, instructionsFor, POST_TOOL, personText, type PromptImage } from './prompt.js';
 import { redactInput } from './redact.js';
-import { type LoadRouter, loadRouter, routedModel } from './router-hook.js';
+import { effortLines, type LoadRouter, loadRouter, routedModel } from './router-hook.js';
 import type { RunFile } from './run-file.js';
 import { clipText, safeText } from './text.js';
 import { CHECKLIST_TOOL, CODEMODE_TOOL, changedPaths, errorSummary, SANDBOX_TOOLS, sandboxTitle, stepSummary, stepTitle, type ToolKind, toolKind } from './titles.js';
@@ -222,7 +222,10 @@ export class Session {
     const agentDir = join(tmpdir(), `otterflo-pi-${randomUUID()}`);
     const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false });
     const [fixed] = registerProxyModels(runtime, [file.model]);
-    const model = (await routedModel(runtime, file, this.#options.loadRouter ?? loadRouter)) ?? fixed!;
+    // The router module, when the build has it: Auto's router and the effort's prompt lines.
+    const router = await (this.#options.loadRouter ?? loadRouter)();
+    const model = (await routedModel(runtime, file, router)) ?? fixed!;
+    const extraLines = effortLines(router, file.effort);
 
     const settingsManager = SettingsManager.inMemory({
       enableAnalytics: false,
@@ -247,7 +250,7 @@ export class Session {
       ...(file.sandbox ? [createCodemodeExtension({ mode: 'on', models: false })] : []),
       (pi: ExtensionAPI) => this.#extension(pi, cwd),
     ];
-    const instructions = () => instructionsFor(file, { canPost: [...this.#mcp.info.values()].some((tool) => tool.name === POST_TOOL) });
+    const instructions = () => instructionsFor(file, { canPost: [...this.#mcp.info.values()].some((tool) => tool.name === POST_TOOL), effortLines: extraLines });
     const inner = new DefaultResourceLoader({
       cwd,
       agentDir,

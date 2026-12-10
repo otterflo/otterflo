@@ -1,7 +1,11 @@
-// The hook for Auto (contracts/builtin-agent.md, "Routing"): when the run file has `routing`, the
-// session runs on a Pi virtual model whose router picks a model for each request. The router lives
-// in ./routing/index.ts, a module of its own: `createRouter(routing, effort)` returns Pi's
-// `VirtualModelDefinition`. Until that module is there, a run with `routing` runs on `model`.
+// The hook for Auto and effort (contracts/builtin-agent.md, "Routing"): when the run file has
+// `routing`, the session runs on a Pi virtual model whose router picks a model for each request.
+// The router lives in ./routing/index.ts, a module of its own, loaded at run time so this file
+// needs nothing of it to build:
+// - `createRouter(routing, effort)` returns Pi's virtual model definition, or null when the table
+//   has no usable default: the run then uses `model`;
+// - `effortPromptLines(effort)` returns the system prompt's lines for the effort (Ultra's).
+// Without that module, a run with `routing` runs on `model`, and no effort adds a line.
 import { ModelRegistry, type ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { type ProxyModel, registerProxyModels } from './model.js';
 import type { Effort, RunFile } from './run-file.js';
@@ -20,9 +24,13 @@ export type RouterDefinition = Omit<Definition, 'route'> & {
   route(request: Parameters<Definition['route']>[0], ctx: RouteContext): ReturnType<Definition['route']>;
 };
 
-/** What ./routing/index.js exports. */
+/**
+ * What ./routing/index.js exports, loosely: the module isn't part of this file's build, so what it
+ * returns is checked where it is used.
+ */
 export interface RouterModule {
-  createRouter(routing: Record<string, unknown>, effort: Effort): RouterDefinition;
+  createRouter(routing: Record<string, unknown>, effort: Effort): RouterDefinition | null | undefined;
+  effortPromptLines?(effort: Effort): unknown;
 }
 
 /** Loads the router; null when the module isn't there. Its own errors throw. */
@@ -30,15 +38,27 @@ export type LoadRouter = () => Promise<RouterModule | null>;
 
 const ROUTER_MODULE = './routing/index.js';
 
-export const loadRouter: LoadRouter = async () => {
-  try {
-    return (await import(ROUTER_MODULE)) as RouterModule;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ERR_MODULE_NOT_FOUND' && String((error as Error).message).includes('routing')) return null;
-    throw error;
-  }
-};
+/** A loader for the router module at `specifier`, relative to this file. */
+export function routerLoader(specifier: string): LoadRouter {
+  return async () => {
+    try {
+      const loaded = (await import(specifier)) as Partial<RouterModule>;
+      return typeof loaded.createRouter === 'function' ? (loaded as RouterModule) : null;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ERR_MODULE_NOT_FOUND' && String((error as Error).message).includes(specifier.replace(/^\.\//, '').split('/')[0]!)) return null;
+      throw error;
+    }
+  };
+}
+
+export const loadRouter: LoadRouter = routerLoader(ROUTER_MODULE);
+
+/** The system prompt's lines for the run's effort (`effort` defaulting to `medium`), from the router module; none without it. */
+export function effortLines(router: RouterModule | null, effort: Effort | null): string[] {
+  const lines = router?.effortPromptLines?.(effort ?? 'medium');
+  return Array.isArray(lines) ? lines.filter((line): line is string => typeof line === 'string' && line.trim() !== '') : [];
+}
 
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -54,7 +74,10 @@ function candidateOf(value: unknown): ProxyModel | null {
   return { provider: provider!, id: id!, api, baseUrl: baseUrl!, apiKey: apiKey!, images: item.images === true };
 }
 
-/** Every model `routing` names: the table's candidates, the default and the classifier. */
+/**
+ * Every chat model `routing` may route to: the table's candidates and the default. The decision
+ * model (`classifier`) isn't one: the router points its provider at the proxy itself.
+ */
 export function routingCandidates(routing: Record<string, unknown>): ProxyModel[] {
   const found: ProxyModel[] = [];
   const add = (value: unknown) => {
@@ -62,7 +85,6 @@ export function routingCandidates(routing: Record<string, unknown>): ProxyModel[
     if (candidate) found.push(candidate);
   };
   add(routing.default);
-  add(routing.classifier);
   for (const efforts of Object.values(object(routing.table) ?? {})) {
     for (const candidates of Object.values(object(efforts) ?? {})) {
       if (Array.isArray(candidates)) candidates.forEach(add);
@@ -72,16 +94,17 @@ export function routingCandidates(routing: Record<string, unknown>): ProxyModel[
 }
 
 /**
- * The model a run with `routing` runs on: the router's virtual model, after every model it may pick
- * is registered as a proxy model (so `ctx.modelRegistry.find(provider, id)` finds it, with the run's
- * token). Null when the run has no `routing` or the router module isn't there: the run uses `model`.
+ * The model a run with `routing` runs on: the router's virtual model, after every chat model it may
+ * pick is registered as a proxy model (so `ctx.modelRegistry.find(provider, id)` finds it, with the
+ * run's token). Null when the run has no `routing`, the router module isn't there, or the router
+ * has no usable default: the run uses `model`.
  */
-export async function routedModel(runtime: ModelRuntime, file: RunFile, load: LoadRouter = loadRouter): Promise<PiModel | null> {
-  if (!file.routing) return null;
-  const router = await load();
-  if (!router) return null;
-  registerProxyModels(runtime, [file.model, ...routingCandidates(file.routing)]);
+export async function routedModel(runtime: ModelRuntime, file: RunFile, router: RouterModule | null): Promise<PiModel | null> {
+  if (!file.routing || !router) return null;
   const definition = router.createRouter(file.routing, file.effort ?? 'medium');
+  // A table with no usable default: the run stays on `model`.
+  if (!definition) return null;
+  registerProxyModels(runtime, [file.model, ...routingCandidates(file.routing)]);
   // Pi 1.7.0 calls a runtime's router with the request only: the context comes from here.
   const ctx: RouteContext = { modelRegistry: new ModelRegistry(runtime) };
   runtime.registerVirtualModel({ ...definition, route: (request) => definition.route(request, ctx) });

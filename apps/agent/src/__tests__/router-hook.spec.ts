@@ -1,22 +1,62 @@
 import { describe, expect, it } from 'vitest';
-import { loadRouter, routingCandidates } from '../router-hook.js';
+import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
+import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { effortLines, loadRouter, routedModel, routerLoader, routingCandidates } from '../router-hook.js';
+import { parseRunFile } from '../run-file.js';
 
 const candidate = (id: string, api = 'anthropic') => ({ provider: api === 'anthropic' ? 'anthropic' : 'openai', id, api, baseUrl: 'http://proxy/v1', apiKey: 'ofp_x', thinking: 'low', images: true });
 
 describe('the routing hook', () => {
-  it("names every model the routing table may pick: the table's, the default and the classifier", () => {
+  it("names every chat model the routing table may pick: the table's and the default, never the decision model", () => {
     const routing = {
       classifier: candidate('gpt-6-luna', 'openai'),
       classes: ['quick', 'writing'],
       table: { quick: { low: [candidate('claude-haiku-5-5')], high: [candidate('claude-sonnet-5-5'), { id: 'broken' }] }, writing: { medium: [candidate('claude-opus-5-5')] } },
       default: candidate('claude-sonnet-5-5'),
     };
-    expect(routingCandidates(routing).map((model) => model.id)).toEqual(['claude-sonnet-5-5', 'gpt-6-luna', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
-    expect(routingCandidates(routing)[1]).toEqual({ provider: 'openai', id: 'gpt-6-luna', api: 'openai', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x', images: true });
+    expect(routingCandidates(routing).map((model) => model.id)).toEqual(['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(routingCandidates(routing)[1]).toEqual({ provider: 'anthropic', id: 'claude-haiku-5-5', api: 'anthropic', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x', images: true });
     expect(routingCandidates({ classifier: null })).toEqual([]);
   });
 
-  it('finds no router until ./routing is there', async () => {
-    await expect(loadRouter()).resolves.toBeNull();
+  it('loads the router module when the build has it, and finds none when it does not', async () => {
+    await expect(routerLoader('./routing-not-built/index.js')()).resolves.toBeNull();
+    // ./routing is its own module: this build may or may not have it yet.
+    const router = await loadRouter();
+    expect(router === null || typeof router.createRouter === 'function').toBe(true);
+  });
+
+  it("takes the effort's prompt lines from the module, `medium` without an effort, and none without the module", () => {
+    const seen: string[] = [];
+    const router = {
+      createRouter: () => null,
+      effortPromptLines: (effort: string) => {
+        seen.push(effort);
+        return effort === 'ultra' ? ['Before you answer, check your result.', 7, ''] : [];
+      },
+    };
+    expect(effortLines(router, 'ultra')).toEqual(['Before you answer, check your result.']);
+    expect(effortLines(router, null)).toEqual([]);
+    expect(seen).toEqual(['ultra', 'medium']);
+    expect(effortLines({ createRouter: () => null }, 'ultra')).toEqual([]);
+    expect(effortLines(null, 'ultra')).toEqual([]);
+  });
+
+  it('keeps the run on its own model when the router has no usable default, or there is no routing', async () => {
+    const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+    const file = parseRunFile({
+      version: 1,
+      run: { id: 'r', kind: 'chat', agent: { name: 'Otterflo' } },
+      model: { provider: 'anthropic', id: 'claude-sonnet-5-5', api: 'anthropic', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x' },
+      routing: { classes: ['quick'], table: {}, default: null },
+      effort: 'low',
+    });
+    const efforts: string[] = [];
+    const none = { createRouter: (_routing: Record<string, unknown>, effort: string) => (efforts.push(effort), null) };
+    await expect(routedModel(runtime, file, none as never)).resolves.toBeNull();
+    expect(efforts).toEqual(['low']);
+    await expect(routedModel(runtime, { ...file, routing: null }, none as never)).resolves.toBeNull();
+    await expect(routedModel(runtime, file, null)).resolves.toBeNull();
+    expect(efforts).toEqual(['low']);
   });
 });

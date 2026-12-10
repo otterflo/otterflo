@@ -9,6 +9,8 @@ export interface PromptOptions {
   now?: Date;
   /** The run has post_message (a run with posts, unless the tool is turned off). */
   canPost?: boolean;
+  /** Lines for the run's effort, from the router module (Ultra's "check your result"), before the date. */
+  effortLines?: readonly string[];
 }
 
 /**
@@ -27,6 +29,7 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
     ...(file.run.kind === 'fix' ? [] : [CHECKLIST_LINE, toolSearchLine(!!file.sandbox)]),
     ...(file.sandbox ? [sandboxSection(file.sandbox, file.model.images)] : []),
+    ...(options.effortLines ?? []),
     `Today is ${now.toISOString().slice(0, 10)}.`,
     ...(file.guide ? [guideSection(file)] : []),
     ...(file.workspaceMap ? [mapSection(file.workspaceMap)] : []),
