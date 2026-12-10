@@ -185,11 +185,14 @@ export const DOCUMENT_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>
  * The built-in agent's own tools that copy a file between the workspace and its sandbox
  * (contracts/builtin-agent.md, "Files in and out"), reported under Otterflo's server: fetch_file
  * reads the workspace file `from` names (through read_file), save_file writes the one `to` names
- * (through write_file). Their other path is in the sandbox, which is no place in the workspace.
+ * (through write_file). fetch_file's `to` is in the sandbox, no place. save_file's `from` is too,
+ * unless it read the file from the workspace's folders there (the view, a folder's copy): the
+ * runner then sends its workspace path, and the step is placed there as well, and leaves it out
+ * otherwise.
  */
 export const COPY_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = {
   fetch_file: { path: 'from', alsoPaths: [], other: ['to'] },
-  save_file: { path: 'to', alsoPaths: [], other: ['from', 'baseVersion'] },
+  save_file: { path: 'to', alsoPaths: ['from'], other: ['baseVersion'] },
 };
 
 /**
