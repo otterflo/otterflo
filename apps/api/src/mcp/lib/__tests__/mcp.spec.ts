@@ -491,3 +491,73 @@ describe('task files written through the file tools', () => {
     expect(await workspace.restoreVersion({ path, version: 2 })).not.toHaveProperty('taskProblem');
   });
 });
+
+describe('files as base64 through the MCP tools (contracts/agent-runs.md, "Files as base64")', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 7)]);
+  const XLSX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('xl/workbook.xml'), Buffer.alloc(64, 0)]);
+
+  async function client(gate?: ToolGate) {
+    const { fake, files: workspace } = files();
+    const server = createMcpServer(async () => workspace, () => ({}) as TaskTools, gate);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const connectedClient = new Client({ name: 'test', version: '1' });
+    await connectedClient.connect(clientSide);
+    const call = async (name: string, args: Record<string, unknown>) =>
+      (await connectedClient.callTool({ name, arguments: args })) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+    return { fake, call, close: () => connectedClient.close() };
+  }
+  const answer = (result: { content: Array<{ text: string }> }) => JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+
+  it('writes a PNG and an .xlsx from contentBase64 as versions with their types, and reads them back whole', async () => {
+    const { fake, call, close } = await client();
+    const chart = await call('write_file', { path: '/General/reports/chart.png', contentBase64: PNG.toString('base64') });
+    expect(chart.isError).toBeFalsy();
+    expect(answer(chart)).toMatchObject({ path: '/General/reports/chart.png', version: 1, size: PNG.length, created: true });
+    const sheet = await call('write_file', { path: '/General/reports/sales.xlsx', contentBase64: XLSX.toString('base64') });
+    expect(answer(sheet)).toMatchObject({ version: 1, size: XLSX.length });
+    expect(fake.nodes.find((node) => node.path === '/General/reports/chart.png')!.mediaType).toBe('image/png');
+    expect(fake.nodes.find((node) => node.path === '/General/reports/sales.xlsx')!.mediaType).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    // A new version with baseVersion, and the conflict rule as for text.
+    expect(answer(await call('write_file', { path: '/General/reports/chart.png', contentBase64: PNG.toString('base64'), baseVersion: 1 }))).toMatchObject({ version: 2, created: false });
+    const stale = await call('write_file', { path: '/General/reports/chart.png', contentBase64: PNG.toString('base64'), baseVersion: 1 });
+    expect(stale.isError).toBe(true);
+    // Read back whole, with its size and type; an earlier version too.
+    const read = answer(await call('read_file', { path: '/General/reports/sales.xlsx', as: 'base64' }));
+    expect(read).toMatchObject({ path: '/General/reports/sales.xlsx', size: XLSX.length, version: 1, mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    expect(Buffer.from(read.contentBase64 as string, 'base64')).toEqual(XLSX);
+    expect(Buffer.from(answer(await call('read_file', { path: '/General/reports/chart.png', as: 'base64', version: 1 })).contentBase64 as string, 'base64')).toEqual(PNG);
+    // Without `as`, read_file answers as before: an .xlsx's details only.
+    const plain = await call('read_file', { path: '/General/reports/sales.xlsx' });
+    expect(plain.content).toHaveLength(1);
+    expect(answer(plain)).toMatchObject({ note: 'Binary file: only its details are shown.' });
+    expect(answer(plain).contentBase64).toBeUndefined();
+    await close();
+  });
+
+  it('refuses both or neither, and what isn’t base64, plainly; with a gate, before any card', async () => {
+    const asked: string[] = [];
+    const gate: ToolGate = { isOff: () => false, check: async (tool) => (asked.push(tool), null) };
+    const { call, close } = await client(gate);
+    const both = await call('write_file', { path: '/General/a.png', content: 'x', contentBase64: 'eA==' });
+    expect(both).toMatchObject({ isError: true, content: [{ text: 'Send the file as content (text) or contentBase64 (binary), not both.' }] });
+    const neither = await call('write_file', { path: '/General/a.png' });
+    expect(neither).toMatchObject({ isError: true, content: [{ text: 'Send the file as content (UTF-8 text) or contentBase64 (base64, for a binary file).' }] });
+    expect(asked).toEqual([]);
+    const bad = await call('write_file', { path: '/General/a.png', contentBase64: 'not base64!' });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0]!.text).toMatch(/^contentBase64 is not valid base64/);
+    expect(asked).toEqual(['write_file']);
+    await close();
+  });
+
+  it('refuses a file over 25 MB as base64 by its size, before reading it', async () => {
+    const { fake, call, close } = await client();
+    await fake.createFile('root', 'big.bin', Buffer.alloc(25 * 1024 * 1024 + 1), 'application/octet-stream');
+    fake.reads = [];
+    const read = await call('read_file', { path: '/General/big.bin', as: 'base64' });
+    expect(read).toMatchObject({ isError: true, content: [{ text: '/General/big.bin is 25 MB; read_file gives files as base64 up to 25 MB.' }] });
+    expect(fake.reads).toEqual([]);
+    await close();
+  });
+});

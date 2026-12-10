@@ -8,6 +8,7 @@ import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/li
 import { teamFileRefusal } from '../../instructions/lib/team-file.js';
 import { memoryFileRefusal, projectFileRefusal } from '../../memory/lib/memory-file-guard.js';
 import { holdsIconLine, ICON_KEPT_NOTE, keepIcon } from '../../item-icons/lib/keep-icon.js';
+import { MAX_BASE64_BYTES, sizeWords } from './file-bytes.js';
 import { checkImage, MAX_IMAGE_BYTES, maybeImage, sizeText } from './images.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
 import { type ActionNotice, restoredNotice } from '../../runs/lib/action-notices.js';
@@ -145,6 +146,27 @@ export class WorkspaceFiles {
     const [node, links] = await Promise.all([this.file(path), linksFrom(this.links)]);
     const read = await this.read(node, path, input.version);
     return links ? { ...read, meta: { ...read.meta, ...urlOf(node, links) } } : read;
+  }
+
+  /**
+   * read_file with `as: "base64"` (contracts/agent-runs.md, "Files as base64"): the whole file,
+   * any kind, up to MAX_BASE64_BYTES, with its details. A larger one is refused by its size
+   * before it is read, and never held past the limit.
+   */
+  async readBase64(input: { path: string; version?: number }) {
+    const path = normalizePath(input.path);
+    const [node, links] = await Promise.all([this.file(path), linksFrom(this.links)]);
+    const wanted = await this.versionOf(node, input.version);
+    const tooBig = (size: number | null) =>
+      new ToolError(`${node.path} is ${size === null ? `over ${sizeWords(MAX_BASE64_BYTES)}` : sizeWords(size)}; read_file gives files as base64 up to ${sizeWords(MAX_BASE64_BYTES)}.`);
+    if (wanted.size !== null && wanted.size > MAX_BASE64_BYTES) throw tooBig(wanted.size);
+    const content = await this.storage.readContent(node.id, wanted.version ?? undefined, { maxBytes: MAX_BASE64_BYTES }).catch((error) => {
+      if (error instanceof FileTooLargeError) throw tooBig(null);
+      return explain(error, path);
+    });
+    // The type the file was saved with, else what storage answered with.
+    const meta = this.meta(node, content.version ?? wanted.version, content.bytes.length, wanted.mediaType ?? content.mediaType);
+    return { ...meta, ...(links ? urlOf(node, links) : {}), contentBase64: Buffer.from(content.bytes).toString('base64') };
   }
 
   /** read_file's answer for a file: its details, and its text, its image or a note. */

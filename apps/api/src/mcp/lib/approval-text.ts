@@ -174,8 +174,21 @@ function clean(value: unknown, depth: number, limit: number, cut: { any: boolean
   return Object.fromEntries(
     entries
       .slice(0, MAX_KEYS)
-      .map(([key, item]) => [safeText(key), SECRET_KEY.test(key) ? '[removed]' : clean(item, depth + 1, limit, cut)]),
+      .map(([key, item]) => [safeText(key), SECRET_KEY.test(key) ? '[removed]' : key === BASE64_KEY && typeof item === 'string' ? base64Summary(item) : clean(item, depth + 1, limit, cut)]),
   );
+}
+
+/** write_file's binary content (contracts/agent-runs.md, "Files as base64"). */
+const BASE64_KEY = 'contentBase64';
+
+/**
+ * A file sent as base64, as a card and a step show it: its size, never its bytes, so a card for a
+ * binary file is never cut (and so never refused for showing only part of its input).
+ */
+function base64Summary(value: string): string {
+  const compact = value.replace(/\s+/g, '');
+  const bytes = Math.max(0, Math.floor((compact.length * 3) / 4) - (compact.endsWith('==') ? 2 : compact.endsWith('=') ? 1 : 0));
+  return `[a binary file of ${bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`}]`;
 }
 
 /** The input with secrets removed and strings cut to `limit` characters, flagged when anything was cut. */

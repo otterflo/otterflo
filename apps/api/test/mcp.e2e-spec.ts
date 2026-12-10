@@ -213,6 +213,45 @@ describe('MCP server (e2e)', () => {
     expect(json(read)).toMatchObject({ path: '/General/logo.png', mediaType: 'image/png', note: expect.stringMatching(/Binary/) });
   });
 
+  it('writes a binary file from contentBase64 and reads it back whole with as: "base64" (contracts/agent-runs.md, "Files as base64")', async () => {
+    // A PNG chart and an .xlsx (a zip), as an agent's sandbox makes them.
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2048, 3)]);
+    const xlsx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('[Content_Types].xml xl/workbook.xml'), Buffer.alloc(4096, 0)]);
+    const chart = await call('write_file', { path: '/General/reports/chart.png', contentBase64: png.toString('base64') });
+    expect(chart.isError).toBeFalsy();
+    expect(json(chart)).toMatchObject({ path: '/General/reports/chart.png', version: 1, size: png.length, created: true });
+    expect(json(await call('write_file', { path: '/General/reports/sales.xlsx', contentBase64: xlsx.toString('base64') }))).toMatchObject({ version: 1, size: xlsx.length });
+
+    const read = json(await call('read_file', { path: '/General/reports/sales.xlsx', as: 'base64' }));
+    expect(read).toMatchObject({ path: '/General/reports/sales.xlsx', size: xlsx.length, version: 1, mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    expect(Buffer.from(read.contentBase64, 'base64').equals(xlsx)).toBe(true);
+    const image = json(await call('read_file', { path: '/General/reports/chart.png', as: 'base64' }));
+    expect(image).toMatchObject({ mediaType: 'image/png', size: png.length });
+    expect(Buffer.from(image.contentBase64, 'base64').equals(png)).toBe(true);
+    // A new version with baseVersion; a stale one is refused as for text.
+    expect(json(await call('write_file', { path: '/General/reports/chart.png', contentBase64: png.toString('base64'), baseVersion: 1 }))).toMatchObject({ version: 2 });
+    expect((await call('write_file', { path: '/General/reports/chart.png', contentBase64: png.toString('base64'), baseVersion: 1 })).isError).toBe(true);
+    // Without `as`, a binary file still answers with its details only.
+    const details = await call('read_file', { path: '/General/reports/sales.xlsx' });
+    expect(details.content).toHaveLength(1);
+    expect(json(details)).toMatchObject({ note: expect.stringMatching(/Binary/) });
+    // Exactly one of content and contentBase64, and real base64.
+    expect((await call('write_file', { path: '/General/reports/x.png', content: 'x', contentBase64: 'eA==' })).content[0]!.text).toMatch(/not both/);
+    expect((await call('write_file', { path: '/General/reports/x.png' })).content[0]!.text).toMatch(/contentBase64 \(base64/);
+    expect((await call('write_file', { path: '/General/reports/x.png', contentBase64: 'not base64!' })).content[0]!.text).toMatch(/not valid base64/);
+  });
+
+  it('takes a large binary file in one call, past the old 10 MB body limit', async () => {
+    // 12 MB decoded, 16 MB of base64: within the 25 MB cap and the 40 MB body limit.
+    const big = Buffer.alloc(12 * 1024 * 1024, 5);
+    const saved = await call('write_file', { path: '/General/reports/big.bin', contentBase64: big.toString('base64') });
+    expect(saved.isError).toBeFalsy();
+    expect(json(saved)).toMatchObject({ size: big.length });
+    const read = json(await call('read_file', { path: '/General/reports/big.bin', as: 'base64' }));
+    expect(read.size).toBe(big.length);
+    expect(Buffer.from(read.contentBase64, 'base64').equals(big)).toBe(true);
+  });
+
   it('needs a valid API key, keeps sessions per key, and ends them on DELETE', async () => {
     const http = t.browser();
     const body = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '1' } } };

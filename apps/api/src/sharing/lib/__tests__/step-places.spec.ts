@@ -6,7 +6,7 @@ import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerPluginTools } from '../../../plugins/lib/plugin-tools.js';
 import { registerSkillTools } from '../../../skills/lib/skill-tools.js';
-import { EVERYWHERE, HELPER_TOOL_ARGS, isHelperResultTool, NOWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, SKILL_TOOL_ARGS, skillStepName, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
+import { COPY_TOOL_LOCATIONS, EVERYWHERE, HELPER_TOOL_ARGS, isHelperResultTool, NOWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, SKILL_TOOL_ARGS, skillStepName, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 
 /** The built-in agent's tools, as the API's MCP server lists them, with their input schemas. */
 async function serverTools() {
@@ -83,6 +83,21 @@ describe('which arguments of the built-in tools say where they work', () => {
     // A post whose attachments it can't read.
     expect(stepPlaces(otterflo('post_message'), { text: 'Done', attachments: [3] })).toBe(UNPLACED);
     expect(UNPLACED).toEqual({ everywhere: true, unplaced: true });
+  });
+
+  it("places the built-in agent's copies between the workspace and its sandbox at their workspace path", async () => {
+    // fetch_file reads the workspace file `from` names, save_file writes the one `to` names; the other is a sandbox path.
+    expect(stepPlaces(otterflo('fetch_file'), { from: '/Finance/q4.csv', to: '/home/agent/scratch/q4.csv' })).toEqual({ everywhere: false, paths: ['/Finance/q4.csv'], teams: [], taskIds: [] });
+    expect(stepPlaces(otterflo('fetch_file'), { from: '/Finance/q4.csv' })).toMatchObject({ paths: ['/Finance/q4.csv'] });
+    expect(stepPlaces(otterflo('save_file'), { from: '/home/agent/scratch/chart.png', to: '/General/reports/chart.png', baseVersion: '2' })).toMatchObject({ paths: ['/General/reports/chart.png'] });
+    // Without a workspace path, or with one that isn't in a team folder, it could be anywhere.
+    expect(stepPlaces(otterflo('save_file'), { from: '/home/agent/scratch/chart.png' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('fetch_file'), { from: '/' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('save_file'), { from: 'chart.png', to: '/General/../Finance/chart.png' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('save_file'), { to: '/General/chart.png', inputTruncated: true })).toBe(UNPLACED);
+    // They are the agent's own tools, never the MCP server's: a server tool of the same name would be placed twice.
+    const served = new Set((await serverTools()).map((tool) => tool.name));
+    expect(Object.keys(COPY_TOOL_LOCATIONS).filter((name) => served.has(name))).toEqual([]);
   });
 
   it('finds the team folder a path starts with, and none for a path with . or ..', () => {
