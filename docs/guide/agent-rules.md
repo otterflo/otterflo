@@ -24,6 +24,7 @@ Runs on its own, because you can undo it:
 - Querying a database: it only reads, and masked columns stay masked.
 - Commands and code edits in Otterflo's sandbox. The sandbox is thrown away after the run, and changed files come back as versions.
 - Starting subagents to help, within the run's own budget and your spend limits.
+- Making [images](images.md): each is a new file, and its cost counts against the run's budget and your spend limits.
 - Making, changing and pausing routines (see below).
 - Changing a teamspace's or the workspace's [Guide](guide.md). A member's change to the workspace's own notes still waits for an owner or admin.
 - Pushing the conversation's own branch, opening its pull request and commenting on it.
@@ -41,7 +42,7 @@ Still asks you first:
 
 ## Done · Undo
 
-When an agent restores a version, makes or changes a task, or changes the Guide without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo** or **Changed the Guide for Marketing · Undo**. Undo puts it back: the version before, or no task at all for one the agent made. Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.
+When an agent restores a version, makes or changes a task, changes the Guide or makes an image without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo**, **Changed the Guide for Marketing · Undo** or **Generated hero.png · Undo** (with the image, small). Undo puts it back: the version before, or no task or image at all for one the agent made. Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.
 
 ## On your own computer
 
