@@ -10,6 +10,7 @@
 //   call did not run (`_meta.otterflo.approval`, contracts/builtin-agent.md, "Approvals");
 // - it says when each server is reachable, so session/new fails plainly when one isn't;
 // - and it hangs up on every call at once on a cancel.
+import { createHash } from 'node:crypto';
 import { createMcpToolName, type JsonRpcMessage, type McpTransport, StreamableHttpTransport } from '@earendil-works/pi-mcp';
 import type { McpServerEntry, McpTransportFactory } from '@earendil-works/pi-coding-agent';
 import { safeText } from './text.js';
@@ -83,8 +84,14 @@ const CONNECT_TIMEOUT_MS = 30_000;
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
-/** One call's key: its tool and arguments, as sent. */
-const callKey = (tool: string, args: unknown) => `${tool}\u0000${JSON.stringify(args ?? {})}`;
+/**
+ * One call's key: its tool and arguments as sent, which are Pi's validated input (the `tool_call`
+ * hook's), hashed: a write_file can carry a whole file.
+ */
+const callKey = (tool: string, args: unknown) => createHash('sha256').update(tool).update('\u0000').update(JSON.stringify(args ?? {})).digest('base64url');
+
+/** The most calls whose approval outcome waits to be taken: older ones go first. */
+const MAX_APPROVALS = 100;
 
 interface ServerState {
   server: HttpServer;
@@ -171,7 +178,10 @@ export class RunMcp {
     return null;
   }
 
-  /** Why a call did not run, when its MCP server said so: `denied`, `expired` or `canceled`. Taken once. */
+  /**
+   * Why a call did not run, when its MCP server said so: `denied`, `expired` or `canceled`. Taken
+   * once. `args` are the call's validated input, as sent, never the model's own.
+   */
   takeApproval(name: string, args: unknown): string | null {
     const tool = this.toolOf(name);
     if (!tool) return null;
@@ -263,7 +273,11 @@ export class RunMcp {
     calls.delete(response.id);
     const meta = object(object(object(response.result)?._meta)?.otterflo);
     const approval = meta?.approval;
-    if (typeof approval === 'string' && APPROVALS.has(approval)) this.#approvals.set(key, [...(this.#approvals.get(key) ?? []), approval]);
+    if (typeof approval === 'string' && APPROVALS.has(approval)) {
+      this.#approvals.set(key, [...(this.#approvals.get(key) ?? []), approval]);
+      // One nobody takes (a call that never ended) doesn't stay forever.
+      if (this.#approvals.size > MAX_APPROVALS) this.#approvals.delete(this.#approvals.keys().next().value!);
+    }
   }
 
   #listed(server: string, result: unknown) {

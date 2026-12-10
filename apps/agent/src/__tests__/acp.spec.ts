@@ -436,6 +436,19 @@ describe('the built-in agent over ACP', () => {
     expect(client.messages()).toEqual(['Carried on.']);
   });
 
+  it("finds why a call did not run by the input Pi sent, when Pi coerced the model's arguments", async () => {
+    const client = start();
+    const sessionId = await session(client);
+    // The model sends the version as text; Pi sends the number the tool's schema asks for.
+    model.queue({ tools: [{ name: T('write_file'), args: { path: '/Marketing/plan.md', content: 'Plan.', baseVersion: '3' } }] }, { text: 'Carried on.' });
+    const answered = prompt(client, sessionId);
+    const held = await mcp.nextHeld();
+    expect(mcp.calls.at(-1)!.args.baseVersion).toBe(3);
+    held.answer('deny');
+    expect(await answered).toEqual({ stopReason: 'end_turn' });
+    expect(client.toolUpdates()[1]).toMatchObject({ sessionUpdate: 'tool_call_update', status: 'failed', _meta: { otterflo: { tool: 'write_file', approval: 'denied' } } });
+  });
+
   it('stops at its step limit with max_turn_requests, at a cut answer with max_tokens, and at a refusal', async () => {
     const limited = start(runFile({ maxSteps: 2 }));
     const first = await session(limited);

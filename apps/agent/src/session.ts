@@ -160,6 +160,11 @@ export class Session {
   readonly #open = new Map<string, OpenCall>();
   /** Calls the runner refused or cut, by id: their update says so. */
   readonly #refused = new Map<string, 'denied' | 'canceled'>();
+  /**
+   * MCP calls' input as Pi validated it (the `tool_call` hook's), by id: what the MCP server got, so
+   * what its approval outcome is found by. The model's own arguments may differ (`"3"` for 3).
+   */
+  readonly #inputs = new Map<string, Record<string, unknown>>();
   readonly #pendingPermissions = new Set<(permission: Permission) => void>();
   /** Messages sent while it works, as they were queued, not yet seen in the conversation. */
   readonly #steers: Array<SteerMessage & { queued: string; delivered: boolean }> = [];
@@ -426,6 +431,7 @@ export class Session {
       return undefined;
     });
     pi.on('tool_call', async (event) => {
+      if (this.#mcp.toolOf(event.toolName)) this.#inputs.set(event.toolCallId, (event.input ?? {}) as Record<string, unknown>);
       const tool = SANDBOX_TOOLS[event.toolName];
       if (!tool) return undefined;
       const input = (event.input ?? {}) as Record<string, unknown>;
@@ -570,8 +576,10 @@ export class Session {
     this.#open.delete(id);
     const refused = this.#refused.get(id);
     this.#refused.delete(id);
+    const input = this.#inputs.get(id) ?? call.args;
+    this.#inputs.delete(id);
     const mcp = SANDBOX_TOOLS[call.name] || call.name === CODEMODE_TOOL ? null : this.#mcp.toolOf(call.name);
-    const approval = refused ?? (mcp ? this.#mcp.takeApproval(call.name, call.args) : null);
+    const approval = refused ?? (mcp ? this.#mcp.takeApproval(call.name, input) : null);
     const extra: Record<string, unknown> = {};
     let status: 'completed' | 'failed' = 'completed';
     let text: string;
@@ -586,7 +594,7 @@ export class Session {
     } else if (mcp) {
       text = stepSummary(mcp.name, structured);
       // Workspace paths, for the run's changed files. A sandbox tool's paths are the runner's to map.
-      const changed = mcp.readOnly ? [] : changedPaths(call.args, structured);
+      const changed = mcp.readOnly ? [] : changedPaths(input, structured);
       if (changed.length) extra.changedPaths = changed;
     } else {
       text = call.name === CODEMODE_TOOL ? firstLine(resultText(result)) || 'Done' : 'Done';
