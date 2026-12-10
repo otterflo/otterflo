@@ -278,12 +278,28 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         std::process::Command::new("/bin/kill").args(["-0", pid]).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
     }
 
+    /// Whether `pid` ends within 5 seconds, where on its own the lingering child lives 30. The
+    /// probe returns once the app-server itself has ended. The rest of its process group got the
+    /// same signal but ends on its own time: when it next runs, and then, as an orphan, once its
+    /// new parent (init, or a subreaper) reaps it. Until then `kill -0` still finds it, and on a
+    /// busy Linux runner that can take longer than a look right after the probe.
+    #[cfg(unix)]
+    async fn ended(pid: &str) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive(pid) {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        true
+    }
+
     #[cfg(unix)]
     async fn scripted(account: Value, limits: Option<Value>, hang: bool) -> (Option<Probe>, Value, String, Duration) {
         let dir = tempfile::tempdir().unwrap();
         let codex = dir.path().join("codex");
-        std::fs::write(&codex, SCRIPTED_APP_SERVER).unwrap();
-        crate::platform::set_mode(&codex, 0o755).unwrap();
+        crate::platform::tests_support::write_program(&codex, SCRIPTED_APP_SERVER);
         let (saw, pid) = (dir.path().join("saw.json"), dir.path().join("pid"));
         let home = dir.path().join("codex-home");
         std::fs::create_dir_all(&home).unwrap();
@@ -342,7 +358,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(saw["env"], json!(["CODEX_HOME"]));
         // Its lingering child ended with it.
         assert!(!pid.is_empty());
-        assert!(!alive(pid.trim()), "the app-server's process group was ended");
+        assert!(ended(pid.trim()).await, "the app-server's process group was ended");
     }
 
     #[cfg(unix)]
@@ -354,13 +370,13 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         }
         let (found, _, pid, _) = scripted(json!({ "account": null, "requiresOpenaiAuth": true }), None, false).await;
         assert_eq!(found, Some(Probe { account: None, usage: None }));
-        assert!(!alive(pid.trim()));
+        assert!(ended(pid.trim()).await);
         // A Codex that never answers: no probe once the limit passes (20 s in the app; 1 s here),
         // and nothing left running.
         let (found, _, pid, took) = scripted(json!({}), None, true).await;
         assert_eq!(found, None);
         assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(9), "{took:?}");
-        assert!(!alive(pid.trim()));
+        assert!(ended(pid.trim()).await);
         assert_eq!(PROBE_LIMIT, Duration::from_secs(20));
     }
 }
