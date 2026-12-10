@@ -12,6 +12,8 @@ import { HugeiconsIcon, Queue01Icon } from "@otterflo/ui/lib/icons";
 
 export const SEND_NOW_TIP = "Send now: the agent reads it after its current step";
 export const QUEUE_TIP = "Queue: runs after the current work";
+/** For someone whose message can't go into the run at work (someone else's): it waits, then starts the next run, for them. */
+export const HELD_TIP = "Send: it waits for this run to end, then starts the next run, for you";
 
 export function QueueButton({ disabled, uploading, onQueue }: { disabled: boolean; uploading: boolean; onQueue: () => void }) {
   return (

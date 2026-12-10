@@ -3,7 +3,7 @@ import { ArrowTurnDownIcon, Cancel01Icon, Clock01Icon, HugeiconsIcon, Message01I
 import type { Message } from "@/lib/api/types";
 import { Markdown } from "@/lib/markdown";
 import { ChatLine, LineAttachments, LineHeader, PersonMark } from "./chat-lines";
-import { deliveryLabel, type DeliveryMode, type RunMessageBlock } from "./run-messages";
+import { type RunMessageBlock, waitingLabel } from "./run-messages";
 
 /*
  * A person's messages sent while an agent worked (./run-messages.ts): at the bottom of the chat,
@@ -13,12 +13,13 @@ import { deliveryLabel, type DeliveryMode, type RunMessageBlock } from "./run-me
 
 type AttachmentLike = Parameters<typeof LineAttachments>[0]["attachments"][number];
 
-/** The label's chip: "Sent while working" or "Queued". */
-function DeliveryChip({ mode }: { mode: DeliveryMode }) {
+/** The label's chip: "Sent while working", "Queued", or for a held message "Starts the next run". */
+function DeliveryChip({ message }: { message: Message }) {
+  const steering = !!message.runId && message.delivery?.mode === "steer";
   return (
-    <span className="flex h-4.5 shrink-0 items-center gap-1 text-xs text-muted-foreground" data-delivery={mode}>
-      <HugeiconsIcon icon={mode === "steer" ? ArrowTurnDownIcon : Clock01Icon} strokeWidth={2} aria-hidden className="size-3" />
-      {deliveryLabel(mode)}
+    <span className="flex h-4.5 shrink-0 items-center gap-1 text-xs text-muted-foreground" data-delivery={message.runId ? (message.delivery?.mode ?? "follow_up") : "held"}>
+      <HugeiconsIcon icon={steering ? ArrowTurnDownIcon : Clock01Icon} strokeWidth={2} aria-hidden className="size-3" />
+      {waitingLabel(message)}
     </span>
   );
 }
@@ -42,7 +43,6 @@ export function WaitingMessage({
   onRemove: () => void;
   onOpen: (nodeId: string) => void;
 }) {
-  const mode = message.delivery?.mode ?? "follow_up";
   const remove = canRemove ? (
     <Button size="icon-sm" variant="ghost" aria-label="Don't send it" disabled={removing} onClick={onRemove}>
       <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
@@ -53,7 +53,7 @@ export function WaitingMessage({
       <ChatLine mark={<PersonMark name={message.author.name} />} className="[&>div]:gap-1">
         <div className="flex h-4.5 min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-foreground">{message.author.name}</span>
-          <DeliveryChip mode={mode} />
+          <DeliveryChip message={message} />
           {remove}
         </div>
         <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">{message.content}</p>
@@ -67,7 +67,7 @@ export function WaitingMessage({
         {message.content}
       </div>
       <div className="flex items-center gap-1.5">
-        <DeliveryChip mode={mode} />
+        <DeliveryChip message={message} />
         {remove}
       </div>
     </div>

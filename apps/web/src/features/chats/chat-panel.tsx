@@ -65,7 +65,7 @@ import { isReadableDecision } from "@/features/swarms/decision-card";
 import { ChatRun } from "./session/chat-run";
 import { SessionSplit } from "./session/session-split";
 import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, type SendInput } from "./send";
-import { deliveriesChanged, sendRoute, waitingMessages, type DeliveryMode } from "./run-messages";
+import { canRemoveWaiting, deliveriesChanged, sendRoute, sendsIntoRun, waitingMessages, type DeliveryMode } from "./run-messages";
 import { WaitingMessage } from "./sent-while-working";
 import { SendRefusalNote, sendRefusalOf } from "./send-refusal";
 import { ShareDialog } from "./share-dialog";
@@ -576,7 +576,7 @@ export function ChatPanel({
                   key={message.id}
                   message={message}
                   shared={chatSharing.shared}
-                  canRemove={!readOnly && message.author.userId === me.user.id}
+                  canRemove={canRemoveWaiting(message, me.user.id, readOnly)}
                   removing={removing.has(message.id)}
                   onRemove={() => void removeWaiting(message)}
                   onOpen={openFile}
@@ -645,6 +645,7 @@ export function ChatPanel({
                   agentMenuOpen={agentMenuOpen}
                   onAgentMenuOpenChange={setAgentMenuOpen}
                   running={running}
+                  heldForNext={running && !sendsIntoRun(run.run, me.user.id)}
                   stopping={run.stopping}
                   onStop={stop}
                   stopDisabledReason={stoppable ? null : whoCanStop(run.run?.startedBy.name, chatMembers.data?.creator.name)}

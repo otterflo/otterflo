@@ -3,7 +3,7 @@ import type { Message } from "@/lib/api/types";
 import { composerKeyAction } from "../keys";
 import { applyRunEvents, emptyRunState } from "../run-state";
 import { parseRunEvent, type RunEvent } from "../run-types";
-import { deliveriesChanged, deliveryLabel, isWaitingMessage, sendRoute, waitingMessages } from "../run-messages";
+import { canRemoveWaiting, deliveriesChanged, deliveryLabel, HELD_LABEL, isWaitingMessage, sendRoute, sendsIntoRun, waitingLabel, waitingMessages } from "../run-messages";
 import { sessionLog } from "../session/posts";
 import { chatTimeline } from "../timeline";
 import { runPieces } from "../work-lines";
@@ -67,6 +67,31 @@ describe("messages waiting for the agent", () => {
   it("labels each by how it goes: sent while working, or queued", () => {
     expect(deliveryLabel("steer")).toBe("Sent while working");
     expect(deliveryLabel("follow_up")).toBe("Queued");
+    // Into the run: steers or queues.
+    expect(waitingLabel({ runId: "r1", delivery: { mode: "steer", state: "queued" } })).toBe("Sent while working");
+    expect(waitingLabel({ runId: "r1", delivery: { mode: "follow_up", state: "queued" } })).toBe("Queued");
+    // Held for the next run (someone else's, or a key's): it only waits, whatever was chosen.
+    expect(waitingLabel({ runId: null, delivery: { mode: "steer", state: "queued" } })).toBe(HELD_LABEL);
+    expect(HELD_LABEL).toBe("Starts the next run");
+  });
+
+  it("sends into the run only its own person's message; anyone else's waits for the next run", () => {
+    const run = { startedBy: { userId: "u-alex" } };
+    expect(sendsIntoRun(run, "u-alex")).toBe(true);
+    expect(sendsIntoRun(run, "u-sam")).toBe(false);
+    // Not loaded yet: the API decides.
+    expect(sendsIntoRun(null, "u-sam")).toBe(true);
+  });
+
+  it("lets only its sender take a waiting message back, and only while they can write in the chat", () => {
+    const waiting = message({ id: "q1", role: "user", runId: "r1", delivery: { mode: "follow_up", state: "queued" } });
+    const sender = waiting.author.userId!;
+    expect(canRemoveWaiting(waiting, sender, false)).toBe(true);
+    // Read only (shared to view): never.
+    expect(canRemoveWaiting(waiting, sender, true)).toBe(false);
+    expect(canRemoveWaiting(waiting, "someone-else", false)).toBe(false);
+    // Delivered: too late.
+    expect(canRemoveWaiting({ ...waiting, delivery: { mode: "follow_up", state: "delivered" } }, sender, false)).toBe(false);
   });
 
   it("lists those the agent doesn't have yet, in the order they were sent", () => {

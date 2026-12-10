@@ -33,7 +33,7 @@ import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
 import type { DeliveryMode } from "./run-messages";
-import { QueueButton, SEND_NOW_TIP } from "./steer-send";
+import { HELD_TIP, QueueButton, SEND_NOW_TIP } from "./steer-send";
 import { fitField, onWidthChange } from "./auto-grow";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
@@ -87,6 +87,7 @@ export function Composer({
   agentMenuOpen,
   onAgentMenuOpenChange,
   running,
+  heldForNext = false,
   stopping,
   onStop,
   stopDisabledReason,
@@ -118,6 +119,11 @@ export function Composer({
   onAgentMenuOpenChange?: (open: boolean) => void;
   /** An agent is at work in this chat: Stop shows next to Send. */
   running: boolean;
+  /**
+   * The run at work is someone else's: a message sent now waits for it to end and starts the next
+   * run, for this person (./run-messages.ts). Send says so, and there's nothing to queue.
+   */
+  heldForNext?: boolean;
   stopping: boolean;
   onStop: () => void;
   /**
@@ -567,12 +573,12 @@ export function Composer({
           <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
         ) : null}
         {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
-        {running ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
+        {running && !heldForNext ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
-                aria-label={running ? "Send now" : "Send"}
+                aria-label={running && !heldForNext ? "Send now" : "Send"}
                 aria-keyshortcuts="Enter"
                 variant={running ? "outline" : "default"}
                 disabled={!canSend}
@@ -587,7 +593,7 @@ export function Composer({
               ↵
             </Kbd>
           </TooltipTrigger>
-          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? SEND_NOW_TIP : "Send"}</TooltipContent>
+          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? (heldForNext ? HELD_TIP : SEND_NOW_TIP) : "Send"}</TooltipContent>
         </Tooltip>
       </div>
     </div>

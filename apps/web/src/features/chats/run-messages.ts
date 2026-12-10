@@ -100,6 +100,33 @@ export function deliveryLabel(delivery: DeliveryMode): string {
   return delivery === "steer" ? "Sent while working" : "Queued";
 }
 
+/** What a held message says: it waits for the run at work to end, then starts the next one, for its sender. */
+export const HELD_LABEL = "Starts the next run";
+
+/**
+ * The label of a message waiting for the agent. One that went into the run (its `runId` set) steers
+ * or queues; one held for the chat's next run (someone else's message, or an API key's: `runId`
+ * null) only waits for this run to end, then starts the next, for its sender.
+ */
+export function waitingLabel(message: Pick<Message, "delivery" | "runId">): string {
+  if (!message.runId) return HELD_LABEL;
+  return deliveryLabel(message.delivery?.mode ?? "follow_up");
+}
+
+/**
+ * Whether a message sent now goes into the run at work: only its own person's, signed in (the web
+ * app always is). Anyone else's waits for it to end and starts the next run, acting for them
+ * (contracts/agent-runs.md, "Messages while a run works").
+ */
+export function sendsIntoRun(run: { startedBy: { userId: string } } | null | undefined, viewerId: string): boolean {
+  return !run || run.startedBy.userId === viewerId;
+}
+
+/** Who may take a waiting message back: its sender, when they may still write in the chat. */
+export function canRemoveWaiting(message: Pick<Message, "author" | "delivery">, viewerId: string, readOnly: boolean): boolean {
+  return !readOnly && isWaitingMessage(message) && message.author.userId === viewerId;
+}
+
 /** A message the agent doesn't have yet: it waits at the bottom of the chat. */
 export function isWaitingMessage(message: Pick<Message, "delivery">): boolean {
   return message.delivery?.state === "queued";
