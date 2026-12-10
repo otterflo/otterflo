@@ -614,6 +614,10 @@ export class McpController {
         if (outcome.status === 'gone') return { isError: true, content: [{ type: 'text', text: 'The wait was ended before anyone answered.' }] };
         return { isError: true, content: [{ type: 'text', text: `Nobody answered the card in time, so ${card.tool} did not run.` }] };
       }
+      if (card.notKept) {
+        // Too large to keep for check_approval (MAX_KEPT_CALL_BYTES): it runs as itself, called again.
+        return { isError: true, content: [{ type: 'text', text: `That ${card.tool} call was too large for Otterflo to keep, so check_approval can't run it. Call ${card.tool} again as it was: the person's answer to a new card lets it through.` }] };
+      }
       if (!card.callDigest || card.callDigest !== callDigest(card.tool, card.args)) {
         return { isError: true, content: [{ type: 'text', text: `The call that card was for can't be run any more. Call ${card.tool} again to ask again.` }] };
       }

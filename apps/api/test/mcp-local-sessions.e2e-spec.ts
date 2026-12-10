@@ -242,6 +242,32 @@ describe('Local sessions on the MCP server (e2e)', () => {
     expect(textOf(twice)).toMatch(/ran already/);
   });
 
+  it("keeps a large call's digest only, never the call: check_approval says to call it again (contracts/agent-runs.md, \"Files as base64\")", async () => {
+    const alex = await t.signUp('Alex Morgan');
+    const acme = await t.createWorkspace(alex.agent, 'Acme');
+    await askForWrites(alex, acme.id);
+    const key = (await alex.agent.post(`/v1/workspaces/${acme.id}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
+    const legacy = (body: Json) => request(t.url).post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${key}` }).send({ jsonrpc: '2.0', id: randomUUID(), ...body });
+    await legacy({ method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'opencode', version: '1.18.9' } } }).expect(200);
+
+    // A 2 MB chart as base64, over what a card keeps beside it (1 MB): the card shows its name, size, type and hash.
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2 * 1024 * 1024, 7)]);
+    const waited = resultOf(await legacy({ method: 'tools/call', params: { name: 'write_file', arguments: { path: '/General/chart.png', contentBase64: png.toString('base64') } } }).expect(200));
+    const waiting = JSON.parse(textOf(waited));
+    expect(waiting).toMatchObject({ status: 'waiting', approvalId: expect.any(String) });
+    const card = (await alex.agent.get(`/v1/approvals/${waiting.approvalId}`).expect(200)).body as Json;
+    expect(card.input).toEqual({ path: '/General/chart.png', contentBase64: expect.stringMatching(/^\[a binary file: chart\.png, 2\.0 MB, image\/png, sha256 [0-9a-f]{12}\]$/) });
+    // Only the digest is kept beside it: never the 2 MB call.
+    const kept = await t.redis.get(`otterflo:mcp:local-call:${waiting.approvalId}`);
+    expect(kept!.length).toBeLessThan(200);
+
+    // Allowed, but the call wasn't kept: check_approval can't run it, and says to call again.
+    await alex.agent.post(`/v1/approvals/${waiting.approvalId}`).send({ decision: 'allow_once' }).expect(200);
+    const ran = resultOf(await legacy({ method: 'tools/call', params: { name: 'check_approval', arguments: { approvalId: waiting.approvalId } } }).expect(200));
+    expect(ran.isError).toBe(true);
+    expect(textOf(ran)).toBe("That write_file call was too large for Otterflo to keep, so check_approval can't run it. Call write_file again as it was: the person's answer to a new card lets it through.");
+  });
+
   it("answers at once for 15 minutes after two of a session's cards expire in a row", async () => {
     const alex = await t.signUp('Alex Morgan');
     const acme = await t.createWorkspace(alex.agent, 'Acme');
