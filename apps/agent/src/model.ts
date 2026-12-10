@@ -51,9 +51,27 @@ export function proxyBaseUrl(model: Pick<RunModel, 'api' | 'baseUrl'>): string {
 
 type PiModel = NonNullable<ReturnType<ModelRuntime['getModel']>>;
 
+/**
+ * Pi's own catalog of each provider, by runtime, as it was before registerProxyModels first replaced
+ * the provider: a later call (the router's candidates after the run's model) still finds each
+ * model's limits and thinking there, not the models registered since.
+ */
+const catalogs = new WeakMap<ModelRuntime, Map<string, ReadonlyMap<string, PiModel>>>();
+
+/** A provider's models in Pi's own catalog, read once per runtime, before anything replaces them. */
+function catalogOf(runtime: ModelRuntime, provider: string): ReadonlyMap<string, PiModel> {
+  let providers = catalogs.get(runtime);
+  if (!providers) catalogs.set(runtime, (providers = new Map()));
+  let models = providers.get(provider);
+  if (!models) {
+    models = new Map(runtime.getModels(provider).map((model) => [model.id, model as PiModel]));
+    providers.set(provider, models);
+  }
+  return models;
+}
+
 /** What Pi's catalog knows of a model the proxy serves: its limits and how it thinks. */
-function catalogFields(runtime: ModelRuntime, model: ProxyModel, api: string): Record<string, unknown> {
-  const known = runtime.getModel(model.provider, model.id) as (PiModel & Record<string, unknown>) | undefined;
+function catalogFields(known: (PiModel & Record<string, unknown>) | undefined, api: string): Record<string, unknown> {
   if (!known) return { reasoning: false, contextWindow: 128_000, maxTokens: 16_384 };
   const fields: Record<string, unknown> = {
     reasoning: known.reasoning === true,
@@ -94,6 +112,8 @@ function chatFields(model: ProxyModel): Record<string, unknown> {
 export function registerProxyModels(runtime: ModelRuntime, models: readonly ProxyModel[]): PiModel[] {
   const byProvider = new Map<string, ProxyModel[]>();
   for (const model of models) byProvider.set(model.provider, [...(byProvider.get(model.provider) ?? []).filter((other) => other.id !== model.id), model]);
+  // Every provider's catalog before any registration below replaces one.
+  const catalog = new Map([...byProvider.keys()].map((provider) => [provider, catalogOf(runtime, provider)]));
   for (const [provider, list] of byProvider) {
     const first = list[0]!;
     const api = first.api === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
@@ -111,7 +131,7 @@ export function registerProxyModels(runtime: ModelRuntime, models: readonly Prox
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         ...(() => {
           const api = model.api === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
-          const fields = catalogFields(runtime, model, api);
+          const fields = catalogFields(catalog.get(provider)!.get(model.id) as (PiModel & Record<string, unknown>) | undefined, api);
           return { ...fields, compat: { ...(fields.compat as Record<string, unknown> | undefined), ...PLAIN_REQUESTS[api], ...chatFields(model) } };
         })(),
         input: model.images ? ['text', 'image'] : ['text'],

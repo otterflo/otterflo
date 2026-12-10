@@ -49,6 +49,21 @@ describe('the run model on Pi', () => {
     expect(proxyBaseUrl({ api: 'openai', baseUrl: 'http://models.otterflo.internal:4310/v1/' })).toBe('http://models.otterflo.internal:4310/v1');
   });
 
+  it("keeps what Pi's catalog knows of a model registered after another of its provider, as the router's candidates are", async () => {
+    const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+    const known = runtime.getModel('anthropic', 'claude-haiku-4-5')!;
+    expect(known).toMatchObject({ reasoning: true, contextWindow: 200_000, maxTokens: 64_000 });
+    const proxied = (id: string) => ({ provider: 'anthropic', id, api: 'anthropic' as const, baseUrl: 'http://proxy/v1', apiKey: 'ofp_x', images: true });
+    // The run's model first, which replaces the provider's catalog; then the candidates.
+    registerProxyModels(runtime, [proxied('claude-sonnet-5-5')]);
+    const [sonnet, haiku] = registerProxyModels(runtime, [proxied('claude-sonnet-5-5'), proxied('claude-haiku-4-5')]);
+    expect(haiku).toMatchObject({ id: 'claude-haiku-4-5', baseUrl: 'http://proxy', reasoning: true, contextWindow: 200_000, maxTokens: 64_000 });
+    expect(sonnet).toMatchObject({ reasoning: true, contextWindow: 1_000_000, maxTokens: 128_000 });
+    // A model Pi doesn't know gets the plain defaults, whenever it is registered.
+    const [, unknown] = registerProxyModels(runtime, [proxied('claude-sonnet-5-5'), proxied('claude-next')]);
+    expect(unknown).toMatchObject({ reasoning: false, contextWindow: 128_000, maxTokens: 16_384 });
+  });
+
   it("registers the run's models through the proxy, with what Pi knows of them and plain requests", async () => {
     const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
     const [claude, local] = registerProxyModels(runtime, [

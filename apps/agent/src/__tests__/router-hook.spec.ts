@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { registerProxyModels } from '../model.js';
 import { effortLines, loadRouter, routedModel, routerLoader, routingCandidates } from '../router-hook.js';
 import { parseRunFile } from '../run-file.js';
 
@@ -40,6 +41,25 @@ describe('the routing hook', () => {
     expect(seen).toEqual(['ultra', 'medium']);
     expect(effortLines({ createRouter: () => null }, 'ultra')).toEqual([]);
     expect(effortLines(null, 'ultra')).toEqual([]);
+  });
+
+  it("gives the router's candidates what Pi's catalog knows of them, after the run's own model of their provider", async () => {
+    const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+    const file = parseRunFile({
+      version: 1,
+      run: { id: 'r', kind: 'chat', agent: { name: 'Otterflo' } },
+      model: { provider: 'anthropic', id: 'claude-sonnet-5-5', api: 'anthropic', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x' },
+      routing: { classes: ['quick'], table: { quick: { low: [candidate('claude-haiku-4-5')] } }, default: candidate('claude-sonnet-5-5') },
+      effort: 'low',
+    });
+    // As the session does: the run's model first, then the router's.
+    registerProxyModels(runtime, [file.model]);
+    const router = {
+      createRouter: () => ({ provider: 'otterflo', id: 'auto', name: 'Auto', route: () => ({ model: runtime.getModel('anthropic', 'claude-haiku-4-5')!, thinkingLevel: 'low' }) }),
+    };
+    const auto = await routedModel(runtime, file, router as never);
+    expect(auto).toMatchObject({ provider: 'otterflo', id: 'auto' });
+    expect(runtime.getModel('anthropic', 'claude-haiku-4-5')).toMatchObject({ baseUrl: 'http://proxy', reasoning: true, contextWindow: 200_000, maxTokens: 64_000 });
   });
 
   it('keeps the run on its own model when the router has no usable default, or there is no routing', async () => {
