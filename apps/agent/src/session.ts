@@ -536,8 +536,8 @@ export class Session {
   }
 
   async #ask(id: string, name: string, args: Record<string, unknown>, parent: string | null): Promise<PermissionAnswer> {
-    const cancelled = { permission: 'cancelled' as const, reason: null, code: null };
-    if (this.#canceled) return cancelled;
+    const stopped = { permission: 'cancelled' as const, reason: null, code: null };
+    if (this.#canceled) return stopped;
     const call = this.#open.get(id);
     const tool = SANDBOX_TOOLS[name]!;
     const toolCall = {
@@ -557,7 +557,7 @@ export class Session {
           this.#options.log(`A permission request failed: ${errorSummary(error)}`);
           return { permission: 'denied' as const, reason: null, code: null };
         }),
-        cut.then((permission) => ({ ...cancelled, permission })),
+        cut.then((permission) => ({ ...stopped, permission })),
       ]);
     } finally {
       this.#pendingPermissions.delete(settle);
