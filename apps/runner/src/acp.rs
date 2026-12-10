@@ -3342,10 +3342,18 @@ mod tests {
             self.update(Value::Object(update));
         }
         async fn ask(&self, call: Value) -> Value {
+            let options = json!([{ "optionId": "once", "kind": "allow_once", "name": "Allow once" }, { "optionId": "always", "kind": "allow_always", "name": "Always" }, { "optionId": "reject", "kind": "reject_once", "name": "Reject" }]);
+            self.ask_with(call, options).await
+        }
+        /// As Otterflo's own agent asks (apps/agent/src/session.ts, PERMISSION_OPTIONS): its option ids are its kinds.
+        async fn ask_as_built_in(&self, call: Value) -> Value {
+            let options = json!([{ "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" }, { "optionId": "allow_always", "name": "Always allow", "kind": "allow_always" }, { "optionId": "reject_once", "name": "Deny", "kind": "reject_once" }]);
+            self.ask_with(call, options).await
+        }
+        async fn ask_with(&self, call: Value, options: Value) -> Value {
             let id = self.next.fetch_add(1, Ordering::SeqCst) + 1000;
             let (tx, rx) = oneshot::channel();
             self.waiting.lock().unwrap().insert(id, tx);
-            let options = json!([{ "optionId": "once", "kind": "allow_once", "name": "Allow once" }, { "optionId": "always", "kind": "allow_always", "name": "Always" }, { "optionId": "reject", "kind": "reject_once", "name": "Reject" }]);
             let _ = self.out.send(json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "sess_1", "toolCall": call, "options": options } }));
             rx.await.unwrap_or(Value::Null)
         }
@@ -4971,7 +4979,18 @@ mod tests {
                     );
                     c.tool(command.clone());
                     let asked = tokio::time::Instant::now();
-                    assert_eq!(c.ask(command).await["outcome"]["optionId"], "reject");
+                    // The whole answer, as the agent reads it: refused, with plan first's own words
+                    // for its model (apps/agent/src/__tests__/session.spec.ts reads this same JSON).
+                    assert_eq!(
+                        c.ask_as_built_in(command).await,
+                        json!({
+                            "outcome": { "outcome": "selected", "optionId": "reject_once" },
+                            "_meta": { "otterflo": {
+                                "code": "plan_pending",
+                                "reason": "Changes wait until your plan is approved. If propose_plan already answered \"Approved. Go ahead.\", try again in a moment; if not, research with tools that only read, then call propose_plan."
+                            } }
+                        })
+                    );
                     assert_eq!(asked.elapsed(), Duration::ZERO);
                     return json!({ "stopReason": "cancelled" });
                 }
@@ -4988,7 +5007,10 @@ mod tests {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     live.set(approved);
                 });
-                assert_eq!(c.ask(command).await["outcome"]["optionId"], "once");
+                assert_eq!(
+                    c.ask_as_built_in(command).await,
+                    json!({ "outcome": { "outcome": "selected", "optionId": "allow_once" } })
+                );
                 // An edit asks the person, as the approved rules say.
                 let edit = sandbox(
                     "call_2",
@@ -4997,7 +5019,10 @@ mod tests {
                     json!({ "path": "/workspace/README.md" }),
                 );
                 c.tool(edit.clone());
-                assert_eq!(c.ask(edit).await["outcome"]["optionId"], "once");
+                assert_eq!(
+                    c.ask_as_built_in(edit).await["outcome"]["optionId"],
+                    "allow_once"
+                );
                 c.say("Fixed the test.", "m1");
                 json!({ "stopReason": "end_turn" })
             })

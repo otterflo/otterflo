@@ -19,6 +19,18 @@ describe("the runner's reason for a refusal", () => {
   });
 });
 
+describe("plan first's refusal, as the runner sends it", () => {
+  it("shows the model plan first's own words for a sandbox call held back while the run plans, and never 'don't try again'", () => {
+    // The runner's whole answer to the built-in agent's request while its run plans first: apps/runner/src/acp.rs's test
+    // of the built-in agent under plan first checks it sends exactly this.
+    const plan =
+      'Changes wait until your plan is approved. If propose_plan already answered "Approved. Go ahead.", try again in a moment; if not, research with tools that only read, then call propose_plan.';
+    const answer = permissionAnswerOf({ outcome: { outcome: 'selected', optionId: 'reject_once' }, _meta: { otterflo: { code: 'plan_pending', reason: plan } } });
+    expect(answer).toEqual({ permission: 'denied', code: 'plan_pending', reason: plan });
+    expect(refusalText(answer, 'Run npm test')).toBe(plan);
+  });
+});
+
 describe('the session', () => {
   it("reads the runner's answer to a permission request", () => {
     expect(permissionOf({ outcome: { outcome: 'selected', optionId: 'allow_once' } })).toBe('allowed');
