@@ -1370,9 +1370,9 @@ fn shell_word(text: &str) -> String {
 }
 
 /// The rule a push follows (contracts/agent-runs.md, "Rule keys"): `git_push`, the run's own rule
-/// for it when there is one; with none, Allowed (decided 2026-12-03), unless `*` turns everything
-/// off. A push that rewrites the branch (`forced`) follows the stricter of `git_push` and
-/// `git_force_push`, which asks when nothing is set.
+/// for it when there is one; with none, `*`; with neither, the API's default, Allowed (decided
+/// 2026-12-03), as the runner's git proxy has it. A push that rewrites the branch (`forced`)
+/// follows the stricter of `git_push` and `git_force_push`, which asks when nothing is set.
 pub fn push_rule(rules: &Rules, forced: bool) -> Rule {
     if forced { rules.git_push().stricter(rules.git_force_push()) } else { rules.git_push() }
 }
@@ -1514,7 +1514,11 @@ mod tests {
     fn pushes_are_allowed_unless_a_rule_says_otherwise() {
         let rules = |value: Value| Rules::from_context(&value);
         assert_eq!(push_rule(&rules(json!({})), false), Rule::Allowed);
-        assert_eq!(push_rule(&rules(json!({ "*": "ask", "shell": "ask" })), false), Rule::Allowed);
+        assert_eq!(push_rule(&rules(json!({ "shell": "ask" })), false), Rule::Allowed);
+        // A `*` decides for a push with no rule of its own, as it does on the runner (the API writes
+        // `git_push` out for every run, so this only holds for a run that came without it).
+        assert_eq!(push_rule(&rules(json!({ "*": "ask", "shell": "ask" })), false), Rule::Ask);
+        assert_eq!(push_rule(&rules(json!({ "*": "allowed" })), false), Rule::Allowed);
         assert_eq!(push_rule(&rules(json!({ "git_push": "ask" })), false), Rule::Ask);
         assert_eq!(push_rule(&rules(json!({ "git_push": "off" })), false), Rule::Off);
         assert_eq!(push_rule(&rules(json!({ "*": "off" })), false), Rule::Off);

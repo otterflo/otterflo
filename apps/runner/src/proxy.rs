@@ -312,7 +312,8 @@ pub const MCP_RELAY_PATH: &str = "/mcp";
 
 /// The largest MCP call a runner relays, on a server (`run_hosts.rs`) and a remote runner
 /// (`remote/relay.rs`) alike: write_file with a binary file as base64, up to 25 MB, is about
-/// 34 MB of JSON (contracts/agent-runs.md, "Files as base64").
+/// 34 MB of JSON (contracts/agent-runs.md, "Files as base64"). The API's own limit for an MCP
+/// request, as packages/agent-registry/tools.json has it (`limits`, checked in rules.rs).
 pub const MAX_MCP_CALL_BYTES: usize = 40 * 1024 * 1024;
 
 /// What a relay answers a larger call with.

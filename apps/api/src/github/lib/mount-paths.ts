@@ -2,7 +2,7 @@
 // mounts"). Paths are workspace paths (`/Engineering/Projects/acme/app`); names compare without
 // case, as storage's do. Framework-free.
 import { GITHUB_LIMITS } from './github-types.js';
-import { nameKey } from './repo-scope.js';
+import { sameName } from '../../common/lib/name-key.js';
 
 /** Why a mount path can't be used, in words for a person. */
 export class MountPathError extends Error {}
@@ -58,7 +58,7 @@ export function mountHolding<T extends { path: string }>(path: string, mounts: r
 
 /**
  * `path` relative to `folder`: `projects/acme/app`, or `""` when they are the same; null when `path`
- * isn't at or inside it. Names compare as the workspace compares them (`nameKey`, the shared scope
+ * isn't at or inside it. Names compare as the workspace compares them (`sameName`, the shared scope
  * rule's), and the path is cut at whole names, never at the folder's length: some names change
  * length with their case or their form (a dotted capital I, a composed accent).
  */
@@ -66,7 +66,7 @@ export function relativeTo(path: string, folder: string): string | null {
   const names = path.split('/').filter(Boolean);
   const within = folder.split('/').filter(Boolean);
   if (within.length > names.length) return null;
-  if (!within.every((name, index) => name === names[index] || nameKey(name) === nameKey(names[index]!))) return null;
+  if (!within.every((name, index) => sameName(name, names[index]!))) return null;
   return names.slice(within.length).join('/');
 }
 

@@ -3,10 +3,11 @@
 // cloud's refusals, so the real client code runs against it (contracts/web-tools.md, "The fake").
 // Nothing here reaches the web: results and pages are made up, or the seed's. Framework-free.
 import { isIP } from 'node:net';
+import { isInternalName } from '@otterflo/net-policy';
 import { isPrivateAddress, type Resolve } from '../../model-providers/lib/private-endpoints.js';
 import type { FakeAnswer, FakeCloud, FakeRequest } from '../../cloud/lib/fake-cloud.js';
 import { FakeError } from '../../cloud/lib/fake-cloud.js';
-import { hostOf, isInternalName } from './web-address.js';
+import { hostOf } from './web-address.js';
 import { cutText, QUERY_MAX, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX } from './web-wire.js';
 
 /** `OTTERFLO_CLOUD_FAKE_SEED`'s `cloud.web`: a query's own results, and pages by their address. */

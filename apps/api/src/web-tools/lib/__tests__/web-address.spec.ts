@@ -1,6 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { isInternalName } from '@otterflo/net-policy';
 import { describe, expect, it } from 'vitest';
 import type { Resolve } from '../../../model-providers/lib/private-endpoints.js';
-import { checkWebAddress, isInternalName, LOOKUP_DEADLINE_MS, LookupGate, LOOKUPS_AT_ONCE, parseWebAddress, redirectProblem, shownHost, webAddressProblem } from '../web-address.js';
+import { checkWebAddress, LOOKUP_DEADLINE_MS, LookupGate, LOOKUPS_AT_ONCE, parseWebAddress, redirectProblem, shownHost, webAddressProblem } from '../web-address.js';
+
+// The host names every side's tests read (packages/net-policy/cases.json).
+const cases = JSON.parse(readFileSync(new URL('../../../../../../packages/net-policy/cases.json', import.meta.url), 'utf8')) as {
+  hosts: Array<{ host: string; internal: boolean }>;
+};
 
 /** A resolver that answers from a table, and fails for anything else. */
 const table =
@@ -52,6 +59,12 @@ describe('the addresses web_fetch reads', () => {
     }
     expect((await webAddressProblem('http://db/', resolve))?.message).toBe("db is an internal address, so it isn't read.");
     expect([isInternalName('acme.example'), isInternalName('localhost'), isInternalName('a.b.internal'), isInternalName('10.0.0.1'), isInternalName('internalfoo.example')]).toEqual([false, true, true, false, false]);
+  });
+
+  it.each(cases.hosts.map((one) => [one.host, one.internal] as const))('reads %s as an internal name: %s, as every side does', async (host, internal) => {
+    const problem = await webAddressProblem(`https://${host}/`, table({ [host.toLowerCase().replace(/\.+$/, '')]: ['93.184.215.14'], [host.toLowerCase()]: ['93.184.215.14'] }));
+    expect(problem?.kind === 'internal_name').toBe(internal);
+    if (!internal) expect(problem).toBeNull();
   });
 
   it('refuses private, loopback, link-local, documentation and other non-public addresses, as literals or as what a name resolves to', async () => {

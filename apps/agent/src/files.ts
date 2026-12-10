@@ -42,7 +42,7 @@ export const SAVE_OUTPUT = {
   required: ['path', 'size', 'version', 'created'],
 };
 
-/** The largest file either way: the MCP server's limit for files as base64. */
+/** The largest file either way: the MCP server's limit for files as base64 (packages/agent-registry/tools.json, `limits`, checked by a test). */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 const MIB = 1024 * 1024;

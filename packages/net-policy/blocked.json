@@ -1,0 +1,54 @@
+{
+  "about": "Addresses and host names off the public internet: what Otterflo refuses where a server must not reach a private network (model endpoints, web_fetch, mail hosts, data sources, the company lookup, the registry proxy). The one copy for every side: the runner reads it as it builds (apps/runner/src/endpoints.rs), and the product API and the web app import it (@otterflo/net-policy, index.js). Every side's tests read the same cases (cases.json). Change the rules here, then add cases for them.",
+  "rules": [
+    "An address with a zone (fe80::1%en0) is private, whatever the address.",
+    "An IPv4 address is private when it is in one of the ipv4 networks.",
+    "An IPv6 address in one of the ipv4InIpv6 networks is judged by the IPv4 address in its last 32 bits.",
+    "Any other IPv6 address is private when it is in one of the ipv6 networks, or outside ipv6Internet.",
+    "Text that isn't an address is private where an address is checked.",
+    "A host name is internal when it has one label (db), is one of internalNames.endings (localhost), or is a name under one (printer.local). An IP address is no name."
+  ],
+  "ipv4": [
+    { "network": "0.0.0.0/8", "what": "\"this network\"" },
+    { "network": "10.0.0.0/8", "what": "private" },
+    { "network": "100.64.0.0/10", "what": "shared address space (carrier-grade NAT), where some clouds keep their metadata service" },
+    { "network": "127.0.0.0/8", "what": "loopback" },
+    { "network": "169.254.0.0/16", "what": "link-local, where cloud metadata services live" },
+    { "network": "172.16.0.0/12", "what": "private" },
+    { "network": "192.0.0.0/24", "what": "IETF protocol assignments" },
+    { "network": "192.0.2.0/24", "what": "documentation (TEST-NET-1)" },
+    { "network": "192.88.99.0/24", "what": "the old 6to4 relays" },
+    { "network": "192.168.0.0/16", "what": "private" },
+    { "network": "198.18.0.0/15", "what": "benchmarking" },
+    { "network": "198.51.100.0/24", "what": "documentation (TEST-NET-2)" },
+    { "network": "203.0.113.0/24", "what": "documentation (TEST-NET-3)" },
+    { "network": "224.0.0.0/4", "what": "multicast" },
+    { "network": "240.0.0.0/4", "what": "reserved, and the broadcast address" }
+  ],
+  "ipv6": [
+    { "network": "::/128", "what": "unspecified" },
+    { "network": "::1/128", "what": "loopback" },
+    { "network": "::/96", "what": "IPv4-compatible (deprecated), never judged by the IPv4 address it carries" },
+    { "network": "::ffff:0:0:0/96", "what": "IPv4-translated" },
+    { "network": "64:ff9b:1::/48", "what": "local-use NAT64" },
+    { "network": "100::/64", "what": "discard" },
+    { "network": "2001::/23", "what": "IETF protocol assignments" },
+    { "network": "2001::/32", "what": "Teredo" },
+    { "network": "2001:db8::/32", "what": "documentation" },
+    { "network": "2002::/16", "what": "6to4, whatever IPv4 address it carries" },
+    { "network": "3fff::/20", "what": "documentation" },
+    { "network": "5f00::/16", "what": "segment routing" },
+    { "network": "fc00::/7", "what": "unique local, where some clouds keep their metadata service" },
+    { "network": "fe80::/10", "what": "link-local" },
+    { "network": "fec0::/10", "what": "the old site-local" },
+    { "network": "ff00::/8", "what": "multicast" }
+  ],
+  "ipv4InIpv6": [
+    { "network": "::ffff:0:0/96", "what": "IPv4-mapped" },
+    { "network": "64:ff9b::/96", "what": "NAT64's well-known prefix" }
+  ],
+  "ipv6Internet": { "network": "2000::/3", "what": "global unicast: the only IPv6 space allocated for the internet" },
+  "internalNames": {
+    "endings": ["localhost", "local", "localdomain", "internal", "intranet", "lan", "home.arpa", "corp"]
+  }
+}

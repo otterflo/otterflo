@@ -39,18 +39,11 @@ export function splitPath(path: string): { parent: string; name: string } {
   return { parent: `/${segments.join('/')}`, name };
 }
 
-/** Names are unique within a folder regardless of case, so paths compare the same way. */
-export function samePath(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
-
-/** Whether `path` is inside `folder` ("/" contains everything). */
-export function isInside(path: string, folder: string): boolean {
-  if (folder === '/') return path !== '/';
-  return path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
-}
-
-const MEDIA_TYPES: Record<string, string> = {
+/**
+ * Text files' media types by extension, for text written to a name. The runner's save-back reads
+ * them too, with the binary ones (file-bytes.ts), from packages/agent-registry/tools.json.
+ */
+export const TEXT_MEDIA_TYPES: Readonly<Record<string, string>> = {
   md: 'text/markdown; charset=utf-8',
   markdown: 'text/markdown; charset=utf-8',
   txt: 'text/plain; charset=utf-8',
@@ -64,6 +57,7 @@ const MEDIA_TYPES: Record<string, string> = {
   css: 'text/css; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
   mjs: 'text/javascript; charset=utf-8',
+  cjs: 'text/javascript; charset=utf-8',
   xml: 'application/xml',
   svg: 'image/svg+xml',
   yaml: 'application/yaml',
@@ -77,7 +71,7 @@ const MEDIA_TYPES: Record<string, string> = {
 /** The media type for text written to `name`, from its extension. */
 export function mediaTypeFor(name: string): string {
   const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
-  return MEDIA_TYPES[extension] ?? 'text/plain; charset=utf-8';
+  return TEXT_MEDIA_TYPES[extension] ?? 'text/plain; charset=utf-8';
 }
 
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });

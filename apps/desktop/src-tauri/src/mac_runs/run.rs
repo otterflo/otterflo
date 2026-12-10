@@ -720,9 +720,6 @@ fn makes_memory_a_projects(resolved: &Path, workspace: &str) -> bool {
     otterflo_save_rules::new_project_file_note(workspace, memory_beside).is_some()
 }
 
-/// The arguments a step's `paths` reads, ACP `locations` aside, as the runner's do: Claude Code's
-/// `file_path` and `notebook_path`, OpenCode's `filePath`, and Otterflo's tools' `path` and `paths`.
-const STEP_PATH_ARGS: [&str; 5] = ["path", "file_path", "filePath", "notebook_path", "paths"];
 /// The most paths a step's `paths` names.
 pub const MAX_STEP_PATHS: usize = 64;
 /// The longest path a step's `paths` keeps; a longer one is left out.
@@ -1112,7 +1109,9 @@ impl Session {
     }
 
     /// `step.*`'s `paths`: the workspace paths a step acts on, from ACP `locations` and its input's
-    /// path arguments (`STEP_PATH_ARGS`), each once, in order, at most `MAX_STEP_PATHS`. Claude
+    /// path arguments (`rules::path_args`, the ones the runner and chat sharing read: Claude Code's
+    /// `file_path`, OpenCode's `filePath`, a move's `destination`, a command's `cwd`, Otterflo's
+    /// tools' `path` and `paths`…), each once, in order, at most `MAX_STEP_PATHS`. Claude
     /// Code's own tools name files on this Mac (`workspace_path_of`); Otterflo's tools take
     /// workspace paths; another server's paths are its own. Arguments the agent cut aren't read.
     fn step_paths(&self, step: &Step) -> Vec<String> {
@@ -1130,7 +1129,7 @@ impl Session {
             .collect();
         let input = step.call.get("rawInput").and_then(Value::as_object);
         if let Some(input) = input.filter(|input| input.get("inputTruncated") != Some(&Value::Bool(true))) {
-            for key in STEP_PATH_ARGS {
+            for key in rules::path_args() {
                 match input.get(key) {
                     Some(Value::String(path)) => named.push(path),
                     Some(Value::Array(items)) => named.extend(items.iter().filter_map(Value::as_str)),

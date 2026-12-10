@@ -1,6 +1,7 @@
 // What a person types as their company's website, made into the homepage to read
 // (contracts/onboarding.md, "Company lookup"). Framework-free.
 import { isIP } from 'node:net';
+import { hasInternalEnding } from '@otterflo/net-policy';
 
 export class WebsiteError extends Error {}
 
@@ -13,20 +14,18 @@ export interface Website {
   domain: string;
 }
 
-/** Names that never point at a public site. */
-const PRIVATE_SUFFIXES = ['.local', '.localhost', '.internal', '.localdomain', '.home.arpa', '.lan', '.intranet', '.corp'];
-
 /**
  * Checks a host name before anything is fetched: a name with a dot, made of letters, digits and
- * hyphens, that isn't an IP address, `localhost` or a private suffix. The fetcher checks again,
- * on the addresses it resolves to.
+ * hyphens, that isn't an IP address, `localhost` or under an ending only private networks use
+ * (@otterflo/net-policy: `printer.local`, `nas.home.arpa`). The fetcher checks again, on the
+ * addresses it resolves to.
  */
 export function checkHost(host: string): string | null {
   const lower = host.toLowerCase().replace(/\.$/, '');
   if (!lower) return 'Type the address of a website, such as acme.example.';
   if (isIP(lower.replace(/^\[|\]$/g, ''))) return 'Type the website’s name, not an IP address.';
   if (lower.length > 253) return 'That website’s name is too long.';
-  if (lower === 'localhost' || PRIVATE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) {
+  if (lower === 'localhost' || (lower.includes('.') && hasInternalEnding(lower))) {
     return `${lower} is not a public website.`;
   }
   const labels = lower.split('.');

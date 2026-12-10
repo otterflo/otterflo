@@ -7,6 +7,7 @@
 // the API's other work. Framework-free.
 import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { isInternalName } from '@otterflo/net-policy';
 import { isPrivateAddress, type Resolve } from '../../model-providers/lib/private-endpoints.js';
 
 /** The longest address web_fetch takes. */
@@ -21,17 +22,6 @@ export interface AddressProblem {
   host: string | null;
   /** The agent's words. */
   message: string;
-}
-
-/** Names that only mean something inside a network: never on the public web. */
-const INTERNAL_SUFFIXES = ['localhost', 'local', 'internal', 'intranet', 'lan', 'home.arpa', 'corp'];
-
-/** Whether a host name is an internal one: `localhost`, a name under an internal suffix, or a name of one label. */
-export function isInternalName(host: string): boolean {
-  const name = host.toLowerCase().replace(/\.+$/, '');
-  if (!name || isIP(name)) return false;
-  if (!name.includes('.')) return true;
-  return INTERNAL_SUFFIXES.some((suffix) => name === suffix || name.endsWith(`.${suffix}`));
 }
 
 /** The host of a URL without IPv6 brackets, as people read it. */
@@ -165,6 +155,7 @@ export function parseWebAddress(raw: string): { url: URL } | { problem: AddressP
   const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
   if (port !== 80 && port !== 443) return { problem: { kind: 'port', host, message: `Only the usual ports are read (80 and 443), not ${port}.` } };
   if (!host) return { problem: { kind: 'invalid', host: null, message: `${raw.slice(0, 200)} isn't a web address.` } };
+  // A name that only means something inside a network (@otterflo/net-policy): `localhost`, `printer.local`, `db`.
   if (isInternalName(host)) return { problem: { kind: 'internal_name', host, message: `${host} is an internal address, so it isn't read.` } };
   return { url };
 }

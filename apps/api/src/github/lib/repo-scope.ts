@@ -7,13 +7,15 @@
 //
 // - A path splits at `/` into names. Empty names and `.` are dropped, so a leading `/` or `./`, a
 //   trailing `/` and `//` change nothing.
-// - Names compare whole, as the workspace compares them (`nameKey`): regardless of case and of
-//   composed or decomposed accents. `src/pricing` holds `src/Pricing/table.tsx`, never
-//   `src/pricing-old.ts`.
+// - Names compare whole, as the workspace compares them (`sameName`, common/lib/name-key.ts):
+//   regardless of case and of composed or decomposed accents. `src/pricing` holds
+//   `src/Pricing/table.tsx`, never `src/pricing-old.ts`.
 // - Nothing is decoded or resolved. A path with a name that is `..`, or that holds a backslash, a
 //   control character or a percent-escape of `/`, `\`, `.` or `%`, is never inside a scope, and as
 //   a scope path holds nothing; so does a path with no names. A layer that decodes or resolves
 //   paths can't read one of them as a path inside the scope.
+
+import { sameName } from '../../common/lib/name-key.js';
 
 /** Percent-escapes of `/`, `\`, `.` and `%`, in either case. */
 const ESCAPE = /%(?:2f|5c|2e|25)/i;
@@ -32,17 +34,9 @@ export function scopeNames(path: string): string[] | null {
   return names;
 }
 
-/**
- * The form two names compare in, the workspace's (`name_key` in apps/storage/src/names.rs):
- * composed, upper-cased, then lower-cased, which folds Greek final sigma and `ß` too.
- */
-export function nameKey(name: string): string {
-  return name.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
-}
-
 /** Whether `names` begins with every name of `prefix`. */
 function startsWith(names: readonly string[], prefix: readonly string[]): boolean {
-  return prefix.length <= names.length && prefix.every((name, index) => name === names[index] || nameKey(name) === nameKey(names[index]!));
+  return prefix.length <= names.length && prefix.every((name, index) => sameName(name, names[index]!));
 }
 
 /** Whether `path`, a file in a repo, is inside `scope`, a path in the same repo. */

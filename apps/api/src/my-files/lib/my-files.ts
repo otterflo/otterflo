@@ -3,6 +3,7 @@
  * person's own private root in a workspace, named "Private" for everyone, and the view of the
  * chats' files they can read. Framework-free.
  */
+import { nameKey } from '../../common/lib/name-key.js';
 
 /**
  * Every person root's name since 2026-12-08, so its paths are `/Private/…` for its person, their
@@ -36,9 +37,8 @@ export const RESERVED_ROOT_NAME_MESSAGE = "That name is kept for Otterflo's own 
 /** A person root's name in a workspace: "Private", or "My files" where a team folder took "Private" before it was kept. */
 export const personRootName = (teamTookPrivate: boolean): string => (teamTookPrivate ? OLD_MY_FILES : MY_FILES);
 
-/** Whether a team name is kept for Otterflo's own folders. */
-export const isReservedRootName = (name: string): boolean =>
-  RESERVED_ROOT_NAMES.some((kept) => kept.normalize('NFC').toLowerCase() === name.trim().normalize('NFC').toLowerCase());
+/** Whether a team name is kept for Otterflo's own folders, compared as the storage service compares names. */
+export const isReservedRootName = (name: string): boolean => RESERVED_ROOT_NAMES.some((kept) => nameKey(kept) === nameKey(name.trim()));
 
 /**
  * What happens to someone's My files when they leave the workspace (or are removed): the one place
@@ -54,10 +54,10 @@ export const KEEP_MY_FILES_OF_PEOPLE_WHO_LEAVE = false;
 /** How other readers of a shared chat see a person's My files: "Alex Morgan's files". */
 export const filesOf = (personName: string): string => `${personName.trim() || 'Someone'}'s files`;
 
-/** Whether a path's first name is a person root's, by either of its names, any case. */
+/** Whether a path's first name is a person root's, by either of its names, compared as the storage service compares names. */
 export const isMyFilesName = (name: string): boolean => {
-  const key = name.normalize('NFC').toLowerCase();
-  return key === MY_FILES.toLowerCase() || key === OLD_MY_FILES.toLowerCase();
+  const key = nameKey(name);
+  return key === nameKey(MY_FILES) || key === nameKey(OLD_MY_FILES);
 };
 
 /** Whether a workspace path is in the person's own files (`/Private` or below, or `/My files` from before), any case. */
