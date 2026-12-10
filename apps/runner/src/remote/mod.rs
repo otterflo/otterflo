@@ -1069,7 +1069,9 @@ mod tests {
                     (StatusCode::ACCEPTED, "{}".to_string())
                 }
             },
-        );
+        )
+        // As the API's MCP endpoints take 40 MB bodies: what refuses a call is the relay's own limit.
+        .layer(axum::extract::DefaultBodyLimit::disable());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -1417,6 +1419,60 @@ mod tests {
         );
         runner.stop().await;
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn relays_a_whole_file_sent_as_base64_and_refuses_a_call_over_the_limit() {
+        // write_file with a 25 MB file as base64 (contracts/agent-runs.md, "Files as base64"):
+        // about 34 MB of JSON, which a remote runner relays as a server's does.
+        let (url, api) = fake_api().await;
+        let runs = RemoteRuns::new(&url).unwrap();
+        let proxy = ModelProxy::start(ProxyOptions {
+            host: "127.0.0.1".into(),
+            port: 0,
+            public_url: None,
+            allow_private: true,
+            relay: Some(Arc::new(LeaseRelay::new(runs.clone()).unwrap())),
+        })
+        .await
+        .unwrap();
+        runs.open(RUN, &lease_for(RUN)).unwrap();
+        runs.context(RUN).await.unwrap();
+        let mcp = format!("{}/mcp", proxy.local_url());
+        let token = format!("ofr_mcp_token_for_{RUN}");
+        let http = reqwest::Client::new();
+        let call = |body: String| {
+            http.post(&mcp)
+                .bearer_auth(&token)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+        };
+        let file = "A".repeat(25 * 1024 * 1024 / 3 * 4);
+        let write = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "write_file", "arguments": { "path": "/General/reports/big.bin", "contentBase64": file } } })
+        .to_string();
+        assert!(write.len() > 33 * 1024 * 1024);
+        assert_eq!(call(write).await.unwrap().status(), 200);
+        let seen = api.seen("/v1/runner/mcp").pop().unwrap();
+        assert_eq!(
+            seen.body["params"]["arguments"]["contentBase64"]
+                .as_str()
+                .map(str::len),
+            Some(file.len())
+        );
+        // Past the limit, the runner answers 413 itself, and the API never hears of it.
+        let over = call("x".repeat(crate::proxy::MAX_MCP_CALL_BYTES + 1))
+            .await
+            .unwrap();
+        assert_eq!(over.status(), 413);
+        let answer: Value = over.json().await.unwrap();
+        assert_eq!(
+            answer["error"]["message"],
+            "This MCP call is larger than 40 MiB."
+        );
+        assert_eq!(api.seen("/v1/runner/mcp").len(), 1);
+        proxy.stop();
     }
 
     #[tokio::test]

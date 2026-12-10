@@ -245,6 +245,19 @@ struct Inner {
 /// The path a remote runner's sandboxes reach the Otterflo MCP server on, through this proxy.
 pub const MCP_RELAY_PATH: &str = "/mcp";
 
+/// The largest MCP call a runner relays, on a server (`run_hosts.rs`) and a remote runner
+/// (`remote/relay.rs`) alike: write_file with a binary file as base64, up to 25 MB, is about
+/// 34 MB of JSON (contracts/agent-runs.md, "Files as base64").
+pub const MAX_MCP_CALL_BYTES: usize = 40 * 1024 * 1024;
+
+/// What a relay answers a larger call with.
+pub fn mcp_call_too_large() -> String {
+    format!(
+        "This MCP call is larger than {} MiB.",
+        MAX_MCP_CALL_BYTES / 1024 / 1024
+    )
+}
+
 /// A remote runner's MCP relay (contracts/remote-runners.md, "The MCP relay"): sandboxes on a
 /// remote runner reach this proxy and nothing else, so it also answers `/mcp` and relays the
 /// call to the API with the run's lease. Server runners have none: their sandboxes reach the
