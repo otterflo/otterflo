@@ -170,8 +170,8 @@ export function cleanPerson(value: unknown): PersonRef | null {
 
 /**
  * The runner's `message.delivered` (contracts/agent-runs.md, "Messages while a run works"): the
- * agent got a person's message sent while it worked, `via` the ACP `_otterflo/steer` notification
- * (`steer`) or as its next prompt (`prompt`). Null when it isn't one.
+ * agent got a person's message sent while it worked, `via` the ACP `_otterflo/steer` request it
+ * answered `taken: true` (`steer`) or as its next prompt (`prompt`). Null when it isn't one.
  */
 export function cleanMessageDelivered(data: Record<string, unknown>): { messageId: string; delivery: 'steer' | 'follow_up'; via: 'steer' | 'prompt' } | null {
   const messageId = typeof data.messageId === 'string' && isUuid(data.messageId) ? data.messageId.toLowerCase() : null;

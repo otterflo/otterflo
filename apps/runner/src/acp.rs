@@ -1482,7 +1482,7 @@ async fn execute(
     connection: &Arc<Connection>,
     agent: &AcpAgent,
     stop: &CancellationToken,
-    stop_timeout: Duration,
+    (stop_timeout, steer_wait): (Duration, Duration),
 ) -> Result<Outcome, AcpError> {
     let init = connection
         .request(
@@ -1646,6 +1646,7 @@ async fn execute(
             takes_images,
             loaded: resumed,
             steers,
+            steer_wait,
         },
     )
     .await;
@@ -1804,11 +1805,19 @@ struct Prompting {
     loaded: bool,
     /// It takes people's messages while a prompt runs (`_otterflo/steer`).
     steers: bool,
+    /// How long an agent that steers has to answer `_otterflo/steer`.
+    steer_wait: Duration,
 }
 
-/// A person's message for an agent that steers, while its prompt runs: ACP `_otterflo/steer`
-/// (contracts/agent-runs.md, "Messages while a run works"). A notification, with no answer.
-fn steer_notification(session_id: &str, message: &crate::inbox::RunMessage) -> Value {
+/// How long an agent that steers has to answer whether it took a person's message: no answer in
+/// time, and the message waits for its next prompt (contracts/agent-runs.md, "Messages while a
+/// run works").
+pub const STEER_WAIT: Duration = Duration::from_secs(10);
+
+/// A person's message for an agent that steers, while its prompt runs: the ACP request
+/// `_otterflo/steer` (contracts/agent-runs.md, "Messages while a run works"), which answers
+/// `{ taken }`.
+fn steer_params(session_id: &str, message: &crate::inbox::RunMessage) -> Value {
     json!({
         "sessionId": session_id,
         "messageId": message.message_id,
@@ -1818,11 +1827,56 @@ fn steer_notification(session_id: &str, message: &crate::inbox::RunMessage) -> V
     })
 }
 
+/// Asks an agent that steers to take a message into the prompt it runs. True only for its
+/// `taken: true` within `wait`; anything else (`taken: false`, an error, no answer in time) leaves
+/// the message for its next prompt.
+async fn steer(
+    connection: &Connection,
+    agent: &str,
+    session_id: &str,
+    message: crate::inbox::RunMessage,
+    wait: Duration,
+) -> (crate::inbox::RunMessage, bool) {
+    let asked = connection.request("_otterflo/steer", steer_params(session_id, &message));
+    let taken = match tokio::time::timeout(wait, asked).await {
+        Ok(Ok(answer)) => answer.get("taken").and_then(Value::as_bool) == Some(true),
+        Ok(Err(error)) => {
+            tracing::info!(
+                "ACP: {agent} didn't take a message ({}); it goes in its next prompt",
+                error.message
+            );
+            false
+        }
+        Err(_) => {
+            tracing::info!(
+                "ACP: {agent} didn't say in time whether it took a message; it goes in its next prompt"
+            );
+            false
+        }
+    };
+    (message, taken)
+}
+
+/// A message an agent that steers was asked to take: delivered when it took it, else back in the
+/// inbox, in its place, for the agent's next prompt.
+fn settle_steer(
+    session: &Session,
+    inbox: Option<&Arc<crate::inbox::Inbox>>,
+    message: crate::inbox::RunMessage,
+    taken: bool,
+) {
+    if taken {
+        session.delivered(std::slice::from_ref(&message), crate::inbox::Via::Steer);
+    } else if let Some(inbox) = inbox {
+        inbox.put_back(message);
+    }
+}
+
 /// Sends the instruction, then tells the agent about denials when it stopped because of one. A
 /// lead's or a helper's turns go on as the API says (`turns.rs`): when a turn ends, the agent is
 /// prompted again in the same session, or the run parks, or it finishes. People's messages sent
-/// while it works reach an agent that steers as they come, and any other agent as its next prompt
-/// when the current one ends, in the same turn (`inbox.rs`).
+/// while it works go to an agent that steers as they come, if it takes them; the rest, and every
+/// other agent's, go as its next prompt when the current one ends, in the same turn (`inbox.rs`).
 async fn prompts(
     session: &Arc<Session>,
     connection: &Connection,
@@ -1835,6 +1889,7 @@ async fn prompts(
         takes_images,
         loaded,
         steers,
+        steer_wait,
     } = prompting;
     let run = &session.run;
     let inbox = run.inbox.clone();
@@ -1888,6 +1943,8 @@ async fn prompts(
         // A lead's or a helper's turn may be ended early: a yield whose time is up (only for a
         // turn that called wait_for_helpers: another turn's yield is dropped), or a steer.
         let mut cut = false;
+        // People's messages an agent that steers was asked to take, until it answers.
+        let mut steering = futures::stream::FuturesUnordered::new();
         let answer = loop {
             let ending = {
                 let turns = turns.clone().filter(|_| !cut);
@@ -1920,21 +1977,35 @@ async fn prompts(
                     cut = true;
                     session.cut_turn(connection, session_id);
                 }
+                Some((message, taken)) = futures::StreamExt::next(&mut steering), if !steering.is_empty() => {
+                    settle_steer(session, inbox.as_ref(), message, taken);
+                }
                 _ = came => {
                     // Not into a prompt that is ending: those wait for the next one.
                     if stop.is_cancelled() || connection.is_closed() {
                         continue;
                     }
                     let Some(inbox) = &inbox else { continue };
-                    let messages = inbox.take();
-                    for message in &messages {
-                        connection.notify("_otterflo/steer", steer_notification(session_id, message));
+                    for message in inbox.take() {
+                        steering.push(steer(connection, agent.name, session_id, message, steer_wait));
                     }
-                    session.delivered(&messages, crate::inbox::Via::Steer);
                 }
             }
         };
         session.prompting.store(false, Ordering::SeqCst);
+        // What the agent was still asked when its prompt answered: it says whether it took each
+        // (one it took, it answered before its prompt did), and what it didn't take waits for its
+        // next prompt, below. A stop doesn't wait for them.
+        while !steering.is_empty() {
+            tokio::select! {
+                next = futures::StreamExt::next(&mut steering) => match next {
+                    Some((message, taken)) => settle_steer(session, inbox.as_ref(), message, taken),
+                    None => break,
+                },
+                _ = stop.cancelled() => break,
+            }
+        }
+        drop(steering);
         let result = answer?;
         if stop.is_cancelled() {
             return Ok(stopped(session));
@@ -2066,6 +2137,8 @@ pub struct AcpHarness {
     pub provider: Arc<dyn SandboxProvider>,
     /// How long the agent may take to stop after a cancel.
     pub stop_timeout: Duration,
+    /// How long an agent that steers has to answer `_otterflo/steer` ([`STEER_WAIT`]).
+    pub steer_wait: Duration,
 }
 
 #[async_trait]
@@ -2179,7 +2252,7 @@ impl Harness for AcpHarness {
                     &connection,
                     agent,
                     &stop_for_agent,
-                    self.stop_timeout,
+                    (self.stop_timeout, self.steer_wait),
                 )
                 .await;
                 // Read before the runner closes the connection itself.
@@ -2723,6 +2796,7 @@ mod tests {
             agent: crate::agents::otterflo_agent(),
             provider,
             stop_timeout: Duration::from_millis(300),
+            steer_wait: STEER_WAIT,
         };
         let result = harness
             .run(
@@ -2856,6 +2930,8 @@ mod tests {
         waiting: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>,
         next: Arc<AtomicU64>,
         canceled: CancellationToken,
+        /// Each `_otterflo/steer` the agent heard (and answered, unless it stays silent).
+        steered: Arc<tokio::sync::Notify>,
     }
 
     impl AgentContext {
@@ -2880,6 +2956,19 @@ mod tests {
         }
     }
 
+    /// How the scripted agent answers the runner's `_otterflo/steer` request.
+    #[derive(Clone, Copy, Debug)]
+    enum SteerReply {
+        /// `{ taken: true }`: it handed the message to the prompt it runs.
+        Taken,
+        /// `{ taken: false }`: no prompt runs, or it is ending.
+        NotTaken,
+        /// A JSON-RPC error.
+        Error,
+        /// No answer at all.
+        Silent,
+    }
+
     struct FakeAgent {
         received: Arc<Mutex<Vec<(String, Value)>>>,
         prompts: Arc<Mutex<Vec<String>>>,
@@ -2888,6 +2977,7 @@ mod tests {
         require_auth: bool,
         honor_cancel: bool,
         stderr: String,
+        steer: SteerReply,
         script: Script,
     }
 
@@ -2904,6 +2994,7 @@ mod tests {
                 require_auth: false,
                 honor_cancel: true,
                 stderr: String::new(),
+                steer: SteerReply::Taken,
                 script,
             }
         }
@@ -2942,6 +3033,8 @@ mod tests {
                 self.honor_cancel,
                 self.script.clone(),
             );
+            let steer = self.steer;
+            let steered = Arc::new(tokio::sync::Notify::new());
             let next = Arc::new(AtomicU64::new(0));
             let cancel_current: Arc<Mutex<Option<CancellationToken>>> = Arc::default();
             tokio::spawn(async move {
@@ -3013,6 +3106,24 @@ mod tests {
                                 let _ =
                                     out.send(reply(json!({ "configOptions": options.clone() })));
                             }
+                            // A person's message while a prompt runs (contracts/agent-runs.md,
+                            // "Messages while a run works"): a request, which says whether it took it.
+                            "_otterflo/steer" => {
+                                match steer {
+                                    SteerReply::Taken => {
+                                        let _ = out.send(reply(json!({ "taken": true })));
+                                    }
+                                    SteerReply::NotTaken => {
+                                        let _ = out.send(reply(json!({ "taken": false })));
+                                    }
+                                    SteerReply::Error => {
+                                        let _ = out.send(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "Not now" } }));
+                                    }
+                                    SteerReply::Silent => {}
+                                }
+                                // Then the script may go on: the answer went out before anything it says next.
+                                steered.notify_one();
+                            }
                             "session/cancel" => {
                                 if honor_cancel
                                     && let Some(token) = cancel_current.lock().unwrap().take()
@@ -3036,6 +3147,7 @@ mod tests {
                                     waiting: waiting.clone(),
                                     next: next.clone(),
                                     canceled: canceled.clone(),
+                                    steered: steered.clone(),
                                 };
                                 turn += 1;
                                 let (out, script) = (out.clone(), script.clone());
@@ -3138,6 +3250,7 @@ mod tests {
                 agent,
                 provider: provider.clone(),
                 stop_timeout: Duration::from_millis(300),
+                steer_wait: STEER_WAIT,
             },
             provider,
         )
@@ -3640,44 +3753,37 @@ mod tests {
         assert!(inbox.is_empty());
     }
 
-    #[tokio::test]
-    async fn steers_an_agent_that_says_it_can_while_its_prompt_runs() {
-        use crate::inbox::{Delivery, Via};
-        let inbox = Arc::new(crate::inbox::Inbox::default());
-        // Sent before the run's first prompt (the context's messages): it follows that prompt.
-        inbox.put(sent(
-            "m0",
-            "Keep it short.",
-            "Alex Morgan",
-            Delivery::FollowUp,
-        ));
-        let script_inbox = inbox.clone();
-        let mut fake = FakeAgent::new(Arc::new(move |c: AgentContext| {
-            let inbox = script_inbox.clone();
-            Box::pin(async move {
-                c.say("Drafting the post.", "msg_0");
-                inbox.put(sent(
-                    "m1",
-                    "Use the blue logo.",
-                    "Alex Morgan",
-                    Delivery::Steer,
-                ));
-                // The runner takes it at once and steers it in.
-                for _ in 0..100 {
-                    if inbox.is_empty() {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                c.say("Using the blue logo.", "msg_1");
-                json!({ "stopReason": "end_turn" })
-            })
-        }));
+    /// An agent that steers (`agentCapabilities._meta.otterflo.steer`), answering `_otterflo/steer`
+    /// with `reply`.
+    fn steering(reply: SteerReply, script: Script) -> Arc<FakeAgent> {
+        let mut fake = FakeAgent::new(script);
         fake.init = json!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": true, "mcpCapabilities": { "http": true }, "_meta": { "otterflo": { "steer": true } } }, "authMethods": [] });
-        let fake = Arc::new(fake);
-        let (harness, _) = make(opencode(), fake.clone());
-        let recorder = Recorder::new(|_| allow());
+        fake.steer = reply;
+        Arc::new(fake)
+    }
+
+    /// Waits up to a second for `done`.
+    async fn until(done: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("it never happened");
+    }
+
+    fn steer_requests(fake: &FakeAgent) -> Vec<Value> {
+        fake.received
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == "_otterflo/steer")
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
+
+    fn sonnet_run(inbox: &Arc<crate::inbox::Inbox>) -> HarnessRun {
         let mut run = run(
             model(
                 "anthropic",
@@ -3688,9 +3794,49 @@ mod tests {
             base_rules(),
         );
         run.inbox = Some(inbox.clone());
+        run
+    }
+
+    #[tokio::test]
+    async fn steers_an_agent_that_takes_a_message_while_its_prompt_runs() {
+        use crate::inbox::{Delivery, Via};
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        // Sent before the run's first prompt (the context's messages): it follows that prompt.
+        inbox.put(sent(
+            "m0",
+            "Keep it short.",
+            "Alex Morgan",
+            Delivery::FollowUp,
+        ));
+        let recorder = Recorder::new(|_| allow());
+        let (script_inbox, seen) = (inbox.clone(), recorder.clone());
+        let fake = steering(
+            SteerReply::Taken,
+            Arc::new(move |c: AgentContext| {
+                let (inbox, seen) = (script_inbox.clone(), seen.clone());
+                Box::pin(async move {
+                    c.say("Drafting the post.", "msg_0");
+                    inbox.put(sent(
+                        "m1",
+                        "Use the blue logo.",
+                        "Alex Morgan",
+                        Delivery::Steer,
+                    ));
+                    // It took it: the runner says so before the agent's next words.
+                    until(|| {
+                        seen.events()
+                            .contains(&delivered("m1", Delivery::Steer, Via::Steer))
+                    })
+                    .await;
+                    c.say("Using the blue logo.", "msg_1");
+                    json!({ "stopReason": "end_turn" })
+                })
+            }),
+        );
+        let (harness, _) = make(opencode(), fake.clone());
         let result = harness
             .run(
-                run,
+                sonnet_run(&inbox),
                 Arc::new(Named(recorder.clone())),
                 CancellationToken::new(),
             )
@@ -3711,16 +3857,8 @@ mod tests {
             .collect();
         assert_eq!(steers.len(), 2);
         assert!(steers.iter().all(|at| *at > prompt));
-        let params: Vec<Value> = fake
-            .received
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(method, _)| method == "_otterflo/steer")
-            .map(|(_, params)| params.clone())
-            .collect();
         assert_eq!(
-            params,
+            steer_requests(&fake),
             [
                 json!({ "sessionId": "sess_1", "messageId": "m0", "text": "Keep it short.", "name": "Alex Morgan", "delivery": "follow_up" }),
                 json!({ "sessionId": "sess_1", "messageId": "m1", "text": "Use the blue logo.", "name": "Alex Morgan", "delivery": "steer" }),
@@ -3738,9 +3876,140 @@ mod tests {
                 < at(&HarnessEvent::Delta("Using the blue logo.".into()))
         );
         assert!(events.contains(&delivered("m0", Delivery::FollowUp, Via::Steer)));
+        // Each delivered once, and never again as a prompt.
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, HarnessEvent::MessageDelivered { .. }))
+                .count(),
+            2
+        );
         // Its words after the message start a message of their own: no blank line joins them.
         assert!(!events.contains(&HarnessEvent::Delta("\n\n".into())));
         assert_eq!(result.summary, "Using the blue logo.");
+        assert!(inbox.is_empty());
+    }
+
+    #[tokio::test]
+    async fn sends_a_message_an_agent_that_steers_didnt_take_or_refused_as_its_next_prompt() {
+        use crate::inbox::{Delivery, Via};
+        for reply in [SteerReply::NotTaken, SteerReply::Error] {
+            let inbox = Arc::new(crate::inbox::Inbox::default());
+            let script_inbox = inbox.clone();
+            let fake = steering(
+                reply,
+                Arc::new(move |c: AgentContext| {
+                    let inbox = script_inbox.clone();
+                    Box::pin(async move {
+                        if c.turn == 0 {
+                            c.say("Drafting the post.", "msg_0");
+                            inbox.put(sent(
+                                "m1",
+                                "Use the blue logo.",
+                                "Alex Morgan",
+                                Delivery::Steer,
+                            ));
+                            // Asked and answered: back in the inbox for the next prompt.
+                            c.steered.notified().await;
+                            until(|| !inbox.is_empty()).await;
+                            c.say("Here is the draft.", "msg_1");
+                        } else {
+                            c.say("Switched to the blue logo.", "msg_2");
+                        }
+                        json!({ "stopReason": "end_turn" })
+                    })
+                }),
+            );
+            let (harness, _) = make(opencode(), fake.clone());
+            let recorder = Recorder::new(|_| allow());
+            let result = harness
+                .run(
+                    sonnet_run(&inbox),
+                    Arc::new(Named(recorder.clone())),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(
+                result.status,
+                Status::Finished,
+                "{reply:?}: {}",
+                result.summary
+            );
+            assert_eq!(result.summary, "Switched to the blue logo.", "{reply:?}");
+            assert_eq!(steer_requests(&fake).len(), 1, "{reply:?}");
+            let prompts = fake.prompts.lock().unwrap().clone();
+            assert_eq!(prompts.len(), 2, "{reply:?}");
+            assert_eq!(prompts[1], "Use the blue logo.", "{reply:?}");
+            let events = recorder.events();
+            assert!(
+                !events.contains(&delivered("m1", Delivery::Steer, Via::Steer)),
+                "{reply:?}"
+            );
+            let at =
+                |wanted: &HarnessEvent| events.iter().position(|event| event == wanted).unwrap();
+            assert!(
+                at(&HarnessEvent::Delta("Here is the draft.".into()))
+                    < at(&delivered("m1", Delivery::Steer, Via::Prompt)),
+                "{reply:?}"
+            );
+            assert!(
+                at(&delivered("m1", Delivery::Steer, Via::Prompt))
+                    < at(&HarnessEvent::Delta("Switched to the blue logo.".into())),
+                "{reply:?}"
+            );
+            assert!(!heard(&fake).iter().any(|method| method == "session/cancel"));
+        }
+    }
+
+    #[tokio::test]
+    async fn waits_only_so_long_for_an_answer_then_sends_the_message_as_the_next_prompt() {
+        use crate::inbox::{Delivery, Via};
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        let script_inbox = inbox.clone();
+        let fake = steering(
+            SteerReply::Silent,
+            Arc::new(move |c: AgentContext| {
+                let inbox = script_inbox.clone();
+                Box::pin(async move {
+                    if c.turn == 0 {
+                        inbox.put(sent(
+                            "m1",
+                            "Then the footer.",
+                            "Alex Morgan",
+                            Delivery::FollowUp,
+                        ));
+                        // Asked, and never answered: the prompt ends while the runner waits.
+                        c.steered.notified().await;
+                        c.say("Here is the draft.", "msg_0");
+                    } else {
+                        c.say("Added the footer.", "msg_1");
+                    }
+                    json!({ "stopReason": "end_turn" })
+                })
+            }),
+        );
+        let (mut harness, _) = make(opencode(), fake.clone());
+        harness.steer_wait = Duration::from_millis(150);
+        let recorder = Recorder::new(|_| allow());
+        let started = std::time::Instant::now();
+        let result = harness
+            .run(
+                sonnet_run(&inbox),
+                Arc::new(Named(recorder.clone())),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(result.summary, "Added the footer.");
+        // It waited out the answer, then gave the message as the next prompt.
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        assert_eq!(steer_requests(&fake).len(), 1);
+        let prompts = fake.prompts.lock().unwrap().clone();
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(prompts[1], "Then the footer.");
+        let events = recorder.events();
+        assert!(events.contains(&delivered("m1", Delivery::FollowUp, Via::Prompt)));
+        assert!(!events.contains(&delivered("m1", Delivery::FollowUp, Via::Steer)));
     }
 
     #[tokio::test]
@@ -4339,6 +4608,7 @@ mod tests {
                 },
                 provider: provider.clone(),
                 stop_timeout: Duration::from_millis(300),
+                steer_wait: STEER_WAIT,
             };
             let result = harness
                 .run(
@@ -4439,6 +4709,7 @@ mod tests {
             agent: opencode(),
             provider: provider.clone(),
             stop_timeout: Duration::from_millis(300),
+            steer_wait: STEER_WAIT,
         };
         let result = harness
             .run(
@@ -4479,6 +4750,7 @@ mod tests {
             agent: opencode(),
             provider,
             stop_timeout: Duration::from_millis(300),
+            steer_wait: STEER_WAIT,
         };
         let result = harness
             .run(
@@ -4535,6 +4807,7 @@ mod tests {
             agent: opencode(),
             provider,
             stop_timeout: Duration::from_millis(300),
+            steer_wait: STEER_WAIT,
         };
         let result = harness
             .run(

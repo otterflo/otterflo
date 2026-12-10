@@ -402,6 +402,7 @@ pub async fn refresh_harnesses(
                 },
                 provider: provider.clone(),
                 stop_timeout: Duration::from_secs(15),
+                steer_wait: crate::acp::STEER_WAIT,
             });
             coding
                 .harnesses

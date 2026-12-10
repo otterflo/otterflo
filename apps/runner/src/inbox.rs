@@ -3,15 +3,16 @@
 //! ones still waiting in its context's `messages`); its sender may take one back first
 //! (`drop_message`). The run's segment keeps them here, in the order they came, for its harness:
 //!
-//! - an ACP agent that advertised `agentCapabilities._meta.otterflo.steer` gets each at once, while
-//!   a prompt runs, as the `_otterflo/steer` notification;
+//! - an ACP agent that advertised `agentCapabilities._meta.otterflo.steer` is asked to take each at
+//!   once, while a prompt runs, with the `_otterflo/steer` request. One it doesn't take (`taken:
+//!   false`, an error, or no answer in time) comes back here, in its place;
 //! - any other agent (and one that steers, between its prompts) gets the waiting ones as its next
 //!   `session/prompt` when the current one ends: a follow-up, never an interrupt.
 //!
 //! Not the swarm `steer` control, which ends a helper's turn (`turns.rs`).
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use tokio::sync::Notify;
 
@@ -43,7 +44,7 @@ impl Delivery {
 /// How the agent got a message, for `message.delivered`'s `via`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Via {
-    /// The ACP `_otterflo/steer` notification, while a prompt ran.
+    /// The ACP `_otterflo/steer` request, which the agent answered `taken: true` while a prompt ran.
     Steer,
     /// Its next `session/prompt`.
     Prompt,
@@ -76,6 +77,11 @@ struct State {
     waiting: Vec<RunMessage>,
     /// Every id put or dropped: a message comes once, from its control or the context.
     seen: HashSet<String>,
+    /// Ids their senders took back: one out with the agent doesn't come back after it.
+    removed: HashSet<String>,
+    /// The order the messages came in, by id, so one that comes back takes its place.
+    order: HashMap<String, u64>,
+    next: u64,
 }
 
 /// A run's messages its agent doesn't have yet.
@@ -102,17 +108,40 @@ impl Inbox {
             if !state.seen.insert(message.message_id.clone()) {
                 return false;
             }
+            let at = state.next;
+            state.next += 1;
+            state.order.insert(message.message_id.clone(), at);
             state.waiting.push(RunMessage { text, ..message });
         }
         self.changed.notify_one();
         true
     }
 
+    /// A message taken out for an agent that steers, which didn't take it: it waits again, in the
+    /// place it came in, for the agent's next prompt. It wakes nobody, so a prompt that is ending
+    /// isn't asked again. False: its sender took it back meanwhile.
+    pub fn put_back(&self, message: RunMessage) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.removed.contains(&message.message_id) {
+            return false;
+        }
+        let order = |state: &State, id: &str| state.order.get(id).copied().unwrap_or(u64::MAX);
+        let at = order(&state, &message.message_id);
+        let place = state
+            .waiting
+            .iter()
+            .position(|waiting| order(&state, &waiting.message_id) > at)
+            .unwrap_or(state.waiting.len());
+        state.waiting.insert(place, message);
+        true
+    }
+
     /// Its sender took a message back: true when the agent didn't have it yet. A control that comes
-    /// after its removal is dropped too.
+    /// after its removal is dropped too, and so is one out with the agent that it doesn't take.
     pub fn remove(&self, message_id: &str) -> bool {
         let mut state = self.state.lock().unwrap();
         state.seen.insert(message_id.to_string());
+        state.removed.insert(message_id.to_string());
         let before = state.waiting.len();
         state
             .waiting
@@ -189,6 +218,30 @@ mod tests {
         );
         assert!(inbox.is_empty());
         assert!(inbox.take().is_empty());
+    }
+
+    #[test]
+    fn puts_a_message_the_agent_didnt_take_back_in_its_place_unless_it_was_taken_back() {
+        let inbox = Inbox::default();
+        for id in ["m1", "m2", "m3"] {
+            inbox.put(message(id, "Words.", Delivery::Steer));
+        }
+        let out = inbox.take();
+        inbox.put(message("m4", "Later.", Delivery::FollowUp));
+        // Answers come in any order; each goes back where it came in.
+        assert!(inbox.put_back(out[2].clone()));
+        assert!(inbox.put_back(out[0].clone()));
+        // Its sender took m2 back while the agent was asked: it stays gone.
+        assert!(!inbox.remove("m2"));
+        assert!(!inbox.put_back(out[1].clone()));
+        assert_eq!(
+            inbox
+                .take()
+                .iter()
+                .map(|m| m.message_id.as_str())
+                .collect::<Vec<_>>(),
+            ["m1", "m3", "m4"]
+        );
     }
 
     #[tokio::test]
