@@ -73,7 +73,7 @@ import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.s
 import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import { ScopedWorkspaceFiles, WorkspaceFiles, type WriteGuard } from '../lib/workspace-files.js';
 import { sendWebResponse, toWebRequest } from '../lib/web-http.js';
-import { streamsProgress } from '../lib/protocol.js';
+import { listsOrCalls, streamsProgress } from '../lib/protocol.js';
 import { type LocalSession, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { type McpSession, McpSessionsService, SESSION_TTL_SECONDS } from '../services/mcp-sessions.service.js';
 import { RunCallCache } from '../services/run-call-cache.service.js';
@@ -127,14 +127,6 @@ function toolCalls(body: unknown): Array<{ id: unknown }> {
 
 /** The memory tools: their switch is read only for a request that lists or calls them. */
 const MEMORY_TOOL_NAMES = [REMEMBER_TOOL, RECALL_TOOL] as const;
-
-/** Whether a request lists tools, calls one of `names`, or is a batch (which might do either). */
-function listsOrCalls(body: unknown, names: readonly string[]): boolean {
-  if (Array.isArray(body)) return true;
-  const message = body && typeof body === 'object' ? (body as { method?: unknown; params?: { name?: unknown } }) : null;
-  if (message?.method === 'tools/list') return true;
-  return message?.method === 'tools/call' && typeof message.params?.name === 'string' && names.includes(message.params.name);
-}
 
 /** Whether a path may be a standing lead's plan file (`/Private/plans/…`, or `/My files/plans/…` from before), before its chat's title is read. */
 const mayBePlan = (path: unknown) => typeof path === 'string' && mayBePlanPath(path);

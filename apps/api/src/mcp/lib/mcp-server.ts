@@ -28,6 +28,7 @@ import { type DecisionToolset, registerDecisionTools } from '../../decision-card
 import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
 import { registerWebTools, type WebToolset } from '../../web-tools/lib/web-tools.js';
 import { ToolError } from './paths.js';
+import { CHECK_APPROVAL_TOOL } from './protocol.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
 import type { WorkspaceFiles } from './workspace-files.js';
@@ -280,7 +281,7 @@ export type CheckApproval = (
 
 function registerCheckApproval(server: McpServer, check: CheckApproval, tools: Record<string, ToolHandler>): void {
   server.registerTool(
-    'check_approval',
+    CHECK_APPROVAL_TOOL,
     {
       title: 'Check an approval',
       description:
