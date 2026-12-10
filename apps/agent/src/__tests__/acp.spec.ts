@@ -326,6 +326,18 @@ describe('the built-in agent over ACP', () => {
     model.queue({ text: 'Done.' });
     expect(await prompt(unknown, await session(unknown))).toEqual({ stopReason: 'end_turn' });
     expect(JSON.stringify(model.calls.at(-1)!.body)).not.toMatch(/reasoning_effort/);
+    // Through Chat Completions: reasoning_effort, and OpenAI's own fields only for OpenAI.
+    const gemini = start(runFile({ effort: 'high' }, { provider: 'google', id: 'gemini-pro-latest' }));
+    model.queue({ text: 'Done.' });
+    expect(await prompt(gemini, await session(gemini))).toEqual({ stopReason: 'end_turn' });
+    expect(model.calls.at(-1)!.body).toMatchObject({ model: 'gemini-pro-latest', reasoning_effort: 'high' });
+    expect(model.calls.at(-1)!.body.store).toBeUndefined();
+    expect(model.calls.at(-1)!.body.max_completion_tokens).toBeUndefined();
+    expect(typeof model.calls.at(-1)!.body.max_tokens).toBe('number');
+    const openai = start(runFile({ effort: 'low' }, { provider: 'openai', id: 'gpt-6.2-sol' }));
+    model.queue({ text: 'Done.' });
+    expect(await prompt(openai, await session(openai))).toEqual({ stopReason: 'end_turn' });
+    expect(model.calls.at(-1)!.body).toMatchObject({ model: 'gpt-6.2-sol', reasoning_effort: 'low', store: false });
   });
 
   it('in a run with posts, tells the model people see only its posts, and posts through the MCP server', async () => {

@@ -77,6 +77,16 @@ const PLAIN_REQUESTS: Record<string, Record<string, boolean>> = {
 };
 
 /**
+ * Chat Completions fields every provider behind the proxy takes: `store` and `max_completion_tokens`
+ * are OpenAI's own, so others get `max_tokens` and no `store`.
+ */
+function chatFields(model: ProxyModel): Record<string, unknown> {
+  if (model.api !== 'openai') return {};
+  const openai = model.provider === 'openai';
+  return { supportsStore: openai, maxTokensField: openai ? 'max_completion_tokens' : 'max_tokens' };
+}
+
+/**
  * Registers the models the run may call with Pi, each provider once: its address is the proxy's,
  * its key the run's token. A provider's catalog is replaced by these models, so Pi never calls a
  * provider itself. Returns each model, in the order given.
@@ -102,7 +112,7 @@ export function registerProxyModels(runtime: ModelRuntime, models: readonly Prox
         ...(() => {
           const api = model.api === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
           const fields = catalogFields(runtime, model, api);
-          return { ...fields, compat: { ...(fields.compat as Record<string, unknown> | undefined), ...PLAIN_REQUESTS[api] } };
+          return { ...fields, compat: { ...(fields.compat as Record<string, unknown> | undefined), ...PLAIN_REQUESTS[api], ...chatFields(model) } };
         })(),
         input: model.images ? ['text', 'image'] : ['text'],
       })),
