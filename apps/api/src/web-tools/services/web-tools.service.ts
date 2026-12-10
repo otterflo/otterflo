@@ -1,4 +1,3 @@
-import { lookup } from 'node:dns/promises';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -7,6 +6,7 @@ import { CloudService } from '../../cloud/services/cloud.service.js';
 import type { Resolve } from '../../model-providers/lib/private-endpoints.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { FakeCloudWeb, type FakeCloudWebSeed, fakeWebResolve } from '../lib/fake-cloud-web.js';
+import { resolveAll } from '../lib/web-address.js';
 import { cloudWebBackend, ownWebBackend, type WebBackend } from '../lib/web-client.js';
 import type { WebToolset } from '../lib/web-tools.js';
 import { createWebToolset, type WebSpend } from '../lib/web-toolset.js';
@@ -20,8 +20,6 @@ export interface WebCaller {
   /** The agent hung up: a call in flight stops. */
   signal?: AbortSignal;
 }
-
-const resolveAll: Resolve = async (host) => (await lookup(host, { all: true, verbatim: true })).map((found) => found.address);
 
 /**
  * The web tools' side of the server (contracts/web-tools.md): which web service serves it (a

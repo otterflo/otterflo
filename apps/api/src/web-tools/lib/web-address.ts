@@ -46,7 +46,8 @@ export function shownHost(url: string): string {
   }
 }
 
-const resolveAll: Resolve = async (host) => (await lookup(host, { all: true, verbatim: true })).map((found) => found.address);
+/** Every address a host name resolves to, from the system's resolver. */
+export const resolveAll: Resolve = async (host) => (await lookup(host, { all: true, verbatim: true })).map((found) => found.address);
 
 /** Turns a URL into the address web_fetch reads, or the reason it won't. Checks the form only, not where the host is. */
 export function parseWebAddress(raw: string): { url: URL } | { problem: AddressProblem } {
