@@ -434,7 +434,10 @@ pub mod testing {
 
         fn child(&self, parent: Option<&str>, name: &str) -> Option<usize> {
             self.nodes.iter().position(|n| {
-                n.parent.as_deref() == parent && !n.deleted && n.name.eq_ignore_ascii_case(name)
+                // Names compare as the storage service compares them.
+                n.parent.as_deref() == parent
+                    && !n.deleted
+                    && otterflo_names::same_name(&n.name, name)
             })
         }
 

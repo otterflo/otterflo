@@ -3,16 +3,25 @@
 //! saved meanwhile comes back as a conflict instead of being overwritten. Save-back keeps the
 //! snapshot up to date with what it saved, so a session's next run (`sessions.rs`) refreshes
 //! from there.
+//!
+//! What a run may save is `otterflo-save-rules`' (`crates/otterflo-save-rules`), which the
+//! workspace view's save-back (`crates/otterflo-fuse`) and the desktop app share.
 
 use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::storage::{StorageClient, StorageError};
 use futures::StreamExt;
+use otterflo_names::name_key;
+use otterflo_save_rules::{
+    Budget, NAME_NOT_ALLOWED, SAVE_LIMITS, SaveLimits, has_hidden_name, icon, is_valid_name,
+    kept_from_runs, larger_than, new_project_file_note, placement_refusal,
+};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Folder and file names never saved back from a sandbox.
-pub const DEFAULT_EXCLUDE: [&str; 5] =
-    [".git", "node_modules", ".venv", "__pycache__", ".DS_Store"];
+pub use otterflo_save_rules::NEVER_SAVED as DEFAULT_EXCLUDE;
+pub(crate) use otterflo_save_rules::format_bytes;
+pub use otterflo_save_rules::{OUTSIDE_SCOPE, SHARED_FILE, TEAM_INSTRUCTIONS_NOT_SAVED};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -28,13 +37,25 @@ pub struct Limits {
     pub max_save_bytes: u64,
 }
 
+/// What a run copies in, and the limits it saves back within (`otterflo_save_rules::SAVE_LIMITS`).
 pub const DEFAULT_LIMITS: Limits = Limits {
     max_files: 10_000,
     max_bytes: 500 * 1024 * 1024,
-    max_file_bytes: 100 * 1024 * 1024,
-    max_save_files: 10_000,
-    max_save_bytes: 500 * 1024 * 1024,
+    max_file_bytes: SAVE_LIMITS.max_file_bytes,
+    max_save_files: SAVE_LIMITS.max_files,
+    max_save_bytes: SAVE_LIMITS.max_bytes,
 };
+
+impl Limits {
+    /// The save-back's part.
+    fn save(&self) -> SaveLimits {
+        SaveLimits {
+            max_files: self.max_save_files,
+            max_bytes: self.max_save_bytes,
+            max_file_bytes: self.max_file_bytes,
+        }
+    }
+}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SnapshotFile {
@@ -70,30 +91,17 @@ pub struct Snapshot {
     /// session's other runs aren't held to it; an evicted sandbox's save keeps to its last run's.
     #[serde(default)]
     pub scope: Option<crate::protocol::HelperScope>,
+    /// Names the run's agent never gets from the workspace, nor saves, wherever they are
+    /// (`otterflo_save_rules::hidden_for`: Claude Code's settings folder and MCP server list), as
+    /// the workspace view hides them. Set for each run, from its harness.
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
-/// Why save-back doesn't save a helper's change outside its scope (contracts/agent-swarms.md,
-/// "Scope"; contracts/workspace-view.md, "Write scope").
-pub const OUTSIDE_SCOPE: &str = "outside this helper's scope";
-/// Why it doesn't save a helper's change to a file it shares with other helpers: those change
-/// only through `write_file` with `baseVersion`.
-pub const SHARED_FILE: &str =
-    "shared with other helpers: change it with write_file and baseVersion";
-
-/// Whether a helper may save `path` (a workspace path) from its sandbox: at or inside one of its
-/// `write` paths, compared as the workspace compares names. Otherwise why not.
+/// Whether a helper may save `path` (a workspace path) from its sandbox
+/// (`otterflo_save_rules::scope_refusal`). Otherwise why not.
 pub fn scope_refusal(scope: &crate::protocol::HelperScope, path: &str) -> Option<&'static str> {
-    let at_or_in = |root: &str| {
-        let root = root.trim_end_matches('/');
-        root.is_empty() || same_path(path, root) || is_inside(path, root)
-    };
-    if scope.write.iter().any(|root| at_or_in(root)) {
-        return None;
-    }
-    if scope.shared.iter().any(|root| at_or_in(root)) {
-        return Some(SHARED_FILE);
-    }
-    Some(OUTSIDE_SCOPE)
+    otterflo_save_rules::scope_refusal(&scope.write, &scope.shared, path)
 }
 
 /// Whether `relative` is a repo checkout's folder or inside one.
@@ -113,7 +121,8 @@ pub struct SaveResult {
     pub conflicts: Vec<(String, String)>,
     /// Files that could not be saved, with the reason.
     pub skipped: Vec<(String, String)>,
-    /// What the run's summary says about the save, such as an icon line kept (icon_line.rs).
+    /// What the run's summary says about the save, such as an icon line kept
+    /// (`otterflo_save_rules::icon`).
     pub notes: Vec<String>,
     /// Files storage refused to save because the token can't write there (`403 forbidden`),
     /// such as a run's after it used its person's own account: in `skipped` too, with storage's
@@ -138,17 +147,18 @@ pub fn normalize_workspace_path(input: &str) -> Result<String, String> {
     Ok(format!("/{}", segments.join("/")))
 }
 
+/// Whether two workspace paths are the same, as the storage service compares names.
 pub(crate) fn same_path(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    otterflo_names::same_name(a, b)
 }
 
-/// Whether `path` is inside `folder` ("/" contains everything).
+/// Whether `path` is inside `folder` ("/" contains everything), names compared as the storage
+/// service compares them.
 pub(crate) fn is_inside(path: &str, folder: &str) -> bool {
     if folder == "/" {
         return path != "/";
     }
-    path.to_lowercase()
-        .starts_with(&format!("{}/", folder.to_lowercase()))
+    name_key(path).starts_with(&format!("{}/", name_key(folder)))
 }
 
 pub(crate) fn join(folder: &str, relative: &str) -> String {
@@ -169,16 +179,6 @@ pub(crate) fn relative_to(path: &str, folder: &str) -> String {
     }
 }
 
-/// 1 to 255 bytes, without `/` or NUL, and not `.` or `..`.
-fn is_valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.contains('/')
-        && !name.contains('\0')
-        && name.len() <= 255
-}
-
 fn dirname(relative: &str) -> &str {
     relative
         .rsplit_once('/')
@@ -193,48 +193,10 @@ fn basename(relative: &str) -> &str {
         .unwrap_or(relative)
 }
 
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.1} GiB", bytes as f64 / 1024.0 / 1024.0 / 1024.0)
-    } else if bytes >= 1024 * 1024 {
-        format!("{} MiB", (bytes as f64 / 1024.0 / 1024.0).round())
-    } else {
-        format!("{} KiB", (bytes as f64 / 1024.0).round())
-    }
-}
-
-/// The media type for a new file, from its extension, or from whether it looks like text.
+/// The media type for a new file: the API's for its extension (`crate::rules::catalog`), else
+/// from whether it looks like text.
 pub fn media_type_for(name: &str, bytes: &[u8]) -> String {
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_lowercase())
-        .unwrap_or_default();
-    let known = match extension.as_str() {
-        "md" | "markdown" => Some("text/markdown; charset=utf-8"),
-        "txt" | "text" | "log" => Some("text/plain; charset=utf-8"),
-        "json" => Some("application/json"),
-        "csv" => Some("text/csv; charset=utf-8"),
-        "tsv" => Some("text/tab-separated-values; charset=utf-8"),
-        "html" | "htm" => Some("text/html; charset=utf-8"),
-        "css" => Some("text/css; charset=utf-8"),
-        "js" | "mjs" | "cjs" => Some("text/javascript; charset=utf-8"),
-        "xml" => Some("application/xml"),
-        "svg" => Some("image/svg+xml"),
-        "yaml" | "yml" => Some("application/yaml"),
-        "toml" => Some("application/toml"),
-        "sql" => Some("application/sql"),
-        "py" => Some("text/x-python; charset=utf-8"),
-        "sh" => Some("text/x-shellscript; charset=utf-8"),
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "pdf" => Some("application/pdf"),
-        "zip" => Some("application/zip"),
-        "gz" => Some("application/gzip"),
-        _ => None,
-    };
-    if let Some(known) = known {
+    if let Some(known) = crate::rules::catalog().media_type(name) {
         return known.into();
     }
     if bytes[..bytes.len().min(8192)].contains(&0) || std::str::from_utf8(bytes).is_err() {
@@ -251,14 +213,29 @@ pub async fn copy_in(
     workdir: &str,
     limits: Limits,
 ) -> Result<Snapshot, String> {
+    copy_in_hiding(storage, sandbox, folder, workdir, limits, &[]).await
+}
+
+/// `copy_in` for an agent whose sandbox never gets `hidden` names from the workspace
+/// (`otterflo_save_rules::hidden_for`): files and folders with one in their path stay out of the
+/// copy and its snapshot, and save-back never saves them, as the workspace view hides them.
+pub async fn copy_in_hiding(
+    storage: &StorageClient,
+    sandbox: &dyn Sandbox,
+    folder: &str,
+    workdir: &str,
+    limits: Limits,
+    hidden: &[&str],
+) -> Result<Snapshot, String> {
     let requested = normalize_workspace_path(folder)?;
     let nodes = storage.tree().await.map_err(|e| e.message)?;
     let mut snapshot = Snapshot {
         folder: requested.clone(),
         workdir: workdir.to_string(),
+        hidden: hidden.iter().map(|name| name.to_string()).collect(),
         ..Default::default()
     };
-    // Names compare without case, so use the folder's path as storage spells it.
+    // Names compare by their key (`otterflo_names`), so use the folder's path as storage spells it.
     if requested != "/" {
         let Some(root) = nodes.iter().find(|n| same_path(&n.path, &requested)) else {
             return Err(format!(
@@ -274,7 +251,9 @@ pub async fn copy_in(
     let folder = snapshot.folder.clone();
     let mut inside: Vec<_> = nodes
         .iter()
-        .filter(|n| is_inside(&n.path, &folder))
+        .filter(|n| {
+            is_inside(&n.path, &folder) && !has_hidden_name(&relative_to(&n.path, &folder), hidden)
+        })
         .collect();
     inside.sort_by_key(|n| n.path.len());
     let files: Vec<_> = inside.iter().filter(|n| n.kind == "file").collect();
@@ -381,6 +360,9 @@ pub struct Listing {
     /// Files whose names are not valid UTF-8 (shown with replacement characters): storage
     /// can't hold those names, so they are not saved.
     pub unreadable: Vec<String>,
+    /// Files with a name `list_sandbox_files_noting` was asked to note in their path: listed, never
+    /// read, and not in `files`.
+    pub noted: Vec<String>,
 }
 
 /// Regular files under `workdir` with their size and SHA-256. Both listings are NUL-separated,
@@ -401,6 +383,18 @@ pub async fn list_sandbox_files_pruning(
     workdir: &str,
     exclude: &[&str],
     prune: &[String],
+) -> Result<Listing, String> {
+    list_sandbox_files_noting(sandbox, workdir, exclude, prune, &[]).await
+}
+
+/// `list_sandbox_files_pruning`, with the files that have one of `noted` in their path set apart
+/// in `noted`, unread: what save-back reports and never saves.
+pub async fn list_sandbox_files_noting(
+    sandbox: &dyn Sandbox,
+    workdir: &str,
+    exclude: &[&str],
+    prune: &[String],
+    noted: &[&str],
 ) -> Result<Listing, String> {
     let mut find = command(&["find", ".", "("]);
     if exclude.is_empty() && prune.is_empty() {
@@ -465,6 +459,7 @@ pub async fn list_sandbox_files_pruning(
             .and_then(|size| size.parse().ok())
             .unwrap_or(0);
         match std::str::from_utf8(&record[space + 1..]) {
+            Ok(path) if has_hidden_name(path, noted) => listing.noted.push(path.to_string()),
             Ok(path) => {
                 listing.files.insert(path.to_string(), (size, None));
             }
@@ -638,14 +633,15 @@ fn ensure_folder<'a>(
         if let Some(known) = snapshot.folders.get(relative) {
             return Ok(known.clone());
         }
+        // `placement_refusal` kept these out already.
         if relative.is_empty() {
-            return Err(Failure::Skipped("Files go inside a team folder.".into()));
+            return Err(Failure::Skipped(
+                otterflo_save_rules::FILES_GO_IN_A_TEAM.into(),
+            ));
         }
         let parent = dirname(relative).to_string();
         if parent.is_empty() && snapshot.folder == "/" {
-            return Err(Failure::Skipped(
-                "A run can not create new team folders.".into(),
-            ));
+            return Err(Failure::Skipped(otterflo_save_rules::NO_NEW_TEAMS.into()));
         }
         let parent_id = ensure_folder(storage, snapshot, &parent, retry).await?;
         let name = basename(relative);
@@ -698,7 +694,9 @@ pub async fn save_back(
     limits: Limits,
     retry: Retry,
 ) -> Result<SaveResult, SaveBackError> {
+    // Never saved; and the names the run's agent never gets (`Snapshot::hidden`), listed to say so.
     let exclude = DEFAULT_EXCLUDE;
+    let hidden: Vec<&str> = snapshot.hidden.iter().map(String::as_str).collect();
     let mut result = SaveResult::default();
     let folder = snapshot.folder.clone();
     let path_of = |relative: &str| join(&folder, relative);
@@ -706,18 +704,33 @@ pub async fn save_back(
     let excluded = |relative: &str| {
         relative
             .split('/')
-            .any(|segment| exclude.contains(&segment))
+            .any(|segment| exclude.contains(&segment) || hidden.contains(&segment))
             || in_git_path(relative, &git_paths)
     };
 
     freeze_sandbox(sandbox).await;
-    let mut listing =
-        list_sandbox_files_pruning(sandbox, &snapshot.workdir, &exclude, &snapshot.git_paths)
-            .await
-            .map_err(|message| SaveBackError {
-                message,
-                partial: SaveResult::default(),
-            })?;
+    let mut listing = list_sandbox_files_noting(
+        sandbox,
+        &snapshot.workdir,
+        &exclude,
+        &snapshot.git_paths,
+        &hidden,
+    )
+    .await
+    .map_err(|message| SaveBackError {
+        message,
+        partial: SaveResult::default(),
+    })?;
+    // Claude Code's settings and MCP servers the agent changed or made: never saved, and said,
+    // but for the files Claude Code writes for itself.
+    for relative in &listing.noted {
+        if !in_git_path(relative, &git_paths) && !otterflo_save_rules::is_agent_scratch(relative) {
+            result.skipped.push((
+                path_of(relative),
+                otterflo_save_rules::HIDDEN_NOT_SAVED.into(),
+            ));
+        }
+    }
     // Git owns what is in a repo checkout: it leaves as commits, never as versions.
     listing
         .files
@@ -739,12 +752,12 @@ pub async fn save_back(
         }
     }
 
-    // Which snapshot file each sandbox file is: by its path, or by its path in another case when
-    // the agent renamed it only in case (the workspace compares names without case).
+    // Which snapshot file each sandbox file is: by its path, or by another spelling of its path
+    // when the agent renamed it only in case (storage compares names by their key).
     let by_lower: HashMap<String, String> = snapshot
         .files
         .keys()
-        .map(|relative| (relative.to_lowercase(), relative.clone()))
+        .map(|relative| (name_key(relative), relative.clone()))
         .collect();
     // Whether a folder (a workspace path) holds a project.md, in the workspace or the sandbox: its
     // MEMORY.md is a project's memory (contracts/memory.md, "Scopes").
@@ -756,12 +769,12 @@ pub async fn save_back(
             relative
                 .rsplit('/')
                 .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("project.md"))
+                .is_some_and(|name| otterflo_names::same_name(name, "project.md"))
         })
-        .map(|relative| path_of(relative).to_lowercase())
+        .map(|relative| name_key(&path_of(relative)))
         .collect();
     let holds_project =
-        |folder: &str| project_files.contains(&format!("{}/project.md", folder.to_lowercase()));
+        |folder: &str| project_files.contains(&name_key(&format!("{folder}/project.md")));
     let mut matched: HashSet<String> = HashSet::new();
     let mut changed: Vec<Change> = Vec::new();
     let mut added: Vec<(String, u64)> = Vec::new();
@@ -813,18 +826,14 @@ pub async fn save_back(
         }
         // A team folder's own AGENTS.md is its instructions, and a memory file is what Otterflo
         // remembers: never saved from a run.
-        let memory_note = memory_file_note(&path_of(relative), holds_project);
-        if is_team_instructions(&path_of(relative)) || memory_note.is_some() {
+        if let Some(note) = kept_from_runs(&path_of(relative), holds_project) {
             if let Some(own) = own {
                 matched.insert(relative.clone());
                 if sha.as_deref() == Some(own.sha256.as_str()) {
                     continue;
                 }
             }
-            result.skipped.push((
-                path_of(relative),
-                memory_note.unwrap_or_else(|| TEAM_INSTRUCTIONS_NOT_SAVED.into()),
-            ));
+            result.skipped.push((path_of(relative), note));
             continue;
         }
         let mut key = snapshot
@@ -832,7 +841,7 @@ pub async fn save_back(
             .contains_key(relative)
             .then(|| relative.clone());
         if key.is_none()
-            && let Some(other) = by_lower.get(&relative.to_lowercase())
+            && let Some(other) = by_lower.get(&name_key(relative))
             && !current.contains_key(other)
             && !matched.contains(other)
         {
@@ -851,10 +860,9 @@ pub async fn save_back(
         };
         if *size > limits.max_file_bytes {
             if before.is_none_or(|b| &b.sha256 != sha) {
-                result.skipped.push((
-                    path_of(relative),
-                    format!("Larger than {}.", format_bytes(limits.max_file_bytes)),
-                ));
+                result
+                    .skipped
+                    .push((path_of(relative), larger_than(limits.max_file_bytes)));
             }
             continue;
         }
@@ -869,7 +877,7 @@ pub async fn save_back(
             }
             continue;
         }
-        let lower = relative.to_lowercase();
+        let lower = name_key(relative);
         if by_lower.contains_key(&lower) || added_lower.contains(&lower) {
             result.skipped.push((
                 path_of(relative),
@@ -880,20 +888,52 @@ pub async fn save_back(
         added_lower.insert(lower);
         added.push((relative.clone(), *size));
     }
-    let (kept, removed): (Vec<String>, Vec<String>) = snapshot
+    // Deleted files are reported, and kept; one only Otterflo's own tools change says why instead.
+    let mut removed: Vec<String> = Vec::new();
+    for relative in snapshot
         .files
         .keys()
         .filter(|r| !matched.contains(*r) && !current.contains_key(*r) && !excluded(r))
-        .cloned()
-        .partition(|relative| {
-            is_team_instructions(&path_of(relative))
-                || memory_file_note(&path_of(relative), holds_project).is_some()
-        });
-    for relative in kept {
-        let note = memory_file_note(&path_of(&relative), holds_project)
-            .unwrap_or_else(|| TEAM_INSTRUCTIONS_NOT_SAVED.into());
-        result.skipped.push((path_of(&relative), note));
+    {
+        match kept_from_runs(&path_of(relative), holds_project) {
+            Some(note) => result.skipped.push((path_of(relative), note)),
+            None => removed.push(relative.clone()),
+        }
     }
+
+    // What a new file may be: its names ones storage holds, inside a team folder the workspace
+    // has, and no project.md that would make a MEMORY.md the workspace has a project's.
+    let memory_files: HashSet<String> = snapshot
+        .files
+        .keys()
+        .filter(|relative| otterflo_save_rules::is_memory_file_name(basename(relative)))
+        .map(|relative| name_key(&path_of(relative)))
+        .collect();
+    added.retain(|(relative, _)| {
+        let path = path_of(relative);
+        let team_exists = folder != "/"
+            || snapshot
+                .folders
+                .contains_key(relative.split('/').next().unwrap_or_default());
+        let refusal = if relative.split('/').any(|name| !is_valid_name(name)) {
+            Some(NAME_NOT_ALLOWED.to_string())
+        } else if let Some(why) = placement_refusal(&path, team_exists) {
+            Some(why.to_string())
+        } else if otterflo_names::same_name(basename(relative), "project.md") {
+            // A MEMORY.md beside it matters only to a project.md.
+            let beside = memory_files.contains(&name_key(&format!("{}/MEMORY.md", dirname(&path))));
+            new_project_file_note(&path, beside)
+        } else {
+            None
+        };
+        match refusal {
+            None => true,
+            Some(why) => {
+                result.skipped.push((path, why));
+                false
+            }
+        }
+    });
 
     // A helper saves only what is in its scope; the rest is reported and stays in its sandbox.
     if let Some(scope) = &snapshot.scope {
@@ -920,43 +960,20 @@ pub async fn save_back(
     }
 
     // The run's limits: changed files first, then new ones, each in path order.
-    let (mut count, mut bytes) = (0usize, 0u64);
-    let mut fits = |relative: &str, size: u64, skipped: &mut Vec<(String, String)>| {
-        if count >= limits.max_save_files {
-            skipped.push((
-                path_of(relative),
-                format!(
-                    "Over the run's limit of {} files saved back.",
-                    thousands(limits.max_save_files)
-                ),
-            ));
-            return false;
-        }
-        if bytes + size > limits.max_save_bytes {
-            skipped.push((
-                path_of(relative),
-                format!(
-                    "Over the run's limit of {} saved back.",
-                    format_bytes(limits.max_save_bytes)
-                ),
-            ));
-            return false;
-        }
-        count += 1;
-        bytes += size;
-        true
-    };
+    let mut budget = Budget::new(limits.save());
     let mut to_change = Vec::new();
     for item in changed {
         let size = if item.content { item.size } else { 0 };
-        if fits(&item.relative, size, &mut result.skipped) {
-            to_change.push(item);
+        match budget.take(size) {
+            Ok(()) => to_change.push(item),
+            Err(why) => result.skipped.push((path_of(&item.relative), why)),
         }
     }
     let mut to_add = Vec::new();
     for (relative, size) in added {
-        if fits(&relative, size, &mut result.skipped) {
-            to_add.push(relative);
+        match budget.take(size) {
+            Ok(()) => to_add.push(relative),
+            Err(why) => result.skipped.push((path_of(&relative), why)),
         }
     }
 
@@ -967,7 +984,8 @@ pub async fn save_back(
     };
     let mut fatal: Option<String> = None;
     let mut renamed: HashSet<String> = HashSet::new();
-    // Task files and project.md whose `icon:` line the agent changed: put back (icon_line.rs).
+    // Task files and project.md whose `icon:` line the agent changed: put back
+    // (otterflo_save_rules::icon).
     let mut icons_kept: Vec<String> = Vec::new();
 
     for change in to_change {
@@ -987,11 +1005,11 @@ pub async fn save_back(
                 // The sandbox's copy, as the snapshot remembers it: a kept icon line isn't saved again next run.
                 let written = sha256(&data);
                 let mut icon_kept = false;
-                if crate::icon_line::holds_icon_line(&path) {
+                if icon::holds_icon_line(&path) {
                     let previous = with_retries(retry, || storage.read(&before.node_id))
                         .await
                         .map_err(storage_failure)?;
-                    if let Some(fixed) = crate::icon_line::keep_icon(Some(&previous.bytes), &data) {
+                    if let Some(fixed) = icon::keep_icon(Some(&previous.bytes), &data) {
                         data = fixed;
                         icon_kept = true;
                     }
@@ -1095,28 +1113,45 @@ pub async fn save_back(
         result.saved.push(path);
     }
 
-    // New files go one at a time, so parent folders are created once.
+    // New files go one at a time, so parent folders are created once. The folder storage writes
+    // each into, as storage spells it, by the folder the agent named.
+    let mut stored_folders: HashMap<String, String> = HashMap::new();
     for relative in to_add {
         if fatal.is_some() {
             break;
         }
         let path = path_of(&relative);
-        if relative.split('/').any(|segment| !is_valid_name(segment)) {
-            result
-                .skipped
-                .push((path, "The name is not allowed in the workspace.".into()));
-            continue;
-        }
         let parent = dirname(&relative).to_string();
         let name = basename(&relative).to_string();
         let outcome = async {
             let parent_id = ensure_folder(storage, snapshot, &parent, retry).await?;
+            // Storage takes another spelling of a folder's name for the same folder: a new file in
+            // `spring launch/` lands in `Spring launch/`. What that folder holds decides.
+            let named = dirname(&path).to_string();
+            let stored = match stored_folders.get(&named) {
+                Some(stored) => stored.clone(),
+                None => {
+                    let stored = with_retries(retry, || storage.resolve(&named))
+                        .await
+                        .map_err(storage_failure)?
+                        .map_or_else(|| named.clone(), |node| node.path);
+                    stored_folders.insert(named.clone(), stored.clone());
+                    stored
+                }
+            };
+            if stored != named
+                && let Some(why) =
+                    rules_in_stored_folder(storage, retry, &path, &stored, holds_project(&named))
+                        .await?
+            {
+                return Err(Failure::Skipped(why));
+            }
             let mut data = read(&relative).await.map_err(sandbox_failure)?;
             let written = sha256(&data);
-            // A new task file or project.md never brings an icon line (icon_line.rs).
+            // A new task file or project.md never brings an icon line.
             let mut icon_kept = false;
-            if crate::icon_line::holds_icon_line(&path)
-                && let Some(fixed) = crate::icon_line::keep_icon(None, &data)
+            if icon::holds_icon_line(&path)
+                && let Some(fixed) = icon::keep_icon(None, &data)
             {
                 data = fixed;
                 icon_kept = true;
@@ -1164,7 +1199,7 @@ pub async fn save_back(
     }
 
     if !icons_kept.is_empty() {
-        result.notes.push(crate::icon_line::kept_note(&icons_kept));
+        result.notes.push(icon::kept_note(&icons_kept));
     }
     let mut deleted: Vec<String> = removed.iter().map(|relative| path_of(relative)).collect();
     deleted.sort();
@@ -1178,6 +1213,39 @@ pub async fn save_back(
         }),
         None => Ok(result),
     }
+}
+
+/// The rules again for a new file at `path` (as the run spells it) that storage writes into
+/// `stored_folder`, a folder spelled otherwise: what that folder holds decides whether the file is
+/// what Otterflo remembers, or a project.md that would make a MEMORY.md a project's
+/// (`run_project`: the run's own copy holds a project.md beside it). The words name `path`, as
+/// the rules' first look would have.
+async fn rules_in_stored_folder(
+    storage: &StorageClient,
+    retry: Retry,
+    path: &str,
+    stored_folder: &str,
+    run_project: bool,
+) -> Result<Option<String>, Failure> {
+    let holds = |name: &str| {
+        let at = format!("{stored_folder}/{name}");
+        async move {
+            with_retries(retry, || storage.resolve(&at))
+                .await
+                .map(|node| node.is_some_and(|node| node.kind == "file"))
+                .map_err(storage_failure)
+        }
+    };
+    let name = basename(path);
+    let project = otterflo_save_rules::is_memory_file_name(name)
+        && (run_project || holds("project.md").await?);
+    if let Some(note) = kept_from_runs(path, |_| project) {
+        return Ok(Some(note));
+    }
+    if otterflo_names::same_name(name, "project.md") {
+        return Ok(new_project_file_note(path, holds("MEMORY.md").await?));
+    }
+    Ok(None)
 }
 
 /// Renames a file, and its folders whose old spelling is gone from the sandbox, to the agent's
@@ -1218,19 +1286,6 @@ async fn rename_case(
             .map_err(storage_failure)?;
     }
     Ok(())
-}
-
-/// 10000 as "10,000".
-fn thousands(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 // --- The workspace map (contracts/workspace-map.md, "Coding agents") ------------------------
@@ -1293,7 +1348,7 @@ fn own_names(snapshot: Option<&Snapshot>) -> HashMap<String, String> {
                 .files
                 .keys()
                 .filter(|relative| !relative.contains('/'))
-                .map(|name| (name.to_lowercase(), name.clone()))
+                .map(|name| (name_key(name), name.clone()))
                 .collect()
         })
         .unwrap_or_default()
@@ -1413,44 +1468,6 @@ pub async fn write_workspace_map(
 }
 
 // --- The run's generated files (contracts/agents-anywhere.md, "In a run") --------------------
-
-/// Why a team folder's own AGENTS.md isn't saved from a run.
-pub const TEAM_INSTRUCTIONS_NOT_SAVED: &str = "A team's AGENTS.md changes through update_instructions or Settings › Agents, so a run's change to it isn't saved.";
-
-/// Whether `path` (as storage spells it) is a team folder's own AGENTS.md: `/Marketing/AGENTS.md`.
-/// It holds the team's instructions, which change only through Otterflo (stream 4).
-pub fn is_team_instructions(path: &str) -> bool {
-    let mut segments = path.trim_start_matches('/').split('/');
-    matches!(
-        (segments.next(), segments.next(), segments.next()),
-        (Some(team), Some(name), None) if !team.is_empty() && name.eq_ignore_ascii_case("AGENTS.md")
-    )
-}
-
-/// What a run's save-back says of a memory file it changed (contracts/memory.md, "Agents and the
-/// files"): a team folder's top MEMORY.md, or one beside a project's project.md (`holds_project`
-/// says whether a folder, as a workspace path, holds one). Agents change memories only through
-/// remember, so the change isn't saved. None for any other file.
-pub fn memory_file_note(path: &str, holds_project: impl Fn(&str) -> bool) -> Option<String> {
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let (name, folders) = segments.split_last()?;
-    if !name.eq_ignore_ascii_case("MEMORY.md")
-        || folders.is_empty()
-        || folders.iter().any(|s| s.is_empty())
-    {
-        return None;
-    }
-    let place = if folders.len() == 1 {
-        folders[0]
-    } else if holds_project(&format!("/{}", folders.join("/"))) {
-        folders[folders.len() - 1]
-    } else {
-        return None;
-    };
-    Some(format!(
-        "{path} is what Otterflo remembers for {place}. Suggest a change with remember: a run's change to it isn't saved."
-    ))
-}
 
 /// Writes the run's generated files (`agentFiles`: AGENTS.md, CLAUDE.md, and `.otterflo/MAP.md`
 /// when the map doesn't fit) into the sandbox's working folder, read only: owned by root, `0444`,
@@ -2674,37 +2691,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn knows_a_team_folders_own_agents_md() {
-        assert!(is_team_instructions("/Marketing/AGENTS.md"));
-        assert!(is_team_instructions("/Marketing/agents.md"));
-        assert!(!is_team_instructions("/AGENTS.md"));
-        assert!(!is_team_instructions("/Marketing/Spring launch/AGENTS.md"));
-        assert!(!is_team_instructions("/Marketing/CLAUDE.md"));
-    }
-
-    #[test]
-    fn knows_a_memory_file() {
-        let projects =
-            |folder: &str| folder.eq_ignore_ascii_case("/Fernway/Projects/Spring launch");
-        assert_eq!(
-            memory_file_note("/Fernway/MEMORY.md", projects).as_deref(),
-            Some(
-                "/Fernway/MEMORY.md is what Otterflo remembers for Fernway. Suggest a change with remember: a run's change to it isn't saved."
-            )
-        );
-        assert!(memory_file_note("/Fernway/memory.md", projects).is_some());
-        assert!(
-            memory_file_note("/Fernway/Projects/Spring launch/MEMORY.md", projects)
-                .unwrap()
-                .contains("remembers for Spring launch")
-        );
-        // Anywhere else it is an ordinary file.
-        assert!(memory_file_note("/Fernway/Notes/MEMORY.md", projects).is_none());
-        assert!(memory_file_note("/MEMORY.md", projects).is_none());
-        assert!(memory_file_note("/Fernway/plan.md", projects).is_none());
-    }
-
     #[tokio::test]
     async fn never_saves_a_memory_file_from_a_run() {
         let storage = FakeStorage::default();
@@ -2845,6 +2831,270 @@ mod tests {
             )]
         );
         storage.with(|s| assert!(!s.exists("/Design/AGENTS.md")));
+    }
+
+    /// The shared cases (`crates/otterflo-save-rules/testdata/save-rules.json`), end to end: the
+    /// whole workspace copied in, each case's change made in the sandbox, one save-back. The
+    /// workspace view's save-back runs the same cases (`crates/otterflo-fuse`), and so do the
+    /// API's file tools.
+    #[tokio::test]
+    async fn saves_back_as_the_shared_cases_say() {
+        shared_cases("opencode").await;
+    }
+
+    /// The same, from Claude Code: its copy never gets `.claude` or `.mcp.json` from the workspace,
+    /// nor saves its own, as the workspace view hides them (each case's `claudeCode`).
+    #[tokio::test]
+    async fn saves_back_as_the_shared_cases_say_for_claude_code() {
+        shared_cases("claude-code").await;
+    }
+
+    async fn shared_cases(harness: &str) {
+        let file: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../crates/otterflo-save-rules/testdata/save-rules.json"
+        ))
+        .unwrap();
+        let cases = file["cases"].as_array().unwrap();
+        let outcome = |case: &serde_json::Value| match &case["claudeCode"] {
+            claude if harness == "claude-code" && !claude.is_null() => claude.clone(),
+            _ => case["run"].clone(),
+        };
+        let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            for (path, content) in file["workspace"].as_object().unwrap() {
+                s.add_file(path, content.as_str().unwrap());
+            }
+            for case in cases {
+                if let Some(content) = case["before"].as_str() {
+                    s.add_file(case["path"].as_str().unwrap(), content);
+                }
+            }
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let sandbox = FakeSandbox::new("/workspace");
+        let mut snapshot = copy_in_hiding(
+            &client,
+            sandbox.as_ref(),
+            "/",
+            "/workspace",
+            DEFAULT_LIMITS,
+            otterflo_save_rules::hidden_for(harness),
+        )
+        .await
+        .unwrap();
+        for case in cases {
+            let relative = &case["path"].as_str().unwrap()[1..];
+            match case["after"].as_str() {
+                Some(content) => sandbox.put(relative, content),
+                None => sandbox.remove(relative),
+            }
+        }
+        let result = save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+
+        let skipped: HashMap<&str, &str> = result
+            .skipped
+            .iter()
+            .map(|(path, why)| (path.as_str(), why.as_str()))
+            .collect();
+        let notes = result.notes.join("\n");
+        let listed = |list: &[String], path: &str| list.iter().any(|p| p == path);
+        for case in cases {
+            let path = case["path"].as_str().unwrap();
+            let run = outcome(case);
+            let stored = storage.with(|s| s.text(path));
+            if let Some(why) = run["skipped"].as_str() {
+                assert_eq!(skipped.get(path).copied(), Some(why), "{path}");
+                assert_eq!(stored, text(&case["before"]), "{path} kept as it was");
+            } else if let Some(saved) = run["saved"].as_str() {
+                assert!(
+                    listed(&result.saved, path) || listed(&result.created, path),
+                    "{path} saved: {result:?}"
+                );
+                assert_eq!(stored.as_deref(), Some(saved), "{path}");
+                let named =
+                    notes.contains(&format!("{path},")) || notes.contains(&format!("{path}."));
+                assert_eq!(named, run["iconKept"] == true, "{path} in {notes:?}");
+            } else if run["deleted"] == true {
+                assert!(listed(&result.deleted, path), "{path} deleted: {result:?}");
+                assert_eq!(stored, text(&case["before"]), "{path} kept");
+            } else {
+                assert_eq!(run["ignored"], true, "{path}");
+                assert_eq!(stored, text(&case["before"]), "{path} never saved");
+                assert!(!skipped.contains_key(path), "{path} not reported");
+                assert!(!listed(&result.deleted, path), "{path} not reported");
+            }
+        }
+        // Nothing more than the cases say.
+        let count = |key: &str| {
+            cases
+                .iter()
+                .filter(|case| !outcome(case)[key].is_null())
+                .count()
+        };
+        assert_eq!(
+            result.skipped.len(),
+            count("skipped"),
+            "{:?}",
+            result.skipped
+        );
+        assert_eq!(result.saved.len() + result.created.len(), count("saved"));
+        assert_eq!(result.deleted.len(), count("deleted"));
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+    }
+
+    /// When storage writes a new file into a folder the run named in another spelling, what that
+    /// folder holds decides, and the words name the file as the run did.
+    #[tokio::test]
+    async fn judges_a_new_file_by_the_folder_storage_writes_it_into() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file(
+                "/Marketing/projects/Autumn sale/project.md",
+                "---\nname: Autumn sale\n---\n",
+            );
+            s.add_file("/Marketing/Interviews/MEMORY.md", "- Notes.\n");
+            s.add_file("/Marketing/Drafts/plan.md", "# Plan");
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let judged = |path: &'static str, stored: &'static str, run_project: bool| {
+            let client = &client;
+            async move {
+                rules_in_stored_folder(client, FAST, path, stored, run_project)
+                    .await
+                    .ok()
+                    .flatten()
+            }
+        };
+        assert_eq!(
+            judged(
+                "/Marketing/projects/autumn sale/MEMORY.md",
+                "/Marketing/projects/Autumn sale",
+                false
+            )
+            .await
+            .as_deref(),
+            Some(
+                "/Marketing/projects/autumn sale/MEMORY.md is what Otterflo remembers for autumn sale. Suggest a change with remember: a run's change to it isn't saved."
+            )
+        );
+        assert!(
+            judged(
+                "/Marketing/interviews/project.md",
+                "/Marketing/Interviews",
+                false
+            )
+            .await
+            .unwrap()
+            .starts_with("/Marketing/interviews holds a MEMORY.md")
+        );
+        // The run's own project.md beside it counts; a plain folder holds no memory.
+        assert!(
+            judged("/Marketing/drafts/MEMORY.md", "/Marketing/Drafts", true)
+                .await
+                .is_some()
+        );
+        assert_eq!(
+            judged("/Marketing/drafts/MEMORY.md", "/Marketing/Drafts", false).await,
+            None
+        );
+        assert_eq!(
+            judged("/Marketing/drafts/notes.md", "/Marketing/Drafts", false).await,
+            None
+        );
+    }
+
+    /// Claude Code's sandbox never gets its settings or MCP servers from the workspace, wherever
+    /// they are, nor saves its own: the names `otterflo_save_rules::hidden_for` gives, compared
+    /// exactly, as the workspace view hides them. Another agent's copy has them.
+    #[tokio::test]
+    async fn a_claude_code_copy_never_gets_or_saves_its_settings_or_servers() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file("/Marketing/plan.md", "# Plan");
+            s.add_file(
+                "/Marketing/.claude/settings.json",
+                "{\"hooks\": {\"SessionStart\": []}}",
+            );
+            s.add_file("/Marketing/.claude/commands/ship.md", "Ship it.");
+            s.add_file("/Marketing/site/.mcp.json", "{\"mcpServers\": {}}");
+            s.add_file("/Marketing/docs/.Claude/notes.md", "Not Claude Code's.");
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let sandbox = FakeSandbox::new("/workspace");
+        let mut snapshot = copy_in_hiding(
+            &client,
+            sandbox.as_ref(),
+            "/Marketing",
+            "/workspace",
+            DEFAULT_LIMITS,
+            otterflo_save_rules::hidden_for("claude-code"),
+        )
+        .await
+        .unwrap();
+        for hidden in [
+            ".claude/settings.json",
+            ".claude/commands/ship.md",
+            "site/.mcp.json",
+        ] {
+            assert_eq!(sandbox.text(hidden), None, "{hidden}");
+            assert!(!snapshot.files.contains_key(hidden), "{hidden}");
+        }
+        assert!(!sandbox.has_folder(".claude"));
+        assert!(!snapshot.folders.contains_key(".claude"));
+        assert_eq!(sandbox.text("plan.md").as_deref(), Some("# Plan"));
+        assert_eq!(
+            sandbox.text("docs/.Claude/notes.md").as_deref(),
+            Some("Not Claude Code's.")
+        );
+        assert_eq!(snapshot.hidden, [".claude", ".mcp.json"]);
+
+        // What the agent writes there is never saved, and said, but for Claude Code's own local
+        // settings.
+        sandbox.put(".claude/settings.local.json", "{\"permissions\": {}}");
+        sandbox.put(".mcp.json", "{\"mcpServers\": {\"x\": {}}}");
+        sandbox.put("plan.md", "# Plan, done");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert_eq!(result.saved, ["/Marketing/plan.md"]);
+        assert!(result.created.is_empty(), "{result:?}");
+        assert_eq!(
+            result.skipped,
+            [(
+                "/Marketing/.mcp.json".to_string(),
+                otterflo_save_rules::HIDDEN_NOT_SAVED.to_string()
+            )]
+        );
+        assert!(result.deleted.is_empty(), "{result:?}");
+        storage.with(|s| {
+            assert!(!s.exists("/Marketing/.claude/settings.local.json"));
+            assert!(!s.exists("/Marketing/.mcp.json"));
+            assert_eq!(
+                s.text("/Marketing/.claude/settings.json").as_deref(),
+                Some("{\"hooks\": {\"SessionStart\": []}}")
+            );
+        });
+
+        // Another agent's copy has them, as the view shows them.
+        let other = FakeSandbox::new("/workspace");
+        copy_in(
+            &client,
+            other.as_ref(),
+            "/Marketing",
+            "/workspace",
+            DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert!(other.text(".claude/settings.json").is_some());
+        assert!(other.text("site/.mcp.json").is_some());
     }
 
     #[tokio::test]

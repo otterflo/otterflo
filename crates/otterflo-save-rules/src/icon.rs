@@ -1,10 +1,12 @@
 //! Agents never set icons (`contracts/icons-and-design-links.md`, "Agents"): when a run's
 //! save-back writes a task file or `project.md` whose `icon:` line differs from the version it
 //! replaces, the line is put back as it was, or dropped when there was none. Only that line
-//! changes. The API's MCP file tools do the same (`apps/api/src/item-icons/lib/keep-icon.ts`).
+//! changes. The runner's copy mode and the workspace view's save-back both do it here; the API's
+//! MCP file tools do the same (`apps/api/src/item-icons/lib/keep-icon.ts`).
 
 /// Whether a workspace path holds an `icon:` line that is people's: a `.md` file directly in a
-/// `tasks` folder inside a team folder, or a `project.md`.
+/// `tasks` folder inside a team folder, or a `project.md`, names compared as storage compares
+/// them.
 pub fn holds_icon_line(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     if segments.len() < 3 {
@@ -12,9 +14,9 @@ pub fn holds_icon_line(path: &str) -> bool {
     }
     let name = segments[segments.len() - 1];
     let parent = segments[segments.len() - 2];
-    let lower = name.to_lowercase();
-    let task = parent.eq_ignore_ascii_case("tasks") && lower.ends_with(".md") && name.len() > 3;
-    task || lower == "project.md"
+    let key = crate::name_key(name);
+    let task = crate::same_name(parent, "tasks") && key.ends_with(".md") && name.len() > 3;
+    task || key == "project.md"
 }
 
 /// What the run's summary says when an icon line was kept.

@@ -26,6 +26,9 @@ otterflo-names.workspace = true
 # What every card's input and step input keeps of a tool call (secrets removed, 64 KiB), and text
 # shaped like an Anthropic credential: the rules the API applies too (packages/policy).
 otterflo-policy.workspace = true
+# What a run may save into the workspace, shared with the workspace view (crates/otterflo-fuse)
+# and the desktop app.
+otterflo-save-rules.workspace = true
 redis.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true

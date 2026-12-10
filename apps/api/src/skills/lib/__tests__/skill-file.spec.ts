@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
-import { COPIED_KEYS, editSkillFile, isReservedSkillFile, materializedSkillFile, newSkillFile, parseSkillFile, patchInstructions, triggerText } from '../skill-file.js';
+import { COPIED_KEYS, editSkillFile, isReservedSkillFile, materializedSkillFile, newSkillFile, parseSkillFile, patchInstructions, RESERVED_FOLDER_NAMES, triggerText } from '../skill-file.js';
 
 const LAUNCH = `---
 name: launch-email
@@ -188,5 +189,14 @@ describe('files a skill never holds', () => {
 
   it("leaves a skill's own files alone", () => {
     for (const path of ['template.md', 'checklist.md', 'scripts/send.sh', 'assets/logo.svg', 'docs/memory-notes.md', 'claude-tips.md']) expect(isReservedSkillFile(path), path).toBe(false);
+  });
+
+  // One list of agents' folders (crates/otterflo-save-rules, `AGENT_FOLDERS`, read from the cases its tests share):
+  // the Mac app asks before an agent edits in one, and a skill's files are never in one, nor in Otterflo's or git's.
+  it("keeps out of the agents' folders the desktop app guards, Otterflo's and git's", () => {
+    const shared = JSON.parse(readFileSync(new URL('../../../../../../crates/otterflo-save-rules/testdata/save-rules.json', import.meta.url), 'utf8')) as {
+      names: { agentFolders: string[] };
+    };
+    expect([...RESERVED_FOLDER_NAMES].sort()).toEqual([...shared.names.agentFolders, '.otterflo', '.git'].sort());
   });
 });

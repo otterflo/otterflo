@@ -458,7 +458,8 @@ pub struct View {
     /// Share roots touched since the last `take_roots` (`contracts/workspace-view.md`,
     /// "Reporting reads").
     touched_roots: Mutex<BTreeSet<String>>,
-    objects: PathBuf,
+    /// The draft's files.
+    pub(crate) objects: PathBuf,
     started: SystemTime,
 }
 
@@ -1969,15 +1970,10 @@ fn checked_hole(hole: &Hole) -> Result<Hole> {
     })
 }
 
-/// Storage's name rules: 1 to 255 bytes, not `.` or `..`, without `/` or NUL.
+/// Storage's name rules (`otterflo_save_rules::is_valid_name`): 1 to 255 bytes, not `.` or
+/// `..`, without `/` or NUL.
 pub(crate) fn check_name(name: &str) -> Result<()> {
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.len() > 255
-        || name.contains('/')
-        || name.contains('\0')
-    {
+    if !otterflo_save_rules::is_valid_name(name) {
         return Err(ViewError::Invalid(format!("{name:?} isn't a valid name")));
     }
     Ok(())

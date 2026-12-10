@@ -2866,6 +2866,7 @@ dependencies = [
  "otterflo-hook",
  "otterflo-mcp",
  "otterflo-policy",
+ "otterflo-save-rules",
  "otterflo-sync",
  "reqwest",
  "security-framework",
@@ -2908,12 +2909,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "otterflo-names"
+version = "0.0.1"
+dependencies = [
+ "unicode-normalization",
+]
+
+[[package]]
 name = "otterflo-policy"
 version = "0.0.1"
 dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "unicode-normalization",
+]
+
+[[package]]
+name = "otterflo-save-rules"
+version = "0.0.1"
+dependencies = [
+ "otterflo-names",
 ]
 
 [[package]]
