@@ -418,6 +418,7 @@ mod tests {
         assert!(model("openai-compatible", "llama3.3:70b").is_none());
         assert_eq!(file.image_models.len(), 2);
         assert!(transcription_model("openai", "gpt-transcribe").is_some());
+        assert_eq!(file.transcription_models.len(), 5);
         // Transcription models aren't run models, nor the other way round.
         assert!(model("openai", "gpt-transcribe").is_none());
         assert!(transcription_model("openai", "gpt-6-luna").is_none());
@@ -454,11 +455,11 @@ mod tests {
             .push(twice);
         let problems = price_file::parse(&transcription.to_string()).unwrap_err();
         assert!(
-            problems.contains("openai/gpt-transcribe: dollarsPerMinute is -0.01"),
+            problems.contains("elevenlabs/scribe_v3: dollarsPerMinute is -0.01"),
             "{problems}"
         );
         assert!(
-            problems.contains("openai/gpt-transcribe is in transcriptionModels twice"),
+            problems.contains("elevenlabs/scribe_v3 is in transcriptionModels twice"),
             "{problems}"
         );
         // A field it doesn't know, or a tier left out of a change, doesn't read at all.
