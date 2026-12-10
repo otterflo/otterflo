@@ -21,7 +21,7 @@
 # scratch folder. Nothing the agent needs lives in its home.
 
 ARG NODE_IMAGE=node:26.13.1-trixie-slim
-ARG SANDBOX_BASE
+ARG SANDBOX_BASE=otterflo-sandbox:agent-base-built-by-make
 
 # ---------------------------------------------------------------------------------------
 # Build: install the app's packages from the lockfile, compile, and keep the production ones
