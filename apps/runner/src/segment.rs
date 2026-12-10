@@ -100,6 +100,12 @@ pub fn expired_message(tool: &str, seconds: u64) -> String {
     )
 }
 
+/// Whether a decision is the refusal of an ask once MAX_EXPIRED_APPROVALS of the run's cards
+/// expired (`refused_message`), rather than one card nobody answered.
+pub fn refused_at_once(decision: &crate::harness::ApprovalDecision) -> bool {
+    decision.expired && decision.message.as_deref() == Some(refused_message().as_str())
+}
+
 pub fn refused_message() -> String {
     format!(
         "{MAX_EXPIRED_APPROVALS} approvals in this run went unanswered, so tools that need an approval are refused for the rest of it. \

@@ -801,6 +801,40 @@ pub fn pick_option(options: &[Value], kind: &str) -> Option<String> {
     })
 }
 
+/// Why the runner refused a call, or a person said no (contracts/agent-runs.md, "Approvals"): the
+/// permission answer's `_meta.otterflo.code`, beside `reason`, the words for the agent's model. An
+/// agent that can't end its turn for the runner's follow-up (Otterflo's own) passes `reason` on.
+pub mod refusal {
+    /// The run plans first, and its plan isn't approved yet.
+    pub const PLAN_PENDING: &str = "plan_pending";
+    /// The tool is Off for the run.
+    pub const RULE_OFF: &str = "rule_off";
+    /// Nobody answered its card in time.
+    pub const EXPIRED: &str = "expired";
+    /// Two of the run's cards went unanswered, so its asks are refused at once.
+    pub const EXPIRED_LIMIT: &str = "expired_limit";
+    /// The person it works for said no.
+    pub const DENIED: &str = "denied";
+}
+
+/// What the agent hears for a tool that is Off.
+pub const OFF_REASON: &str =
+    "That tool is turned off in this workspace, so this run can't use it. Carry on without it.";
+
+/// What the agent hears when its person said no without saying why.
+pub const PERSON_SAID_NO: &str = "The person you work for said no.";
+
+/// A permission answer with why it refuses the call: `_meta.otterflo` (ACP allows `_meta` on any object).
+pub fn with_reason(mut answer: Value, code: &str, reason: &str) -> Value {
+    if let Some(object) = answer.as_object_mut() {
+        object.insert(
+            "_meta".into(),
+            json!({ "otterflo": { "code": code, "reason": reason } }),
+        );
+    }
+    answer
+}
+
 // --- The session -------------------------------------------------------------------------------
 
 struct Step {
@@ -1372,11 +1406,11 @@ impl Session {
         {
             let mut state = self.state.lock().unwrap();
             let refused = match checked {
-                Checked::WaitsForPlan => Some(PLAN_REFUSAL),
-                Checked::Rule(Rule::Off) => Some("That tool is turned off in this workspace."),
+                Checked::WaitsForPlan => Some((refusal::PLAN_PENDING, PLAN_REFUSAL)),
+                Checked::Rule(Rule::Off) => Some((refusal::RULE_OFF, OFF_REASON)),
                 Checked::Rule(_) => None,
             };
-            if let Some(message) = refused {
+            if let Some((code, message)) = refused {
                 let denial = Denial {
                     title,
                     message: Some(message.into()),
@@ -1385,7 +1419,7 @@ impl Session {
                     for_plan: checked == Checked::WaitsForPlan,
                 };
                 self.deny(&mut state, &id, denial);
-                return choose("reject_once");
+                return with_reason(choose("reject_once"), code, message);
             }
             if checked == Checked::Rule(Rule::Allowed)
                 || state.always_allowed.contains(&tool.rule_key)
@@ -1412,10 +1446,21 @@ impl Session {
         let mut state = self.state.lock().unwrap();
         match decision.decision {
             Decision::Deny => {
+                let at_once = crate::segment::refused_at_once(&decision);
                 let message = decision
                     .message
                     .map(|m| m.trim().to_string())
                     .filter(|m| !m.is_empty());
+                // A card nobody answered (or the runner's refusal once two were), or the person's own no:
+                // their words as they are.
+                let (code, reason) = match (decision.expired, at_once) {
+                    (true, true) => (refusal::EXPIRED_LIMIT, message.clone().unwrap_or_default()),
+                    (true, false) => (refusal::EXPIRED, message.clone().unwrap_or_default()),
+                    _ => (
+                        refusal::DENIED,
+                        message.clone().unwrap_or_else(|| PERSON_SAID_NO.into()),
+                    ),
+                };
                 self.deny(
                     &mut state,
                     &id,
@@ -1427,7 +1472,7 @@ impl Session {
                         for_plan: false,
                     },
                 );
-                choose("reject_once")
+                with_reason(choose("reject_once"), code, &reason)
             }
             Decision::AlwaysAllow => {
                 state.always_allowed.insert(tool.rule_key);
@@ -3597,9 +3642,13 @@ mod tests {
                     return json!({ "stopReason": "end_turn" });
                 }
                 c.tool(shell());
+                // The person's own words, as the answer's reason.
                 assert_eq!(
                     c.ask(shell()).await,
-                    json!({ "outcome": { "outcome": "selected", "optionId": "reject" } })
+                    json!({
+                        "outcome": { "outcome": "selected", "optionId": "reject" },
+                        "_meta": { "otterflo": { "code": "denied", "reason": "Use the staging database instead." } }
+                    })
                 );
                 json!({ "stopReason": "cancelled" })
             })
@@ -3639,14 +3688,16 @@ mod tests {
     #[tokio::test]
     async fn tells_the_agent_when_nobody_answered_in_time_and_to_carry_on() {
         let carry_on = "Nobody answered the approval for shell within 5 minutes, so it did not run. Don't wait for it: carry on without it, or say what you need in your last message.";
-        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
             Box::pin(async move {
                 if c.turn == 1 {
                     c.say("Skipped the tests.", "m1");
                     return json!({ "stopReason": "end_turn" });
                 }
                 c.tool(shell());
-                c.ask(shell()).await;
+                let answer = c.ask(shell()).await;
+                assert_eq!(answer["_meta"]["otterflo"]["code"], "expired");
+                assert_eq!(answer["_meta"]["otterflo"]["reason"], carry_on);
                 c.say("Waiting on the tests.", "m0");
                 json!({ "stopReason": "end_turn" })
             })
@@ -3679,6 +3730,70 @@ mod tests {
         assert_eq!(result.summary, "Skipped the tests.");
     }
 
+    /// contracts/agent-runs.md, "Approvals": a no with nothing said, and the runner's own refusal
+    /// once two cards went unanswered, each say why in the answer's `_meta.otterflo`.
+    #[tokio::test]
+    async fn says_why_in_the_answer_when_the_person_says_no_or_asks_are_refused_at_once() {
+        for (decision, expected) in [
+            (
+                ApprovalDecision {
+                    decision: Decision::Deny,
+                    message: None,
+                    expired: false,
+                },
+                json!({ "code": "denied", "reason": PERSON_SAID_NO }),
+            ),
+            (
+                ApprovalDecision {
+                    decision: Decision::Deny,
+                    message: Some(crate::segment::refused_message()),
+                    expired: true,
+                },
+                json!({ "code": "expired_limit", "reason": crate::segment::refused_message() }),
+            ),
+        ] {
+            let answers: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let seen = answers.clone();
+            let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+                let seen = seen.clone();
+                Box::pin(async move {
+                    if c.turn == 1 {
+                        return json!({ "stopReason": "end_turn" });
+                    }
+                    c.tool(shell());
+                    let answer = c.ask(shell()).await;
+                    seen.lock().unwrap().push(answer);
+                    json!({ "stopReason": "cancelled" })
+                })
+            })));
+            let (harness, _) = make(opencode(), fake);
+            let answer = decision.clone();
+            let recorder = Recorder::new(move |_| Some(answer.clone()));
+            harness
+                .run(
+                    run(
+                        model("anthropic", "claude-opus-5-5", None, None),
+                        base_rules(),
+                    ),
+                    recorder,
+                    CancellationToken::new(),
+                )
+                .await;
+            let answers = answers.lock().unwrap().clone();
+            assert_eq!(answers[0]["outcome"]["optionId"], "reject");
+            assert_eq!(answers[0]["_meta"]["otterflo"], expected);
+        }
+        // The reason goes beside the outcome, which stays as it was.
+        assert_eq!(
+            with_reason(
+                json!({ "outcome": { "outcome": "cancelled" } }),
+                refusal::RULE_OFF,
+                OFF_REASON
+            ),
+            json!({ "outcome": { "outcome": "cancelled" }, "_meta": { "otterflo": { "code": "rule_off", "reason": OFF_REASON } } })
+        );
+    }
+
     #[tokio::test]
     async fn rejects_tools_that_are_off_and_answers_later_requests_after_always_allow() {
         let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
@@ -3687,7 +3802,12 @@ mod tests {
                     return json!({ "stopReason": "end_turn" });
                 }
                 c.tool(shell());
-                assert_eq!(c.ask(shell()).await["outcome"]["optionId"], "reject");
+                let answer = c.ask(shell()).await;
+                assert_eq!(answer["outcome"]["optionId"], "reject");
+                assert_eq!(
+                    answer["_meta"],
+                    json!({ "otterflo": { "code": "rule_off", "reason": OFF_REASON } })
+                );
                 json!({ "stopReason": "cancelled" })
             })
         })));
@@ -3704,9 +3824,7 @@ mod tests {
             )
             .await;
         assert!(recorder.approvals.lock().unwrap().is_empty());
-        assert!(
-            fake.prompts.lock().unwrap()[1].contains("That tool is turned off in this workspace.")
-        );
+        assert!(fake.prompts.lock().unwrap()[1].contains(OFF_REASON));
 
         let always = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
             Box::pin(async move {
@@ -3773,7 +3891,13 @@ mod tests {
                 if c.turn == 0 {
                     c.tool(shell());
                     let asked = tokio::time::Instant::now();
-                    assert_eq!(c.ask(shell()).await["outcome"]["optionId"], "reject");
+                    let answer = c.ask(shell()).await;
+                    assert_eq!(answer["outcome"]["optionId"], "reject");
+                    // Why, for an agent that hears no follow-up before it goes on.
+                    assert_eq!(
+                        answer["_meta"],
+                        json!({ "otterflo": { "code": "plan_pending", "reason": PLAN_REFUSAL } })
+                    );
                     assert_eq!(asked.elapsed(), Duration::ZERO);
                     return json!({ "stopReason": "cancelled" });
                 }
@@ -3787,7 +3911,10 @@ mod tests {
                     live.set(approved);
                 });
                 let asked = tokio::time::Instant::now();
-                assert_eq!(c.ask(command).await["outcome"]["optionId"], "once");
+                let answer = c.ask(command).await;
+                assert_eq!(answer["outcome"]["optionId"], "once");
+                // An allowed call's answer carries no reason.
+                assert!(answer.get("_meta").is_none(), "{answer}");
                 assert!(asked.elapsed() < crate::rules::PLAN_WAIT);
                 // An edit asks the person, as the approved rules say.
                 let edit = json!({ "toolCallId": "call_2", "name": "edit", "kind": "edit", "rawInput": { "filePath": "/workspace/README.md" } });
