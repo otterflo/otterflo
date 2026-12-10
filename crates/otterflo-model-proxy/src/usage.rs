@@ -26,7 +26,9 @@ struct Counts {
     output: u64,
     cached: u64,
     writes: u64,
-    long_writes: u64,
+    /// The writes' split as the provider gave it, five minutes' and an hour's: Anthropic's
+    /// `message_start` carries it and its `message_delta` doesn't. None: this event didn't say.
+    split: Option<(u64, u64)>,
     searches: u64,
 }
 
@@ -65,20 +67,25 @@ fn counts_of(usage: Option<&Value>) -> Option<Counts> {
     }
     if has("cache_read_input_tokens") || has("cache_creation_input_tokens") {
         // Anthropic: input_tokens leaves out cache reads and writes. Writes for an hour cost more;
-        // without the split, every write counts as one.
+        // the split says which were, when the event has it ([`hour_writes`]).
         let read = count(u.get("cache_read_input_tokens"));
         let writes = count(u.get("cache_creation_input_tokens"));
-        let long_writes = match u.get("cache_creation").and_then(Value::as_object) {
-            Some(split) => count(split.get("ephemeral_1h_input_tokens")).min(writes),
-            None => writes,
-        };
+        let split = u
+            .get("cache_creation")
+            .and_then(Value::as_object)
+            .map(|split| {
+                (
+                    count(split.get("ephemeral_5m_input_tokens")),
+                    count(split.get("ephemeral_1h_input_tokens")),
+                )
+            });
         let input = count(u.get("input_tokens")) + read + writes;
         return Some(Counts {
             input,
             output: count(u.get("output_tokens")),
             cached: read,
             writes,
-            long_writes,
+            split,
             searches,
         });
     }
@@ -99,6 +106,16 @@ fn counts_of(usage: Option<&Value>) -> Option<Counts> {
     None
 }
 
+/// Of a call's cache writes, the ones that count as written for an hour, the dearer: the hour's in
+/// the provider's split, and any writes the split doesn't name as five minutes'. With no split
+/// from any event, every write.
+fn hour_writes(writes: u64, split: Option<(u64, u64)>) -> u64 {
+    match split {
+        Some((five_minutes, hour)) => writes.saturating_sub(five_minutes).max(hour).min(writes),
+        None => writes,
+    }
+}
+
 fn max_counts(a: Option<Counts>, b: Option<Counts>) -> Option<Counts> {
     match (a, b) {
         (Some(a), Some(b)) => Some(Counts {
@@ -106,7 +123,11 @@ fn max_counts(a: Option<Counts>, b: Option<Counts>) -> Option<Counts> {
             output: a.output.max(b.output),
             cached: a.cached.max(b.cached),
             writes: a.writes.max(b.writes),
-            long_writes: a.long_writes.max(b.long_writes),
+            // A split one event gave wins over one that gave none.
+            split: match (a.split, b.split) {
+                (Some(a), Some(b)) => Some((a.0.max(b.0), a.1.max(b.1))),
+                (a, b) => a.or(b),
+            },
             searches: a.searches.max(b.searches),
         }),
         (a, b) => a.or(b),
@@ -235,7 +256,7 @@ impl UsageReader {
                     output_tokens: c.output,
                     cached_input_tokens: cached,
                     cache_write_tokens: writes,
-                    cache_write_1h_tokens: c.long_writes.min(writes),
+                    cache_write_1h_tokens: hour_writes(writes, c.split),
                     web_searches: c.searches,
                 }
             }),

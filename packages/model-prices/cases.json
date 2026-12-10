@@ -46,6 +46,17 @@
       "worstCents": 400
     },
     {
+      "name": "Sonnet: 100,000 tokens written for five minutes and 500 out, as its stream says them: the writes at 1.25 times the input price, not twice",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-12-10T12:00:00Z",
+      "usage": { "inputTokens": 100010, "outputTokens": 500, "cacheWriteTokens": 100000 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 25.502,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 40.504
+    },
+    {
       "name": "Opus: plain input, cache reads, and writes for five minutes and for an hour, each at its own price",
       "provider": "anthropic",
       "model": "claude-opus-5-5",
@@ -409,6 +420,66 @@
         { "type": "message_stop" }
       ],
       "usage": { "inputTokens": 41, "outputTokens": 5, "cachedInputTokens": 0, "cacheWriteTokens": 40, "cacheWrite1hTokens": 40, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: writes message_start splits as five minutes' stay five minutes', though message_delta repeats the writes without the split",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 0, "cache_creation": { "ephemeral_5m_input_tokens": 100000, "ephemeral_1h_input_tokens": 0 }, "output_tokens": 1 } } },
+        { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Done." } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn", "stop_sequence": null }, "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 0, "output_tokens": 500 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 100010, "outputTokens": 500, "cachedInputTokens": 0, "cacheWriteTokens": 100000, "cacheWrite1hTokens": 0, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: writes message_start splits as an hour's count as an hour's",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 0, "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100000 }, "output_tokens": 1 } } },
+        { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Done." } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn", "stop_sequence": null }, "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 0, "output_tokens": 500 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 100010, "outputTokens": 500, "cachedInputTokens": 0, "cacheWriteTokens": 100000, "cacheWrite1hTokens": 100000, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: a mixed split keeps its hour's share, with cache reads beside it",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 20000, "cache_creation": { "ephemeral_5m_input_tokens": 60000, "ephemeral_1h_input_tokens": 40000 }, "output_tokens": 1 } } },
+        { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Done." } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn", "stop_sequence": null }, "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 20000, "output_tokens": 500 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 120010, "outputTokens": 500, "cachedInputTokens": 20000, "cacheWriteTokens": 100000, "cacheWrite1hTokens": 40000, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: writes past what the split covers count as an hour's, the dearer",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 0, "cache_creation": { "ephemeral_5m_input_tokens": 60000, "ephemeral_1h_input_tokens": 40000 }, "output_tokens": 1 } } },
+        { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Done." } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn", "stop_sequence": null }, "usage": { "input_tokens": 10, "cache_creation_input_tokens": 120000, "cache_read_input_tokens": 0, "output_tokens": 500 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 120010, "outputTokens": 500, "cachedInputTokens": 0, "cacheWriteTokens": 120000, "cacheWrite1hTokens": 60000, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: with no split in any event, every write counts as an hour's",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 0, "output_tokens": 1 } } },
+        { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Done." } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn", "stop_sequence": null }, "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100000, "cache_read_input_tokens": 0, "output_tokens": 500 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 100010, "outputTokens": 500, "cachedInputTokens": 0, "cacheWriteTokens": 100000, "cacheWrite1hTokens": 100000, "webSearches": 0 },
       "complete": true
     },
     {

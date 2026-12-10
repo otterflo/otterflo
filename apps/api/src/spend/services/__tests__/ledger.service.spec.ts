@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { imageBudgetWords, imageRunWords, includedShort } from '../ledger.service.js';
+import type { Env } from '../../../config/lib/env.js';
+import type { CustomPrice } from '../../lib/prices.js';
+import type { ModelPricesService } from '../model-prices.service.js';
+import { imageBudgetWords, imageRunWords, includedShort, LedgerService } from '../ledger.service.js';
 
 describe('included AI with money left, but less than a call needs', () => {
   it('says how much the call needs and how much is left, and when it starts again', () => {
@@ -28,5 +31,35 @@ describe('an image the budgets have no room for (contracts/spend.md, "Images")',
       message: "This image needs about $0.52 and this month's included AI has $0.20 left. Add your own model key in Settings › Models, or wait until Jan 1.",
       summary: "This month's included AI has $0.20 left, less than this image needs.",
     });
+  });
+});
+
+/** The ledger on stand-ins: the deployment includes `scripted-model` at $4 in and $20 out, and the workspace priced it $0 itself. */
+function ledger(): LedgerService {
+  const env = {
+    INCLUDED_MODELS_PROVIDER: 'openai-compatible',
+    INCLUDED_MODELS: ['scripted-model'],
+    INCLUDED_FAST_MODEL: undefined,
+    INCLUDED_MODELS_API_KEY: 'k',
+    INCLUDED_MODELS_BASE_URL: 'http://llm:8000/v1',
+    INCLUDED_PRICE_INPUT_USD_PER_MTOK: 4,
+    INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: 20,
+    INCLUDED_IMAGE_MODELS: [],
+    INCLUDED_MONTHLY_CENTS: 100,
+    INCLUDED_DAILY_CENTS: 150,
+  } as unknown as Env;
+  const own: CustomPrice[] = [{ model: 'scripted-model', input: 0, output: 0, cachedInput: null }];
+  const prices = { forProvider: async () => own } as unknown as ModelPricesService;
+  return new LedgerService({} as never, {} as never, prices, env);
+}
+
+describe("a call's floor on the included models", () => {
+  const model = { provider: 'openai-compatible', id: 'scripted-model' };
+
+  it('is held at the operator’s price, never a workspace’s own $0 for the same model', async () => {
+    // 32,000 tokens in at $4 and 4,096 out at $20 a million: 20.99 cents, rounded up.
+    expect(await ledger().callFloor('w', model, { included: true })).toBe(21);
+    // On the workspace's own provider, its own price counts: $0, so the least any call needs.
+    expect(await ledger().callFloor('w', model, { included: false })).toBe(10);
   });
 });

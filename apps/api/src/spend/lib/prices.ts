@@ -26,6 +26,17 @@ export interface CustomPrice {
 }
 
 /**
+ * The prices a call on a workspace's model counts with besides the table's (contracts/spend.md,
+ * "Model prices"): the operator's when the included models serve it (`operator`: they pay for it
+ * with their key), else the workspace's own (`own`), which count for its own providers alone. A
+ * workspace's price never counts for a call on the operator's key, so pricing an included model
+ * itself can't run it below the operator's price, or past the included caps.
+ */
+export function pricesForCall(own: readonly CustomPrice[], operator: readonly CustomPrice[] | null): CustomPrice[] {
+  return [...(operator ?? own)];
+}
+
+/**
  * Whether a model has a price, as the runner's `has_price_with`: in the table, or a sound one among
  * `prices` (the run's own, whatever its provider: which prices reach a run is the API's choice, and
  * only OpenAI-compatible models take a workspace's own).

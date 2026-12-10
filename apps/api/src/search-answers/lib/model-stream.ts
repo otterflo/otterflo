@@ -133,8 +133,22 @@ interface Counts {
   output: number;
   cached: number;
   writes: number;
-  longWrites: number;
+  /**
+   * The writes' split as the provider gave it, five minutes' and an hour's: Anthropic's
+   * `message_start` carries it and its `message_delta` doesn't. Null: this event didn't say.
+   */
+  split: { fiveMinutes: number; hour: number } | null;
   searches: number;
+}
+
+/**
+ * Of a call's cache writes, the ones that count as written for an hour, the dearer: the hour's in
+ * the provider's split, and any writes the split doesn't name as five minutes'. With no split from
+ * any event, every write (the crate's `hour_writes`).
+ */
+function hourWrites(writes: number, split: Counts['split']): number {
+  if (!split) return writes;
+  return Math.min(writes, Math.max(split.hour, Math.max(0, writes - split.fiveMinutes)));
 }
 
 /**
@@ -151,20 +165,20 @@ function countsOf(usage: unknown): Counts | null {
     // thinking out, but not its total_tokens, and bills it as output: whichever is more counts.
     const input = num(u.prompt_tokens);
     const output = Math.max(num(u.completion_tokens), Math.max(0, num(u.total_tokens) - input));
-    return { input, output, cached: num(u.prompt_tokens_details?.cached_tokens), writes: 0, longWrites: 0, searches: 0 };
+    return { input, output, cached: num(u.prompt_tokens_details?.cached_tokens), writes: 0, split: null, searches: 0 };
   }
   if ('cache_read_input_tokens' in u || 'cache_creation_input_tokens' in u) {
     // Anthropic: input_tokens leaves out cache reads and writes. Writes for an hour cost more;
-    // without the split, every write counts as one.
+    // the split says which were, when the event has it (hourWrites).
     const read = num(u.cache_read_input_tokens);
     const writes = num(u.cache_creation_input_tokens);
-    const split = u.cache_creation && typeof u.cache_creation === 'object' && !Array.isArray(u.cache_creation) ? u.cache_creation : null;
-    const longWrites = split ? Math.min(num(split.ephemeral_1h_input_tokens), writes) : writes;
-    return { input: num(u.input_tokens) + read + writes, output: num(u.output_tokens), cached: read, writes, longWrites, searches };
+    const given = u.cache_creation && typeof u.cache_creation === 'object' && !Array.isArray(u.cache_creation) ? u.cache_creation : null;
+    const split = given ? { fiveMinutes: num(given.ephemeral_5m_input_tokens), hour: num(given.ephemeral_1h_input_tokens) } : null;
+    return { input: num(u.input_tokens) + read + writes, output: num(u.output_tokens), cached: read, writes, split, searches };
   }
   if ('input_tokens' in u || 'output_tokens' in u || searches > 0) {
     // The Responses API (input_tokens includes cached ones), or Anthropic without cache fields.
-    return { input: num(u.input_tokens), output: num(u.output_tokens), cached: num(u.input_tokens_details?.cached_tokens), writes: 0, longWrites: 0, searches };
+    return { input: num(u.input_tokens), output: num(u.output_tokens), cached: num(u.input_tokens_details?.cached_tokens), writes: 0, split: null, searches };
   }
   return null;
 }
@@ -177,7 +191,8 @@ function most(a: Counts | null, b: Counts | null): Counts | null {
     output: Math.max(a.output, b.output),
     cached: Math.max(a.cached, b.cached),
     writes: Math.max(a.writes, b.writes),
-    longWrites: Math.max(a.longWrites, b.longWrites),
+    // A split one event gave wins over one that gave none.
+    split: a.split && b.split ? { fiveMinutes: Math.max(a.split.fiveMinutes, b.split.fiveMinutes), hour: Math.max(a.split.hour, b.split.hour) } : (a.split ?? b.split),
     searches: Math.max(a.searches, b.searches),
   };
 }
@@ -212,7 +227,7 @@ export class ModelStreamReader {
       outputTokens: counts.output,
       cachedInputTokens: cached,
       cacheWriteTokens: writes,
-      cacheWrite1hTokens: Math.min(counts.longWrites, writes),
+      cacheWrite1hTokens: hourWrites(writes, counts.split),
       webSearches: counts.searches,
     };
   }

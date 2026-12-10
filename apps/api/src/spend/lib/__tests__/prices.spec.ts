@@ -1,7 +1,7 @@
 import PRICES from '@otterflo/model-prices';
 import { describe, expect, it } from 'vitest';
 import { PROVIDER_MODELS } from '../../../model-providers/lib/model-catalog.js';
-import { hasPrice, PRICED_MODELS } from '../prices.js';
+import { hasPrice, PRICED_MODELS, pricesForCall } from '../prices.js';
 
 describe('which models have a price', () => {
   it('names the price table’s models, the file the runner prices with', () => {
@@ -23,5 +23,14 @@ describe('which models have a price', () => {
     // Whatever its provider, as the runner prices it: an included model the operator priced. Which
     // prices reach a run is the API's choice: a workspace may price OpenAI-compatible models only.
     expect(hasPrice('anthropic', 'claude-custom-1', [{ ...price, model: 'claude-custom-1' }])).toBe(true);
+  });
+
+  it('counts only the operator’s prices for a call on the included models, and a workspace’s own elsewhere', () => {
+    const own = [{ model: 'scripted-model', input: 0, output: 0, cachedInput: null }];
+    const operator = [{ model: 'scripted-model', input: 1, output: 2, cachedInput: null }];
+    expect(pricesForCall(own, operator)).toEqual(operator);
+    expect(pricesForCall(own, null)).toEqual(own);
+    // An included model the operator didn't price stays unpriced, whatever the workspace says.
+    expect(hasPrice('openai-compatible', 'other-model', pricesForCall([{ ...own[0]!, model: 'other-model' }], operator))).toBe(false);
   });
 });

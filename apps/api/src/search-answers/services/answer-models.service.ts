@@ -9,6 +9,7 @@ import { type ModelProviderKind, PROVIDER_LABELS } from '../../model-providers/l
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import type { PriceOptions } from '../../spend/lib/model-rates.js';
+import { pricesForCall } from '../../spend/lib/prices.js';
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import { User } from '../../users/entities/user.entity.js';
 import type { ModelApi, ModelTarget } from '../lib/model-stream.js';
@@ -89,15 +90,16 @@ export class AnswerModelsService {
     if (!baseUrl) throw noModel(model.provider === 'openai-compatible' ? 'The OpenAI-compatible provider has no address. An owner or admin can add it again with its base URL.' : NO_MODEL);
     if (!credentials.apiKey && model.provider !== 'openai-compatible') throw noModel(`There is no ${label} key for this workspace. An owner or admin can add one in Settings.`);
 
-    const custom = await this.modelPrices.forProvider(workspaceId, model.provider);
-    const operator = included ? (this.providers.included?.prices ?? []) : [];
+    // On the included models the operator's prices alone, else the workspace's own (pricesForCall).
+    const operator = included ? (this.providers.included?.prices ?? []) : null;
+    const custom = pricesForCall(operator ? [] : await this.modelPrices.forProvider(workspaceId, model.provider), operator);
     return {
       ...base,
       label,
       target: { api, provider: model.provider, model: model.id, baseUrl, apiKey: credentials.apiKey },
       included,
       cloud: false,
-      prices: { custom: [...custom, ...operator.filter((price) => !custom.some((own) => own.model === price.model))] },
+      prices: { custom },
     };
   }
 
