@@ -113,7 +113,7 @@ describe('renderYourAccess', () => {
     expect(text).toContain('- Secrets this run may get: SENTRY_DSN, STRIPE_TEST_KEY');
     expect(text).toContain('- Budgets: this run may spend up to $2.50; no monthly budgets');
     expect(text).toMatch(
-      /shell commands ask first, editing code runs, pushing to GitHub runs, rewriting a pushed branch asks first, fetching web pages is off\. Mode: Accept edits: file, task and code edits run; other changes ask first$/,
+      /editing designs runs, searching and reading the web runs, shell commands ask first, editing code runs, pushing to GitHub runs, rewriting a pushed branch asks first, internet access in the sandbox is off\. Mode: Accept edits: file, task and code edits run; other changes ask first$/,
     );
   });
 
@@ -150,5 +150,19 @@ describe('rulesLine', () => {
 describe('fitLines', () => {
   it('leaves lines that fit alone', () => {
     expect(fitLines('head', ['- a', '- b'], 100)).toEqual(['- a', '- b']);
+  });
+});
+
+describe('"Your access" for a run that plans first (contracts/agent-runs.md, "Plan first")', () => {
+  it('says nothing changes until the plan is approved, and shows the rules it works by then', () => {
+    // The files are written once, at the start: they carry the rules once the plan is approved, never the planning ones.
+    const text = renderYourAccess(facts({ rules: runRules('auto', {}), mode: 'auto', sandbox: true, planFirst: true }));
+    expect(text).toContain(
+      '- Plan first: nothing changes until your person approves your plan (propose_plan). The rules below are the ones you work by once they approve it.',
+    );
+    expect(text.indexOf('- Plan first:')).toBeLessThan(text.indexOf('- Rules:'));
+    const rules = text.split('\n').find((line) => line.startsWith('- Rules:'))!;
+    expect(rules).not.toMatch(/\boff\b.*(shell|edit|git_push)/);
+    expect(renderYourAccess(facts({ planFirst: false }))).not.toContain('Plan first');
   });
 });

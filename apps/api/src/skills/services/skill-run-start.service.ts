@@ -219,7 +219,8 @@ export class SkillRunStartService implements OnModuleInit {
     const rows: Array<{ name: string }> = await this.db.query(`SELECT "name" FROM "workspaces" WHERE "id" = $1`, [run.workspaceId]);
     const folder = run.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
     const taskFolder = folder ? { path: folder.path, rootId: folder.rootId } : null;
-    const [narrowing, rules] = await Promise.all([this.runStorage.narrowingFor(run, taskFolder ?? undefined), this.runs.rulesFor(run)]);
+    // As at the run's start: a run that plans first gets the rules it works by once its plan is approved (contracts/agent-runs.md, "Plan first").
+    const [narrowing, rules] = await Promise.all([this.runStorage.narrowingFor(run, taskFolder ?? undefined), this.runs.rulesOnceApproved(run)]);
     const teams = await this.teamsOf(run, taskFolder, narrowing?.roots ?? null);
     return this.forRunSection({ run, workspaceName: rows[0]?.name ?? 'The workspace', personName: '', teams, shared: !!narrowing?.shared, taskFolder, rules });
   }

@@ -11,11 +11,13 @@ import {
 import { baseName, firstName } from "./format";
 import { hiddenStepsLead, type HiddenPlace } from "./hidden-text";
 import { isRunActive, type RunBlock, type RunState, type StepView, type ThoughtBlock } from "./run-state";
+import type { RunMessageBlock } from "./run-messages";
 import type { Approval, PersonRef, PlanEntry, Run } from "./run-types";
 import { workingText } from "./working-words";
 import { isMacRun, macPlanText } from "@/features/runners/macs";
 import { planName } from "@/features/run-locations/words";
 import type { DoneAction } from "@/features/runs/done-actions";
+import { routedLine } from "@/lib/effort";
 
 /*
  * One work line between the agent's messages (the approved chat flow): every step, thought and
@@ -33,7 +35,8 @@ export type { NamePart } from "@otterflo/agent-registry/step-names";
 
 export type WorkItem =
   | { kind: "thought"; key: string; thought: ThoughtBlock }
-  | { kind: "step"; key: string; step: StepView }
+  /** `children`: the calls a script made, folded under it (`parentStepId`). */
+  | { kind: "step"; key: string; step: StepView; children?: StepView[] }
   /** Two or more steps of one kind in a row: "Read 2 files". */
   | { kind: "group"; key: string; steps: StepView[] }
   /** Hidden steps in a row that used the same place: "2 steps in Customer data". */
@@ -59,11 +62,15 @@ export type RunPiece =
   /** A card that waits for an answer, or one hidden from the reader: it stands on its own. */
   | { kind: "approval"; key: string; approvalId: string }
   /** Something the agent did on its own that can be undone (`action.done`): its own line below its work line, with Undo. */
-  | { kind: "done"; key: string; action: DoneAction };
+  | { kind: "done"; key: string; action: DoneAction }
+  /** A person's message sent while it worked, where the agent got it (`message.delivered`). */
+  | { kind: "message"; key: string; block: RunMessageBlock }
+  /** An Auto run moved to another model (`model.routed`): a quiet line before the work it does there. */
+  | { kind: "routed"; key: string; text: string };
 
 type Entry =
   | { kind: "thought"; thought: ThoughtBlock }
-  | { kind: "step"; step: StepView }
+  | { kind: "step"; step: StepView; children?: StepView[] }
   | { kind: "approval"; approval: Approval };
 
 /** A plan step (TodoWrite, update_plan) has no row: it moves the plan line. */
@@ -84,6 +91,8 @@ export function runPieces(state: RunState): RunPiece[] {
   let done: Array<Extract<RunBlock, { kind: "done" }>> = [];
   let key: string | null = null;
   const heldStep = new Map(Object.entries(state.stepApproval).map(([stepId, approvalId]) => [approvalId, stepId]));
+  // A script's calls fold under the script's step, when the run has it (`parentStepId`).
+  const children = childSteps(state);
 
   const flush = (live: boolean) => {
     if (entries.length || live) {
@@ -108,6 +117,19 @@ export function runPieces(state: RunState): RunPiece[] {
     }
     // A lead's message to an agent it started shows in that agent's session, not in a chat's lines.
     if (block.kind === "follow_up") continue;
+    // A person's message sent while it worked closes the line before, as the agent's own words do.
+    if (block.kind === "message") {
+      flush(false);
+      pieces.push({ kind: "message", key: block.key, block });
+      continue;
+    }
+    // An Auto run's model changed: the line before closes, and the next work is on the new model.
+    if (block.kind === "routed") {
+      if (state.run?.auto !== true) continue;
+      flush(false);
+      pieces.push({ kind: "routed", key: block.key, text: routedLine(block.routed) });
+      continue;
+    }
     // What it did on its own stands below the line it did it in, never folded into it.
     if (block.kind === "done") {
       done.push(block);
@@ -117,7 +139,11 @@ export function runPieces(state: RunState): RunPiece[] {
     if (block.kind === "thought") {
       entries.push({ kind: "thought", thought: block });
     } else if (block.kind === "steps") {
-      for (const step of block.steps) if (!isPlanStep(step)) entries.push({ kind: "step", step });
+      for (const step of block.steps) {
+        if (isPlanStep(step) || (step.parentStepId && step.hidden === undefined && children.parents.has(step.parentStepId))) continue;
+        const own = children.of.get(step.stepId);
+        entries.push(own?.length ? { kind: "step", step, children: own } : { kind: "step", step });
+      }
     } else {
       const approval = state.approvals[block.approvalId];
       if (!approval) continue;
@@ -134,8 +160,28 @@ export function runPieces(state: RunState): RunPiece[] {
     }
   }
   const going = isRunActive(state) && state.status !== "queued";
-  flush(going && (entries.length > 0 || standing.length > 0 || pieces.length === 0));
+  flush(going && (entries.length > 0 || standing.length > 0 || pieces.every((piece) => piece.kind === "routed")));
   return pieces;
+}
+
+/**
+ * The steps a script ran, by the script's step id, and the ids of the run's steps that have some.
+ * Only a visible call folds, and only under a visible script: a hidden script names only its place,
+ * so the calls the reader may see stand as steps of their own, and a hidden call stands as its own
+ * hidden step.
+ */
+function childSteps(state: RunState): { of: Map<string, StepView[]>; parents: Set<string> } {
+  const visible = new Set<string>();
+  for (const block of state.blocks) if (block.kind === "steps") for (const step of block.steps) if (step.hidden === undefined) visible.add(step.stepId);
+  const of = new Map<string, StepView[]>();
+  for (const block of state.blocks) {
+    if (block.kind !== "steps") continue;
+    for (const step of block.steps) {
+      if (!step.parentStepId || !visible.has(step.parentStepId) || step.hidden !== undefined || isPlanStep(step)) continue;
+      of.set(step.parentStepId, [...(of.get(step.parentStepId) ?? []), step]);
+    }
+  }
+  return { of, parents: new Set(of.keys()) };
 }
 
 function lineOf(key: string, entries: Entry[], live: boolean, standing: Approval[], state: RunState): WorkLine {
@@ -173,8 +219,12 @@ function lineOf(key: string, entries: Entry[], live: boolean, standing: Approval
       }
       continue;
     }
-    // Steps of one kind in a row group; a step waiting for an answer stays a row of its own.
-    const lastVisible = last?.kind === "step" ? last.step : last?.kind === "group" ? last.steps[last.steps.length - 1] : undefined;
+    // Steps of one kind in a row group; a step waiting for an answer, or with calls under it, stays a row of its own.
+    const lastVisible = last?.kind === "step" && !last.children ? last.step : last?.kind === "group" ? last.steps[last.steps.length - 1] : undefined;
+    if (entry.children) {
+      items.push({ kind: "step", key: step.stepId, step, children: entry.children });
+      continue;
+    }
     if (lastVisible && !waitingFor(step) && !waitingFor(lastVisible) && stepKind(lastVisible.tool) === stepKind(step.tool)) {
       if (last!.kind === "group") last!.steps.push(step);
       else items[items.length - 1] = { kind: "group", key: `group-${lastVisible.stepId}`, steps: [lastVisible, step] };
@@ -186,7 +236,7 @@ function lineOf(key: string, entries: Entry[], live: boolean, standing: Approval
     key,
     items,
     live,
-    stepCount: entries.filter((entry) => entry.kind === "step").length,
+    stepCount: entries.reduce((count, entry) => count + (entry.kind === "step" ? 1 + (entry.children?.length ?? 0) : 0), 0),
     waitingOn: live ? (standing.find(holdsRun) ?? null) : null,
   };
 }
@@ -195,7 +245,7 @@ function lineOf(key: string, entries: Entry[], live: boolean, standing: Approval
 
 /** A step's name: live while it runs ("Reading brand.md"), done once it ended ("Read brand.md"). */
 export function stepNameOf(step: StepView, tense: "live" | "done" = step.status === "running" ? "live" : "done"): NamePart[] {
-  return stepName({ tool: step.tool, title: step.title, input: step.input, paths: step.paths, summary: step.summary, status: step.status }, tense);
+  return stepName({ tool: step.tool, title: step.title, input: step.input, paths: step.paths, summary: step.summary, status: step.status, saved: step.saved ?? null }, tense);
 }
 
 /** The same, as text. A hidden step says where it worked: "A step in Customer data". */
@@ -275,9 +325,9 @@ function hiddenLive(step: StepView): string {
   return `Working in ${step.hidden}`;
 }
 
-/** Every step of a line, in order, groups opened. */
+/** Every step of a line, in order, groups opened, a script's calls after it. */
 function lineSteps(line: Pick<WorkLine, "items">): StepView[] {
-  return line.items.flatMap((item) => (item.kind === "step" ? [item.step] : item.kind === "group" || item.kind === "hidden" ? item.steps : []));
+  return line.items.flatMap((item) => (item.kind === "step" ? [item.step, ...(item.children ?? [])] : item.kind === "group" || item.kind === "hidden" ? item.steps : []));
 }
 
 /**

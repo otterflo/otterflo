@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
-import type { Chat, ChatFilesToken, FromChatsToken, Member, Message, PostMessageInput } from "@/lib/api/types";
+import type { Chat, ChatFilesToken, FromChatsToken, Member, Message, MessageDelivery, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { parseApproval, parseApprovals, type Approval, type ApprovalDecision, type ApprovalStatus, type Run } from "./run-types";
 
@@ -109,6 +109,16 @@ export const chatsApi = {
     return api.request<Message[]>("GET", `${chat(chatId)}/messages?${params}`);
   },
   postMessage: (chatId: string, input: PostMessageInput) => api.request<Message>("POST", `${chat(chatId)}/messages`, input),
+  /**
+   * A message to the run at work in its chat (contracts/agent-runs.md, "Messages while a run
+   * works"): `steer` reaches the agent after its current step, `follow_up` after its current work.
+   * A run that just ended takes it as the chat's next message, as `postMessage` would.
+   */
+  sendRunMessage: (runId: string, input: PostMessageInput & { delivery: MessageDelivery["mode"] }) =>
+    api.request<Message>("POST", `${run(runId)}/messages`, input),
+  /** Takes back a message sent while the agent worked, before the agent has it (`409` once it does). */
+  removeQueuedMessage: (chatId: string, messageId: string) =>
+    api.request<void>("DELETE", `${chat(chatId)}/messages/${encodeURIComponent(messageId)}`),
 
   getRun: (runId: string) => api.request<Run>("GET", run(runId)),
   stopRun: (runId: string) => api.request<void>("POST", `${run(runId)}/stop`),
@@ -136,17 +146,22 @@ export const chatsApi = {
     if (options.limit) params.set("limit", String(options.limit));
     return parseApprovals(await api.request<unknown>("GET", `${ws(workspaceId)}/approvals?${params}`));
   },
-  /** `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers"). */
+  /**
+   * `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers").
+   * `cancel`: a plan card's Cancel, with `deny`: it ends the run (./plan.ts).
+   */
   decideApproval: async (
     approvalId: string,
     decision: ApprovalDecision,
     message?: string,
     inputs?: Array<Record<string, unknown> | null>,
+    options: { cancel?: boolean } = {},
   ): Promise<Approval> => {
     const answer = await api.request<unknown>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, {
       decision,
       ...(message?.trim() ? { message: message.trim() } : {}),
       ...(inputs ? { inputs } : {}),
+      ...(options.cancel ? { cancel: true } : {}),
     });
     const parsed = parseApproval(answer);
     if (!parsed) throw new Error("The answer was saved, but it came back in a form this page can't read. Reload to see it.");

@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
+import { base64MediaType, MAX_BASE64_BYTES, sizeWords } from '../../mcp/lib/file-bytes.js';
 import { normalizePath, ToolError } from '../../mcp/lib/paths.js';
 import type { WorkspaceFiles } from '../../mcp/lib/workspace-files.js';
 import type { GrepToolInput } from '../../search/lib/mcp-tools.js';
@@ -143,6 +144,27 @@ export class RepoFileToolsService {
     const meta = { path: at.path, repo: at.mount.repo, ref, sha: file.sha, size: file.size };
     if (file.binary) return { meta, text: null, note: 'Binary file: only its details are shown.' };
     return { meta, text: file.text, note: file.truncated ? READ_NOTE : null };
+  }
+
+  /**
+   * read_file with `as: "base64"` inside a repo folder (fetch_file, contracts/github.md): the file at
+   * the repo's ref, whole, up to MAX_BASE64_BYTES, from GitHub (a runner's mirror keeps text only).
+   */
+  async readBase64(context: RepoToolContext, at: RepoPath) {
+    if (!at.inner) throw new ToolError(`${at.path} is the folder of the GitHub repo ${at.mount.repo}. Use list_files to see its files.`);
+    const { ref } = await this.open(context, at);
+    const file = await this.reads.fileBytes(context.actor, at.mount.id, { ref, path: at.inner }, MAX_BASE64_BYTES).catch((error: unknown) => this.explain(error, at.path));
+    if (file.truncated) throw new ToolError(`${at.path} is ${sizeWords(file.size)}; read_file gives files as base64 up to ${sizeWords(MAX_BASE64_BYTES)}.`);
+    const bytes = file.bytes;
+    return {
+      path: at.path,
+      repo: at.mount.repo,
+      ref,
+      sha: file.sha,
+      size: bytes.length,
+      mediaType: base64MediaType(at.path.split('/').pop() ?? '', bytes),
+      contentBase64: bytes.toString('base64'),
+    };
   }
 
   // --- grep_files ---------------------------------------------------------------------------------
@@ -291,6 +313,7 @@ export class RepoFileToolsService {
 export function withRepoReads<T extends WorkspaceFiles>(files: T, tools: RepoFileToolsService, context: RepoToolContext): T {
   const list = files.listFiles.bind(files);
   const read = files.readFile.bind(files);
+  const readBase64 = files.readBase64.bind(files);
   files.listFiles = (async (input: { path?: string; depth?: number }) => {
     const at = await tools.at(context.workspaceId, normalizePath(input.path));
     if (at) return tools.list(context, at, input.depth);
@@ -302,6 +325,13 @@ export function withRepoReads<T extends WorkspaceFiles>(files: T, tools: RepoFil
     if (at) return tools.read(context, at, input.version);
     return read(input);
   }) as T['readFile'];
+  // read_file as base64 too, so fetch_file works wherever read_file does.
+  files.readBase64 = (async (input: { path: string; version?: number }) => {
+    const at = await tools.at(context.workspaceId, normalizePath(input.path));
+    if (!at) return readBase64(input);
+    if (input.version !== undefined) throw new ToolError(`Files in the GitHub repo ${at.mount.repo} have no Otterflo versions. Leave out version to read it.`);
+    return tools.readBase64(context, at);
+  }) as T['readBase64'];
   return files;
 }
 

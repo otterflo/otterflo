@@ -24,10 +24,26 @@ export interface CloudModel {
   prices: { input: number; output: number; cachedInput: number | null; cacheWrite: number | null };
 }
 
+/**
+ * One image model of `GET /v1/models`'s `images` (contracts/model-routing.md, "Images"): for
+ * generate_image only, never a run's model. Prices are US dollars per million tokens: input, text
+ * and thinking output, and the image's own tokens, as the gateway counts them.
+ */
+export interface CloudImageModel {
+  id: string;
+  provider: 'google';
+  name: string;
+  prices: { input: number; output: number; imageOutput: number };
+  imageTokens: { '1K': number; '2K': number; '4K': number };
+  maxOutputTokens: number;
+}
+
 export interface CloudModelList {
   models: CloudModel[];
   /** The default model's provider's fast model. */
   fastModel: string | null;
+  /** The image models the cloud serves; none from a cloud before them. */
+  images?: CloudImageModel[];
 }
 
 /** `POST /v1/models/tokens`'s answer: the token is shown once. */
@@ -35,7 +51,8 @@ export interface MintedModelToken {
   id: string;
   token: string;
   expiresAt: string;
-  baseUrls: Record<CloudModelProvider, string>;
+  /** `google`: the gateway's address for image calls, from clouds that serve image models. */
+  baseUrls: Record<CloudModelProvider, string> & { google?: string };
   /**
    * The token's spending limit: the run's, or less when the plan had less left at the mint (the cloud clamps it). Absent
    * from clouds before 2026-11-30: the run's.
@@ -72,7 +89,32 @@ export function readModelList(body: unknown): CloudModelList {
       },
     });
   }
-  return { models, fastModel: typeof raw?.fastModel === 'string' ? raw.fastModel : null };
+  return { models, fastModel: typeof raw?.fastModel === 'string' ? raw.fastModel : null, images: readImageModels((body as { images?: unknown } | null)?.images) };
+}
+
+const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const tokens = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
+
+/** The list's image models, keeping only well-formed ones with every price and size. */
+export function readImageModels(value: unknown): CloudImageModel[] {
+  const images: CloudImageModel[] = [];
+  for (const entry of Array.isArray(value) ? value : []) {
+    const m = entry as Partial<CloudImageModel> | null;
+    if (!m || typeof m.id !== 'string' || !m.id || m.provider !== 'google') continue;
+    const prices = (m.prices ?? {}) as Partial<CloudImageModel['prices']>;
+    const sizes = (m.imageTokens ?? {}) as Partial<CloudImageModel['imageTokens']>;
+    if (!price(prices.input) || !price(prices.output) || !price(prices.imageOutput)) continue;
+    if (!tokens(sizes['1K']) || !tokens(sizes['2K']) || !tokens(sizes['4K']) || !tokens(m.maxOutputTokens)) continue;
+    images.push({
+      id: m.id,
+      provider: 'google',
+      name: typeof m.name === 'string' && m.name ? m.name : m.id,
+      prices: { input: prices.input, output: prices.output, imageOutput: prices.imageOutput },
+      imageTokens: { '1K': sizes['1K'], '2K': sizes['2K'], '4K': sizes['4K'] },
+      maxOutputTokens: m.maxOutputTokens,
+    });
+  }
+  return images;
 }
 
 const same = (a: RunModel, b: { provider: string; id: string }) => a.provider === b.provider && a.id === b.id;
@@ -142,6 +184,27 @@ export const CLOUD_MODEL_MESSAGES = {
     "This server isn't linked to Otterflo Cloud any more, so this run can't call its model. An owner or admin can add a model provider of the workspace's own, or a server admin can link the server again.",
   emailUnverified: "Verify your email address to use Otterflo Cloud's models, or add your own model key in Settings.",
 } as const;
+
+/**
+ * The same, for an image (generate_image, contracts/model-routing.md, "Images"): no run stops over an image, so none
+ * of them speaks of one.
+ */
+export const CLOUD_IMAGE_MESSAGES = {
+  unreachable: "Otterflo Cloud's models can't be reached right now. Try again in a few minutes.",
+  serviceOff:
+    "Otterflo Cloud's models are off on this server, so no image can be made with them. A server admin can turn them on in Settings › Otterflo Cloud, or an owner or admin can add a Google key in Settings › Models.",
+  notLinked:
+    "This server isn't linked to Otterflo Cloud any more, so no image can be made with its models. An owner or admin can add a Google key in Settings › Models, or a server admin can link the server again.",
+} as const;
+
+/** The words a refused mint is said in: a run's (CLOUD_MODEL_MESSAGES) or an image's (CLOUD_IMAGE_MESSAGES). */
+export type RefusalWords = { unreachable: string; serviceOff: string; notLinked: string };
+
+/** The plan's words when what it has left can't cover an image's worst case, held in full before the call. */
+export function imageShortMessage(neededCents: number, leftCents: number): string {
+  const money = (cents: number) => `$${(Math.max(0, cents) / 100).toFixed(2)}`;
+  return `There isn't enough left in this plan for an image: one could cost up to ${money(neededCents)}, and ${money(leftCents)} is left. An owner or admin can add a Google key in Settings › Models.`;
+}
 
 const OWN_KEY = 'add your own model key in Settings › Models.';
 

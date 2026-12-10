@@ -3,7 +3,11 @@ import { isUuid } from '../../common/lib/ids.js';
 
 /** API → runner (consumer group `runner`): `runId`. */
 export const RUNS_STREAM = 'otterflo:runs';
-/** API → runner: `runId`, `type` (`resume` or `stop`), and for `resume` `approvalId`, `decision`, `message`, `by`. */
+/**
+ * API → runner: `runId`, `type` (`resume`, `stop`, `hold`, `release`, `yield`, `steer`, `message`
+ * or `drop_message`), and for `resume` `approvalId`, `decision`, `message`, `by`; for `message`
+ * `messageId`, `text`, `name`, `delivery`; for `drop_message` `messageId`.
+ */
 export const RUN_CONTROL_STREAM = 'otterflo:run-control';
 /** Runner → API (consumer group `api`): `runId`, `type`, `data` (JSON). The API appends its own events here too. */
 export const RUN_EVENTS_STREAM = 'otterflo:run-events';
@@ -30,6 +34,9 @@ export const RUN_EVENT_TYPES = [
   'plan.updated',
   'step.started',
   'step.finished',
+  // The runner's, for a run on Auto: the model (and thinking level) its next model calls go to,
+  // each time it changes (`{ model: { provider, id }, thinking }`, contracts/model-routing.md, "In the run view").
+  'model.routed',
   'approval.requested',
   'approval.resolved',
   // The MCP server's: an agent's post (contracts/agent-runs.md, "Posts and the session").
@@ -57,9 +64,18 @@ export const RUN_EVENT_TYPES = [
   'run.waiting_helpers',
   'run.woken',
   'run.follow_up',
+  // The API's own: a plan-first run's plan was approved, and its rules are its mode's from here on
+  // (`{ mode, by }`, contracts/agent-runs.md, "Plan first").
+  'run.plan_approved',
   // The runner's, when it parked a lead whose helpers still work: what the run used and saved so
   // far, all its turns together (contracts/agent-swarms.md, "Waiting and waking").
   'run.parked',
+  // A person's message sent while the run works (contracts/agent-runs.md, "Messages while a run
+  // works"): the API's when it takes one for the run and when its sender removes it, and the
+  // runner's when the agent gets it (the API adds its text and sender).
+  'message.queued',
+  'message.delivered',
+  'message.removed',
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 

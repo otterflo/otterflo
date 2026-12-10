@@ -138,6 +138,28 @@ export function cleanPlanEntries(value: unknown): PlanEntry[] | null {
     .slice(0, MAX_PLAN_ENTRIES);
 }
 
+/** A `model.routed` event's data (contracts/model-routing.md, "In the run view"). */
+export interface RoutedModel {
+  model: { provider: string; id: string };
+  thinking: string | null;
+}
+
+const MODEL_PART = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
+const THINKING = /^[a-z]{1,16}$/;
+
+/**
+ * A `model.routed` event's data: the model a run on Auto calls now, and its thinking level. Null
+ * when the model isn't there or isn't a provider and model id; an odd level reads as none.
+ */
+export function cleanRouted(value: Record<string, unknown>): RoutedModel | null {
+  const model = (value.model && typeof value.model === 'object' ? value.model : {}) as Record<string, unknown>;
+  const provider = typeof model.provider === 'string' ? model.provider : '';
+  const id = typeof model.id === 'string' ? model.id : '';
+  if (!MODEL_PART.test(provider) || !MODEL_PART.test(id)) return null;
+  const thinking = typeof value.thinking === 'string' && THINKING.test(value.thinking) ? value.thinking : null;
+  return { model: { provider, id }, thinking };
+}
+
 /** At most this many paths on a step. */
 export const MAX_STEP_PATHS = 64;
 const MAX_PATH_CHARS = 4096;
@@ -168,12 +190,26 @@ export function cleanPerson(value: unknown): PersonRef | null {
   return { userId, name: text(person?.name, 200) ?? '' };
 }
 
+/**
+ * The runner's `message.delivered` (contracts/agent-runs.md, "Messages while a run works"): the
+ * agent got a person's message sent while it worked, `via` the ACP `_otterflo/steer` request it
+ * answered `taken: true` (`steer`) or as its next prompt (`prompt`). Null when it isn't one.
+ */
+export function cleanMessageDelivered(data: Record<string, unknown>): { messageId: string; delivery: 'steer' | 'follow_up'; via: 'steer' | 'prompt' } | null {
+  const messageId = typeof data.messageId === 'string' && isUuid(data.messageId) ? data.messageId.toLowerCase() : null;
+  const delivery = data.delivery === 'steer' || data.delivery === 'follow_up' ? data.delivery : null;
+  const via = data.via === 'steer' || data.via === 'prompt' ? data.via : null;
+  return messageId && delivery && via ? { messageId, delivery, via } : null;
+}
+
 export interface StepStarted {
   stepId: string;
   tool: { name: string; server: string };
   title: string;
   /** The workspace paths it acts on (`cleanStepPaths`); left out when the runner sent none. */
   paths?: string[];
+  /** The step it runs inside, such as a script's call (contracts/agent-runs.md, "Step events"); left out when none. */
+  parentStepId?: string;
 }
 
 /** `{ paths }` when the event has a list of them, else nothing. */
@@ -187,7 +223,14 @@ export function cleanStepStarted(data: Record<string, unknown>): StepStarted | n
   const tool = (data.tool && typeof data.tool === 'object' ? data.tool : {}) as Record<string, unknown>;
   const name = text(tool.name, 100);
   if (!stepId || !name) return null;
-  return { stepId, tool: { name, server: text(tool.server, 100) ?? 'otterflo' }, title: text(data.title, 200) ?? name, ...withPaths(data) };
+  const parentStepId = text(data.parentStepId, 200);
+  return {
+    stepId,
+    tool: { name, server: text(tool.server, 100) ?? 'otterflo' },
+    title: text(data.title, 200) ?? name,
+    ...withPaths(data),
+    ...(parentStepId ? { parentStepId } : {}),
+  };
 }
 
 export interface StepFinished {
@@ -250,7 +293,7 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
   };
 }
 
-const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge'];
+const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge', 'plan'];
 
 /** A card's data: an object with a known `kind`, as JSON, at most 128 KiB. */
 function cleanCard(value: unknown): ApprovalCard | null {

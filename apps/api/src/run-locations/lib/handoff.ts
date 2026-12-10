@@ -17,7 +17,17 @@ export interface HandoffEvent {
 export interface HandoffSummary {
   lastMessage: string | null;
   steps: string[];
+  /**
+   * People's messages it got while it worked (`message.delivered`, contracts/agent-runs.md,
+   * "Messages while a run works"), oldest first: the run that carries it on starts from the
+   * conversation before its first message, so it hears them here.
+   */
+  messages?: Array<{ name: string; text: string }>;
 }
+
+/** The most people's messages, and characters of each, a handoff note repeats. */
+export const HANDOFF_SENT_MESSAGES = 10;
+export const HANDOFF_SENT_CHARS = 1_000;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -30,7 +40,14 @@ export function summarize(events: readonly HandoffEvent[]): HandoffSummary {
   let completed: string | null = null;
   let streaming = '';
   const steps: string[] = [];
+  const messages: Array<{ name: string; text: string }> = [];
   for (const event of events) {
+    if (event.type === 'message.delivered') {
+      const said = text(event.data.text).trim();
+      const author = (event.data.author && typeof event.data.author === 'object' ? event.data.author : {}) as Record<string, unknown>;
+      if (said) messages.push({ name: text(author.name).trim() || 'Someone', text: cut(said, HANDOFF_SENT_CHARS) });
+      continue;
+    }
     if (event.type === 'message.delta') streaming += text(event.data.text);
     else if (event.type === 'message.completed') {
       const full = text(event.data.text) || streaming;
@@ -42,7 +59,13 @@ export function summarize(events: readonly HandoffEvent[]): HandoffSummary {
     }
   }
   const last = streaming.trim() ? streaming : completed;
-  return { lastMessage: last ? cut(last.trim(), HANDOFF_MESSAGE_CHARS) : null, steps: steps.slice(-HANDOFF_STEPS) };
+  return { lastMessage: last ? cut(last.trim(), HANDOFF_MESSAGE_CHARS) : null, steps: steps.slice(-HANDOFF_STEPS), messages: messages.slice(-HANDOFF_SENT_MESSAGES) };
+}
+
+/** The note's line about people's messages the stopped run got while it worked, or null when none. */
+export function sentLine(messages: HandoffSummary['messages']): string | null {
+  if (!messages?.length) return null;
+  return `Messages people sent it there, which it had read: ${messages.map((message) => `${message.name}: "${message.text}"`).join('; ')}.`;
 }
 
 function cut(value: string, max: number): string {
@@ -68,6 +91,8 @@ export function handoffNote(input: { agentName: string; fromName: string; reason
   if (input.summary.steps.length) did.push(`Its last steps: ${input.summary.steps.join('; ')}.`);
   if (input.summary.lastMessage) did.push(`Its last message: "${input.summary.lastMessage}"`);
   if (did.length) parts.push(`What it did there: ${did.join(' ')}`);
+  const sent = sentLine(input.summary.messages);
+  if (sent) parts.push(sent);
   if (input.code) parts.push(...codeLines(input.fromName, input.code));
   parts.push("Carry on from what is in the folder now: changes it made there after it stopped aren't here yet.");
   return parts.join(' ');

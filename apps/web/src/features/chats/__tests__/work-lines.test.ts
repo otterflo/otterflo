@@ -388,3 +388,100 @@ describe("the run's status line", () => {
     });
   });
 });
+
+describe("an Auto run's routed models", () => {
+  const routed = (id: string, thinking: string | null): Raw => ["model.routed", { model: { provider: "anthropic", id }, thinking }];
+  const auto: Raw = ["run.started", { run: run({ auto: true, effort: "high" }) }];
+
+  it("says each model it moved to as a quiet line, before the work done there", () => {
+    const state = stateOf([
+      auto,
+      routed("claude-haiku-5-5", "low"),
+      step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"),
+      done("s1"),
+      says("Read it."),
+      routed("claude-opus-5-5", "high"),
+      step("s2", "write_file", "otterflo", "Save /Marketing/plan.md"),
+      done("s2"),
+      says("Saved the plan."),
+      finished,
+    ]);
+    const pieces = runPieces(state);
+    expect(pieces.map((piece) => piece.kind)).toEqual(["routed", "work", "text", "routed", "work", "text"]);
+    expect(pieces.flatMap((piece) => (piece.kind === "routed" ? [piece.text] : []))).toEqual([
+      "Auto → claude-haiku-5-5 · low",
+      "Auto → claude-opus-5-5 · high",
+    ]);
+  });
+
+  it("keeps the live line while the run has only said its model", () => {
+    const pieces = runPieces(stateOf([auto, routed("claude-sonnet-5-5", "medium")]));
+    expect(pieces.map((piece) => piece.kind)).toEqual(["routed", "work"]);
+    expect(lines(pieces)[0]).toMatchObject({ live: true, stepCount: 0 });
+  });
+
+  it("shows nothing for a run that isn't on Auto, and reads a routed event once", () => {
+    expect(runPieces(stateOf([started, routed("claude-sonnet-5-5", null), says("Hi.")])).map((piece) => piece.kind)).toEqual(["text"]);
+    const event = parseRunEvent("model.routed", { seq: 3, model: { provider: "openai", id: "gpt-6.2-sol" }, thinking: "xhigh" });
+    expect(event).toEqual({ type: "model.routed", seq: 3, routed: { model: { provider: "openai", id: "gpt-6.2-sol" }, thinking: "xhigh" } });
+    expect(parseRunEvent("model.routed", { seq: 4, model: null })).toBeNull();
+  });
+});
+
+describe("a script's calls (the built-in agent's code mode)", () => {
+  it("folds them under the script's step: the live line says the call it is on, the closed line what they did", () => {
+    const script = step("c1", "codemode", "agent", "Run a script");
+    const calls = [
+      step("c1/1", "read_file", "otterflo", "Read /Sales/q4.md", { parentStepId: "c1" }),
+      step("c1/2", "read", "sandbox", "Read sales.csv", { parentStepId: "c1", input: { path: "/workspace/Sales/sales.csv" } }),
+    ];
+    const live = stateOf([started, script, calls[0]!, done("c1/1"), calls[1]!]);
+    const [line] = lines(runPieces(live));
+    expect(line!.items).toHaveLength(1);
+    const item = line!.items[0]!;
+    expect(item.kind === "step" ? [item.step.stepId, item.children?.map((call) => call.stepId)] : null).toEqual(["c1", ["c1/1", "c1/2"]]);
+    expect(line!.stepCount).toBe(3);
+    // One live line: the call the script is on.
+    expect(liveOf(line!)).toBe("Reading sales.csv");
+    const ended = stateOf([started, script, calls[0]!, done("c1/1"), calls[1]!, done("c1/2"), done("c1", "Script completed"), says("Both read.")]);
+    const [closed] = lines(runPieces(ended));
+    expect(summaryOf(closed!)).toBe("Ran a script and read 2 files");
+  });
+
+  it("never folds calls under a script hidden from the reader, nor a hidden call under a visible script", () => {
+    // The script worked in a folder the reader can't open; two of its calls are ones they can see.
+    const hiddenScript: Raw = ["step.started", { stepId: "c1", hidden: true, source: "Finance" }];
+    const calls = [step("c1/1", "read_file", "otterflo", "Read /Sales/q4.md", { parentStepId: "c1" }), step("c1/2", "read_file", "otterflo", "Read /Sales/q3.md", { parentStepId: "c1" })];
+    const state = stateOf([started, hiddenScript, calls[0]!, done("c1/1"), calls[1]!, done("c1/2"), ["step.finished", { stepId: "c1", status: "ok", hidden: true, source: "Finance" }], says("Read them.")]);
+    const [line] = lines(runPieces(state));
+    expect(line!.items.map((item) => [item.kind, item.kind === "group" ? item.steps.map((s) => s.stepId) : item.kind === "hidden" ? item.steps.map((s) => s.stepId) : item.kind === "step" ? item.step.stepId : null])).toEqual([
+      ["hidden", ["c1"]],
+      ["group", ["c1/1", "c1/2"]],
+    ]);
+    expect(line!.stepCount).toBe(3);
+    // A visible script keeps its visible calls, and its hidden one stands on its own.
+    const script = step("c2", "codemode", "agent", "Run a script");
+    const mixed = stateOf([
+      started,
+      script,
+      step("c2/1", "read_file", "otterflo", "Read /Sales/q4.md", { parentStepId: "c2" }),
+      done("c2/1"),
+      ["step.started", { stepId: "c2/2", hidden: true, source: "Finance" }],
+      ["step.finished", { stepId: "c2/2", status: "ok", hidden: true, source: "Finance" }],
+      done("c2", "Script completed"),
+      says("Done."),
+    ]);
+    const [closed] = lines(runPieces(mixed));
+    expect(closed!.items.map((item) => item.kind)).toEqual(["step", "hidden"]);
+    const first = closed!.items[0]!;
+    expect(first.kind === "step" ? first.children?.map((call) => call.stepId) : null).toEqual(["c2/1"]);
+    expect(closed!.stepCount).toBe(3);
+  });
+
+  it("keeps a call whose script the run doesn't have as a step of its own", () => {
+    const state = stateOf([started, step("x/1", "read_file", "otterflo", "Read /Sales/q4.md", { parentStepId: "x" }), done("x/1"), says("Read it.")]);
+    const [line] = lines(runPieces(state));
+    expect(line!.items.map((item) => item.kind)).toEqual(["step"]);
+    expect(summaryOf(line!)).toBe("Read q4.md");
+  });
+});

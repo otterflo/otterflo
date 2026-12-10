@@ -10,6 +10,7 @@ import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Switch } from "@otterflo/ui/components/switch";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import {
@@ -35,6 +36,8 @@ import {
 import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
+import type { Effort } from "@/lib/effort";
+import { EffortSelect } from "@/features/chats/effort-select";
 import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at, idFromSlug } from "@/lib/links";
@@ -366,6 +369,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                 loading={agents.isPending || settings.isPending}
                 agentId={draft.agentId}
                 modelKey={draft.modelKey}
+                effort={draft.effort}
                 agent={agent}
                 onChange={(patch) => set({ ...patch, where: placeFor(patch) })}
               />
@@ -489,6 +493,10 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                     {serverError?.field === "mode" ? serverError.message : `This workspace allows up to ${runModeLabels[maxRunMode]}.`}
                   </p>
                 ) : null}
+                {/* Plan first (contracts/agent-runs.md): each run waits for its owner to approve a plan, then works in the mode above. */}
+                <LimitRow title="Plan first" note="Each run plans first and waits for your approval before it changes anything">
+                  <Switch aria-label="Plan first" checked={draft.planFirst ?? false} onCheckedChange={(on) => set({ planFirst: on === true })} />
+                </LimitRow>
                 <LimitRow title="Budget per run" note="Stops at the end of the step that hits it">
                   <InputGroup className="w-36" aria-invalid={Boolean(problemFor("budget")) || budgetOver}>
                     <InputGroupAddon>$</InputGroupAddon>
@@ -684,6 +692,7 @@ function AgentAndModel({
   loading,
   agentId,
   modelKey,
+  effort,
   agent,
   onChange,
 }: {
@@ -691,6 +700,7 @@ function AgentAndModel({
   loading: boolean;
   agentId: string | null;
   modelKey: string | null;
+  effort: Effort | null;
   agent: PickerAgent | undefined;
   onChange: (patch: Partial<RoutineDraft>) => void;
 }) {
@@ -705,7 +715,7 @@ function AgentAndModel({
         items={agentItems}
         onValueChange={(id) => {
           const next = runners.find((entry) => entry.id === id);
-          if (next?.available) onChange({ agentId: next.id, modelKey: next.models[0]?.key ?? null });
+          if (next?.available) onChange({ agentId: next.id, modelKey: next.models[0]?.key ?? null, ...(next.kind === "builtin" ? {} : { effort: null }) });
         }}
       >
         <SelectTrigger aria-label="Agent" className="w-full">
@@ -762,6 +772,8 @@ function AgentAndModel({
       ) : agent ? (
         <span className="flex h-7 items-center text-xs text-muted-foreground">{agent.name} brings its own model</span>
       ) : null}
+      {/* How hard its runs think: the built-in agent's (contracts/model-routing.md). */}
+      {agent?.kind === "builtin" ? <EffortSelect value={effort} defaultLabel="Default effort" onChange={(next) => onChange({ effort: next })} /> : null}
     </div>
   );
 }

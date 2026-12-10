@@ -24,6 +24,8 @@ import { privateEndpointProblem } from '../lib/private-endpoints.js';
 import { INCLUDED_PROVIDER_ID, type IncludedModels, includedModelsFrom, isIncludedModel } from '../lib/included-models.js';
 import { CLOUD_PROVIDER_ID, type CloudModelList, cloudDefault, cloudFastModel, cloudHas, cloudPrices } from '../lib/cloud-models.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
+import { isAutoModel } from '../lib/routing-catalog.js';
+import { type Serving, servedAlike, servingOf } from '../lib/serving.js';
 import { CloudModelsService } from './cloud-models.service.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
@@ -191,7 +193,8 @@ export class ModelProvidersService {
    */
   async defaultModel(workspaceId: string, rows?: ModelProvider[]): Promise<RunModel> {
     const settings = await this.settings.findOneBy({ workspaceId });
-    if (settings?.defaultModel) return settings.defaultModel;
+    // Auto as the default (contracts/model-routing.md) still has a real model under it: the first one below.
+    if (settings?.defaultModel && !isAutoModel(settings.defaultModel)) return settings.defaultModel;
     const list = rows ?? (await this.rows(workspaceId));
     for (const row of list) {
       const first = modelsOf(row)[0];
@@ -225,6 +228,25 @@ export class ModelProvidersService {
       }
     }
     return models;
+  }
+
+  /**
+   * The candidates served as `model` is: its own providers', the included models', Otterflo
+   * Cloud's, or the development key's (`servedAlike`). A run on Auto routes only among them.
+   */
+  async servedAlike(workspaceId: string, model: RunModel, candidates: readonly RunModel[]): Promise<RunModel[]> {
+    const rows = await this.rows(workspaceId);
+    return servedAlike(model, candidates, { own: rows.map((row) => row.provider), included: this.included, cloud: await this.cloudFor(rows) });
+  }
+
+  /**
+   * How a model is served in the workspace now (`servingOf`): generate_image goes the way its run's
+   * model goes (contracts/model-routing.md, "Images"), and its own providers' kinds, for a Google key.
+   */
+  async servingOf(workspaceId: string, model: RunModel): Promise<{ serving: Serving; own: string[] }> {
+    const rows = await this.rows(workspaceId);
+    const own = rows.map((row) => row.provider);
+    return { serving: servingOf(model, { own, included: this.included, cloud: await this.cloudFor(rows) }), own };
   }
 
   /**

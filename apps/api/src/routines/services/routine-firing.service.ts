@@ -335,7 +335,16 @@ export class RoutineFiringService implements OnModuleInit {
     const run = await this.taskRuns.start(
       owner,
       taskId,
-      { agent: routine.agent.id, model: routine.agent.model, budget: options.budget, mode: options.mode, ...(routine.agent.where ? { where: routine.agent.where } : {}) },
+      {
+        agent: routine.agent.id,
+        model: routine.agent.model,
+        effort: routine.agent.effort ?? undefined,
+        budget: options.budget,
+        mode: options.mode,
+        // Plan first (contracts/routines.md): its runs propose a plan before they change anything.
+        planFirst: routine.planFirst === true,
+        ...(routine.agent.where ? { where: routine.agent.where } : {}),
+      },
       routine.workspaceId,
       {
         routine: options.origin,
@@ -398,9 +407,11 @@ export class RoutineFiringService implements OnModuleInit {
           instruction: content,
           agent: routine.agent.id,
           model: routine.agent.model,
+          effort: routine.agent.effort ?? null,
           where: routine.agent.where ?? null,
           budget: options.budget,
           mode: options.mode,
+          planFirst: routine.planFirst === true,
           chatId,
           messageId: saved.id,
           routine: options.origin,
@@ -470,9 +481,11 @@ export class RoutineFiringService implements OnModuleInit {
       instruction: routine.instruction,
       agent: routine.agent.id,
       model: routine.agent.model,
+      effort: routine.agent.effort ?? null,
       where: routine.agent.where ?? null,
       budget: options.budget,
       mode: options.mode,
+      planFirst: routine.planFirst === true,
       chargeTeamId: folder.teamId,
     });
     const task = await this.tasks.create({ actor: owner, agent: { id: ROUTINE_AGENT_ID, name: routine.name } }, routine.workspaceId, {
@@ -485,7 +498,16 @@ export class RoutineFiringService implements OnModuleInit {
     const run = await this.taskRuns.start(
       owner,
       task.id!,
-      { agent: routine.agent.id, model: routine.agent.model, budget: options.budget, mode: options.mode, ...(routine.agent.where ? { where: routine.agent.where } : {}) },
+      {
+        agent: routine.agent.id,
+        model: routine.agent.model,
+        effort: routine.agent.effort ?? undefined,
+        budget: options.budget,
+        mode: options.mode,
+        // Plan first (contracts/routines.md): its runs propose a plan before they change anything.
+        planFirst: routine.planFirst === true,
+        ...(routine.agent.where ? { where: routine.agent.where } : {}),
+      },
       routine.workspaceId,
       {
         routine: options.origin,

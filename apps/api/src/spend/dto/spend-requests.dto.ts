@@ -211,6 +211,9 @@ class RequestRunDto {
   @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'The run a budget stopped, when this carries it on.' })
   stoppedRunId: string | null;
 
+  @ApiProperty({ description: 'The run plans first (contracts/agent-runs.md, "Plan first"): it changes nothing until its person approves its plan.' })
+  planFirst: boolean;
+
   @ApiProperty({
     type: String,
     nullable: true,

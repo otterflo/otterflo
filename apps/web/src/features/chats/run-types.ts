@@ -10,9 +10,12 @@ import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 import { parseSwarmEvent, type SwarmRunEvent } from "@/features/swarms/events";
 import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups";
+import { parseRunMessageEvent, type RunMessageEvent } from "./run-messages";
 import { parseApprovalLead } from "@/features/swarms/parse";
 import { parseDoneAction, type DoneAction } from "@/features/runs/done-actions";
+import { readRouted, type Effort, type RoutedModel } from "@/lib/effort";
 import type { ApprovalLead } from "@/features/swarms/types";
+import { readApprovalPlan, readPlanAnswer, readRunMode, type ApprovalPlan, type PlanAnswer } from "./plan";
 
 /**
  * `waiting_helpers`: a lead whose turn ended while the agents it started work (contracts/agent-swarms.md).
@@ -93,6 +96,17 @@ export interface Run extends RunLocationFields {
    */
   routineId?: string | null;
   firingId?: string | null;
+  /** How hard the agent thinks (contracts/model-routing.md, "Effort"). Older servers leave it out. */
+  effort?: Effort;
+  /** The run is on Auto: `model` is its first model, and `model.routed` events say where each call went. */
+  auto?: boolean;
+  /**
+   * Plan first (./plan.ts): the run researches without changing anything until a person approves
+   * its plan, then works in `mode`. `planStatus` is `planning` until then, `approved` after, null
+   * when it isn't plan first. Older servers leave them out.
+   */
+  planFirst?: boolean;
+  planStatus?: "planning" | "approved" | null;
 }
 
 export type ApprovalStatus = "pending" | "allowed" | "denied" | "canceled" | "expired";
@@ -154,6 +168,8 @@ export interface Approval {
   estimate?: unknown;
   /** What an `ask_to_merge` card's pull request is now: its title, checks, files and lines. */
   pullRequest?: unknown;
+  /** A plan the agent proposes (`propose_plan`, ./plan.ts): its steps, the mode after, and its answer. Null on other cards. */
+  plan?: ApprovalPlan | null;
 }
 
 export type StepStatus = "ok" | "error" | "denied";
@@ -200,6 +216,8 @@ export type RunEvent = (
       paths?: string[];
       /** The tool's input, when a server sends it (shown in the step's details). */
       input?: Record<string, unknown>;
+      /** The step it runs inside: a script's call (the built-in agent's code mode). The run view folds it under that step. */
+      parentStepId?: string;
       /** The folder, data source or app account the step used, by name, when it is hidden from this reader. */
       hidden?: string;
       /** What `hidden` names: a folder (`source`), a data source (`dataSource`) or an app account (`plugin`). */
@@ -233,7 +251,11 @@ export type RunEvent = (
       by: PersonRef | null;
       /** What the person said with the answer: a denial's reason. */
       message: string | null;
+      /** A plan card's answer (./plan.ts). */
+      planAnswer?: PlanAnswer;
     }
+  /** Its plan was approved: the run left planning, and works in `mode` from now on (./plan.ts). */
+  | { type: "run.plan_approved"; seq: number; mode: RunMode | null; by: PersonRef | null }
   | {
       type: "run.finished";
       seq: number;
@@ -271,8 +293,12 @@ export type RunEvent = (
   | SwarmRunEvent
   /** On a helper's events: a message from its lead (features/swarms/follow-ups.ts). */
   | FollowUpEvent
+  /** A person's message sent while the run worked: taken, delivered or taken back (./run-messages.ts). */
+  | RunMessageEvent
   /** Something the agent did on its own that can be undone: a restore, a task, a Guide (features/runs/done-actions.ts). */
   | { type: "action.done"; seq: number; action: DoneAction }
+  /** An Auto run's model call went to another model or thinking level (contracts/model-routing.md, "In the run view"). */
+  | { type: "model.routed"; seq: number; routed: RoutedModel }
 ) & { at?: number };
 
 /**
@@ -413,7 +439,14 @@ export function parseApproval(value: unknown): Approval | null {
       : {}),
     ...(hidden ? {} : withPlugin(data.plugin)),
     ...withSwarmFields(data, hidden),
+    ...(hidden ? {} : withPlan(data.plan)),
   };
+}
+
+/** A plan card's plan (./plan.ts); never on a card hidden from the reader. */
+function withPlan(value: unknown): { plan?: ApprovalPlan } {
+  const plan = readApprovalPlan(value);
+  return plan ? { plan } : {};
 }
 
 /** A lead's agent's card: its lead; a start card's and a merge card's own reading (features/swarms). */
@@ -483,7 +516,17 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as Data) : {};
       const name = str(tool.name);
       if (!stepId || !name) return null;
-      return { type, seq, stepId, tool: { name, server: str(tool.server) ?? "otterflo" }, title: str(data.title) || name, ...stepPaths(data.paths), ...stepInput(data.input) };
+      const parentStepId = str(data.parentStepId);
+      return {
+        type,
+        seq,
+        stepId,
+        tool: { name, server: str(tool.server) ?? "otterflo" },
+        title: str(data.title) || name,
+        ...stepPaths(data.paths),
+        ...stepInput(data.input),
+        ...(parentStepId ? { parentStepId } : {}),
+      };
     }
     case "step.finished": {
       const stepId = str(data.stepId);
@@ -513,6 +556,7 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
           : decision === "deny"
             ? "denied"
             : "allowed";
+      const planAnswer = readPlanAnswer(data.planAnswer);
       return {
         type,
         seq,
@@ -521,8 +565,11 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
         decision: decision === "allow_once" || decision === "always_allow" || decision === "deny" ? decision : null,
         by: person(data.by),
         message: str(data.message)?.trim() || null,
+        ...(planAnswer ? { planAnswer } : {}),
       };
     }
+    case "run.plan_approved":
+      return { type, seq, mode: readRunMode(data.mode), by: person(data.by) };
     case "run.finished":
       return {
         type,
@@ -559,9 +606,17 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
     }
     case "run.follow_up":
       return parseFollowUp(seq, data);
+    case "message.queued":
+    case "message.delivered":
+    case "message.removed":
+      return parseRunMessageEvent(type, seq, data);
     case "action.done": {
       const action = parseDoneAction(seq, data);
       return action ? { type, seq, action } : null;
+    }
+    case "model.routed": {
+      const routed = readRouted(data);
+      return routed ? { type, seq, routed } : null;
     }
     default:
       return parseSwarmEvent(type, seq, data);

@@ -43,8 +43,17 @@ x-node-env: &node-env
   INCLUDED_MODELS_BASE_URL: ${INCLUDED_MODELS_BASE_URL-http://app:9999/v1}
   INCLUDED_MODELS: ${INCLUDED_MODELS:-scripted-model}
   INCLUDED_FAST_MODEL: ${INCLUDED_FAST_MODEL:-}
+  # Images on the included Google key (generate_image): off unless set, with INCLUDED_MODELS_PROVIDER=google.
+  INCLUDED_IMAGE_MODELS: ${INCLUDED_IMAGE_MODELS:-}
   INCLUDED_PRICE_INPUT_USD_PER_MTOK: ${INCLUDED_PRICE_INPUT_USD_PER_MTOK:-0}
   INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: ${INCLUDED_PRICE_OUTPUT_USD_PER_MTOK:-0}
+  # Auto's decision model (docs/development.md, "Auto's decision model"): off unless set; Auto then
+  # uses its own heuristic.
+  ROUTER_CLASSIFIER_PROVIDER: ${ROUTER_CLASSIFIER_PROVIDER:-}
+  ROUTER_CLASSIFIER_MODEL: ${ROUTER_CLASSIFIER_MODEL:-}
+  ROUTER_CLASSIFIER_BASE_URL: ${ROUTER_CLASSIFIER_BASE_URL:-}
+  ROUTER_CLASSIFIER_KEY: ${ROUTER_CLASSIFIER_KEY:-}
+  ROUTER_CLASSIFIER_CENTS_PER_CALL: ${ROUTER_CLASSIFIER_CENTS_PER_CALL:-}
   # Otterflo Cloud and plugins in development (docs/development.md, "Otterflo Cloud and plugins in
   # development"): the cloud (its link pages, connect service and events) and the mail client in
   # memory, so linking, the connect flow, the IMAP form and the agent tools work with no live calls.
@@ -84,6 +93,10 @@ x-node-env: &node-env
   OTTERFLO_CLOUD_SERVICE_TOKEN:
   OTTERFLO_CLOUD_FAKE_SEED:
   SERVER_ADMIN_EMAILS:
+  WEB_SERVICE_URL:
+  WEB_SERVICE_TOKEN:
+  WEB_SEARCH_PRICE_CENTS:
+  WEB_FETCH_PRICE_CENTS:
   API_INSTANCE_URL:
   MACHINES:
   MACHINES_WORKSPACES:

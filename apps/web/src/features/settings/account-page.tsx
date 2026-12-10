@@ -25,7 +25,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authClient } from "@/lib/auth/auth-client";
 import { GoogleMark, MicrosoftMark } from "@/features/auth/auth-layout";
 import { DesktopAppLinks, GetDesktopAppButton, useDesktopAppOffer } from "@/features/desktop/get-mac-app";
+import { EffortSelect } from "@/features/chats/effort-select";
 import { ColorThemeRow } from "./color-theme-picker";
+import { meSettingsKey, meSettingsQuery, saveMeSettings, type MeSettings, type MeSettingsInput } from "./me-settings";
 import { AuthError, authCall, connectProblem, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
 import { usePreviewTabs } from "@/features/files/preview-tabs";
@@ -114,6 +116,12 @@ export function AccountPage() {
         </SettingsCard>
       </SettingsSection>
 
+      <SettingsSection title="Agents">
+        <SettingsCard>
+          <EffortRow />
+        </SettingsCard>
+      </SettingsSection>
+
       <SettingsSection title="Appearance">
         <SettingsCard>
           <ColorThemeRow />
@@ -134,32 +142,13 @@ export function AccountPage() {
   );
 }
 
-interface MeSettings {
-  suggestToColleagues: boolean;
-}
-
-const meSettingsKey = ["me", "settings"] as const;
-
 /**
  * "Suggest me to colleagues on my domain" (`GET`/`PATCH /v1/me/settings`): on, onboarding offers
  * the person to people setting up a workspace on their verified domain (contracts/onboarding.md, "People").
  */
 function SuggestRow() {
-  const queryClient = useQueryClient();
-  const settings = useQuery({ queryKey: meSettingsKey, queryFn: () => api.request<MeSettings>("GET", "/v1/me/settings") });
-  const save = useMutation({
-    mutationFn: (suggestToColleagues: boolean) => api.request<MeSettings>("PATCH", "/v1/me/settings", { suggestToColleagues }),
-    onMutate: (suggestToColleagues) => {
-      const previous = queryClient.getQueryData<MeSettings>(meSettingsKey);
-      queryClient.setQueryData<MeSettings>(meSettingsKey, { suggestToColleagues });
-      return { previous };
-    },
-    onError: (error, _value, context) => {
-      if (context?.previous) queryClient.setQueryData(meSettingsKey, context.previous);
-      toast.error("Couldn't save the setting", { description: error instanceof Error ? error.message : undefined });
-    },
-    onSuccess: (saved) => queryClient.setQueryData(meSettingsKey, saved),
-  });
+  const settings = useQuery(meSettingsQuery());
+  const save = useSaveMeSettings();
   return (
     <SettingsRow
       label="Suggest me to colleagues on my domain"
@@ -172,10 +161,48 @@ function SuggestRow() {
         aria-labelledby="suggest-label"
         checked={settings.data?.suggestToColleagues ?? true}
         disabled={settings.isPending || settings.isError}
-        onCheckedChange={(checked) => save.mutate(checked)}
+        onCheckedChange={(checked) => save.mutate({ suggestToColleagues: checked })}
       />
     </SettingsRow>
   );
+}
+
+/**
+ * The person's own default effort for the built-in agent (contracts/model-routing.md, "Effort"):
+ * a chat's last pick wins over it, and it wins over the workspace's default.
+ */
+function EffortRow() {
+  const settings = useQuery(meSettingsQuery());
+  const save = useSaveMeSettings();
+  return (
+    <SettingsRow label="Default effort" description="How hard the agent thinks when a chat or run doesn't say." labelId="effort-label" height={52}>
+      <EffortSelect
+        labelId="effort-label"
+        value={settings.data?.defaultEffort ?? null}
+        defaultLabel="Workspace default"
+        disabled={settings.isPending || settings.isError}
+        onChange={(defaultEffort) => save.mutate({ defaultEffort })}
+      />
+    </SettingsRow>
+  );
+}
+
+/** Saves a change to the person's own settings, shown at once and put back if it fails. */
+function useSaveMeSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: MeSettingsInput) => saveMeSettings(input),
+    onMutate: (input) => {
+      const previous = queryClient.getQueryData<MeSettings>(meSettingsKey);
+      if (previous) queryClient.setQueryData<MeSettings>(meSettingsKey, { ...previous, ...input });
+      return { previous };
+    },
+    onError: (error, _value, context) => {
+      if (context?.previous) queryClient.setQueryData(meSettingsKey, context.previous);
+      toast.error("Couldn't save the setting", { description: error instanceof Error ? error.message : undefined });
+    },
+    onSuccess: (saved) => queryClient.setQueryData(meSettingsKey, saved),
+  });
 }
 
 /** The problem a connect of `provider` came back with in this page's address, if any. */

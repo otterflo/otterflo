@@ -61,19 +61,20 @@ import {
   waitingResult,
 } from '../lib/local-session.js';
 import type { CheckApproval } from '../lib/mcp-server.js';
+import { parseMcpBody } from '../lib/mcp-body.js';
 import { McpConnectionsService, TokenRejected } from '../services/mcp-connections.service.js';
 import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
 import { normalizePath, ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
-import { type CallRule, type CallRules, offResult, offUnder, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
+import { type CallRule, type CallRules, composeCallRules, offResult, offUnder, ruleOfCall, RunToolGate, stricterRule, type ToolGate } from '../lib/tool-gate.js';
 import { approvalTitle } from '../lib/approval-text.js';
 import { ownAccountSentence, sharedWriteDetails, sharedWriteOf } from '../../sharing/lib/shared-writes.js';
 import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
 import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import { ScopedWorkspaceFiles, WorkspaceFiles, type WriteGuard } from '../lib/workspace-files.js';
 import { sendWebResponse, toWebRequest } from '../lib/web-http.js';
-import { streamsProgress } from '../lib/protocol.js';
+import { listsOrCalls, streamsProgress } from '../lib/protocol.js';
 import { type LocalSession, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { type McpSession, McpSessionsService, SESSION_TTL_SECONDS } from '../services/mcp-sessions.service.js';
 import { RunCallCache } from '../services/run-call-cache.service.js';
@@ -100,9 +101,15 @@ import { isPlanPath, mayBePlanPath } from '../../swarms/lib/plan-file.js';
 import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
 import { SKILL_TOOL_NAMES } from '../../skills/lib/skill-tools.js';
 import { RECALL_TOOL, REMEMBER_TOOL } from '../../memory/lib/memory-tools.js';
+import { IMAGE_TOOL_NAMES } from '../../images/lib/image-tools.js';
+import type { ActionDone } from '../../runs/lib/action-notices.js';
+import { ImageToolsService } from '../../images/services/image-tools.service.js';
 import { SkillToolsService } from '../../skills/services/skill-tools.service.js';
 import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
+import { PlansService } from '../../plans/services/plans.service.js';
+import { WEB_TOOL_NAMES } from '../../web-tools/lib/web-tools.js';
+import { WebToolsService } from '../../web-tools/services/web-tools.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -125,14 +132,6 @@ function toolCalls(body: unknown): Array<{ id: unknown }> {
 
 /** The memory tools: their switch is read only for a request that lists or calls them. */
 const MEMORY_TOOL_NAMES = [REMEMBER_TOOL, RECALL_TOOL] as const;
-
-/** Whether a request lists tools, calls one of `names`, or is a batch (which might do either). */
-function listsOrCalls(body: unknown, names: readonly string[]): boolean {
-  if (Array.isArray(body)) return true;
-  const message = body && typeof body === 'object' ? (body as { method?: unknown; params?: { name?: unknown } }) : null;
-  if (message?.method === 'tools/list') return true;
-  return message?.method === 'tools/call' && typeof message.params?.name === 'string' && names.includes(message.params.name);
-}
 
 /** Whether a path may be a standing lead's plan file (`/Private/plans/…`, or `/My files/plans/…` from before), before its chat's title is read. */
 const mayBePlan = (path: unknown) => typeof path === 'string' && mayBePlanPath(path);
@@ -259,6 +258,8 @@ export class McpController {
     private readonly pluginCalls: PluginCallsService,
     private readonly instructionTools: InstructionToolsService,
     private readonly memoryTools: MemoryToolsService,
+    // generate_image (contracts/model-routing.md, "Images").
+    private readonly imageTools: ImageToolsService,
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
     private readonly chatTools: ChatToolsService,
@@ -268,11 +269,14 @@ export class McpController {
     private readonly helperTools: HelperToolsService,
     private readonly standingLeads: StandingLeadsService,
     private readonly decisionCards: DecisionCardsService,
+    private readonly plans: PlansService,
     // Whether a run used a person's own account, for its writes where others read (sharing/lib/shared-writes.ts).
     private readonly ownAccounts: OwnAccountUsesService,
     // The skill tools (contracts/skills.md, "Using a skill"), and Settings › Skills for whether agents change skills.
     private readonly skillTools: SkillToolsService,
     private readonly skillSettings: SkillsService,
+    // web_search and web_fetch through the web service (contracts/web-tools.md).
+    private readonly webTools: WebToolsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -292,7 +296,13 @@ export class McpController {
     const actor = await this.authenticate(res, req);
     await this.checkPath(req, actor);
     const key = actor.apiKey!;
-    const body: unknown = req.body;
+    // Read as bytes (mcp/lib/mcp-body.ts), parsed only now that the caller is known.
+    const parsed = parseMcpBody(req.body);
+    if ('invalid' in parsed) {
+      res.status(400).json(jsonRpcError(-32700, 'Parse error: the request body is not JSON.'));
+      return;
+    }
+    const body: unknown = parsed.body;
     const ttl = sessionTtl(actor);
 
     let session: McpSession | null = null;
@@ -354,7 +364,12 @@ export class McpController {
     const plan = once(async () => (run ? this.standingLeads.planOf(await run()) : null));
     // A local session (a connection or a key, outside any run) follows its person's rules too.
     const era = clientEra(req, body);
-    const local = !run && usesTools(body) ? await this.localFor(actor, agent, era, meta, hangUp.signal, helperCaller ? this.helperTools.callRules(helperCaller) : undefined) : null;
+    // generate_image over a file that's there follows the stricter of its own rule and write_file's (contracts/model-routing.md, "Images").
+    const imageRules: CallRules = async (tool, args, rules) => (tool === 'generate_image' ? this.imageOverwriteRule(() => this.files(actor, agent, team, run), args, rules) : null);
+    const local =
+      !run && usesTools(body)
+        ? await this.localFor(actor, agent, era, meta, hangUp.signal, composeCallRules(helperCaller ? this.helperTools.callRules(helperCaller) : null, imageRules))
+        : null;
     // A local session's wait_for_helpers holds as check_approval does: the shorter of 540 seconds and its client's tool timeout less 10.
     const waitSeconds = localHoldSeconds(actor.connection ? actor.connection.agent.id : null, !actor.connection, WAIT_HOLD_SECONDS);
     // Calls of this request its person allowed on their cards, by their arguments: a plan helper's start needs its person's own yes.
@@ -362,12 +377,9 @@ export class McpController {
     const helpers: HelperToolset | undefined = helperCaller
       ? ((await this.helperTools.for(helperCaller, { holdSeconds: waitSeconds, signal: hangUp.signal, answeredFor: (args) => answered.get(args) ?? null })) ?? undefined)
       : undefined;
-    const gate =
-      run && usesTools(body)
-        ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan, run), (_tool, args, by) =>
-            answered.set(args, by),
-          )
-        : (local?.gate ?? undefined);
+    // A run's per-call rules: its gate's, and generate_image's design step's (it adds to a design as design_add_asset would).
+    const runRules = run && usesTools(body) ? this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan, run, imageRules) : null;
+    const gate = run && runRules ? await this.gateFor(await run(), hangUp.signal, runRules, (_tool, args, by) => answered.set(args, by)) : (local?.gate ?? undefined);
     // Decision cards, for runs that work for their person in a conversation: never a fix run, nor one kept to one folder.
     const asks = run && usesTools(body) ? ((record: Run) => record.kind !== 'fix' && !record.writeScope)(await run()) : false;
     // An Off tool isn't listed; a call to one anyway gets a plain answer.
@@ -397,6 +409,22 @@ export class McpController {
     const memoryOn = usesTools(body) && listsOrCalls(body, MEMORY_TOOL_NAMES) ? await this.memoryTools.listed(key.workspaceId) : false;
     // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
     const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
+    // The web service that serves the web tools (contracts/web-tools.md, "Which web service"): read only for a request
+    // that lists or calls them, so another tool's call costs nothing more. None: the tools aren't listed.
+    const webBackend = usesTools(body) && listsOrCalls(body, WEB_TOOL_NAMES) ? await this.webTools.backend() : null;
+    // The design tools' context for this request: the same storage token as the file tools, so a task run reaches its team only.
+    const designOpen = this.designTools.for({
+      actor,
+      agent,
+      workspaceId: actor.apiKey!.workspaceId,
+      storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
+      writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+      writeGuard: async () => this.helperWrites(run),
+      links,
+    });
+    // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
+    // Read only for a request that lists or calls it, so another tool's call costs nothing more.
+    const imagesOn = usesTools(body) && listsOrCalls(body, IMAGE_TOOL_NAMES) ? await this.imageTools.listed(key.workspaceId, run ? (await run()).model : null).catch(() => false) : false;
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
       () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
@@ -434,16 +462,8 @@ export class McpController {
           writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
           writeGuard: async () => this.helperWrites(run),
         }),
-      // The design tools (contracts/design.md): the same storage token as the file tools, so a task run reaches its team only.
-      this.designTools.for({
-        actor,
-        agent,
-        workspaceId: actor.apiKey!.workspaceId,
-        storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
-        writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
-        writeGuard: async () => this.helperWrites(run),
-        links,
-      }),
+      // The design tools (contracts/design.md).
+      designOpen,
       // design_bind_data and design_unbind: the design tools' access, and a task run's sources are its team folder's only.
       () =>
         this.designDataTools.for({
@@ -483,6 +503,8 @@ export class McpController {
             run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('run_plugin_api', local.rules, false) : 'allowed',
           // In Ask before changes and Accept edits, drafts and organizing ask too, as every change did before Auto.
           strict: async () => this.runCache.isStrict(actor.apiKey!.workspaceId, run ? (await run()).mode : (actor.connection?.mode ?? DEFAULT_RUN_MODE)),
+          // A run that plans first keeps its plugin reads, but its writes wait for its plan (contracts/agent-runs.md, "Plan first").
+          planning: async () => (run ? (await run()).planStatus === 'planning' : false),
           held: run
             ? async () => {
                 const record = await run();
@@ -536,6 +558,43 @@ export class McpController {
               }),
             saves: skillSaves,
           },
+      // propose_plan, for every run token (contracts/agent-runs.md, "Plan first"); a run that doesn't plan first hears "Not in plan mode; go ahead."
+      run ? () => this.plans.for({ run, signal: hangUp.signal }) : undefined,
+      // web_search and web_fetch, for every caller, charged to the run (its limit and budgets) or to the caller's person.
+      webBackend
+        ? () =>
+            this.webTools.for(
+              { workspaceId: actor.apiKey!.workspaceId, userId: actor.userId, runId: run ? async () => (await run()).id : null, signal: hangUp.signal },
+              webBackend,
+            )
+        : undefined,
+      // generate_image: as the caller, with its file tools' files and its design tools' asset work; charged to the run or the person.
+      imagesOn
+        ? () =>
+            this.imageTools.for({
+              actor,
+              workspaceId: actor.apiKey!.workspaceId,
+              run,
+              files: once(() => this.files(actor, agent, team, run, links, plan)),
+              design: {
+                open: designOpen,
+                // design_add_asset's rule, through the run's per-call checks as its gate makes them, decides whether the image goes
+                // into the design too. A card its person answered for this call already named the design (approval-text.ts) and
+                // said who'd see it (shared-writes.ts): it isn't asked again.
+                rule: async (path, call) => {
+                  if (run && runRules) {
+                    const rules = await this.runCache.rulesFor(await run());
+                    return ruleOfCall('design_add_asset', false, rules, await runRules('design_add_asset', { path }, rules), answered.has(call));
+                  }
+                  return { rule: local ? ruleForTool('design_add_asset', local.rules, false) : 'allowed' };
+                },
+              },
+              // An image saveTo couldn't take is kept in the run's own place only when saving there wouldn't ask first.
+              ...(run ? { ownAsks: async () => (await this.ownAccountWrite(await run(), 'generate_image', {}))?.details ?? null } : {}),
+              ...(run ? { notice: (notice: ActionDone) => void run().then((record) => this.runCache.actionDone(record.id, notice)) } : {}),
+              signal: hangUp.signal,
+            })
+        : undefined,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
@@ -607,6 +666,10 @@ export class McpController {
         if (outcome.status === 'gone') return { isError: true, content: [{ type: 'text', text: 'The wait was ended before anyone answered.' }] };
         return { isError: true, content: [{ type: 'text', text: `Nobody answered the card in time, so ${card.tool} did not run.` }] };
       }
+      if (card.notKept) {
+        // Too large to keep for check_approval (MAX_KEPT_CALL_BYTES): it runs as itself, called again.
+        return { isError: true, content: [{ type: 'text', text: `That ${card.tool} call was too large for Otterflo to keep, so check_approval can't run it. Call ${card.tool} again as it was: the person's answer to a new card lets it through.` }] };
+      }
       if (!card.callDigest || card.callDigest !== callDigest(card.tool, card.args)) {
         return { isError: true, content: [{ type: 'text', text: `The call that card was for can't be run any more. Call ${card.tool} again to ask again.` }] };
       }
@@ -668,9 +731,12 @@ export class McpController {
     callRules?: CallRules,
     onAnswered?: (tool: string, args: Record<string, unknown>, answered: { by: string; approvalId: string }) => void,
   ): Promise<ToolGate> {
+    // A run that plans first lists the tools it gets once its plan is approved, and the gate refuses the ones that change things meanwhile (contracts/agent-runs.md, "Plan first").
+    const planning = run.planStatus === 'planning';
     return new RunToolGate({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
-      rules: await this.runCache.rulesFor(run),
+      rules: await this.runCache.rulesFor(planning ? ({ ...run, planStatus: 'approved' } as Run) : run),
+      planning,
       approvals: this.approvals,
       signal,
       // open_pull_request runs from the run's own task's or chat's branch, and comment_on_pull_request on
@@ -688,7 +754,7 @@ export class McpController {
    * without asking unless it is Off, in a chat that isn't shared (contracts/agent-swarms.md,
    * "Approvals", "Asking the person", "A lead that stays").
    */
-  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>): CallRules {
+  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>, imageRules?: CallRules): CallRules {
     return async (tool, args, rules): Promise<CallRule | null> => {
       if (tool === 'ask_to_merge') return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
       // Its own chat's plan file only (keyed by the chat's id), and only for that chat's lead while the chat isn't shared;
@@ -699,13 +765,26 @@ export class McpController {
           return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
         }
       }
-      const helper = helperRules ? await helperRules(tool, args, rules) : null;
+      const helper = (helperRules ? await helperRules(tool, args, rules) : null) ?? (imageRules ? await imageRules(tool, args, rules) : null);
       if (helper?.refusal) return helper;
       const own = await this.ownAccountWrite(await run(), tool, args);
       if (!own) return helper;
       // It asks, whatever its rule (Off still holds), with a card that says why; a helper start keeps its own card's parts.
       return { ...helper, alwaysAsk: true, card: helper?.card ? { ...helper.card, details: own.details } : own };
     };
+  }
+
+  /**
+   * generate_image saving over a file that's there makes a new version of someone's file: it follows the
+   * stricter of its own rule and write_file's. Null when saveTo names no file that is there (a path the caller
+   * can't read writes nothing: the tool refuses it).
+   */
+  private async imageOverwriteRule(files: () => Promise<WorkspaceFiles>, args: Record<string, unknown>, rules: Record<string, ToolRuleValue>): Promise<CallRule | null> {
+    const saveTo = typeof args.saveTo === 'string' && args.saveTo.trim() ? args.saveTo.trim() : null;
+    if (!saveTo) return null;
+    const node = await (await files()).nodeAt(saveTo).catch(() => null);
+    if (node?.kind !== 'file') return null;
+    return { rule: stricterRule(ruleForTool('generate_image', rules, false), ruleForTool('write_file', rules, false)) };
   }
 
   /**
@@ -864,6 +943,8 @@ export class McpController {
       : new WorkspaceFiles(session);
     // Files' and folders' pages in the app, as `url` in listings, reads and writes.
     if (links) files.links = links;
+    // Base64 transfers run a few at a time for each key, a run's token being its own (file-bytes.ts).
+    files.transferKey = actor.apiKey!.id;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
     if (record) files.seesImages = seesImages(record.model);
     // A run's restore says so in the run, with Undo ("Done · Undo", contracts/agent-runs.md, "Events").
@@ -895,9 +976,12 @@ export class McpController {
       return planned && isPlanPath(path, planned) ? planned : null;
     };
     const read = files.readFile.bind(files);
+    const readBase64 = files.readBase64.bind(files);
     const write = files.writeFile.bind(files);
     const versions = files.listVersions.bind(files);
     files.readFile = async (input) => ((await planAt(input.path)) ? (await mine()).readFile(input) : read(input));
+    // read_file as base64 reads the plan where read_file does (fetch_file, contracts/builtin-agent.md).
+    files.readBase64 = async (input) => ((await planAt(input.path)) ? (await mine()).readBase64(input) : readBase64(input));
     files.listVersions = async (input) => ((await planAt(input.path)) ? (await mine()).listVersions(input) : versions(input));
     files.writeFile = async (input) => {
       const path = await planAt(input.path);

@@ -8,7 +8,17 @@ export type ActionUndo =
   | { kind: 'delete'; nodeId: string }
   | { kind: 'instructions'; scope: 'workspace'; version: number };
 
-export type ActionTool = 'restore_version' | 'create_task' | 'update_task' | 'update_instructions';
+export type ActionTool = 'restore_version' | 'create_task' | 'update_task' | 'update_instructions' | 'generate_image';
+
+/** The image a generate_image line shows a preview of (contracts/model-routing.md, "Images"). */
+export interface ActionImage {
+  nodeId: string;
+  mediaType: string;
+  /** Bytes. */
+  size: number;
+  width: number | null;
+  height: number | null;
+}
 
 /** `action.done`'s data. `text` is one plain line, ready to show. */
 export interface ActionDone {
@@ -18,6 +28,8 @@ export interface ActionDone {
   path: string | null;
   /** Null when nothing can take it back (a first version, say). */
   undo: ActionUndo | null;
+  /** generate_image's: the image made, for its preview. */
+  image?: ActionImage;
 }
 
 /** Hears a change a run's tool made: the run's events get it as `action.done`. */
@@ -89,7 +101,17 @@ export function instructionsNotice(
   };
 }
 
-const ACTION_TOOLS: readonly string[] = ['restore_version', 'create_task', 'update_task', 'update_instructions'];
+/**
+ * "Generated hero.png", undone by deleting the file it made, or by restoring the version it
+ * replaced at a path that held one (saveTo). An image in the chat's own files has no Undo: the
+ * workspace's file actions don't reach a chat's private root.
+ */
+export function generatedImageNotice(saved: { path: string; nodeId: string; created: boolean; before: number | null; chatFiles: boolean; image: Omit<ActionImage, 'nodeId'> }): ActionDone {
+  const undo: ActionUndo | null = saved.chatFiles ? null : saved.created ? { kind: 'delete', nodeId: saved.nodeId } : saved.before ? { kind: 'restore', nodeId: saved.nodeId, version: saved.before } : null;
+  return { tool: 'generate_image', text: `Generated ${fileName(saved.path)}`, path: saved.path, undo, image: { nodeId: saved.nodeId, ...saved.image } };
+}
+
+const ACTION_TOOLS: readonly string[] = ['restore_version', 'create_task', 'update_task', 'update_instructions', 'generate_image'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function cleanUndo(value: unknown): ActionUndo | null {
@@ -103,11 +125,25 @@ function cleanUndo(value: unknown): ActionUndo | null {
   return null;
 }
 
+const side = (value: unknown): number | null => (Number.isInteger(value) && (value as number) > 0 && (value as number) <= 100_000 ? (value as number) : null);
+
+/** A generate_image line's image as stored: an image's node, its media type and size, or nothing. */
+function cleanImage(value: unknown): ActionImage | null {
+  if (!value || typeof value !== 'object') return null;
+  const image = value as Record<string, unknown>;
+  if (typeof image.nodeId !== 'string' || !UUID.test(image.nodeId)) return null;
+  if (typeof image.mediaType !== 'string' || !/^image\/(png|jpeg|webp)$/.test(image.mediaType)) return null;
+  const size = Number.isInteger(image.size) && (image.size as number) >= 0 ? (image.size as number) : null;
+  if (size === null) return null;
+  return { nodeId: image.nodeId, mediaType: image.mediaType, size, width: side(image.width), height: side(image.height) };
+}
+
 /** `action.done`'s data as stored: its known fields only, or null when it isn't one. */
 export function cleanActionDone(data: Record<string, unknown>): ActionDone | null {
   if (typeof data.tool !== 'string' || !ACTION_TOOLS.includes(data.tool)) return null;
   const text = typeof data.text === 'string' ? data.text.trim().slice(0, 300) : '';
   if (!text) return null;
   const path = typeof data.path === 'string' && data.path.startsWith('/') ? data.path.slice(0, 4096) : null;
-  return { tool: data.tool as ActionTool, text, path, undo: cleanUndo(data.undo) };
+  const image = data.tool === 'generate_image' ? cleanImage(data.image) : null;
+  return { tool: data.tool as ActionTool, text, path, undo: cleanUndo(data.undo), ...(image ? { image } : {}) };
 }

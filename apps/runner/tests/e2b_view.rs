@@ -527,6 +527,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
             },
             mcp_servers: Vec::new(),
             rules: otterflo_runner::rules::Rules::new(),
+            live_rules: None,
             files: Some(HarnessFiles {
                 storage_url: storage_url.clone(),
                 folder: folder.clone(),
@@ -542,6 +543,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
             session: None,
             images: Vec::new(),
             swarm: None,
+            inbox: None,
         };
         let mounting = Instant::now();
         let mounted = workspace_view::mount(sandbox_dyn.clone(), view, "opencode", &harness_run)

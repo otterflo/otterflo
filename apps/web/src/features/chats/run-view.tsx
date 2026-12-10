@@ -49,10 +49,12 @@ import type { ApprovalDecision } from "./run-types";
 import { useNow } from "./use-now";
 import { useRun, useRunsStore } from "./use-runs";
 import { PlanLine, WorkLineView } from "./work-line";
-import { planText, runPieces, runStatusLine } from "./work-lines";
+import { planText, runPieces, runStatusLine, type RunPiece } from "./work-lines";
+import { SentInRun } from "./sent-while-working";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
 import { DoneLine } from "@/features/runs/done-line";
+import { RoutedLine } from "./routed-line";
 import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
 import { startPieceIndex } from "@/features/swarms/reports";
@@ -92,6 +94,10 @@ export interface RunViewProps {
   state?: RunState;
   /** Reports of the agents it started, posted in the chat (features/swarms/reports.ts): its agents card folds them. */
   reports?: readonly Message[];
+  /** People's messages it got while it worked (./run-messages.ts), oldest first. */
+  sent?: readonly Message[];
+  /** Opens a message's attached file. */
+  openFile?: (nodeId: string) => void;
 }
 
 export function RunView({
@@ -108,6 +114,8 @@ export function RunView({
   onStartElsewhere,
   state,
   reports,
+  sent = [],
+  openFile = () => undefined,
 }: RunViewProps) {
   const read = useRun(runId, { follow: live, enabled: !state });
   const run = state ?? read;
@@ -175,9 +183,10 @@ export function RunView({
       </span>
     ) : null;
 
-  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
+  // `cancel`: a plan card's Cancel, which ends the run (./plan-card.tsx).
+  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) => {
     store
-      .decide(runId, approvalId, decision, { message, inputs, by: { userId: viewerId, name: "" } })
+      .decide(runId, approvalId, decision, { message, inputs, cancel: options?.cancel, by: { userId: viewerId, name: "" } })
       .then(() => onDenyingChange(null))
       .catch((error: unknown) => toast.error("Couldn't answer", { description: errorText(error) }));
   };
@@ -198,7 +207,8 @@ export function RunView({
   const pieces = loaded ? runPieces(run) : [];
   const planAt = pieces.findLastIndex((piece) => piece.kind === "work");
   const firstWork = pieces.find((piece) => piece.kind === "work")?.key;
-  const plan = run.plan?.length ? <PlanLine key="plan" entries={run.plan} /> : null;
+  // The checklist opens while the agent works, so people follow it item by item (contracts/builtin-agent.md, "Checklist").
+  const plan = run.plan?.length ? <PlanLine key="plan" entries={run.plan} defaultOpen={active} /> : null;
   // The agents it started (features/swarms), live: after the line that started them, else last.
   const agentsAt = startPieceIndex(pieces);
   const agents = <ChatAgentsCard key="agents" run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} reports={reports} />;
@@ -223,6 +233,12 @@ export function RunView({
             }
             // What it did on its own that can be undone: Undo is for the person it works for, as cards are.
             if (piece.kind === "done") return <DoneLine key={piece.key} action={piece.action} canUndo={forViewer} />;
+            // A person's message it got while it worked, where it came in (./run-messages.ts).
+            if (piece.kind === "message") {
+              const message = sent.find((item) => item.id === piece.block.messageId) ?? null;
+              return <SentInRun key={piece.key} block={piece.block} message={message} shared={shared} onOpen={openFile} />;
+            }
+            if (piece.kind === "routed") return <RoutedLine key={piece.key} text={piece.text} />;
             const approval = run.approvals[piece.approvalId];
             if (!approval) return null;
             return (
@@ -235,21 +251,29 @@ export function RunView({
                 viewerId={viewerId}
                 denying={denyingId === approval.id}
                 onDenyingChange={(denying) => onDenyingChange(denying ? approval.id : null)}
-                onDecide={(decision, message, inputs) => decide(approval.id, decision, message, inputs)}
+                onDecide={(decision, message, inputs, options) => decide(approval.id, decision, message, inputs, options)}
                 onStop={active ? stop : undefined}
               />
             );
           })}
         </>
       ) : (
-        replies.map((reply) =>
-            reply.hidden ? (
+        byTime([...replies, ...sent]).map((reply) =>
+            reply.role === "user" ? (
+              <SentInRun key={reply.id} block={{ text: reply.content, author: null }} message={reply} shared={shared} onOpen={openFile} />
+            ) : reply.hidden ? (
               <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} plugins={reply.plugins} />
             ) : (
               <ChatMarkdown key={reply.id} text={reply.content} />
             ),
           )
       )}
+      {/* Messages it got whose events don't say where (an older server, or events still loading). */}
+      {loaded
+        ? unplacedSent(sent, pieces).map((message) => (
+            <SentInRun key={message.id} block={{ text: message.content, author: null }} message={message} shared={shared} onOpen={openFile} />
+          ))
+        : null}
 
       {agentsAt === -1 ? agents : null}
 
@@ -382,7 +406,7 @@ function ApprovalBlock({
   viewerId: string;
   denying: boolean;
   onDenyingChange: (denying: boolean) => void;
-  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
+  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) => void;
   /** Stops the run (a hidden card that waits for the reader offers Stop). */
   onStop?: () => void;
 }) {
@@ -644,4 +668,15 @@ function HiddenRun({ run, agentName, personName }: { run: RunState; agentName: s
       />
     </RunList>
   );
+}
+
+/** Messages oldest first, as the chat has them. */
+function byTime(messages: readonly Message[]): Message[] {
+  return [...messages].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
+/** The messages a run got that none of its pieces places. */
+function unplacedSent(sent: readonly Message[], pieces: readonly RunPiece[]): Message[] {
+  const placed = new Set(pieces.flatMap((piece) => (piece.kind === "message" ? [piece.block.messageId] : [])));
+  return sent.filter((message) => !placed.has(message.id));
 }

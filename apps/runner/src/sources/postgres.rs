@@ -870,10 +870,18 @@ mod tests {
                 )
             );
         }
-        // A public address passes, and with private sources on, any host does, as it was typed.
+        // A public address passes (the documentation networks aren't on the internet, so not
+        // them), and with private sources on, any host does, as it was typed.
         assert_eq!(
-            off.address(&connection("203.0.113.10")).await.unwrap(),
-            "203.0.113.10"
+            off.address(&connection("203.0.113.10"))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unreachable
+        );
+        assert_eq!(
+            off.address(&connection("93.184.215.10")).await.unwrap(),
+            "93.184.215.10"
         );
         assert_eq!(
             Postgres::new(true)

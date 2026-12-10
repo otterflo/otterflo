@@ -136,13 +136,13 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
   it('groups the tools for the agent rules page, and takes only Allowed or Off for webfetch', async () => {
     const path = `/v1/workspaces/${ws}/tool-rules`;
     const tools = (await alex.agent.get(path).expect(200)).body.tools as Json[];
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'images', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.find((tool) => tool.tool === 'webfetch')).toEqual({
       tool: 'webfetch',
-      title: 'Fetch web pages',
+      title: 'Sandbox internet access',
       source: 'sandbox',
       readOnly: false,
-      group: { id: 'web', title: 'Fetch web pages' },
+      group: { id: 'web', title: 'Search and read the web' },
       default: 'off',
       takes: ['allowed', 'off'],
     });
@@ -150,7 +150,9 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     expect(tools.find((tool) => tool.tool === 'shell')).toMatchObject({ default: 'allowed', takes: ['allowed', 'ask', 'off'] });
     expect(tools.find((tool) => tool.tool === 'git_force_push')).toMatchObject({ group: { id: 'git' }, default: 'ask', takes: ['allowed', 'ask', 'off'] });
     expect(tools.find((tool) => tool.tool === 'read_file')).toMatchObject({ default: 'allowed' });
-    expect((await alex.agent.get(path).expect(200)).body.defaults).toMatch(/^Changes that can be undone are allowed: .*Fetching web pages is off\. Deleting a chat, merging, .* ask\. On a person's Mac, commands and edits outside the drive ask\.$/);
+    // The web tools (contracts/web-tools.md) sit in the same group, and run by default.
+    expect(tools.filter((tool) => tool.group.id === 'web').map((tool) => [tool.tool, tool.default])).toEqual([['webfetch', 'off'], ['web_search', 'allowed'], ['web_fetch', 'allowed']]);
+    expect((await alex.agent.get(path).expect(200)).body.defaults).toMatch(/^Changes that can be undone are allowed: .*Searching and reading the web runs; a sandbox's own internet access is off\. Deleting a chat, merging, .* ask\. On a person's Mac, commands and edits outside the drive ask\.$/);
     expect(tools.filter((tool) => tool.group.id === 'read').map((tool) => tool.tool)).toEqual([
       'list_files', 'read_file', 'search_files', 'list_versions', 'search', 'grep_files', 'workspace_map', 'describe_folder', 'list_tasks', 'get_task', 'next_task', 'get_instructions', 'read', 'glob', 'grep', 'skill',
       'list_comments',

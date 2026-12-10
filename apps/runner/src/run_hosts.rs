@@ -254,7 +254,6 @@ const PASSED: [&str; 5] = [
     "last-event-id",
 ];
 const RETURNED: [&str; 3] = ["content-type", "mcp-session-id", "cache-control"];
-const MAX_MCP_BYTES: usize = 20 * 1024 * 1024;
 
 impl McpRelay {
     /// `api_url`: the API as this runner reaches it (`API_INTERNAL_URL`).
@@ -328,10 +327,12 @@ impl crate::proxy::McpRelay for McpRelay {
                 upstream = upstream.header(name, value.clone());
             }
         }
-        let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_MCP_BYTES).await else {
+        let Ok(body) =
+            axum::body::to_bytes(request.into_body(), crate::proxy::MAX_MCP_CALL_BYTES).await
+        else {
             return mcp_refused(
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "This MCP call is larger than 20 MiB.",
+                &crate::proxy::mcp_call_too_large(),
             );
         };
         let answer = match upstream.body(body).send().await {

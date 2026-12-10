@@ -9,6 +9,7 @@ import { SHARED_WITH_YOU_NOTE } from '../../person-shares/lib/person-shares.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { sentSignedIn } from '../../chats/lib/queued-messages.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -65,13 +66,17 @@ import type { StoredRunEvent } from '../lib/run-events.js';
 import { REPLAY_PAGE } from '../lib/run-events.stream.js';
 import { type RunEndedListener, RunHooks } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
-import { RunStreamsService } from './run-streams.service.js';
+import { type RunMessageControl, RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
 import { RunCascades, type StopKind } from './run-cascades.js';
 import { RunFields } from './run-fields.js';
-import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
-import { cappedMode, macRules, modeRank, runRules } from '../lib/run-modes.js';
+import { type ContextRouting, RunRoutingService } from './run-routing.service.js';
+import { DEFAULT_EFFORT, type Effort, resolveEffort } from '../lib/effort.js';
+import { autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
+import { ruleForTool, webToolRules } from '../../tool-rules/lib/tool-catalog.js';
+import { cappedMode, macRules, modeRank, planningRules, runRules } from '../lib/run-modes.js';
+import { PLAN_FIRST_NOTE, PLAN_FIRST_NOT_HERE, PLAN_TOOL, planFirstRefusedAt } from '../../plans/lib/plan-words.js';
 import type { ActionDone } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
 import {
@@ -84,6 +89,7 @@ import {
   RUN_STATUSES,
   type RunBudget,
   type RunKind,
+  type PlanStatus,
   type RunMode,
   type RunModel,
   type RunSandbox,
@@ -104,7 +110,7 @@ import { RunnerTargetsService } from '../../runners/services/runner-targets.serv
 import { type PlacementRecord, RunLocationsService } from '../../run-locations/services/run-locations.service.js';
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
-import { macAccountsOf, macPlanFor } from '../../runners/lib/runner-types.js';
+import { macAccountsOf, macPlanFor, servesOf } from '../../runners/lib/runner-types.js';
 import { type SessionRef, SessionsService } from '../../sessions/services/sessions.service.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { WorkspaceMapService } from '../../workspace-map/services/workspace-map.service.js';
@@ -139,6 +145,8 @@ export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   create_routine: 'off',
   update_routine: 'off',
   webfetch: 'off',
+  web_search: 'off',
+  web_fetch: 'off',
 };
 
 /**
@@ -174,8 +182,16 @@ export interface StartRunInput {
   instruction: string;
   /** An agent id (`otterflo`, `opencode`). Default: the workspace's default agent, else `otterflo`. */
   agent?: string | null;
-  /** Default: the workspace's default model. */
+  /**
+   * Default: the workspace's default model, or Auto when an owner or admin made it the default for
+   * the built-in agent. `{ provider: "auto", id: "auto" }`: Auto (contracts/model-routing.md).
+   */
   model?: RunModel | null;
+  /**
+   * How hard the agent works (contracts/model-routing.md, "Effort"): the start's, or a chat's last.
+   * Default: the person's own default, else the workspace's, else medium.
+   */
+  effort?: Effort | null;
   /** Merged over the workspace's default budget. */
   budget?: Partial<RunBudget> | null;
   chatId?: string | null;
@@ -183,8 +199,14 @@ export interface StartRunInput {
   messageId?: string | null;
   /** The readable task ID (`MKT-12`). */
   taskId?: string | null;
-  /** Default: Ask before changes. */
+  /** Default: Auto, lowered to the workspace's `maxRunMode`. With `planFirst`, the mode once its plan is approved. */
   mode?: RunMode | null;
+  /**
+   * Plan first (contracts/agent-runs.md, "Plan first"): the run changes nothing until its person
+   * approves a plan it proposes with `propose_plan`, then works in `mode`. Not on a person's Mac,
+   * server or cloud machine, whose agents apply the rules themselves.
+   */
+  planFirst?: boolean;
   /**
    * Where the agent runs: a sandbox kind (default `docker`; the built-in agent takes none), or a
    * remote runner, `runner:<id>`, which every agent may take (contracts/remote-runners.md).
@@ -231,8 +253,11 @@ export type PreparedRun = Pick<
   | 'taskId'
   | 'agent'
   | 'model'
+  | 'effort'
+  | 'routing'
   | 'budget'
   | 'mode'
+  | 'planStatus'
   | 'sandbox'
   | 'instruction'
   | 'startedBy'
@@ -279,6 +304,13 @@ export interface RunContext {
   history: HistoryMessage[];
   /** `prices`: the workspace's prices for the provider's models the runner's table doesn't have. */
   model: ModelCredentials & { prices: CustomPrice[] };
+  /** How hard the person asked the agent to work (contracts/model-routing.md, "Effort"). */
+  effort: Effort;
+  /**
+   * Auto's routing table, each of its providers' credentials and the decision model
+   * (contracts/model-routing.md, "The routing table"), or null for a run on one model. Holds keys.
+   */
+  routing: ContextRouting | null;
   mcp: { url: string; token: string; expiresAt: Date };
   /**
    * The person's tool rules, with the run's mode on top and every sandbox tool's rule written out
@@ -286,6 +318,12 @@ export interface RunContext {
    * is the rule for edits outside the drive and the conversation's worktree (macRules).
    */
   rules: Record<string, ToolRuleValue>;
+  /**
+   * A run that plans first and is still planning (contracts/agent-runs.md, "Plan first"): `rules`
+   * have every change tool Off, and `plan.rules` are the rules once a person approves its plan.
+   * Null otherwise. The API sends the new rules with a `rules` control when the plan is approved.
+   */
+  plan: { status: 'planning'; rules: Record<string, ToolRuleValue> } | null;
   /** A person's Mac only: the rule for edits inside the drive or the conversation's own worktree (macRules). */
   driveEdits?: ToolRuleValue;
   budget: RunBudget;
@@ -328,6 +366,12 @@ export interface RunContext {
    * `turn-ended` when each of its agent's prompts ends.
    */
   swarm: RunContextExtras['swarm'];
+  /**
+   * The run's messages its agent doesn't have yet (contracts/agent-runs.md, "Messages while a run
+   * works"): sent before a runner held the run, or before a lead woke. The runner starts its inbox
+   * with them; the `message` controls that follow carry the same ids.
+   */
+  messages: RunMessageControl[];
 }
 
 /** A file attached to the run's chat message, as the run's context carries it. */
@@ -410,6 +454,8 @@ export class RunsService {
     private readonly cascades: RunCascades,
     // A Run's `helper`, `swarm` and `helpersWait` (contracts/agent-swarms.md, "Run"): the swarms module fills them.
     private readonly fields: RunFields,
+    // Auto's routing tables (contracts/model-routing.md).
+    private readonly routing: RunRoutingService,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -418,6 +464,12 @@ export class RunsService {
     this.remoteMcpUrl = `${env.API_PUBLIC_URL}/v1/runner/mcp`;
     this.remoteStorageUrl = env.STORAGE_PUBLIC_URL;
     this.approvalTimeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
+  }
+
+  /** A person's own default effort (their account settings), or null. */
+  private async personEffort(userId: string): Promise<string | null> {
+    const rows: Array<{ default_effort: string | null }> = await this.dataSource.query(`SELECT "default_effort" FROM "user_settings" WHERE "user_id" = $1`, [userId]);
+    return rows[0]?.default_effort ?? null;
   }
 
   /**
@@ -450,8 +502,11 @@ export class RunsService {
     await this.suspensions.refuse(start.workspaceId);
     const settings = await this.settings.resolved(start.workspaceId);
     const agentId = start.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
+    // Plan first, refused before anything is looked up where its agent would apply the rules itself; `auto` never
+    // places it there (contracts/agent-runs.md, "Plan first").
+    if (start.planFirst && planFirstRefusedAt(start.where)) throw invalid(PLAN_FIRST_NOT_HERE);
     // `auto` walks the person's run order (or the workspace's otterfloStarts); `cloud` is these runners (contracts/run-locations.md).
-    const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine });
+    const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine, planFirst: !!start.planFirst });
     const input: StartRunInput = { ...start, where: placed.where as RunWhere | null };
     // A run sent to a remote runner: only owners and admins may send one, and the runner must be
     // able to run it (contracts/remote-runners.md, "Where a run goes"). For a routine's firing, the
@@ -478,6 +533,9 @@ export class RunsService {
           ? await this.runnerTargets.requireAgent(runner, agentId)
           : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
+    // Auto is the built-in agent's own (contracts/model-routing.md, "Auto").
+    const askedAuto = isAutoModel(input.model);
+    if (askedAuto && !agent.builtIn) throw invalid(autoOnlyMessage(agent.name));
     // The person's own cloud machine (contracts/agent-runs.md, "Which runs"): checks 1 to 6, in order.
     const machine = isMachineWhere(input.where)
       ? await this.machines.forRun(input.startedBy, input.workspaceId, agent, { routine: !!input.routine, planHelper: input.tree?.plan ?? null })
@@ -495,6 +553,9 @@ export class RunsService {
           'Pick a lower mode, or ask an owner or admin to allow it.',
       );
     }
+    // Plan first: the agents on a person's own Mac, server or cloud machine apply the rules there themselves, and
+    // can't switch them when the plan is approved (contracts/agent-runs.md, "Plan first").
+    if (input.planFirst && (macId || serverId || isMachineWhere(input.where))) throw invalid(PLAN_FIRST_NOT_HERE);
     const instruction = input.instruction.trim();
     if (!instruction) throw invalid('A run needs an instruction.');
     // Owners cap what one run of each role may spend (contracts/spend.md, "Role caps for one run").
@@ -510,7 +571,19 @@ export class RunsService {
     };
     // A Mac's or a server's agent uses the model the person's own CLI picks (Claude Code, Codex), and so does a cloud machine's Claude Code.
     const own = mac ?? server ?? machine;
-    const model = machine ? { ...machine.model } : own ? macModelFor(agent.harness) : input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    // Auto (contracts/model-routing.md): the built-in agent's router picks each request's model from
+    // a table built below. Asked for, or the workspace's default when the start names no model.
+    const auto = agent.builtIn && !own && !input.fast && (askedAuto || (!input.model && settings.defaultAuto));
+    // On Auto, the workspace's default model: the table's default, and what every check below goes by.
+    const model = machine
+      ? { ...machine.model }
+      : own
+        ? macModelFor(agent.harness)
+        : input.model && !askedAuto
+          ? { provider: input.model.provider, id: input.model.id }
+          : settings.defaultModel;
+    // Effort: the start's (or its chat's), else the person's own default, else the workspace's, else medium.
+    const effort = resolveEffort(input.effort, input.effort ? null : await this.personEffort(input.startedBy.userId), settings.defaultEffort);
     // A remote runner calls models with its own keys only: never the workspace's, never the deployment's.
     if (runner) await this.runnerTargets.requireModel(runner, input.workspaceId, model, !!agent.personalSignIn);
     // The deployment's included models (contracts/agent-runs.md): for verified people only, and capped (contracts/spend.md).
@@ -535,7 +608,30 @@ export class RunsService {
         : fastModelFor(model, settings.fastModel);
     // A fix run works on the fast model alone (contracts/agent-runs.md, "Fix with agent").
     const runModel = input.fast ? { provider: fast.provider, id: fast.id } : model;
-    const models = fast.id === runModel.id ? [runModel] : [runModel, fast];
+    // Auto's table: the models the workspace can use, at the run's effort (a remote runner's providers only).
+    const routing = auto
+      ? await this.routing.build(input.workspaceId, effort, runModel, {
+          fast,
+          cloud: onCloud,
+          ...(runner ? { serves: servesOf(runner.serves).models } : {}),
+        })
+      : null;
+    // Auto's default needs a price whenever the run spends money, with or without a monthly budget:
+    // a run whose cost can't be counted holds nothing for its routed calls (contracts/model-routing.md, "Spend").
+    if (routing && charge.money && !(await this.routing.priced(input.workspaceId, runModel, onCloud))) {
+      throw spendError(
+        'model_unpriced',
+        `Auto needs a price for ${runModel.id}, the workspace's default model, to keep a run's model calls inside its spending limit. ` +
+          'An owner or admin can set its price under model providers, or pick a model with a price as the default.',
+        400,
+        { provider: runModel.provider, model: runModel.id },
+      );
+    }
+    // Every model the run may call is priced in every budget that charges it, its routed ones too:
+    // effort raises what a call may cost, and the proxy holds each call at its own model's price.
+    const models = [runModel, fast, ...this.routing.models(routing)].filter(
+      (one, index, all) => all.findIndex((other) => other.provider === one.provider && other.id === one.id) === index,
+    );
     charge.floorCents = await this.ledger.checkStart(input.workspaceId, charge, models, onCloud ? await this.providers.cloudPricesFor() : [], { fundCalls: input.fundCalls });
     return {
       workspaceId: input.workspaceId,
@@ -545,8 +641,12 @@ export class RunsService {
       taskId: input.taskId ?? null,
       agent: { id: agent.id, name: agent.name, harness: agent.harness },
       model: runModel,
+      effort,
+      routing,
       budget,
       mode,
+      // A fix run is kept to one file and is the person's own ask: it never plans first.
+      planStatus: input.planFirst && input.kind !== 'fix' ? 'planning' : null,
       // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
       sandbox: mac
         ? { kind: 'mac', runnerId: mac.id, name: mac.name, plan: macPlanFor(agent.harness, macAccountsOf(mac.serves)) ?? undefined }
@@ -868,11 +968,19 @@ export class RunsService {
    * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once,
    * and so does a lead waiting for its helpers, which no runner holds. Stopping a lead stops the
    * agents it started too: `helpersStopping` says how many (contracts/agent-swarms.md, "Stopping").
+   * `handoff`: another run carries this one on (Finish in Otterflo cloud): its `run.stopped` says so,
+   * so the messages people sent it while it worked wait for that run (handOffMessages).
    */
-  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }, saveFirst?: { from: string }): Promise<{ helpersStopping: number }> {
+  async stop(
+    actor: Actor,
+    runId: string,
+    movedTo?: { where: string; name: string },
+    saveFirst?: { from: string },
+    options: { handoff?: boolean } = {},
+  ): Promise<{ helpersStopping: number }> {
     const { run } = await this.findForActor(actor, runId, 'stop');
     if (!isGoingStatus(run.status)) return { helpersStopping: 0 };
-    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
+    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst, undefined, options.handoff);
   }
 
   /**
@@ -964,6 +1072,7 @@ export class RunsService {
     suspended?: string,
     saveFirst?: { from: string },
     cascade?: 'lead_stopped' | 'lead_ended',
+    handoff?: boolean,
   ): Promise<{ helpersStopping: number }> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
     // (it may be starting it now), the stop goes to the runner, which ends the run. A lead waiting
@@ -971,7 +1080,7 @@ export class RunsService {
     const waiting = run.status === 'waiting_helpers';
     const stoppedHere = (run.status === 'queued' && (await this.stopQueued(run.id, by))) || (waiting && (await this.stopWaiting(run.id, by)));
     const reason = movedTo ? { reason: 'moved', movedTo } : suspended ? { reason: 'workspace_suspended' } : cascade ? { reason: cascade } : {};
-    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason });
+    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason, ...(handoff ? { handoff: true } : {}) });
     // The agents a lead started stop with it, pending ones included.
     const kind: StopKind = movedTo ? 'moved' : suspended ? 'suspended' : 'stopped';
     const helpersStopping = await this.cascades.stopped(run, by, kind);
@@ -1054,21 +1163,21 @@ export class RunsService {
       remote ? this.sessions.remoteRef(run) : this.sessions.refOf(run.sessionId),
     ]);
     // Otterflo Cloud's models: a token for this run from the cloud, and the gateway's address for
-    // its provider (contracts/cloud-services.md, "How a run uses it"). Never the server's key.
-    const runModel: ModelCredentials =
+    // its provider (contracts/cloud-services.md, "How a run uses it"). Never the server's key. On
+    // Auto, the token names every model of the run's table, and the gateway's address for each provider.
+    const cloudToken =
       model.providerId === CLOUD_PROVIDER_ID
-        ? {
-            ...model,
-            ...(await this.providers.cloud
-              .forRun(
-                { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
-                run.model,
-                fastModel,
-                rules.webfetch === 'allowed',
-              )
-              .then(({ apiKey, baseUrl }) => ({ apiKey, baseUrl }))),
-          }
-        : model;
+        ? await this.providers.cloud.forRun(
+            { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
+            run.model,
+            fastModel,
+            rules.webfetch === 'allowed',
+            machineId ? [] : this.routing.models(run.routing),
+          )
+        : null;
+    const runModel: ModelCredentials = cloudToken ? { ...model, apiKey: cloudToken.apiKey, baseUrl: cloudToken.baseUrl } : model;
+    // Auto's table with each provider's key, and the decision model (contracts/model-routing.md, "The routing table").
+    const routing = machineId ? null : await this.routing.contextFor(run, { remote, cloud: cloudToken ? { apiKey: cloudToken.apiKey, baseUrls: cloudToken.baseUrls } : null });
     // The inline workspace map (contracts/workspace-map.md): null when it can't be built, never a failed run.
     const workspaceMap = await this.workspaceMaps.forRun({
       runId: run.id,
@@ -1105,6 +1214,8 @@ export class RunsService {
       const shared: unknown[] = await this.runs.query(`SELECT 1 FROM "person_shares" WHERE "workspace_id" = $1 AND "user_id" = $2 LIMIT 1`, [run.workspaceId, run.startedBy]);
       if (shared.length) parts.notes.push(SHARED_WITH_YOU_NOTE);
     }
+    // Plan first: every agent reads how it goes (contracts/agent-runs.md, "Plan first"); propose_plan's description says it too.
+    if (run.planStatus === 'planning') parts.notes.push(PLAN_FIRST_NOTE);
     const extras = await this.contextParts.for(run, { remote });
     // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
     const fullHistory = await this.contextParts.history(run, history);
@@ -1117,10 +1228,15 @@ export class RunsService {
       attachments: attached,
       history: fullHistory,
       model: { ...runModel, prices },
+      // How hard to work, and on Auto its table (contracts/model-routing.md).
+      effort: run.effort ?? DEFAULT_EFFORT,
+      routing,
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
       // a remote runner's sandbox reaches the public relay path through its runner.
       mcp: { url: remote ? this.remoteMcpUrl : this.sandboxMcpUrl, token, expiresAt },
       ...macRules(run, rules),
+      // Plan first: the rules it gets once its plan is approved, so the runner sets up the agent for both (contracts/agent-runs.md, "Plan first").
+      plan: run.planStatus === 'planning' ? { status: 'planning', rules: await this.modeRulesFor(run) } : null,
       budget: run.budget,
       spend: spend?.money ? { borrow: true, sliceCents: SLICE_CENTS } : null,
       person: { userId: user.id, name: personName },
@@ -1136,7 +1252,92 @@ export class RunsService {
       // A cloud machine's run: never a secret that would take Claude Code off the person's plan.
       ...(machineId ? { secrets: machineSecrets(extras.secrets as Array<{ name: string }>), spend: null } : {}),
       machine: machineId ? { id: machineId } : null,
+      messages: await this.queuedMessages(run),
     };
+  }
+
+  /**
+   * A person's message sent while the run works, as its runner hears it (contracts/agent-runs.md,
+   * "Messages while a run works"): its words, then a line naming the files attached to it that the
+   * run's person can open, as a run's instruction names its own.
+   */
+  async messageForRunner(run: Run, message: ChatMessage): Promise<RunMessageControl> {
+    let paths: string[] = [];
+    if (message.attachments?.length) {
+      const user = await this.users.findOneBy({ id: run.startedBy });
+      if (user) {
+        const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
+        paths = (await this.attachedFiles(run, actor, message)).map((file) => file.path);
+      }
+    }
+    return {
+      messageId: message.id,
+      text: instructionOf(instructionParts({ ...run, instruction: message.content, posts: false }, paths)),
+      name: message.authorName,
+      delivery: message.delivery ?? 'follow_up',
+    };
+  }
+
+  /**
+   * Puts a person's message into a run at work: `message.queued` on its events, so everyone who
+   * reads the chat sees it waiting, then the `message` control for its runner. A runner that
+   * doesn't hold the run drops the control; the run's context, or its end, picks the message up.
+   */
+  async deliverMessage(run: Run, message: ChatMessage): Promise<void> {
+    const control = await this.messageForRunner(run, message);
+    await this.streams.appendEvent(run.id, 'message.queued', {
+      messageId: message.id,
+      delivery: control.delivery,
+      text: message.content,
+      author: { userId: message.authorUserId, name: message.authorName },
+    });
+    await this.streams.message(run.id, control);
+  }
+
+  /**
+   * A move carried a run on in another (contracts/agent-runs.md, "Messages while a run works"): the
+   * messages its person sent it while it worked, signed in, that it didn't get, go to the run that
+   * carries it on, under the chat's lock, with the `message` control again. `to` null: the move
+   * failed after the stop, so they stay in the chat as plain messages, as a stop leaves them. Held
+   * messages keep their turn either way.
+   */
+  async handOffMessages(from: Pick<Run, 'id' | 'chatId' | 'startedBy'>, to: string | null): Promise<void> {
+    if (!from.chatId) return;
+    const chatId = from.chatId;
+    const handed = await this.dataSource.transaction(async (tx) => {
+      await tx.query(`SELECT 1 FROM "chats" WHERE "id" = $1 FOR UPDATE`, [chatId]);
+      const queued = await tx.find(ChatMessage, { where: { chatId, runId: from.id, deliveryState: 'queued' }, order: { createdAt: 'ASC', id: 'ASC' } });
+      if (!to) {
+        for (const [index, message] of queued.entries()) {
+          await tx.query(
+            `UPDATE "chat_messages" SET "delivery_state" = NULL, "delivery" = NULL, "created_at" = now() + make_interval(secs => $1::double precision / 1000) WHERE "id" = $2`,
+            [index, message.id],
+          );
+        }
+        return [];
+      }
+      const mine = queued.filter((message) => message.authorUserId === from.startedBy && sentSignedIn(message));
+      if (mine.length) await tx.update(ChatMessage, { id: In(mine.map((message) => message.id)) }, { runId: to });
+      return mine.map((message) => Object.assign(message, { runId: to }));
+    });
+    const run = to && handed.length ? await this.runs.findOneBy({ id: to }) : null;
+    if (!run) return;
+    for (const message of handed) {
+      await this.deliverMessage(run, message).catch((error: unknown) => this.logger.warn(`Run ${run.id}: a handed-off message wasn't sent on: ${String(error)}`));
+    }
+  }
+
+  /** Its sender took a queued message back: `message.removed` on the run's events, and `drop_message` for its runner. */
+  async dropMessage(runId: string, messageId: string): Promise<void> {
+    await this.streams.appendEvent(runId, 'message.removed', { messageId });
+    await this.streams.dropMessage(runId, messageId);
+  }
+
+  /** The run's messages its agent doesn't have yet, oldest first, for its context. */
+  private async queuedMessages(run: Run): Promise<RunMessageControl[]> {
+    if (run.kind !== 'chat' || !run.chatId) return [];
+    const queued = await this.messages.find({ where: { chatId: run.chatId, runId: run.id, deliveryState: 'queued' }, order: { createdAt: 'ASC', id: 'ASC' }, take: 50 });
+    return Promise.all(queued.map((message) => this.messageForRunner(run, message)));
   }
 
   /**
@@ -1160,6 +1361,31 @@ export class RunsService {
    * server both use it, so they agree.
    */
   async rulesFor(
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & {
+      writeScope?: RunWriteScope | null;
+      runnerId?: string | null;
+      sandbox?: RunSandbox | null;
+      planStatus?: PlanStatus | null;
+    },
+  ): Promise<Record<string, ToolRuleValue>> {
+    const rules = await this.modeRulesFor(run);
+    // Plan first: every change tool is Off until a person approves the run's plan (contracts/agent-runs.md, "Plan first").
+    return run.planStatus === 'planning' ? planningRules(rules) : rules;
+  }
+
+  /**
+   * The rules a run works by once any plan of its is approved (contracts/agent-runs.md, "Plan
+   * first"): for a run still planning, the rules it gets on approval, as what it is told about its
+   * access describes them; for any other run, its rules now.
+   */
+  rulesOnceApproved(
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
+  ): Promise<Record<string, ToolRuleValue>> {
+    return this.modeRulesFor(run);
+  }
+
+  /** The rules a run follows once it isn't planning: its mode's, capped, kept to its scope. */
+  private async modeRulesFor(
     run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
   ): Promise<Record<string, ToolRuleValue>> {
     const [rules, cap, egress] = await Promise.all([
@@ -1170,7 +1396,8 @@ export class RunsService {
     ]);
     // The mode, webfetch settled (Allowed or Off, never Ask), and every sandbox tool's rule written
     // out for where the run works: a person's Mac asks before commands, a sandbox doesn't.
-    const settled = runRules(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules, run.sandbox?.kind === 'mac' ? 'mac' : 'sandbox');
+    // A stored webfetch rule of Off turns the web tools Off too (contracts/web-tools.md, "Rules"); egress doesn't.
+    const settled = { ...runRules(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules, run.sandbox?.kind === 'mac' ? 'mac' : 'sandbox'), ...webToolRules(rules) };
     const reach = egress ? settled : { ...settled, webfetch: 'off' as ToolRuleValue };
     // A run kept to one folder can't write anything else or reach the web, whatever its rules say;
     // a fix run, kept to one file, reaches nothing past it either.
@@ -1217,10 +1444,11 @@ export class RunsService {
     return { status: 'expired', decision: null, message: null, expired: (await this.expiredCount(runId)) + (notStored ? 1 : 0) };
   }
 
+  /** The run's expired approvals; an unanswered plan isn't one of them (contracts/agent-runs.md, "Plan first"). */
   private async expiredCount(runId: string): Promise<number> {
     const rows: Array<{ count: number }> = await this.dataSource.query(
-      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired'`,
-      [runId],
+      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired' AND "tool" <> $2`,
+      [runId, PLAN_TOOL],
     );
     return rows[0]?.count ?? 0;
   }
@@ -1236,14 +1464,18 @@ export class RunsService {
     );
   }
 
-  private async attachedFiles(run: Run, actor: Actor): Promise<RunAttachment[]> {
-    if (!run.messageId) return [];
-    const message = await this.messages.findOneBy({ id: run.messageId });
-    const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
+  private async attachedFiles(run: Run, actor: Actor, sent?: ChatMessage): Promise<RunAttachment[]> {
+    // The run's message, and the messages a held batch started it with (contracts/agent-runs.md,
+    // "Messages while a run works"), or one message sent to it while it works.
+    const started = sent ? [] : await this.messages.find({ where: { startedRunId: run.id }, order: { createdAt: 'ASC', id: 'ASC' } });
+    const first = sent ?? (run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null);
+    const messages = [...(first ? [first] : []), ...started.filter((message) => message.id !== first?.id)];
+    const attachments = messages.flatMap((message) => message.attachments ?? []);
+    const nodeIds = [...new Set(attachments.map((attachment) => attachment.nodeId).filter(isUuid))];
     if (!nodeIds.length) return [];
     // A file attached from the person's My files counts as used from the run's start, as the map's
     // folders do: the agent is told to read it (contracts/chat-sharing.md, "Hidden parts", "My files").
-    const mine = [...new Set((message?.attachments ?? []).filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
+    const mine = [...new Set(attachments.filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
     if (mine.length && run.myFiles && run.kind === 'chat') await this.recordUsedAtStart(run.id, mine);
     try {
       // With the run named, the token also reaches the chat's own files (pasted and dropped ones:
@@ -1312,7 +1544,12 @@ export class RunsService {
     const start = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
     const before = start?.createdAt ?? run.createdAt;
     const rows = await this.messages.find({
-      where: { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before) },
+      // A message sent while an agent worked counts once the agent has it (contracts/agent-runs.md,
+      // "Messages while a run works"): never while queued, never once its sender removed it.
+      where: [
+        { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before), deliveryState: IsNull() },
+        { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before), deliveryState: 'delivered' },
+      ],
       order: { createdAt: 'DESC', id: 'DESC' },
       take: HISTORY_MESSAGES,
     });

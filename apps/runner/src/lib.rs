@@ -22,6 +22,7 @@ pub mod git_reads;
 pub mod git_worktree;
 pub mod harness;
 pub mod images;
+pub mod inbox;
 pub mod host_reach;
 pub mod host_view;
 pub mod icon_line;

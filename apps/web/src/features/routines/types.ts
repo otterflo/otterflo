@@ -2,6 +2,7 @@
  * Routines as the API sends them (contracts/routines.md): the Routine, its triggers, its firings
  * and the Inbox's `routine_paused` notices. Times are ISO 8601 strings.
  */
+import type { Effort } from "@/lib/effort";
 
 export type RunMode = "ask_before_changes" | "accept_edits" | "auto" | "full_access";
 
@@ -100,8 +101,11 @@ export interface RoutineFolder {
 export interface RoutineAgent {
   id: string;
   name: string;
+  /** May be Auto, `{ provider: "auto", id: "auto" }` (contracts/model-routing.md). */
   model: { provider: string; id: string };
   where?: string | null;
+  /** How hard its runs think; null or left out: the defaults (contracts/model-routing.md). */
+  effort?: Effort | null;
 }
 
 export interface RoutineBudget {
@@ -193,6 +197,11 @@ export interface Routine {
   owner: PersonRef;
   agent: RoutineAgent;
   mode: RunMode;
+  /**
+   * Its runs plan first (contracts/agent-runs.md, "Plan first"): each researches, proposes a plan
+   * and changes nothing until the owner approves it, then works in `mode`. Older servers leave it out.
+   */
+  planFirst?: boolean;
   budget: RoutineBudget;
   instruction: string;
   action: RoutineAction;
@@ -225,8 +234,10 @@ export interface CreateRoutineInput {
   name: string;
   description?: string;
   folder: { teamId: string; projectId?: string | null };
-  agent?: { id: string; model?: { provider: string; id: string }; where?: `runner:${string}` | "auto" | null };
+  agent?: { id: string; model?: { provider: string; id: string }; where?: `runner:${string}` | "auto" | null; effort?: Effort | null };
   mode?: RunMode;
+  /** Default false. */
+  planFirst?: boolean;
   budget?: { maxCostCents?: number | null; maxMinutes?: number | null };
   instruction: string;
   action?: RoutineActionInput;

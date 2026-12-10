@@ -2,6 +2,7 @@ import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationB
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { AgentAvailabilityService } from '../../../agent-settings/services/agent-availability.service.js';
+import { AUTO_MODEL } from '../../../model-providers/lib/routing-catalog.js';
 import { AgentSettingsService } from '../../../agent-settings/services/agent-settings.service.js';
 import type { Actor } from '../../../auth/lib/actor.js';
 import { cloudModel } from '../../../mac-runs/lib/finish-in-cloud.js';
@@ -14,6 +15,7 @@ import { SessionsService } from '../../../sessions/services/sessions.service.js'
 import { LedgerService } from '../../../spend/services/ledger.service.js';
 import { readRunLocationEnv } from '../../lib/run-location-env.js';
 import { type Place } from '../../lib/places.js';
+import { placesForPlan } from '../../../plans/lib/plan-words.js';
 import { awayReason, type FallbackReason, locationOf, type Placement, type RunFallback, type RunLocation, type RunWaiting, walk, whenAwayAction } from '../../lib/placement.js';
 import { awaySeconds, presence, repoRunsOf, RUNNER_PLACE_COLUMNS, runnerPlace, type RunnerPlaceRow } from '../../lib/runner-rows.js';
 import { type PlaceAsker, PlacesService } from '../../services/places.service.js';
@@ -37,6 +39,8 @@ interface SweptRow {
   kept_waiting_at: Date | null;
   agent: { id: string; name: string; harness: string };
   runner: RunnerPlaceRow;
+  /** `planning` for a run that plans first and whose plan isn't approved: it is never placed where plan first can't run. */
+  plan_status: string | null;
 }
 
 /** What one sweep did. */
@@ -160,12 +164,17 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
       startedBy: person,
       instruction: run.instruction,
       agent: run.agent.id,
-      model: await this.modelFor(run, to),
+      // A run on Auto stays on Auto, at its effort: its table is built again for the new place
+      // (its providers there, one cloud token's worth), never kept from the old one (contracts/model-routing.md).
+      model: run.routing && to.kind !== 'mac' && to.kind !== 'server' ? { ...AUTO_MODEL } : await this.modelFor(run, to),
+      effort: run.effort,
       budget: run.budget,
       chatId: run.chatId,
       messageId: run.messageId,
       taskId: run.taskId,
       mode: run.mode,
+      // Placed again as it started: a run that plans first is refused where plan first can't run.
+      planFirst: run.planStatus === 'planning',
       where,
       routine: run.routineId && run.firingId ? { routineId: run.routineId, firingId: run.firingId } : null,
       fixesCheck: run.fixesCheck,
@@ -173,15 +182,34 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     });
     const moved = await this.dataSource.transaction(async (tx) => {
       const updated: unknown[] = await tx.query(
-        `UPDATE "runs" SET "runner_id" = $2, "sandbox" = $3, "model" = $4, "budget" = $5, "agent" = $6, "updated_at" = now()
+        `UPDATE "runs" SET "runner_id" = $2, "sandbox" = $3, "model" = $4, "budget" = $5, "agent" = $6, "effort" = $8, "routing" = $9, "updated_at" = now()
          WHERE "id" = $1 AND "status" = 'queued' AND "claimed_at" IS NULL AND "finished_at" IS NULL AND "runner_id" IS NOT DISTINCT FROM $7 RETURNING "id"`,
-        [run.id, prepared.runnerId, JSON.stringify(prepared.sandbox), JSON.stringify(prepared.model), JSON.stringify(prepared.budget), JSON.stringify(prepared.agent), run.runnerId],
+        [
+          run.id,
+          prepared.runnerId,
+          JSON.stringify(prepared.sandbox),
+          JSON.stringify(prepared.model),
+          JSON.stringify(prepared.budget),
+          JSON.stringify(prepared.agent),
+          run.runnerId,
+          prepared.effort,
+          prepared.routing ? JSON.stringify(prepared.routing) : null,
+        ],
       );
       if (!(Array.isArray(updated[0]) ? (updated[0] as unknown[]) : updated).length) return null;
       // Nothing was borrowed yet (it was never claimed): who it charges is made again for the new place.
       await tx.query(`DELETE FROM "run_spend" WHERE "run_id" = $1 AND "settled_at" IS NULL`, [run.id]);
       await this.ledger.record(run.id, run.workspaceId, prepared.charge, prepared.budget.maxCostCents, tx);
-      const next = { ...run, runnerId: prepared.runnerId, sandbox: prepared.sandbox, model: prepared.model, budget: prepared.budget, agent: prepared.agent } as Run;
+      const next = {
+        ...run,
+        runnerId: prepared.runnerId,
+        sandbox: prepared.sandbox,
+        model: prepared.model,
+        effort: prepared.effort,
+        routing: prepared.routing,
+        budget: prepared.budget,
+        agent: prepared.agent,
+      } as Run;
       await this.sessions.attach(next, tx);
       await tx.query(
         `UPDATE "run_placements" SET "location" = $2, "fallback" = $3, "waiting" = NULL, "ask" = false, "kept_waiting_at" = NULL,
@@ -269,13 +297,22 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     const asker: PlaceAsker = { workspaceId: row.workspace_id, workspaceName: workspace[0]?.name ?? '', userId: row.user_id, role, personal: row.personal };
     const agent = await this.availability.find(row.agent.id);
     if (!agent?.harness) return null;
+    // A run that plans first goes only where plan first runs (contracts/agent-runs.md, "Plan first").
+    const planFirst = row.plan_status === 'planning';
     if (!row.personal) {
       const { places, overage } = await this.places.fill({ ...asker, role: 'admin' }, settings, otterfloOrder(settings), agent.id);
-      return walk({ places, harness: agent.harness, whenItCosts: 'allow', keysFallback: 'within_budget', overage, from: { place: current, reason } });
+      return walk({ places: placesForPlan(places, planFirst), harness: agent.harness, whenItCosts: 'allow', keysFallback: 'within_budget', overage, from: { place: current, reason } });
     }
     const order = await this.orders.valueFor(row.workspace_id, row.user_id, settings);
     const { places, overage } = await this.places.fill(asker, settings, order.order, agent.id);
-    return walk({ places, harness: agent.harness, whenItCosts: whenItCosts ?? order.whenItCosts, keysFallback: settings.keysFallback, overage, from: { place: current, reason } });
+    return walk({
+      places: placesForPlan(places, planFirst),
+      harness: agent.harness,
+      whenItCosts: whenItCosts ?? order.whenItCosts,
+      keysFallback: settings.keysFallback,
+      overage,
+      from: { place: current, reason },
+    });
   }
 
   /** Records what the run waits for (and the card, when it asks), once: an unchanged wait writes nothing. */
@@ -310,7 +347,7 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     const offset = params.length;
     return this.dataSource
       .query(
-        `SELECT p."run_id", p."workspace_id", p."user_id", p."personal", p."reroutes", p."location", p."waiting", p."kept_waiting_at", r."agent", row_to_json(n) AS "runner"
+        `SELECT p."run_id", p."workspace_id", p."user_id", p."personal", p."reroutes", p."location", p."waiting", p."kept_waiting_at", r."agent", r."plan_status", row_to_json(n) AS "runner"
          FROM "run_placements" p
          JOIN "runs" r ON r."id" = p."run_id"
          JOIN LATERAL (SELECT ${RUNNER_PLACE_COLUMNS('x')} FROM "runners" x WHERE x."id" = r."runner_id") n ON true

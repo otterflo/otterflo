@@ -34,6 +34,7 @@ import { initials } from "@/lib/api/use-workspace";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { AgentsTree } from "@/features/swarms/agents-tree";
 import { FollowUpNote } from "@/features/swarms/follow-up-note";
+import { SentMessageNote } from "../sent-while-working";
 import { answerMeta, maskedFor } from "@/features/sources/step-answer";
 import { StepAnswerView } from "@/features/sources/step-answer-view";
 import { SummaryText } from "@/features/runs/summary-text";
@@ -50,6 +51,8 @@ import { WorkingWord } from "../working-word";
 import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepKind } from "./posts";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { routedLine } from "@/lib/effort";
+import { RoutedLine } from "../routed-line";
 import { DoneLine } from "@/features/runs/done-line";
 
 /*
@@ -292,10 +295,14 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
         }
         // A lead's message to this agent, where it came in (features/swarms).
         if (block.kind === "follow_up") return <FollowUpNote key={block.key} block={block} />;
+        // A person's message sent while it worked, where the agent got it (../run-messages.ts).
+        if (block.kind === "message") return <SentMessageNote key={block.key} block={block} />;
         // What it did on its own that can be undone: Undo is for the person it works for, as cards are.
         if (block.kind === "done") {
           return <DoneLine key={block.key} action={block.action} canUndo={run.run?.startedBy.userId === viewerId} className="px-1" />;
         }
+        // An Auto run moved to another model: a quiet line where it did.
+        if (block.kind === "routed") return run.run?.auto ? <RoutedLine key={block.key} text={routedLine(block.routed)} className="truncate px-1 text-xs text-muted-foreground" /> : null;
         const approval = run.approvals[block.approvalId];
         return approval ? <ApprovalRow key={block.key} approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} /> : null;
       })}

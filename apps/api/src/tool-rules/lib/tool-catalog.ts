@@ -13,6 +13,8 @@ export const TOOL_GROUPS = [
   { id: 'read', title: 'Read files and tasks' },
   { id: 'write', title: 'Write files' },
   { id: 'design', title: 'Edit designs' },
+  // generate_image (contracts/model-routing.md, "Images"): makes a file and spends money, so it is a switch of its own.
+  { id: 'images', title: 'Generate images' },
   { id: 'move', title: 'Move, rename and delete' },
   { id: 'restore', title: 'Restore old versions' },
   { id: 'tasks', title: 'Create and update tasks' },
@@ -30,7 +32,8 @@ export const TOOL_GROUPS = [
   // Pushes from runs, and pull requests from any agent (contracts/agents-anywhere.md, "GitHub tools").
   { id: 'git', title: 'GitHub' },
   { id: 'secrets', title: 'Use secrets' },
-  { id: 'web', title: 'Fetch web pages' },
+  // The web tools on the MCP server (contracts/web-tools.md), and the sandbox's own internet access.
+  { id: 'web', title: 'Search and read the web' },
   { id: 'post', title: 'Post to people' },
   // Runs that start runs (contracts/agent-swarms.md, "The MCP tools"): screens say "subagents", never "helpers".
   { id: 'helpers', title: 'Start and manage subagents' },
@@ -91,7 +94,8 @@ export const SANDBOX_TOOLS: readonly ToolInfo[] = [
   { tool: 'glob', title: 'Find files', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
   { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
   { tool: 'skill', title: 'Use skills', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
-  { tool: 'webfetch', title: 'Fetch web pages', source: 'sandbox', readOnly: false, group: 'web' },
+  // The sandbox's own internet (contracts/agent-runs.md, "Rule keys"): Allowed or Off. Off turns the web tools Off too (webToolRules).
+  { tool: 'webfetch', title: 'Sandbox internet access', source: 'sandbox', readOnly: false, group: 'web' },
   // A push of a conversation's own branch, through the runner's git proxy or a Mac's own git
   // (contracts/agent-runs.md, "Git proxy"): Allowed by default (ALLOW_BY_DEFAULT).
   { tool: 'git_push', title: 'Push to GitHub', source: 'sandbox', readOnly: false, group: 'git' },
@@ -202,6 +206,13 @@ export const DESIGN_TOOLS: readonly ToolInfo[] = [
 ];
 
 /**
+ * generate_image (src/images/lib/image-tools.ts, contracts/model-routing.md, "Images"), listed
+ * while the workspace can use an image model. It runs by default (AUTO_BY_DEFAULT): each image is
+ * a new version, and the spend guards hold its cost.
+ */
+export const IMAGE_TOOLS: readonly ToolInfo[] = [{ tool: 'generate_image', title: 'Generate an image', source: 'otterflo', readOnly: false, group: 'images' }];
+
+/**
  * The document tools (src/documents/lib/document-tools.ts, contracts/documents.md), served by the
  * same MCP server. read_document only reads; convert_document saves a file, so it is in the write
  * group and runs by default, like write_file.
@@ -298,6 +309,16 @@ export const DECISION_TOOLS: readonly ToolInfo[] = [
 ];
 
 /**
+ * web_search and web_fetch (src/web-tools/lib/web-tools.ts, contracts/web-tools.md), listed while
+ * the server has a web service. Both only read, so they run by default; a stored `webfetch` rule
+ * of Off turns them Off too (webToolRules).
+ */
+export const WEB_TOOLS: readonly ToolInfo[] = [
+  { tool: 'web_search', title: 'Search the web', source: 'otterflo', readOnly: true, group: 'web' },
+  { tool: 'web_fetch', title: 'Read a web page', source: 'otterflo', readOnly: true, group: 'web' },
+];
+
+/**
  * Tools whose rule has another key: `ask_to_merge` follows `merge_pull_request`, and list_skills
  * and use_skill follow `skill`, "Use skills" (contracts/skills.md, "The `skill` rule").
  */
@@ -322,11 +343,13 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...POST_TOOLS,
   ...COMMENT_TOOLS,
   ...DESIGN_TOOLS,
+  ...IMAGE_TOOLS,
   ...DOCUMENT_TOOLS,
   ...GITHUB_TOOLS,
   ...SECRET_TOOLS,
   ...HELPER_TOOLS,
   ...DECISION_TOOLS,
+  ...WEB_TOOLS,
 ];
 
 /**
@@ -353,6 +376,8 @@ export const AUTO_BY_DEFAULT: readonly string[] = [
   'query_source',
   // Within the lead's own budget and the spend guards' caps.
   'start_helpers',
+  // A new version each time, its cost held by the spend guards (contracts/model-routing.md, "Images").
+  'generate_image',
   // A routine runs at most in its maker's mode, and can be paused or deleted.
   'create_routine',
   'update_routine',
@@ -518,9 +543,44 @@ export function writeSandboxRules(rules: Record<string, ToolRuleValue>, place: R
   return written;
 }
 
+/**
+ * Plan first (contracts/agent-runs.md, "Plan first"): the tools that change something but stay on
+ * while a run plans. `propose_plan` is how it ends planning; posting, asking and closing its own
+ * card talk to its person; `run_plugin_api` keeps its reads (its writes are refused while the run
+ * plans); `webfetch` is the sandbox's network, which reads the web under its own rule; `use_secret`
+ * asks before the run starts. Tools that only read (`readOnlyHint`, the web tools among them) are
+ * never kept from a planning run, so they need no place here.
+ */
+export const PLAN_KEEPS: ReadonlySet<string> = new Set(['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'webfetch', 'use_secret']);
+
+/** Tools no run is offered (people's buttons and chat lists): a planning run's rules leave them as they are. */
+export function offeredToRuns(tool: string): boolean {
+  return !BUTTON_TOOLS.has(tool) && !CHAT_TOOLS.some((chat) => chat.tool === tool);
+}
+
+/**
+ * Whether a run that plans first is kept from a tool until its plan is approved: every tool that
+ * changes something (not `readOnlyHint`), whatever MCP server or sandbox it is on, but the ones it
+ * keeps (PLAN_KEEPS). The sandbox's `shell`, `edit`, `git_push` and `git_force_push` are among them.
+ */
+export function planLocks(tool: string, readOnly: boolean): boolean {
+  return !readOnly && !PLAN_KEEPS.has(ruleKeyOf(tool));
+}
+
 const STRICTNESS: Record<ToolRuleValue, number> = { allowed: 0, ask: 1, off: 2 };
 
 /** The stricter of two rules: Off over Ask over Allowed. */
 export function stricterRule(a: ToolRuleValue, b: ToolRuleValue): ToolRuleValue {
   return STRICTNESS[a] >= STRICTNESS[b] ? a : b;
+}
+
+/**
+ * The web tools under a person's stored rules (contracts/web-tools.md, "Rules"): a `webfetch` rule
+ * of Off, the workspace's or the person's own, turns web_search and web_fetch Off too, whatever
+ * their own rules say. `webfetch` with no rule (Off by default) leaves them as they are: they don't
+ * open the sandbox. Called with the stored rules, before a mode or SANDBOX_EGRESS settles `webfetch`.
+ */
+export function webToolRules(stored: Record<string, ToolRuleValue>): Record<string, ToolRuleValue> {
+  if (stored.webfetch !== 'off') return {};
+  return Object.fromEntries(WEB_TOOLS.map((tool) => [tool.tool, 'off' as ToolRuleValue]));
 }

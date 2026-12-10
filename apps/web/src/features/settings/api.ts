@@ -5,6 +5,7 @@
  */
 import { queryOptions, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { AgentEntry } from "@/lib/agents";
+import type { Effort } from "@/lib/effort";
 import { api } from "@/lib/api";
 import { membersQuery, queryKeys, teamsQuery } from "@/lib/api/queries";
 import { isApiError } from "@/lib/http/errors";
@@ -133,7 +134,10 @@ export type RunMode = "ask_before_changes" | "accept_edits" | "auto" | "full_acc
 
 export interface AgentSettings {
   defaultAgent: string | null;
+  /** May be Auto, `{ provider: "auto", id: "auto" }` (contracts/model-routing.md). */
   defaultModel: ModelRef;
+  /** The workspace's default effort for the built-in agent's runs; null or left out: Medium. */
+  defaultEffort?: Effort | null;
   /** The model for quick, small steps. */
   fastModel?: ModelRef | null;
   defaultBudget: RunBudget;
@@ -147,6 +151,7 @@ export interface AgentSettings {
 export type AgentSettingsInput = Partial<{
   defaultAgent: string | null;
   defaultModel: ModelRef | null;
+  defaultEffort: Effort | null;
   fastModel: ModelRef | null;
   defaultBudget: RunBudget | null;
   maxRunMode: RunMode | null;

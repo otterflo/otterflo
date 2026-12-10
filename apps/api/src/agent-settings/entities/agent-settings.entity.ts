@@ -3,10 +3,12 @@ import { RUN_MODES, type RunBudget, type RunMode, type RunModel } from '../../ru
 import type { RunBudgetCapsSetting } from '../../spend/lib/spend-types.js';
 import type { StoredHelpersSettings } from '../../swarms/lib/limits.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import { type Effort, effortCheck } from '../../runs/lib/effort.js';
 
 /** A workspace's agent defaults. A workspace without a row uses the built-in defaults. */
 @Entity({ name: 'agent_settings' })
 @Check(`"max_run_mode" IS NULL OR "max_run_mode" IN (${RUN_MODES.map((mode) => `'${mode}'`).join(', ')})`)
+@Check(effortCheck('default_effort', true))
 export class AgentSettings {
   @PrimaryColumn({ type: 'uuid' })
   workspaceId: string;
@@ -18,9 +20,16 @@ export class AgentSettings {
   @Column({ type: 'text', nullable: true })
   defaultAgent: string | null;
 
-  /** Null: the default provider's first model. */
+  /**
+   * Null: the default provider's first model. `{ provider: "auto", id: "auto" }`: Auto, for the
+   * built-in agent's runs that name no model (contracts/model-routing.md, "Auto").
+   */
   @Column({ type: 'jsonb', nullable: true })
   defaultModel: RunModel | null;
+
+  /** The effort of runs whose start, chat and person name none (contracts/model-routing.md, "Effort"). Null: medium. */
+  @Column({ type: 'text', nullable: true })
+  defaultEffort: Effort | null;
 
   /** Null: 500 cents and 30 minutes. */
   @Column({ type: 'jsonb', nullable: true })

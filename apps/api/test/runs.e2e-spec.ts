@@ -130,6 +130,8 @@ describe('agent runs (e2e)', () => {
     expect(initial.body).toEqual({
       defaultAgent: null,
       defaultModel: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+      // Medium until an owner or admin picks one (contracts/model-routing.md, "Effort").
+      defaultEffort: null,
       defaultBudget: { maxCostCents: 500, maxMinutes: 30 },
       maxRunMode: 'full_access',
       fastModel: null,
@@ -281,6 +283,8 @@ describe('agent runs (e2e)', () => {
         // Neither a start card nor a merge card (contracts/agent-swarms.md, "Approvals", "Asking the person").
         start: null,
         pullRequest: null,
+        // Nor a plan card (contracts/agent-runs.md, "Plan first").
+        plan: null,
       },
     ]);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/approvals`).expect(200)).body).toEqual([]);

@@ -16,6 +16,7 @@ export const GUIDE_PAGES = [
   "skills",
   "files-and-chats",
   "icons-and-designs",
+  "images",
   "sharing",
   "teamspace-plugins",
   "agent-rules",

@@ -18,7 +18,10 @@ import { withPlaceKept } from "@/features/run-locations/place-events";
 import type { PlanLimit } from "@/features/machines/plan-limit";
 import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
+import { runMessageBlock, type DeliveryStates, type RunMessageBlock } from "./run-messages";
 import type { DoneAction } from "@/features/runs/done-actions";
+import { stepKind } from "@otterflo/agent-registry/step-names";
+import type { RoutedModel } from "@/lib/effort";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -45,6 +48,10 @@ export interface StepView {
   paths?: string[];
   /** The tool's input, when the server sent it: for the step's details. */
   input?: Record<string, unknown>;
+  /** The step it runs inside (a script's call): it folds under that step (./work-lines.ts). */
+  parentStepId?: string;
+  /** What it saved, once its run said (generate_image's `action.done`): its name says that, never its input's saveTo. */
+  saved?: { path: string; mediaType: string | null };
 }
 
 /** The agent's thinking between two other things it did (`thought.delta`), as one block. */
@@ -81,9 +88,13 @@ export type RunBlock =
   | { kind: "approval"; key: string; approvalId: string }
   /** On a helper's session: a message from its lead (`run.follow_up`). */
   | FollowUpBlock
+  /** A person's message sent while the run worked, where the agent got it (`message.delivered`). */
+  | RunMessageBlock
   | ThoughtBlock
   /** Something the agent did on its own that can be undone (`action.done`): its own line, with Undo. */
-  | { kind: "done"; key: string; action: DoneAction };
+  | { kind: "done"; key: string; action: DoneAction }
+  /** An Auto run's calls went to another model or thinking level (`model.routed`): a quiet line. */
+  | { kind: "routed"; key: string; routed: RoutedModel };
 
 export interface RunState {
   runId: string;
@@ -131,6 +142,8 @@ export interface RunState {
   deciding: Readonly<Record<string, ApprovalDecision>>;
   /** A lead: the agents it started, as its own events said (features/swarms/events.ts). */
   swarm?: SwarmLive;
+  /** The messages people sent while it worked, by id, as its events said (`message.*`). */
+  deliveries?: DeliveryStates;
 }
 
 export function emptyRunState(runId: string): RunState {
@@ -241,6 +254,32 @@ function findStep(blocks: RunBlock[], stepId: string): { block: number; step: nu
     if (step !== -1) return { block, step };
   }
   return null;
+}
+
+/** "/Marketing/hero 2.jpg" → "/marketing/hero": a path without its extension or a free name's number, to match a saveTo. */
+const stemOf = (path: string) =>
+  `/${path.split("/").filter(Boolean).join("/")}`
+    .replace(/( \d+)?\.[a-z0-9]+$/i, "")
+    .toLowerCase();
+
+/**
+ * The generate_image step an image it saved came from (`action.done` names the file): of the steps no
+ * image is paired with yet, the one whose saveTo it was saved by, else one still running, else the last.
+ */
+function imageStepOf(blocks: RunBlock[], path: string): { block: number; step: number } | null {
+  const open: Array<{ block: number; step: number; item: StepView }> = [];
+  blocks.forEach((candidate, block) => {
+    if (candidate.kind !== "steps") return;
+    candidate.steps.forEach((item, step) => {
+      if (!item.saved && item.tool.name && stepKind(item.tool) === "image") open.push({ block, step, item });
+    });
+  });
+  const stem = stemOf(path);
+  const found =
+    open.find(({ item }) => typeof item.input?.saveTo === "string" && stemOf(item.input.saveTo) === stem) ??
+    open.find(({ item }) => item.status === "running") ??
+    open.at(-1);
+  return found ? { block: found.block, step: found.step } : null;
 }
 
 function updateStep(blocks: RunBlock[], at: { block: number; step: number }, change: Partial<StepView>): RunBlock[] {
@@ -459,6 +498,7 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
         status: "running",
         summary: null,
         ...facts,
+        ...(event.parentStepId ? { parentStepId: event.parentStepId } : {}),
         ...(event.hidden !== undefined ? { hidden: event.hidden, hiddenKind: event.hiddenKind ?? "folder" } : {}),
       };
       const last = state.blocks[state.blocks.length - 1];
@@ -491,6 +531,7 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
           answer: undefined,
           paths: undefined,
           input: undefined,
+          saved: undefined,
         });
         return next;
       }
@@ -538,12 +579,20 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
             status: event.status,
             decision: event.decision ?? approval.decision,
             message: event.message ?? approval.message,
+            // A plan card says how it was answered: approved, changes asked, or canceled (./plan.ts).
+            ...(event.planAnswer && approval.plan ? { plan: { ...approval.plan, answer: event.planAnswer } } : {}),
           },
         };
       }
       next.decidedBy = { ...state.decidedBy, [event.approvalId]: event.by };
       const stillPending = Object.values(next.approvals).some(holdsRun);
       if (state.status === "waiting_approval" && !stillPending) next.status = "running";
+      return next;
+    }
+
+    case "run.plan_approved": {
+      // Its plan card folds to "Plan approved"; the run works in its mode from now on (./plan.ts).
+      if (state.run) next.run = { ...state.run, planStatus: "approved", ...(event.mode ? { mode: event.mode } : {}) };
       return next;
     }
 
@@ -574,11 +623,36 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       next.blocks = [...state.blocks, followUpBlock(event)];
       return next;
 
+    // A person's message sent while it worked: the chat reads its messages again on each of these,
+    // and a delivered one shows where the agent got it.
+    case "message.queued":
+    case "message.removed":
+      next.deliveries = { ...state.deliveries, [event.messageId]: event.type === "message.queued" ? "queued" : "removed" };
+      return next;
+    case "message.delivered": {
+      next.deliveries = { ...state.deliveries, [event.messageId]: "delivered" };
+      const block = runMessageBlock(event);
+      if (block && !state.blocks.some((known) => known.key === block.key)) next.blocks = [...state.blocks, block];
+      return next;
+    }
+
+    case "model.routed": {
+      const key = `routed-${event.seq}`;
+      if (state.blocks.some((block) => block.key === key)) return next;
+      next.blocks = [...state.blocks, { kind: "routed", key, routed: event.routed }];
+      return next;
+    }
+
     case "action.done": {
       // Read again after a reload, each event is one line.
       const key = `done-${event.seq}`;
       if (state.blocks.some((block) => block.key === key)) return next;
       next.blocks = [...state.blocks, { kind: "done", key, action: event.action }];
+      // An image: its step is named for the file it saved.
+      if (event.action.tool === "generate_image" && event.action.path) {
+        const at = imageStepOf(next.blocks, event.action.path);
+        if (at) next.blocks = updateStep(next.blocks, at, { saved: { path: event.action.path, mediaType: event.action.image?.mediaType ?? null } });
+      }
       return next;
     }
 

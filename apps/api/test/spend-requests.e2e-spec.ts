@@ -234,6 +234,24 @@ describe('asking to go over a budget (e2e)', () => {
     expect((await ask(alex, { runId: allowed.startedRunId }).expect(400)).body.error.code).toBe('invalid');
   });
 
+  it('carries on a run on Auto on Auto, at its effort (contracts/model-routing.md)', async () => {
+    const research = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Research', color: 'saffron' }).expect(201)).body as Json;
+    await setBudget({ scope: 'team', teamId: research.id, limitCents: 100 });
+    const taskId = await newTask('Rank the inbound leads', research.id);
+    const run = (await start(alex, taskId, { model: { provider: 'auto', id: 'auto' }, effort: 'xhigh' }).expect(201)).body;
+    expect(run).toMatchObject({ auto: true, effort: 'xhigh' });
+    expect((await borrow(run.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
+    expect((await borrow(run.id, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
+    await finish(run.id, 100, 'stopped');
+
+    const request = (await ask(alex, { runId: run.id }).expect(201)).body as Json;
+    const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
+    const again = (await alex.agent.get(`/v1/runs/${allowed.startedRunId}`).expect(200)).body;
+    // Its model is Auto's default, as the stopped run's was: `auto` and `effort` carry on.
+    expect(again).toMatchObject({ kind: 'task', taskId, auto: true, effort: 'xhigh', model: run.model });
+    await finish(allowed.startedRunId, 0);
+  });
+
   it('sends a chat message whose run a budget refused once it is allowed, and hides the chat from approvers', async () => {
     // Casey's runs spent $3.00 this month already (the allowed run above): $1.00 is left.
     const person = await setBudget({ scope: 'person', userId: casey.userId, limitCents: 400 });
@@ -322,5 +340,41 @@ describe('asking to go over a budget (e2e)', () => {
     expect((await ask(casey, { task: { taskId: await newTask('Big one', marketing.id), agent: 'otterflo', budget: { maxCostCents: 5_000 } } }).expect(403)).body.error.code).toBe(
       'run_budget_over_cap',
     );
+  });
+
+  it('keeps plan first through a request to go over: carried on, asked, allowed, and refused at once where it cannot run', async () => {
+    // contracts/agent-runs.md, "Plan first": a run started through a request plans first as it would have.
+    const strategy = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Strategy', color: 'violet' }).expect(201)).body as { id: string };
+    await setBudget({ scope: 'team', teamId: strategy.id, limitCents: 100 });
+
+    // A run that plans first, stopped by the budget before its plan was approved.
+    const stopped = (await start(alex, await newTask('Survey the pricing pages', strategy.id), { planFirst: true }).expect(201)).body as Json;
+    expect(stopped).toMatchObject({ planFirst: true, planStatus: 'planning' });
+    expect((await borrow(stopped.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
+    expect((await borrow(stopped.id, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
+    await finish(stopped.id, 100, 'stopped');
+    // Carried on, it plans first again.
+    const carry = (await ask(alex, { runId: stopped.id }).expect(201)).body as Json;
+    expect(carry.run).toMatchObject({ stoppedRunId: stopped.id, planFirst: true });
+    const carried = (await decide(dana, carry.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect((await alex.agent.get(`/v1/runs/${carried.startedRunId}`).expect(200)).body).toMatchObject({ planFirst: true, planStatus: 'planning' });
+    await finish(carried.startedRunId, 0);
+
+    // A start the budget refused, asked with plan first: the run the answer starts plans first.
+    const taskId = await newTask('Rewrite the pricing FAQ', strategy.id);
+    expect((await start(alex, taskId, { planFirst: true }).expect(403)).body.error.code).toBe('budget_spent');
+    const asked = (await ask(alex, { task: { taskId, agent: 'otterflo', planFirst: true } }).expect(201)).body as Json;
+    expect(asked.run).toMatchObject({ taskId, planFirst: true });
+    const allowed = (await decide(dana, asked.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect((await alex.agent.get(`/v1/runs/${allowed.startedRunId}`).expect(200)).body).toMatchObject({ planFirst: true, planStatus: 'planning' });
+    await finish(allowed.startedRunId, 0);
+    // One without plan first stays without it.
+    const plainTask = await newTask('Rename the pricing tiers', strategy.id);
+    const plain = (await ask(alex, { task: { taskId: plainTask, agent: 'otterflo' } }).expect(201)).body as Json;
+    expect(plain.run.planFirst).toBe(false);
+
+    // Where plan first can't run, the request is refused as it is asked, not once it is allowed.
+    const elsewhere = await ask(alex, { task: { taskId: await newTask('Elsewhere', strategy.id), agent: 'otterflo', planFirst: true, where: 'machine' } }).expect(400);
+    expect(elsewhere.body.error.message).toBe("Plan first runs on Otterflo's runners and remote runners only, for now: not on a person's own Mac, server or cloud machine.");
   });
 });

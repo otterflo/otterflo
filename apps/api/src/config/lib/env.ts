@@ -2,6 +2,7 @@
 // Framework-free, so the TypeORM CLI and the tests can use it too.
 import { z } from 'zod';
 import { ENCRYPTION_KEYS_ENV, EncryptionKeysError, type KeySpec, parseEncryptionKeys } from '../../encryption/lib/key-specs.js';
+import { IMAGE_MODELS } from '../../images/lib/image-models.js';
 
 /** Comma-separated values ("a, b") as a list. */
 const list = z
@@ -197,6 +198,12 @@ export const envSchema = z
     /** Comma-separated; the first is a new workspace's default model. */
     INCLUDED_MODELS: list,
     INCLUDED_FAST_MODEL: z.string().optional(),
+    /**
+     * Image models the included Google key may make images with, for generate_image
+     * (contracts/model-routing.md, "Images"): comma-separated, such as `gemini-nano-banana-3`. Off
+     * when empty: an operator who includes text models doesn't pay for images unless they say so.
+     */
+    INCLUDED_IMAGE_MODELS: list,
     /** For included models the runner's price table doesn't have, US dollars per million tokens. */
     INCLUDED_PRICE_INPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
     INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
@@ -204,6 +211,25 @@ export const envSchema = z
     INCLUDED_MONTHLY_CENTS: z.coerce.number().int().min(0).max(100_000_000).default(500),
     /** The whole deployment's included spend a day (UTC), in cents. */
     INCLUDED_DAILY_CENTS: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000),
+    /**
+     * Auto's decision model (contracts/model-routing.md, "Classifier"): a model that speaks the
+     * System One protocol, such as TypeSafe's Jev. Off unless the provider, model and key are set; the
+     * router then uses its own heuristic. The key lives here only: never stored, returned or logged,
+     * and it reaches only a server runner's model proxy, in a run's context, never a sandbox.
+     */
+    ROUTER_CLASSIFIER_PROVIDER: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'must be a provider id such as typesafe')
+      .optional(),
+    ROUTER_CLASSIFIER_MODEL: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/, 'must be a model id such as jev-latest')
+      .optional(),
+    /** Default for `typesafe`: https://api.typesafe.ai/v1. Any other provider needs it. */
+    ROUTER_CLASSIFIER_BASE_URL: httpUrl.optional(),
+    ROUTER_CLASSIFIER_KEY: z.string().optional(),
+    /** What one classification costs, in US cents: every call counts it against the run's budgets. */
+    ROUTER_CLASSIFIER_CENTS_PER_CALL: z.coerce.number().min(0).max(100).optional(),
     /** smtp://host:port. Unset: emails are written to the log instead. */
     SMTP_URL: z.string().optional(),
     MAIL_FROM: z.string().min(3).default('Otterflo <hello@otterflo.localhost>'),
@@ -289,6 +315,17 @@ export const envSchema = z
     OTTERFLO_CLOUD_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
     /** Development: a JSON file the fake cloud starts with (providers, APIs, accounts). */
     OTTERFLO_CLOUD_FAKE_SEED: z.string().optional(),
+    /**
+     * The web service agents' web_search and web_fetch go through (contracts/web-tools.md, "Which
+     * web service"): a service of this server's own, at WEB_SERVICE_URL with WEB_SERVICE_TOKEN, both
+     * or neither. Unset: Otterflo Cloud's, on hosted Otterflo and on a server linked with `models`
+     * on; else the tools aren't listed. The token is never stored, returned or logged.
+     */
+    WEB_SERVICE_URL: httpUrl.optional(),
+    WEB_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
+    /** What one web_search and one web_fetch cost in the budgets, in cents (contracts/web-tools.md, "Spend"). */
+    WEB_SEARCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(1),
+    WEB_FETCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.5),
     /** Who manages the server's link: verified emails, comma-separated. Unset: the owners of the oldest workspace. */
     SERVER_ADMIN_EMAILS: list,
     /**
@@ -337,6 +374,10 @@ export const envSchema = z
     message: 'Turnstile needs both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY, or neither',
     path: ['TURNSTILE_SECRET_KEY'],
   })
+  .refine((env) => !env.WEB_SERVICE_URL === !env.WEB_SERVICE_TOKEN, {
+    message: 'Set WEB_SERVICE_URL and WEB_SERVICE_TOKEN together, or neither',
+    path: ['WEB_SERVICE_URL'],
+  })
   .refine((env) => !(env.OTTERFLO_CLOUD_KEY && env.OTTERFLO_CLOUD_SERVICE_TOKEN), {
     message: 'Set OTTERFLO_CLOUD_KEY (a self-hosted server) or OTTERFLO_CLOUD_SERVICE_TOKEN (hosted Otterflo), not both',
     path: ['OTTERFLO_CLOUD_KEY'],
@@ -380,6 +421,26 @@ export const envSchema = z
   .refine((env) => !env.INCLUDED_MODELS_BASE_URL || env.INCLUDED_MODELS_PROVIDER === 'openai' || env.INCLUDED_MODELS_PROVIDER === 'openai-compatible', {
     message: 'INCLUDED_MODELS_BASE_URL is for openai and openai-compatible included models',
     path: ['INCLUDED_MODELS_BASE_URL'],
+  })
+  .refine((env) => !env.INCLUDED_IMAGE_MODELS.length || env.INCLUDED_MODELS_PROVIDER === 'google', {
+    message: "INCLUDED_IMAGE_MODELS are made with the included models' Google key: set INCLUDED_MODELS_PROVIDER=google",
+    path: ['INCLUDED_IMAGE_MODELS'],
+  })
+  .refine((env) => env.INCLUDED_IMAGE_MODELS.every((id) => IMAGE_MODELS.some((model) => model.provider === 'google' && model.id === id)), {
+    message: `INCLUDED_IMAGE_MODELS takes ${IMAGE_MODELS.map((model) => model.id).join(', ')}`,
+    path: ['INCLUDED_IMAGE_MODELS'],
+  })
+  .refine((env) => !(env.ROUTER_CLASSIFIER_PROVIDER || env.ROUTER_CLASSIFIER_MODEL || env.ROUTER_CLASSIFIER_KEY) || (!!env.ROUTER_CLASSIFIER_PROVIDER && !!env.ROUTER_CLASSIFIER_MODEL && !!env.ROUTER_CLASSIFIER_KEY), {
+    message: "Auto's decision model needs ROUTER_CLASSIFIER_PROVIDER, ROUTER_CLASSIFIER_MODEL and ROUTER_CLASSIFIER_KEY together",
+    path: ['ROUTER_CLASSIFIER_KEY'],
+  })
+  .refine((env) => !env.ROUTER_CLASSIFIER_PROVIDER || env.ROUTER_CLASSIFIER_PROVIDER === 'typesafe' || !!env.ROUTER_CLASSIFIER_BASE_URL, {
+    message: 'set ROUTER_CLASSIFIER_BASE_URL for a decision model not on typesafe',
+    path: ['ROUTER_CLASSIFIER_BASE_URL'],
+  })
+  .refine((env) => !env.ROUTER_CLASSIFIER_PROVIDER || env.ROUTER_CLASSIFIER_CENTS_PER_CALL !== undefined, {
+    message: "set ROUTER_CLASSIFIER_CENTS_PER_CALL: every classification counts against a run's budgets",
+    path: ['ROUTER_CLASSIFIER_CENTS_PER_CALL'],
   });
 
 export type Env = z.infer<typeof envSchema>;

@@ -26,8 +26,14 @@ import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-to
 import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
 import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
 import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
+import { type PlanToolset, registerPlanTools } from '../../plans/lib/plan-tools.js';
+import { registerWebTools, type WebToolset } from '../../web-tools/lib/web-tools.js';
+import { registerImageTools } from '../../images/lib/image-tools.js';
+import type { ImageToolset } from '../../images/lib/image-toolset.js';
 import { ToolError } from './paths.js';
+import { CHECK_APPROVAL_TOOL } from './protocol.js';
 import type { TaskToolset } from './run-scope.js';
+import { base64Content, decodeBase64, MAX_BASE64_CHARS, transfers, writeContentProblem } from './file-bytes.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
 import type { WorkspaceFiles } from './workspace-files.js';
 
@@ -58,6 +64,7 @@ export const MCP_INSTRUCTIONS = [
   'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
   'Memory: recall searches what Otterflo remembers and past work; remember saves a lasting fact. Never edit a MEMORY.md file.',
+  'When web_search and web_fetch are listed, they look things up on the public web: search first, then read the pages that matter.',
   LINK_ITEMS,
 ].join(' ');
 
@@ -115,6 +122,12 @@ export function createMcpServer(
   memory?: () => MemoryToolset,
   /** list_skills and use_skill, and save_skill and delete_skill when agents may change skills (contracts/skills.md). */
   skills?: { toolset: () => SkillToolset; saves: boolean },
+  /** propose_plan, for runs (contracts/agent-runs.md, "Plan first"). */
+  plans?: () => PlanToolset,
+  /** web_search and web_fetch, while the server has a web service (contracts/web-tools.md). */
+  web?: () => WebToolset,
+  /** generate_image, while the workspace can use an image model (contracts/model-routing.md, "Images"). */
+  images?: () => Promise<ImageToolset>,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -142,15 +155,22 @@ export function createMcpServer(
       title: 'Read a file',
       description:
         'The text of a file (UTF-8), the latest version or an earlier one. An image (PNG, JPEG, GIF or WebP, up to 5 MiB) ' +
-        'comes back as an image when your model can see images. Other binary and very large files return their details only.',
+        'comes back as an image when your model can see images. Other binary and very large files return their details only. ' +
+        'With as: "base64", any file up to 25 MB comes back whole as contentBase64, with its size and mediaType: for a program to use, not to read.',
       inputSchema: {
         path,
         version: version.optional().describe('An earlier version to read. Defaults to the latest.'),
+        as: z.enum(['base64']).optional().describe('"base64": the whole file as contentBase64, any kind, up to 25 MB.'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args) =>
       run(open, async (files) => {
+        // The whole file, for a program (contracts/agent-runs.md, "Files as base64"), a few at a time.
+        if (args.as === 'base64') {
+          const input = { path: args.path, ...(args.version !== undefined ? { version: args.version } : {}) };
+          return transfers.run(files.transferKey, async () => ({ content: [json(await files.readBase64(input))] }));
+        }
         const { meta, text, note, image } = await files.readFile(args);
         return {
           content: [
@@ -170,16 +190,30 @@ export function createMcpServer(
       description:
         'Creates a file (and missing folders) or saves new content as a new version. Pass baseVersion, the version you ' +
         'read: if someone saved after it, nothing is written and the error names the current version. ' +
+        'Send text as content, or a binary file (an image, .xlsx, .docx, .pptx, .pdf) as contentBase64, up to 25 MB: one of the two. ' +
         'After writing a task file (a .md file in a tasks/ folder), the answer has taskProblem when it ' +
         "doesn't read as a task: fix the file and write it again.",
       inputSchema: {
         path,
-        content: z.string().max(10_000_000).describe('The whole new content, as UTF-8 text.'),
+        content: z.string().max(10_000_000).optional().describe('The whole new content, as UTF-8 text.'),
+        contentBase64: z.string().max(MAX_BASE64_CHARS).optional().describe('Or the whole new content as base64, for a binary file, up to 25 MB decoded.'),
         baseVersion: version.optional().describe('The version you based the change on. Omit to create a file, or to overwrite the latest version.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    (args) => run(open, async (files) => ({ content: [json(await files.writeFile(args))] })),
+    (args) =>
+      run(open, async (files) => {
+        const problem = writeContentProblem(args);
+        if (problem) throw new ToolError(problem);
+        if (typeof args.contentBase64 !== 'string') return { content: [json(await files.writeFile({ ...args, content: args.content! }))] };
+        // A file as base64 (contracts/agent-runs.md, "Files as base64"), a few at a time: text as
+        // text is written, other bytes with their own type.
+        const { contentBase64, ...rest } = args;
+        return transfers.run(files.transferKey, async () => {
+          const bytes = decodeBase64(contentBase64);
+          return { content: [json(await files.writeFile({ ...rest, ...base64Content(args.path, bytes) }))] };
+        });
+      }),
   );
 
   tools.search_files = server.registerTool(
@@ -253,9 +287,16 @@ export function createMcpServer(
   if (decisions) registerDecisionTools(server, decisions, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // list_skills, use_skill, save_skill and delete_skill (contracts/skills.md, "Using a skill").
   if (skills) registerSkillTools(server, skills.toolset, tools, skills.saves);
+  // propose_plan (contracts/agent-runs.md, "Plan first"): its card is the ask, so the gate lets it through.
+  if (plans) registerPlanTools(server, plans, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // web_search and web_fetch (contracts/web-tools.md): listed while the server has a web service.
+  if (web) registerWebTools(server, web, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
+  if (images) registerImageTools(server, images, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
-  if (gate) applyGate(tools, gate);
+  // A call whose input can't be right is refused before any rule or card.
+  if (gate) applyGate(tools, gate, { write_file: writeContentProblem });
   if (local) registerCheckApproval(server, local.checkApproval, ungated);
   return server;
 }
@@ -274,7 +315,7 @@ export type CheckApproval = (
 
 function registerCheckApproval(server: McpServer, check: CheckApproval, tools: Record<string, ToolHandler>): void {
   server.registerTool(
-    'check_approval',
+    CHECK_APPROVAL_TOOL,
     {
       title: 'Check an approval',
       description:

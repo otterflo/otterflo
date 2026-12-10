@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { approvalDetails, approvalTitle, deleteChatCard, MAX_INPUT_BYTES, redactInput } from '../approval-text.js';
 
@@ -14,6 +15,11 @@ describe('approval titles and details', () => {
     expect(approvalTitle('restore_version', { path: '/General/a.md', version: 2 })).toBe('Restore a.md to version 2');
     expect(approvalDetails('OpenCode', 'create_task', { title: 'Ship it' })).toBe('OpenCode wants to create the task "Ship it".');
     expect(approvalTitle('send_invoice', {})).toBe('Send invoice');
+    // generate_image names where the image goes, the design too.
+    expect(approvalDetails('Otterflo', 'generate_image', { prompt: 'A cover', saveTo: '/Sales/cover.png', designId: '/Sales/Decks/Pitch' })).toBe(
+      'Otterflo wants to make an image (it costs a few cents) and save it as /Sales/cover.png and add it to the design /Sales/Decks/Pitch: "A cover".',
+    );
+    expect(approvalDetails('Otterflo', 'generate_image', { prompt: 'A cover' })).toBe('Otterflo wants to make an image (it costs a few cents): "A cover".');
     expect(approvalDetails('Codex', 'send_invoice', {})).toBe('Codex wants to use Send invoice.');
     // The chat tools (contracts/product-api.md, "Pin, archive and delete"): deleting says it is for everyone.
     expect(approvalTitle('delete_chat', { chatId: 'x' })).toBe('Delete a chat');
@@ -101,5 +107,30 @@ describe('approval input', () => {
 
     const wide = Array.from({ length: 500 }, () => Object.fromEntries(Array.from({ length: 200 }, (_, k) => [`key${k}`, k])));
     expect(redactInput({ rows: wide })).toEqual({ note: 'The input was too large to show.', inputTruncated: true });
+  });
+});
+
+describe('a file sent as base64 on a card', () => {
+  it('shows binary bytes by their name, size, type and a short hash, never the bytes, so the card is never cut', async () => {
+    const { redactInput } = await import('../approval-text.js');
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(3 * 1024 * 1024, 1)]);
+    const hash = createHash('sha256').update(png).digest('hex').slice(0, 12);
+    const input = redactInput({ path: '/General/reports/chart.png', contentBase64: png.toString('base64'), baseVersion: 2 });
+    expect(input).toEqual({ path: '/General/reports/chart.png', contentBase64: `[a binary file: chart.png, 3.0 MB, image/png, sha256 ${hash}]`, baseVersion: 2 });
+    expect(input.inputTruncated).toBeUndefined();
+  });
+
+  it('shows text sent as base64 as text, cut as text is, so a card for more than it shows is never allowed unseen', async () => {
+    const { redactInput } = await import('../approval-text.js');
+    // What a person must read before they allow it: the text, as if it came as content.
+    const notes = '# Launch notes\n\nShip on Friday.\n';
+    expect(redactInput({ path: '/Marketing/notes.md', contentBase64: Buffer.from(notes).toString('base64') })).toEqual({ path: '/Marketing/notes.md', content: notes });
+    // Too long to show whole: cut, and marked so the card offers no Allow.
+    const long = 'Plan line.\n'.repeat(20_000);
+    const cut = redactInput({ path: '/Marketing/plan.md', contentBase64: Buffer.from(long).toString('base64') });
+    expect(cut.inputTruncated).toBe(true);
+    expect(typeof cut.content).toBe('string');
+    expect((cut.content as string).length).toBeLessThan(long.length);
+    expect(cut.contentBase64).toBeUndefined();
   });
 });

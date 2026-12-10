@@ -21,13 +21,16 @@
 //!   helper's keep to its scope (the answer's `helperScope`), as this runner's own helpers' do. It
 //!   asks with `scopes=1`, so the API lists a helper's repos only to a proxy that holds them.
 //!   Their branches made are told by their own runner, which sees them made.
+//! - **Plan first** (contracts/agent-runs.md, "Plan first"): a run's pushes follow its live
+//!   rules, which its plan's approval changes. While it plans, a push is refused for the plan, after
+//!   waiting up to `rules::PLAN_WAIT` for the approval when a held call was just answered.
 
 use crate::api::{Api, ApiError, GitUpstream};
 use crate::git_mirror::{Mirrors, Upstream, ZERO};
 use crate::git_worktree::{BranchReport, Checkout};
 use crate::harness::{ApprovalRequest, Callbacks};
 use crate::protocol::{Decision, RunContext};
-use crate::rules::{Rule, Rules, ToolRef, rule_for};
+use crate::rules::{Checked as Live, LiveRules, Rule, Rules, ToolRef, rule_for};
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -58,6 +61,8 @@ pub const MAX_PUSH_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_FETCH_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 /// How often git hears that a push still waits for the person.
 const WAITING_EVERY: Duration = Duration::from_secs(20);
+/// Why a push is refused while the run's plan waits for its approval (`rules::PLAN_REFUSAL`).
+const PUSH_WAITS_FOR_PLAN: &str = "pushes wait until your plan is approved. If propose_plan already answered \"Approved. Go ahead.\", push again in a moment; if not, research with tools that only read, then call propose_plan";
 /// An upstream header is asked for again this long before it expires.
 const UPSTREAM_MARGIN_SECONDS: i64 = 5 * 60;
 /// The header a server's runner sends beside its run's token: the token is a MAC that names no
@@ -220,7 +225,8 @@ pub struct RepoAccess {
     pub workspace_id: String,
     pub person: String,
     pub agent: String,
-    pub rules: Rules,
+    /// The run's rules as they are now: its plan's approval changes them (`LiveRules`).
+    pub rules: LiveRules,
     pub repo: RepoContext,
     pub mirror: PathBuf,
     asks: Asks,
@@ -426,6 +432,7 @@ impl GitProxy {
     pub async fn open(
         &self,
         ctx: &RunContext,
+        rules: LiveRules,
         callbacks: Arc<dyn Callbacks>,
         api: Arc<dyn Api>,
     ) -> Result<Vec<Checkout>, String> {
@@ -446,7 +453,7 @@ impl GitProxy {
                 workspace_id: ctx.workspace.id.clone(),
                 person: ctx.person.name.clone(),
                 agent: ctx.run.agent.name.clone(),
-                rules: ctx.rules.clone(),
+                rules: rules.clone(),
                 repo: repo.clone(),
                 mirror: mirror.clone(),
                 asks: Asks::Run(callbacks.clone()),
@@ -653,7 +660,10 @@ async fn check_remote(
                 workspace_id: namespace.clone(),
                 person: run.person.name.clone(),
                 agent: run.agent.name.clone(),
-                rules: push_rules(run.git_push.as_deref(), run.git_force_push.as_deref()),
+                rules: LiveRules::new(
+                    push_rules(run.git_push.as_deref(), run.git_force_push.as_deref()),
+                    None,
+                ),
                 repo: repo.clone(),
                 mirror,
                 asks: Asks::Api,
@@ -1047,11 +1057,20 @@ async fn advertise_push(
     request: Request,
     query: Option<String>,
 ) -> Response {
-    if rule_for(&ToolRef::sandbox(GIT_PUSH, GIT_PUSH), &access.rules) == Rule::Off {
-        return plain(
-            StatusCode::FORBIDDEN,
-            "Otterflo: pushing to GitHub is turned off for this run.",
-        );
+    match access.rules.check(|rules| push_rule(rules, false)).await {
+        Live::WaitsForPlan => {
+            return plain(
+                StatusCode::FORBIDDEN,
+                &format!("Otterflo: {PUSH_WAITS_FOR_PLAN}."),
+            );
+        }
+        Live::Rule(Rule::Off) => {
+            return plain(
+                StatusCode::FORBIDDEN,
+                "Otterflo: pushing to GitHub is turned off for this run.",
+            );
+        }
+        Live::Rule(_) => {}
     }
     let prepared = async {
         let upstream = access.upstream().await.map_err(|error| error.message)?;
@@ -1504,8 +1523,13 @@ async fn push(inner: Arc<Inner>, access: Arc<RepoAccess>, request: Request) -> R
         answer.report(&name, Some(&reason));
         return response;
     }
-    if rule_for(&ToolRef::sandbox(GIT_PUSH, GIT_PUSH), &access.rules) == Rule::Off {
-        answer.report(&name, Some("pushing to GitHub is turned off for this run"));
+    let refused = match access.rules.check(|rules| push_rule(rules, false)).await {
+        Live::WaitsForPlan => Some(PUSH_WAITS_FOR_PLAN),
+        Live::Rule(Rule::Off) => Some("pushing to GitHub is turned off for this run"),
+        Live::Rule(_) => None,
+    };
+    if let Some(reason) = refused {
+        answer.report(&name, Some(reason));
         return response;
     }
     let update = commands.updates[0].clone();
@@ -1744,7 +1768,11 @@ async fn gate(
     forced: bool,
     checked: Option<&[String]>,
 ) -> Option<String> {
-    match push_rule(&access.rules, forced) {
+    let rule = match access.rules.check(|rules| push_rule(rules, forced)).await {
+        Live::WaitsForPlan => return Some(PUSH_WAITS_FOR_PLAN.into()),
+        Live::Rule(rule) => rule,
+    };
+    match rule {
         Rule::Off if forced => {
             return Some("rewriting a pushed branch is turned off for this run".into());
         }

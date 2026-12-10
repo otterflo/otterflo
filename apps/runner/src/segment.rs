@@ -9,7 +9,7 @@ use crate::events::EventSink;
 use crate::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent};
 use crate::prices::{StepUsage, Usage, add_step_with, has_price_with};
 use crate::protocol::{Decision, RunContext};
-use crate::proxy::Meter;
+use crate::proxy::{Meter, Priced};
 use crate::titles::redact_input;
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
@@ -100,6 +100,12 @@ pub fn expired_message(tool: &str, seconds: u64) -> String {
     )
 }
 
+/// Whether a decision is the refusal of an ask once MAX_EXPIRED_APPROVALS of the run's cards
+/// expired (`refused_message`), rather than one card nobody answered.
+pub fn refused_at_once(decision: &crate::harness::ApprovalDecision) -> bool {
+    decision.expired && decision.message.as_deref() == Some(refused_message().as_str())
+}
+
 pub fn refused_message() -> String {
     format!(
         "{MAX_EXPIRED_APPROVALS} approvals in this run went unanswered, so tools that need an approval are refused for the rest of it. \
@@ -171,6 +177,11 @@ pub struct Segment {
     clock: Mutex<Clock>,
     /// `yield` and `steer`, for a lead's or a helper's turns (`turns.rs`).
     signals: crate::turns::TurnSignals,
+    /// People's messages its agent doesn't have yet (`inbox.rs`): the context's, then the
+    /// `message` controls'.
+    inbox: Arc<crate::inbox::Inbox>,
+    /// The run's rules as they are now, which its plan's approval changes (`rules` control).
+    rules: crate::rules::LiveRules,
     me: Weak<Segment>,
 }
 
@@ -183,6 +194,7 @@ impl Segment {
         // A model with no price has no known cost; only the time budget applies to it.
         let cost =
             has_price_with(&ctx.model.prices, &ctx.model.provider, &ctx.model.id).then_some(0.0);
+        let rules = crate::rules::LiveRules::new(ctx.rules.clone(), ctx.planning().cloned());
         let segment = Arc::new_cyclic(|me| Segment {
             ctx,
             stop: CancellationToken::new(),
@@ -217,8 +229,15 @@ impl Segment {
                 holds: HashMap::new(),
             }),
             signals: crate::turns::TurnSignals::default(),
+            inbox: Arc::new(crate::inbox::Inbox::default()),
+            rules,
             me: me.clone(),
         });
+        // Messages sent before this runner held the run (contracts/agent-runs.md, "Messages while
+        // a run works").
+        for message in &segment.ctx.messages {
+            segment.inbox.put(message.clone());
+        }
         let mut clock = segment.clock.lock().unwrap();
         segment.arm_timer(&mut clock);
         drop(clock);
@@ -262,17 +281,45 @@ impl Segment {
 
     /// A finished model call's tokens, priced at the model that made it. Stops the run when its
     /// cost reaches the budget.
+    /// Counts a model call on the run's own model or its fast model.
     pub fn model_step(&self, usage: StepUsage, model: &str) {
+        self.priced_step(
+            usage,
+            Priced {
+                provider: &self.ctx.model.provider,
+                model,
+                prices: &self.ctx.model.prices,
+            },
+        );
+    }
+
+    /// Counts a model call at its route's provider and prices: on Auto, each model's own
+    /// (contracts/model-routing.md, "Model proxy").
+    pub fn priced_step(&self, usage: StepUsage, call: Priced<'_>) {
         {
             let mut state = self.state.lock().unwrap();
             state.committed = add_step_with(
-                &self.ctx.model.prices,
+                call.prices,
                 state.committed,
-                &self.ctx.model.provider,
-                model,
+                call.provider,
+                call.model,
                 usage,
                 Utc::now(),
             );
+        }
+        if self.over_budget() {
+            self.abort(StopReason::Cost);
+        }
+    }
+
+    /// Counts a call with a fixed price in cents (Auto's classifier, contracts/model-routing.md,
+    /// "Classifier"): no tokens. A run whose cost is already unknown stays so.
+    pub fn fixed_step(&self, cents: f64) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if let Some(cost) = state.committed.cost_cents.as_mut() {
+                *cost += cents.max(0.0);
+            }
         }
         if self.over_budget() {
             self.abort(StopReason::Cost);
@@ -387,6 +434,8 @@ impl Segment {
         }
         if !held {
             self.resume_clock(&key);
+            // Perhaps the plan card: its approval's rules may follow (contracts/agent-runs.md, "Plan first").
+            self.rules.answered();
             return;
         }
         self.pause_clock(&key);
@@ -425,6 +474,17 @@ impl Segment {
         self.signals.steer();
     }
 
+    /// People's messages for the run while its agent works (`message`, `drop_message`).
+    pub fn inbox(&self) -> Arc<crate::inbox::Inbox> {
+        self.inbox.clone()
+    }
+
+    /// The run's rules as they are now (contracts/agent-runs.md, "Plan first"): its agent's
+    /// permission requests and its pushes read them, and the `rules` control replaces them.
+    pub fn live_rules(&self) -> &crate::rules::LiveRules {
+        &self.rules
+    }
+
     // --- what the runner uses ------------------------------------------------------------------
 
     /// Stops the run. The first reason wins.
@@ -454,6 +514,10 @@ impl Segment {
 
     /// Sends the text written since the last message as `message.completed`.
     pub async fn complete_message(&self) {
+        self.complete_message_now();
+    }
+
+    fn complete_message_now(&self) {
         let text = {
             let mut state = self.state.lock().unwrap();
             let text = std::mem::take(&mut state.message);
@@ -612,8 +676,20 @@ impl Meter for Segment {
         self.ctx.budget.max_cost_cents
     }
 
-    fn count(&self, usage: StepUsage, model: &str) {
-        self.model_step(usage, model);
+    fn count(&self, usage: StepUsage, call: Priced<'_>) {
+        self.priced_step(usage, call);
+    }
+
+    fn count_cents(&self, cents: f64) {
+        self.fixed_step(cents);
+    }
+
+    /// contracts/model-routing.md, "In the run view": what the run view shows as "Auto → model · level".
+    fn routed(&self, provider: &str, model: &str, thinking: Option<&str>) {
+        self.events.send(
+            "model.routed",
+            json!({ "model": { "provider": provider, "id": model }, "thinking": thinking }),
+        );
     }
 
     fn refusal(&self) -> Option<String> {
@@ -668,10 +744,15 @@ impl Callbacks for Segment {
                 title,
                 input,
                 paths,
+                parent,
             } => {
                 let mut data = json!({ "stepId": step_id, "tool": { "name": name, "server": server }, "title": title, "paths": paths });
                 if let Some(input) = input {
                     data["input"] = input;
+                }
+                // A script's call folds under the script's step (contracts/agent-runs.md, "Step events").
+                if let Some(parent) = parent {
+                    data["parentStepId"] = json!(parent);
                 }
                 self.events.send("step.started", data);
             }
@@ -690,6 +771,20 @@ impl Callbacks for Segment {
             // The folders the workspace view touched (contracts/chat-sharing.md, "Hidden parts").
             HarnessEvent::ViewRoots(roots) => {
                 self.events.send("view.roots", json!({ "roots": roots }));
+            }
+            // The agent got a person's message: the agent's words before it make their own
+            // message, so the chat shows the person's in place (contracts/agent-runs.md, "Messages
+            // while a run works").
+            HarnessEvent::MessageDelivered {
+                message_id,
+                delivery,
+                via,
+            } => {
+                self.complete_message_now();
+                self.events.send(
+                    "message.delivered",
+                    json!({ "messageId": message_id, "delivery": delivery.as_str(), "via": via.as_str() }),
+                );
             }
         }
     }
@@ -830,12 +925,23 @@ pub(crate) mod tests {
             title: "Save notes.md".into(),
             input,
             paths: vec!["/Marketing/notes.md".into()],
+            parent: None,
         };
         segment.event(started(
             "s1",
             Some(json!({ "path": "/Marketing/notes.md" })),
         ));
         segment.event(started("s2", None));
+        // A script's call: its step names the script's.
+        segment.event(HarnessEvent::StepStarted {
+            step_id: "s1/1".into(),
+            name: "read_file".into(),
+            server: "otterflo".into(),
+            title: "Read notes.md".into(),
+            input: None,
+            paths: Vec::new(),
+            parent: Some("s1".into()),
+        });
         segment.event(HarnessEvent::StepFinished {
             step_id: "s2".into(),
             status: crate::harness::StepStatus::Ok,
@@ -848,7 +954,9 @@ pub(crate) mod tests {
         assert!(steps[1].get("input").is_none());
         // Where each step works, beside its input, and an empty list when it says none.
         assert_eq!(steps[1]["paths"], json!(["/Marketing/notes.md"]));
-        assert_eq!(steps[2]["paths"], json!([]));
+        assert!(steps[0].get("parentStepId").is_none());
+        assert_eq!(steps[2]["parentStepId"], "s1");
+        assert_eq!(steps[3]["paths"], json!([]));
         segment.dispose();
     }
 
@@ -931,6 +1039,56 @@ pub(crate) mod tests {
         // The next message starts with room again.
         segment.text("Next.");
         assert_eq!(segment.state.lock().unwrap().message, "Next.");
+        segment.dispose();
+    }
+
+    #[tokio::test]
+    async fn says_when_the_agent_got_a_persons_message_after_its_words_so_far() {
+        // Sent before the runner held the run: the context carries it into the inbox.
+        let body = json!({
+            "run": { "id": RUN, "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+            "instruction": "Work on MKT-1",
+            "model": { "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-test", "baseUrl": null },
+            "mcp": { "url": "http://api:4302/mcp", "token": "ofr_test" },
+            "rules": {}, "budget": { "maxCostCents": 500.0, "maxMinutes": 30.0 },
+            "person": { "userId": "u1", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "messages": [{ "messageId": "3f8e1c2a-0000-4000-8000-0000000000aa", "text": "Use the blue logo.", "name": "Alex Morgan", "delivery": "steer" }],
+        });
+        let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
+        let (segment, memory) = make(ctx, TestApprovals::never(0));
+        let waiting = segment.inbox().take();
+        assert_eq!(waiting.len(), 1);
+        segment.text("Here is a first draft.");
+        segment.event(HarnessEvent::MessageDelivered {
+            message_id: waiting[0].message_id.clone(),
+            delivery: waiting[0].delivery,
+            via: crate::inbox::Via::Steer,
+        });
+        segment.text("Using the blue logo.");
+        segment.complete_message().await;
+        segment.events.flush().await.unwrap();
+        let events: Vec<(String, serde_json::Value)> = memory
+            .of(RUN)
+            .into_iter()
+            .filter(|(kind, _)| kind != "message.delta")
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    "message.completed".to_string(),
+                    json!({ "text": "Here is a first draft." })
+                ),
+                (
+                    "message.delivered".to_string(),
+                    json!({ "messageId": "3f8e1c2a-0000-4000-8000-0000000000aa", "delivery": "steer", "via": "steer" })
+                ),
+                (
+                    "message.completed".to_string(),
+                    json!({ "text": "Using the blue logo." })
+                ),
+            ]
+        );
         segment.dispose();
     }
 
@@ -1168,7 +1326,7 @@ pub(crate) mod tests {
             TestApprovals::never(0),
         );
         assert_eq!(segment.refusal(), None);
-        segment.count(StepUsage::tokens(260_000, 0, 0), "gpt-6.2-sol");
+        segment.model_step(StepUsage::tokens(260_000, 0, 0), "gpt-6.2-sol");
         assert_eq!(segment.stop_reason(), Some(StopReason::Cost));
         assert_eq!(
             segment.refusal().unwrap(),
@@ -1198,7 +1356,7 @@ pub(crate) mod tests {
             context((50.0, 30.0), ("openai-compatible", "scripted-model"), None),
             TestApprovals::never(0),
         );
-        unpriced.count(StepUsage::tokens(10_000_000, 0, 0), "scripted-model");
+        unpriced.model_step(StepUsage::tokens(10_000_000, 0, 0), "scripted-model");
         assert_eq!(unpriced.usage().cost_cents, None);
         assert_eq!(unpriced.stop_reason(), None);
     }
@@ -1241,7 +1399,7 @@ pub(crate) mod tests {
         let (segment, _) = make(ctx, TestApprovals::never(0));
         assert_eq!(segment.usage().cost_cents, Some(0.0));
         // 600,000 tokens in at $1 per million: 60 cents, over the 50-cent budget.
-        segment.count(StepUsage::tokens(600_000, 0, 0), "llama3.3:70b");
+        segment.model_step(StepUsage::tokens(600_000, 0, 0), "llama3.3:70b");
         assert_eq!(segment.usage().rounded().cost_cents, Some(60.0));
         assert_eq!(segment.stop_reason(), Some(StopReason::Cost));
     }

@@ -4,6 +4,7 @@ import { LIMITS } from './routines/lib/routine-types.js';
 import { hookBodyParser } from './routines/lib/hook-body.js';
 import { GITHUB_LIMITS } from './github/lib/github-types.js';
 import { clientIpMiddleware } from './auth/lib/client-ip.js';
+import { MCP_BODY_PATHS, mcpBodyParser } from './mcp/lib/mcp-body.js';
 import { ErrorFilter } from './common/filters/error.filter.js';
 import { createValidationPipe } from './common/lib/validation.js';
 import { type Env, trustedOrigins, trustProxySetting } from './config/lib/env.js';
@@ -23,6 +24,9 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
   app.use('/v1/hooks', hookBodyParser(LIMITS.hookBodyBytes));
   // GitHub's webhooks are signed over their exact bytes too (contracts/github.md, "Webhooks"); GitHub sends at most 25 MB.
   app.use('/v1/github/webhooks', hookBodyParser(GITHUB_LIMITS.webhookBytes));
+  // MCP calls carry whole files, a binary one as base64 (contracts/agent-runs.md, "Files as base64"):
+  // a larger limit for them alone, read before the usual parser, which leaves the body as read.
+  app.use(MCP_BODY_PATHS, mcpBodyParser());
   // The OAuth discovery documents, readable from any origin (contracts/agents-anywhere.md, "Discovery").
   app.use(DISCOVERY_PATHS, discoveryCors);
   app.enableCors({

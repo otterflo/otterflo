@@ -1,8 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { APPROVAL_DECISIONS, APPROVAL_STATUSES, type ApprovalDecision, type ApprovalStatus } from '../entities/approval.entity.js';
+import { PLAN_ANSWERS, type PlanAnswer } from '../lib/plan-cards.js';
+import { RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
 
 export class DecideApprovalDto {
   @ApiProperty({ enum: APPROVAL_DECISIONS, description: '`always_allow` also allows this tool for the caller from now on, in this workspace.' })
@@ -27,6 +29,33 @@ export class DecideApprovalDto {
   @ArrayMinSize(1)
   @ArrayMaxSize(50)
   inputs?: Array<Record<string, unknown> | null>;
+
+  @ApiPropertyOptional({
+    description:
+      'A plan card only (contracts/agent-runs.md, "Plan first"), with `deny`: Cancel, which ends the run. `deny` without it is Change plan, and needs `message`: ' +
+      'what to change. `allow_once` (or `always_allow`, which counts as once) approves the plan.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  cancel?: boolean;
+}
+
+/** A plan-first run's plan, on its card (contracts/agent-runs.md, "Plan first"). */
+export class ApprovalPlanDto {
+  @ApiProperty({ example: 'Move the pricing FAQ into its own page and link it from the pricing table.' })
+  summary: string;
+
+  @ApiProperty({ type: [String], example: ['Read /Marketing/pricing.md', 'Write /Marketing/pricing-faq.md', 'Link it from the pricing table'] })
+  steps: string[];
+
+  @ApiProperty({ type: String, nullable: true, description: 'More about the plan, in Markdown, or null.' })
+  details: string | null;
+
+  @ApiProperty({ enum: RUN_MODES, description: 'The mode the run works in once the plan is approved.' })
+  mode: RunMode;
+
+  @ApiProperty({ enum: PLAN_ANSWERS, nullable: true, description: 'How the person answered, once they did.' })
+  answer: PlanAnswer | null;
 }
 
 class ApprovalRunDto {
@@ -174,6 +203,13 @@ export class ApprovalDto {
       '`{ repo, number, title, url, state, checks, files, lines, blocked }`. Null on every other card.',
   })
   pullRequest: Record<string, unknown> | null;
+
+  @ApiProperty({
+    type: ApprovalPlanDto,
+    nullable: true,
+    description: 'A plan card (`propose_plan`, contracts/agent-runs.md, "Plan first"): the plan, the mode after approval and the answer. Null on every other card.',
+  })
+  plan: ApprovalPlanDto | null;
 }
 
 export class ListApprovalsQuery {

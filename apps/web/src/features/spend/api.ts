@@ -126,6 +126,8 @@ export interface Usage {
   included?: { allowanceCents: number; spentCents: number; heldCents: number } | null;
   /** Search answers this month (contracts/spend.md, "Search answers"): their cost is in the totals and `byPerson`, never in runs. */
   answers: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
+  /** Images agents made (generate_image, contracts/spend.md, "Images"): in the total, never in runs. Older servers leave it out. */
+  images?: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
 }
 
 export interface ModelPrice {

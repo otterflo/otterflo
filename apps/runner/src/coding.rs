@@ -6,10 +6,16 @@ use crate::api::{Api, ApiLender, SharedWrites};
 use crate::endpoints::private_endpoint_problem;
 use crate::events::{EventSink, EventWriter};
 use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
-use crate::protocol::{ModelRef, RunContext};
-use crate::proxy::{Api as ProxyApi, Lending, ModelProxy, ProxyRoute, ProxyRun, SpendWaits};
+use crate::protocol::{
+    CLASSIFIER_API, ContextModel, ContextRouting, ModelRef, RouteCandidate, RunContext,
+};
+use crate::proxy::{
+    Api as ProxyApi, ClassifierRoute, Lending, ModelProxy, ProxyRoute, ProxyRun, SpendWaits,
+};
 use crate::records::{ParkedRun, RUNNER_LABEL};
-use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
+use crate::rules::{
+    OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, planning_now, planning_rules, rule_for,
+};
 use crate::sandbox::SandboxNetwork;
 use crate::segment::{Approvals, SaveReport, Segment, StopReason};
 use crate::storage::{StorageClient, Tokens};
@@ -124,6 +130,8 @@ pub fn remote_route(
         fast_model,
         prices: model.prices.clone(),
         cloud: false,
+        routed: Vec::new(),
+        classifier: None,
     })
 }
 
@@ -213,6 +221,8 @@ pub fn proxy_route(
         fast_model,
         prices: model.prices.clone(),
         cloud: false,
+        routed: Vec::new(),
+        classifier: None,
     })
 }
 
@@ -235,8 +245,11 @@ fn cloud_route(
             ));
         }
     };
-    let (Some(base_url), Some(api_key)) = (base, model.api_key.clone().filter(|k| !k.is_empty())) else {
-        return Err("Otterflo Cloud gave this run no token for its models. Start the run again.".into());
+    let (Some(base_url), Some(api_key)) = (base, model.api_key.clone().filter(|k| !k.is_empty()))
+    else {
+        return Err(
+            "Otterflo Cloud gave this run no token for its models. Start the run again.".into(),
+        );
     };
     let fast_model = fast
         .filter(|f| f.provider == model.provider && f.id != model.id)
@@ -250,18 +263,282 @@ fn cloud_route(
         fast_model,
         prices: model.prices.clone(),
         cloud: true,
+        routed: Vec::new(),
+        classifier: None,
     })
+}
+
+/// A run on Auto (contracts/model-routing.md, "Model proxy"): a route for each model its routing
+/// table names, built as the run's own model's is (`build`: `proxy_route`, or on a remote runner
+/// `remote_route`), with its provider's key and prices from the context's `routing.credentials`.
+/// A server runner needs the API's credential for a provider; a remote runner uses its own keys
+/// (the API sends it none). A model that can't be served is left out, and so are the run's own
+/// model and fast model on its provider, which the run's route already serves.
+pub fn routed_routes(
+    routing: &ContextRouting,
+    run: &ProxyRoute,
+    remote: bool,
+    build: impl Fn(&ContextModel) -> Result<ProxyRoute, String>,
+) -> Vec<ProxyRoute> {
+    let mut routes: Vec<ProxyRoute> = Vec::new();
+    for candidate in routing.models() {
+        let credential = routing.credential(&candidate.provider);
+        let model = match (credential, remote) {
+            (Some(credential), false) => credential.model(&candidate.id),
+            (None, false) => continue,
+            // A remote runner's own key serves it: only the workspace's prices come from the API.
+            (credential, true) => ContextModel {
+                provider: candidate.provider.clone(),
+                id: candidate.id.clone(),
+                api_key: None,
+                base_url: None,
+                provider_id: None,
+                key_unreadable: false,
+                prices: credential.map(|c| c.prices.clone()).unwrap_or_default(),
+            },
+        };
+        match build(&model) {
+            Ok(route) => routes.push(ProxyRoute {
+                fast_model: None,
+                routed: Vec::new(),
+                classifier: None,
+                ..route
+            }),
+            Err(why) => tracing::debug!(
+                "Auto leaves out {}/{}: {why}",
+                candidate.provider,
+                candidate.id
+            ),
+        }
+    }
+    // The run's own model is served by the run's route; its fast model too, on its provider.
+    routes.retain(|route| {
+        !(route.provider == run.provider
+            && (route.model == run.model || run.fast_model.as_deref() == Some(&route.model)))
+    });
+    routes
+}
+
+/// With ALLOW_PRIVATE_MODEL_ENDPOINTS off, leaves out of a run's routes Auto's models whose
+/// endpoint is on a private network (contracts/model-routing.md, "Model proxy"), as the run's own
+/// model is refused at start (`refused_endpoint`), each address checked once: on a server runner
+/// the addresses the API sent (`routing.credentials`), on a remote runner its own
+/// OpenAI-compatible endpoint, the one address it takes from its settings. The run file leaves
+/// them out with them (`run_file_routing`), so the agent never routes to a model the proxy would
+/// refuse at its first call.
+pub async fn drop_private_routes(
+    route: &mut ProxyRoute,
+    routing: &ContextRouting,
+    local: Option<&LocalKeys>,
+    allow_private: bool,
+) {
+    if allow_private || route.routed.is_empty() {
+        return;
+    }
+    let endpoints: Vec<(String, String)> = match local {
+        Some(local) => local
+            .compatible_url
+            .clone()
+            .filter(|url| !url.trim().is_empty())
+            .map(|url| vec![("openai-compatible".to_string(), url)])
+            .unwrap_or_default(),
+        None => routing
+            .credentials
+            .iter()
+            .filter_map(|credential| {
+                credential
+                    .base_url
+                    .clone()
+                    .filter(|base| !base.trim().is_empty())
+                    .map(|base| (credential.provider.clone(), base))
+            })
+            .collect(),
+    };
+    let mut checked: HashMap<String, bool> = HashMap::new();
+    let mut private: Vec<String> = Vec::new();
+    for (provider, base) in endpoints {
+        if !route
+            .routed
+            .iter()
+            .any(|routed| routed.provider == provider)
+        {
+            continue;
+        }
+        let refused = match checked.get(&base) {
+            Some(refused) => *refused,
+            None => {
+                let refused = private_endpoint_problem(&base).await.is_some();
+                checked.insert(base, refused);
+                refused
+            }
+        };
+        if refused {
+            private.push(provider);
+        }
+    }
+    route.routed.retain(|routed| {
+        let keep = !private.contains(&routed.provider);
+        if !keep {
+            tracing::debug!(
+                "Auto leaves out {}/{}: its endpoint is on a private network",
+                routed.provider,
+                routed.model
+            );
+        }
+        keep
+    });
+}
+
+/// Auto's classifier (contracts/model-routing.md, "Classifier"), when the context has one the
+/// proxy can forward: its wire format is `typesafe-system-one`, with an address, a key and a
+/// price per call that is a number of cents, 0 or more.
+pub fn classifier_route(routing: &ContextRouting) -> Option<ClassifierRoute> {
+    let classifier = routing.classifier.as_ref()?;
+    let cents = classifier.cents_per_call;
+    let usable = classifier.api == CLASSIFIER_API
+        && !classifier.base_url.trim().is_empty()
+        && !classifier.api_key.is_empty()
+        && !classifier.id.is_empty()
+        && cents.is_finite()
+        && cents >= 0.0;
+    usable.then(|| ClassifierRoute {
+        provider: classifier.provider.clone(),
+        model: classifier.id.clone(),
+        base_url: classifier.base_url.trim().trim_end_matches('/').to_string(),
+        api_key: classifier.api_key.clone(),
+        cents_per_call: cents,
+    })
+}
+
+/// The run file's `routing` (contracts/model-routing.md, "The routing table"): each candidate the
+/// proxy can route (the run's own model and its routes), as the agent calls it, through the proxy
+/// with the run's token; and the classifier, when the proxy forwards one. A list left empty, or a
+/// class with none, is left out; without a usable default, so is `routing`, and the agent works on
+/// `model` alone.
+pub fn run_file_routing(
+    ctx: &RunContext,
+    route: &ProxyRoute,
+    token: &str,
+    base_url: &str,
+) -> Option<Value> {
+    let routing = ctx.routing.as_ref()?;
+    let api_name = |api: ProxyApi| {
+        if api == ProxyApi::Anthropic {
+            "anthropic"
+        } else {
+            "openai"
+        }
+    };
+    let served = |candidate: &RouteCandidate| -> Option<ProxyApi> {
+        let own = candidate.provider == route.provider
+            && (candidate.id == route.model || route.fast_model.as_deref() == Some(&candidate.id));
+        if own {
+            return Some(route.api);
+        }
+        route
+            .routed
+            .iter()
+            .find(|r| r.provider == candidate.provider && r.model == candidate.id)
+            .map(|r| r.api)
+    };
+    let entry = |candidate: &RouteCandidate| -> Option<Value> {
+        let api = served(candidate)?;
+        Some(json!({
+            "provider": candidate.provider,
+            "id": candidate.id,
+            "api": api_name(api),
+            "baseUrl": base_url,
+            "apiKey": token,
+            "thinking": candidate.thinking,
+            "images": candidate.images,
+        }))
+    };
+    let default = entry(&routing.default)?;
+    let mut table = serde_json::Map::new();
+    for (class, efforts) in &routing.table {
+        let mut kept = serde_json::Map::new();
+        for (effort, candidates) in efforts {
+            let list: Vec<Value> = candidates.iter().filter_map(entry).collect();
+            if !list.is_empty() {
+                kept.insert(effort.clone(), Value::Array(list));
+            }
+        }
+        if !kept.is_empty() {
+            table.insert(class.clone(), Value::Object(kept));
+        }
+    }
+    let classifier = route.classifier.as_ref().map(|classifier| {
+        json!({
+            "provider": classifier.provider,
+            "id": classifier.model,
+            "api": CLASSIFIER_API,
+            "baseUrl": base_url,
+            "apiKey": token,
+        })
+    });
+    Some(json!({
+        "classes": routing.classes,
+        "table": table,
+        "default": default,
+        "classifier": classifier,
+    }))
+}
+
+/// What the built-in agent's working folder holds, and whether what it writes there is saved:
+/// the run file's `sandbox.view` and `sandbox.saved` (contracts/builtin-agent.md, "Run file").
+/// The agent saves a file for people with save_file when its folder isn't saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SandboxFiles {
+    /// `full`: the workspace view, every folder the run can open at its workspace path under the
+    /// mount; `folder`: a copy of the run's folder; `none`: no workspace files.
+    pub view: &'static str,
+    /// What the agent writes in its working folder reaches the workspace: as it writes through
+    /// the view, or from the copy when the run ends. Never a chat's (its view is read only, and
+    /// without the view its folder is a scratch one), nor a helper's that may change nothing.
+    pub saved: bool,
+}
+
+impl SandboxFiles {
+    pub fn of(ctx: &RunContext, view: bool) -> Self {
+        // A helper's changes go only to its scope's `write` paths (contracts/agent-swarms.md, "Scope").
+        let scope_writes = ctx
+            .swarm
+            .as_ref()
+            .and_then(|swarm| swarm.scope())
+            .map(|scope| !scope.write.is_empty());
+        if view {
+            // As the view lets changes go (`ViewRun::writes`): a helper's paths, else the task's folder.
+            Self {
+                view: "full",
+                saved: scope_writes.unwrap_or(false) || ctx.folder.is_some(),
+            }
+        } else if ctx.folder.is_some() {
+            Self {
+                view: "folder",
+                saved: scope_writes.unwrap_or(true),
+            }
+        } else {
+            Self {
+                view: "none",
+                saved: false,
+            }
+        }
+    }
 }
 
 /// The built-in agent's run file (contracts/builtin-agent.md): the context's own values, and the
 /// model as the agent calls it, through the proxy with the run's token. No real key, no MCP token.
+/// A run on Auto gets `routing` too (`run_file_routing`).
 pub fn built_in_run_file(
     ctx: &RunContext,
-    api: ProxyApi,
+    route: &ProxyRoute,
     token: &str,
     proxy_base: &str,
-    fast_id: Option<&str>,
+    workdir: &str,
+    files: SandboxFiles,
 ) -> Value {
+    let api = route.api;
+    let fast_id = route.fast_model.as_deref();
     // The proxy root plus /v1 for both APIs: the agent adds /messages or /chat/completions.
     let base = proxy_base.trim_end_matches('/');
     let base_url = if base.ends_with("/v1") {
@@ -291,12 +568,29 @@ pub fn built_in_run_file(
             "images": crate::prices::sees_images(&ctx.model.provider, &ctx.model.id),
         }),
     );
+    if let Some(routing) = run_file_routing(ctx, route, token, &base_url) {
+        file.insert("routing".into(), routing);
+    }
     file.insert(
         "mcpToolTimeoutMs".into(),
         json!(((timeout + 60.0) * 1000.0).round() as u64),
     );
+    // Its sandbox, as a coding agent's: its working folder, what that holds and whether it is
+    // saved, and its own scratch folder.
+    file.insert(
+        "sandbox".into(),
+        json!({
+            "workspace": workdir,
+            "scratch": BUILT_IN_SCRATCH,
+            "view": files.view,
+            "saved": if files.saved { "folder" } else { "none" },
+        }),
+    );
     Value::Object(file)
 }
+
+/// The built-in agent's scratch folder, in its home: throwaway scripts and data, never saved.
+pub const BUILT_IN_SCRATCH: &str = "/home/agent/scratch";
 
 /// Gemini's OpenAI-compatible API.
 pub const GOOGLE_OPENAI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -652,8 +946,8 @@ impl Coding {
     /// Whether the run's sandbox mounts the workspace view: a coding agent's run, with the
     /// storage proxy on and a storage service to read (contracts/workspace-view.md, "Runs").
     pub fn mounts_view(&self, ctx: &RunContext) -> bool {
+        // Every agent in a sandbox, the built-in one included (contracts/builtin-agent.md, "Sandbox").
         self.view.is_some()
-            && ctx.is_coding()
             && (self.storage_url.is_some() || ctx.storage_url.is_some())
             // A helper that may change nothing gets a copy, whose save-back saves nothing: the
             // view has no way to be read only for it (contracts/agent-swarms.md, "Scope").
@@ -884,15 +1178,34 @@ impl Coding {
                 ctx.fast_model.as_ref(),
             ),
         });
-        let route = match route {
+        let mut route = match route {
             Some(Ok(route)) => Some(route),
             Some(Err(message)) => return Ended::Failed(message),
             None => None,
         };
-        // The built-in agent works only through the workspace's MCP tools: no files, no web.
+        // The built-in agent gets the sandbox a coding agent gets (contracts/builtin-agent.md,
+        // "Sandbox"): the workspace's files, its home, the registry proxy and the run's network.
+        // It has no secrets, repos or dependency caches, and its run file holds its context.
         let built_in = !ctx.is_coding();
+        // A run on Auto: the other models its router may pick, and on this server's runners its
+        // classifier (contracts/model-routing.md, "Model proxy").
+        if let (Some(route), Some(routing), true) = (route.as_mut(), &ctx.routing, built_in) {
+            route.routed = match &self.local_keys {
+                Some(local) => routed_routes(routing, route, true, |model| {
+                    remote_route(model, local, &self.anthropic_url, None)
+                }),
+                None => routed_routes(routing, route, false, |model| {
+                    proxy_route(model, &self.keys, &self.anthropic_url, None)
+                }),
+            };
+            route.classifier = match &self.local_keys {
+                Some(_) => None,
+                None => classifier_route(routing),
+            };
+            drop_private_routes(route, routing, self.local_keys.as_ref(), self.allow_private).await;
+        }
         let storage_url = self.storage_url.clone().or_else(|| ctx.storage_url.clone());
-        if !built_in && ctx.folder.is_some() && storage_url.is_none() {
+        if ctx.folder.is_some() && storage_url.is_none() {
             return Ended::Failed("The runner does not know where the storage service is, so it cannot copy the files in.".into());
         }
         // The run's secrets (contracts/secrets.md): a chat's asked for, then fetched, before
@@ -934,7 +1247,15 @@ impl Coding {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
-            (Some(git), false) => git.open(&ctx, segment.clone(), self.api.clone()).await,
+            (Some(git), false) => {
+                git.open(
+                    &ctx,
+                    segment.live_rules().clone(),
+                    segment.clone(),
+                    self.api.clone(),
+                )
+                .await
+            }
         };
         let mut checkouts = match opened {
             Ok(checkouts) => checkouts,
@@ -951,10 +1272,9 @@ impl Coding {
         // A sandbox without the internet reaches the package registries through the registry
         // proxy, with a token of the run's own (contracts/agent-runs.md, "Registry proxy"), and a
         // server's sandbox the deployment's git proxy too.
-        if let (Some(registry), false, SandboxNetwork::Internal) = (
+        if let (Some(registry), SandboxNetwork::Internal) = (
             &self.registry,
-            built_in,
-            sandbox_network(&ctx.rules, self.networks),
+            sandbox_network(ctx.rules_after_plan(), self.networks),
         ) {
             let opened = registry
                 .open_with_hosts(&ctx.run.id, &crate::git_worktree::server_hosts(&checkouts));
@@ -981,20 +1301,21 @@ impl Coding {
                     image: harness.image(),
                     workdir: SANDBOX_WORKDIR,
                     checkouts_in: &checkouts_in,
-                    network: sandbox_network(&ctx.rules, self.networks),
+                    network: sandbox_network(ctx.rules_after_plan(), self.networks),
                 },
                 segment.clone(),
             )
             .await;
         }
         let fast_id = route.as_ref().and_then(|route| route.fast_model.clone());
-        let api = route.as_ref().map(|route| route.api);
+        // The routes as the run file names them; the keys stay in the proxy.
+        let planned = route.clone();
         let opened = route.map(|route| {
             self.proxy.open(ProxyRun {
                 run_id: ctx.run.id.clone(),
                 route,
                 meter: segment.clone(),
-                web: !built_in && web_allowed(&ctx.rules, egress),
+                web: !built_in && web_allowed(ctx.rules_after_plan(), egress),
                 // A run that spends the workspace's money borrows it in slices (contracts/spend.md),
                 // reporting its spend so far: a woken lead's earlier turns' too.
                 lending: ctx.spend.filter(|terms| terms.borrow).map(|terms| Lending {
@@ -1007,16 +1328,9 @@ impl Coding {
                 }),
             })
         });
-        let run_file = match (&opened, api) {
-            (Some(opened), Some(api)) if built_in => Some(built_in_run_file(
-                &ctx,
-                api,
-                &opened.token,
-                &opened.base_url,
-                fast_id.as_deref(),
-            )),
-            _ => None,
-        };
+        // The run file is written once the agent's working folder is known (below); the route
+        // goes with it.
+        let run_file_parts = (&opened, planned);
         // The workspace view, for task and chat runs alike: the person's tree, read on demand.
         let view = match (&self.view, &storage_url) {
             (Some(proxy), Some(storage_url)) if view_on => {
@@ -1065,6 +1379,25 @@ impl Coding {
             }),
         )
         .await;
+        // Where the agent works: the view's folder, or the copy's.
+        let workdir = if view && self.host_view.is_some() {
+            crate::host_view::workdir_for(ctx.folder.as_deref())
+        } else if view {
+            crate::workspace_view::workdir_for(ctx.folder.as_deref())
+        } else {
+            SANDBOX_WORKDIR.into()
+        };
+        let run_file = match run_file_parts {
+            (Some(opened), Some(route)) if built_in => Some(built_in_run_file(
+                &ctx,
+                &route,
+                &opened.token,
+                &opened.base_url,
+                &workdir,
+                SandboxFiles::of(&ctx, view),
+            )),
+            _ => None,
+        };
         let run = HarnessRun {
             run_id: ctx.run.id.clone(),
             instruction: crate::secrets::instruction_notes(
@@ -1075,15 +1408,7 @@ impl Coding {
                 ),
                 &secrets,
             ),
-            workdir: if built_in {
-                crate::agents::BUILT_IN_HOME.into()
-            } else if view && self.host_view.is_some() {
-                crate::host_view::workdir_for(ctx.folder.as_deref())
-            } else if view {
-                crate::workspace_view::workdir_for(ctx.folder.as_deref())
-            } else {
-                SANDBOX_WORKDIR.into()
-            },
+            workdir,
             // The proxy token stands in for the key; the base URL is the proxy's.
             model: HarnessModel {
                 provider: ctx.model.provider.clone(),
@@ -1102,9 +1427,16 @@ impl Coding {
                 },
                 headers: vec![("Authorization".into(), format!("Bearer {}", ctx.mcp.token))],
             }],
-            rules: harness_rules(&ctx.rules),
+            // While the run plans first, its agent's own config asks for every call whose rule
+            // changes at approval, and the live rules answer (contracts/agent-runs.md, "Plan
+            // first").
+            rules: harness_rules(&match ctx.planning() {
+                Some(after) => planning_rules(&planning_now(&ctx.rules), after),
+                None => ctx.rules.clone(),
+            }),
+            live_rules: Some(segment.live_rules().clone()),
             files: match (&ctx.folder, storage_url) {
-                (Some(folder), Some(storage_url)) if !built_in => Some(HarnessFiles {
+                (Some(folder), Some(storage_url)) => Some(HarnessFiles {
                     storage_url,
                     folder: folder.clone(),
                     tokens: Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
@@ -1119,12 +1451,9 @@ impl Coding {
                 }),
                 _ => None,
             },
-            // The built-in agent reaches the MCP gateway and the model proxy only.
-            network: match (built_in, self.networks) {
-                (true, Networks::PerRun { .. }) => SandboxNetwork::Internal,
-                (true, Networks::EgressOnly) => SandboxNetwork::Egress,
-                (false, networks) => sandbox_network(&ctx.rules, networks),
-            },
+            // The internet only when the run's webfetch rule is Allowed, for every agent: the
+            // rule it works by once any plan is approved (contracts/agent-runs.md, "Plan first").
+            network: sandbox_network(ctx.rules_after_plan(), self.networks),
             labels: BTreeMap::from([(RUNNER_LABEL.to_string(), self.consumer.clone())]),
             run_file,
             // The built-in agent has the map in its run file (SHARED_KEYS).
@@ -1168,6 +1497,8 @@ impl Coding {
                 }),
                 history: ctx.history.clone(),
             }),
+            // People's messages while the agent works (contracts/agent-runs.md, "Messages while a run works").
+            inbox: Some(segment.inbox()),
         };
         // A person's cloud machine: a place on it, woken, signed in, the conversation's box.
         let network = run.network;
@@ -1751,6 +2082,365 @@ mod tests {
         );
     }
 
+    /// A routing table (contracts/model-routing.md, "The routing table") over Anthropic, OpenAI
+    /// (on the workspace's own endpoint), Google and Mistral; the context has no Mistral key.
+    fn routing_json(openai_base: &str) -> Value {
+        json!({
+            "classes": ["quick", "analysis", "vision"],
+            "table": {
+                "quick": { "low": [
+                    { "provider": "anthropic", "id": "claude-haiku-5-5", "thinking": "low", "images": true },
+                    { "provider": "mistral", "id": "mistral-small-2603", "thinking": null, "images": true }
+                ] },
+                "analysis": {
+                    "high": [
+                        { "provider": "openai", "id": "gpt-6.1-terra", "thinking": "high", "images": true },
+                        { "provider": "google", "id": "gemini-4-carbon", "thinking": "high", "images": true }
+                    ],
+                    "low": [{ "provider": "mistral", "id": "mistral-large-4", "thinking": "low", "images": true }]
+                },
+                "vision": { "max": [{ "provider": "mistral", "id": "mistral-large-4", "thinking": "high", "images": true }] }
+            },
+            "default": { "provider": "openai", "id": "gpt-6.2-sol", "thinking": "medium", "images": true },
+            "credentials": [
+                { "provider": "anthropic", "apiKey": "sk-ant-real", "baseUrl": null, "providerId": "p-ant", "keyUnreadable": false, "prices": [] },
+                { "provider": "openai", "apiKey": "sk-workspace-real-key", "baseUrl": openai_base, "providerId": "p-oai", "keyUnreadable": false,
+                  "prices": [] },
+                { "provider": "google", "apiKey": "sk-google-real", "baseUrl": null, "providerId": "p-goo", "keyUnreadable": false, "prices": [] }
+            ],
+            "classifier": { "provider": "typesafe", "id": "jev-latest", "api": "typesafe-system-one",
+                            "baseUrl": "https://classifier.example.com/v1/", "apiKey": "ts-real", "centsPerCall": 0.2 }
+        })
+    }
+
+    fn routing_of(value: Value) -> ContextRouting {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn builds_a_route_for_each_of_autos_models_it_can_serve() {
+        let routing = routing_of(routing_json("https://llm.acme.example/v1"));
+        let run_model = context_model(
+            "openai",
+            "gpt-6.2-sol",
+            Some("sk-workspace-real-key"),
+            Some("https://llm.acme.example/v1"),
+        );
+        let run = proxy_route(
+            &run_model,
+            &DevKeys::default(),
+            "https://api.anthropic.com",
+            None,
+        )
+        .unwrap();
+        let routes = routed_routes(&routing, &run, false, |model| {
+            proxy_route(
+                model,
+                &DevKeys::default(),
+                "https://api.anthropic.com",
+                None,
+            )
+        });
+        let built: Vec<(String, String, ProxyApi, String, Option<String>)> = routes
+            .iter()
+            .map(|r| {
+                (
+                    r.provider.clone(),
+                    r.model.clone(),
+                    r.api,
+                    r.base_url.clone(),
+                    r.api_key.clone(),
+                )
+            })
+            .collect();
+        // In the table's order (by class); the run's own model is the run's route; Mistral has no key
+        // in the context, so it is left out.
+        assert_eq!(
+            built,
+            [
+                (
+                    "openai".into(),
+                    "gpt-6.1-terra".into(),
+                    ProxyApi::OpenAi,
+                    "https://llm.acme.example/v1".into(),
+                    Some("sk-workspace-real-key".into())
+                ),
+                (
+                    "google".into(),
+                    "gemini-4-carbon".into(),
+                    ProxyApi::OpenAi,
+                    GOOGLE_OPENAI_URL.into(),
+                    Some("sk-google-real".into())
+                ),
+                (
+                    "anthropic".into(),
+                    "claude-haiku-5-5".into(),
+                    ProxyApi::Anthropic,
+                    "https://api.anthropic.com".into(),
+                    Some("sk-ant-real".into())
+                ),
+            ]
+        );
+        assert!(
+            routes
+                .iter()
+                .all(|r| r.fast_model.is_none() && r.routed.is_empty() && r.classifier.is_none())
+        );
+        // A remote runner serves what its own keys can, whatever the API sent.
+        let local = LocalKeys {
+            mistral: Some("sk-local-mistral".into()),
+            ..LocalKeys::default()
+        };
+        let remote = routed_routes(&routing, &run, true, |model| {
+            remote_route(model, &local, "https://api.anthropic.com", None)
+        });
+        let names: Vec<&str> = remote.iter().map(|r| r.model.as_str()).collect();
+        assert_eq!(names, ["mistral-large-4", "mistral-small-2603"]);
+        assert_eq!(remote[0].api_key.as_deref(), Some("sk-local-mistral"));
+    }
+
+    /// With private endpoints off, Auto's models on a private network are left out of the routes
+    /// and the run file at start; with them on, they stay. The run's own model keeps its own check
+    /// (`refused_endpoint`).
+    #[tokio::test]
+    async fn leaves_out_autos_models_on_private_endpoints_when_they_are_off() {
+        let body = json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-ant-real", "providerId": "p-ant" },
+            "mcp": { "url": "http://api:4302/mcp", "token": "t" }, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "routing": {
+                "classes": ["analysis"],
+                "table": { "analysis": { "high": [
+                    { "provider": "openai", "id": "gpt-6.2-sol", "thinking": "high", "images": true },
+                    { "provider": "openai-compatible", "id": "local-model", "thinking": "high", "images": false },
+                    { "provider": "google", "id": "gemini-4-carbon", "thinking": "high", "images": true }
+                ] } },
+                "default": { "provider": "anthropic", "id": "claude-sonnet-5-5", "thinking": "high", "images": true },
+                "credentials": [
+                    { "provider": "anthropic", "apiKey": "sk-ant-real", "baseUrl": null, "providerId": "p-ant", "keyUnreadable": false, "prices": [] },
+                    { "provider": "openai", "apiKey": "sk-oai-real", "baseUrl": "http://10.0.0.5/v1", "providerId": "p-oai", "keyUnreadable": false, "prices": [] },
+                    { "provider": "openai-compatible", "apiKey": null, "baseUrl": "https://8.8.8.8/v1", "providerId": "p-loc", "keyUnreadable": false,
+                      "prices": [{ "model": "local-model", "input": 1, "output": 2, "cachedInput": null }] },
+                    { "provider": "google", "apiKey": "sk-goo-real", "baseUrl": null, "providerId": "p-goo", "keyUnreadable": false, "prices": [] }
+                ]
+            }
+        });
+        let ctx = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        let routing = ctx.routing.as_ref().unwrap();
+        let started = |allow_private: bool| {
+            let ctx = &ctx;
+            async move {
+                let mut run = proxy_route(
+                    &ctx.model,
+                    &DevKeys::default(),
+                    "https://api.anthropic.com",
+                    None,
+                )
+                .unwrap();
+                run.routed = routed_routes(routing, &run, false, |model| {
+                    proxy_route(
+                        model,
+                        &DevKeys::default(),
+                        "https://api.anthropic.com",
+                        None,
+                    )
+                });
+                drop_private_routes(&mut run, routing, None, allow_private).await;
+                let routed: Vec<String> = run.routed.iter().map(|r| r.model.clone()).collect();
+                let file = built_in_run_file(
+                    ctx,
+                    &run,
+                    "ofp_token",
+                    "http://p",
+                    SANDBOX_WORKDIR,
+                    SandboxFiles::of(ctx, false),
+                );
+                let listed: Vec<String> = file["routing"]["table"]["analysis"]["high"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c["id"].as_str().unwrap().to_string())
+                    .collect();
+                (routed, listed)
+            }
+        };
+        // Off: OpenAI on 10.0.0.5 is left out; the public endpoint and Google's own address stay.
+        let (routed, listed) = started(false).await;
+        assert_eq!(routed, ["local-model", "gemini-4-carbon"]);
+        assert_eq!(listed, ["local-model", "gemini-4-carbon"]);
+        // On: every model stays.
+        let (routed, listed) = started(true).await;
+        assert_eq!(routed, ["gpt-6.2-sol", "local-model", "gemini-4-carbon"]);
+        assert_eq!(listed, ["gpt-6.2-sol", "local-model", "gemini-4-carbon"]);
+
+        // A remote runner checks its own OpenAI-compatible endpoint, not the API's addresses.
+        let local = LocalKeys {
+            openai: Some("sk-local-openai".into()),
+            google: Some("sk-local-google".into()),
+            compatible_url: Some("http://192.168.1.20:11434/v1".into()),
+            ..LocalKeys::default()
+        };
+        let mut remote = remote_route(
+            &ctx.model,
+            &LocalKeys {
+                anthropic: Some("sk-local-ant".into()),
+                ..local.clone()
+            },
+            "https://api.anthropic.com",
+            None,
+        )
+        .unwrap();
+        remote.routed = routed_routes(routing, &remote, true, |model| {
+            remote_route(model, &local, "https://api.anthropic.com", None)
+        });
+        drop_private_routes(&mut remote, routing, Some(&local), false).await;
+        let names: Vec<&str> = remote.routed.iter().map(|r| r.model.as_str()).collect();
+        assert_eq!(names, ["gpt-6.2-sol", "gemini-4-carbon"]);
+    }
+
+    #[test]
+    fn routes_autos_cloud_models_to_the_gateway_at_the_clouds_prices() {
+        let body = json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "ofcm_token", "baseUrl": "https://models.otterflo.example/anthropic", "providerId": "cloud" },
+            "mcp": { "url": "http://api:4302/mcp", "token": "t" }, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "routing": {
+                "classes": ["quick"], "table": { "quick": { "low": [{ "provider": "openai", "id": "gpt-6-luna", "thinking": "low", "images": true }] } },
+                "default": { "provider": "anthropic", "id": "claude-sonnet-5-5", "thinking": "low", "images": true },
+                "credentials": [{ "provider": "openai", "apiKey": "ofcm_token", "baseUrl": "https://models.otterflo.example/openai/v1", "providerId": "cloud",
+                                  "prices": [{ "model": "gpt-6-luna", "input": 0.3, "output": 1, "cachedInput": null }] }]
+            }
+        });
+        let ctx = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        let run = proxy_route(&ctx.model, &DevKeys::default(), "x", None).unwrap();
+        let routes = routed_routes(ctx.routing.as_ref().unwrap(), &run, false, |model| {
+            proxy_route(model, &DevKeys::default(), "x", None)
+        });
+        assert_eq!(routes.len(), 1);
+        assert!(routes[0].cloud);
+        assert_eq!(
+            routes[0].base_url,
+            "https://models.otterflo.example/openai/v1"
+        );
+        assert!(routes[0].prices[0].over_table);
+    }
+
+    #[test]
+    fn takes_a_classifier_only_with_its_wire_format_address_key_and_a_price() {
+        let routing = routing_of(routing_json("https://llm.acme.example/v1"));
+        let classifier = classifier_route(&routing).unwrap();
+        assert_eq!(
+            (
+                classifier.model.as_str(),
+                classifier.base_url.as_str(),
+                classifier.cents_per_call
+            ),
+            ("jev-latest", "https://classifier.example.com/v1", 0.2)
+        );
+        assert!(!format!("{classifier:?}").contains("ts-real"));
+        for change in [
+            json!({ "api": "openai" }),
+            json!({ "apiKey": "" }),
+            json!({ "baseUrl": " " }),
+            json!({ "centsPerCall": -1 }),
+        ] {
+            let mut value = routing_json("x");
+            for (key, v) in change.as_object().unwrap() {
+                value["classifier"][key] = v.clone();
+            }
+            assert!(classifier_route(&routing_of(value)).is_none(), "{change}");
+        }
+        let mut none = routing_json("x");
+        none["classifier"] = Value::Null;
+        assert!(classifier_route(&routing_of(none)).is_none());
+    }
+
+    #[test]
+    fn writes_autos_table_into_the_run_file_through_the_proxy() {
+        let body = json!({
+            "run": { "id": RUN, "kind": "chat", "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Compare the quarters",
+            "model": { "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-workspace-real-key", "baseUrl": "https://llm.acme.example/v1" },
+            "mcp": { "url": "http://api:4302/mcp", "token": "ofr_secret" }, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "effort": "xhigh",
+            "routing": routing_json("https://llm.acme.example/v1"),
+        });
+        let ctx = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        let routing = ctx.routing.as_ref().unwrap();
+        let mut run = proxy_route(
+            &ctx.model,
+            &DevKeys::default(),
+            "https://api.anthropic.com",
+            None,
+        )
+        .unwrap();
+        run.routed = routed_routes(routing, &run, false, |m| {
+            proxy_route(m, &DevKeys::default(), "https://api.anthropic.com", None)
+        });
+        run.classifier = classifier_route(routing);
+        let file = built_in_run_file(
+            &ctx,
+            &run,
+            "ofp_token",
+            "http://models.otterflo.internal:4310",
+            SANDBOX_WORKDIR,
+            SandboxFiles::of(&ctx, false),
+        );
+        assert_eq!(file["effort"], "xhigh");
+        let entry = |provider: &str, id: &str, api: &str, thinking: Value| {
+            json!({ "provider": provider, "id": id, "api": api, "baseUrl": "http://models.otterflo.internal:4310/v1",
+                    "apiKey": "ofp_token", "thinking": thinking, "images": true })
+        };
+        // Mistral can't be served: its entries go, and so does a list or class left empty.
+        assert_eq!(
+            file["routing"],
+            json!({
+                "classes": ["quick", "analysis", "vision"],
+                "table": {
+                    "quick": { "low": [entry("anthropic", "claude-haiku-5-5", "anthropic", json!("low"))] },
+                    "analysis": { "high": [
+                        entry("openai", "gpt-6.1-terra", "openai", json!("high")),
+                        entry("google", "gemini-4-carbon", "openai", json!("high"))
+                    ] }
+                },
+                "default": entry("openai", "gpt-6.2-sol", "openai", json!("medium")),
+                "classifier": { "provider": "typesafe", "id": "jev-latest", "api": "typesafe-system-one",
+                                "baseUrl": "http://models.otterflo.internal:4310/v1", "apiKey": "ofp_token" },
+            })
+        );
+        let text = file.to_string();
+        for secret in [
+            "sk-workspace-real-key",
+            "sk-ant-real",
+            "sk-google-real",
+            "ts-real",
+            "ofr_secret",
+        ] {
+            assert!(!text.contains(secret), "a key is in the run file");
+        }
+        // Without a default the proxy serves, the agent works on its model alone.
+        let mut other = body.clone();
+        other["routing"]["default"] = json!({ "provider": "mistral", "id": "mistral-large-4", "thinking": null, "images": true });
+        let ctx = RunContext::parse(other.to_string().as_bytes()).unwrap();
+        assert!(
+            built_in_run_file(
+                &ctx,
+                &run,
+                "ofp_token",
+                "http://p",
+                SANDBOX_WORKDIR,
+                SandboxFiles::of(&ctx, false)
+            )
+            .get("routing")
+            .is_none()
+        );
+    }
+
     #[test]
     fn routes_the_agents_small_calls_to_the_fast_model_on_the_runs_provider() {
         let model = context_model("anthropic", "claude-sonnet-5-5", Some("sk-ws"), None);
@@ -2294,6 +2984,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                         json!({ "command": "npm test", "cwd": "/Marketing/Spring launch" }),
                     ),
                     paths: Vec::new(),
+                    parent: None,
                 });
                 let request = ApprovalRequest {
                     tool: "shell".into(),
@@ -2460,8 +3151,136 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
+    #[test]
+    fn tells_the_built_in_agent_what_its_working_folder_holds_and_whether_it_is_saved() {
+        let context = |kind: &str, folder: Option<&str>, swarm: Value| {
+            let body = json!({
+                "run": { "id": RUN, "workspaceId": "w", "kind": kind, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+                "instruction": "Make the chart.",
+                "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-x", "baseUrl": null },
+                "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
+                "rules": {}, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+                "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+                "folder": folder, "storageUrl": "http://storage.test", "swarm": swarm,
+            });
+            RunContext::parse(body.to_string().as_bytes()).unwrap()
+        };
+        let files = |view: &'static str, saved: bool| SandboxFiles { view, saved };
+        let task = context("task", Some("/Marketing/Spring launch"), Value::Null);
+        let chat = context("chat", None, Value::Null);
+        // A task's folder is saved: as it writes through the view, or from its copy at the end.
+        assert_eq!(SandboxFiles::of(&task, true), files("full", true));
+        assert_eq!(SandboxFiles::of(&task, false), files("folder", true));
+        // A chat's view is read only, and without it its working folder holds nothing of the
+        // workspace: it saves files for people with save_file.
+        assert_eq!(SandboxFiles::of(&chat, true), files("full", false));
+        assert_eq!(SandboxFiles::of(&chat, false), files("none", false));
+        // A helper's copy is saved only when its scope has paths to change.
+        let helper = |write: Value| {
+            context(
+                "task",
+                Some("/Engineering/web"),
+                json!({ "role": "helper", "depth": 1, "canStartHelpers": false,
+                        "helper": { "leadAgent": "Otterflo", "scope": { "write": write, "shared": [] } } }),
+            )
+        };
+        assert_eq!(
+            SandboxFiles::of(&helper(json!([])), false),
+            files("folder", false)
+        );
+        assert_eq!(
+            SandboxFiles::of(&helper(json!(["/Engineering/web/src"])), false),
+            files("folder", true)
+        );
+        assert_eq!(
+            SandboxFiles::of(&helper(json!(["/Engineering/web/src"])), true),
+            files("full", true)
+        );
+    }
+
     #[tokio::test]
-    async fn runs_the_built_in_agent_from_its_image_with_a_run_file_and_no_workspace() {
+    async fn runs_the_built_in_agent_on_auto_with_each_call_on_its_own_model_and_announced() {
+        let (model_url, calls) =
+            fake_model(json!({ "prompt_tokens": 1000, "completion_tokens": 100 })).await;
+        let setup = setup(Box::new(|run, _callbacks, _stop| {
+            Box::pin(async move {
+                let file = run.run_file.clone().unwrap();
+                let candidate = &file["routing"]["table"]["analysis"]["high"][0];
+                assert_eq!(candidate["id"], "gpt-6.1-terra");
+                // The agent calls the routed model as the run file names it: the proxy and the run's token.
+                let status = reqwest::Client::new()
+                    .post(format!("{}/chat/completions", candidate["baseUrl"].as_str().unwrap()))
+                    .bearer_auth(candidate["apiKey"].as_str().unwrap())
+                    .body(json!({ "model": "gpt-6.1-terra", "max_tokens": 100, "messages": [], "reasoning_effort": "high" }).to_string())
+                    .send()
+                    .await
+                    .unwrap()
+                    .status();
+                assert_eq!(status, 200);
+                HarnessResult::new(Status::Finished, "Compared them.")
+            })
+        }))
+        .await;
+        setup.coding.harnesses.lock().unwrap().insert(
+            crate::protocol::BUILT_IN_HARNESS.into(),
+            setup.harness.clone() as Arc<dyn Harness>,
+        );
+        let mut routing = routing_json(&model_url);
+        routing["classifier"] = Value::Null;
+        let body = json!({
+            "run": { "id": RUN, "workspaceId": "w", "kind": "chat", "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Compare the quarters.",
+            "model": { "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-workspace-real-key", "baseUrl": model_url },
+            "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
+            "rules": { "*": "ask" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
+            "workspace": { "id": "w", "name": "Acme" },
+            "effort": "high",
+            "routing": routing,
+        });
+        let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = setup.coding.run(ctx, approvals, |_| {}).await;
+        assert_eq!(ended, Ended::Finished("Compared them.".into()));
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.as_deref(), Some("Bearer sk-workspace-real-key"));
+        assert_eq!(calls[0].1["model"], "gpt-6.1-terra");
+        let events = setup.memory.of(RUN);
+        let routed: Vec<&Value> = events
+            .iter()
+            .filter(|(kind, _)| kind == "model.routed")
+            .map(|(_, data)| data)
+            .collect();
+        assert_eq!(
+            routed,
+            [
+                &json!({ "model": { "provider": "openai", "id": "gpt-6.1-terra" }, "thinking": "high" })
+            ]
+        );
+        // Priced at GPT-6.1 Terra's own price: 1,000 input and 100 output tokens at $1 and $5 per million.
+        let (_, finished) = events.last().unwrap();
+        assert_eq!(finished["usage"]["costCents"], 0.15);
+        assert_eq!(
+            setup
+                .harness
+                .seen
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap()
+                .run_file
+                .unwrap()["effort"],
+            "high"
+        );
+    }
+
+    #[tokio::test]
+    async fn runs_the_built_in_agent_in_a_coding_agents_sandbox_with_its_run_file() {
         let setup = setup(Box::new(|_run, _callbacks, _stop| {
             Box::pin(async { HarnessResult::new(Status::Finished, "Saved the notes.") })
         }))
@@ -2497,10 +3316,20 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         let ended = setup.coding.run(ctx, approvals, |_| {}).await;
         assert_eq!(ended, Ended::Finished("Saved the notes.".into()));
         let run = setup.harness.seen.lock().unwrap().clone().unwrap();
-        // Its home, no files copied in or saved back, and only the gateway and the proxy.
-        assert_eq!(run.workdir, "/home/agent");
-        assert!(run.files.is_none());
+        // A coding agent's sandbox (contracts/builtin-agent.md, "Sandbox"): the task's folder
+        // copied into /workspace and saved back, and the run's network (webfetch asks: no internet).
+        assert_eq!(run.workdir, SANDBOX_WORKDIR);
+        assert_eq!(
+            run.files.as_ref().unwrap().folder,
+            "/Marketing/Spring launch"
+        );
         assert_eq!(run.network, SandboxNetwork::Internal);
+        // The run file says where: its working folder, a copy of the task's folder saved when
+        // the run ends, and its scratch folder.
+        assert_eq!(
+            run.run_file.as_ref().unwrap()["sandbox"],
+            json!({ "workspace": "/workspace", "scratch": "/home/agent/scratch", "view": "folder", "saved": "folder" })
+        );
         // No copies of skills: its guide lists them (contracts/skills.md, "Delivery").
         assert!(run.skills.is_none());
         let file = run.run_file.unwrap();
@@ -2752,6 +3581,78 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             )
         );
         assert_eq!(setup.api.expired.lock().unwrap().len(), 1);
+    }
+
+    /// contracts/agent-runs.md, "Plan first": a planning run's agent config asks where the rules
+    /// change at approval, and its permission requests read the run's live rules: the ones the
+    /// `rules` control replaces on its segment.
+    #[tokio::test]
+    async fn a_planning_runs_agent_config_asks_and_its_live_rules_are_the_segments() {
+        let (model_url, _) = fake_model(json!({})).await;
+        let approved = rules(&[
+            ("*", Ask),
+            ("read", Allowed),
+            ("shell", Allowed),
+            ("restore_version", Off),
+            ("write_file", Allowed),
+        ]);
+        let tracked: Arc<Mutex<Option<Arc<crate::segment::Segment>>>> = Arc::default();
+        let (segment, after) = (tracked.clone(), approved.clone());
+        let setup = setup(Box::new(move |run, _callbacks, _stop| {
+            let (segment, after) = (segment.clone(), after.clone());
+            Box::pin(async move {
+                let live = run.live_rules.clone().unwrap();
+                assert_eq!(live.rules().get("shell"), Some(Off));
+                // While it plans, no `*` lets a tool through.
+                assert_eq!(live.rules().get("*"), Some(Off));
+                assert_eq!(live.after_plan(), Some(after.clone()));
+                let segment = segment.lock().unwrap().clone().unwrap();
+                segment.live_rules().set(after.clone());
+                assert_eq!((live.rules(), live.after_plan()), (after, None));
+                HarnessResult::new(Status::Finished, "Planned, then fixed it.")
+            })
+        }))
+        .await;
+        let mut ctx = (*context(&model_url, (500.0, 30.0), 300.0)).clone();
+        ctx.rules = rules(&[
+            ("*", Ask),
+            ("read", Allowed),
+            ("shell", Off),
+            ("restore_version", Off),
+            ("write_file", Off),
+        ]);
+        ctx.plan = Some(crate::protocol::PlanContext {
+            status: "planning".into(),
+            rules: approved,
+        });
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = setup
+            .coding
+            .run(Arc::new(ctx), approvals, move |segment| {
+                *tracked.lock().unwrap() = Some(segment);
+            })
+            .await;
+        assert!(matches!(ended, Ended::Finished(_)), "{ended:?}");
+        // Neither planning's Offs nor approval's Allowed: Off only where it stays Off, and a tool
+        // with no rule of its own asks, so the runner holds it back while the run plans.
+        let run = setup.harness.seen.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            run.rules,
+            rules(&[
+                ("*", Ask),
+                ("read", Allowed),
+                ("shell", Ask),
+                ("otterflo:restore_version", Off),
+                ("glob", Allowed),
+                ("grep", Allowed),
+                ("skill", Allowed),
+                ("webfetch", Ask),
+                ("otterflo:*", Allowed)
+            ])
+        );
     }
 
     #[tokio::test]
@@ -3195,6 +4096,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     title: format!("echo {SECRET_VALUE}"),
                     input: Some(json!({ "command": format!("curl -u {SECRET_VALUE}: https://api.stripe.example") })),
                     paths: Vec::new(),
+                    parent: None,
                 });
                 callbacks.event(HarnessEvent::StepFinished {
                     step_id: "s1".into(),

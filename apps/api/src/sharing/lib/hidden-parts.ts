@@ -488,8 +488,8 @@ export class RunEventsView {
         this.noteSources(`a:${id}`, typeof approval.tool === 'string' ? { name: approval.tool, server: OTTERFLO_SERVER } : null, data);
         const sources = this.sources();
         if (!sources) return { ...event, data: withoutRoots(data) };
-        // What the card asks (its tool, title, details, input, and a write card's preview) stays hidden; whom it waits for and its state don't.
-        const { tool: _tool, title: _title, details: _details, input: _input, plugin: _plugin, ...shown } = approval;
+        // What the card asks (its tool, title, details, input, a write card's preview and a plan card's plan) stays hidden; whom it waits for and its state don't.
+        const { tool: _tool, title: _title, details: _details, input: _input, plugin: _plugin, plan: _plan, ...shown } = approval;
         return { ...event, data: { approval: { ...shown, hidden: true, ...sources } } };
       }
       // The agent's thinking and its plan are its words too: hidden where its text would be.

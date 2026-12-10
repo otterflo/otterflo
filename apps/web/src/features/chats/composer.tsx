@@ -32,12 +32,17 @@ import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPri
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
+import type { DeliveryMode } from "./run-messages";
+import { HELD_TIP, QueueButton, SEND_NOW_TIP } from "./steer-send";
+import type { EffortChoice } from "./effort-menu";
 import { fitField, onWidthChange } from "./auto-grow";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
 import type { ModelChoice } from "./picker";
+import type { PlanFirstChoice } from "./plan-first";
+import { PlanFirstToggle } from "./plan-first-toggle";
 import type { StopBlock } from "./run-state";
 import {
   admit,
@@ -68,6 +73,8 @@ const MAX_MENTIONS = 8;
 export interface ComposerSubmit {
   content: string;
   attachments: string[];
+  /** While an agent works: `steer` (↵, Send) or `follow_up` (the queue control, ⌥↵). Unset otherwise. */
+  delivery?: DeliveryMode;
 }
 
 export function Composer({
@@ -78,11 +85,13 @@ export function Composer({
   models,
   model,
   onModelChange,
+  effort = null,
   where,
   canStartAgent,
   agentMenuOpen,
   onAgentMenuOpenChange,
   running,
+  heldForNext = false,
   stopping,
   onStop,
   stopDisabledReason,
@@ -94,6 +103,7 @@ export function Composer({
   draftKey,
   chatFor = null,
   myFiles = null,
+  planFirst = null,
   shared = false,
   restore,
   release,
@@ -105,6 +115,8 @@ export function Composer({
   models: readonly ModelChoice[];
   model: ModelChoice | null;
   onModelChange: (key: string) => void;
+  /** The built-in agent's effort, beside the agent menu (contracts/model-routing.md); null for other agents. */
+  effort?: EffortChoice | null;
   /** Where the message's run goes (W102), for owners and admins with runners. */
   where?: WhereChoice | null;
   /** Whether an agent can start: on this server, or on one of the person's runners. */
@@ -114,6 +126,11 @@ export function Composer({
   onAgentMenuOpenChange?: (open: boolean) => void;
   /** An agent is at work in this chat: Stop shows next to Send. */
   running: boolean;
+  /**
+   * The run at work is someone else's: a message sent now waits for it to end and starts the next
+   * run, for this person (./run-messages.ts). Send says so, and there's nothing to queue.
+   */
+  heldForNext?: boolean;
   stopping: boolean;
   onStop: () => void;
   /**
@@ -138,6 +155,8 @@ export function Composer({
   chatFor?: (() => Promise<string>) | null;
   /** "Use My files" for this chat's runs (contracts/product-api.md, "Runs and My files"), in the agent menu. */
   myFiles?: { on: boolean; onChange: (on: boolean) => void } | null;
+  /** "Plan first" for this chat's runs (./plan-first.ts): beside the agent menu, hidden while sending is off. */
+  planFirst?: PlanFirstChoice | null;
   /** The chat is shared with others: what a run finds in My files is hidden from them, and the composer says so. */
   shared?: boolean;
   /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
@@ -339,7 +358,7 @@ export function Composer({
     },
   };
 
-  const send = async () => {
+  const send = async (delivery?: DeliveryMode) => {
     const content = text.trim();
     if (!content || sending || disabled || uploading) return;
     const kept = { text, picked, dismissed };
@@ -348,7 +367,11 @@ export function Composer({
     setPicked([]);
     try {
       // The file in view keeps riding along (W04, W05) until the person removes its chip.
-      await onSend({ content, attachments: [...new Set([...attachments, ...uploadedIds(uploads)])].slice(0, MAX_ATTACHMENTS) });
+      await onSend({
+        content,
+        attachments: [...new Set([...attachments, ...uploadedIds(uploads)])].slice(0, MAX_ATTACHMENTS),
+        ...(running ? { delivery: delivery ?? "steer" } : {}),
+      });
       clearUploads();
       setNote(null);
     } catch {
@@ -360,12 +383,15 @@ export function Composer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention) });
+    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention), running });
     if (!action) return;
     event.preventDefault();
     switch (action) {
       case "send":
         void send();
+        break;
+      case "queue":
+        void send("follow_up");
         break;
       case "mention-next":
         setMentionIndex((index) => (matches.length ? (index + 1) % matches.length : 0));
@@ -538,6 +564,7 @@ export function Composer({
             <TooltipContent>The agent can read your own files. Click to stop.</TooltipContent>
           </Tooltip>
         ) : null}
+        {planFirst && !disabled ? <PlanFirstToggle choice={planFirst} /> : null}
         <AgentMenu
           agents={agents}
           agent={agent}
@@ -551,15 +578,18 @@ export function Composer({
           onOpenChange={onAgentMenuOpenChange}
           disabled={disabled}
           myFiles={myFiles}
+          effort={effort}
         />
         {running ? (
           <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
         ) : null}
+        {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
+        {running && !heldForNext ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
-                aria-label={running ? "Send when the agent finishes" : "Send"}
+                aria-label={running && !heldForNext ? "Send now" : "Send"}
                 aria-keyshortcuts="Enter"
                 variant={running ? "outline" : "default"}
                 disabled={!canSend}
@@ -574,7 +604,7 @@ export function Composer({
               ↵
             </Kbd>
           </TooltipTrigger>
-          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? "Sends when the agent finishes" : "Send"}</TooltipContent>
+          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? (heldForNext ? HELD_TIP : SEND_NOW_TIP) : "Send"}</TooltipContent>
         </Tooltip>
       </div>
     </div>

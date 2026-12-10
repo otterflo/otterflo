@@ -26,7 +26,8 @@ import { isStringArray, readStored, useStoredState, writeStored } from "@/lib/lo
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
-import { agentDisplayName, type AgentEntry } from "@/lib/agents";
+import { agentDisplayName, isBuiltInAgent, type AgentEntry } from "@/lib/agents";
+import { effortPickIn, effortPickLeft, effortPickMade, pickEffort, restartModel, type EffortPick } from "@/lib/effort";
 import { at } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
 import { useMyMacs } from "@/features/runners/macs-api";
@@ -38,11 +39,12 @@ import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ChatBranchStrip } from "@/features/github/chat-branches";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
+import { meSettingsQuery } from "@/features/settings/me-settings";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
 import { toastIncludedSpent } from "@/features/spend/included";
 import { budgetNotes } from "@/features/spend/budget-notes";
-import { chatHistory, chatQuery, chatsApi, messagePagesQuery } from "./api";
+import { chatHistory, chatQuery, chatsApi, messagePagesQuery, updateNewestMessages } from "./api";
 import { ChatFileChip } from "./chat-file-chip";
 import { canAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
@@ -59,12 +61,15 @@ import { Composer, type ComposerSubmit } from "./composer";
 import { takeNewChatSend, takeNewChatText, type NewChatSend } from "./new-chat-text";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
+import { planFirstBlocked, planFirstInput, usePlanFirst } from "./plan-first";
 import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
 import { useRunStopConfirm } from "@/features/swarms/stop-confirm";
 import { isReadableDecision } from "@/features/swarms/decision-card";
 import { ChatRun } from "./session/chat-run";
 import { SessionSplit } from "./session/session-split";
 import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, type SendInput } from "./send";
+import { canRemoveWaiting, deliveriesChanged, sendRoute, sendsIntoRun, waitingMessages, type DeliveryMode } from "./run-messages";
+import { WaitingMessage } from "./sent-while-working";
 import { SendRefusalNote, sendRefusalOf } from "./send-refusal";
 import { ShareDialog } from "./share-dialog";
 import { SharedChatContext } from "./shared-chat";
@@ -151,6 +156,17 @@ export function ChatPanel({
   const models = useMemo(() => modelChoices(agent, providers.data, settings.data?.defaultModel), [agent, providers.data, settings.data]);
   const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(personKey(`otterflo.chats.models.${workspaceId}`), {}, isModelMemory);
   const model = (agent && models.find((choice) => choice.key === modelMemory[agent.id])) || models[0] || null;
+  // How hard the built-in agent thinks (contracts/model-routing.md, "Effort"): picked here, else the
+  // chat's last, the person's default, the workspace's, Medium, as the API resolves it. Only a pick
+  // made here is sent; the rest the API fills in the same way. A new chat's pick is its own: it moves
+  // to the chat its first message makes, and goes when the composer moves to another chat, so the
+  // next new chat starts from the defaults.
+  const meSettings = useQuery({ ...meSettingsQuery(), staleTime: 60_000, retry: false });
+  const [pickedEffort, setPickedEffort] = useState<EffortPick | null>(null);
+  const effortHere = effortPickIn(pickedEffort, chatId);
+  useEffect(() => setPickedEffort(effortPickLeft), [chatId]);
+  const effort = pickEffort([effortHere, chat.data?.effort, meSettings.data?.defaultEffort, settings.data?.defaultEffort]);
+  const takesEffort = Boolean(agent && isBuiltInAgent(agent));
   // Where the message's run goes (W102): the place picked last, while it can take this agent and model.
   const [wantedWhere, setWantedWhere] = useStoredState<string>(personKey(`otterflo.chats.where.${workspaceId}`), "cloud", isString);
   const whereChoices = useMemo(
@@ -233,7 +249,48 @@ export function ChatPanel({
   // Another chat: nothing half-done carries over.
   useEffect(() => setDenyingId(null), [chatId]);
 
-  const send = async ({ content, attachments }: ComposerSubmit) => {
+  // Messages sent while the agent works (./run-messages.ts): at the bottom until it has them. The
+  // run's events say when one is taken, delivered or taken back: the chat reads its messages again.
+  const waiting = useMemo(() => waitingMessages(history), [history]);
+  const deliveries = useRef(run.deliveries);
+  useEffect(() => {
+    if (!chatId || !deliveriesChanged(deliveries.current, run.deliveries)) return;
+    deliveries.current = run.deliveries;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
+  }, [chatId, run.deliveries, queryClient]);
+  // A run that ends with messages still waiting: the API sends them on as the chat's next message,
+  // which starts the next run, just after the run's last event. Read the chat again then.
+  const waitingAtEnd = run.ended && waiting.length > 0;
+  useEffect(() => {
+    if (!chatId || !waitingAtEnd) return;
+    const again = () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
+    };
+    again();
+    const timer = setTimeout(again, 2_000);
+    return () => clearTimeout(timer);
+  }, [chatId, waitingAtEnd, latest, queryClient]);
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
+  const removeWaiting = async (message: Message) => {
+    setRemoving((ids) => new Set(ids).add(message.id));
+    try {
+      await chatsApi.removeQueuedMessage(message.chatId, message.id);
+      updateNewestMessages(queryClient, message.chatId, (messages) => (messages ?? []).filter((item) => item.id !== message.id));
+    } catch (error) {
+      // 409: the agent has it already. Either way, the chat as the server has it now.
+      toast.error(isApiError(error) && error.status === 409 ? "The agent has it already" : "Couldn't take it back", { description: errorText(error) });
+    } finally {
+      setRemoving((ids) => {
+        const next = new Set(ids);
+        next.delete(message.id);
+        return next;
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.messages(message.chatId) });
+    }
+  };
+
+  const send = async ({ content, attachments, delivery }: ComposerSubmit) => {
     // Writing in a chat makes its preview tab stick (./chat-tabs.ts).
     if (chatId) onSent?.(chatId);
     if (!agent) {
@@ -246,9 +303,16 @@ export function ChatPanel({
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
-      agent: { id: agent.id, ...(model && !onMac ? { model: model.model } : {}), ...(runner ? { where: runner } : {}), ...(myFiles.on ? { myFiles: true } : {}) },
+      agent: {
+        id: agent.id,
+        ...(model && !onMac ? { model: model.model } : {}),
+        ...(runner ? { where: runner } : {}),
+        ...(myFiles.on ? { myFiles: true } : {}),
+        ...(effortHere && takesEffort && !onMac ? { effort: effortHere } : {}),
+        ...planFirstInput(planFirst),
+      },
     };
-    await sendInput(input);
+    await sendInput(input, delivery);
   };
 
   // The ask box's message goes out once the agent and its places are known; if it can't, it waits in the composer.
@@ -293,14 +357,34 @@ export function ChatPanel({
   };
   useEffect(() => setNewChatMyFiles(false), [chatId]);
 
+  // "Plan first", per chat on this device (./plan-first.ts): off where the run goes to the person's own Mac, server or cloud machine.
+  const planFirstChats = usePlanFirst(workspaceId, chatId);
+  const planFirst = { ...planFirstChats, blocked: planFirstBlocked(chatPlace ?? whereInput(runPlace)) };
+
   // A message the API refused, said above the composer until it sends or is dismissed (./send-refusal.tsx).
   const [refused, setRefused] = useState<{ chatId: string | null; error: unknown } | null>(null);
   const sendRefusal = refused && refused.chatId === chatId ? sendRefusalOf(refused.error) : null;
 
-  /** Sends a message's input now, or queues it behind the run going in the chat. */
-  const sendInput = async (input: SendInput) => {
-    if (chatId && running) {
-      queue.add({ chatId, input });
+  /**
+   * Sends a message's input now. While an agent works in the chat, it goes to that run
+   * (./run-messages.ts): it steers, or with `follow_up` it waits for the run's current work.
+   */
+  const sendInput = async (input: SendInput, delivery?: DeliveryMode) => {
+    const route = sendRoute(latest, Boolean(chatId) && running, delivery);
+    if (chatId && route.kind === "run") {
+      try {
+        const sent = await chatsApi.sendRunMessage(route.runId, { ...input, delivery: route.delivery });
+        setRefused(null);
+        updateNewestMessages(queryClient, chatId, (messages) =>
+          messages && !messages.some((item) => item.id === sent.id) ? [...messages, sent] : (messages ?? [sent]),
+        );
+        // The run had just ended: the message started the next one, which the chat follows.
+        if (sent.runId && sent.runId !== route.runId) store.follow(sent.runId);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
+      } catch (error) {
+        setRefused({ chatId, error });
+        throw error;
+      }
       return;
     }
     let target = chatId;
@@ -321,6 +405,9 @@ export function ChatPanel({
         setLastAgent(input.agent.id);
         // A new chat keeps "Use My files" as it was picked for its first message.
         if (input.agent.myFiles) myFilesChats.set(result.chatId, true);
+        // And its effort pick, which the next new chat doesn't inherit.
+        setPickedEffort((picked) => effortPickMade(picked, result.chatId));
+        if (input.agent.planFirst) planFirstChats.keep(result.chatId);
         setChatId(result.chatId);
       }
     } catch (error) {
@@ -343,8 +430,8 @@ export function ChatPanel({
   };
 
   // A run its runner ended (W103): Start again sends the message that started it once more, to the
-  // same agent, model and runner. Start elsewhere puts the message back in the composer and opens
-  // the agent menu, where "Where" picks another place.
+  // same agent, model (Auto when it ran on Auto), effort and runner. Start elsewhere puts the
+  // message back in the composer and opens the agent menu, where "Where" picks another place.
   const startedBy = (runId: string) => history.find((message) => message.role === "user" && message.runId === runId) ?? null;
   const startAgain = (runId: string) => {
     const message = startedBy(runId);
@@ -359,7 +446,8 @@ export function ChatPanel({
     void sendInput({
       content: message.content,
       attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
-      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : { model: ran.model }), ...(where ? { where } : {}) },
+      // The same way: plan first too, when it started so.
+      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : restartModel(ran)), ...(where ? { where } : {}), ...planFirstInput({ on: ran.planFirst === true, blocked: planFirstBlocked(where) }) },
     }).catch(() => undefined);
   };
   const startElsewhere = (runId: string) => {
@@ -502,6 +590,8 @@ export function ChatPanel({
                     openPath={openPath}
                     onStartAgain={item.runId === latest && !readOnly ? startAgain : undefined}
                     onStartElsewhere={item.runId === latest && !readOnly ? startElsewhere : undefined}
+                    sent={item.sent}
+                    openFile={openFile}
                   />
                 );
               })}
@@ -509,6 +599,18 @@ export function ChatPanel({
               {chatId && history.length > 0 ? (
                 <ChatBranchStrip chatId={chatId} canAct={!readOnly && ((chat.data?.access ?? "owner") === "owner" || canManageWorkspace(workspace.role))} />
               ) : null}
+              {/* Sent while the agent worked, until it has them: labeled, and its sender may take one back. */}
+              {waiting.map((message) => (
+                <WaitingMessage
+                  key={message.id}
+                  message={message}
+                  shared={chatSharing.shared}
+                  canRemove={canRemoveWaiting(message, me.user.id, readOnly)}
+                  removing={removing.has(message.id)}
+                  onRemove={() => void removeWaiting(message)}
+                  onOpen={openFile}
+                />
+              ))}
               {queued && chatSharing.shared ? (
                 <QueuedPersonMessage
                   name={me.user.name}
@@ -556,6 +658,7 @@ export function ChatPanel({
                   draftKey={chatId ?? "new"}
                   chatFor={chatFor}
                   myFiles={myFiles}
+                  planFirst={planFirst}
                   shared={(chat.data?.memberCount ?? 0) > 0}
                   activeFile={activeFile}
                   agents={agents}
@@ -567,11 +670,13 @@ export function ChatPanel({
                   models={models}
                   model={model}
                   onModelChange={(key) => agent && setModelMemory((previous) => ({ ...previous, [agent.id]: key }))}
+                  effort={takesEffort ? { value: effort, onChange: (next) => setPickedEffort({ chatId, effort: next }) } : null}
                   where={{ options: whereChoices, value: runPlace, onChange: (next) => setWantedWhere(next), places: placePick }}
                   canStartAgent={canStart}
                   agentMenuOpen={agentMenuOpen}
                   onAgentMenuOpenChange={setAgentMenuOpen}
                   running={running}
+                  heldForNext={running && !sendsIntoRun(run.run, me.user.id)}
                   stopping={run.stopping}
                   onStop={stop}
                   stopDisabledReason={stoppable ? null : whoCanStop(run.run?.startedBy.name, chatMembers.data?.creator.name)}

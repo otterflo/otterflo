@@ -22,8 +22,9 @@ import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { Trim } from '../../common/dto/common.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
 import { NAMED_WHERE } from '../../runs/lib/run-types.js';
+import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
-import { MESSAGE_ROLES, type MessageRole } from '../entities/chat-message.entity.js';
+import { MESSAGE_DELIVERIES, MESSAGE_ROLES, type MessageDelivery, type MessageRole } from '../entities/chat-message.entity.js';
 
 /** The most messages one page holds, and the page's size when `limit` is left out. */
 export const MESSAGES_PAGE = 200;
@@ -66,11 +67,24 @@ export class MessageAgentDto {
   @Matches(AGENT_ID_PATTERN, { message: 'agent.id must be an agent id such as otterflo' })
   id: string;
 
-  @ApiPropertyOptional({ type: ModelRefDto, description: "Default: the workspace's default model." })
+  @ApiPropertyOptional({
+    type: ModelRefDto,
+    description:
+      "Default: the workspace's default model. Auto (`{ provider: \"auto\", id: \"auto\" }`): the built-in agent picks the model for each request (contracts/model-routing.md).",
+  })
   @IsOptional()
   @ValidateNested()
   @Type(() => ModelRefDto)
   model?: ModelRefDto;
+
+  @ApiPropertyOptional({
+    enum: EFFORTS,
+    description:
+      'How hard the agent works on this message (contracts/model-routing.md, "Effort"). The chat keeps it for later messages. Default: the chat\'s last, else your default, else the workspace\'s, else medium.',
+  })
+  @IsOptional()
+  @IsIn(EFFORTS)
+  effort?: Effort;
 
   @ApiPropertyOptional({
     type: String,
@@ -90,6 +104,15 @@ export class MessageAgentDto {
   @IsOptional()
   @IsBoolean()
   myFiles?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Plan first for this message\'s run (contracts/agent-runs.md, "Plan first"): the agent researches without changing anything, proposes a plan, and carries it out once you approve it. ' +
+      "Not on a person's own Mac, server or cloud machine (400).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
 }
 
 export class CreateMessageDto {
@@ -115,6 +138,21 @@ export class CreateMessageDto {
   @ValidateNested()
   @Type(() => MessageAgentDto)
   agent?: MessageAgentDto;
+}
+
+/**
+ * `POST /v1/runs/:runId/messages`: a message to an agent while it works (contracts/agent-runs.md,
+ * "Messages while a run works"), with what `POST /v1/chats/:chatId/messages` takes.
+ */
+export class SendRunMessageDto extends CreateMessageDto {
+  @ApiProperty({
+    enum: MESSAGE_DELIVERIES,
+    description:
+      '`steer`: it reaches the agent after its current step, and the agent adjusts. `follow_up`: it runs after the current work finishes. ' +
+      "Either way the run goes on. When the run has ended, the message goes as the chat's next message.",
+  })
+  @IsIn(MESSAGE_DELIVERIES)
+  delivery: MessageDelivery;
 }
 
 /** `GET /v1/chats/:chatId/messages`: a page of the newest messages, oldest first. */
@@ -189,6 +227,9 @@ export class ChatDto {
 
   @ApiProperty({ type: String, nullable: true, example: 'otterflo', description: "The agent that answers here: the last one a message named. Null: the workspace's default agent, if any." })
   agentId: string | null;
+
+  @ApiProperty({ enum: EFFORTS, nullable: true, description: "The effort the last message that named one picked; the chat's runs keep it. Null: none picked here." })
+  effort: Effort | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
@@ -396,6 +437,17 @@ export class MessageAttachmentDto {
   name?: string | null;
 }
 
+export class MessageDeliveryDto {
+  @ApiProperty({ enum: MESSAGE_DELIVERIES, description: '`steer`: after the agent\'s current step. `follow_up`: after its current work.' })
+  mode: MessageDelivery;
+
+  @ApiProperty({
+    enum: ['queued', 'delivered'],
+    description: "`queued`: the agent doesn't have it yet, and its sender can remove it. `delivered`: the agent has it, or it started the chat's next run.",
+  })
+  state: 'queued' | 'delivered';
+}
+
 export class MessageDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -474,7 +526,20 @@ export class MessageDto {
   })
   report: MessageReportDto | null;
 
-  @ApiProperty({ type: String, format: 'date-time' })
+  @ApiProperty({
+    type: MessageDeliveryDto,
+    nullable: true,
+    description:
+      "A person's message sent while an agent worked: how it goes to the agent and whether the agent has it yet " +
+      '(contracts/agent-runs.md, "Messages while a run works"). Null on every other message.',
+  })
+  delivery: MessageDeliveryDto | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    description: "When it entered the conversation: for a message sent while an agent worked, when it was sent, then when the agent got it.",
+  })
   createdAt: Date;
 }
 

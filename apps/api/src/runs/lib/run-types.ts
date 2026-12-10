@@ -125,6 +125,13 @@ export const MODE_NAMES: Record<RunMode, string> = {
   auto: 'Auto',
   full_access: 'Full access',
 };
+/**
+ * Plan first (contracts/agent-runs.md, "Plan first"): a run that plans before it changes anything.
+ * `planning` until a person approves its plan with `propose_plan`'s card, then `approved`, and its
+ * rules are its `mode`'s from then on. Null: a run that doesn't plan first.
+ */
+export const PLAN_STATUSES = ['planning', 'approved'] as const;
+export type PlanStatus = (typeof PLAN_STATUSES)[number];
 /** The highest mode a workspace allows unless an owner or admin lowers it (`maxRunMode`). */
 export const MAX_RUN_MODE: RunMode = 'full_access';
 

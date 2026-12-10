@@ -14,6 +14,7 @@ import type { Runner } from "@/features/runners/types";
 import { chatsOnlyReason, macIdOf, runsOnMac } from "@/features/runners/macs";
 import { asWhere, canStartSomewhere, runnerIdOf, settleWhere, whereOptions, type WhereOption, type WhereProviders } from "@/features/runners/where";
 import { AUTO_WHERE, ownPlan, pickable, settlePlace, showsPlaces, type PlaceChoices, type PlaceWhere } from "@/features/run-locations/choices";
+import { AUTO_DETAIL, AUTO_LABEL, isAutoModel, isEffort, type Effort } from "@/lib/effort";
 import { dollars, modelLabel } from "./format";
 import type { RunMode, StartRunInput } from "./types";
 
@@ -105,12 +106,14 @@ export function modelChoices(models: readonly AgentModel[], defaults: ModelDefau
     const key = modelKey(model);
     if (seen.has(key)) continue;
     seen.add(key);
+    // Auto (contracts/model-routing.md): the built-in agent picks the model for each action.
+    const auto = isAutoModel(model);
     choices.push({
       key,
       provider: model.provider,
       id: model.id,
-      label: model.name || modelLabel(model.id),
-      detail: providerName(model.provider, defaults.providers),
+      label: auto ? AUTO_LABEL : model.name || modelLabel(model.id),
+      detail: auto ? AUTO_DETAIL : providerName(model.provider, defaults.providers),
     });
   }
   const preferred = defaults.defaultModel ? modelKey(defaults.defaultModel) : null;
@@ -251,6 +254,10 @@ export interface PickerState {
    */
   place: string | null;
   mode: RunMode;
+  /** How hard the built-in agent thinks (contracts/model-routing.md); null: the defaults decide. */
+  effort: Effort | null;
+  /** Plan first (`planFirstOff`): no changes until the person approves the run's plan. */
+  planFirst: boolean;
   budgetKey: string | null;
   query: string;
   showMoreRunners: boolean;
@@ -268,8 +275,12 @@ export interface PickerMemory {
   v?: number;
   budgetKey?: string;
   modelKey?: string;
+  /** The effort picked last, for the built-in agent. */
+  effort?: Effort;
   /** `runner:<id>` or `mac:<id>`, or left out for Otterflo cloud; with run locations also `auto`, `cloud` or `server:<id>`. */
   where?: string;
+  /** Left out: off. */
+  planFirst?: boolean;
 }
 
 export interface PickerContext {
@@ -364,6 +375,8 @@ export function initialPickerState(context: PickerContext, memory: PickerMemory 
     where: settledWhere({ agentId: agent?.id ?? null, modelKey }, context, memory.where ?? "docker"),
     place: memory.where ?? null,
     mode: clampMode(rememberedMode(memory) ?? DEFAULT_RUN_MODE, context.maxRunMode),
+    effort: isEffort(memory.effort) ? memory.effort : null,
+    planFirst: memory.planFirst === true,
     budgetKey,
     query: "",
     // An agent picked from behind "N more" opens with its group shown.
@@ -377,6 +390,8 @@ export type PickerAction =
   | { type: "model"; key: string }
   | { type: "where"; where: string }
   | { type: "mode"; mode: RunMode }
+  | { type: "effort"; effort: Effort | null }
+  | { type: "planFirst"; on: boolean }
   | { type: "budget"; key: string }
   | { type: "query"; query: string }
   | { type: "more"; group: "runners" | "assistants" };
@@ -410,6 +425,10 @@ export function pickerReducer(state: PickerState, action: PickerAction, context:
     }
     case "mode":
       return modeAllowed(action.mode, context.maxRunMode) ? { ...state, mode: action.mode } : state;
+    case "effort":
+      return { ...state, effort: action.effort };
+    case "planFirst":
+      return { ...state, planFirst: action.on };
     case "budget":
       return context.budgets.some((budget) => budget.key === action.key) ? { ...state, budgetKey: action.key } : state;
     case "query":
@@ -450,18 +469,21 @@ export function pickerRows(
   runners: readonly unknown[] = [],
   macs: readonly unknown[] = [],
   places: PlaceChoices | null = null,
-): { settings: boolean; model: boolean; where: boolean; runsOn: boolean; budget: boolean } {
+): { settings: boolean; model: boolean; effort: boolean; where: boolean; runsOn: boolean; budget: boolean } {
   const agent = agents.find((candidate) => candidate.id === state.agentId);
-  if (!agent || agent.kind === "mcp") return { settings: false, model: false, where: false, runsOn: false, budget: false };
+  if (!agent || agent.kind === "mcp") return { settings: false, model: false, effort: false, where: false, runsOn: false, budget: false };
+  // Effort is the built-in agent's (contracts/model-routing.md); a place on the person's own plan drops it, as it drops the model.
+  const builtIn = agent.kind === "builtin";
   if (places) {
     const own = ownPlan(settlePlace(places, state.place));
-    return { settings: true, model: agent.models.length > 0 && !own, where: showsPlaces(places), runsOn: false, budget: !own };
+    return { settings: true, model: agent.models.length > 0 && !own, effort: builtIn && !own, where: showsPlaces(places), runsOn: false, budget: !own };
   }
   const onMac = Boolean(macIdOf(state.where));
   const mac = runsOnMac(agent) && macs.length > 0;
   return {
     settings: true,
     model: agent.models.length > 0 && !onMac,
+    effort: builtIn && !onMac,
     where: runners.length > 0,
     runsOn: runners.length === 0 && mac,
     budget: !onMac,
@@ -485,9 +507,11 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
     return {
       agent: agent.id,
       ...(model ? { model: { provider: model.provider, id: model.id } } : {}),
+      ...effortOf(state, agent),
       ...(where ? { where } : {}),
       ...(budget ? { budget: { maxCostCents: budget.maxCostCents, maxMinutes: budget.maxMinutes } } : {}),
       mode,
+      ...(state.planFirst ? { planFirst: true } : {}),
     };
   }
   // A person's own Mac runs Claude Code on their plan: no model, no budget (contracts/remote-runners.md).
@@ -497,10 +521,27 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
   return {
     agent: agent.id,
     ...(model ? { model: { provider: model.provider, id: model.id } } : {}),
+    ...effortOf(state, agent),
     ...(where ? { where } : {}),
     ...(budget ? { budget: { maxCostCents: budget.maxCostCents, maxMinutes: budget.maxMinutes } } : {}),
     mode: clampMode(state.mode, context.maxRunMode),
+    ...(state.planFirst ? { planFirst: true } : {}),
   };
+}
+
+/** The effort a run starts with: the one picked, for the built-in agent only; else the API's defaults. */
+function effortOf(state: Pick<PickerState, "effort">, agent: PickerAgent): { effort?: Effort } {
+  return state.effort && agent.kind === "builtin" ? { effort: state.effort } : {};
+}
+
+/**
+ * Plan first (contracts/agent-runs.md, "Plan first") can't run where this run goes: a place on the
+ * person's own plan (their Mac, server or cloud machine), which the API refuses. `startRunInput`
+ * leaves it out there, and the picker shows it off.
+ */
+export function planFirstOff(state: Pick<PickerState, "where" | "place">, context: Pick<PickerContext, "places">): boolean {
+  const placed = pickerPlace(state, context);
+  return placed ? ownPlan(placed) : Boolean(macIdOf(state.where));
 }
 
 /**

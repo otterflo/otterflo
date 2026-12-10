@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rulesForMode } from '../../../runs/lib/run-modes.js';
+import { planningRules, rulesForMode } from '../../../runs/lib/run-modes.js';
 import {
   ALLOW_BY_DEFAULT,
   ASK_ONLY_TOOLS,
@@ -9,7 +9,10 @@ import {
   defaultRule,
   HELPER_TOOLS,
   NO_ASK_TOOLS,
+  offeredToRuns,
   OWN_BRANCH_TOOLS,
+  PLAN_KEEPS,
+  planLocks,
   ruleForTool,
   ruleKeyOf,
   rulesTaken,
@@ -19,6 +22,7 @@ import {
   TOOL_GROUPS,
   type ToolInfo,
   toolsByGroup,
+  webToolRules,
   writeSandboxRules,
 } from '../tool-catalog.js';
 
@@ -28,7 +32,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect(groups).toEqual(['read', 'write', 'design', 'images', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -74,6 +78,7 @@ describe('tool groups for the agent rules page', () => {
       ['design_add_asset', 'Edit designs'],
       ['design_bind_data', 'Edit designs'],
       ['design_unbind', 'Edit designs'],
+      ['generate_image', 'Generate images'],
       ['restore_version', 'Restore old versions'],
       ['create_task', 'Create and update tasks'],
       ['update_task', 'Create and update tasks'],
@@ -106,7 +111,9 @@ describe('tool groups for the agent rules page', () => {
       ['watch_pull_request', 'GitHub'],
       ['merge_pull_request', 'GitHub'],
       ['use_secret', 'Use secrets'],
-      ['webfetch', 'Fetch web pages'],
+      ['webfetch', 'Search and read the web'],
+      ['web_search', 'Search and read the web'],
+      ['web_fetch', 'Search and read the web'],
       ['post_message', 'Post to people'],
       ['ask_person', 'Post to people'],
       ['close_card', 'Post to people'],
@@ -125,6 +132,7 @@ describe('tool groups for the agent rules page', () => {
       'Read files and tasks',
       'Write files',
       'Edit designs',
+      'Generate images',
       'Move, rename and delete',
       'Restore old versions',
       'Create and update tasks',
@@ -139,14 +147,41 @@ describe('tool groups for the agent rules page', () => {
       'Edit code',
       'GitHub',
       'Use secrets',
-      'Fetch web pages',
+      'Search and read the web',
       'Post to people',
       'Start and manage subagents',
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'images', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
+  });
+
+  it('runs the web tools by default, and turns them Off with a stored webfetch rule of Off (contracts/web-tools.md, "Rules")', () => {
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.default, tool.takes.join('/'), tool.title]]));
+    expect(shown.web_search).toEqual(['allowed', 'allowed/ask/off', 'Search the web']);
+    expect(shown.web_fetch).toEqual(['allowed', 'allowed/ask/off', 'Read a web page']);
+    expect(shown.webfetch).toEqual(['off', 'allowed/off', 'Sandbox internet access']);
+    // webfetch with no rule is Off by default: that only keeps the sandbox off the internet.
+    expect(webToolRules({})).toEqual({});
+    expect(webToolRules({ webfetch: 'allowed' })).toEqual({});
+    expect(webToolRules({ webfetch: 'off', web_search: 'allowed' })).toEqual({ web_search: 'off', web_fetch: 'off' });
+    expect(ruleForTool('web_search', {}, true)).toBe('allowed');
+    expect(ruleForTool('web_fetch', { '*': 'off' }, true)).toBe('off');
+    expect(ruleForTool('web_fetch', { web_fetch: 'ask' }, true)).toBe('ask');
+    // Read-only: Ask before changes leaves them running.
+    expect(ruleForTool('web_search', rulesForMode('ask_before_changes', {}), true)).toBe('allowed');
+  });
+
+  it('runs generate_image by default and can turn it Off; Ask before changes and Accept edits ask first (contracts/model-routing.md, "Images")', () => {
+    const shown = toolsByGroup().find((tool) => tool.tool === 'generate_image');
+    expect(shown).toMatchObject({ title: 'Generate an image', readOnly: false, group: { id: 'images', title: 'Generate images' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] });
+    expect(ruleForTool('generate_image', {}, false)).toBe('allowed');
+    expect(ruleForTool('generate_image', { generate_image: 'off' }, false)).toBe('off');
+    expect(ruleForTool('generate_image', rulesForMode('ask_before_changes', {}), false)).toBe('ask');
+    // It spends money, so it isn't an edit Accept edits lets through.
+    expect(ruleForTool('generate_image', rulesForMode('accept_edits', {}), false)).toBe('ask');
+    expect(ruleForTool('generate_image', rulesForMode('full_access', {}), false)).toBe('allowed');
   });
 
   it('takes only Allowed or Off for webfetch, and it is Off when nothing is set', () => {
@@ -274,6 +309,7 @@ describe('tool groups for the agent rules page', () => {
       'edit',
       'query_source',
       'start_helpers',
+      'generate_image',
       'create_routine',
       'update_routine',
       'update_instructions',
@@ -352,5 +388,41 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('merge_pull_request', { merge_pull_request: 'allowed' }, false)).toBe('ask');
     expect(ruleForTool('merge_pull_request', { merge_pull_request: 'off' }, false)).toBe('off');
     expect(DECISION_TOOLS.map((tool) => tool.tool)).toEqual(['ask_person', 'close_card', 'merge_pull_request']);
+  });
+});
+
+describe('what a run that plans first is kept from (contracts/agent-runs.md, "Plan first")', () => {
+  it('locks every tool that changes something, on any server or in the sandbox, until its plan is approved', () => {
+    for (const tool of ['write_file', 'restore_version', 'create_task', 'update_task', 'shell', 'edit', 'git_push', 'git_force_push', 'start_helpers', 'remember', 'save_skill']) {
+      expect(planLocks(tool, false)).toBe(true);
+    }
+    // ask_to_merge follows merge_pull_request; a tool Otterflo doesn't know that writes is locked too.
+    expect(planLocks('ask_to_merge', false)).toBe(true);
+    expect(planLocks('linear_create_issue', false)).toBe(true);
+  });
+
+  it('keeps what only reads, talking to its person, plugin reads, the web and propose_plan itself', () => {
+    // The web tools only read (readOnlyHint), so they need no keeping by name.
+    for (const tool of ['read_file', 'search', 'query_source', 'read', 'grep', 'web_search', 'web_fetch']) expect(planLocks(tool, true)).toBe(false);
+    for (const tool of ['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'webfetch', 'use_secret']) {
+      expect(PLAN_KEEPS.has(tool)).toBe(true);
+      expect(planLocks(tool, false)).toBe(false);
+    }
+    // Nothing is kept by a name that only people's tools have, nor by a web tool's name.
+    expect([...PLAN_KEEPS].sort()).toEqual(['ask_person', 'close_card', 'post_message', 'propose_plan', 'run_plugin_api', 'use_secret', 'webfetch']);
+    expect(planLocks('web_search', false)).toBe(true);
+  });
+
+  it('locks generate_image while a run plans: it makes a file and spends money (contracts/model-routing.md, "Images")', () => {
+    const tool = TOOL_CATALOG.find((one) => one.tool === 'generate_image');
+    expect(tool?.readOnly).toBe(false);
+    expect(planLocks('generate_image', false)).toBe(true);
+    expect(planningRules({}).generate_image).toBe('off');
+    expect(planningRules({ generate_image: 'allowed' }).generate_image).toBe('off');
+  });
+
+  it("leaves the tools no run is offered out of a planning run's rules", () => {
+    for (const tool of ['fix_file', 'update_chat', 'delete_chat', 'list_chats']) expect(offeredToRuns(tool)).toBe(false);
+    for (const tool of ['write_file', 'shell', 'post_message', 'web_search']) expect(offeredToRuns(tool)).toBe(true);
   });
 });

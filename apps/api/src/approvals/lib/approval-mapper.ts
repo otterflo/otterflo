@@ -26,6 +26,17 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
     // What a start card would start, and a merge card's pull request (contracts/agent-swarms.md, "Approvals", "Asking the person").
     start: approval.card?.kind === 'start' ? approval.card.start : null,
     pullRequest: approval.card?.kind === 'ask_to_merge' ? (approval.card.pullRequest ?? null) : null,
+    // A plan-first run's plan (contracts/agent-runs.md, "Plan first").
+    plan:
+      approval.card?.kind === 'plan'
+        ? {
+            summary: approval.card.plan.summary,
+            steps: approval.card.plan.steps,
+            details: approval.card.plan.details ?? null,
+            mode: approval.card.mode,
+            answer: approval.card.answer ?? null,
+          }
+        : null,
   };
 }
 

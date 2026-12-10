@@ -1,6 +1,7 @@
 //! The runner in server mode: it takes every agent run from `otterflo:runs` with the runners'
 //! consumer group, follows `otterflo:run-control` (stops, approval answers, the MCP server's
-//! holds), writes events to `otterflo:run-events`, and tells the API which agents it can run.
+//! holds, a plan's approved rules), writes events to `otterflo:run-events`, and tells the API
+//! which agents it can run.
 //! The built-in agent runs as its own sandbox image, like any coding agent.
 //!
 //! **Draining** (contracts/agent-runs.md, "Draining a runner"): on SIGTERM, or while
@@ -222,9 +223,9 @@ fn fields(entry: &StreamId) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Applies a stop, a hold, an answer, a yield or a steer to a run of this process: `local` is the
-/// run's segment when it works here. False: nothing here took it. Server and remote runners share
-/// it.
+/// Applies a stop, a hold, an answer, a yield, a steer, a person's message (or its removal) or new
+/// rules to a run of this process: `local` is the run's segment when it works here. False: nothing
+/// here took it. Server and remote runners share it.
 pub fn apply_control(
     control: &Control,
     local: Option<Arc<Segment>>,
@@ -254,6 +255,27 @@ pub fn apply_control(
         }
         (Control::Steer { .. }, Some(segment)) => {
             segment.steer();
+            true
+        }
+        // A person's message while the run works, and its removal (contracts/agent-runs.md,
+        // "Messages while a run works"): the run's harness takes it from the inbox. One that came
+        // already (from the context) is still taken here, so no other runner looks for the run.
+        (Control::Message { message, .. }, Some(segment)) => {
+            segment.inbox().put(message.clone());
+            true
+        }
+        (Control::DropMessage { message_id, .. }, Some(segment)) => {
+            segment.inbox().remove(message_id);
+            true
+        }
+        // Its plan was approved: its sandbox tools and pushes follow these rules from now on, as
+        // the agent works (contracts/agent-runs.md, "Plan first").
+        (Control::Rules { rules, .. }, Some(segment)) => {
+            tracing::info!(
+                "Run {}: its plan was approved; its rules change",
+                control.run_id()
+            );
+            segment.live_rules().set(rules.clone());
             true
         }
         (
@@ -391,6 +413,7 @@ pub async fn refresh_harnesses(
                 },
                 provider: provider.clone(),
                 stop_timeout: Duration::from_secs(15),
+                steer_wait: crate::acp::STEER_WAIT,
             });
             coding
                 .harnesses
@@ -1262,8 +1285,8 @@ impl Runner {
 
     // --- control -------------------------------------------------------------------------------
 
-    /// Applies a stop, a hold or an answer. `from_stream`: this runner read it from the stream,
-    /// so when the run isn't here it tells the other runners.
+    /// Applies a control message (`apply_control`). `from_stream`: this runner read it from the
+    /// stream, so when the run isn't here it tells the other runners.
     async fn apply(&self, control: Control, from_stream: bool) {
         let local = self.active.lock().unwrap().get(control.run_id()).cloned();
         let handled = apply_control(&control, local, &self.approvals);
@@ -1335,11 +1358,8 @@ impl Runner {
             .map(|(id, harness)| WarmTarget {
                 harness: id.clone(),
                 image: harness.image().to_string(),
-                workdir: if id == BUILT_IN_HARNESS {
-                    agents::BUILT_IN_HOME.into()
-                } else {
-                    SANDBOX_WORKDIR.into()
-                },
+                // Every agent works in /workspace, the built-in one too.
+                workdir: SANDBOX_WORKDIR.into(),
                 network,
                 labels: BTreeMap::from([
                     (RUNNER_LABEL.to_string(), self.config.consumer.clone()),
@@ -1484,10 +1504,92 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_secs(60));
         // Not working here: nothing takes them.
         assert!(!apply_control(
-            &Control::Yield { run_id: run },
+            &Control::Yield {
+                run_id: run.clone()
+            },
             None,
             &approvals
         ));
+        // A person's message goes to the run's inbox, and never ends its turn as a steer does.
+        let message = crate::inbox::RunMessage {
+            message_id: "3f8e1c2a-0000-4000-8000-0000000000aa".into(),
+            text: "Use the blue logo.".into(),
+            name: "Alex Morgan".into(),
+            delivery: crate::inbox::Delivery::Steer,
+        };
+        turns.begin(false);
+        assert!(apply_control(
+            &Control::Message {
+                run_id: run.clone(),
+                message: message.clone()
+            },
+            Some(segment.clone()),
+            &approvals
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), turns.cut())
+                .await
+                .is_err()
+        );
+        assert!(apply_control(
+            &Control::DropMessage {
+                run_id: run.clone(),
+                message_id: message.message_id.clone()
+            },
+            Some(segment.clone()),
+            &approvals
+        ));
+        assert!(segment.inbox().is_empty());
+        assert!(!apply_control(
+            &Control::Message {
+                run_id: run,
+                message
+            },
+            None,
+            &approvals
+        ));
+        segment.dispose();
+    }
+
+    /// contracts/agent-runs.md, "Plan first": the `rules` control replaces the live rules of a
+    /// run working here, which no longer plans; elsewhere nothing takes it.
+    #[tokio::test]
+    async fn takes_a_plans_approved_rules_for_a_run_working_here() {
+        use crate::rules::Rule::{Allowed, Ask, Off};
+        use crate::rules::rules;
+        let mut ctx =
+            (*crate::segment::tests::context((500.0, 30.0), ("anthropic", "m"), None)).clone();
+        ctx.rules = rules(&[("*", Ask), ("shell", Off)]);
+        ctx.plan = Some(crate::protocol::PlanContext {
+            status: "planning".into(),
+            rules: rules(&[("*", Ask), ("shell", Allowed)]),
+        });
+        let ctx = Arc::new(ctx);
+        let events = EventSink::new(Arc::new(MemoryEvents::default()), &ctx.run.id);
+        let segment = Segment::new(
+            ctx.clone(),
+            events,
+            crate::segment::tests::TestApprovals::never(0),
+        );
+        let live = segment.live_rules().clone();
+        let planning = crate::rules::planning_now(&ctx.rules);
+        assert_eq!(live.rules(), planning);
+        assert_eq!(
+            live.after_plan(),
+            Some(rules(&[("*", Ask), ("shell", Allowed)]))
+        );
+        let approvals = RunnerApprovals::new(crate::workspace_view::tests::TokenApi::new());
+        let approved = rules(&[("*", Ask), ("shell", Allowed), ("edit", Ask)]);
+        let control = Control::Rules {
+            run_id: ctx.run.id.clone(),
+            rules: approved.clone(),
+        };
+        // Not working here: nothing takes it, so a server runner passes it on to the others.
+        assert!(!apply_control(&control, None, &approvals));
+        assert_eq!(live.rules(), planning);
+        assert!(apply_control(&control, Some(segment.clone()), &approvals));
+        assert_eq!(live.rules(), approved);
+        assert_eq!(live.after_plan(), None);
         segment.dispose();
     }
 }

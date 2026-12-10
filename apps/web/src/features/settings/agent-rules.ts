@@ -3,6 +3,7 @@
  * rule for each tool, and what each task agent's status line says.
  */
 import { agentDisplayName, unavailableText, type AgentEntry, type AgentKind } from "@/lib/agents";
+import { AUTO_LABEL, AUTO_MODEL, isAutoModel } from "@/lib/effort";
 import type {
   ModelProvider,
   ModelProviderKind,
@@ -65,7 +66,8 @@ export const SMALL_MODELS: Readonly<Record<string, string>> = {
 
 /** The fast model runs get with none set: the default model's provider's small model, else the default model. */
 export function automaticFastModel(defaultModel: ModelRef | null | undefined): ModelRef | null {
-  if (!defaultModel) return null;
+  // Auto picks per action: no one provider's small model stands for it.
+  if (!defaultModel || isAutoModel(defaultModel)) return null;
   const small = SMALL_MODELS[defaultModel.provider];
   return small ? { provider: defaultModel.provider, id: small } : defaultModel;
 }
@@ -76,8 +78,11 @@ export interface ModelOption {
   model: ModelRef;
   label: string;
   provider: ModelProviderKind;
-  /** Served by Otterflo Cloud's models (W133): the select says so after the name. */
-  source?: "cloud";
+  /**
+   * `cloud`: served by Otterflo Cloud's models (W133), and the select says so after the name.
+   * `auto`: Auto, which picks the model for each action (contracts/model-routing.md).
+   */
+  source?: "cloud" | "auto";
 }
 
 export function modelKey(model: ModelRef): string {
@@ -110,8 +115,18 @@ export function modelOptions(providers: readonly ModelProvider[], current: reado
     }
     for (const id of provider.models) add(provider.provider, id);
   }
-  for (const model of current) if (model) add(model.provider, model.id);
+  for (const model of current) if (model && !isAutoModel(model)) add(model.provider, model.id);
   return [...options.values()];
+}
+
+/**
+ * The default model's options: Auto first when the workspace can use more than one model, or when
+ * it is the default already (contracts/model-routing.md, "Auto").
+ */
+export function defaultModelOptions(options: readonly ModelOption[], current?: ModelRef | null): ModelOption[] {
+  if (options.length < 2 && !isAutoModel(current)) return [...options];
+  const auto: ModelOption = { key: modelKey(AUTO_MODEL), model: { ...AUTO_MODEL }, label: AUTO_LABEL, provider: "anthropic", source: "auto" };
+  return [auto, ...options];
 }
 
 /** The gray line under a provider's name: its own label when it differs, and who added it. */
@@ -228,7 +243,7 @@ function settle(tool: ToolInfo, rule: ToolRuleValue): ToolRuleValue {
 /**
  * The workspace's rule for a tool, as runs get it (contracts/agent-runs.md, "Rule keys"): its own
  * rule, else the one it follows, else the `*` rule, else its `default`; always one it takes, so a
- * `*` of Ask is Off for Fetch web pages. `own` says whether the tool has a rule of its own.
+ * `*` of Ask is Off for Sandbox internet access (`webfetch`). `own` says whether the tool has a rule of its own.
  */
 export function workspaceRule(
   tool: ToolInfo,

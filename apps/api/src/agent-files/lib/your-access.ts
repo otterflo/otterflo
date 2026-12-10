@@ -6,6 +6,7 @@ import { dollars } from '../../spend/lib/budget-math.js';
 import { MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { BUTTON_TOOLS, ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
+import { PLAN_ACCESS_NOTE } from '../../plans/lib/plan-words.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 
 export const ACCESS_CHARS = 3_000;
@@ -48,6 +49,11 @@ export interface AccessFacts {
   cap: RunMode;
   /** A run in a sandbox: its agent's own tools (shell, edits, pushes, the web) have rules too. */
   sandbox: boolean;
+  /**
+   * The run plans first and its plan isn't approved yet (contracts/agent-runs.md, "Plan first"): `rules` are the
+   * ones once it is, and a line says nothing changes until then. Absent: it doesn't plan first.
+   */
+  planFirst?: boolean;
 }
 
 export { MODE_NAMES };
@@ -92,11 +98,13 @@ export const RULE_PHRASES: readonly RulePhrase[] = [
   // A person's own instructions change at once, unless the tool is off (contracts/agents-anywhere.md, "Instructions").
   { label: 'changing team and workspace instructions', tools: ['update_instructions'] },
   { label: 'editing designs', tools: groupTools('design') },
+  // The web tools, through the web service (contracts/web-tools.md): for every agent, sandbox or not.
+  { label: 'searching and reading the web', tools: ['web_search', 'web_fetch'] },
   { label: 'shell commands', tools: ['shell'], plural: true, sandbox: true },
   { label: 'editing code', tools: ['edit'], sandbox: true },
   { label: 'pushing to GitHub', tools: ['git_push'], sandbox: true },
   { label: 'rewriting a pushed branch', tools: ['git_force_push'], sandbox: true },
-  { label: 'fetching web pages', tools: ['webfetch'], sandbox: true },
+  { label: 'internet access in the sandbox', tools: ['webfetch'], sandbox: true },
 ];
 
 const READ_ONLY = new Set(TOOL_CATALOG.filter((tool) => tool.readOnly).map((tool) => tool.tool));
@@ -238,6 +246,7 @@ export function renderYourAccess(facts: AccessFacts): string {
     pluginsLine(facts),
     secretsLine(facts),
     budgetsLine(facts),
+    facts.planFirst ? PLAN_ACCESS_NOTE : null,
     rulesSentence(facts),
   ].filter((line): line is string => !!line);
   return [head, '', ...fitLines(head, lines)].join('\n');

@@ -379,9 +379,11 @@ export class RoutineLaneRunsService {
       instruction: routine.instruction,
       agent: routine.agent.id,
       model: routine.agent.model,
+      effort: routine.agent.effort ?? null,
       where: routine.agent.where ?? null,
       budget,
       mode,
+      planFirst: routine.planFirst === true,
       chargeTeamId: team.id,
       fundCalls,
     });
@@ -392,7 +394,7 @@ export class RoutineLaneRunsService {
       status: action.status as TaskStatus,
     });
     await this.dataSource.query(`UPDATE "routine_results" SET "task_id" = $2 WHERE "id" = $1`, [result.id, task.id]);
-    const run = await this.taskRuns.start(actor, task.id!, { agent: routine.agent.id, model: routine.agent.model, budget, mode, ...where }, routine.workspaceId, {
+    const run = await this.taskRuns.start(actor, task.id!, { agent: routine.agent.id, model: routine.agent.model, effort: routine.agent.effort ?? undefined, budget, mode, planFirst: routine.planFirst === true, ...where }, routine.workspaceId, {
       routine: { routineId: routine.id, firingId: firing.id },
       extraInstruction: laneInstruction({ routineName: routine.name, instruction: routine.instruction, lane, folderPath: path, fired: whatFiredIt(ctx) }),
       ownFolderOnly: true,

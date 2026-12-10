@@ -78,6 +78,10 @@ export class Routine {
   @Column({ type: 'text', default: 'auto' })
   mode: RunMode;
 
+  /** Its runs plan first (contracts/agent-runs.md, "Plan first"), then work in `mode` once a plan is approved. */
+  @Column({ type: 'boolean', default: false })
+  planFirst: boolean;
+
   /** As set; null fields take the workspace's default at each firing. */
   @Column({ type: 'jsonb', default: () => `'{"maxMinutes": null, "maxCostCents": null}'` })
   budget: RoutineBudget;

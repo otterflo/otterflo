@@ -74,7 +74,70 @@ export function stepTitle(tool: string, args: Args, toolTitle?: string): string 
   }
 }
 
-export type ToolKind = 'read' | 'search' | 'edit' | 'move' | 'delete' | 'other';
+export type ToolKind = 'read' | 'search' | 'edit' | 'move' | 'delete' | 'execute' | 'other';
+
+/**
+ * The agent's own tools in its sandbox (contracts/builtin-agent.md, "Sandbox tools"), by Pi's name:
+ * the rule key the runner classifies coding agents' tools by (`_meta.otterflo.tool`, with server
+ * `sandbox`), and the ACP kind.
+ */
+export const SANDBOX_TOOLS: Readonly<Record<string, { key: string; kind: ToolKind }>> = {
+  bash: { key: 'shell', kind: 'execute' },
+  read: { key: 'read', kind: 'read' },
+  edit: { key: 'edit', kind: 'edit' },
+  write: { key: 'edit', kind: 'edit' },
+  grep: { key: 'grep', kind: 'search' },
+  find: { key: 'glob', kind: 'search' },
+  ls: { key: 'glob', kind: 'read' },
+  // Background commands (contracts/builtin-agent.md, "Background commands"): all `shell`.
+  command_output: { key: 'shell', kind: 'execute' },
+  stop_command: { key: 'shell', kind: 'execute' },
+};
+
+/** The agent's live checklist (contracts/builtin-agent.md, "Checklist"): an ACP plan, never a step. */
+export const CHECKLIST_TOOL = 'update_checklist';
+
+/** A command as a step title shows it: its first line, short. */
+const shortCommand = (command: string | null) => clipText((command ?? '').split('\n')[0]!.trim(), 60) || 'a command';
+
+/** The tool that runs a script calling the other tools (Pi's code mode). */
+export const CODEMODE_TOOL = 'codemode';
+
+/**
+ * A sandbox tool's or a script's title: "Run npm test", "Read sales.csv", "Run a script".
+ * `commandOf` names a background command by its id.
+ */
+export function sandboxTitle(tool: string, args: Args, commandOf: (id: unknown) => string | null = () => null): string {
+  const path = str(args.path);
+  const name = path ? fileName(path) : null;
+  switch (tool) {
+    case 'bash': {
+      const command = str(args.command);
+      if (args.background === true) return clip(`Running in background: ${shortCommand(command)}`);
+      return clip(command ? `Run ${command.split('\n')[0]}` : 'Run a command');
+    }
+    case 'command_output':
+      return clip(`Checking ${shortCommand(commandOf(args.commandId))}`);
+    case 'stop_command':
+      return clip(`Stopping ${shortCommand(commandOf(args.commandId))}`);
+    case 'read':
+      return clip(`Read ${name ?? 'a file'}`);
+    case 'edit':
+      return clip(`Edit ${name ?? 'a file'}`);
+    case 'write':
+      return clip(`Write ${name ?? 'a file'}`);
+    case 'grep':
+      return clip(`Search files for "${str(args.pattern) ?? ''}"`);
+    case 'find':
+      return clip(`Find files "${str(args.pattern) ?? ''}"`);
+    case 'ls':
+      return clip(name ? `List ${name}` : 'List the working folder');
+    case CODEMODE_TOOL:
+      return 'Run a script';
+    default:
+      return clip(humanize(tool));
+  }
+}
 
 const KINDS: Record<string, ToolKind> = {
   read_file: 'read',

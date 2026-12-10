@@ -1,9 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AGENT_KINDS, type AgentKind } from '@otterflo/agent-registry';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, registerDecorator, type ValidationArguments, ValidateIf, ValidateNested } from 'class-validator';
 import { MODEL_PROVIDERS } from '../../model-providers/lib/model-catalog.js';
 import { MODEL_ID_PATTERN } from '../../model-providers/dto/model-providers.dto.js';
+import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
+import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
 import { BUDGET_LIMITS, RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
 import { HelpersSettingsDto, UpdateHelpersSettingsDto } from '../../swarms/dto/helpers-settings.dto.js';
@@ -11,14 +13,36 @@ import { HelpersSettingsDto, UpdateHelpersSettingsDto } from '../../swarms/dto/h
 export const UNAVAILABLE_REASONS = ['not_installed', 'unverified', 'no_sandbox'] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
 
+/** A model provider, or `auto` for Auto (`{ provider: "auto", id: "auto" }`, contracts/model-routing.md). */
+const MODEL_REF_PROVIDERS = [...MODEL_PROVIDERS, AUTO_MODEL.provider] as const;
+
+/** Auto is `{ provider: "auto", id: "auto" }` only: no other id goes with the provider `auto`. */
+function IsAutoIdForAuto(): PropertyDecorator {
+  return (target, propertyName) =>
+    registerDecorator({
+      name: 'isAutoIdForAuto',
+      target: target.constructor,
+      propertyName: String(propertyName),
+      options: { message: 'id must be auto when provider is auto' },
+      validator: {
+        validate: (value: unknown, args: ValidationArguments) => (args.object as { provider?: unknown }).provider !== AUTO_MODEL.provider || value === AUTO_MODEL.id,
+      },
+    });
+}
+
 export class ModelRefDto {
-  @ApiProperty({ enum: MODEL_PROVIDERS, example: 'anthropic' })
-  @IsIn(MODEL_PROVIDERS)
+  @ApiProperty({
+    enum: MODEL_REF_PROVIDERS,
+    example: 'anthropic',
+    description: '`{ "provider": "auto", "id": "auto" }` is Auto: the built-in agent picks the model for each request (contracts/model-routing.md).',
+  })
+  @IsIn(MODEL_REF_PROVIDERS)
   provider: string;
 
   @ApiProperty({ example: 'claude-sonnet-5-5' })
   @IsString()
   @Matches(MODEL_ID_PATTERN, { message: 'id must be a model id such as claude-sonnet-5-5' })
+  @IsAutoIdForAuto()
   id: string;
 }
 
@@ -90,12 +114,26 @@ export class UpdateAgentSettingsDto {
   @Matches(AGENT_ID_PATTERN, { message: 'defaultAgent must be an agent id such as otterflo' })
   defaultAgent?: string | null;
 
-  @ApiPropertyOptional({ type: ModelRefDto, nullable: true, description: "Null: the default provider's first model." })
+  @ApiPropertyOptional({
+    type: ModelRefDto,
+    nullable: true,
+    description: "Null: the default provider's first model. Auto: the built-in agent's runs that name no model run on Auto; other agents' on the first model.",
+  })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
   @ValidateNested()
   @Type(() => ModelRefDto)
   defaultModel?: ModelRefDto | null;
+
+  @ApiPropertyOptional({
+    enum: EFFORTS,
+    nullable: true,
+    description: 'The effort of runs whose start, chat and person name none (contracts/model-routing.md, "Effort"). Null: medium.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsIn(EFFORTS)
+  defaultEffort?: Effort | null;
 
   @ApiPropertyOptional({ type: BudgetDto, nullable: true, description: 'Null: 500 cents and 30 minutes.' })
   @IsOptional()
@@ -190,8 +228,11 @@ export class AgentSettingsDto {
   @ApiProperty({ type: String, nullable: true, example: 'otterflo' })
   defaultAgent: string | null;
 
-  @ApiProperty({ type: ModelRefDto, description: 'The model runs use unless they pick another.' })
+  @ApiProperty({ type: ModelRefDto, description: 'The model runs use unless they pick another: a model, or Auto when an owner or admin set it.' })
   defaultModel: ModelRefDto;
+
+  @ApiProperty({ enum: EFFORTS, nullable: true, description: 'The workspace\'s default effort; null: medium.' })
+  defaultEffort: Effort | null;
 
   @ApiProperty({ type: BudgetDto })
   defaultBudget: BudgetDto;
@@ -281,7 +322,12 @@ export class AgentEntryDto {
   @ApiProperty({ description: "It uses the person's own account or plan, on their machine or a runner." })
   personalSignIn: boolean;
 
-  @ApiProperty({ type: AgentModelDto, isArray: true, description: 'Models a run of this agent can pick here. Empty for agents that bring their own.' })
+  @ApiProperty({
+    type: AgentModelDto,
+    isArray: true,
+    description:
+      'Models a run of this agent can pick here. Empty for agents that bring their own. The built-in agent\'s start with Auto (`{ id: "auto", name: "Auto", provider: "auto" }`) when the workspace can use more than one model Auto ranks (contracts/model-routing.md).',
+  })
   models: AgentModelDto[];
 
   @ApiProperty({ type: String, isArray: true, example: ['anthropic'], description: 'Model provider ids its runs can use, as in model providers.' })

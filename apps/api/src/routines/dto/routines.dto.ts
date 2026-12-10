@@ -24,6 +24,7 @@ import { Trim } from '../../common/dto/common.dto.js';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
 import { NAMED_WHERE } from '../../runs/lib/run-types.js';
+import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { BUDGET_LIMITS, RUN_MODES, RUN_STATUSES, type RunMode } from '../../runs/lib/run-types.js';
 import { TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import {
@@ -76,11 +77,24 @@ export class RoutineAgentInputDto {
   @Matches(AGENT_ID_PATTERN, { message: 'agent.id must be an agent id such as otterflo' })
   id: string;
 
-  @ApiPropertyOptional({ type: ModelRefDto, description: "Default: the workspace's default model, saved as it is now." })
+  @ApiPropertyOptional({
+    type: ModelRefDto,
+    description: "Default: the workspace's default model, saved as it is now. Auto (`{ provider: \"auto\", id: \"auto\" }`) for the built-in agent only.",
+  })
   @IsOptional()
   @ValidateNested()
   @Type(() => ModelRefDto)
   model?: ModelRefDto;
+
+  @ApiPropertyOptional({
+    enum: EFFORTS,
+    nullable: true,
+    description: 'The effort its runs start at (contracts/model-routing.md, "Effort"). Null: its owner\'s default, else the workspace\'s. Left out: as it was.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsIn(EFFORTS)
+  effort?: Effort | null;
 
   @ApiPropertyOptional({
     type: String,
@@ -285,6 +299,16 @@ export class CreateRoutineDto {
   @IsIn(RUN_MODES)
   mode?: RunMode;
 
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Plan first (contracts/agent-runs.md, "Plan first"): each run researches without changing anything and proposes a plan; it works in `mode` once its person approves the plan. ' +
+      'Nobody answering within the approval timeout leaves the plan as the run\'s answer, with nothing changed.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
+
   @ApiPropertyOptional({ type: RoutineBudgetInputDto })
   @IsOptional()
   @ValidateNested()
@@ -365,6 +389,11 @@ export class UpdateRoutineDto {
   @IsOptional()
   @IsIn(RUN_MODES)
   mode?: RunMode;
+
+  @ApiPropertyOptional({ description: 'Plan first for its runs (contracts/agent-runs.md, "Plan first").' })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
 
   @ApiPropertyOptional({ type: RoutineBudgetInputDto })
   @IsOptional()
@@ -512,6 +541,9 @@ export class RoutineAgentDto {
   @ApiProperty({ type: RoutineModelDto })
   model: RoutineModelDto;
 
+  @ApiProperty({ enum: EFFORTS, nullable: true, description: "The effort its runs start at; null: its owner's default, else the workspace's." })
+  effort: Effort | null;
+
   @ApiProperty({ type: String, nullable: true, description: 'A remote runner its runs go to, `runner:<id>`, or null.' })
   where: string | null;
 }
@@ -657,6 +689,9 @@ export class RoutineDto {
 
   @ApiProperty({ enum: RUN_MODES })
   mode: RunMode;
+
+  @ApiProperty({ description: 'Its runs plan first (contracts/agent-runs.md, "Plan first"), then work in `mode` once a plan is approved.' })
+  planFirst: boolean;
 
   @ApiProperty({ type: RoutineBudgetDto })
   budget: RoutineBudgetDto;

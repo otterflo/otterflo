@@ -145,4 +145,25 @@ describe("startAgainInput", () => {
     expect(startAgainInput({ ...base, sandbox: { kind: "docker" } }).where).toBe("docker");
     expect(startAgainInput({ ...base, sandbox: null })).not.toHaveProperty("where");
   });
+
+  it("starts a run on Auto again on Auto, at its effort", () => {
+    const auto = { ...base, agent: { id: "otterflo" }, sandbox: null, auto: true, effort: "xhigh" as const };
+    expect(startAgainInput(auto)).toEqual({
+      agent: "otterflo",
+      model: { provider: "auto", id: "auto" },
+      effort: "xhigh",
+      budget: { maxCostCents: 500, maxMinutes: 30 },
+      mode: "accept_edits",
+    });
+    // A run from an older server: its model, at the defaults.
+    expect(startAgainInput({ ...base, agent: { id: "otterflo" }, sandbox: null })).not.toHaveProperty("effort");
+  });
+});
+
+describe("startAgainInput, plan first", () => {
+  it("plans first again when it did", () => {
+    const run = { agent: { id: "claude-code" }, model: { provider: "anthropic", id: "claude-sonnet-5-5" }, budget: { maxCostCents: 500, maxMinutes: 30 }, mode: "auto" as const };
+    expect(startAgainInput({ ...run, sandbox: { kind: "runner", runnerId: "r1" }, planFirst: true })).toMatchObject({ where: "runner:r1", mode: "auto", planFirst: true });
+    expect(startAgainInput({ ...run, sandbox: { kind: "runner", runnerId: "r1" }, planFirst: false })).not.toHaveProperty("planFirst");
+  });
 });

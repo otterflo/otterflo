@@ -286,19 +286,19 @@ describe("Start and Assign", () => {
     expect(primaryAction(state, ctx.agents)).toEqual({ kind: "start", label: "Start", disabled: false });
     const assistant = pickerReducer(state, { type: "agent", id: "claude" }, ctx);
     expect(primaryAction(assistant, ctx.agents)).toEqual({ kind: "assign", label: "Assign", disabled: false });
-    expect(pickerRows(assistant, ctx.agents)).toEqual({ settings: false, model: false, where: false, runsOn: false, budget: false });
+    expect(pickerRows(assistant, ctx.agents)).toEqual({ settings: false, model: false, effort: false, where: false, runsOn: false, budget: false });
     expect(startRunInput(assistant, ctx)).toBeNull();
   });
 
   it("asks where only when the person has a runner to pick, and a model only of agents that offer one", () => {
     const ctx = context();
     const state = initialPickerState(ctx);
-    expect(pickerRows(state, ctx.agents)).toEqual({ settings: true, model: true, where: false, runsOn: false, budget: true });
+    expect(pickerRows(state, ctx.agents)).toEqual({ settings: true, model: true, effort: true, where: false, runsOn: false, budget: true });
     const coding = pickerReducer(state, { type: "agent", id: "claude-code" }, ctx);
     // Members have no runners: their runs go to Otterflo cloud, so there's nothing to ask.
-    expect(pickerRows(coding, ctx.agents)).toEqual({ settings: true, model: true, where: false, runsOn: false, budget: true });
-    expect(pickerRows(coding, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true, runsOn: false, budget: true });
-    expect(pickerRows(state, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true, runsOn: false, budget: true });
+    expect(pickerRows(coding, ctx.agents)).toEqual({ settings: true, model: true, effort: false, where: false, runsOn: false, budget: true });
+    expect(pickerRows(coding, ctx.agents, [MAC])).toEqual({ settings: true, model: true, effort: false, where: true, runsOn: false, budget: true });
+    expect(pickerRows(state, ctx.agents, [MAC])).toEqual({ settings: true, model: true, effort: true, where: true, runsOn: false, budget: true });
   });
 
   it("sends the agent, model, budget and mode, and where for coding agents", () => {
@@ -435,5 +435,31 @@ describe("where a run goes (W102)", () => {
     expect(state.where).toBe(build);
     expect(initialPickerState(ctx, { agentId: "opencode", where: build }).where).toBe(build);
     expect(initialPickerState(context(), { where: build }).where).toBe("docker");
+  });
+});
+
+describe("effort and Auto in the task picker", () => {
+  const AUTO: AgentModel = { id: "auto", name: "Auto", provider: "auto" };
+  const withAuto = LIST.map((entry) => (entry.id === "otterflo" ? { ...entry, models: [AUTO, SONNET, OPUS, GPT] } : entry));
+
+  it("names Auto plainly and sends it as a model", () => {
+    const ctx = context(withAuto);
+    const choices = modelChoices([AUTO, SONNET]);
+    expect(choices[0]).toMatchObject({ key: "auto/auto", label: "Auto", detail: "Picks the model" });
+    const state = pickerReducer(initialPickerState(ctx), { type: "model", key: "auto/auto" }, ctx);
+    expect(startRunInput(state, ctx)).toMatchObject({ agent: "otterflo", model: { provider: "auto", id: "auto" } });
+  });
+
+  it("sends an effort picked for the built-in agent, never for a coding agent, and remembers it", () => {
+    const ctx = context();
+    const state = initialPickerState(ctx);
+    expect(state.effort).toBeNull();
+    expect(startRunInput(state, ctx)).not.toHaveProperty("effort");
+    const ultra = pickerReducer(state, { type: "effort", effort: "ultra" }, ctx);
+    expect(startRunInput(ultra, ctx)).toMatchObject({ agent: "otterflo", effort: "ultra" });
+    const coding = pickerReducer(ultra, { type: "agent", id: "claude-code" }, ctx);
+    expect(startRunInput(coding, ctx)).not.toHaveProperty("effort");
+    expect(initialPickerState(ctx, { effort: "xhigh" }).effort).toBe("xhigh");
+    expect(initialPickerState(ctx, { effort: "extreme" as never }).effort).toBeNull();
   });
 });

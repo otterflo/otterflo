@@ -10,6 +10,7 @@ import { DECISION_CARD_SQL, isDecisionCard } from '../../approvals/lib/decision-
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isHelperResultTool, OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
+import { SANDBOX_TOOLS } from '../../tool-rules/lib/tool-catalog.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { iamAuthOf, type PgConnection, pgConnection } from '../../database/lib/database-connection.js';
@@ -28,9 +29,11 @@ import {
   cleanChangedFiles,
   cleanDelta,
   cleanError,
+  cleanMessageDelivered,
   cleanMessageText,
   cleanPerson,
   cleanPlanEntries,
+  cleanRouted,
   cleanPushed,
   cleanStepFinished,
   cleanStepStarted,
@@ -61,7 +64,7 @@ import { RunStorageService } from './run-storage.service.js';
 import { RunSweeps } from './run-sweeps.js';
 import { RunEventListeners } from './run-event-listeners.js';
 import { RunStepHooks } from './run-step-hooks.js';
-import { isActiveStatus, isGoingStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
+import { isActiveStatus, isGoingStatus, type PersonRef, RUN_MODES, type RunMode, type RunStatus, type RunUsage } from '../lib/run-types.js';
 import { onMachine } from '../../machines/lib/anthropic-tokens.js';
 import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
 import { cleanActionDone } from '../lib/action-notices.js';
@@ -71,6 +74,8 @@ const LEADER_LOCK = 0x6f66_7265;
 const LEADER_RETRY_MS = 5_000;
 const BATCH = 100;
 const BLOCK_MS = 2_000;
+/** The rule keys of sandbox tools: a runner card for one is a sandbox tool's, whatever the agent. */
+const SANDBOX_TOOL_KEYS: ReadonlySet<string> = new Set(SANDBOX_TOOLS.map((tool) => tool.tool));
 /** A run no runner has picked up after this long fails, with a message saying so. */
 export const QUEUE_TIMEOUT_MINUTES = 10;
 /** A stopped run the runner never ended (no event for this long) is ended by the API. */
@@ -500,6 +505,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const entries = cleanPlanEntries(data.entries);
         return entries ? { data: { entries } } : null;
       }
+      case 'model.routed': {
+        // A run on Auto: the model its calls go to now (contracts/model-routing.md, "In the run view"). Display only.
+        if (!run.routing) return null;
+        const routed = cleanRouted(data);
+        return routed ? { data: { ...routed } } : null;
+      }
       case 'message.completed': {
         const text = cleanMessageText(data.text);
         if (!text?.trim()) return null;
@@ -542,6 +553,35 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A change a run made without a card, from the MCP server ("Done · Undo"): its line, kept as sent.
         const done = cleanActionDone(data);
         return done ? { data: { ...done } } : null;
+      }
+      // A person's message sent while the run works (contracts/agent-runs.md, "Messages while a run
+      // works"): the API writes `message.queued` and `message.removed` as they are kept.
+      case 'message.queued':
+      case 'message.removed':
+        return { data };
+      case 'message.delivered': {
+        // The runner's: the agent got it. The message is the run's, in its chat; it enters the
+        // conversation now (its `created_at`), after the agent's words so far. One its sender
+        // removed as it went out counts as delivered: the agent saw it.
+        const delivered = cleanMessageDelivered(data);
+        if (!delivered || !isChatRun(run)) return null;
+        const found = await client.query<{ content: string; author_user_id: string | null; author_name: string; delivery: string | null }>(
+          `UPDATE "chat_messages" SET "delivery_state" = 'delivered', "created_at" = now()
+           WHERE "id" = $1 AND "chat_id" = $2 AND "run_id" = $3 AND "delivery_state" IN ('queued', 'removed')
+           RETURNING "content", "author_user_id", "author_name", "delivery"`,
+          [delivered.messageId, run.chatId, run.id],
+        );
+        // Not the run's, or delivered already (a repeat): nothing to store.
+        const message = found.rows[0];
+        if (!message) return null;
+        return {
+          data: {
+            ...delivered,
+            delivery: message.delivery === 'follow_up' ? 'follow_up' : message.delivery === 'steer' ? 'steer' : delivered.delivery,
+            text: message.content,
+            author: { userId: message.author_user_id, name: message.author_name },
+          },
+        };
       }
       case 'step.started': {
         const cleaned = cleanStepStarted(data);
@@ -650,9 +690,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           const used: StepUse = { roots: [], sources: null, plugins: { accounts: own, unplaced: false } };
           return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
         }
-        // A card the MCP server holds is for an Otterflo tool, and so is any card of the built-in
-        // agent, whose tools are all Otterflo's; a coding agent's own cards are for its sandbox's tools.
-        const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
+        // A card the MCP server holds is for an Otterflo tool; one the runner asks for is for a
+        // sandbox tool. The built-in agent's runner cards are sandbox tools' by their rule key
+        // (`shell`, `edit`…; contracts/builtin-agent.md, "Approvals"), any other of its cards an
+        // Otterflo tool's, as all its cards were before it had a sandbox.
+        const builtInTool = run.agent.harness === OTTERFLO_SERVER && !SANDBOX_TOOL_KEYS.has(approval.tool);
+        const server = approval.source === 'mcp' || builtInTool ? OTTERFLO_SERVER : 'sandbox';
         const asked = await this.useFor(run, { name: approval.tool, server }, approval.input);
         // A write card's own account is its call's, as the MCP server picked it (contracts/chat-sharing.md, "Plugins").
         const account = cardAccount(approval.plugin);
@@ -692,10 +735,19 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           ]);
           message = said.rows[0]?.message ?? cleanReason(data.message);
         }
+        // A plan card's answer (contracts/agent-runs.md, "Plan first"): approved, changed or canceled.
+        const planAnswer = !ended && (data.planAnswer === 'approved' || data.planAnswer === 'changed' || data.planAnswer === 'canceled') ? { planAnswer: data.planAnswer } : {};
         return {
           changes,
-          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message },
+          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message, ...planAnswer },
         };
+      }
+      case 'run.plan_approved': {
+        // The API's own (contracts/agent-runs.md, "Plan first"): the plan service set `plan_status` already, so the
+        // MCP server's next call sees it at once; the event says so in the run's order, with the mode it works in now.
+        const mode = (RUN_MODES as readonly string[]).includes(String(data.mode)) ? (data.mode as RunMode) : null;
+        if (!mode) return null;
+        return { data: { mode, by: cleanPerson(data.by) } };
       }
       // Placing's own events (contracts/run-locations.md, "Fields and events"): the API writes them as they are kept.
       case 'run.rerouted':
@@ -727,7 +779,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A helper its lead's stop or end stopped (contracts/agent-swarms.md, "Stopping").
         if (data.reason === 'lead_stopped' || data.reason === 'lead_ended') return { changes, data: { by, reason: data.reason } };
         // Its workspace was suspended (contracts/product-api.md, "Suspended workspaces").
-        return { changes, data: data.reason === 'workspace_suspended' ? { by, reason: 'workspace_suspended' } : { by } };
+        if (data.reason === 'workspace_suspended') return { changes, data: { by, reason: 'workspace_suspended' } };
+        // Another run carries it on (Finish in Otterflo cloud): the messages sent to it wait for that run.
+        return { changes, data: data.handoff === true ? { by, handoff: true } : { by } };
       }
       case 'run.finished': {
         await this.cancelApprovals(client, run.id);

@@ -473,6 +473,8 @@ describe('agents working on tasks (e2e)', () => {
       shell: 'ask',
       query_source: 'ask',
       start_helpers: 'ask',
+      // An image costs money: not an edit Accept edits lets through (contracts/model-routing.md, "Images").
+      generate_image: 'ask',
       create_routine: 'ask',
       update_routine: 'ask',
       update_instructions: 'ask',
@@ -548,9 +550,11 @@ describe('agents working on tasks (e2e)', () => {
     expect(await refused({ provider: 'openai', apiKey: 'sk-test', baseUrl: 'http://192.168.1.20:8080/v1' })).toMatch(/^192\.168\.1\.20 is on a private network/);
     expect((await alex.agent.get(path).expect(200)).body).toEqual([]);
 
+    // The documentation networks aren't on the internet either (contracts/web-tools.md, "Addresses": the same ranges as the web tools).
+    expect(await refused(local('http://203.0.113.7/v1'))).toBe("203.0.113.7 is on a private network. This server doesn't allow model endpoints on private networks.");
     // A public address is fine.
-    const saved = await alex.agent.post(path).send(local('http://203.0.113.7/v1')).expect(201);
-    expect(saved.body).toMatchObject({ provider: 'openai-compatible', baseUrl: 'http://203.0.113.7/v1' });
+    const saved = await alex.agent.post(path).send(local('http://93.184.215.14/v1')).expect(201);
+    expect(saved.body).toMatchObject({ provider: 'openai-compatible', baseUrl: 'http://93.184.215.14/v1' });
     await alex.agent.delete(`${path}/${saved.body.id}`).expect(204);
   });
 

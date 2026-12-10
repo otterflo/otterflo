@@ -370,8 +370,9 @@ export function useStopRun(workspaceId: string, taskId: string) {
 export function useAnswerApproval(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ approvalId, decision, message, inputs }: { approvalId: string; decision: ApprovalDecision; message?: string; inputs?: Array<Record<string, unknown> | null> }) =>
-      tasksApi.answerApproval(approvalId, decision, message, inputs),
+    // `cancel`: a plan card's Cancel, which ends the run.
+    mutationFn: ({ approvalId, decision, message, inputs, cancel }: { approvalId: string; decision: ApprovalDecision; message?: string; inputs?: Array<Record<string, unknown> | null>; cancel?: boolean }) =>
+      tasksApi.answerApproval(approvalId, decision, message, inputs, cancel ? { cancel } : undefined),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: pendingApprovalsQuery(workspaceId).queryKey }),
     onError: (error) => toast.error("Couldn't answer", { description: errorMessage(error) }),
   });

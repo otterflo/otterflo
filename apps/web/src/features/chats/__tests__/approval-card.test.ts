@@ -113,6 +113,14 @@ describe("approval input", () => {
     expect(approvalInputText(live)).not.toContain("inputTruncated");
   });
 
+  it("shows a file sent as base64 as the API shows it: its text, or a binary file's name, size, type and hash", () => {
+    // contracts/agent-runs.md, "Files as base64": the API puts text in `content`, and sums up binary bytes.
+    const text = { tool: "write_file", input: { path: "/Marketing/notes.md", content: "# Notes\n\nShip on Friday." } };
+    expect(approvalInputText(text)).toBe("/Marketing/notes.md\n\n# Notes\n\nShip on Friday.");
+    const binary = { tool: "write_file", input: { path: "/Finance/reports/q4-chart.png", contentBase64: "[a binary file: q4-chart.png, 48 KB, image/png, sha256 1a2b3c4d5e6f]" } };
+    expect(approvalInputText(binary)).toBe("/Finance/reports/q4-chart.png\n\n[a binary file: q4-chart.png, 48 KB, image/png, sha256 1a2b3c4d5e6f]");
+  });
+
   it("reads the API's mark on an approval that didn't go through the parser too", () => {
     const raw = cutWriteFile() as unknown as Approval;
     expect(canAllow(raw)).toBe(false);

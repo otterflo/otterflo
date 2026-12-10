@@ -234,10 +234,10 @@ describe("tool groups (W23)", () => {
     { tool: "shell", title: "Run commands", source: "sandbox", readOnly: false, group: { id: "shell", title: "Run shell commands" }, default: "ask", takes: all },
     {
       tool: "webfetch",
-      title: "Fetch web pages",
+      title: "Sandbox internet access",
       source: "sandbox",
       readOnly: false,
-      group: { id: "web", title: "Fetch web pages" },
+      group: { id: "web", title: "Search and read the web" },
       default: "off",
       takes: ["allowed", "off"],
     },
@@ -250,7 +250,7 @@ describe("tool groups (W23)", () => {
       ["read", "Read files and tasks", "allowed", 3, false],
       ["write", "Write files", "off", 1, false],
       ["shell", "Run shell commands", "ask", 1, true],
-      ["web", "Fetch web pages", "off", 1, true],
+      ["web", "Search and read the web", "off", 1, true],
     ]);
   });
 
@@ -264,14 +264,14 @@ describe("tool groups (W23)", () => {
     ]);
   });
 
-  it("offers only the rules a tool takes, and shows an unset Fetch web pages as its default, Off", () => {
+  it("offers only the rules a tool takes, and shows an unset Sandbox internet access as its default, Off", () => {
     expect(ruleOptionsFor(tools[5]!).map((option) => option.value)).toEqual(["allowed", "off"]);
     expect(ruleOptionsFor(tools[0]!).map((option) => option.value)).toEqual(["allowed", "ask", "off"]);
     expect(web([]).options.map((option) => option.value)).toEqual(["allowed", "off"]);
     expect(web([]).rule).toBe("off");
   });
 
-  it("shows a * of Ask, and an Ask stored before it was refused, as Off for Fetch web pages", () => {
+  it("shows a * of Ask, and an Ask stored before it was refused, as Off for Sandbox internet access", () => {
     const askAll = [rule("*", "ask")];
     expect(web(askAll).rule).toBe("off");
     expect(toolGroups(tools, askAll).find((group) => group.id === "write")!.rule).toBe("ask");

@@ -94,8 +94,8 @@ export interface ToolLocations {
  */
 export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = {
   list_files: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['depth'] },
-  read_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['version'] },
-  write_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['content', 'baseVersion'] },
+  read_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['version', 'as'] },
+  write_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['content', 'contentBase64', 'baseVersion'] },
   search_files: { rule: { kind: 'everywhere' }, within: [], other: ['query'] },
   list_versions: { rule: { kind: 'path', arg: 'path' }, within: [], other: [] },
   restore_version: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['version'] },
@@ -180,6 +180,31 @@ export const DOCUMENT_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>
   read_document: { path: 'path', alsoPaths: [], other: ['pages', 'sheet', 'rows', 'offset'] },
   convert_document: { path: 'path', alsoPaths: ['outputPath'], other: ['to', 'pageSize'] },
 };
+
+/**
+ * The built-in agent's own tools that copy a file between the workspace and its sandbox
+ * (contracts/builtin-agent.md, "Files in and out"), reported under Otterflo's server: fetch_file
+ * reads the workspace file `from` names (through read_file), save_file writes the one `to` names
+ * (through write_file). fetch_file's `to` is in the sandbox, no place. save_file's `from` is too,
+ * unless it read the file from the workspace's folders there (the view, a folder's copy): the
+ * runner then sends its workspace path, and the step is placed there as well, and leaves it out
+ * otherwise.
+ */
+export const COPY_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = {
+  fetch_file: { path: 'from', alsoPaths: [], other: ['to'] },
+  save_file: { path: 'to', alsoPaths: ['from'], other: ['baseVersion'] },
+};
+
+/**
+ * generate_image (src/images/lib/image-tools.ts, contracts/model-routing.md, "Images") and its
+ * arguments: it reads the images `references` names, writes `saveTo` when given (else the run's own
+ * folder, or its chat's own files, which every reader of the chat opens), and adds to the design
+ * `designId` names by its path; a design named by its id says nowhere, so the call is unplaced.
+ * A unit test keeps its arguments in step.
+ */
+export const IMAGE_TOOL_ARGS = { tool: 'generate_image', paths: ['references', 'saveTo', 'designId'], other: ['prompt', 'size', 'aspect'] } as const;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The plugin tools (src/plugins/lib/plugin-tools.ts, contracts/plugins.md, "Agent tools") and their
@@ -315,6 +340,8 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (tool.name === POST_TOOL_LOCATIONS.tool) return postPlaces(input);
   if (Object.hasOwn(PATH_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(PATH_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(DOCUMENT_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(DOCUMENT_TOOL_LOCATIONS[tool.name]!, input);
+  if (Object.hasOwn(COPY_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(COPY_TOOL_LOCATIONS[tool.name]!, input);
+  if (tool.name === IMAGE_TOOL_ARGS.tool) return imagePlaces(input);
   if (Object.hasOwn(PLUGIN_TOOL_ARGS, tool.name)) return NOWHERE;
   if (Object.hasOwn(HELPER_TOOL_ARGS, tool.name)) return NOWHERE;
   if (tool.name === 'recall') return EVERYWHERE;
@@ -374,6 +401,29 @@ function pathToolPlaces(locations: PathToolLocations, input: unknown): StepPlace
     const value = text(args[key]);
     if (!value || !teamFolderOf(value)) return UNPLACED;
     paths.push(value);
+  }
+  return { everywhere: false, paths: [...new Set(paths)], teams: [], taskIds: [] };
+}
+
+/**
+ * Where generate_image works: the team folders of its references, its `saveTo` and its design's
+ * path; none when it names none (it writes to its run's own folder or chat). Anything this can't
+ * read, a design named by its id included, counts as every folder.
+ */
+function imagePlaces(input: unknown): StepPlaces {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;
+  const args = input as Record<string, unknown>;
+  if (args.inputTruncated === true) return UNPLACED;
+  const paths: string[] = [];
+  for (const key of IMAGE_TOOL_ARGS.paths) {
+    if (args[key] === undefined || args[key] === null) continue;
+    const values = stringsOf(args[key]);
+    if (!values) return UNPLACED;
+    for (const value of values) {
+      const path = value.trim();
+      if (!path || (key === 'designId' && UUID.test(path)) || !teamFolderOf(path)) return UNPLACED;
+      paths.push(path);
+    }
   }
   return { everywhere: false, paths: [...new Set(paths)], teams: [], taskIds: [] };
 }

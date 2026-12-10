@@ -8,6 +8,7 @@ import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/li
 import { teamFileRefusal } from '../../instructions/lib/team-file.js';
 import { memoryFileRefusal, projectFileRefusal } from '../../memory/lib/memory-file-guard.js';
 import { holdsIconLine, ICON_KEPT_NOTE, keepIcon } from '../../item-icons/lib/keep-icon.js';
+import { MAX_BASE64_BYTES, sizeWords } from './file-bytes.js';
 import { checkImage, MAX_IMAGE_BYTES, maybeImage, sizeText } from './images.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
 import { type ActionNotice, restoredNotice } from '../../runs/lib/action-notices.js';
@@ -79,6 +80,12 @@ function explain(error: unknown, path: string): never {
   throw error;
 }
 
+/** Content as bytes: a string's UTF-8, else the bytes themselves as a Buffer, never copied. */
+function bytesOf(content: string | Uint8Array): Buffer {
+  if (typeof content === 'string') return Buffer.from(content, 'utf8');
+  return Buffer.isBuffer(content) ? content : Buffer.from(content.buffer, content.byteOffset, content.byteLength);
+}
+
 /**
  * `taskProblem` for a task file just written: why it doesn't read cleanly as a task (contracts/
  * tasks-api.md, "Checking before saving"), so the agent fixes its slip in the same run.
@@ -114,6 +121,12 @@ export class WorkspaceFiles {
   /** Hears a restore, for a run's "Done · Undo" line (`action.done`). Set by the MCP controller for runs. */
   onDone: ActionNotice | null = null;
 
+  /**
+   * Whose base64 transfers these are, for their limit (file-bytes.ts, `transfers`): the API key,
+   * which is a run's own for a run token. Set by the MCP controller.
+   */
+  transferKey = 'anonymous';
+
   constructor(private readonly storage: StorageSession) {}
 
   /** Up to MAX_ENTRIES nodes `depth` levels below a folder, from the storage service's listing. */
@@ -145,6 +158,29 @@ export class WorkspaceFiles {
     const [node, links] = await Promise.all([this.file(path), linksFrom(this.links)]);
     const read = await this.read(node, path, input.version);
     return links ? { ...read, meta: { ...read.meta, ...urlOf(node, links) } } : read;
+  }
+
+  /**
+   * read_file with `as: "base64"` (contracts/agent-runs.md, "Files as base64"): the whole file,
+   * any kind, up to MAX_BASE64_BYTES, with its details. A larger one is refused by its size
+   * before it is read, and never held past the limit.
+   */
+  async readBase64(input: { path: string; version?: number }) {
+    const path = normalizePath(input.path);
+    const [node, links] = await Promise.all([this.file(path), linksFrom(this.links)]);
+    const wanted = await this.versionOf(node, input.version);
+    const tooBig = (size: number | null) =>
+      new ToolError(`${node.path} is ${size === null ? `over ${sizeWords(MAX_BASE64_BYTES)}` : sizeWords(size)}; read_file gives files as base64 up to ${sizeWords(MAX_BASE64_BYTES)}.`);
+    if (wanted.size !== null && wanted.size > MAX_BASE64_BYTES) throw tooBig(wanted.size);
+    const content = await this.storage.readContent(node.id, wanted.version ?? undefined, { maxBytes: MAX_BASE64_BYTES }).catch((error) => {
+      if (error instanceof FileTooLargeError) throw tooBig(null);
+      return explain(error, path);
+    });
+    // The type the file was saved with, else what storage answered with.
+    const meta = this.meta(node, content.version ?? wanted.version, content.bytes.length, wanted.mediaType ?? content.mediaType);
+    // Encoded straight from the bytes storage gave, never copied first.
+    const bytes = Buffer.from(content.bytes.buffer, content.bytes.byteOffset, content.bytes.byteLength);
+    return { ...meta, ...(links ? urlOf(node, links) : {}), contentBase64: bytes.toString('base64') };
   }
 
   /** read_file's answer for a file: its details, and its text, its image or a note. */
@@ -230,7 +266,8 @@ export class WorkspaceFiles {
         iconKept = kept.kept;
       }
     }
-    const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
+    // Bytes as they came (a view, never a copy), or the text's.
+    const bytes = text !== null ? Buffer.from(text, 'utf8') : bytesOf(input.content);
     const iconNote = iconKept ? { note: ICON_KEPT_NOTE } : {};
 
     if (existing) {
@@ -362,6 +399,41 @@ export class WorkspaceFiles {
     if (!content) return {};
     const text = decodeText(content.bytes);
     return text === null ? { taskProblem: NOT_TEXT } : taskProblem(node.path, text);
+  }
+
+  /**
+   * What a path holds now, or null: a tool that writes there reads it before and after (generate_image,
+   * for its "Done · Undo" line and the version it replaced).
+   */
+  async nodeAt(path: string): Promise<StorageNode | null> {
+    const at = normalizePath(path);
+    return this.storage.resolve(at).catch((error) => explain(error, at));
+  }
+
+  /**
+   * Throws what writeFile would refuse at `path` before anything is written: a path outside a team
+   * folder, a team's own AGENTS.md, a memory file, a folder there, or a folder the caller can't
+   * reach (the nearest one that is there; writeFile makes the rest). generate_image checks its
+   * `saveTo` so, before it spends anything. The storage service still decides the write itself.
+   */
+  async checkWrite(path: string): Promise<void> {
+    const at = normalizePath(path);
+    if (depthOf(at) < 2) throw new ToolError('Write to a file inside a team folder, for example /General/notes.md.');
+    const teamFile = teamFileRefusal(at);
+    if (teamFile) throw new ToolError(teamFile);
+    await this.refuseMemoryFile(at);
+    const existing = await this.storage.resolve(at).catch((error) => explain(error, at));
+    if (existing) {
+      if (existing.kind === 'folder') throw new ToolError(`${existing.path} is a folder.`);
+      return;
+    }
+    for (let folder = splitPath(at).parent; depthOf(folder) >= 1; folder = splitPath(folder).parent) {
+      const node = await this.storage.resolve(folder).catch((error) => explain(error, folder));
+      if (!node) continue;
+      if (node.kind === 'file') throw new ToolError(`${node.path} is a file, not a folder.`);
+      return;
+    }
+    throw new ToolError(`There is no team folder "${pathSegments(at)[0]}". Use list_files with path "/" to see them.`);
   }
 
   protected async file(path: string): Promise<StorageNode> {
@@ -500,6 +572,11 @@ export class ScopedWorkspaceFiles extends WorkspaceFiles {
   override async writeFile(input: WriteFileInput) {
     await this.inside(input.path, { kind: 'write', ...(input.baseVersion !== undefined ? { baseVersion: input.baseVersion } : {}) });
     return super.writeFile(input);
+  }
+
+  override async checkWrite(path: string) {
+    await this.inside(path, { kind: 'write' });
+    return super.checkWrite(path);
   }
 
   override async restoreVersion(input: { path: string; version: number }) {

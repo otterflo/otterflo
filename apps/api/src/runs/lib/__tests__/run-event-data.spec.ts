@@ -6,9 +6,11 @@ import {
   cleanChangedFiles,
   cleanDelta,
   cleanError,
+  cleanMessageDelivered,
   cleanMessageText,
   cleanPerson,
   cleanPlanEntries,
+  cleanRouted,
   cleanStepFinished,
   cleanStepPaths,
   cleanStepStarted,
@@ -85,6 +87,9 @@ describe('run event data', () => {
     expect(cleanStepStarted({ ...step, paths: ['/Marketing/brand.md', '/tmp/../x'] })).toEqual({ ...step, paths: ['/Marketing/brand.md'] });
     expect(cleanStepStarted({ ...step, paths: [] })).toEqual({ ...step, paths: [] });
     expect(cleanStepStarted(step)).toEqual(step);
+    // A script's call names the script's step, so the run view folds it under it.
+    expect(cleanStepStarted({ ...step, stepId: 's1/1', parentStepId: 's1' })).toEqual({ ...step, stepId: 's1/1', parentStepId: 's1' });
+    expect(cleanStepStarted({ ...step, parentStepId: 42 })).toEqual(step);
     expect(cleanStepFinished({ stepId: 's1', status: 'ok', summary: 'Done', paths: ['/Marketing/brand.md'] })).toEqual({
       stepId: 's1',
       status: 'ok',
@@ -116,5 +121,31 @@ describe('run event data', () => {
       note: 'The input was too large to show.',
       inputTruncated: true,
     });
+  });
+
+  it("reads the runner's message.delivered and nothing else (contracts/agent-runs.md, \"Messages while a run works\")", () => {
+    expect(cleanMessageDelivered({ messageId: id.toUpperCase(), delivery: 'steer', via: 'steer', text: 'not kept' })).toEqual({ messageId: id, delivery: 'steer', via: 'steer' });
+    expect(cleanMessageDelivered({ messageId: id, delivery: 'follow_up', via: 'prompt' })).toEqual({ messageId: id, delivery: 'follow_up', via: 'prompt' });
+    expect(cleanMessageDelivered({ messageId: 'nope', delivery: 'steer', via: 'steer' })).toBeNull();
+    expect(cleanMessageDelivered({ messageId: id, delivery: 'interrupt', via: 'steer' })).toBeNull();
+    expect(cleanMessageDelivered({ messageId: id, delivery: 'steer' })).toBeNull();
+  });
+});
+
+describe('model.routed', () => {
+  it('keeps the model and a thinking level', () => {
+    expect(cleanRouted({ model: { provider: 'anthropic', id: 'claude-opus-5-5' }, thinking: 'high', extra: 'x' })).toEqual({
+      model: { provider: 'anthropic', id: 'claude-opus-5-5' },
+      thinking: 'high',
+    });
+    expect(cleanRouted({ model: { provider: 'google', id: 'gemini-4-carbon' } })).toEqual({ model: { provider: 'google', id: 'gemini-4-carbon' }, thinking: null });
+    expect(cleanRouted({ model: { provider: 'openai', id: 'gpt-6.2-sol' }, thinking: '<b>max</b>' })!.thinking).toBeNull();
+  });
+
+  it('drops data without a model', () => {
+    expect(cleanRouted({})).toBeNull();
+    expect(cleanRouted({ model: { provider: 'anthropic' } })).toBeNull();
+    expect(cleanRouted({ model: { provider: 'anthropic', id: 'x'.repeat(200) } })).toBeNull();
+    expect(cleanRouted({ model: 'anthropic/claude-opus-5-5' })).toBeNull();
   });
 });

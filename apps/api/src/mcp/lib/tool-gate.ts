@@ -4,7 +4,8 @@
 // sessions (OAuth connections and API keys) follow their person's rules the same way: LocalToolGate.
 import type { CallToolResult, InputRequiredResult, RegisteredTool, ServerContext } from '@modelcontextprotocol/server';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { OWN_BRANCH_TOOLS, ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
+import { OWN_BRANCH_TOOLS, planLocks, ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
+import { PLAN_TOOL, planLockedText } from '../../plans/lib/plan-words.js';
 import type { HeldRun, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import type { CardText } from './approval-text.js';
 
@@ -25,6 +26,41 @@ export interface CallRule {
 
 /** A gate's per-call rules: the helper tools', the decision cards' and the plan file's. */
 export type CallRules = (tool: string, args: Record<string, unknown>, rules: Record<string, ToolRuleValue>) => Promise<CallRule | null>;
+
+const STRICTNESS: Record<ToolRuleValue, number> = { allowed: 0, ask: 1, off: 2 };
+
+/** The strictest of some rules: Off over Ask over Allowed. */
+export function stricterRule(...rules: ToolRuleValue[]): ToolRuleValue {
+  return rules.reduce<ToolRuleValue>((strictest, rule) => (STRICTNESS[rule] > STRICTNESS[strictest] ? rule : strictest), 'allowed');
+}
+
+/** Per-call rules tried in turn: the first that rules a call does. */
+export function composeCallRules(...each: Array<CallRules | null | undefined>): CallRules | undefined {
+  const rules = each.filter((one): one is CallRules => !!one);
+  if (!rules.length) return undefined;
+  return async (tool, args, current) => {
+    for (const one of rules) {
+      const ruled = await one(tool, args, current);
+      if (ruled) return ruled;
+    }
+    return null;
+  };
+}
+
+/**
+ * A call's rule as a gate makes it, without asking anyone: for work one tool does as another would
+ * (generate_image adding its image to a design as design_add_asset does). `answered`: the call's
+ * person already allowed it on its card, whose words covered this too. `refusal`: a per-call
+ * check's own words.
+ */
+export function ruleOfCall(tool: string, readOnly: boolean, rules: Record<string, ToolRuleValue>, special: CallRule | null, answered: boolean): { rule: ToolRuleValue; refusal?: string } {
+  if (special?.refusal) {
+    const said = special.refusal.content.find((part) => part.type === 'text') as { text?: string } | undefined;
+    return { rule: 'off', ...(said?.text ? { refusal: said.text } : {}) };
+  }
+  const rule = special?.rule ?? ruleForTool(ruleKeyOf(tool), rules, readOnly);
+  return { rule: rule === 'allowed' && special?.alwaysAsk && !answered ? 'ask' : rule };
+}
 
 /** Whether a tool is Off under these rules, by its rule key (`ask_to_merge` is `merge_pull_request`'s). */
 export function offUnder(rules: Record<string, ToolRuleValue>, tool: string): boolean {
@@ -49,13 +85,25 @@ export function offMessage(tool: string): string {
 
 export const offResult = (tool: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text: offMessage(tool) }] });
 
+/** A change tool's refusal while the run plans first (contracts/agent-runs.md, "Plan first"). */
+export const planLockedResult = (tool: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text: planLockedText(tool) }] });
+
 /** The gate for one request made with a run token. */
 export class RunToolGate implements ToolGate {
   constructor(
     private readonly options: {
       run: HeldRun;
-      /** The run's rules now, with its mode applied (RunsService.rulesFor). */
+      /**
+       * The run's rules now, with its mode applied (RunsService.rulesFor). For a run that plans first
+       * and is still planning, the rules it gets once its plan is approved: see `planning`.
+       */
       rules: Record<string, ToolRuleValue>;
+      /**
+       * The run plans first and its plan isn't approved yet (contracts/agent-runs.md, "Plan first"): every
+       * tool that changes something (planLocks) stays listed, as it will run once the plan is approved, but
+       * is refused, saying to propose the plan first.
+       */
+      planning?: boolean;
       approvals: McpApprovalsService;
       /** Aborts when the agent hangs up. */
       signal: AbortSignal;
@@ -72,10 +120,15 @@ export class RunToolGate implements ToolGate {
   ) {}
 
   isOff(tool: string): boolean {
+    // propose_plan is how a run that plans first goes on: never Off.
+    if (tool === PLAN_TOOL) return false;
     return offUnder(this.options.rules, tool);
   }
 
   async check(tool: string, readOnly: boolean, args: Record<string, unknown>, call?: ServerContext): Promise<CallToolResult | null> {
+    // Its plan card is the ask (contracts/agent-runs.md, "Plan first").
+    if (tool === PLAN_TOOL) return null;
+    if (this.options.planning && planLocks(tool, readOnly)) return planLockedResult(tool);
     const special = (await this.options.callRules?.(tool, args, this.options.rules)) ?? null;
     if (special?.refusal) return special.refusal;
     let rule = special?.rule ?? ruleForTool(ruleKeyOf(tool), this.options.rules, readOnly);
@@ -104,12 +157,14 @@ export class RunToolGate implements ToolGate {
 }
 
 type Handler = (args: Record<string, unknown>, extra: unknown) => CallToolResult | InputRequiredResult | Promise<CallToolResult | InputRequiredResult>;
+/** A check of a tool's input before its rule: a message saying what's wrong, or null. */
+export type Precheck = (args: Record<string, unknown>) => string | null;
 
 /**
  * Puts a gate in front of a server's tools: Off tools are removed, so they are not listed, and
  * every other tool asks the gate before it runs.
  */
-export function applyGate(tools: Record<string, RegisteredTool>, gate: ToolGate): void {
+export function applyGate(tools: Record<string, RegisteredTool>, gate: ToolGate, prechecks: Readonly<Record<string, Precheck>> = {}): void {
   for (const [name, tool] of Object.entries(tools)) {
     if (gate.isOff(name)) {
       tool.remove();
@@ -117,7 +172,14 @@ export function applyGate(tools: Record<string, RegisteredTool>, gate: ToolGate)
     }
     const readOnly = tool.annotations?.readOnlyHint === true;
     const handler = tool.handler as unknown as Handler;
-    const gated: Handler = async (args, extra) => (await gate.check(name, readOnly, args ?? {}, extra as ServerContext)) ?? handler(args, extra);
+    const precheck = prechecks[name];
+    const gated: Handler = async (args, extra) => {
+      // Input the schema can't refuse on its own (write_file's one of content and contentBase64):
+      // refused before the gate, so it never makes a card.
+      const problem = precheck?.(args ?? {});
+      if (problem) return { isError: true, content: [{ type: 'text', text: problem }] };
+      return (await gate.check(name, readOnly, args ?? {}, extra as ServerContext)) ?? handler(args, extra);
+    };
     tool.update({ callback: gated as never });
   }
 }

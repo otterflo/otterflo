@@ -1,4 +1,5 @@
 import { formatCents, parseDollars } from "@/features/spend/money";
+import type { Effort } from "@/lib/effort";
 import { emptyKeeper, keeperDraft, keeperInput, LANE_LIMITS, laneChanges, laneDraft, laneProblems, lanesInput, type KeeperDraft, type LaneDraft } from "./lanes";
 import type { TemplateId } from "./paths";
 import {
@@ -40,6 +41,8 @@ export interface RoutineDraft {
   agentId: string | null;
   /** `provider/id`; null: the agent's default model. */
   modelKey: string | null;
+  /** How hard its runs think (contracts/model-routing.md); null: the defaults. The built-in agent's only. */
+  effort: Effort | null;
   /**
    * A remote runner every firing's run goes to, `runner:<id>` (W102); `auto`: where the workspace
    * sends runs Otterflo starts (contracts/run-locations.md); null: Otterflo cloud.
@@ -56,6 +59,8 @@ export interface RoutineDraft {
   taskDescription: string;
   taskStatus: string;
   mode: RunMode;
+  /** Its runs plan first: no changes until the owner approves the plan (contracts/agent-runs.md, "Plan first"); left out: off. */
+  planFirst?: boolean;
   /** Dollars a run as typed; empty: the workspace's default. */
   budget: string;
   /** Kept as it was: the form doesn't change it. */
@@ -74,6 +79,7 @@ export function emptyDraft(options: { teamId?: string | null; projectId?: string
     instruction: "",
     agentId: null,
     modelKey: null,
+    effort: null,
     where: null,
     triggers: [newTrigger("schedule", options.timeZone)],
     lanes: [],
@@ -109,6 +115,7 @@ export function draftFromRoutine(routine: Routine): RoutineDraft {
     instruction: routine.instruction,
     agentId: routine.agent.id,
     modelKey: `${routine.agent.model.provider}/${routine.agent.model.id}`,
+    effort: routine.agent.effort ?? null,
     where: savedWhere(routine),
     triggers: routine.triggers.map(triggerDraft),
     lanes: routine.lanes.map(laneDraft),
@@ -119,6 +126,7 @@ export function draftFromRoutine(routine: Routine): RoutineDraft {
     taskDescription: routine.action.kind === "task" ? routine.action.description : "",
     taskStatus: routine.action.kind === "task" ? routine.action.status : "todo",
     mode: routine.mode,
+    planFirst: routine.planFirst === true,
     budget: dollarsText(routine.budget.maxCostCents),
     maxMinutes: routine.budget.maxMinutes,
     maxRunsPerDay: routine.limits.maxRunsPerDay,
@@ -259,8 +267,12 @@ export function createInput(draft: RoutineDraft): CreateRoutineInput {
     name: draft.name.trim(),
     ...(description ? { description } : {}),
     folder: { teamId: draft.teamId!, ...(draft.projectId ? { projectId: draft.projectId } : {}) },
-    ...(draft.agentId ? { agent: { id: draft.agentId, ...(model ? { model } : {}), ...(draft.where ? { where: draft.where } : {}) } } : {}),
+    ...(draft.agentId
+      ? { agent: { id: draft.agentId, ...(model ? { model } : {}), ...(draft.where ? { where: draft.where } : {}), ...(draft.effort ? { effort: draft.effort } : {}) } }
+      : {}),
     mode: draft.mode,
+    // Off is the default: a server from before plan first never sees it unless it is on.
+    ...(draft.planFirst ? { planFirst: true } : {}),
     ...(budget.maxCostCents !== null || budget.maxMinutes !== null ? { budget } : {}),
     instruction: draft.instruction,
     action: actionInput(draft),
@@ -295,14 +307,19 @@ export function updateInput(draft: RoutineDraft, routine: Routine): UpdateRoutin
   }
   const model = modelOf(draft.modelKey);
   const whereChanged = draft.where !== savedWhere(routine);
+  const effortChanged = draft.effort !== (routine.agent.effort ?? null);
   if (
     draft.agentId &&
-    (draft.agentId !== routine.agent.id || whereChanged || (model && !same(model, { provider: routine.agent.model.provider, id: routine.agent.model.id })))
+    (draft.agentId !== routine.agent.id ||
+      whereChanged ||
+      effortChanged ||
+      (model && !same(model, { provider: routine.agent.model.provider, id: routine.agent.model.id })))
   ) {
-    // `where` left out keeps the saved one; null sends the runs back to Otterflo cloud.
-    input.agent = { id: draft.agentId, ...(model ? { model } : {}), ...(whereChanged ? { where: draft.where } : {}) };
+    // `where` left out keeps the saved one; null sends the runs back to Otterflo cloud. `effort` likewise; null: the defaults.
+    input.agent = { id: draft.agentId, ...(model ? { model } : {}), ...(whereChanged ? { where: draft.where } : {}), ...(effortChanged ? { effort: draft.effort } : {}) };
   }
   if (draft.mode !== routine.mode) input.mode = draft.mode;
+  if ((draft.planFirst ?? false) !== (routine.planFirst ?? false)) input.planFirst = draft.planFirst ?? false;
   const budget = budgetInput(draft);
   if (budget.maxCostCents !== routine.budget.maxCostCents || budget.maxMinutes !== routine.budget.maxMinutes) input.budget = budget;
   if (draft.instruction !== routine.instruction) input.instruction = draft.instruction;

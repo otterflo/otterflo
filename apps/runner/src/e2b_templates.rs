@@ -22,6 +22,14 @@ pub const NODE_IMAGE: &str = "node:26.13.1-trixie-slim";
 pub const COREPACK_VERSION: &str = "0.36.0";
 /// The Rust toolchain in the coding agents' images: this repository's (rust-toolchain.toml).
 pub const RUST_TOOLCHAIN: &str = "1.100.0";
+/// pnpm in the built-in agent's build steps: the coding base's, through Corepack's shim, at the
+/// version package.json names (`packageManager`). E2B has no stages, so the Dockerfile's build
+/// stage's pnpm from npm would collide with the shim. A RUN step gets none of the template's ENV,
+/// so the command says not to prompt before Corepack fetches that version.
+const BUILD_PNPM: &str = "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_ENABLE_AUTO_PIN=0 pnpm";
+/// Pi's own folder in the built-in agent's sandbox (`PI_CODING_AGENT_DIR`): empty, and root's, so
+/// no command there can put an `fd` or `rg` in its `bin` for Pi's tools to run.
+const PI_AGENT_DIR: &str = "/etc/otterflo/pi";
 /// Where `otterflo-fuse` is built inside a coding agent's template, then removed.
 const FUSE_BUILD_DIR: &str = "/opt/otterflo-fuse-build";
 /// The crates `otterflo-fuse` is built from, copied into its build folder.
@@ -108,7 +116,7 @@ fn coding_base() -> Vec<Step> {
             dest: "/opt/otterflo-python-requirements.txt".into(),
         },
         run(
-            "apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/otterflo-python && /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-requirements.txt && /opt/otterflo-python/bin/pip check --disable-pip-version-check && /opt/otterflo-python/bin/python -c \"import docx, openpyxl, pptx, pypdf\"",
+            "apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/otterflo-python && /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-requirements.txt && /opt/otterflo-python/bin/pip check --disable-pip-version-check && /opt/otterflo-python/bin/python -c \"import docx, openpyxl, pptx, pypdf, numpy, pandas, matplotlib\"",
         ),
         Step::Env(vec![
             (
@@ -116,6 +124,7 @@ fn coding_base() -> Vec<Step> {
                 "/opt/otterflo-python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
             ),
             ("PYTHONDONTWRITEBYTECODE", "1".into()),
+            ("MPLBACKEND", "Agg".into()),
         ]),
         // Package managers (contracts/agent-runs.md, "Templates"). E2B runs a RUN step as root
         // without the template's ENV so far (PATH, RUSTUP_HOME), so the steps name their paths
@@ -226,12 +235,13 @@ pub fn definitions() -> Vec<Definition> {
         Step::Workdir("/workspace"),
     ]);
     let into = |path: &str| format!("{BUILD_DIR}/{path}");
-    let built_in = vec![
+    // The built-in agent gets the coding agents' sandbox (contracts/builtin-agent.md, "Sandbox"):
+    // their base, the workspace view, then Pi's fd and the agent, as agent.Dockerfile does.
+    let mut built_in = coding_base();
+    built_in.extend(workspace_view());
+    built_in.extend([
         run(
-            "apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*",
-        ),
-        run(
-            "groupmod --new-name agent node && usermod --login agent --home /home/agent --move-home node && mkdir -p /etc/otterflo/run",
+            "apt-get update && apt-get install -y --no-install-recommends fd-find && rm -rf /var/lib/apt/lists/* && fdfind --version",
         ),
         // The `build` stage, in a folder of its own that goes once the agent is deployed.
         Step::Copy {
@@ -247,9 +257,6 @@ pub fn definitions() -> Vec<Definition> {
             dest: into("pnpm-workspace.yaml"),
         },
         Step::Workdir(BUILD_DIR),
-        run(
-            "npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier \"pnpm@$(node -p \"require('./package.json').packageManager.split('@')[1].split('+')[0]\")\" && npm cache clean --force",
-        ),
         Step::Copy {
             source: "packages/typescript-config",
             dest: into("packages/typescript-config"),
@@ -258,32 +265,40 @@ pub fn definitions() -> Vec<Definition> {
             source: "apps/agent/package.json",
             dest: into("apps/agent/package.json"),
         },
-        run("pnpm install --frozen-lockfile --filter @otterflo/agent..."),
+        run(format!(
+            "{BUILD_PNPM} install --frozen-lockfile --filter @otterflo/agent..."
+        )),
         Step::Copy {
             source: "apps/agent",
             dest: into("apps/agent"),
         },
-        run(
-            "pnpm --filter @otterflo/agent build && pnpm --filter @otterflo/agent deploy --legacy --prod /opt/otterflo-agent && rm -rf /opt/otterflo-agent/src /opt/otterflo-agent/test /opt/otterflo-agent/tsconfig*.json /opt/otterflo-agent/vitest.config*.ts",
-        ),
-        // The image has no build tree and no pnpm, as the Dockerfile's last stage. Steps run in
-        // the WORKDIR, so it leaves the build tree first.
+        run(format!(
+            "{BUILD_PNPM} --filter @otterflo/agent build && {BUILD_PNPM} --filter @otterflo/agent deploy --legacy --prod /opt/otterflo-agent && rm -rf /opt/otterflo-agent/src /opt/otterflo-agent/test /opt/otterflo-agent/tsconfig*.json /opt/otterflo-agent/vitest.config*.ts"
+        )),
+        // The image has no build tree and none of the build's pnpm, as the Dockerfile's last
+        // stage: Corepack keeps the version it fetched in root's cache. The base's shim stays, as
+        // every coding agent's image has it. Steps run in the WORKDIR, so it leaves the build
+        // tree first.
         Step::Workdir("/"),
         run(format!(
-            "rm -rf {BUILD_DIR} /root/.local/share/pnpm /root/.cache && npm uninstall --global pnpm && npm cache clean --force"
+            "rm -rf {BUILD_DIR} /root/.local/share/pnpm /root/.cache && npm cache clean --force"
         )),
-        run(
-            "printf '#!/bin/sh\\nexec node /opt/otterflo-agent/dist/main.js \"$@\"\\n' > /usr/local/bin/otterflo-agent && chmod 0755 /usr/local/bin/otterflo-agent",
-        ),
+        // Pi's own folder, empty and root's (PI_CODING_AGENT_DIR, as agent.Dockerfile has it): Pi
+        // runs the fd or rg in its bin folder first, and puts that folder first on every PATH.
+        run(format!(
+            "printf '#!/bin/sh\\nexec node /opt/otterflo-agent/dist/main.js \"$@\"\\n' > /usr/local/bin/otterflo-agent && chmod 0755 /usr/local/bin/otterflo-agent && mkdir -m 0755 -p {PI_AGENT_DIR}"
+        )),
         Step::Env(vec![
             ("NODE_ENV", "production".into()),
-            ("MASTRA_TELEMETRY_DISABLED", "1".into()),
+            ("PI_OFFLINE", "1".into()),
+            ("PI_SKIP_VERSION_CHECK", "1".into()),
+            ("PI_CODING_AGENT_DIR", PI_AGENT_DIR.into()),
             ("OTTERFLO_RUN_FILE", "/etc/otterflo/run/run.json".into()),
             ("OTTERFLO_AGENT_VERSION", OTTERFLO_AGENT_VERSION.into()),
         ]),
         Step::User("agent"),
-        Step::Workdir("/home/agent"),
-    ];
+        Step::Workdir("/workspace"),
+    ]);
     vec![
         Definition {
             harness: "opencode",
@@ -313,13 +328,14 @@ pub fn definitions() -> Vec<Definition> {
             harness: BUILT_IN_HARNESS,
             name: "otterflo-agent",
             version: OTTERFLO_AGENT_VERSION,
-            mirrors: "sandbox/agent.Dockerfile, stages build and otterflo-agent",
+            mirrors: "sandbox/Dockerfile's base stage, then sandbox/agent.Dockerfile's build and otterflo-agent stages, plus the workspace view",
             from_image: NODE_IMAGE,
             steps: built_in,
             cpu_count: 2,
             memory_mb: 2048,
             // As agent.Dockerfile.dockerignore.
             ignore: vec![
+                "target",
                 "node_modules",
                 "dist",
                 "apps/agent/test",
@@ -1136,7 +1152,28 @@ mod tests {
             assert!(text(definition).contains("/etc/otterflo/run"));
         }
         assert_eq!(all[0].steps[n_last(&all[0])], Step::Workdir("/workspace"));
-        assert_eq!(all[2].steps[n_last(&all[2])], Step::Workdir("/home/agent"));
+        // The built-in agent works in the workspace too, on the coding agents' base, offline.
+        assert_eq!(all[2].steps[n_last(&all[2])], Step::Workdir("/workspace"));
+        assert_eq!(all[2].steps[..coding_base().len()], coding_base()[..]);
+        assert!(text(&all[2]).contains("fd-find") && text(&all[2]).contains("PI_OFFLINE=1"));
+        let agent_dockerfile =
+            std::fs::read_to_string(default_repo().join("sandbox/agent.Dockerfile")).unwrap();
+        assert!(
+            agent_dockerfile.contains("FROM ${SANDBOX_BASE} AS otterflo-agent")
+                && agent_dockerfile.contains("fd-find")
+        );
+        // Pi's folder is root's in both, made before the agent's user takes over: a command can't
+        // plant the fd or rg Pi's tools run, or put a folder first on bash's PATH.
+        let built_in = env_of(&format!("otterflo-agent:{OTTERFLO_AGENT_VERSION}"));
+        assert_eq!(built_in["PI_CODING_AGENT_DIR"], PI_AGENT_DIR);
+        assert!(agent_dockerfile.contains(&format!("PI_CODING_AGENT_DIR={PI_AGENT_DIR}")));
+        assert!(agent_dockerfile.contains(&format!("mkdir -m 0755 -p {PI_AGENT_DIR}")));
+        let made = all[2]
+            .steps
+            .iter()
+            .position(|step| matches!(step, Step::Run { command, .. } if command.contains(&format!("mkdir -m 0755 -p {PI_AGENT_DIR}"))))
+            .expect("the template makes Pi's folder");
+        assert!(made < n_last(&all[2]) - 1, "as root, before USER agent");
         // No template installs third-party software under its own license.
         assert!(all.iter().all(|definition| !definition.third_party));
         // The Dockerfiles pin the same base image.
@@ -1230,11 +1267,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_coding_agents_templates_get_fuse_and_never_the_docker_images() {
+    fn every_template_gets_fuse_and_never_the_docker_images() {
         let repo = default_repo();
+        // The built-in agent's too: it works in the workspace view as coding agents do.
         for definition in definitions() {
             let text = describe(&definition);
-            let coding = definition.harness != BUILT_IN_HARNESS;
             for needed in [
                 "fuse3",
                 "user_allow_other",
@@ -1243,30 +1280,31 @@ mod tests {
                 "install -m 0755 /opt/otterflo-fuse-build/target/release/otterflo-fuse /usr/local/bin/otterflo-fuse",
                 "rm -rf /opt/otterflo-fuse-build",
             ] {
-                assert_eq!(
+                assert!(
                     text.contains(needed),
-                    coding,
                     "{}: {needed}",
                     definition.reference()
                 );
             }
-            if coding {
+            if definition.harness != BUILT_IN_HARNESS {
                 assert_eq!(definition.ignore, vec!["target", "node_modules"]);
-                for krate in FUSE_CRATES {
-                    assert!(
-                        text.contains(&format!("COPY {krate} {FUSE_BUILD_DIR}/{krate}")),
-                        "{krate}"
-                    );
-                    assert!(repo.join(krate).join("Cargo.toml").exists(), "{krate}");
-                }
-                // FUSE comes before the agent: the agent's own steps are last.
-                let fuse = definition
-                    .steps
-                    .iter()
-                    .position(|step| matches!(step, Step::Run { command, .. } if command.contains("fuse3")))
-                    .unwrap();
-                assert_eq!(fuse, coding_base().len());
             }
+            for krate in FUSE_CRATES {
+                assert!(
+                    text.contains(&format!("COPY {krate} {FUSE_BUILD_DIR}/{krate}")),
+                    "{krate}"
+                );
+                assert!(repo.join(krate).join("Cargo.toml").exists(), "{krate}");
+            }
+            // FUSE comes before the agent: the agent's own steps are last.
+            let fuse = definition
+                .steps
+                .iter()
+                .position(
+                    |step| matches!(step, Step::Run { command, .. } if command.contains("fuse3")),
+                )
+                .unwrap();
+            assert_eq!(fuse, coding_base().len());
         }
         // The members line the build rewrites is there to rewrite.
         let manifest = std::fs::read_to_string(repo.join("Cargo.toml")).unwrap();
@@ -1686,6 +1724,49 @@ mod tests {
         .unwrap();
         assert_eq!(e2b.with(|s| s.template_requests.len()), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_built_in_agents_template_builds_with_the_bases_pnpm() {
+        // E2B has no stages: the coding base's Corepack shim is the template's only pnpm. Installing
+        // pnpm from npm over it fails (EEXIST), and uninstalling it would take the shim away from
+        // every agent in the sandbox.
+        let built_in = definitions()
+            .into_iter()
+            .find(|d| d.harness == BUILT_IN_HARNESS)
+            .unwrap();
+        let runs: Vec<&str> = built_in
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run { command, .. } => Some(command.as_str()),
+                _ => None,
+            })
+            .collect();
+        let shim = runs
+            .iter()
+            .position(|command| command.contains("corepack enable pnpm"))
+            .expect("the base enables Corepack's pnpm");
+        let mut built = 0;
+        for (at, command) in runs.iter().enumerate() {
+            assert!(!command.contains("npm uninstall"), "{command}");
+            for part in command.split("&&").map(str::trim) {
+                assert!(
+                    !(part.starts_with("npm install") && part.contains("pnpm")),
+                    "pnpm from npm: {command}"
+                );
+                // The command a part runs: its first word after any `NAME=value`.
+                let runs_pnpm =
+                    part.split_whitespace().find(|word| !word.contains('=')) == Some("pnpm");
+                if runs_pnpm {
+                    // Never a prompt before Corepack fetches the version package.json names.
+                    assert!(part.starts_with(BUILD_PNPM), "{part}");
+                    assert!(at > shim, "pnpm before the shim: {part}");
+                    built += 1;
+                }
+            }
+        }
+        assert_eq!(built, 3, "install, build and deploy");
     }
 
     #[test]

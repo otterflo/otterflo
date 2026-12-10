@@ -15,6 +15,7 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents/agent-logo";
+import { restartModel } from "@/lib/effort";
 import { FolderIcon } from "@/features/files/file-icon";
 import { useAnswerApproval } from "@/features/tasks/queries";
 import { firstName, timeAgo } from "@/features/tasks/format";
@@ -408,7 +409,8 @@ export function CheckFailedCard({
           onClick={() =>
             claim &&
             fix.mutate(
-              { agent: run.agent.id, model: run.model, fixesCheck: claim },
+              // The same model (Auto when it ran on Auto) and effort as the run whose check failed.
+              { agent: run.agent.id, ...restartModel(run), fixesCheck: claim },
               {
                 onSuccess: () => toast.success(`${run.agent.name} is fixing ${check.name}`),
                 onError: (error) => toast.error("Couldn't start the fix", { description: error.message }),

@@ -39,7 +39,7 @@ export class ChatUsesService {
       this.dataSource.query(
         `SELECT a."value"->>'rootId' AS "root", count(*)::int AS "items"
          FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
-         WHERE m."chat_id" = $1 AND a."value" ? 'rootId' GROUP BY 1`,
+         WHERE m."chat_id" = $1 AND a."value" ? 'rootId' AND m."delivery_state" IS DISTINCT FROM 'removed' GROUP BY 1`,
         [chat.id],
       ),
       this.dataSource.query(
@@ -94,7 +94,7 @@ export class ChatUsesService {
          ), "elsewhere" AS (
            SELECT lower(a."value"->>'rootId') AS "root"
            FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
-           WHERE m."chat_id" = $1 AND a."value" ? 'rootId'
+           WHERE m."chat_id" = $1 AND a."value" ? 'rootId' AND m."delivery_state" IS DISTINCT FROM 'removed'
            UNION
            SELECT u."root"::text FROM "chat_messages" m, unnest(m."source_roots") AS u("root")
            WHERE m."chat_id" = $1 AND m."role" = 'assistant'

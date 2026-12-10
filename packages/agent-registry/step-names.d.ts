@@ -16,6 +16,8 @@ export interface StepFacts {
   /** What came of it: "Saved version 4", "12 tasks", "Exited with code 1". */
   readonly summary?: string | null;
   readonly status?: string;
+  /** What it saved, when its run said (generate_image's `action.done`): the file and its media type. */
+  readonly saved?: { readonly path: string; readonly mediaType?: string | null } | null;
 }
 
 /** A part of a name that opens something: a workspace file or folder (`path`), or a task (`taskId`). */

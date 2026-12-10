@@ -22,6 +22,8 @@ describe('chats and messages (e2e)', () => {
       title: null,
       createdBy: owner.userId,
       agentId: null,
+      // The effort its messages last picked (contracts/model-routing.md, "Effort").
+      effort: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
       activeRun: null,
@@ -62,6 +64,8 @@ describe('chats and messages (e2e)', () => {
       source: null,
       model: null,
       report: null,
+      // Not sent while an agent worked (contracts/agent-runs.md, "Messages while a run works").
+      delivery: null,
       createdAt: expect.any(String),
     });
     await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'And the budget.' }).expect(201);

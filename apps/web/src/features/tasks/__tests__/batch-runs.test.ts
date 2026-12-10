@@ -43,6 +43,9 @@ describe("starting several runs (\"Running several at once\")", () => {
     expect(input.taskIds.at(-1)).toBe("ENG-20");
     expect(input).toEqual({ taskIds: ids.slice(0, 20), agent: "claude-code", mode: "ask_before_changes", where: "mac:m1" });
     expect(taskRunsInput(["ENG-1"], { agent: "builtin" })).toEqual({ taskIds: ["ENG-1"], agent: "builtin" });
+    // Plan first goes with the batch as with one task, only when on.
+    expect(taskRunsInput(["ENG-1"], { agent: "builtin", planFirst: true })).toEqual({ taskIds: ["ENG-1"], agent: "builtin", planFirst: true });
+    expect(taskRunsInput(["ENG-1"], { agent: "builtin", planFirst: false })).toEqual({ taskIds: ["ENG-1"], agent: "builtin" });
     expect(capNote(20)).toBeNull();
     expect(capNote(24)).toBe("The first 20 of 24 run: at most 20 at once.");
   });

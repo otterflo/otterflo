@@ -28,6 +28,7 @@ import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService } from './mail-client.service.js';
 import { type AccessEntry, type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from './plugin-accounts.service.js';
 import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
+import { planLockedPluginText } from '../../plans/lib/plan-words.js';
 
 type Json = Record<string, unknown>;
 
@@ -52,6 +53,8 @@ export interface PluginCaller {
    * that run by default (drafts, organizing) ask, as before Auto. Absent: Auto's defaults.
    */
   strict?: () => Promise<boolean>;
+  /** The run plans first and its plan isn't approved yet: its writes are refused (contracts/agent-runs.md, "Plan first"). */
+  planning?: () => Promise<boolean>;
   held: (() => Promise<HeldRun>) | null;
   /**
    * A local session (an agent signed in with OAuth, or a key's client, outside any run): its
@@ -533,6 +536,8 @@ export class PluginCallsService implements OnModuleInit {
     const writes = api.writes !== 'never' && writesNow !== false;
     const ability = abilityOf(api, writesNow);
     const abilityLabel = labelOf(account.provider, ability);
+    // A run that plans first reads, but writes nothing until its plan is approved (contracts/agent-runs.md, "Plan first").
+    if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.handle));
     const accountRule = this.accounts.ruleOf(account, ability, (await caller.strict?.()) ?? false);
     const toolRule = await caller.toolRule();
     const rule = stricter(accountRule, toolRule);

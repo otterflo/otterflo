@@ -3,7 +3,7 @@ import { applyRunEvents, emptyRunState } from "@/features/chats/run-state";
 import { parseRunEvent, type RunEvent } from "@/features/chats/run-types";
 import { runPieces } from "@/features/chats/work-lines";
 import { applyRunEvent, emptyRunView } from "@/features/tasks/run-events";
-import { parseDoneAction, undoDone, withDoneAction, type UndoDeps } from "../done-actions";
+import { chatOfFilesPath, parseDoneAction, undoDone, withDoneAction, type UndoDeps } from "../done-actions";
 
 /*
  * `action.done` (contracts/agent-runs.md, "Events"): what an agent did on its own in Auto that can
@@ -126,3 +126,26 @@ describe("in a run", () => {
     ]);
   });
 });
+
+describe("an image an agent made (generate_image, contracts/model-routing.md, \"Images\")", () => {
+  const image = { nodeId: "n-hero", mediaType: "image/png", size: 1_234_567, width: 2048, height: 1152 };
+  const generated = { tool: "generate_image", text: "Generated hero.png", path: "/Marketing/hero.png", undo: { kind: "delete", nodeId: "n-hero" }, image };
+
+  it("reads its line, its Undo and the image its preview shows", () => {
+    expect(parseDoneAction(9, generated)).toEqual({ seq: 9, ...generated });
+    // No image, or one that isn't: the line alone.
+    expect(parseDoneAction(9, { ...generated, image: undefined })).toEqual({ seq: 9, ...generated, image: undefined });
+    expect(parseDoneAction(9, { ...generated, image: { ...image, mediaType: "image/svg+xml" } })).not.toHaveProperty("image");
+    expect(parseDoneAction(9, { ...generated, image: { ...image, size: -1 } })).not.toHaveProperty("image");
+    // Only generate_image's line has one.
+    expect(parseDoneAction(9, { ...restored, image })).not.toHaveProperty("image");
+    expect(parseDoneAction(9, { ...generated, image: { ...image, width: 0 } })?.image?.width).toBeNull();
+  });
+
+  it("reads an image in a chat's own files with that chat's files token", () => {
+    expect(chatOfFilesPath("/Chat files 0193F2AA-0000-4000-8000-000000000001/Image 2026-12-09 at 18.42.07.png")).toBe("0193f2aa-0000-4000-8000-000000000001");
+    expect(chatOfFilesPath("/Marketing/hero.png")).toBeNull();
+    expect(chatOfFilesPath(null)).toBeNull();
+  });
+});
+

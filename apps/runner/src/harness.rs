@@ -58,8 +58,14 @@ pub struct HarnessRun {
     pub workdir: String,
     pub model: HarnessModel,
     pub mcp_servers: Vec<McpServer>,
-    /// By tool name, with `*` as the default.
+    /// By tool name, with `*` as the default: what the agent's own config is written from. While
+    /// the run plans first, they ask for every call whose rule changes at approval
+    /// (`rules::planning_rules`).
     pub rules: Rules,
+    /// The run's rules as they are now, which its plan's approval changes mid-run
+    /// (contracts/agent-runs.md, "Plan first"): its permission requests are answered by them, as
+    /// `rules::harness_rules` has them. None: by `rules`, which never change.
+    pub live_rules: Option<crate::rules::LiveRules>,
     pub files: Option<HarnessFiles>,
     pub network: SandboxNetwork,
     /// More labels for the sandbox, such as the runner that started it.
@@ -88,6 +94,9 @@ pub struct HarnessRun {
     /// `turn-ended`, its instructions say what it may do, and a helper's saves keep to its scope.
     /// None: a run that neither leads nor helps, which ends with its agent's first answer.
     pub swarm: Option<RunSwarm>,
+    /// People's messages sent while the agent works (`inbox.rs`): steered in, or its next prompt.
+    /// None: nobody can send any (tests, and harnesses without a segment).
+    pub inbox: Option<Arc<crate::inbox::Inbox>>,
 }
 
 /// A lead's or a helper's part of a run.
@@ -157,6 +166,9 @@ pub enum HarnessEvent {
         input: Option<Value>,
         /// The workspace paths the step acts on (`/Marketing/brand.md`), for the run view.
         paths: Vec<String>,
+        /// The step this one runs inside: a script's call (the built-in agent's code mode), from
+        /// its `_meta.otterflo.parentToolCallId`. The run view folds it under that step.
+        parent: Option<String>,
     },
     StepFinished {
         step_id: String,
@@ -170,6 +182,13 @@ pub enum HarnessEvent {
     /// Share roots the run's workspace view touched, not reported before (`view.roots`,
     /// contracts/workspace-view.md, "Reporting reads").
     ViewRoots(Vec<String>),
+    /// The agent got a person's message sent while it worked (`message.delivered`,
+    /// contracts/agent-runs.md, "Messages while a run works").
+    MessageDelivered {
+        message_id: String,
+        delivery: crate::inbox::Delivery,
+        via: crate::inbox::Via,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -919,6 +938,7 @@ mod tests {
             },
             mcp_servers: vec![],
             rules: Rules::new(),
+            live_rules: None,
             files,
             network: SandboxNetwork::Internal,
             labels: BTreeMap::from([("dev.otterflo.runner".to_string(), "runner-a".to_string())]),
@@ -929,6 +949,7 @@ mod tests {
             session: None,
             images: Vec::new(),
             swarm: None,
+            inbox: None,
         }
     }
 

@@ -10,6 +10,7 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [Skills](skills.md): how agents do a particular job the way your team does it, where each skill lives, and making, improving and importing them.
 - [A file and a chat side by side](files-and-chats.md): where the chat and an open file sit, swapping sides, closing either and resizing.
 - [Icons, and designs for tasks](icons-and-designs.md): give anything an icon, and link designs to the tasks they are for.
+- [Images agents make](images.md): pictures an agent makes for your work, where they're saved, their size and what they cost.
 - [What agents do on their own](agent-rules.md): Auto and the other modes, what still asks you first, Done · Undo, and runs on your own computer.
 - [Connect Claude Code](connect-claude-code.md): let Claude Code and other agents work in your workspace as you, with no key to paste.
 - [Share a private file with people](sharing.md): let a few people view or edit something from your Private.

@@ -200,7 +200,7 @@ export class ChatsController {
     description:
       "Saved as a `user` message from the caller: the chat's creator, or a member it is shared with to reply. When the message names an agent, " +
       "or the chat or workspace has one, it also starts a run that acts for the caller, and the message's `runId` names it; follow it with " +
-      'GET /v1/runs/{runId}/events. A chat runs one agent run at a time (409 while one is going). Each attachment must be a file or ' +
+      'GET /v1/runs/{runId}/events. A chat runs one agent run at a time (409 while one is going: send to it with POST /v1/runs/{runId}/messages). Each attachment must be a file or ' +
       'folder the caller can open.',
   })
   @ApiCreatedResponse({ type: MessageDto })
@@ -214,6 +214,22 @@ export class ChatsController {
     @Body() body: CreateMessageDto,
   ): Promise<MessageDto> {
     return this.chats.postMessage(actor, chatId, body);
+  }
+
+  @Delete('chats/:chatId/messages/:messageId')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Take back a message sent while an agent works',
+    description:
+      'Its sender only, while `delivery.state` is `queued`: the agent never gets it, and it leaves every list, history and search ' +
+      '(contracts/agent-runs.md, "Messages while a run works"). 409 once the agent has it. Other messages can\'t be removed.',
+  })
+  @ApiNoContentResponse()
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `Someone else's message, or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'No such message waiting in this chat.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'The agent has it already.' })
+  async removeQueued(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Param('messageId') messageId: string): Promise<void> {
+    await this.chats.removeQueued(actor, chatId, messageId);
   }
 
   // --- sharing (contracts/chat-sharing.md) -------------------------------------------------------

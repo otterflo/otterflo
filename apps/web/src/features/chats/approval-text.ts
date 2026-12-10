@@ -1,6 +1,7 @@
 import type { Approval } from "./run-types";
 import { baseName } from "./format";
 import { hiddenNames } from "./hidden-text";
+import { planLabel, planOutcome } from "./plan";
 import { startAlwaysAsks } from "@/features/swarms/start-rules";
 
 /*
@@ -81,7 +82,9 @@ export function approvalInputText(approval: Pick<Approval, "tool" | "input">): s
   if (command) return command.trimEnd();
   const path = str(input.path) ?? str(input.file_path) ?? str(input.filePath);
   if (name === "write_file" || name === "write" || name === "edit" || name === "patch") {
-    const content = str(input.content) ?? str(input.new_string) ?? str(input.patch);
+    // A binary file sent as base64 shows as its name, size, type and hash, as the API words it
+    // (contracts/agent-runs.md, "Files as base64"); text sent that way arrives as `content`.
+    const content = str(input.content) ?? str(input.new_string) ?? str(input.patch) ?? str(input.contentBase64);
     if (path && content) return `${path}\n\n${content}`.trimEnd();
     if (path) return path;
   }
@@ -114,14 +117,15 @@ export function approvalPlace(approval: Pick<Approval, "tool" | "input">): strin
 }
 
 /**
- * What a list names an approval by: its question, or for a card hidden from the reader the folders
- * and data sources it used.
+ * What a list names an approval by: its question, a plan's first line ("Plan: …"), or for a card
+ * hidden from the reader the folders and data sources it used.
  */
-export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources" | "dataSources" | "plugins">): string {
+export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources" | "dataSources" | "plugins" | "plan">): string {
   if (approval.hidden) {
     const names = hiddenNames(approval.sources, approval.dataSources, approval.plugins);
     return `Hidden${names ? `: used ${names}` : ""}`;
   }
+  if (approval.plan) return planLabel(approval.plan);
   return approvalQuestion(approval.title);
 }
 
@@ -131,12 +135,13 @@ export function approvalQuestion(title: string): string {
   return /[?.!…]$/.test(trimmed) ? trimmed : `${trimmed}?`;
 }
 
-/** How an answered approval ended, from the viewer's side: "You allowed once", "Expired". */
+/** How an answered approval ended, from the viewer's side: "You allowed once", "Expired", "Plan approved". */
 export function approvalOutcome(
-  approval: Pick<Approval, "status" | "decision" | "message">,
+  approval: Pick<Approval, "status" | "decision" | "message" | "plan">,
   by: { userId: string; name: string } | null | undefined,
   viewerId: string,
 ): string {
+  if (approval.plan) return planOutcome({ ...approval, plan: approval.plan });
   const who = !by ? null : by.userId === viewerId ? "You" : by.name.split(/\s+/)[0];
   switch (approval.status) {
     case "allowed":

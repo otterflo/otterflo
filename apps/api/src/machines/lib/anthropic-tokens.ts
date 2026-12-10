@@ -23,12 +23,37 @@ export function maskAnthropicTokens(text: string): string {
   return text.includes(TOKEN_PREFIX) ? text.replace(TOKEN, TOKEN_MASK) : text;
 }
 
-/** Whether any string in a JSON value (an MCP call's arguments) holds token-shaped text. */
+/** A character a token goes on with: what `TOKEN` takes after the prefix, as bytes. */
+const isTokenByte = (byte: number) =>
+  (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a) || (byte >= 0x30 && byte <= 0x39) || byte === 0x5f || byte === 0x2d;
+
+/**
+ * Whether bytes (a file sent as base64) hold token-shaped text: the prefix followed by a token
+ * character, as the runner's `holds_token` reads a file's bytes.
+ */
+export function bytesHoldAnthropicToken(bytes: Uint8Array): boolean {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = buffer.indexOf(TOKEN_PREFIX, 0, 'latin1'); at !== -1; at = buffer.indexOf(TOKEN_PREFIX, at + 1, 'latin1')) {
+    const next = buffer[at + TOKEN_PREFIX.length];
+    if (next !== undefined && isTokenByte(next)) return true;
+  }
+  return false;
+}
+
+/** write_file's file as base64 (contracts/agent-runs.md, "Files as base64"): read as its bytes, never as its letters. */
+const BASE64_KEY = 'contentBase64';
+
+/**
+ * Whether any string in a JSON value (an MCP call's arguments) holds token-shaped text, a file
+ * sent as base64 read as its bytes.
+ */
 export function valueHoldsAnthropicToken(value: unknown, depth = 0): boolean {
   if (typeof value === 'string') return holdsAnthropicToken(value);
   if (depth > 32 || value === null || typeof value !== 'object') return false;
-  const items = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
-  return items.some((item) => valueHoldsAnthropicToken(item, depth + 1));
+  if (Array.isArray(value)) return value.some((item) => valueHoldsAnthropicToken(item, depth + 1));
+  return Object.entries(value as Record<string, unknown>).some(([key, item]) =>
+    key === BASE64_KEY && typeof item === 'string' ? bytesHoldAnthropicToken(Buffer.from(item, 'base64')) : valueHoldsAnthropicToken(item, depth + 1),
+  );
 }
 
 /** A JSON value (an MCP result Otterflo keeps) with token-shaped text masked in every string. */

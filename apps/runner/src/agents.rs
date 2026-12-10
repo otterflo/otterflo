@@ -17,7 +17,8 @@ pub const CLAUDE_CODE_VERSION: &str = env!("OTTERFLO_CLAUDE_CODE_VERSION");
 pub const CODEX_VERSION: &str = env!("OTTERFLO_CODEX_VERSION");
 /// The built-in agent's image (apps/agent), versioned beside the coding agents.
 pub const OTTERFLO_AGENT_VERSION: &str = env!("OTTERFLO_BUILT_IN_VERSION");
-/// Where the built-in agent works: its home. It has no workspace folder.
+/// The built-in agent's home, where its scratch folder is. It works in the workspace, as coding
+/// agents do (contracts/builtin-agent.md, "Sandbox").
 pub const BUILT_IN_HOME: &str = "/home/agent";
 /// The built-in agent's run file (contracts/builtin-agent.md).
 pub const BUILT_IN_RUN_FILE: &str = "/etc/otterflo/run/run.json";
@@ -599,7 +600,9 @@ pub fn codex() -> AcpAgent {
 }
 
 /// Otterflo's built-in agent, as its own sandbox image speaking ACP (contracts/builtin-agent.md).
-/// It works only through the workspace's MCP tools: no files are copied in or saved back.
+/// It works in the sandbox a coding agent gets, with its own tools and the workspace's MCP tools;
+/// its tool calls name their tool in `_meta.otterflo`, and its sandbox tools ask for permission
+/// as coding agents' do.
 pub fn otterflo_agent() -> AcpAgent {
     AcpAgent {
         id: crate::protocol::BUILT_IN_HARNESS,
@@ -655,6 +658,7 @@ pub(crate) mod tests {
                 headers: vec![("Authorization".into(), "Bearer mcp-run-token".into())],
             }],
             rules,
+            live_rules: None,
             files: None,
             network: SandboxNetwork::Internal,
             labels: BTreeMap::new(),
@@ -665,6 +669,7 @@ pub(crate) mod tests {
             session: None,
             images: Vec::new(),
             swarm: None,
+            inbox: None,
         }
     }
 

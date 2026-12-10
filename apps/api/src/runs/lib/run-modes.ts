@@ -1,6 +1,6 @@
 // Run modes (contracts/agent-runs.md, "Run modes"). Framework-free.
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { AUTO_BY_DEFAULT, type RunPlace, settleNoAskTools, stricterRule, writeSandboxRules } from '../../tool-rules/lib/tool-catalog.js';
+import { AUTO_BY_DEFAULT, offeredToRuns, planLocks, type RunPlace, settleNoAskTools, stricterRule, TOOL_CATALOG, writeSandboxRules } from '../../tool-rules/lib/tool-catalog.js';
 import { RUN_MODES, type RunMode, type RunSandbox } from './run-types.js';
 
 /**
@@ -66,4 +66,16 @@ export function macRules(
 ): { rules: Record<string, ToolRuleValue>; driveEdits?: ToolRuleValue } {
   if (run.sandbox?.kind !== 'mac' || !rules.edit || !rules.shell) return { rules };
   return { rules: { ...rules, edit: stricterRule(rules.edit, rules.shell) }, driveEdits: rules.edit };
+}
+
+/**
+ * The rules of a run that plans first and hasn't had its plan approved (contracts/agent-runs.md,
+ * "Plan first"): its rules after approval, with every tool that changes something Off (planLocks),
+ * written out by name so the runner and the agents' own settings see each one. What only reads,
+ * and the tools a planning run keeps, follow the rules as they are.
+ */
+export function planningRules(rules: Record<string, ToolRuleValue>): Record<string, ToolRuleValue> {
+  const planning = { ...rules };
+  for (const tool of TOOL_CATALOG) if (offeredToRuns(tool.tool) && planLocks(tool.tool, tool.readOnly)) planning[tool.tool] = 'off';
+  return planning;
 }

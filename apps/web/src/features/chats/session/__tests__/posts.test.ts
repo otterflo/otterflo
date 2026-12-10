@@ -88,6 +88,8 @@ describe("posts and the session", () => {
     expect(stepCounts(runSteps(current)).map((count) => count.label)).toEqual(["2 reads", "1 query", "1 edit", "1 search", "1 command"]);
     expect(stepKind({ tool: { name: "post_message", server: "otterflo" } })).toBe("post");
     expect(stepKind({ tool: { name: "summarize", server: "slack" } })).toBe("other");
+    // contracts/web-tools.md: the web tools on the MCP server count with the agents' own web steps.
+    expect([stepKind({ tool: { name: "web_search", server: "otterflo" } }), stepKind({ tool: { name: "web_fetch", server: "otterflo" } })]).toEqual(["web", "web"]);
     // The workspace map's tools read (contracts/workspace-map.md).
     expect(stepKind({ tool: { name: "workspace_map", server: "otterflo" } })).toBe("read");
     expect(stepKind({ tool: { name: "describe_folder", server: "otterflo" } })).toBe("read");

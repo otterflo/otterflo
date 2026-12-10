@@ -82,11 +82,15 @@ const AGENT_TOOLS = {
   start_helpers: 'agents',
   todowrite: 'plan',
   todo_write: 'plan',
+  // The built-in agent's live checklist (contracts/builtin-agent.md, "Checklist").
+  update_checklist: 'plan',
   todoread: 'plan',
   update_plan: 'plan',
   skill: 'skill',
   git_push: 'git_push',
   external_directory: 'outside',
+  // The built-in agent's script that calls its other tools (Pi's code mode).
+  codemode: 'script',
   move: 'move',
   delete: 'delete',
 };
@@ -104,6 +108,10 @@ const OTTERFLO_TOOLS = {
   read_file: 'read',
   read_document: 'read',
   write_file: 'write',
+  // The built-in agent's copies between the workspace and its sandbox (contracts/builtin-agent.md,
+  // "Files in and out"): a workspace file in, a file from the sandbox saved like write_file's.
+  fetch_file: 'copy_in',
+  save_file: 'write',
   convert_document: 'write',
   list_files: 'list',
   search_files: 'grep',
@@ -125,6 +133,8 @@ const OTTERFLO_TOOLS = {
   design_check: 'design_check',
   design_screenshot: 'design_shot',
   design_add_asset: 'design_asset',
+  // An image an agent makes (contracts/model-routing.md, "Images").
+  generate_image: 'image',
   design_delete_nodes: 'design_layers',
   design_duplicate_nodes: 'design_layers',
   design_move_nodes: 'design_layers',
@@ -155,8 +165,11 @@ const OTTERFLO_TOOLS = {
   describe_plugin_api: 'apps',
   run_plugin_api: 'app',
   get_plugin_result: 'app',
-  // Agents under a lead (not built yet): named as Claude Code's Task is.
+  // Subagents a lead starts: named as Claude Code's Task is.
   start_helpers: 'agents',
+  // The web through the web service (contracts/web-tools.md): named as Claude Code's WebSearch and WebFetch are.
+  web_search: 'websearch',
+  web_fetch: 'webfetch',
   // Memory (contracts/memory.md, "MCP tools") and skills (contracts/skills.md, "Using a skill").
   recall: 'recall',
   remember: 'remember',
@@ -240,6 +253,8 @@ const PATH_KEYS = ['path', 'file_path', 'filePath', 'filepath', 'notebook_path',
 
 /** A part of a name that opens something: a workspace file or folder, or a task. */
 const fileAt = (path) => ({ text: pathName(path), path });
+/** An image's type, as people say it. */
+const IMAGE_TYPES = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/webp': 'WebP' };
 const taskPart = (taskId) => ({ text: taskId, taskId });
 
 const TASK_KEY = /(?<![\w-])([A-Z]{2,5}-[0-9]{1,9})(?![\w-])/;
@@ -265,6 +280,8 @@ function factsOf(step) {
   const summary = str(step.summary) ?? '';
   const paths = Array.isArray(step.paths) ? step.paths.filter((path) => typeof path === 'string' && path.startsWith('/')) : [];
   const inputPath = PATH_KEYS.map((key) => str(input[key])).find(Boolean) ?? null;
+  // What the step saved, when its run said (generate_image's `action.done`): never what its input asked for.
+  const saved = step.saved && typeof step.saved.path === 'string' && step.saved.path.startsWith('/') ? { path: step.saved.path, mediaType: str(step.saved.mediaType) } : null;
   // The runner's generic title: `Create task "Brief"`, `Design create artboard "Home"`, `Get task /Marketing/…`.
   const generic = (() => {
     const lead = sentence(tool.name);
@@ -272,7 +289,7 @@ function factsOf(step) {
     const rest = withoutPlace(title.slice(lead.length)).trim();
     return rest || null;
   })();
-  return { tool, input, title, summary, paths, inputPath, generic, status: step.status ?? 'ok' };
+  return { tool, input, title, summary, paths, inputPath, generic, saved, status: step.status ?? 'ok' };
 }
 
 /**
@@ -287,6 +304,17 @@ function targets(f, titleVerbs) {
   if (workspace && raw.startsWith('/')) return [fileAt(raw)];
   // A path in the sandbox, or a name the agent wrote: its last part, as words.
   return [raw.includes('/') ? pathName(raw) : raw];
+}
+
+/**
+ * The workspace file fetch_file copied into the sandbox: its `paths`, else its input's `from`, else
+ * the built-in agent's title ("Copy /Finance/q4.csv into the sandbox").
+ */
+function copiedIn(f) {
+  if (f.paths.length) return f.paths.map(fileAt);
+  const from = str(f.input.from) ?? /^Copy (.+) into the sandbox$/.exec(f.title)?.[1] ?? null;
+  if (!from) return [];
+  return [from.startsWith('/') ? fileAt(from) : pathName(from)];
 }
 
 /** One target or a few: "plan.md", "plan.md and brief.md", "plan.md and 3 more". */
@@ -329,12 +357,33 @@ function hostOf(url) {
 }
 
 /** A command in a few words: Claude Code's own description of it, the tests, or the command itself. */
+/** The built-in agent's background command steps, by their title: "Checking npm run dev". */
+const BACKGROUND_TITLES = [
+  { pattern: /^Running in background: (.+)$/, live: 'Running in background: ', done: 'Started in the background: ' },
+  { pattern: /^Checking (.+)$/, live: 'Checking ', done: 'Checked ' },
+  { pattern: /^Stopping (.+)$/, live: 'Stopping ', done: 'Stopped ' },
+];
+
+/** A background command's step (the built-in agent's own titles): its words, or null. */
+function backgroundStep(f, tense) {
+  if (f.tool.server !== 'sandbox') return null;
+  for (const title of BACKGROUND_TITLES) {
+    const match = title.pattern.exec(f.title);
+    if (match) return `${tense === 'live' ? title.live : title.done}${clip(match[1], 48)}`;
+  }
+  return null;
+}
+
+/** A command that runs a script the agent wrote (Python, Node): "Running code". */
+const CODE_COMMAND = /^(?:python3?|node|uv\s+run|bun|deno\s+run|tsx)(?:\s|$)/;
+
 function commandWords(f) {
   const description = str(f.input.description);
   if (description) return { live: lowerFirst(description).replace(/\.$/, ''), own: true };
   const raw = Array.isArray(f.input.command) ? f.input.command.join(' ') : (str(f.input.command) ?? str(f.input.cmd) ?? afterVerb(f.title, ['Run']));
   if (!raw) return null;
   const line = raw.split('\n')[0].replace(/^(?:\/bin\/)?(?:ba|z)?sh\s+-l?c\s+/, '').replace(/^["']|["']$/g, '');
+  if (CODE_COMMAND.test(line.trim())) return { live: 'code', own: false };
   if (/(^|\s)(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|vitest|jest|pytest|cargo\s+test|go\s+test|make\s+test)(\s|$)/.test(line)) return { live: 'the tests', own: false };
   return { live: clip(line, 48), own: false };
 }
@@ -405,6 +454,12 @@ const NAMES = {
     done: (f) => ['Read ', ...some(targets(f, ['Read']), 'a file')],
     many: (n) => `Read ${plural(n, 'file', 'files')}`,
     counted: (i, n) => `Reading file ${i} of ${n}`,
+  },
+  copy_in: {
+    live: (f) => ['Copying ', ...some(copiedIn(f), 'a file'), ' into the sandbox'],
+    done: (f) => ['Copied ', ...some(copiedIn(f), 'a file'), ' into the sandbox'],
+    many: (n) => `Copied ${plural(n, 'file', 'files')} into the sandbox`,
+    counted: (i, n) => `Copying file ${i} of ${n} into the sandbox`,
   },
   write: {
     live: (f) => ['Saving ', ...some(targets(f, ['Save', 'Write', 'Create']), 'a file')],
@@ -541,6 +596,13 @@ const NAMES = {
     done: () => ['Added an image'],
     many: (n) => `Added ${plural(n, 'image', 'images')}`,
   },
+  // generate_image: the file it saved and its type, once its run said (`saved`, from its "Done · Undo" line), never the
+  // saveTo it asked for: a JPEG goes beside it, and a place it couldn't write leaves the image elsewhere.
+  image: {
+    live: () => ['Generating an image'],
+    done: (f) => (f.saved ? ['Generated ', fileAt(f.saved.path), ...(IMAGE_TYPES[f.saved.mediaType] ? [` (${IMAGE_TYPES[f.saved.mediaType]})`] : [])] : ['Generated an image']),
+    many: (n) => `Generated ${plural(n, 'image', 'images')}`,
+  },
   design_layers: {
     live: (f) => [`${{ design_delete_nodes: 'Deleting', design_duplicate_nodes: 'Duplicating', design_move_nodes: 'Moving', design_rename_nodes: 'Renaming' }[f.tool.lower] ?? 'Changing'} layers`],
     done: (f) => [`${{ design_delete_nodes: 'Deleted', design_duplicate_nodes: 'Duplicated', design_move_nodes: 'Moved', design_rename_nodes: 'Renamed' }[f.tool.lower] ?? 'Changed'} layers`],
@@ -569,12 +631,21 @@ const NAMES = {
     many: (n) => `Read ${plural(n, 'page', 'pages')}`,
     counted: (i, n) => `Reading page ${i} of ${n}`,
   },
+  script: {
+    live: () => ['Running a script'],
+    done: () => ['Ran a script'],
+    many: (n) => `Ran ${plural(n, 'script', 'scripts')}`,
+  },
   shell: {
     live: (f) => {
+      const background = backgroundStep(f, 'live');
+      if (background) return [background];
       const words = commandWords(f);
       return [words ? (words.own ? upperFirst(toPresent(words.live)) : `Running ${words.live}`) : 'Running a command'];
     },
     done: (f) => {
+      const background = backgroundStep(f, 'done');
+      if (background) return [background];
       const words = commandWords(f);
       const exit = /^Exited with code (\d+)$/i.exec(f.summary)?.[1];
       const base = words ? (words.own ? upperFirst(toPast(words.live)) : `Ran ${words.live}`) : 'Ran a command';
@@ -634,20 +705,21 @@ const NAMES = {
     done: (f) => [`Used ${keyOf(f)}`],
     many: (n) => `Used ${plural(n, 'key', 'keys')}`,
   },
+  // Agents another agent starts are "subagents" on screen (start_helpers, Claude Code's Task and Agent).
   agents: {
     live: (f) => {
       const count = num(f.input.count) ?? (Array.isArray(f.input.tasks) ? f.input.tasks.length : null);
       const what = str(f.input.description) ?? str(f.input.goal);
-      const who = count && count > 1 ? `${count} agents` : 'an agent';
+      const who = count && count > 1 ? `${count} subagents` : 'a subagent';
       return [what ? `Starting ${who} to ${lowerFirst(clip(what, 50)).replace(/\.$/, '')}` : `Starting ${who}`];
     },
     done: (f) => {
       const count = num(f.input.count) ?? (Array.isArray(f.input.tasks) ? f.input.tasks.length : null);
       const what = str(f.input.description) ?? str(f.input.goal);
-      const who = count && count > 1 ? `${count} agents` : 'an agent';
+      const who = count && count > 1 ? `${count} subagents` : 'a subagent';
       return [what ? `Started ${who} to ${lowerFirst(clip(what, 50)).replace(/\.$/, '')}` : `Started ${who}`];
     },
-    many: (n) => `Started ${plural(n, 'agent', 'agents')}`,
+    many: (n) => `Started ${plural(n, 'subagent', 'subagents')}`,
   },
   // The run view shows no row for these: the plan line moves instead. The Running list may still name one.
   plan: {

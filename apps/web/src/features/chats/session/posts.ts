@@ -4,6 +4,7 @@ import { hiddenNames } from "../hidden-text";
 import type { RunState, StepView } from "../run-state";
 import type { Approval, Run } from "../run-types";
 import { stepTextOf, thoughtLabel } from "../work-lines";
+import { routedLine } from "@/lib/effort";
 import { followUpAuthor } from "@/features/swarms/follow-ups";
 
 /*
@@ -76,6 +77,9 @@ const KINDS: Record<string, StepKind> = {
   bash: "command",
   webfetch: "web",
   websearch: "web",
+  // contracts/web-tools.md: Otterflo's own web_search and web_fetch, through the web service.
+  web_search: "web",
+  web_fetch: "web",
   // contracts/secrets.md: a chat run's card "Use STRIPE_SECRET_KEY in this chat?", before the agent
   // starts. Its title is already plain; it counts as nothing in the folded bar.
   use_secret: "other",
@@ -240,6 +244,10 @@ export function sessionLog(state: RunState, agentName: string): string {
       lines.push(`${followUpAuthor(block.from)}${block.mode === "interrupt" ? " (cut in)" : ""}:`, ...block.text.trim().split("\n").map((line) => `> ${line}`));
     } else if (block.kind === "done") {
       lines.push(`- done: ${block.action.text}`);
+    } else if (block.kind === "message") {
+      lines.push(`${block.author?.name || "Someone"}:`, ...block.text.split("\n").map((line) => `> ${line}`));
+    } else if (block.kind === "routed") {
+      if (run?.auto) lines.push(`- ${routedLine(block.routed)}`);
     } else {
       const approval = state.approvals[block.approvalId];
       if (approval) {

@@ -3,6 +3,8 @@
 // only, so entity files can use it.
 
 import type { RunBudget, RunMode, RunModel, RunWhere } from '../../runs/lib/run-types.js';
+import type { Effort } from '../../runs/lib/effort.js';
+import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
 import type { BudgetState } from './spend-types.js';
 
 /**
@@ -45,10 +47,17 @@ export interface TaskStart {
   title: string;
   folder: string;
   agent: { id: string; name: string };
+  /** The model it was checked on: on Auto, Auto's default (`auto` says so). */
   model: RunModel;
+  /** It starts on Auto (contracts/model-routing.md). Absent from requests before Auto: on `model`. */
+  auto?: boolean;
+  /** The effort it starts at. Absent from requests before effort: the defaults. */
+  effort?: Effort;
   budget: RunBudget;
   mode: RunMode;
   where: RunWhere | null;
+  /** The run plans first (contracts/agent-runs.md, "Plan first"). Absent on requests from before. */
+  planFirst?: boolean;
 }
 
 export interface ChatStart {
@@ -60,11 +69,24 @@ export interface ChatStart {
   content: string;
   attachments: Array<{ nodeId: string }>;
   agent: { id: string; name: string };
+  /** As TaskStart's. */
   model: RunModel;
+  auto?: boolean;
+  effort?: Effort;
   budget: RunBudget;
+  /** The message's run plans first (contracts/agent-runs.md, "Plan first"). Absent on requests from before. */
+  planFirst?: boolean;
 }
 
 export type RequestStart = TaskStart | ChatStart;
+
+/**
+ * The model a run starts on again (a request's run, a stopped run carried on): Auto when the run
+ * was on Auto, whose `model` is only Auto's default (contracts/model-routing.md), else its model.
+ */
+export function startModel(run: { model: RunModel; auto?: boolean | null }): RunModel {
+  return run.auto ? { ...AUTO_MODEL } : { provider: run.model.provider, id: run.model.id };
+}
 
 /** The status a client sees. */
 export function shownStatus(stored: StoredRequestStatus, expiresAt: Date, now: Date = new Date()): RequestStatus {

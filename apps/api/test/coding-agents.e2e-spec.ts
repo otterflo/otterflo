@@ -449,7 +449,8 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     await rule('shell', 'ask');
     await rule('webfetch', 'off');
     const { runId } = await startedRun();
-    expect((await contextOf(runId)).rules).toEqual({ shell: 'ask', webfetch: 'off', edit: 'allowed', read: 'allowed', git_push: 'allowed', git_force_push: 'ask' });
+    // A stored webfetch of Off turns the web tools Off too (contracts/web-tools.md, "Rules").
+    expect((await contextOf(runId)).rules).toEqual({ shell: 'ask', webfetch: 'off', web_search: 'off', web_fetch: 'off', edit: 'allowed', read: 'allowed', git_push: 'allowed', git_force_push: 'ask' });
     await unrule('shell');
     await unrule('webfetch');
   });

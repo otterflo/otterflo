@@ -23,6 +23,37 @@ describe("a remote runner's channel", () => {
     expect(parseControl({ runId: RUN, type: 'restart' })).toBeNull();
   });
 
+  it("passes a person's message for a run at work on, and its removal (contracts/agent-runs.md, \"Messages while a run works\")", () => {
+    expect(parseControl({ runId: RUN, type: 'message', messageId: CARD, text: 'Use the blue logo.', name: 'Alex Morgan', delivery: 'steer' })).toEqual({
+      runId: RUN,
+      type: 'message',
+      messageId: CARD,
+      text: 'Use the blue logo.',
+      name: 'Alex Morgan',
+      delivery: 'steer',
+    });
+    expect(parseControl({ runId: RUN, type: 'message', messageId: CARD, text: 'Then the footer.', delivery: 'follow_up' })).toMatchObject({ delivery: 'follow_up', name: '' });
+    expect(parseControl({ runId: RUN, type: 'drop_message', messageId: CARD })).toEqual({ runId: RUN, type: 'drop_message', messageId: CARD });
+    // Not the swarm `steer`, which a remote runner isn't sent; and nothing half-made.
+    expect(parseControl({ runId: RUN, type: 'message', messageId: CARD, text: 'x', delivery: 'interrupt' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'message', messageId: 'nope', text: 'x', delivery: 'steer' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'message', messageId: CARD, text: '', delivery: 'steer' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'drop_message' })).toBeNull();
+  });
+
+  it("passes a plan's new rules on as an object, and drops rules it can't read", () => {
+    // contracts/agent-runs.md, "Plan first": the rules once a plan is approved.
+    expect(parseControl({ runId: RUN, type: 'rules', rules: '{"shell":"allowed","edit":"ask","x":"maybe"}' })).toEqual({
+      runId: RUN,
+      type: 'rules',
+      rules: { shell: 'allowed', edit: 'ask' },
+    });
+    expect(parseControl({ runId: RUN, type: 'rules', rules: '{}' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'rules', rules: '["shell"]' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'rules', rules: 'not json' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'rules' })).toBeNull();
+  });
+
   it("keeps a runner's reply to its two shapes", () => {
     expect(cleanReply({ ok: true, result: { rows: [[1]] }, extra: 1 })).toEqual({ ok: true, result: { rows: [[1]] } });
     expect(cleanReply({ ok: false, error: { code: 'rejected', message: 'Unknown column', sqlstate: '42703', detail: 'x' } })).toEqual({

@@ -95,5 +95,7 @@ sandbox-image-codex:
 	docker build --target codex --build-arg CODEX_ACP_VERSION=$(CODEX_VERSION) -t otterflo-sandbox:codex-$(CODEX_VERSION) $(SANDBOX_DOCKERFILE)
 
 ## Otterflo's built-in agent over ACP, for the runner (contracts/builtin-agent.md). Ours, so it may be published.
+## It builds on the coding agents' base stage, built first under a tag of its own.
 sandbox-image-agent:
-	docker build -f $(SANDBOX_DOCKERFILE)/agent.Dockerfile --build-arg OTTERFLO_AGENT_VERSION=$(OTTERFLO_AGENT_VERSION) -t otterflo-sandbox:agent-$(OTTERFLO_AGENT_VERSION) .
+	docker build --target base -t otterflo-sandbox:agent-base-$(OTTERFLO_AGENT_VERSION) $(SANDBOX_DOCKERFILE)
+	docker build -f $(SANDBOX_DOCKERFILE)/agent.Dockerfile --build-arg SANDBOX_BASE=otterflo-sandbox:agent-base-$(OTTERFLO_AGENT_VERSION) --build-arg OTTERFLO_AGENT_VERSION=$(OTTERFLO_AGENT_VERSION) -t otterflo-sandbox:agent-$(OTTERFLO_AGENT_VERSION) .

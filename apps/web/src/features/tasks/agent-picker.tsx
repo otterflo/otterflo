@@ -4,6 +4,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverFooter, PopoverTitle, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { ArrowDown01Icon, ArrowUp01Icon, HugeiconsIcon, Search01Icon, SquareLock02Icon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -11,6 +12,7 @@ import type { AgentSettings, ModelProvider } from "@/features/settings/api";
 import { AskToGoOverButton, BudgetRefusedPanel } from "@/features/spend/ask";
 import { budgetRefusal, type BudgetRefusal } from "@/features/spend/requests";
 import { AgentLogo, type AgentEntry } from "@/lib/agents";
+import { EffortSelect } from "@/features/chats/effort-select";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
 import { useRunners } from "@/features/runners/api";
@@ -36,6 +38,7 @@ import {
   pickerRows,
   pickerWhereOptions,
   PICKER_MEMORY_VERSION,
+  planFirstOff,
   primaryAction,
   RUN_MODES,
   runModeHints,
@@ -250,7 +253,7 @@ function PickerBody({
   const asking = refused !== null && action.kind === "start";
   const shownRows = pickerRows(state, context.agents, context.runners, context.macs, context.places);
   // A batch sends the agent, mode and place only: each run takes its own model and budget defaults.
-  const rows = batch ? { ...shownRows, model: false, budget: false } : shownRows;
+  const rows = batch ? { ...shownRows, model: false, effort: false, budget: false } : shownRows;
   const count = batch ? Math.min(batch.taskIds.length, MAX_TASK_RUNS) : 1;
   const cap = batch ? capNote(batch.taskIds.length) : null;
   const places = pickerWhereOptions(state, context);
@@ -258,13 +261,17 @@ function PickerBody({
   const busy = start.isPending || assign.isPending || startMany.isPending;
   // Until the agent's places first load, the rows wait, so the model and budget don't come and go.
   const placesPending = !placeChoices.loaded;
+  // Plan first can't run on the person's own Mac, server or cloud machine: it shows off there, and isn't sent.
+  const planOff = planFirstOff(state, context);
 
   function remember() {
     writeStored(memoryKey, {
       agentId: state.agentId ?? undefined,
       mode: state.mode,
+      planFirst: state.planFirst || undefined,
       budgetKey: state.budgetKey ?? undefined,
       modelKey: state.modelKey ?? undefined,
+      effort: state.effort ?? undefined,
       where: context.places ? (state.place ?? undefined) : state.where === "docker" ? undefined : state.where,
       v: PICKER_MEMORY_VERSION,
     } satisfies PickerMemory);
@@ -449,6 +456,11 @@ function PickerBody({
               </Select>
             </SettingRow>
           ) : null}
+          {rows.effort ? (
+            <SettingRow label="Effort">
+              <EffortSelect value={state.effort} defaultLabel="Default" onChange={(effort) => dispatch({ type: "effort", effort })} />
+            </SettingRow>
+          ) : null}
           <SettingRow label="Approvals">
             <Select value={state.mode} onValueChange={(value) => value && dispatch({ type: "mode", mode: value as RunMode })}>
               <SelectTrigger className="w-full" aria-label="Approvals">
@@ -466,6 +478,14 @@ function PickerBody({
                 })}
               </SelectContent>
             </Select>
+          </SettingRow>
+          <SettingRow label="Plan first">
+            <label className="flex min-w-0 flex-1 items-center gap-2.5">
+              <Switch aria-label="Plan first" checked={state.planFirst && !planOff} disabled={planOff} onCheckedChange={(on) => dispatch({ type: "planFirst", on: on === true })} />
+              <span className="truncate text-xs text-muted-foreground">
+                {planOff ? "Runs on Otterflo's runners and remote runners only, for now" : "Changes nothing until you approve its plan"}
+              </span>
+            </label>
           </SettingRow>
           {rows.budget ? (
             <SettingRow label="Budget">

@@ -500,6 +500,9 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
       expect(await json(agent, 'write_file', { path: plan, content: '# Spring launch\n\n- Emails: DEV agent\n' })).toMatchObject({ created: true });
       const read = (await call(agent, 'read_file', { path: plan })) as ToolResult;
       expect(read.content[1]?.text).toBe('# Spring launch\n\n- Emails: DEV agent\n');
+      // As base64 too, where read_file reads it (fetch_file, contracts/builtin-agent.md).
+      const whole = await json(agent, 'read_file', { path: plan, as: 'base64' });
+      expect(Buffer.from(whole.contentBase64 as string, 'base64').toString('utf8')).toBe('# Spring launch\n\n- Emails: DEV agent\n');
       // Only that file of My files: the run reaches no other, the old title-only name included.
       expect((await call(agent, 'read_file', { path: '/Private/notes.md' })).isError).toBe(true);
       expect((await call(agent, 'read_file', { path: '/Private/plans/Spring launch.md' })).isError).toBe(true);

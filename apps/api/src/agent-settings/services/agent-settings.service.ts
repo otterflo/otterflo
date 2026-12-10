@@ -6,6 +6,8 @@ import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notif
 import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden, invalid } from '../../common/lib/errors.js';
 import { SMALL_MODELS, type ModelProviderKind } from '../../model-providers/lib/model-catalog.js';
+import { AUTO_MODEL, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
+import type { Effort } from '../../runs/lib/effort.js';
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { turnedOffMessage } from '../../runs/lib/agents-catalog.js';
 import { DEFAULT_BUDGET, MAX_RUN_MODE, type RunBudget, type RunMode, type RunModel } from '../../runs/lib/run-types.js';
@@ -20,7 +22,12 @@ import { AgentSettings } from '../entities/agent-settings.entity.js';
 
 export interface ResolvedAgentSettings {
   defaultAgent: string | null;
+  /** A real model: with Auto as the default, the model the workspace's runs would use without it (Auto's own default). */
   defaultModel: RunModel;
+  /** An owner or admin made Auto the default (contracts/model-routing.md, "Auto"): the built-in agent's runs that name no model run on it. */
+  defaultAuto: boolean;
+  /** The effort of runs whose start, chat and person name none; null: medium. */
+  defaultEffort: Effort | null;
   defaultBudget: RunBudget;
   /** The highest mode a run may start in. */
   maxRunMode: RunMode;
@@ -82,7 +89,10 @@ export class AgentSettingsService {
     }
     if (input.defaultAgent !== undefined) current.defaultAgent = input.defaultAgent;
     if (input.defaultModel !== undefined) current.defaultModel = input.defaultModel ? { provider: input.defaultModel.provider, id: input.defaultModel.id } : null;
+    // Auto picks the run's models; the fast model is one model on the run's provider.
+    if (input.fastModel && isAutoModel(input.fastModel)) throw invalid("The fast model can't be Auto. Pick a model, or null for each provider's small model.");
     if (input.fastModel !== undefined) current.fastModel = input.fastModel ? { provider: input.fastModel.provider, id: input.fastModel.id } : null;
+    if (input.defaultEffort !== undefined) current.defaultEffort = input.defaultEffort ?? null;
     if (input.defaultBudget !== undefined) {
       current.defaultBudget = input.defaultBudget
         ? { maxCostCents: input.defaultBudget.maxCostCents, maxMinutes: input.defaultBudget.maxMinutes }
@@ -108,9 +118,12 @@ export class AgentSettingsService {
   async resolved(workspaceId: string): Promise<ResolvedAgentSettings> {
     const row = await this.settings.findOneBy({ workspaceId });
     const defaultBudget = row?.defaultBudget ?? { ...DEFAULT_BUDGET };
+    const stored = row?.defaultModel ?? null;
     return {
       defaultAgent: row?.defaultAgent ?? null,
-      defaultModel: row?.defaultModel ?? (await this.providers.defaultModel(workspaceId)),
+      defaultModel: stored && !isAutoModel(stored) ? stored : await this.providers.defaultModel(workspaceId),
+      defaultAuto: isAutoModel(stored),
+      defaultEffort: row?.defaultEffort ?? null,
       defaultBudget,
       maxRunMode: row?.maxRunMode ?? MAX_RUN_MODE,
       fastModel: row?.fastModel ?? null,
@@ -165,9 +178,10 @@ export class AgentSettingsService {
 
   private async toDto(settings: ResolvedAgentSettings): Promise<AgentSettingsDto> {
     const agents = await this.availability.list();
-    const { disabledAgents: _disabled, ...rest } = settings;
+    const { disabledAgents: _disabled, defaultAuto, ...rest } = settings;
     return {
       ...rest,
+      defaultModel: defaultAuto ? { ...AUTO_MODEL } : settings.defaultModel,
       // Deprecated: the agents a run can use, with `enabled` as this server can run them.
       agents: agents
         .filter((agent) => agent.kind !== 'mcp')

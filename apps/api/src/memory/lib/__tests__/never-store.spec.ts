@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entropyPerChar, luhn, NEVER_STORE_MESSAGES, neverStore } from '../never-store.js';
+import { entropyPerChar, luhn, NEVER_STORE_MESSAGES, neverStore, redactSecrets } from '../never-store.js';
 
 describe('neverStore', () => {
   it('lets ordinary facts through', () => {
@@ -89,5 +89,17 @@ describe('neverStore', () => {
     expect(luhn('4111111111111112')).toBe(false);
     expect(entropyPerChar('aaaa')).toBe(0);
     expect(entropyPerChar('abcd')).toBe(2);
+  });
+});
+
+describe('redactSecrets', () => {
+  it('takes out key-shaped text and the keys in use, leaving the words', () => {
+    expect(redactSecrets("Consumer 'api_key:AIzaSyA-1234567890abcdefghijklmnopqrs' has been suspended.")).toBe("Consumer 'api_key:[redacted]' has been suspended.");
+    expect(redactSecrets('Bad key sk-ant-api03-abcdefghijklmnop and ghp_abcdefghijklmnopqrstuvwx.')).toBe('Bad key [redacted] and [redacted].');
+    // The key in use, whatever its shape.
+    expect(redactSecrets('Key test-google-key-123 was refused.', ['test-google-key-123'])).toBe('Key [redacted] was refused.');
+    expect(redactSecrets('Safety violations blocked image generation.', ['test-google-key-123', null])).toBe('Safety violations blocked image generation.');
+    // Too short to look for: ordinary words stay.
+    expect(redactSecrets('A short key abc.', ['abc'])).toBe('A short key abc.');
   });
 });

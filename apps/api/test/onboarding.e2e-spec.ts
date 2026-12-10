@@ -22,7 +22,7 @@ type Json = Record<string, any>;
 type Browser = request.Agent;
 
 /** The invented public address the fixture sites "resolve" to; the dialer sends it to the local server. */
-const FIXTURE_ADDRESS = '203.0.113.10';
+const FIXTURE_ADDRESS = '93.184.215.10';
 
 /** A PNG of `width` × `height`, colored by `pixel`. */
 function png(width: number, height: number, pixel: (x: number, y: number) => [number, number, number, number]): Buffer {
@@ -727,8 +727,8 @@ describe('onboarding (e2e)', () => {
       const charlie = await signInWithCode('charlie@acme.example', 'Charlie Grant');
       const names = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body.suggested as Json[]).map((person) => person.name);
       expect(await names()).toEqual(['Charlie Grant', 'Robin Wells']);
-      expect((await charlie.agent.get('/v1/me/settings').expect(200)).body).toEqual({ suggestToColleagues: true });
-      expect((await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200)).body).toEqual({ suggestToColleagues: false });
+      expect((await charlie.agent.get('/v1/me/settings').expect(200)).body).toEqual({ suggestToColleagues: true, defaultEffort: null });
+      expect((await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200)).body).toEqual({ suggestToColleagues: false, defaultEffort: null });
       expect(await names()).toEqual(['Robin Wells']);
       await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: 'no' }).expect(400);
       await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: true }).expect(200);

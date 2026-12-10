@@ -12,6 +12,7 @@ import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.ser
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { AUTO_WHERE, billingOf, CLOUD_PLACE, kindAllowed, kindOffMessage, type OrderPlace, parseWhere, type Place, type RunLocationSettings } from '../lib/places.js';
 import { locationOf, type Placement, refOf, type RunFallback, type RunLocation, type RunWaiting, walk } from '../lib/placement.js';
+import { placesForPlan } from '../../plans/lib/plan-words.js';
 import { RUNNER_PLACE_COLUMNS } from '../lib/runner-rows.js';
 import { CLOUD_NAME, MACHINE_NAME, type PlaceAsker, PlacesService } from './places.service.js';
 import { RunLocationSettingsService } from './run-location-settings.service.js';
@@ -25,6 +26,8 @@ export interface PlaceStart {
   where: string | null | undefined;
   /** A routine's firing: placed by the workspace's `otterfloStarts`, never on a personal place. */
   routine: boolean;
+  /** A run that plans first: `auto` never places it where plan first can't run (contracts/agent-runs.md, "Plan first"). */
+  planFirst?: boolean;
 }
 
 /** What placing records with the run (`record`). */
@@ -147,11 +150,11 @@ export class RunLocationsService {
     if (personal) {
       const order = await this.orders.valueFor(workspace.id, start.startedBy.userId, settings);
       const { places, overage } = await this.places.fill(asker, settings, order.order, agent.id);
-      decision = walk({ places, harness: agent.harness, whenItCosts: order.whenItCosts, keysFallback: settings.keysFallback, overage });
+      decision = walk({ places: placesForPlan(places, !!start.planFirst), harness: agent.harness, whenItCosts: order.whenItCosts, keysFallback: settings.keysFallback, overage });
     } else {
       // An admin chose where Otterflo's own starts go: that team server takes them whoever's they are.
       const { places, overage } = await this.places.fill({ ...asker, role: 'admin' }, settings, otterfloOrder(settings), agent.id);
-      decision = walk({ places, harness: agent.harness, whenItCosts: 'allow', keysFallback: 'within_budget', overage });
+      decision = walk({ places: placesForPlan(places, !!start.planFirst), harness: agent.harness, whenItCosts: 'allow', keysFallback: 'within_budget', overage });
     }
     return { ...this.placed(decision, agent.name, personal), byWorkspace: !personal };
   }

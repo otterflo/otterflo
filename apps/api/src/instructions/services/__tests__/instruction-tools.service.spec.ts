@@ -48,7 +48,11 @@ function setup(options: { role?: 'owner' | 'member'; rules?: Record<string, Tool
   } as unknown as InstructionRequestsService;
   const rules = options.rules ?? {};
   const notices: unknown[] = [];
-  const runs = { rulesFor: async () => rules, actionDone: (runId: string, notice: unknown) => notices.push({ runId, ...(notice as object) }) } as unknown as RunsService;
+  const runs = {
+    rulesFor: async () => rules,
+    rulesOnceApproved: async () => rules,
+    actionDone: (runId: string, notice: unknown) => notices.push({ runId, ...(notice as object) }),
+  } as unknown as RunsService;
   const toolRules = { rulesFor: async () => rules } as unknown as ToolRulesService;
   const approvals = {
     hold: async (input: unknown) => {
@@ -161,5 +165,26 @@ describe('update_instructions', () => {
     await expect(tools.update({ scope: 'workspace', content: 'x', patch: [{ find: 'a', replace: 'b' }], reason: 'y' })).rejects.toThrow('not both');
     await expect(tools.update({ scope: 'team', content: 'x', reason: 'y' })).rejects.toThrow('Name the team');
     await expect(tools.update({ scope: 'workspace', content: 'x'.repeat(8_001), reason: 'y' })).rejects.toThrow('at most 8,000 characters');
+  });
+});
+
+describe('instructions while a run plans first (contracts/agent-runs.md, "Plan first")', () => {
+  it('says how each layer changes once the plan is approved, with a note to put the changes in the plan', async () => {
+    const { tools } = setup({ role: 'owner', run: { planStatus: 'planning' }, rules: { update_instructions: 'allowed' } });
+    const answer = (await tools.get({})) as { layers: Array<LayerState & { change: string }>; note?: string };
+    expect(answer.layers.map((one) => one.change)).toEqual(['now', 'now', 'now', 'now']);
+    expect(answer.note).toBe("You plan first: nothing changes until your person approves your plan. `change` is what applies once they do, so put any instruction changes in your plan.");
+    // Once its plan is approved, no note.
+    expect(((await setup({ run: { planStatus: 'approved' } }).tools.get({})) as { note?: string }).note).toBeUndefined();
+  });
+
+  it('changes nothing while the run plans, its person\'s own notes included, and says the change waits for the plan', async () => {
+    const { tools, applied, asked, held } = setup({ role: 'owner', run: { planStatus: 'planning' }, rules: { update_instructions: 'allowed' } });
+    for (const scope of ['personal', 'team', 'workspace'] as const) {
+      await expect(tools.update({ scope, ...(scope === 'team' ? { team: 'MKT' } : {}), content: 'x', reason: 'y' })).rejects.toThrow(
+        'update_instructions changes things, so it waits until the person approves your plan. Research with tools that only read, then call propose_plan with your plan.',
+      );
+    }
+    expect([applied, asked, held]).toEqual([[], [], []]);
   });
 });

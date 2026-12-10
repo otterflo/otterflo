@@ -1,3 +1,4 @@
+import { EFFORTS, type Effort } from '../lib/effort.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RunFallbackDto, RunLocationDto, RunWaitingDto } from '../../run-locations/dto/run-locations.dto.js';
 import { RunHelperDto, RunHelpersWaitDto, RunSwarmDto } from '../../swarms/dto/run-swarm-fields.dto.js';
@@ -5,6 +6,8 @@ import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import {
   RUN_KINDS,
+  PLAN_STATUSES,
+  type PlanStatus,
   RUN_MODES,
   RUN_STATUSES,
   SANDBOX_KINDS,
@@ -128,6 +131,28 @@ export class RunDto {
     description: 'How much the agent may do without asking, on top of the tool rules: Ask before changes, Accept edits, Auto (the default) or Full access.',
   })
   mode: RunMode;
+
+  @ApiProperty({
+    enum: EFFORTS,
+    description: 'How hard the person asked the agent to work (contracts/model-routing.md, "Effort"): low, medium (the default), high, xhigh, max or ultra.',
+  })
+  effort: Effort;
+
+  @ApiProperty({
+    description:
+      'The run is on Auto (contracts/model-routing.md): the built-in agent picks the model for each request, and its events say which (`model.routed`). `model` is then its default.',
+  })
+  auto: boolean;
+
+  @ApiProperty({ description: 'The run plans first (contracts/agent-runs.md, "Plan first"): it changes nothing until a person approves its plan, then works in `mode`.' })
+  planFirst: boolean;
+
+  @ApiProperty({
+    enum: PLAN_STATUSES,
+    nullable: true,
+    description: '`planning` until a person approves its plan (every change tool is off meanwhile), then `approved`. Null for a run that doesn\'t plan first.',
+  })
+  planStatus: PlanStatus | null;
 
   @ApiProperty({ type: RunBudgetDto })
   budget: RunBudgetDto;
