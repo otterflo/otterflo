@@ -40,6 +40,27 @@ export function pickEffort(wanted: ReadonlyArray<unknown>): Effort {
   return DEFAULT_EFFORT;
 }
 
+/** The effort a person picked in one chat's composer; `chatId` null: a new chat, not made yet. */
+export interface EffortPick {
+  chatId: string | null;
+  effort: Effort;
+}
+
+/** The pick that applies in a chat: its own, never another chat's, nor an earlier new chat's. */
+export function effortPickIn(pick: EffortPick | null, chatId: string | null): Effort | null {
+  return pick && pick.chatId === chatId ? pick.effort : null;
+}
+
+/** A new chat's first message made the chat: its pick moves to that chat, so the next new chat starts from the defaults. */
+export function effortPickMade(pick: EffortPick | null, madeChatId: string): EffortPick | null {
+  return pick && pick.chatId === null ? { chatId: madeChatId, effort: pick.effort } : pick;
+}
+
+/** The composer moved to another chat: a new chat's unsent pick goes, so the next new chat starts from the defaults. */
+export function effortPickLeft(pick: EffortPick | null): EffortPick | null {
+  return pick && pick.chatId === null ? null : pick;
+}
+
 /** Auto's model ref: the built-in agent picks the model for each action. */
 export const AUTO_MODEL = { provider: "auto", id: "auto" } as const;
 export const AUTO_KEY = "auto/auto";

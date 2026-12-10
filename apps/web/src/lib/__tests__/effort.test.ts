@@ -1,5 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_EFFORT, EFFORTS, effortHints, effortLabels, isAutoModel, isEffort, pickEffort, readRouted, restartModel, routedLine } from "../effort";
+import {
+  DEFAULT_EFFORT,
+  EFFORTS,
+  effortHints,
+  effortLabels,
+  effortPickIn,
+  effortPickLeft,
+  effortPickMade,
+  isAutoModel,
+  isEffort,
+  pickEffort,
+  readRouted,
+  restartModel,
+  routedLine,
+  type EffortPick,
+} from "../effort";
+
+describe("an effort picked in a chat's composer", () => {
+  it("applies in its own chat only", () => {
+    const pick: EffortPick = { chatId: "c1", effort: "high" };
+    expect(effortPickIn(pick, "c1")).toBe("high");
+    expect(effortPickIn(pick, "c2")).toBeNull();
+    expect(effortPickIn(pick, null)).toBeNull();
+    expect(effortPickIn(null, "c1")).toBeNull();
+  });
+
+  it("moves to the chat a new chat's first message makes, so the next new chat starts from the defaults", () => {
+    const made = effortPickMade({ chatId: null, effort: "ultra" }, "c-new");
+    expect(made).toEqual({ chatId: "c-new", effort: "ultra" });
+    expect(effortPickIn(made, "c-new")).toBe("ultra");
+    // The next new chat: nothing picked there yet.
+    expect(effortPickIn(made, null)).toBeNull();
+    // A pick made in an existing chat stays where it was.
+    expect(effortPickMade({ chatId: "c1", effort: "low" }, "c-new")).toEqual({ chatId: "c1", effort: "low" });
+    expect(effortPickMade(null, "c-new")).toBeNull();
+  });
+
+  it("goes when a new chat is left unsent", () => {
+    expect(effortPickLeft({ chatId: null, effort: "max" })).toBeNull();
+    expect(effortPickLeft({ chatId: "c1", effort: "max" })).toEqual({ chatId: "c1", effort: "max" });
+    expect(effortPickLeft(null)).toBeNull();
+  });
+});
 
 describe("starting a run again, or carrying it on", () => {
   const sonnet = { provider: "anthropic", id: "claude-sonnet-5-5" };
