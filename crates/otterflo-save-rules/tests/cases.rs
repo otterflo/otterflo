@@ -7,8 +7,9 @@
 use std::collections::BTreeMap;
 
 use otterflo_save_rules::{
-    AGENT_FOLDERS, NAME_NOT_ALLOWED, NEVER_SAVED, icon, is_valid_name, kept_from_agents,
-    kept_from_runs, never_saved, new_project_file_note, placement_refusal,
+    AGENT_FOLDERS, CLAUDE_CODE_HIDDEN, NAME_NOT_ALLOWED, NEVER_SAVED, has_hidden_name, hidden_for,
+    icon, is_valid_name, kept_from_agents, kept_from_runs, never_saved, new_project_file_note,
+    placement_refusal,
 };
 use serde::Deserialize;
 
@@ -25,6 +26,7 @@ struct Cases {
 struct Names {
     never_saved: Vec<String>,
     agent_folders: Vec<String>,
+    claude_code_hidden: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -34,10 +36,11 @@ struct Case {
     before: Option<String>,
     after: Option<String>,
     run: Run,
+    claude_code: Option<Run>,
     mac: Option<String>,
 }
 
-#[derive(Deserialize, Debug, Default, PartialEq, Eq)]
+#[derive(Deserialize, Debug, Default, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Run {
     saved: Option<String>,
@@ -68,6 +71,8 @@ fn the_name_lists_are_the_cases() {
     let names = cases().names;
     assert_eq!(names.never_saved, NEVER_SAVED);
     assert_eq!(names.agent_folders, AGENT_FOLDERS);
+    assert_eq!(names.claude_code_hidden, CLAUDE_CODE_HIDDEN);
+    assert_eq!(hidden_for("claude-code"), CLAUDE_CODE_HIDDEN);
 }
 
 #[test]
@@ -147,7 +152,19 @@ fn decides_each_case_as_every_save_back_does() {
                 ..Run::default()
             }
         };
+        // A Claude Code run, in either mode, never gets or saves the names it hides; the rest
+        // goes as for any run.
+        let for_claude = if has_hidden_name(path, hidden_for("claude-code")) {
+            Run::ignored()
+        } else {
+            decided.clone()
+        };
         assert_eq!(decided, case.run, "{path}");
+        assert_eq!(
+            Some(for_claude),
+            case.claude_code.clone().or(Some(case.run.clone())),
+            "{path}, from Claude Code"
+        );
 
         if let Some(mac) = &case.mac {
             let memory = format!("{}/MEMORY.md", folder_of(path));

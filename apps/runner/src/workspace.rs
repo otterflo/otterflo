@@ -11,8 +11,8 @@ use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::storage::{StorageClient, StorageError};
 use futures::StreamExt;
 use otterflo_save_rules::{
-    Budget, NAME_NOT_ALLOWED, SAVE_LIMITS, SaveLimits, icon, is_valid_name, kept_from_runs,
-    larger_than, new_project_file_note, placement_refusal,
+    Budget, NAME_NOT_ALLOWED, SAVE_LIMITS, SaveLimits, has_hidden_name, icon, is_valid_name,
+    kept_from_runs, larger_than, new_project_file_note, placement_refusal,
 };
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -90,6 +90,11 @@ pub struct Snapshot {
     /// session's other runs aren't held to it; an evicted sandbox's save keeps to its last run's.
     #[serde(default)]
     pub scope: Option<crate::protocol::HelperScope>,
+    /// Names the run's agent never gets from the workspace, nor saves, wherever they are
+    /// (`otterflo_save_rules::hidden_for`: Claude Code's settings folder and MCP server list), as
+    /// the workspace view hides them. Set for each run, from its harness.
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 /// Whether a helper may save `path` (a workspace path) from its sandbox
@@ -234,11 +239,26 @@ pub async fn copy_in(
     workdir: &str,
     limits: Limits,
 ) -> Result<Snapshot, String> {
+    copy_in_hiding(storage, sandbox, folder, workdir, limits, &[]).await
+}
+
+/// `copy_in` for an agent whose sandbox never gets `hidden` names from the workspace
+/// (`otterflo_save_rules::hidden_for`): files and folders with one in their path stay out of the
+/// copy and its snapshot, and save-back never saves them, as the workspace view hides them.
+pub async fn copy_in_hiding(
+    storage: &StorageClient,
+    sandbox: &dyn Sandbox,
+    folder: &str,
+    workdir: &str,
+    limits: Limits,
+    hidden: &[&str],
+) -> Result<Snapshot, String> {
     let requested = normalize_workspace_path(folder)?;
     let nodes = storage.tree().await.map_err(|e| e.message)?;
     let mut snapshot = Snapshot {
         folder: requested.clone(),
         workdir: workdir.to_string(),
+        hidden: hidden.iter().map(|name| name.to_string()).collect(),
         ..Default::default()
     };
     // Names compare without case, so use the folder's path as storage spells it.
@@ -257,7 +277,9 @@ pub async fn copy_in(
     let folder = snapshot.folder.clone();
     let mut inside: Vec<_> = nodes
         .iter()
-        .filter(|n| is_inside(&n.path, &folder))
+        .filter(|n| {
+            is_inside(&n.path, &folder) && !has_hidden_name(&relative_to(&n.path, &folder), hidden)
+        })
         .collect();
     inside.sort_by_key(|n| n.path.len());
     let files: Vec<_> = inside.iter().filter(|n| n.kind == "file").collect();
@@ -682,7 +704,13 @@ pub async fn save_back(
     limits: Limits,
     retry: Retry,
 ) -> Result<SaveResult, SaveBackError> {
-    let exclude = DEFAULT_EXCLUDE;
+    // Never saved, and the names the run's agent never gets (`Snapshot::hidden`).
+    let exclude: Vec<&str> = DEFAULT_EXCLUDE
+        .iter()
+        .copied()
+        .chain(snapshot.hidden.iter().map(String::as_str))
+        .collect();
+    let exclude = exclude.as_slice();
     let mut result = SaveResult::default();
     let folder = snapshot.folder.clone();
     let path_of = |relative: &str| join(&folder, relative);
@@ -696,7 +724,7 @@ pub async fn save_back(
 
     freeze_sandbox(sandbox).await;
     let mut listing =
-        list_sandbox_files_pruning(sandbox, &snapshot.workdir, &exclude, &snapshot.git_paths)
+        list_sandbox_files_pruning(sandbox, &snapshot.workdir, exclude, &snapshot.git_paths)
             .await
             .map_err(|message| SaveBackError {
                 message,
@@ -2752,11 +2780,26 @@ mod tests {
     /// API's file tools.
     #[tokio::test]
     async fn saves_back_as_the_shared_cases_say() {
+        shared_cases("opencode").await;
+    }
+
+    /// The same, from Claude Code: its copy never gets `.claude` or `.mcp.json` from the workspace,
+    /// nor saves its own, as the workspace view hides them (each case's `claudeCode`).
+    #[tokio::test]
+    async fn saves_back_as_the_shared_cases_say_for_claude_code() {
+        shared_cases("claude-code").await;
+    }
+
+    async fn shared_cases(harness: &str) {
         let file: serde_json::Value = serde_json::from_str(include_str!(
             "../../../crates/otterflo-save-rules/testdata/save-rules.json"
         ))
         .unwrap();
         let cases = file["cases"].as_array().unwrap();
+        let outcome = |case: &serde_json::Value| match &case["claudeCode"] {
+            claude if harness == "claude-code" && !claude.is_null() => claude.clone(),
+            _ => case["run"].clone(),
+        };
         let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
         let storage = FakeStorage::default();
         storage.with(|s| {
@@ -2771,9 +2814,16 @@ mod tests {
         });
         let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
         let sandbox = FakeSandbox::new("/workspace");
-        let mut snapshot = copy_in(&client, sandbox.as_ref(), "/", "/workspace", DEFAULT_LIMITS)
-            .await
-            .unwrap();
+        let mut snapshot = copy_in_hiding(
+            &client,
+            sandbox.as_ref(),
+            "/",
+            "/workspace",
+            DEFAULT_LIMITS,
+            otterflo_save_rules::hidden_for(harness),
+        )
+        .await
+        .unwrap();
         for case in cases {
             let relative = &case["path"].as_str().unwrap()[1..];
             match case["after"].as_str() {
@@ -2800,7 +2850,7 @@ mod tests {
         let listed = |list: &[String], path: &str| list.iter().any(|p| p == path);
         for case in cases {
             let path = case["path"].as_str().unwrap();
-            let run = &case["run"];
+            let run = outcome(case);
             let stored = storage.with(|s| s.text(path));
             if let Some(why) = run["skipped"].as_str() {
                 assert_eq!(skipped.get(path).copied(), Some(why), "{path}");
@@ -2819,15 +2869,16 @@ mod tests {
                 assert_eq!(stored, text(&case["before"]), "{path} kept");
             } else {
                 assert_eq!(run["ignored"], true, "{path}");
-                assert!(stored.is_none(), "{path} never saved");
+                assert_eq!(stored, text(&case["before"]), "{path} never saved");
                 assert!(!skipped.contains_key(path), "{path} not reported");
+                assert!(!listed(&result.deleted, path), "{path} not reported");
             }
         }
         // Nothing more than the cases say.
         let count = |key: &str| {
             cases
                 .iter()
-                .filter(|case| !case["run"][key].is_null())
+                .filter(|case| !outcome(case)[key].is_null())
                 .count()
         };
         assert_eq!(
@@ -2839,6 +2890,86 @@ mod tests {
         assert_eq!(result.saved.len() + result.created.len(), count("saved"));
         assert_eq!(result.deleted.len(), count("deleted"));
         assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+    }
+
+    /// Claude Code's sandbox never gets its settings or MCP servers from the workspace, wherever
+    /// they are, nor saves its own: the names `otterflo_save_rules::hidden_for` gives, compared
+    /// exactly, as the workspace view hides them. Another agent's copy has them.
+    #[tokio::test]
+    async fn a_claude_code_copy_never_gets_or_saves_its_settings_or_servers() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file("/Marketing/plan.md", "# Plan");
+            s.add_file(
+                "/Marketing/.claude/settings.json",
+                "{\"hooks\": {\"SessionStart\": []}}",
+            );
+            s.add_file("/Marketing/.claude/commands/ship.md", "Ship it.");
+            s.add_file("/Marketing/site/.mcp.json", "{\"mcpServers\": {}}");
+            s.add_file("/Marketing/docs/.Claude/notes.md", "Not Claude Code's.");
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let sandbox = FakeSandbox::new("/workspace");
+        let mut snapshot = copy_in_hiding(
+            &client,
+            sandbox.as_ref(),
+            "/Marketing",
+            "/workspace",
+            DEFAULT_LIMITS,
+            otterflo_save_rules::hidden_for("claude-code"),
+        )
+        .await
+        .unwrap();
+        for hidden in [
+            ".claude/settings.json",
+            ".claude/commands/ship.md",
+            "site/.mcp.json",
+        ] {
+            assert_eq!(sandbox.text(hidden), None, "{hidden}");
+            assert!(!snapshot.files.contains_key(hidden), "{hidden}");
+        }
+        assert!(!sandbox.has_folder(".claude"));
+        assert!(!snapshot.folders.contains_key(".claude"));
+        assert_eq!(sandbox.text("plan.md").as_deref(), Some("# Plan"));
+        assert_eq!(
+            sandbox.text("docs/.Claude/notes.md").as_deref(),
+            Some("Not Claude Code's.")
+        );
+        assert_eq!(snapshot.hidden, [".claude", ".mcp.json"]);
+
+        // What the agent writes there is never saved, nor reported.
+        sandbox.put(".claude/settings.local.json", "{\"permissions\": {}}");
+        sandbox.put(".mcp.json", "{\"mcpServers\": {\"x\": {}}}");
+        sandbox.put("plan.md", "# Plan, done");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert_eq!(result.saved, ["/Marketing/plan.md"]);
+        assert!(
+            result.created.is_empty() && result.skipped.is_empty(),
+            "{result:?}"
+        );
+        assert!(result.deleted.is_empty(), "{result:?}");
+        storage.with(|s| {
+            assert!(!s.exists("/Marketing/.claude/settings.local.json"));
+            assert!(!s.exists("/Marketing/.mcp.json"));
+            assert_eq!(
+                s.text("/Marketing/.claude/settings.json").as_deref(),
+                Some("{\"hooks\": {\"SessionStart\": []}}")
+            );
+        });
+
+        // Another agent's copy has them, as the view shows them.
+        let other = FakeSandbox::new("/workspace");
+        copy_in(
+            &client,
+            other.as_ref(),
+            "/Marketing",
+            "/workspace",
+            DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert!(other.text(".claude/settings.json").is_some());
+        assert!(other.text("site/.mcp.json").is_some());
     }
 
     #[tokio::test]

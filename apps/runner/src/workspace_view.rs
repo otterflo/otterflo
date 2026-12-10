@@ -55,8 +55,6 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Exit code of the setup script when the template lacks what FUSE needs.
 const NO_FUSE_EXIT: i64 = 3;
-/// Names Claude Code's sandbox never gets from the workspace, nor saves.
-const CLAUDE_CODE_HIDDEN: [&str; 2] = [".claude", ".mcp.json"];
 
 /// Why a run fails when the daemon stops answering.
 pub const DIED: &str = "The workspace view stopped working, so the agent could no longer read or save files. What it changed since the last save is lost.";
@@ -1009,11 +1007,11 @@ async fn prepare(
         storage_url: crate::run_hosts::relabel(&view.run_id, view.proxy.url()),
         uid,
         gid,
-        hide: if harness == "claude-code" {
-            CLAUDE_CODE_HIDDEN.iter().map(|n| n.to_string()).collect()
-        } else {
-            Vec::new()
-        },
+        // Never shown from storage, nor saved: what copy mode hides too.
+        hide: otterflo_save_rules::hidden_for(harness)
+            .iter()
+            .map(|name| name.to_string())
+            .collect(),
         holes,
         write_under: view.writes(),
     };

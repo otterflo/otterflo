@@ -1055,8 +1055,9 @@ impl Session {
     /// in the drive or a worktree; a call that names none is elsewhere. So is git's own folder or
     /// file (`.git`) anywhere, as named or resolved, whose config and hooks git runs as the
     /// person; and, in the drive, what the call's path or its resolved one names that is kept from
-    /// agents' own edits (`otterflo_save_rules::kept_from_agents`: a team's instructions, what
-    /// Otterflo remembers, agents' own folders), and a new project.md beside a MEMORY.md.
+    /// agents' own edits (`otterflo_save_rules::kept_from_agents`: a team's AGENTS.md and
+    /// CLAUDE.md, what Otterflo remembers, agents' own folders and MCP server lists), and a new
+    /// project.md beside a MEMORY.md.
     fn edit_place(&self, call: &Value) -> EditPlace {
         let named = repo_work::edited_paths(call);
         if named.is_empty() {
@@ -3422,6 +3423,7 @@ pub mod tests {
         assert_eq!(place(&worktree.join("x/config")), EditPlace::Worktree);
         assert_eq!(place(&root.join("Development/notes.md")), EditPlace::Drive);
         assert_eq!(place(&root.join("Development/docs/AGENTS.md")), EditPlace::Drive, "not a team's own");
+        assert_eq!(place(&root.join("Development/docs/CLAUDE.md")), EditPlace::Drive, "not a team's own");
         assert_eq!(place(&root.join("Development/.github/workflows/ci.yml")), EditPlace::Drive);
         assert_eq!(place(&root.join("Development/.gitignore")), EditPlace::Drive);
         // git's own, named or reached through a link, in any letter case.
@@ -3449,6 +3451,9 @@ pub mod tests {
             root.join(".opencode/plugin/notes.ts"),
             root.join("Development/.Claude/commands/ship.md"),
             root.join("Marketing/.codex/config.toml"),
+            root.join("Marketing/CLAUDE.md"),
+            root.join("Marketing/claude.md"),
+            root.join("Development/site/.mcp.json"),
         ] {
             assert_eq!(place(&path), EditPlace::Elsewhere, "{}", path.display());
         }

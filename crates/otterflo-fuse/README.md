@@ -46,7 +46,7 @@ otterflo-fuse save-back --control <socket>
 | `--uid <n>`, `--gid <n>` | this process's | The owner every entry shows: the agent's user |
 | `--folder-ttl <s>` | 30 | A folder is listed again after this long |
 | `--access-ttl <s>` | 30 | Access is checked again after this long: a revoked root's opens stop within it |
-| `--hide <name>` | | Never shown from storage, never saved (`.claude`, `.mcp.json` for Claude Code) |
+| `--hide <name>` | | Never shown from storage, never saved (`.claude`, `.mcp.json` for Claude Code: `otterflo_save_rules::hidden_for`, which copy mode hides too) |
 | `--hole <path>[=<dir>]` | | A repo folder: `<dir>` passed through, or an empty mount point |
 | `--virtual <name>=<file>` | | A read-only file at the root, read again when `<file>` changes (`AGENTS.md`, `CLAUDE.md`) |
 | `--write-under <path>` | anywhere the token writes | Changes only at or under this view path (repeatable): a task run's folder |

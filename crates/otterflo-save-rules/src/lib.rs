@@ -12,6 +12,7 @@
 //! together.
 //!
 //! - [`NEVER_SAVED`], [`is_valid_name`]: names never saved, and names storage can hold.
+//! - [`hidden_for`]: names a coding agent's sandbox never gets from the workspace, nor saves.
 //! - [`placement_refusal`]: a new file goes inside a team folder the workspace has.
 //! - [`scope_refusal`], [`in_write_scope`]: a helper's scope, and the view's write scope.
 //! - [`kept_from_runs`], [`new_project_file_note`]: files only Otterflo's own tools change.
@@ -54,6 +55,29 @@ pub fn is_valid_name(name: &str) -> bool {
 
 /// Why a new file whose path has a name storage can't hold isn't saved.
 pub const NAME_NOT_ALLOWED: &str = "The name is not allowed in the workspace.";
+
+/// Names Claude Code's sandbox never gets from the workspace, nor saves, wherever they are: its
+/// settings folder (hooks, permissions, commands, skills, subagents) and its MCP server list. A
+/// workspace file never changes the agent's settings or its MCP servers; the runner's managed
+/// settings are its only ones.
+pub const CLAUDE_CODE_HIDDEN: [&str; 2] = [".claude", ".mcp.json"];
+
+/// The names a harness's sandbox never gets from the workspace, nor saves, in copy mode and in
+/// the workspace view alike: Claude Code's [`CLAUDE_CODE_HIDDEN`]; none for the others.
+pub fn hidden_for(harness: &str) -> &'static [&'static str] {
+    if harness == "claude-code" {
+        &CLAUDE_CODE_HIDDEN
+    } else {
+        &[]
+    }
+}
+
+/// Whether a path (a workspace path, or one relative to a run's folder) has one of `hidden` in
+/// it, names compared exactly, as the workspace view compares them.
+pub fn has_hidden_name<S: AsRef<str>>(path: &str, hidden: &[S]) -> bool {
+    path.split('/')
+        .any(|name| hidden.iter().any(|hidden| hidden.as_ref() == name))
+}
 
 // --- Where a new file goes --------------------------------------------------------------------
 
@@ -143,12 +167,33 @@ pub fn in_write_scope(scope: &[String], path: &str) -> bool {
 
 /// Why a team folder's own AGENTS.md isn't saved from a run.
 pub const TEAM_INSTRUCTIONS_NOT_SAVED: &str = "A team's AGENTS.md changes through update_instructions or Settings › Agents, so a run's change to it isn't saved.";
+/// Why a team folder's own CLAUDE.md isn't saved from a run.
+pub const TEAM_CLAUDE_MD_NOT_SAVED: &str = "A team's CLAUDE.md is instructions Claude Code follows in every run in the team, so a run's change to it isn't saved. A team's instructions change through update_instructions or Settings › Agents.";
 
 /// Whether `path` (a workspace path) is a team folder's own AGENTS.md, `/Marketing/AGENTS.md`, in
 /// any letter case: the team's instructions for every later run, which change only through
 /// Otterflo (`contracts/agents-anywhere.md`, "Instructions").
 pub fn is_team_instructions(path: &str) -> bool {
     matches!(names(path).as_slice(), [_, name] if name.eq_ignore_ascii_case("AGENTS.md"))
+}
+
+/// Whether `path` (a workspace path) is a team folder's own CLAUDE.md, `/Marketing/CLAUDE.md`, in
+/// any letter case: Claude Code reads it as instructions in every run in the team, so it is kept
+/// as a team's AGENTS.md is.
+pub fn is_team_claude_md(path: &str) -> bool {
+    matches!(names(path).as_slice(), [_, name] if name.eq_ignore_ascii_case("CLAUDE.md"))
+}
+
+/// What a run's save-back says of a team folder's own instructions file (its AGENTS.md, or its
+/// CLAUDE.md). None for any other file.
+pub fn team_file_note(path: &str) -> Option<&'static str> {
+    if is_team_instructions(path) {
+        Some(TEAM_INSTRUCTIONS_NOT_SAVED)
+    } else if is_team_claude_md(path) {
+        Some(TEAM_CLAUDE_MD_NOT_SAVED)
+    } else {
+        None
+    }
 }
 
 /// Whether a file's name is MEMORY.md, in any letter case.
@@ -179,12 +224,12 @@ pub fn memory_file_note(path: &str, holds_project: impl Fn(&str) -> bool) -> Opt
 }
 
 /// Why a run's save-back keeps the file at `path` (a workspace path) as the workspace has it,
-/// whether the run changed it, made it or deleted it: a team's own AGENTS.md, or a memory file
-/// (`holds_project` says whether a folder holds a project.md, in the workspace or the run's own
-/// copy). None for any other file.
+/// whether the run changed it, made it or deleted it: a team's own AGENTS.md or CLAUDE.md, or a
+/// memory file (`holds_project` says whether a folder holds a project.md, in the workspace or
+/// the run's own copy). None for any other file.
 pub fn kept_from_runs(path: &str, holds_project: impl Fn(&str) -> bool) -> Option<String> {
-    if is_team_instructions(path) {
-        return Some(TEAM_INSTRUCTIONS_NOT_SAVED.into());
+    if let Some(note) = team_file_note(path) {
+        return Some(note.into());
     }
     memory_file_note(path, holds_project)
 }
@@ -226,8 +271,9 @@ pub fn in_agent_folder(path: &str) -> bool {
 
 /// Whether an agent's own edit at a workspace path is one the Mac app never lets run unasked (its
 /// runs edit the drive as their person, with no save-back after them): Otterflo's own folder at
-/// the top; a team's own AGENTS.md; any MEMORY.md; and anything in an agent's folder, which tells
-/// an agent what to run. Git's own files are the app's to judge (`repo_work::names_git`).
+/// the top; a team's own AGENTS.md or CLAUDE.md; any MEMORY.md; and anything in an agent's folder
+/// or an `.mcp.json`, which tell an agent what to run. Git's own files are the app's to judge
+/// (`repo_work::names_git`).
 ///
 /// Wider than [`kept_from_runs`], by design. Here a match only asks, under the run's `edit` rule
 /// instead of `driveEdits`; and the path is judged before the edit, when the project.md that
@@ -239,7 +285,10 @@ pub fn kept_from_agents(path: &str) -> bool {
         .first()
         .is_some_and(|first| first.eq_ignore_ascii_case(OTTERFLO_FOLDER));
     let memory = names.last().is_some_and(|name| is_memory_file_name(name));
-    own || is_team_instructions(path) || memory || in_agent_folder(path)
+    let servers = names
+        .last()
+        .is_some_and(|name| name.eq_ignore_ascii_case(".mcp.json"));
+    own || team_file_note(path).is_some() || memory || servers || in_agent_folder(path)
 }
 
 // --- Limits -----------------------------------------------------------------------------------
@@ -347,6 +396,32 @@ mod tests {
         assert!(!is_team_instructions("/AGENTS.md"));
         assert!(!is_team_instructions("/Marketing/Spring launch/AGENTS.md"));
         assert!(!is_team_instructions("/Marketing/CLAUDE.md"));
+        assert!(is_team_claude_md("/Marketing/CLAUDE.md"));
+        assert!(is_team_claude_md("/Marketing/claude.md"));
+        assert!(!is_team_claude_md("/CLAUDE.md"));
+        assert!(!is_team_claude_md("/Marketing/Spring launch/CLAUDE.md"));
+        assert_eq!(
+            team_file_note("/Marketing/AGENTS.md"),
+            Some(TEAM_INSTRUCTIONS_NOT_SAVED)
+        );
+        assert_eq!(
+            team_file_note("/Marketing/Claude.md"),
+            Some(TEAM_CLAUDE_MD_NOT_SAVED)
+        );
+        assert_eq!(team_file_note("/Marketing/README.md"), None);
+    }
+
+    #[test]
+    fn claude_codes_settings_and_servers_never_come_from_the_workspace() {
+        assert_eq!(hidden_for("claude-code"), [".claude", ".mcp.json"]);
+        assert!(hidden_for("opencode").is_empty());
+        let hidden = hidden_for("claude-code");
+        assert!(has_hidden_name(".claude/settings.json", hidden));
+        assert!(has_hidden_name("/Marketing/site/.mcp.json", hidden));
+        // Names compare exactly, as the workspace view compares them.
+        assert!(!has_hidden_name("/Marketing/.Claude/settings.json", hidden));
+        assert!(!has_hidden_name("/Marketing/.claude-notes.md", hidden));
+        assert!(!has_hidden_name("/Marketing/plan.md", hidden));
     }
 
     #[test]
@@ -475,12 +550,15 @@ mod tests {
             "/Development/.Claude/commands/ship.md",
             "/Marketing/.codex/config.toml",
             "/.otterflo/state.json",
+            "/Marketing/CLAUDE.md",
+            "/Marketing/.mcp.json",
         ] {
             assert!(kept_from_agents(path), "{path}");
         }
         for path in [
             "/Development/notes.md",
             "/Development/docs/AGENTS.md",
+            "/Development/docs/CLAUDE.md",
             "/Development/.github/workflows/ci.yml",
             "/Development/.otterflo/notes.md",
         ] {

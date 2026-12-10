@@ -1089,23 +1089,45 @@ async fn write_making_folders(view: &View, path: &str, data: &[u8]) -> Result<()
 /// (`apps/runner/src/workspace.rs`), and so do the API's file tools.
 #[tokio::test]
 async fn saves_back_as_the_shared_cases_say() {
+    shared_cases("opencode").await;
+}
+
+/// The same, from Claude Code, whose view hides `.claude` and `.mcp.json` as its copy in copy mode
+/// does (each case's `claudeCode`).
+#[tokio::test]
+async fn saves_back_as_the_shared_cases_say_for_claude_code() {
+    shared_cases("claude-code").await;
+}
+
+async fn shared_cases(harness: &str) {
     let file: serde_json::Value = serde_json::from_str(include_str!(
         "../../../otterflo-save-rules/testdata/save-rules.json"
     ))
     .unwrap();
     let cases = file["cases"].as_array().unwrap().clone();
+    let outcome = |case: &serde_json::Value| match &case["claudeCode"] {
+        claude if harness == "claude-code" && !claude.is_null() => claude.clone(),
+        _ => case["run"].clone(),
+    };
     let workspace = file["workspace"].as_object().unwrap().clone();
     let before = cases.clone();
-    let h = Harness::new(move |s| {
-        for (path, content) in &workspace {
-            s.file(path, content.as_str().unwrap().as_bytes());
-        }
-        for case in &before {
-            if let Some(content) = case["before"].as_str() {
-                s.file(case["path"].as_str().unwrap(), content.as_bytes());
+    let hide: Vec<String> = otterflo_save_rules::hidden_for(harness)
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    let h = Harness::with(
+        move |s| {
+            for (path, content) in &workspace {
+                s.file(path, content.as_str().unwrap().as_bytes());
             }
-        }
-    })
+            for case in &before {
+                if let Some(content) = case["before"].as_str() {
+                    s.file(case["path"].as_str().unwrap(), content.as_bytes());
+                }
+            }
+        },
+        move |c| c.hidden = hide,
+    )
     .await;
     for case in &cases {
         let path = case["path"].as_str().unwrap();
@@ -1144,7 +1166,7 @@ async fn saves_back_as_the_shared_cases_say() {
     let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
     for case in &cases {
         let path = case["path"].as_str().unwrap();
-        let run = &case["run"];
+        let run = &outcome(case);
         if case["viewRefusesTheWrite"] == true {
             assert!(stored(path).is_none(), "{path}");
         } else if let Some(why) = run["skipped"].as_str() {
@@ -1163,15 +1185,16 @@ async fn saves_back_as_the_shared_cases_say() {
             assert_eq!(stored(path), text(&case["before"]), "{path} kept");
         } else {
             assert_eq!(run["ignored"], true, "{path}");
-            assert!(stored(path).is_none(), "{path} never saved");
+            assert_eq!(stored(path), text(&case["before"]), "{path} never saved");
             assert!(!skipped.contains_key(path), "{path} not reported");
+            assert!(!listed(&result.deleted, path), "{path} not reported");
         }
     }
     // Nothing more than the cases say.
     let count = |key: &str| {
         cases
             .iter()
-            .filter(|case| !case["run"][key].is_null() && case["viewRefusesTheWrite"] != true)
+            .filter(|case| !outcome(case)[key].is_null() && case["viewRefusesTheWrite"] != true)
             .count()
     };
     assert_eq!(
