@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 otterflo-chunk = { path = "crates/otterflo-chunk" }
 otterflo-model-proxy = { path = "crates/otterflo-model-proxy" }
+otterflo-policy = { path = "crates/otterflo-policy" }
 otterflo-sync = { path = "crates/otterflo-sync" }
 
 # Chunking and hashing. Chunk boundaries are a wire format (chunker "v1"): the golden tests in
@@ -20,6 +21,8 @@ blake3 = "1.8.7"
 base64 = "0.23.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# The policy crate's file hashes on cards. The version sqlx already locks.
+sha2 = { version = "0.11.1", default-features = false }
 
 # Storage service
 anyhow = "1.0.104"

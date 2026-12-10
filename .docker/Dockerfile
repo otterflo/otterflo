@@ -84,6 +84,7 @@ RUN npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-n
  && npm cache clean --force
 COPY packages/typescript-config packages/typescript-config
 COPY packages/agent-registry packages/agent-registry
+COPY packages/policy packages/policy
 COPY packages/design/package.json packages/design/
 COPY packages/ui/package.json packages/ui/
 COPY apps/api/package.json apps/api/

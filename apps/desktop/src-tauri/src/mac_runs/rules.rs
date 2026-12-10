@@ -431,22 +431,6 @@ pub fn details(tool: &ToolRef, call: &Value, device: &str, agent: &str, place: E
     clip(&sentence, 240)
 }
 
-/// A card's input: strings cut to 2,000 characters, at most 100 items and 6 levels deep.
-pub fn safe_input(input: &Value) -> Value {
-    fn safe(value: &Value, depth: usize) -> Value {
-        if depth > 6 {
-            return Value::String("…".into());
-        }
-        match value {
-            Value::String(text) => Value::String(clip(text, 2_000)),
-            Value::Array(items) => Value::Array(items.iter().take(100).map(|item| safe(item, depth + 1)).collect()),
-            Value::Object(object) => Value::Object(object.iter().take(100).map(|(key, value)| (key.clone(), safe(value, depth + 1))).collect()),
-            other => other.clone(),
-        }
-    }
-    safe(input, 0)
-}
-
 /// The option of exactly that kind, or None: Antigravity's `allow_always` is remembered in the
 /// person's own `agy`, so it is never picked for `allow_once` (nor `reject_always`).
 pub fn pick_exact(options: &[Value], kind: &str) -> Option<String> {
@@ -611,7 +595,6 @@ mod tests {
         assert!(details(&push, &json!({ "rawInput": { "forced": true } }), "Alex’s Mac", "Claude Code", elsewhere).contains("rewrites it"));
         assert!(!details(&push, &json!({ "rawInput": { "forced": false } }), "Alex’s Mac", "Claude Code", elsewhere).contains("rewrites"));
         assert_eq!(first_path(&json!({ "rawInput": { "file_path": "/a/b.md" } })).as_deref(), Some("/a/b.md"));
-        assert_eq!(safe_input(&json!({ "text": "y".repeat(3000) }))["text"].as_str().unwrap().chars().count(), 2_000);
     }
 
     #[test]

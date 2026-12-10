@@ -1,0 +1,13 @@
+[package]
+name = "otterflo-policy"
+description = "What Otterflo keeps out of what agents send: secrets in tool inputs on approval cards and steps, and text shaped like an Anthropic credential"
+version.workspace = true
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+# A file's short hash on a card ("sha256 1a2b3c4d5e6f").
+sha2.workspace = true

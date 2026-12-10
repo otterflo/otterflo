@@ -1,0 +1,23 @@
+//! What Otterflo keeps out of what agents send, in Rust: tool inputs on approval cards and steps
+//! with secrets removed (`redact`), and text shaped like an Anthropic credential (`tokens`). The
+//! runner and the Mac app apply these rules; the product API and the built-in agent apply the
+//! same ones from `packages/policy`. The rules are written down in `packages/policy/README.md`,
+//! and both implementations pass every case in `packages/policy/cases`.
+
+mod base64;
+pub mod redact;
+pub mod text;
+pub mod tokens;
+
+#[cfg(test)]
+mod testing;
+
+pub use base64::{base64_size, loose_base64_bytes};
+pub use redact::{
+    MAX_INPUT_BYTES, MAX_INPUT_DEPTH, MAX_INPUT_ITEMS, MAX_INPUT_KEYS, REMOVED, SECRET_WORDS,
+    names_secret, redact_input,
+};
+pub use tokens::{
+    MAX_TOKEN_DEPTH, TOKEN_MASK, TOKEN_PREFIX, TokenFinding, holds_token, holds_token_bytes,
+    is_token_char, mask_tokens, mask_tokens_value, token_finding, value_holds_token,
+};

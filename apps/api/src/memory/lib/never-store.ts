@@ -2,7 +2,7 @@
 // person's add and loading. No password, key, token or credential is stored or loaded, and, as a
 // backstop for what Otterflo learns on its own, no health, money or HR details about people (the
 // extraction prompt's list is the rule). Framework-free.
-import { holdsAnthropicToken } from '../../machines/lib/anthropic-tokens.js';
+import { holdsAnthropicToken } from '@otterflo/policy';
 
 export type NeverStoreReason = 'secret' | 'category';
 

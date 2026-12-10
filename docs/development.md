@@ -530,6 +530,8 @@ src/users/
 - **In Docker** the `deps` service builds it before the app starts, and the `app` container's `design` process (`tsc --watch`, under pm2) rebuilds it on change. The API loads the new build when it restarts: `make restart` if a change to the API itself hasn't restarted it already.
 - Its tests use vitest (`*.test.ts`): `pnpm --filter @otterflo/design test`.
 
+`@otterflo/policy` (`packages/policy`) is what Otterflo keeps out of what agents send: a tool call's input as cards show and store it, secrets removed and at most 64 KiB, and text shaped like an Anthropic credential. Plain JavaScript with types, so the API and the built-in agent import it without a build. `crates/otterflo-policy` is the same rules in Rust, for the runner and the Mac app. Its README is the rule, and `packages/policy/cases` pins it: both languages' tests read those cases, so a change to a rule changes both implementations and the cases together.
+
 ### Tests
 
 - A unit test goes in a `__tests__` folder inside the folder that holds the file it tests, in every TypeScript app and package. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.

@@ -21,6 +21,9 @@ futures.workspace = true
 # The model proxy's rules (routes, request checks, headers, usage reading, pricing), shared with
 # Otterflo Cloud's model gateway.
 otterflo-model-proxy.workspace = true
+# What every card's input and step input keeps of a tool call (secrets removed, 64 KiB), and text
+# shaped like an Anthropic credential: the rules the API applies too (packages/policy).
+otterflo-policy.workspace = true
 redis.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true

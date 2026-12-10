@@ -10,7 +10,6 @@ use crate::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent}
 use crate::prices::{StepUsage, Usage, add_step_with, has_price_with};
 use crate::protocol::{Decision, RunContext};
 use crate::proxy::{Meter, Priced};
-use crate::titles::redact_input;
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use serde_json::json;
@@ -377,7 +376,7 @@ impl Segment {
                     "tool": request.tool,
                     "title": request.title,
                     "details": request.details,
-                    "input": redact_input(&request.input),
+                    "input": otterflo_policy::redact_input(&request.input),
                     "requestedFor": self.ctx.person.user_id,
                     "createdAt": now.to_rfc3339_opts(SecondsFormat::Millis, true),
                     "status": "pending",

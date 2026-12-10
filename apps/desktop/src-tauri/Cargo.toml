@@ -37,6 +37,9 @@ otterflo-hook = { path = "../hook" }
 otterflo-mcp = { path = "../mcp" }
 # The sync engine (crates/otterflo-sync), for workspace folders: the app runs their mirrors itself.
 otterflo-sync = { path = "../../../crates/otterflo-sync" }
+# What a card's input keeps of a tool call (secrets removed, 64 KiB, flagged when cut): the rule
+# the runner and the API apply too (crates/otterflo-policy, packages/policy).
+otterflo-policy = { path = "../../../crates/otterflo-policy" }
 anyhow = "=1.0.104"
 async-trait = "=0.1.92"
 base64 = "=0.23.1"

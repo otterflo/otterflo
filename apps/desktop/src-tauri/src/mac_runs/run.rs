@@ -1437,7 +1437,9 @@ impl Session {
                         Some(note) => format!("{} {}", rules::details(tool, call, &self.spec.device, self.spec.harness.name(), place), rules::clip(note, 400)),
                         None => rules::details(tool, call, &self.spec.device, self.spec.harness.name(), place),
                     },
-                    "input": rules::safe_input(call.get("rawInput").unwrap_or(&json!({}))),
+                    // Secrets removed and cut to a card's 64 KiB, flagged when cut, as every card's input is
+                    // (packages/policy/README.md).
+                    "input": otterflo_policy::redact_input(call.get("rawInput").unwrap_or(&Value::Null)),
                     "requestedFor": self.spec.person,
                     "createdAt": rfc3339_ms(now),
                     "status": "pending",
@@ -3079,6 +3081,38 @@ pub mod tests {
                 ("message.completed".to_string(), json!({ "text": "Switched to the blue logo." })),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn keeps_secrets_out_of_a_cards_input_and_flags_one_cut_to_64_kib() {
+        // A call to one of the person's own MCP servers holding a key: the Mac app's cards used to
+        // show and store every value as it came, cut to 2,000 characters and never flagged.
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let call = json!({ "toolCallId": "m1", "name": "mcp__linear__create_issue", "kind": "other", "title": "create_issue",
+            "rawInput": { "api_key": "lin_api_acme_1", "headers": { "Authorization": "Bearer acme" }, "title": "Fix the login page", "description": "x".repeat(70_000) } });
+        fake.send(json!({ "jsonrpc": "2.0", "id": 70, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": [{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }] } })).await;
+        let card = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some((_, data)) = events(&h.recorded).into_iter().find(|(kind, _)| kind == "approval.requested") {
+                    return data;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let input = &card["approval"]["input"];
+        assert_eq!(*input, Value::Object(otterflo_policy::redact_input(&call["rawInput"])));
+        assert_eq!((&input["api_key"], &input["headers"]["Authorization"]), (&json!("[removed]"), &json!("[removed]")));
+        assert_eq!((&input["title"], &input["inputTruncated"]), (&json!("Fix the login page"), &json!(true)));
+        assert!(input.to_string().len() <= otterflo_policy::MAX_INPUT_BYTES);
+        h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "allow_once", "message": "" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
     }
 
     #[tokio::test]

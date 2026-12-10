@@ -1,3 +1,5 @@
+import { MAX_INPUT_BYTES, redactInput } from '@otterflo/policy';
+import { expandCase, readCases } from '@otterflo/policy/cases';
 import { describe, expect, it } from 'vitest';
 import {
   MAX_VIEW_ROOTS,
@@ -17,6 +19,7 @@ import {
   cleanSummary,
   MAX_PLAN_ENTRIES,
   MAX_STEP_PATHS,
+  redactedEventData,
 } from '../run-event-data.js';
 
 const id = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
@@ -106,7 +109,7 @@ describe('run event data', () => {
     expect(storable(summary)).toBe(true);
   });
 
-  it("cleans an approval's input, keys too, and flags one too large to show", () => {
+  it("cleans an approval's input, keys too, and cuts one too large to show, flagged", () => {
     const approval = cleanApproval({
       id,
       tool: 'write_file',
@@ -117,10 +120,50 @@ describe('run event data', () => {
     expect(approval.input).toEqual({ path: '/General/a.md', content: ['xy', { deep: '\uFFFD' }] });
     // jsonb refuses the escapes JSON.stringify writes for these.
     expect(JSON.stringify(approval)).not.toMatch(/\\u0000|\\ud8/i);
+    // As much as fits in 64 KiB, marked so the card offers no Allow.
     expect(cleanApproval({ id, tool: 'write_file', input: { content: 'x'.repeat(70_000) } })!.input).toEqual({
-      note: 'The input was too large to show.',
+      content: `${'x'.repeat(65_497)}…`,
       inputTruncated: true,
     });
+  });
+
+  it("removes secrets from a runner's or the Mac app's card on its way in, which it once stored as they came", () => {
+    // A card for one of the person's own MCP tools, as the Mac app sent it before it removed any key.
+    const approval = cleanApproval({
+      id,
+      tool: 'create_issue',
+      title: 'Use create_issue',
+      source: 'worker',
+      input: { api_key: 'lin_api_acme_1', headers: { Authorization: 'Bearer acme', Accept: 'application/json' }, title: 'Fix the login page', description: 'y'.repeat(70_000) },
+    })!;
+    expect(approval.input).toMatchObject({
+      api_key: '[removed]',
+      headers: { Authorization: '[removed]', Accept: 'application/json' },
+      title: 'Fix the login page',
+      inputTruncated: true,
+    });
+    const description = approval.input.description as string;
+    expect(description.endsWith('…') && description.length > 60_000 && /^y+…$/.test(description)).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(approval.input))).toBeLessThanOrEqual(MAX_INPUT_BYTES);
+    // Whatever the source, and whatever shape: a list is kept as its value, none as {}.
+    expect(cleanApproval({ id, tool: 'x', source: 'mcp', input: [{ token: 't' }] })!.input).toEqual({ value: [{ token: '[removed]' }] });
+    expect(cleanApproval({ id, tool: 'x' })!.input).toEqual({});
+  });
+
+  // The rule every implementation follows (packages/policy/cases/redaction.json): what a runner, the
+  // Mac app or a person's own runner sends comes out of the API's ingest as the rule says.
+  it.each(readCases('redaction').cases.map((each) => [each.name, each] as const))('stores a card input as the shared case says: %s', (_name, each) => {
+    expect(cleanApproval({ id, tool: 'write_file', input: expandCase(each.input) })!.input).toEqual(expandCase(each.output));
+  });
+
+  it('redacts the tool input of an event it sets aside, and leaves other events as they came', () => {
+    const approval = { id, tool: 'shell', input: { command: 'deploy', apiKey: 'acme-key-1' } };
+    expect(redactedEventData('approval.requested', { approval })).toEqual({ approval: { ...approval, input: { command: 'deploy', apiKey: '[removed]' } } });
+    expect(redactedEventData('step.started', { stepId: 's1', input: { token: 't', path: '/a.md' } })).toEqual({ stepId: 's1', input: { token: '[removed]', path: '/a.md' } });
+    expect(redactedEventData('step.started', { stepId: 's1' })).toBeNull();
+    expect(redactedEventData('message.delta', { text: 'hi' })).toBeNull();
+    expect(redactedEventData('approval.requested', { approval: 'odd' })).toBeNull();
+    expect(redactInput(redactedEventData('step.started', { input: 'x'.repeat(70_000) })!.input)).toMatchObject({ inputTruncated: true });
   });
 
   it("reads the runner's message.delivered and nothing else (contracts/agent-runs.md, \"Messages while a run works\")", () => {

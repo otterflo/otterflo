@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto';
 import { createMcpToolName, type JsonRpcMessage, McpClient, type McpTransport, StreamableHttpTransport } from '@earendil-works/pi-mcp';
 import type { McpServerEntry, McpTransportFactory } from '@earendil-works/pi-coding-agent';
-import { safeText } from './text.js';
+import { safeText } from '@otterflo/policy';
 import { errorSummary } from './titles.js';
 
 /** An MCP server as session/new gives it (ACP's HTTP transport). */

@@ -2865,6 +2865,7 @@ dependencies = [
  "objc2-user-notifications",
  "otterflo-hook",
  "otterflo-mcp",
+ "otterflo-policy",
  "otterflo-sync",
  "reqwest",
  "security-framework",
@@ -2904,6 +2905,14 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "otterflo-policy"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.1",
 ]
 
 [[package]]

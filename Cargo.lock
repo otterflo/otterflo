@@ -1981,6 +1981,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "otterflo-policy"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "otterflo-runner"
 version = "0.0.1"
 dependencies = [
@@ -1995,6 +2003,7 @@ dependencies = [
  "dotenvy",
  "futures",
  "otterflo-model-proxy",
+ "otterflo-policy",
  "redis",
  "reqwest",
  "serde",
