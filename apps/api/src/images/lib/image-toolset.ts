@@ -160,6 +160,11 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       controller.abort();
     }, IMAGE_TIMEOUT_MS);
     const hangUp = () => controller.abort();
+    // The agent may have hung up already: then nothing is sent.
+    if (options.signal?.aborted) {
+      clearTimeout(timer);
+      return { kind: 'failed', message: 'The call stopped: the agent hung up.', chargeCents: 0, costCents: null, usage: null, canceled: true };
+    }
     options.signal?.addEventListener('abort', hangUp, { once: true });
     const charged = (usage: ImageUsage | null) => imageCharge(candidate.rates, { sent: true, refused: false, usage, worstCents });
     try {
