@@ -469,7 +469,7 @@ export class RunsService {
     // places it there (contracts/agent-runs.md, "Plan first").
     if (start.planFirst && planFirstRefusedAt(start.where)) throw invalid(PLAN_FIRST_NOT_HERE);
     // `auto` walks the person's run order (or the workspace's otterfloStarts); `cloud` is these runners (contracts/run-locations.md).
-    const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine });
+    const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine, planFirst: !!start.planFirst });
     const input: StartRunInput = { ...start, where: placed.where as RunWhere | null };
     // A run sent to a remote runner: only owners and admins may send one, and the runner must be
     // able to run it (contracts/remote-runners.md, "Where a run goes"). For a routine's firing, the
