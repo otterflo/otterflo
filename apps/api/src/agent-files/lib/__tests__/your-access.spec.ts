@@ -152,3 +152,17 @@ describe('fitLines', () => {
     expect(fitLines('head', ['- a', '- b'], 100)).toEqual(['- a', '- b']);
   });
 });
+
+describe('"Your access" for a run that plans first (contracts/agent-runs.md, "Plan first")', () => {
+  it('says nothing changes until the plan is approved, and shows the rules it works by then', () => {
+    // The files are written once, at the start: they carry the rules once the plan is approved, never the planning ones.
+    const text = renderYourAccess(facts({ rules: runRules('auto', {}), mode: 'auto', sandbox: true, planFirst: true }));
+    expect(text).toContain(
+      '- Plan first: nothing changes until your person approves your plan (propose_plan). The rules below are the ones you work by once they approve it.',
+    );
+    expect(text.indexOf('- Plan first:')).toBeLessThan(text.indexOf('- Rules:'));
+    const rules = text.split('\n').find((line) => line.startsWith('- Rules:'))!;
+    expect(rules).not.toMatch(/\boff\b.*(shell|edit|git_push)/);
+    expect(renderYourAccess(facts({ planFirst: false }))).not.toContain('Plan first');
+  });
+});

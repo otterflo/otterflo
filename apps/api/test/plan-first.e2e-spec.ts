@@ -164,6 +164,21 @@ describe('plan first (e2e)', () => {
     await alex.agent.post(`/v1/runs/${run.id}/stop`).expect(202);
   });
 
+  it("tells a planning run's agent files the rules it works by once its plan is approved, with a line saying changes wait", async () => {
+    // The files are written once, at the start: "Your access" must not say writing is off for the rest of the run.
+    const { run, context } = await startedRun(true);
+    const text = context.agentFiles.files[0].content as string;
+    expect(text).toContain(
+      '- Plan first: nothing changes until your person approves your plan (propose_plan). The rules below are the ones you work by once they approve it.\n',
+    );
+    expect(text).toMatch(/- Rules: reading runs, writing files runs/);
+    await alex.agent.post(`/v1/runs/${run.id}/stop`).expect(202);
+    // A run that doesn't plan first gets no such line.
+    const plain = await startedRun(false);
+    expect(plain.context.agentFiles.files[0].content).not.toContain('- Plan first:');
+    await alex.agent.post(`/v1/runs/${plain.run.id}/stop`).expect(202);
+  });
+
   it("plans first again in the task run a card's answer starts, when its run asked while it planned", async () => {
     const { run, client } = await startedRun(true);
     const asked = (await client.callTool({

@@ -151,7 +151,9 @@ export class AgentFilesService implements OnModuleInit {
       const taskFolder = folder ? { path: folder.path, rootId: folder.rootId } : null;
       const [narrowing, rules, generation] = await Promise.all([
         this.runStorage.narrowingFor(run, taskFolder ?? undefined),
-        this.runs.rulesFor(run),
+        // A run that plans first is told the rules it works by once its plan is approved: these files are written
+        // once, at its start, and must not tell it later that what it may do then is off (contracts/agent-runs.md, "Plan first").
+        this.runs.rulesOnceApproved(run),
         this.notifier.generation(run.workspaceId, run.startedBy),
       ]);
       const gathered = await this.facts.ofRun(person, { run, folder: taskFolder, narrowing, rules, remote: options.remote });

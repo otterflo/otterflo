@@ -1199,6 +1199,17 @@ export class RunsService {
     return run.planStatus === 'planning' ? planningRules(rules) : rules;
   }
 
+  /**
+   * The rules a run works by once any plan of its is approved (contracts/agent-runs.md, "Plan
+   * first"): for a run still planning, the rules it gets on approval, as what it is told about its
+   * access describes them; for any other run, its rules now.
+   */
+  rulesOnceApproved(
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
+  ): Promise<Record<string, ToolRuleValue>> {
+    return this.modeRulesFor(run);
+  }
+
   /** The rules a run follows once it isn't planning: its mode's, capped, kept to its scope. */
   private async modeRulesFor(
     run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },

@@ -6,6 +6,7 @@ import { dollars } from '../../spend/lib/budget-math.js';
 import { MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { BUTTON_TOOLS, ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
+import { PLAN_ACCESS_NOTE } from '../../plans/lib/plan-words.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 
 export const ACCESS_CHARS = 3_000;
@@ -48,6 +49,11 @@ export interface AccessFacts {
   cap: RunMode;
   /** A run in a sandbox: its agent's own tools (shell, edits, pushes, the web) have rules too. */
   sandbox: boolean;
+  /**
+   * The run plans first and its plan isn't approved yet (contracts/agent-runs.md, "Plan first"): `rules` are the
+   * ones once it is, and a line says nothing changes until then. Absent: it doesn't plan first.
+   */
+  planFirst?: boolean;
 }
 
 export { MODE_NAMES };
@@ -238,6 +244,7 @@ export function renderYourAccess(facts: AccessFacts): string {
     pluginsLine(facts),
     secretsLine(facts),
     budgetsLine(facts),
+    facts.planFirst ? PLAN_ACCESS_NOTE : null,
     rulesSentence(facts),
   ].filter((line): line is string => !!line);
   return [head, '', ...fitLines(head, lines)].join('\n');
