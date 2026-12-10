@@ -33,8 +33,9 @@ const PI_AGENT_DIR: &str = "/etc/otterflo/pi";
 /// Where `otterflo-fuse` is built inside a coding agent's template, then removed.
 const FUSE_BUILD_DIR: &str = "/opt/otterflo-fuse-build";
 /// The crates `otterflo-fuse` is built from, copied into its build folder.
-const FUSE_CRATES: [&str; 3] = [
+const FUSE_CRATES: [&str; 4] = [
     "crates/otterflo-chunk",
+    "crates/otterflo-save-rules",
     "crates/otterflo-sync",
     "crates/otterflo-fuse",
 ];
@@ -183,8 +184,8 @@ fn workspace_view() -> Vec<Step> {
             dest: into(source),
         });
     }
-    // A workspace of just the three crates: no `--locked`, as Cargo drops the other crates'
-    // packages from the lockfile; the ones kept stay at their locked versions.
+    // A workspace of just these crates: no `--locked`, as Cargo drops the other crates' packages
+    // from the lockfile; the ones kept stay at their locked versions.
     let members = FUSE_CRATES
         .iter()
         .map(|krate| format!("\"{krate}\""))

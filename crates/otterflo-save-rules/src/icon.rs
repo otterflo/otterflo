@@ -1,7 +1,8 @@
 //! Agents never set icons (`contracts/icons-and-design-links.md`, "Agents"): when a run's
 //! save-back writes a task file or `project.md` whose `icon:` line differs from the version it
 //! replaces, the line is put back as it was, or dropped when there was none. Only that line
-//! changes. The API's MCP file tools do the same (`apps/api/src/item-icons/lib/keep-icon.ts`).
+//! changes. The runner's copy mode and the workspace view's save-back both do it here; the API's
+//! MCP file tools do the same (`apps/api/src/item-icons/lib/keep-icon.ts`).
 
 /// Whether a workspace path holds an `icon:` line that is people's: a `.md` file directly in a
 /// `tasks` folder inside a team folder, or a `project.md`.

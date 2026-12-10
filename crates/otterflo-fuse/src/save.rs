@@ -7,13 +7,23 @@
 //! - A new file is committed into its folder, made if the draft made it. A name someone took
 //!   meanwhile is a conflict.
 //! - Deleted files are reported, at every save-back, and kept.
+//!
+//! What a run may save is `otterflo-save-rules`' (`crates/otterflo-save-rules`), the same as the
+//! runner's copy mode, with the same words: a new file goes inside a team folder storage has; a
+//! team's AGENTS.md, what Otterflo remembers, and a new project.md beside a MEMORY.md stay as
+//! storage has them, said why; and an `icon:` line is kept as people set it, said in `notes`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use otterflo_chunk::Hash;
+use otterflo_save_rules::{
+    Budget, icon, kept_from_runs, larger_than, new_project_file_note, placement_refusal,
+};
 use otterflo_sync::{Node, SaveContent, SaveOutcome, SaveTarget, SyncError};
 use serde::Serialize;
 
+use crate::error::ViewError;
 use crate::view::{Ino, Kind, Origin, ROOT_INO, Remote, Tree, View};
 
 /// What a save-back would do to one file.
@@ -53,6 +63,8 @@ pub struct SaveResult {
     pub conflicts: Vec<(String, String)>,
     /// Not saved, with the reason.
     pub skipped: Vec<(String, String)>,
+    /// What the run's summary says about the save, such as an icon line kept as people set it.
+    pub notes: Vec<String>,
     /// Set when save-back stopped early (storage out of reach): the rest is what it did first.
     pub error: Option<String>,
 }
@@ -81,6 +93,29 @@ struct Plan {
     created: Vec<Planned>,
     deleted: Vec<(String, String)>,
     skipped: Vec<(String, String)>,
+    /// Changes in place to files only Otterflo's own tools change, with why they aren't saved:
+    /// said unless the draft holds what storage has.
+    kept: Vec<(Planned, String)>,
+}
+
+/// Which change a planned file is.
+enum Class {
+    /// The next version of the storage file at its place.
+    InPlace,
+    /// The next version of a storage file renamed only in letter case.
+    CaseRename,
+    /// A new file, or a storage file moved to a new place.
+    New,
+}
+
+/// What a file is saved as when its `icon:` line is kept: the kept bytes, in a file of the
+/// draft's own, removed once saved.
+struct KeptIcon(PathBuf);
+
+impl Drop for KeptIcon {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Why a file wasn't saved, or that save-back must stop.
@@ -113,7 +148,11 @@ impl View {
             created: Vec::new(),
             deleted: Vec::new(),
             skipped: Vec::new(),
+            kept: Vec::new(),
         };
+        // Whether a folder holds a project.md, in storage or the draft: its MEMORY.md is then a
+        // project's memory.
+        let holds_project = |folder: &str| holds(&tree, folder, "project.md", false);
         let mut renamed_in_case = HashSet::new();
         for &ino in &tree.touched {
             let Some(inode) = tree.inodes.get(&ino) else {
@@ -165,15 +204,15 @@ impl View {
                 size,
             };
             let home = inode.home.clone();
-            if let Some(base) = &inode.replaces {
+            let class = if let Some(base) = &inode.replaces {
                 item.base = Some((**base).clone());
-                plan.changed.push(item);
+                Class::InPlace
             } else if inode.origin == Origin::Storage && inode.in_home() {
                 if clean {
                     continue;
                 }
                 item.base = inode.remote.clone();
-                plan.changed.push(item);
+                Class::InPlace
             } else if inode.origin == Origin::Storage
                 && let Some((home_parent, home_name)) = home
                 && home_parent == inode.parent
@@ -184,10 +223,38 @@ impl View {
                 if clean {
                     item.size = 0;
                 }
-                renamed_in_case.insert(ino);
-                plan.changed.push(item);
+                Class::CaseRename
             } else {
-                plan.created.push(item);
+                Class::New
+            };
+            // A team's AGENTS.md and what Otterflo remembers stay as storage has them. A file
+            // renamed in case is said at both names, its old one as deleted files are (below).
+            if let Some(note) = kept_from_runs(&item.path, holds_project) {
+                match class {
+                    Class::InPlace => plan.kept.push((item, note)),
+                    Class::CaseRename | Class::New => plan.skipped.push((item.path, note)),
+                }
+                continue;
+            }
+            // A new file goes inside a team folder storage has, and is no project.md that would
+            // make a MEMORY.md storage has a project's.
+            if let Class::New = class {
+                let memory_beside = holds(&tree, parent_path(&item.path), "MEMORY.md", true);
+                let refusal = placement_refusal(&item.path, team_in_storage(&tree, &item.path))
+                    .map(str::to_string)
+                    .or_else(|| new_project_file_note(&item.path, memory_beside));
+                if let Some(why) = refusal {
+                    plan.skipped.push((item.path, why));
+                    continue;
+                }
+            }
+            match class {
+                Class::InPlace => plan.changed.push(item),
+                Class::CaseRename => {
+                    renamed_in_case.insert(ino);
+                    plan.changed.push(item);
+                }
+                Class::New => plan.created.push(item),
             }
         }
         for &dir in &tree.with_whiteouts {
@@ -210,8 +277,13 @@ impl View {
                     continue;
                 }
                 let path = join(&folder, name);
-                if !self.excluded(&path) {
-                    plan.deleted.push((path, whiteout.remote.id.clone()));
+                if self.excluded(&path) {
+                    continue;
+                }
+                // Reported, and kept; one only Otterflo's own tools change says why instead.
+                match kept_from_runs(&path, holds_project) {
+                    Some(note) => plan.skipped.push((path, note)),
+                    None => plan.deleted.push((path, whiteout.remote.id.clone())),
                 }
             }
         }
@@ -278,38 +350,24 @@ impl View {
             skipped: plan.skipped,
             ..SaveResult::default()
         };
-        let (mut count, mut bytes) = (0usize, 0u64);
+        for (item, note) in plan.kept {
+            if !self.same_as_base(&item).await {
+                result.skipped.push((item.path, note));
+            }
+        }
+        let mut budget = Budget::new(limits);
         let mut fits = |item: &Planned, skipped: &mut Vec<(String, String)>| {
             if item.size > limits.max_file_bytes {
-                skipped.push((
-                    item.path.clone(),
-                    format!("Larger than {}.", format_bytes(limits.max_file_bytes)),
-                ));
+                skipped.push((item.path.clone(), larger_than(limits.max_file_bytes)));
                 return false;
             }
-            if count >= limits.max_files {
-                skipped.push((
-                    item.path.clone(),
-                    format!(
-                        "Over the run's limit of {} files saved back.",
-                        thousands(limits.max_files)
-                    ),
-                ));
-                return false;
+            match budget.take(item.size) {
+                Ok(()) => true,
+                Err(why) => {
+                    skipped.push((item.path.clone(), why));
+                    false
+                }
             }
-            if bytes + item.size > limits.max_bytes {
-                skipped.push((
-                    item.path.clone(),
-                    format!(
-                        "Over the run's limit of {} saved back.",
-                        format_bytes(limits.max_bytes)
-                    ),
-                ));
-                return false;
-            }
-            count += 1;
-            bytes += item.size;
-            true
         };
         let to_change: Vec<Planned> = plan
             .changed
@@ -322,9 +380,16 @@ impl View {
             .filter(|item| fits(item, &mut result.skipped))
             .collect();
 
+        // Task files and project.md whose `icon:` line the agent changed: put back.
+        let mut icons_kept: Vec<String> = Vec::new();
         for item in &to_change {
             match self.save_changed(item).await {
-                Ok(()) => result.saved.push(item.path.clone()),
+                Ok(kept) => {
+                    if kept {
+                        icons_kept.push(item.path.clone());
+                    }
+                    result.saved.push(item.path.clone());
+                }
                 Err(Failure::Conflict(why)) => result.conflicts.push((item.path.clone(), why)),
                 Err(Failure::Skipped(why)) => result.skipped.push((item.path.clone(), why)),
                 Err(Failure::Fatal(why)) => {
@@ -336,7 +401,12 @@ impl View {
         if result.error.is_none() {
             for item in &to_create {
                 match self.save_created(item).await {
-                    Ok(()) => result.created.push(item.path.clone()),
+                    Ok(kept) => {
+                        if kept {
+                            icons_kept.push(item.path.clone());
+                        }
+                        result.created.push(item.path.clone());
+                    }
                     Err(Failure::Conflict(why)) => result.conflicts.push((item.path.clone(), why)),
                     Err(Failure::Skipped(why)) => result.skipped.push((item.path.clone(), why)),
                     Err(Failure::Fatal(why)) => {
@@ -346,6 +416,9 @@ impl View {
                 }
             }
         }
+        if !icons_kept.is_empty() {
+            result.notes.push(icon::kept_note(&icons_kept));
+        }
         // Storage keeps deleted files, and every save-back reports them again, as a session's
         // runs do (`contracts/agent-runs.md`, "Sessions").
         result.deleted = plan.deleted.into_iter().map(|(path, _)| path).collect();
@@ -354,7 +427,8 @@ impl View {
         result
     }
 
-    async fn save_changed(&self, item: &Planned) -> Result<(), Failure> {
+    /// Saves a change against its base version. Ok(true): its icon line was kept.
+    async fn save_changed(&self, item: &Planned) -> Result<bool, Failure> {
         let base = item
             .base
             .clone()
@@ -364,9 +438,14 @@ impl View {
             base_version: base.version.unwrap_or(1),
             base_hash: base.hash.map(|h| h.to_hex()),
         };
+        let kept = self.icon_kept(item, Some(&base)).await?;
+        let content = match &kept {
+            Some(KeptIcon(file)) => SaveContent::File(file),
+            None => content_of(&item.content),
+        };
         let outcome = self
             .engine
-            .save_file(target, &item.name, content_of(&item.content))
+            .save_file(target, &item.name, content)
             .await
             .map_err(failure_of)?;
         match outcome {
@@ -399,24 +478,30 @@ impl View {
                 }
             }
         }
-        Ok(())
+        Ok(kept.is_some())
     }
 
-    async fn save_created(&self, item: &Planned) -> Result<(), Failure> {
+    /// Saves a new file into its folder. Ok(true): an icon line it brought was dropped.
+    async fn save_created(&self, item: &Planned) -> Result<bool, Failure> {
         let parent_id = self.folder_id(item.parent).await?;
         let target = SaveTarget::New {
             parent_id,
             name: item.name.clone(),
         };
+        let kept = self.icon_kept(item, None).await?;
+        let content = match &kept {
+            Some(KeptIcon(file)) => SaveContent::File(file),
+            None => content_of(&item.content),
+        };
         let outcome = self
             .engine
-            .save_file(target, &item.name, content_of(&item.content))
+            .save_file(target, &item.name, content)
             .await
             .map_err(failure_of)?;
         match outcome {
             SaveOutcome::Saved(node) => {
                 self.saved(item, Remote::from_node(&node), true);
-                Ok(())
+                Ok(kept.is_some())
             }
             SaveOutcome::NameTaken => {
                 if self.taken_in_another_case(item) {
@@ -435,6 +520,73 @@ impl View {
             SaveOutcome::Unchanged | SaveOutcome::Conflict { .. } => Err(Failure::Skipped(
                 "Storage answered as if it were an existing file.".into(),
             )),
+        }
+    }
+
+    /// Whether a planned change holds what its base version holds.
+    async fn same_as_base(&self, item: &Planned) -> bool {
+        let Some(base) = &item.base else {
+            return false;
+        };
+        let Some(base_hash) = base.hash else {
+            return false;
+        };
+        match &item.content {
+            Content::Remote(remote) => remote.hash == Some(base_hash),
+            Content::Draft { object, .. } => {
+                item.size == base.size
+                    && item.size <= self.config.limits.save.max_file_bytes
+                    && tokio::fs::read(object)
+                        .await
+                        .is_ok_and(|bytes| Hash::of(&bytes) == base_hash)
+            }
+        }
+    }
+
+    /// A task file's or project.md's content with the `icon:` line of `previous` (None: a new
+    /// file, which had none) put back, in a file of its own, when its line differs
+    /// (`otterflo_save_rules::icon`). None: it is saved as it is.
+    async fn icon_kept(
+        &self,
+        item: &Planned,
+        previous: Option<&Remote>,
+    ) -> Result<Option<KeptIcon>, Failure> {
+        if !icon::holds_icon_line(&item.path) {
+            return Ok(None);
+        }
+        let next = match &item.content {
+            Content::Draft { object, .. } => tokio::fs::read(object).await.map_err(|err| {
+                Failure::Skipped(format!("It could not be read in the draft: {err}"))
+            })?,
+            Content::Remote(remote) => self.stored(remote).await?,
+        };
+        let before = match previous {
+            Some(remote) => Some(self.stored(remote).await?),
+            None => None,
+        };
+        let Some(kept) = icon::keep_icon(before.as_deref(), &next) else {
+            return Ok(None);
+        };
+        let file = KeptIcon(
+            self.objects
+                .join(format!("icon-{}", uuid::Uuid::new_v4().simple())),
+        );
+        tokio::fs::write(&file.0, kept)
+            .await
+            .map_err(|err| Failure::Skipped(format!("Its icon line could not be kept: {err}")))?;
+        Ok(Some(file))
+    }
+
+    /// A version storage has, whole.
+    async fn stored(&self, remote: &Remote) -> Result<Vec<u8>, Failure> {
+        match self
+            .reader
+            .read(&remote.file_ref(), 0, remote.size as usize)
+            .await
+        {
+            Ok(bytes) => Ok(bytes.to_vec()),
+            Err(ViewError::Io(why)) => Err(Failure::Fatal(why)),
+            Err(err) => Err(Failure::Skipped(err.to_string())),
         }
     }
 
@@ -478,13 +630,14 @@ impl View {
             };
             match found {
                 Some(id) => (id, chain),
+                // `placement_refusal` kept these out already.
                 None if chain.is_empty() => {
-                    return Err(Failure::Skipped("Files go inside a team folder.".into()));
+                    return Err(Failure::Skipped(
+                        otterflo_save_rules::FILES_GO_IN_A_TEAM.into(),
+                    ));
                 }
                 None => {
-                    return Err(Failure::Skipped(
-                        "A run can not create new team folders.".into(),
-                    ));
+                    return Err(Failure::Skipped(otterflo_save_rules::NO_NEW_TEAMS.into()));
                 }
             }
         };
@@ -629,9 +782,19 @@ impl View {
         done
     }
 
-    /// Every draft, as `discard` drops them.
+    /// Every draft, as `discard` drops them: those a save-back would save, and those it would
+    /// keep out.
     pub fn discard_all(&self) -> Vec<String> {
-        let paths: Vec<String> = self.changes().into_iter().map(|c| c.path).collect();
+        let plan = self.plan();
+        let paths: Vec<String> = plan
+            .changed
+            .into_iter()
+            .chain(plan.created)
+            .chain(plan.kept.into_iter().map(|(item, _)| item))
+            .map(|item| item.path)
+            .chain(plan.deleted.into_iter().map(|(path, _)| path))
+            .chain(plan.skipped.into_iter().map(|(path, _)| path))
+            .collect();
         self.discard(&paths)
     }
 }
@@ -659,6 +822,42 @@ fn settle(tree: &mut Tree, ino: Ino) {
     if clean {
         tree.touched.remove(&ino);
     }
+}
+
+/// Whether the folder at a view path holds a file named `name`, in any letter case: in the draft
+/// or in storage, or with `in_storage`, in storage only (one the draft deleted, moved away or put
+/// something else in place of still counts).
+fn holds(tree: &Tree, folder: &str, name: &str, in_storage: bool) -> bool {
+    let Some(dir) = find(tree, folder)
+        .and_then(|ino| tree.inodes.get(&ino))
+        .and_then(|inode| inode.dir.as_ref())
+    else {
+        return false;
+    };
+    let stored = dir
+        .whiteouts
+        .iter()
+        .any(|(entry, whiteout)| whiteout.kind == Kind::File && entry.eq_ignore_ascii_case(name));
+    stored
+        || dir.children.iter().any(|(entry, ino)| {
+            entry.eq_ignore_ascii_case(name)
+                && tree.inodes.get(ino).is_some_and(|inode| {
+                    inode.kind == Kind::File
+                        && (!in_storage
+                            || inode.replaces.is_some()
+                            || (inode.origin == Origin::Storage && inode.in_home()))
+                })
+        })
+}
+
+/// Whether storage has the team folder a view path is in: its first folder.
+fn team_in_storage(tree: &Tree, path: &str) -> bool {
+    let Some(team) = path.split('/').find(|name| !name.is_empty()) else {
+        return false;
+    };
+    find(tree, &format!("/{team}"))
+        .and_then(|ino| tree.inodes.get(&ino))
+        .is_some_and(|inode| inode.kind == Kind::Dir && inode.origin == Origin::Storage)
 }
 
 fn find(tree: &Tree, path: &str) -> Option<Ino> {
@@ -689,38 +888,12 @@ fn parent_path(path: &str) -> &str {
     path.rsplit_once('/').map(|(f, _)| f).unwrap_or("")
 }
 
-fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.1} GiB", bytes as f64 / 1024.0 / 1024.0 / 1024.0)
-    } else if bytes >= 1024 * 1024 {
-        format!("{} MiB", (bytes as f64 / 1024.0 / 1024.0).round())
-    } else {
-        format!("{} KiB", (bytes as f64 / 1024.0).round())
-    }
-}
-
-/// 10000 as "10,000".
-fn thousands(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn sizes_and_counts_read_as_the_runner_writes_them() {
-        assert_eq!(format_bytes(100 * 1024 * 1024), "100 MiB");
-        assert_eq!(format_bytes(500 * 1024 * 1024), "500 MiB");
-        assert_eq!(thousands(10_000), "10,000");
+    fn joins_names_onto_folders() {
         assert_eq!(join("/", "a"), "/a");
         assert_eq!(join("/A", "b"), "/A/b");
     }

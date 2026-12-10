@@ -1,0 +1,15 @@
+[package]
+name = "otterflo-save-rules"
+description = "What an agent's run may save into an Otterflo workspace: the names never saved, the files only Otterflo's own tools change, the icon line people set, and the limits"
+version.workspace = true
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# No dependencies: the runner, the workspace view (crates/otterflo-fuse) and the desktop app,
+# which is a Cargo workspace of its own, all build it.
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true

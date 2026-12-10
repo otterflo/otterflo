@@ -2865,6 +2865,7 @@ dependencies = [
  "objc2-user-notifications",
  "otterflo-hook",
  "otterflo-mcp",
+ "otterflo-save-rules",
  "otterflo-sync",
  "reqwest",
  "security-framework",
@@ -2905,6 +2906,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "otterflo-save-rules"
+version = "0.0.1"
 
 [[package]]
 name = "otterflo-sync"

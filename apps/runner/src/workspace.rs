@@ -3,16 +3,24 @@
 //! saved meanwhile comes back as a conflict instead of being overwritten. Save-back keeps the
 //! snapshot up to date with what it saved, so a session's next run (`sessions.rs`) refreshes
 //! from there.
+//!
+//! What a run may save is `otterflo-save-rules`' (`crates/otterflo-save-rules`), which the
+//! workspace view's save-back (`crates/otterflo-fuse`) and the desktop app share.
 
 use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::storage::{StorageClient, StorageError};
 use futures::StreamExt;
+use otterflo_save_rules::{
+    Budget, NAME_NOT_ALLOWED, SAVE_LIMITS, SaveLimits, icon, is_valid_name, kept_from_runs,
+    larger_than, new_project_file_note, placement_refusal,
+};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Folder and file names never saved back from a sandbox.
-pub const DEFAULT_EXCLUDE: [&str; 5] =
-    [".git", "node_modules", ".venv", "__pycache__", ".DS_Store"];
+pub use otterflo_save_rules::NEVER_SAVED as DEFAULT_EXCLUDE;
+pub(crate) use otterflo_save_rules::format_bytes;
+pub use otterflo_save_rules::{OUTSIDE_SCOPE, SHARED_FILE, TEAM_INSTRUCTIONS_NOT_SAVED};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -28,13 +36,25 @@ pub struct Limits {
     pub max_save_bytes: u64,
 }
 
+/// What a run copies in, and the limits it saves back within (`otterflo_save_rules::SAVE_LIMITS`).
 pub const DEFAULT_LIMITS: Limits = Limits {
     max_files: 10_000,
     max_bytes: 500 * 1024 * 1024,
-    max_file_bytes: 100 * 1024 * 1024,
-    max_save_files: 10_000,
-    max_save_bytes: 500 * 1024 * 1024,
+    max_file_bytes: SAVE_LIMITS.max_file_bytes,
+    max_save_files: SAVE_LIMITS.max_files,
+    max_save_bytes: SAVE_LIMITS.max_bytes,
 };
+
+impl Limits {
+    /// The save-back's part.
+    fn save(&self) -> SaveLimits {
+        SaveLimits {
+            max_files: self.max_save_files,
+            max_bytes: self.max_save_bytes,
+            max_file_bytes: self.max_file_bytes,
+        }
+    }
+}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SnapshotFile {
@@ -72,28 +92,10 @@ pub struct Snapshot {
     pub scope: Option<crate::protocol::HelperScope>,
 }
 
-/// Why save-back doesn't save a helper's change outside its scope (contracts/agent-swarms.md,
-/// "Scope"; contracts/workspace-view.md, "Write scope").
-pub const OUTSIDE_SCOPE: &str = "outside this helper's scope";
-/// Why it doesn't save a helper's change to a file it shares with other helpers: those change
-/// only through `write_file` with `baseVersion`.
-pub const SHARED_FILE: &str =
-    "shared with other helpers: change it with write_file and baseVersion";
-
-/// Whether a helper may save `path` (a workspace path) from its sandbox: at or inside one of its
-/// `write` paths, compared as the workspace compares names. Otherwise why not.
+/// Whether a helper may save `path` (a workspace path) from its sandbox
+/// (`otterflo_save_rules::scope_refusal`). Otherwise why not.
 pub fn scope_refusal(scope: &crate::protocol::HelperScope, path: &str) -> Option<&'static str> {
-    let at_or_in = |root: &str| {
-        let root = root.trim_end_matches('/');
-        root.is_empty() || same_path(path, root) || is_inside(path, root)
-    };
-    if scope.write.iter().any(|root| at_or_in(root)) {
-        return None;
-    }
-    if scope.shared.iter().any(|root| at_or_in(root)) {
-        return Some(SHARED_FILE);
-    }
-    Some(OUTSIDE_SCOPE)
+    otterflo_save_rules::scope_refusal(&scope.write, &scope.shared, path)
 }
 
 /// Whether `relative` is a repo checkout's folder or inside one.
@@ -113,7 +115,8 @@ pub struct SaveResult {
     pub conflicts: Vec<(String, String)>,
     /// Files that could not be saved, with the reason.
     pub skipped: Vec<(String, String)>,
-    /// What the run's summary says about the save, such as an icon line kept (icon_line.rs).
+    /// What the run's summary says about the save, such as an icon line kept
+    /// (`otterflo_save_rules::icon`).
     pub notes: Vec<String>,
     /// Files storage refused to save because the token can't write there (`403 forbidden`),
     /// such as a run's after it used its person's own account: in `skipped` too, with storage's
@@ -169,16 +172,6 @@ pub(crate) fn relative_to(path: &str, folder: &str) -> String {
     }
 }
 
-/// 1 to 255 bytes, without `/` or NUL, and not `.` or `..`.
-fn is_valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.contains('/')
-        && !name.contains('\0')
-        && name.len() <= 255
-}
-
 fn dirname(relative: &str) -> &str {
     relative
         .rsplit_once('/')
@@ -191,16 +184,6 @@ fn basename(relative: &str) -> &str {
         .rsplit_once('/')
         .map(|(_, tail)| tail)
         .unwrap_or(relative)
-}
-
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.1} GiB", bytes as f64 / 1024.0 / 1024.0 / 1024.0)
-    } else if bytes >= 1024 * 1024 {
-        format!("{} MiB", (bytes as f64 / 1024.0 / 1024.0).round())
-    } else {
-        format!("{} KiB", (bytes as f64 / 1024.0).round())
-    }
 }
 
 /// The media type for a new file, from its extension, or from whether it looks like text.
@@ -638,14 +621,15 @@ fn ensure_folder<'a>(
         if let Some(known) = snapshot.folders.get(relative) {
             return Ok(known.clone());
         }
+        // `placement_refusal` kept these out already.
         if relative.is_empty() {
-            return Err(Failure::Skipped("Files go inside a team folder.".into()));
+            return Err(Failure::Skipped(
+                otterflo_save_rules::FILES_GO_IN_A_TEAM.into(),
+            ));
         }
         let parent = dirname(relative).to_string();
         if parent.is_empty() && snapshot.folder == "/" {
-            return Err(Failure::Skipped(
-                "A run can not create new team folders.".into(),
-            ));
+            return Err(Failure::Skipped(otterflo_save_rules::NO_NEW_TEAMS.into()));
         }
         let parent_id = ensure_folder(storage, snapshot, &parent, retry).await?;
         let name = basename(relative);
@@ -813,18 +797,14 @@ pub async fn save_back(
         }
         // A team folder's own AGENTS.md is its instructions, and a memory file is what Otterflo
         // remembers: never saved from a run.
-        let memory_note = memory_file_note(&path_of(relative), holds_project);
-        if is_team_instructions(&path_of(relative)) || memory_note.is_some() {
+        if let Some(note) = kept_from_runs(&path_of(relative), holds_project) {
             if let Some(own) = own {
                 matched.insert(relative.clone());
                 if sha.as_deref() == Some(own.sha256.as_str()) {
                     continue;
                 }
             }
-            result.skipped.push((
-                path_of(relative),
-                memory_note.unwrap_or_else(|| TEAM_INSTRUCTIONS_NOT_SAVED.into()),
-            ));
+            result.skipped.push((path_of(relative), note));
             continue;
         }
         let mut key = snapshot
@@ -851,10 +831,9 @@ pub async fn save_back(
         };
         if *size > limits.max_file_bytes {
             if before.is_none_or(|b| &b.sha256 != sha) {
-                result.skipped.push((
-                    path_of(relative),
-                    format!("Larger than {}.", format_bytes(limits.max_file_bytes)),
-                ));
+                result
+                    .skipped
+                    .push((path_of(relative), larger_than(limits.max_file_bytes)));
             }
             continue;
         }
@@ -880,20 +859,50 @@ pub async fn save_back(
         added_lower.insert(lower);
         added.push((relative.clone(), *size));
     }
-    let (kept, removed): (Vec<String>, Vec<String>) = snapshot
+    // Deleted files are reported, and kept; one only Otterflo's own tools change says why instead.
+    let mut removed: Vec<String> = Vec::new();
+    for relative in snapshot
         .files
         .keys()
         .filter(|r| !matched.contains(*r) && !current.contains_key(*r) && !excluded(r))
-        .cloned()
-        .partition(|relative| {
-            is_team_instructions(&path_of(relative))
-                || memory_file_note(&path_of(relative), holds_project).is_some()
-        });
-    for relative in kept {
-        let note = memory_file_note(&path_of(&relative), holds_project)
-            .unwrap_or_else(|| TEAM_INSTRUCTIONS_NOT_SAVED.into());
-        result.skipped.push((path_of(&relative), note));
+    {
+        match kept_from_runs(&path_of(relative), holds_project) {
+            Some(note) => result.skipped.push((path_of(relative), note)),
+            None => removed.push(relative.clone()),
+        }
     }
+
+    // What a new file may be: its names ones storage holds, inside a team folder the workspace
+    // has, and no project.md that would make a MEMORY.md the workspace has a project's.
+    let memory_files: HashSet<String> = snapshot
+        .files
+        .keys()
+        .filter(|relative| otterflo_save_rules::is_memory_file_name(basename(relative)))
+        .map(|relative| path_of(relative).to_lowercase())
+        .collect();
+    added.retain(|(relative, _)| {
+        let path = path_of(relative);
+        let team_exists = folder != "/"
+            || snapshot
+                .folders
+                .contains_key(relative.split('/').next().unwrap_or_default());
+        let memory_beside =
+            memory_files.contains(&format!("{}/memory.md", dirname(&path).to_lowercase()));
+        let refusal = if relative.split('/').any(|name| !is_valid_name(name)) {
+            Some(NAME_NOT_ALLOWED.to_string())
+        } else if let Some(why) = placement_refusal(&path, team_exists) {
+            Some(why.to_string())
+        } else {
+            new_project_file_note(&path, memory_beside)
+        };
+        match refusal {
+            None => true,
+            Some(why) => {
+                result.skipped.push((path, why));
+                false
+            }
+        }
+    });
 
     // A helper saves only what is in its scope; the rest is reported and stays in its sandbox.
     if let Some(scope) = &snapshot.scope {
@@ -920,43 +929,20 @@ pub async fn save_back(
     }
 
     // The run's limits: changed files first, then new ones, each in path order.
-    let (mut count, mut bytes) = (0usize, 0u64);
-    let mut fits = |relative: &str, size: u64, skipped: &mut Vec<(String, String)>| {
-        if count >= limits.max_save_files {
-            skipped.push((
-                path_of(relative),
-                format!(
-                    "Over the run's limit of {} files saved back.",
-                    thousands(limits.max_save_files)
-                ),
-            ));
-            return false;
-        }
-        if bytes + size > limits.max_save_bytes {
-            skipped.push((
-                path_of(relative),
-                format!(
-                    "Over the run's limit of {} saved back.",
-                    format_bytes(limits.max_save_bytes)
-                ),
-            ));
-            return false;
-        }
-        count += 1;
-        bytes += size;
-        true
-    };
+    let mut budget = Budget::new(limits.save());
     let mut to_change = Vec::new();
     for item in changed {
         let size = if item.content { item.size } else { 0 };
-        if fits(&item.relative, size, &mut result.skipped) {
-            to_change.push(item);
+        match budget.take(size) {
+            Ok(()) => to_change.push(item),
+            Err(why) => result.skipped.push((path_of(&item.relative), why)),
         }
     }
     let mut to_add = Vec::new();
     for (relative, size) in added {
-        if fits(&relative, size, &mut result.skipped) {
-            to_add.push(relative);
+        match budget.take(size) {
+            Ok(()) => to_add.push(relative),
+            Err(why) => result.skipped.push((path_of(&relative), why)),
         }
     }
 
@@ -967,7 +953,8 @@ pub async fn save_back(
     };
     let mut fatal: Option<String> = None;
     let mut renamed: HashSet<String> = HashSet::new();
-    // Task files and project.md whose `icon:` line the agent changed: put back (icon_line.rs).
+    // Task files and project.md whose `icon:` line the agent changed: put back
+    // (otterflo_save_rules::icon).
     let mut icons_kept: Vec<String> = Vec::new();
 
     for change in to_change {
@@ -987,11 +974,11 @@ pub async fn save_back(
                 // The sandbox's copy, as the snapshot remembers it: a kept icon line isn't saved again next run.
                 let written = sha256(&data);
                 let mut icon_kept = false;
-                if crate::icon_line::holds_icon_line(&path) {
+                if icon::holds_icon_line(&path) {
                     let previous = with_retries(retry, || storage.read(&before.node_id))
                         .await
                         .map_err(storage_failure)?;
-                    if let Some(fixed) = crate::icon_line::keep_icon(Some(&previous.bytes), &data) {
+                    if let Some(fixed) = icon::keep_icon(Some(&previous.bytes), &data) {
                         data = fixed;
                         icon_kept = true;
                     }
@@ -1101,22 +1088,16 @@ pub async fn save_back(
             break;
         }
         let path = path_of(&relative);
-        if relative.split('/').any(|segment| !is_valid_name(segment)) {
-            result
-                .skipped
-                .push((path, "The name is not allowed in the workspace.".into()));
-            continue;
-        }
         let parent = dirname(&relative).to_string();
         let name = basename(&relative).to_string();
         let outcome = async {
             let parent_id = ensure_folder(storage, snapshot, &parent, retry).await?;
             let mut data = read(&relative).await.map_err(sandbox_failure)?;
             let written = sha256(&data);
-            // A new task file or project.md never brings an icon line (icon_line.rs).
+            // A new task file or project.md never brings an icon line.
             let mut icon_kept = false;
-            if crate::icon_line::holds_icon_line(&path)
-                && let Some(fixed) = crate::icon_line::keep_icon(None, &data)
+            if icon::holds_icon_line(&path)
+                && let Some(fixed) = icon::keep_icon(None, &data)
             {
                 data = fixed;
                 icon_kept = true;
@@ -1164,7 +1145,7 @@ pub async fn save_back(
     }
 
     if !icons_kept.is_empty() {
-        result.notes.push(crate::icon_line::kept_note(&icons_kept));
+        result.notes.push(icon::kept_note(&icons_kept));
     }
     let mut deleted: Vec<String> = removed.iter().map(|relative| path_of(relative)).collect();
     deleted.sort();
@@ -1218,19 +1199,6 @@ async fn rename_case(
             .map_err(storage_failure)?;
     }
     Ok(())
-}
-
-/// 10000 as "10,000".
-fn thousands(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 // --- The workspace map (contracts/workspace-map.md, "Coding agents") ------------------------
@@ -1413,44 +1381,6 @@ pub async fn write_workspace_map(
 }
 
 // --- The run's generated files (contracts/agents-anywhere.md, "In a run") --------------------
-
-/// Why a team folder's own AGENTS.md isn't saved from a run.
-pub const TEAM_INSTRUCTIONS_NOT_SAVED: &str = "A team's AGENTS.md changes through update_instructions or Settings › Agents, so a run's change to it isn't saved.";
-
-/// Whether `path` (as storage spells it) is a team folder's own AGENTS.md: `/Marketing/AGENTS.md`.
-/// It holds the team's instructions, which change only through Otterflo (stream 4).
-pub fn is_team_instructions(path: &str) -> bool {
-    let mut segments = path.trim_start_matches('/').split('/');
-    matches!(
-        (segments.next(), segments.next(), segments.next()),
-        (Some(team), Some(name), None) if !team.is_empty() && name.eq_ignore_ascii_case("AGENTS.md")
-    )
-}
-
-/// What a run's save-back says of a memory file it changed (contracts/memory.md, "Agents and the
-/// files"): a team folder's top MEMORY.md, or one beside a project's project.md (`holds_project`
-/// says whether a folder, as a workspace path, holds one). Agents change memories only through
-/// remember, so the change isn't saved. None for any other file.
-pub fn memory_file_note(path: &str, holds_project: impl Fn(&str) -> bool) -> Option<String> {
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let (name, folders) = segments.split_last()?;
-    if !name.eq_ignore_ascii_case("MEMORY.md")
-        || folders.is_empty()
-        || folders.iter().any(|s| s.is_empty())
-    {
-        return None;
-    }
-    let place = if folders.len() == 1 {
-        folders[0]
-    } else if holds_project(&format!("/{}", folders.join("/"))) {
-        folders[folders.len() - 1]
-    } else {
-        return None;
-    };
-    Some(format!(
-        "{path} is what Otterflo remembers for {place}. Suggest a change with remember: a run's change to it isn't saved."
-    ))
-}
 
 /// Writes the run's generated files (`agentFiles`: AGENTS.md, CLAUDE.md, and `.otterflo/MAP.md`
 /// when the map doesn't fit) into the sandbox's working folder, read only: owned by root, `0444`,
@@ -2674,37 +2604,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn knows_a_team_folders_own_agents_md() {
-        assert!(is_team_instructions("/Marketing/AGENTS.md"));
-        assert!(is_team_instructions("/Marketing/agents.md"));
-        assert!(!is_team_instructions("/AGENTS.md"));
-        assert!(!is_team_instructions("/Marketing/Spring launch/AGENTS.md"));
-        assert!(!is_team_instructions("/Marketing/CLAUDE.md"));
-    }
-
-    #[test]
-    fn knows_a_memory_file() {
-        let projects =
-            |folder: &str| folder.eq_ignore_ascii_case("/Fernway/Projects/Spring launch");
-        assert_eq!(
-            memory_file_note("/Fernway/MEMORY.md", projects).as_deref(),
-            Some(
-                "/Fernway/MEMORY.md is what Otterflo remembers for Fernway. Suggest a change with remember: a run's change to it isn't saved."
-            )
-        );
-        assert!(memory_file_note("/Fernway/memory.md", projects).is_some());
-        assert!(
-            memory_file_note("/Fernway/Projects/Spring launch/MEMORY.md", projects)
-                .unwrap()
-                .contains("remembers for Spring launch")
-        );
-        // Anywhere else it is an ordinary file.
-        assert!(memory_file_note("/Fernway/Notes/MEMORY.md", projects).is_none());
-        assert!(memory_file_note("/MEMORY.md", projects).is_none());
-        assert!(memory_file_note("/Fernway/plan.md", projects).is_none());
-    }
-
     #[tokio::test]
     async fn never_saves_a_memory_file_from_a_run() {
         let storage = FakeStorage::default();
@@ -2845,6 +2744,101 @@ mod tests {
             )]
         );
         storage.with(|s| assert!(!s.exists("/Design/AGENTS.md")));
+    }
+
+    /// The shared cases (`crates/otterflo-save-rules/testdata/save-rules.json`), end to end: the
+    /// whole workspace copied in, each case's change made in the sandbox, one save-back. The
+    /// workspace view's save-back runs the same cases (`crates/otterflo-fuse`), and so do the
+    /// API's file tools.
+    #[tokio::test]
+    async fn saves_back_as_the_shared_cases_say() {
+        let file: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../crates/otterflo-save-rules/testdata/save-rules.json"
+        ))
+        .unwrap();
+        let cases = file["cases"].as_array().unwrap();
+        let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            for (path, content) in file["workspace"].as_object().unwrap() {
+                s.add_file(path, content.as_str().unwrap());
+            }
+            for case in cases {
+                if let Some(content) = case["before"].as_str() {
+                    s.add_file(case["path"].as_str().unwrap(), content);
+                }
+            }
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let sandbox = FakeSandbox::new("/workspace");
+        let mut snapshot = copy_in(&client, sandbox.as_ref(), "/", "/workspace", DEFAULT_LIMITS)
+            .await
+            .unwrap();
+        for case in cases {
+            let relative = &case["path"].as_str().unwrap()[1..];
+            match case["after"].as_str() {
+                Some(content) => sandbox.put(relative, content),
+                None => sandbox.remove(relative),
+            }
+        }
+        let result = save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+
+        let skipped: HashMap<&str, &str> = result
+            .skipped
+            .iter()
+            .map(|(path, why)| (path.as_str(), why.as_str()))
+            .collect();
+        let notes = result.notes.join("\n");
+        let listed = |list: &[String], path: &str| list.iter().any(|p| p == path);
+        for case in cases {
+            let path = case["path"].as_str().unwrap();
+            let run = &case["run"];
+            let stored = storage.with(|s| s.text(path));
+            if let Some(why) = run["skipped"].as_str() {
+                assert_eq!(skipped.get(path).copied(), Some(why), "{path}");
+                assert_eq!(stored, text(&case["before"]), "{path} kept as it was");
+            } else if let Some(saved) = run["saved"].as_str() {
+                assert!(
+                    listed(&result.saved, path) || listed(&result.created, path),
+                    "{path} saved: {result:?}"
+                );
+                assert_eq!(stored.as_deref(), Some(saved), "{path}");
+                let named =
+                    notes.contains(&format!("{path},")) || notes.contains(&format!("{path}."));
+                assert_eq!(named, run["iconKept"] == true, "{path} in {notes:?}");
+            } else if run["deleted"] == true {
+                assert!(listed(&result.deleted, path), "{path} deleted: {result:?}");
+                assert_eq!(stored, text(&case["before"]), "{path} kept");
+            } else {
+                assert_eq!(run["ignored"], true, "{path}");
+                assert!(stored.is_none(), "{path} never saved");
+                assert!(!skipped.contains_key(path), "{path} not reported");
+            }
+        }
+        // Nothing more than the cases say.
+        let count = |key: &str| {
+            cases
+                .iter()
+                .filter(|case| !case["run"][key].is_null())
+                .count()
+        };
+        assert_eq!(
+            result.skipped.len(),
+            count("skipped"),
+            "{:?}",
+            result.skipped
+        );
+        assert_eq!(result.saved.len() + result.created.len(), count("saved"));
+        assert_eq!(result.deleted.len(), count("deleted"));
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
     }
 
     #[tokio::test]

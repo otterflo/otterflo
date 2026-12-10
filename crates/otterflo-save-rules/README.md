@@ -1,0 +1,34 @@
+# otterflo-save-rules
+
+What an agent's run may save into an Otterflo workspace (`contracts/agent-runs.md`, step 5; `contracts/workspace-view.md`, "Save-back"), in one place for every way a run saves: the runner's copy mode (`apps/runner/src/workspace.rs`), the workspace view's save-back (`crates/otterflo-fuse`, the default on E2B) and the desktop app's runs on a person's own computer (`apps/desktop/src-tauri`, `mac_runs`). It has no dependencies: the desktop app, a Cargo workspace of its own, builds it by path.
+
+License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
+
+## What it holds
+
+| Rule | Where |
+|---|---|
+| Names never saved from a sandbox (`.git`, `node_modules`, `.venv`, `__pycache__`, `.DS_Store`), and names storage can hold | `NEVER_SAVED`, `is_valid_name` |
+| A new file goes inside a team folder the workspace has: never at the top, never in a new team folder | `placement_refusal` |
+| A helper's scope (names compared as the workspace compares them), and the view's write scope (names compared exactly) | `scope_refusal`, `in_write_scope` |
+| Files only Otterflo's own tools change: a team's AGENTS.md, what Otterflo remembers (a top folder's MEMORY.md, or one beside a project.md), and a new project.md beside a MEMORY.md | `kept_from_runs`, `new_project_file_note` |
+| What the desktop app asks about before an agent's live edit: also any MEMORY.md, Otterflo's own folder and agents' folders (`.claude`, `.agents`, `.opencode`, `.codex`) | `kept_from_agents`, `AGENT_FOLDERS` |
+| An `icon:` line in a task file or project.md stays as people set it | `icon` |
+| The limits: 10,000 files, 500 MiB, 100 MiB a file | `SAVE_LIMITS`, `Budget` |
+
+Each refusal comes with the words a run's summary shows, the same whichever way the run saved.
+
+## The shared cases
+
+`testdata/save-rules.json` holds the cases: a path, its content before and after the run, and what the save-back does (saved, with the icon line kept or not; skipped, with the reason; deleted; or ignored), with what the API's `write_file` and the desktop app do for the same edit. Four suites read them:
+
+- the rules themselves: `tests/cases.rs`;
+- the runner's copy mode, end to end against a fake storage and sandbox: `apps/runner/src/workspace.rs`, `saves_back_as_the_shared_cases_say`;
+- the workspace view's save-back, end to end against a fake storage: `crates/otterflo-fuse/src/view/tests.rs`, `saves_back_as_the_shared_cases_say`;
+- the API's file tools (`checkWrite`, `teamFileRefusal`, `memoryFileRefusal`, `projectFileRefusal`, `keepIcon`): `apps/api/src/mcp/lib/__tests__/save-rules.spec.ts`, and its skills' reserved folders in `apps/api/src/skills/lib/__tests__/skill-file.spec.ts`.
+
+Change a rule in each place, and its cases with it.
+
+## Tests
+
+`cargo test -p otterflo-save-rules`

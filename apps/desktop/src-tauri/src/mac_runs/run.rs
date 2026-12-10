@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use otterflo_save_rules::kept_from_agents;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::oneshot;
@@ -691,21 +692,20 @@ pub fn workspace_path(path: &Path, roots: &[PathBuf]) -> Option<String> {
     })
 }
 
-/// Folders in the drive whose files set up agents (their settings, hooks, skills and plugins).
-const AGENT_FOLDERS: [&str; 3] = [".claude", ".agents", ".opencode"];
-
-/// Whether a workspace path is one an agent's own edit never changes unasked: the app's own
-/// `.otterflo` folder; a team's own AGENTS.md (`/<Team>/AGENTS.md`, its instructions) and any
-/// MEMORY.md (what Otterflo remembers), which agents change only through Otterflo's own tools (its
-/// file tools refuse them, and a sandbox's save-back never saves them); and anything in a
-/// `.claude`, `.agents` or `.opencode` folder, which tells an agent what to run.
-fn kept_from_agents(workspace: &str) -> bool {
-    let parts: Vec<&str> = workspace.split('/').filter(|part| !part.is_empty()).collect();
-    let own = parts.first().is_some_and(|first| first.eq_ignore_ascii_case(".otterflo"));
-    let instructions = parts.len() == 2 && parts[1].eq_ignore_ascii_case("AGENTS.md");
-    let memory = parts.last().is_some_and(|name| name.eq_ignore_ascii_case("MEMORY.md"));
-    let setup = parts.iter().any(|part| AGENT_FOLDERS.iter().any(|folder| part.eq_ignore_ascii_case(folder)));
-    own || instructions || memory || setup
+/// Whether an agent's edit at `resolved` (a file on this Mac, the workspace path `workspace`) would
+/// make a new project.md beside a MEMORY.md the drive has: that would make the MEMORY.md, written
+/// by whoever, what Otterflo remembers for a project (`otterflo_save_rules::new_project_file_note`).
+/// Changing a project's own project.md is fine.
+fn makes_memory_a_projects(resolved: &Path, workspace: &str) -> bool {
+    let project_md = resolved.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("project.md"));
+    if !project_md || resolved.exists() {
+        return false;
+    }
+    let memory_beside = resolved
+        .parent()
+        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .is_some_and(|entries| entries.flatten().any(|entry| entry.file_name().to_str().is_some_and(otterflo_save_rules::is_memory_file_name)));
+    otterflo_save_rules::new_project_file_note(workspace, memory_beside).is_some()
 }
 
 /// The arguments a step's `paths` reads, ACP `locations` aside, as the runner's do: Claude Code's
@@ -1055,7 +1055,8 @@ impl Session {
     /// in the drive or a worktree; a call that names none is elsewhere. So is git's own folder or
     /// file (`.git`) anywhere, as named or resolved, whose config and hooks git runs as the
     /// person; and, in the drive, what the call's path or its resolved one names that is kept from
-    /// agents' own edits (`kept_from_agents`).
+    /// agents' own edits (`otterflo_save_rules::kept_from_agents`: a team's instructions, what
+    /// Otterflo remembers, agents' own folders), and a new project.md beside a MEMORY.md.
     fn edit_place(&self, call: &Value) -> EditPlace {
         let named = repo_work::edited_paths(call);
         if named.is_empty() {
@@ -1077,7 +1078,10 @@ impl Session {
             }
             let Some(workspace) = workspace_path(&resolved, &self.roots) else { return EditPlace::Elsewhere };
             let as_named = workspace_path(&self.folder.join(named), &self.roots);
-            if kept_from_agents(&workspace) || as_named.is_some_and(|workspace| kept_from_agents(&workspace)) {
+            if kept_from_agents(&workspace)
+                || as_named.is_some_and(|workspace| kept_from_agents(&workspace))
+                || makes_memory_a_projects(&resolved, &workspace)
+            {
                 return EditPlace::Elsewhere;
             }
         }
@@ -3444,9 +3448,20 @@ pub mod tests {
             root.join("Marketing/.agents/skills/launch-email/SKILL.md"),
             root.join(".opencode/plugin/notes.ts"),
             root.join("Development/.Claude/commands/ship.md"),
+            root.join("Marketing/.codex/config.toml"),
         ] {
             assert_eq!(place(&path), EditPlace::Elsewhere, "{}", path.display());
         }
+        // A new project.md beside a MEMORY.md would make it a project's memory; a project's own,
+        // and one in a folder without a MEMORY.md, are plain edits.
+        std::fs::create_dir_all(root.join("Marketing/Research")).unwrap();
+        std::fs::write(root.join("Marketing/Research/MEMORY.md"), "- Notes.\n").unwrap();
+        std::fs::create_dir_all(root.join("Marketing/Spring launch")).unwrap();
+        std::fs::write(root.join("Marketing/Spring launch/MEMORY.md"), "- Notes.\n").unwrap();
+        std::fs::write(root.join("Marketing/Spring launch/project.md"), "---\nname: Spring launch\n---\n").unwrap();
+        assert_eq!(place(&root.join("Marketing/Research/project.md")), EditPlace::Elsewhere);
+        assert_eq!(place(&root.join("Marketing/Spring launch/project.md")), EditPlace::Drive);
+        assert_eq!(place(&root.join("Development/plans/project.md")), EditPlace::Drive);
         // The folder that link leads to, named as itself, is a plain one.
         assert_eq!(place(&root.join("Marketing/config/settings.json")), EditPlace::Drive);
 

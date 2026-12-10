@@ -1,7 +1,9 @@
 // Agents never set icons (contracts/icons-and-design-links.md, "Agents"): when an agent saves a
 // task file or project.md whose `icon:` line differs from the version it replaces, the line is
-// put back as it was (or dropped, when there was none). Only that line changes. The runner does
-// the same for a run's save-back (apps/runner/src/icon_line.rs). Framework-free.
+// put back as it was (or dropped, when there was none). Only that line changes. A run's save-back
+// does the same, in copy mode and in the workspace view (crates/otterflo-save-rules/src/icon.rs);
+// both sides' tests read the cases in crates/otterflo-save-rules/testdata/save-rules.json.
+// Framework-free.
 import { isProjectFilePath, isTaskPath } from '../../tasks/lib/task-paths.js';
 
 /** The files whose `icon:` line is people's: task files and project.md. */

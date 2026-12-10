@@ -9,6 +9,7 @@ Copyright © 2026 The Otterflo Authors.
 | `crates/otterflo-sync`: the sync engine, used by the desktop app and the CLI | MIT | [crates/otterflo-sync/LICENSE](crates/otterflo-sync/LICENSE) |
 | `crates/otterflo-fuse`: the lazy workspace view, mounted in agents' sandboxes (Linux FUSE) | MIT | [crates/otterflo-fuse/LICENSE](crates/otterflo-fuse/LICENSE) |
 | `crates/otterflo-model-proxy`: the model proxy's rules (routes, request checks, headers, usage reading, pricing), shared by the runner and Otterflo Cloud's model gateway | MIT | [crates/otterflo-model-proxy/LICENSE](crates/otterflo-model-proxy/LICENSE) |
+| `crates/otterflo-save-rules`: what an agent's run may save into a workspace, shared by the runner, the workspace view and the desktop app | MIT | [crates/otterflo-save-rules/LICENSE](crates/otterflo-save-rules/LICENSE) |
 | `ee/`: enterprise features, once there are any | Source-available under a commercial license; production use needs a subscription | `ee/LICENSE`, added with the first feature |
 
 Code that runs on people's machines and is meant to be embedded in other software will be MIT-licensed: the sync engine, the client core, the CLI and the SDKs. Each of those folders gets its own LICENSE file when its code is added.

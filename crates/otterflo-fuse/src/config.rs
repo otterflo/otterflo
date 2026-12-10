@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
-/// Names never saved back, wherever they are, as the runner's copy-in never saved them
-/// (`apps/runner/src/workspace.rs`, `DEFAULT_EXCLUDE`).
-pub const DEFAULT_NEVER_SAVED: [&str; 5] =
-    [".git", "node_modules", ".venv", "__pycache__", ".DS_Store"];
+/// A save-back's limits: a run's (`otterflo_save_rules::SAVE_LIMITS`).
+pub use otterflo_save_rules::SaveLimits;
+/// Whether `path` is at or under one of a write scope's paths, names compared exactly; an empty
+/// scope holds every path (`otterflo_save_rules::in_write_scope`).
+pub use otterflo_save_rules::in_write_scope as in_scope;
 
 /// The root's virtual files: the workspace map (`contracts/workspace-view.md`, "Virtual files").
 pub const VIRTUAL_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
@@ -31,7 +32,7 @@ pub struct ViewConfig {
     /// Names that never show from storage and are never saved (Claude Code's sandbox:
     /// `.claude`, `.mcp.json`).
     pub hidden: Vec<String>,
-    /// Names never saved back, though storage's show ([`DEFAULT_NEVER_SAVED`]).
+    /// Names never saved back, though storage's show (`otterflo_save_rules::NEVER_SAVED`).
     pub never_saved: Vec<String>,
     /// Repo folders: holes where a git worktree is (`contracts/workspace-view.md`, "Repo
     /// folders").
@@ -57,7 +58,10 @@ impl ViewConfig {
             folder_ttl: Duration::from_secs(30),
             access_ttl: Duration::from_secs(30),
             hidden: Vec::new(),
-            never_saved: DEFAULT_NEVER_SAVED.iter().map(|s| s.to_string()).collect(),
+            never_saved: otterflo_save_rules::NEVER_SAVED
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             holes: Vec::new(),
             virtual_files: Vec::new(),
             write_under: Vec::new(),
@@ -88,27 +92,6 @@ impl Default for Limits {
     }
 }
 
-/// A save-back's limits: the runner's (`contracts/agent-runs.md`, step 5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SaveLimits {
-    /// Most files saved, changed and new together.
-    pub max_files: usize,
-    /// Most bytes saved.
-    pub max_bytes: u64,
-    /// Largest file saved.
-    pub max_file_bytes: u64,
-}
-
-impl Default for SaveLimits {
-    fn default() -> Self {
-        Self {
-            max_files: 10_000,
-            max_bytes: 500 * 1024 * 1024,
-            max_file_bytes: 100 * 1024 * 1024,
-        }
-    }
-}
-
 /// A repo folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hole {
@@ -131,20 +114,6 @@ pub enum VirtualSource {
     Bytes(Bytes),
     /// Read again whenever it changes. Without the file, the virtual file isn't there.
     File(PathBuf),
-}
-
-/// Whether `path` is at or under one of `scope`'s paths, comparing names exactly. An empty
-/// scope holds every path.
-pub fn in_scope(scope: &[String], path: &str) -> bool {
-    scope.is_empty()
-        || scope.iter().any(|under| {
-            let under = under.trim_end_matches('/');
-            under.is_empty()
-                || path == under
-                || path
-                    .strip_prefix(under)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
 }
 
 /// `/` and names joined by `/`, without `.` or `..` or empty names.
@@ -172,21 +141,8 @@ mod tests {
         assert_eq!(normalize_path("/").unwrap(), "/");
         assert!(normalize_path("/a/../b").is_err());
         let config = ViewConfig::new("/tmp/draft");
-        assert_eq!(config.limits.save.max_files, 10_000);
+        assert_eq!(config.limits.save, otterflo_save_rules::SAVE_LIMITS);
         assert!(config.never_saved.iter().any(|n| n == "node_modules"));
         assert!(config.write_under.is_empty());
-    }
-
-    #[test]
-    fn a_write_scope_holds_its_folders_and_what_is_under_them_exactly() {
-        let scope = vec!["/Marketing/Spring launch".to_string()];
-        assert!(in_scope(&scope, "/Marketing/Spring launch"));
-        assert!(in_scope(&scope, "/Marketing/Spring launch/plan.md"));
-        assert!(!in_scope(&scope, "/Marketing/Spring launches/plan.md"));
-        assert!(!in_scope(&scope, "/Marketing/spring launch/plan.md"));
-        assert!(!in_scope(&scope, "/Marketing"));
-        assert!(!in_scope(&scope, "/Finance/budget.md"));
-        assert!(in_scope(&[], "/Finance/budget.md"));
-        assert!(in_scope(&["/".to_string()], "/Finance/budget.md"));
     }
 }

@@ -641,6 +641,10 @@ struct SaveAnswer {
     conflicts: Vec<(String, String)>,
     #[serde(default)]
     skipped: Vec<(String, String)>,
+    /// What the run's summary says about the save, such as an icon line kept as people set it.
+    /// None from a daemon older than them.
+    #[serde(default)]
+    notes: Vec<String>,
     #[serde(default)]
     error: Option<String>,
 }
@@ -680,7 +684,7 @@ pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackErr
         deleted: parsed.deleted,
         conflicts: parsed.conflicts,
         skipped: parsed.skipped,
-        notes: Vec::new(),
+        notes: parsed.notes,
         refused,
     };
     match parsed.error.filter(|e| !e.trim().is_empty()) {
@@ -1791,12 +1795,23 @@ pub(crate) mod tests {
     #[test]
     fn reads_the_daemons_save_back_answer_and_keeps_what_it_did_before_an_error() {
         let ok = save_result(&json!({
-            "saved": ["/Marketing/plan.md"], "created": [], "deleted": ["/Marketing/old.md"],
-            "conflicts": [], "skipped": [["/plan.md", "Files go inside a team folder."]], "error": null
+            "saved": ["/Marketing/tasks/MKT-1 Launch.md"], "created": [], "deleted": ["/Marketing/old.md"],
+            "conflicts": [], "skipped": [["/plan.md", "Files go inside a team folder."]],
+            "notes": ["Icons are set by people in Otterflo, so the icon line was kept as it was in /Marketing/tasks/MKT-1 Launch.md."],
+            "error": null
         }))
         .unwrap();
         assert_eq!(ok.deleted, ["/Marketing/old.md"]);
         assert_eq!(ok.skipped[0].1, "Files go inside a team folder.");
+        assert_eq!(
+            ok.notes,
+            [
+                "Icons are set by people in Otterflo, so the icon line was kept as it was in /Marketing/tasks/MKT-1 Launch.md."
+            ]
+        );
+        // A daemon from before notes: none.
+        let older = save_result(&json!({ "saved": [], "skipped": [] })).unwrap();
+        assert!(older.notes.is_empty());
         let stopped = save_result(&json!({
             "saved": ["/Marketing/plan.md"], "created": [], "deleted": [], "conflicts": [], "skipped": [],
             "error": "the storage service can't be reached"
