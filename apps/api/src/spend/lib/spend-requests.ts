@@ -49,6 +49,8 @@ export interface TaskStart {
   budget: RunBudget;
   mode: RunMode;
   where: RunWhere | null;
+  /** The run plans first (contracts/agent-runs.md, "Plan first"). Absent on requests from before. */
+  planFirst?: boolean;
 }
 
 export interface ChatStart {
@@ -62,6 +64,8 @@ export interface ChatStart {
   agent: { id: string; name: string };
   model: RunModel;
   budget: RunBudget;
+  /** The message's run plans first (contracts/agent-runs.md, "Plan first"). Absent on requests from before. */
+  planFirst?: boolean;
 }
 
 export type RequestStart = TaskStart | ChatStart;

@@ -35,6 +35,46 @@ export const PLAN_FIRST_NOTE =
   'Plan first: your person wants a plan before any change. Research with tools that only read (files, tasks, search and the web), ' +
   'then call propose_plan with a short summary and numbered steps, and wait for the answer. Changes are blocked until a plan is approved.';
 
+/** Why a start with `planFirst` is refused where its agent applies the rules itself, and can't switch them when the plan is approved. */
+export const PLAN_FIRST_NOT_HERE = "Plan first runs on Otterflo's runners and remote runners only, for now: not on a person's own Mac, server or cloud machine.";
+
+/** The kinds of place a run that plans first never goes to (PLAN_FIRST_NOT_HERE). */
+export const PLAN_FIRST_OFF_PLACES: readonly string[] = ['mac', 'server', 'machine'];
+
+/** Whether a run that plans first may go to a place of this kind. */
+export function planFirstGoesTo(kind: string): boolean {
+  return !PLAN_FIRST_OFF_PLACES.includes(kind);
+}
+
+/** Whether a start's `where` names a place a run that plans first never goes to: `mac:<id>`, `server:<id>` or `machine`. */
+export function planFirstRefusedAt(where: string | null | undefined): boolean {
+  const named = (where ?? '').trim().toLowerCase();
+  return named === 'machine' || named.startsWith('mac:') || named.startsWith('server:');
+}
+
+/** The places a run may be placed at, or moved or rerouted to: for one that plans first, none of PLAN_FIRST_OFF_PLACES. */
+export function placesForPlan<T extends { kind: string }>(places: readonly T[], planFirst: boolean): T[] {
+  return planFirst ? places.filter((place) => planFirstGoesTo(place.kind)) : [...places];
+}
+
+/** The line "Your access" gets in a planning run's AGENTS.md: the rules it shows are the ones after approval. */
+export const PLAN_ACCESS_NOTE =
+  '- Plan first: nothing changes until your person approves your plan (propose_plan). The rules below are the ones you work by once they approve it.';
+
+/** What get_instructions adds while the run plans: its `change` values are the ones after approval. */
+export const PLAN_INSTRUCTIONS_NOTE =
+  "You plan first: nothing changes until your person approves your plan. `change` is what applies once they do, so put any instruction changes in your plan.";
+
+/**
+ * How long a plan card holds its call, in seconds: as long as any call under Ask, or less for an
+ * agent whose own MCP client gives up sooner and can't be told otherwise. Codex gives a call 60
+ * seconds (not settable over ACP), so its plan card is held 50, and Codex hears how it ended.
+ */
+export function planHoldSeconds(harness: string | null | undefined, defaultSeconds: number): number {
+  return harness === 'codex' ? Math.min(CODEX_PLAN_HOLD_SECONDS, defaultSeconds) : defaultSeconds;
+}
+export const CODEX_PLAN_HOLD_SECONDS = 50;
+
 export const NOT_PLANNING_TEXT = 'Not in plan mode; go ahead.';
 export const CANCELED_TEXT = 'The person canceled the plan, so this run ends now. Stop here.';
 

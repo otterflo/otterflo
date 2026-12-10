@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { approvedText, changeText, cleanPlan, expiredText, NOT_PLANNING_TEXT, PLAN_TOOL_DESCRIPTION, planCardText } from '../plan-words.js';
+import {
+  approvedText,
+  changeText,
+  cleanPlan,
+  expiredText,
+  NOT_PLANNING_TEXT,
+  PLAN_TOOL_DESCRIPTION,
+  planCardText,
+  planFirstGoesTo,
+  planFirstRefusedAt,
+  planHoldSeconds,
+  placesForPlan,
+} from '../plan-words.js';
 
 describe("propose_plan's words (contracts/agent-runs.md, \"Plan first\")", () => {
   it('tells any agent to research first, that changes wait for approval, and what each answer means', () => {
@@ -42,5 +54,27 @@ describe("propose_plan's words (contracts/agent-runs.md, \"Plan first\")", () =>
   it('keeps the plan trimmed, without blank steps, and details null when empty', () => {
     expect(cleanPlan({ summary: ' Do it ', steps: [' One ', '  ', 'Two'], details: '   ' })).toEqual({ summary: 'Do it', steps: ['One', 'Two'], details: null });
     expect(cleanPlan({ summary: 'Do it', steps: ['One'], details: '## Risks' })).toEqual({ summary: 'Do it', steps: ['One'], details: '## Risks' });
+  });
+});
+
+describe('where a run that plans first may go (contracts/agent-runs.md, "Plan first")', () => {
+  it("refuses a start that names a person's own Mac, server or cloud machine", () => {
+    for (const where of ['mac:3f8e1c2a-0000-4000-8000-000000000001', 'SERVER:3f8e1c2a-0000-4000-8000-000000000001', 'machine']) expect(planFirstRefusedAt(where)).toBe(true);
+    for (const where of [null, undefined, 'auto', 'cloud', 'docker', 'runner:3f8e1c2a-0000-4000-8000-000000000001']) expect(planFirstRefusedAt(where)).toBe(false);
+  });
+
+  it("never to a person's own Mac, server or cloud machine", () => {
+    for (const kind of ['mac', 'server', 'machine']) expect(planFirstGoesTo(kind)).toBe(false);
+    for (const kind of ['cloud', 'runner']) expect(planFirstGoesTo(kind)).toBe(true);
+    const places = [{ kind: 'mac' }, { kind: 'cloud' }, { kind: 'server' }, { kind: 'runner' }, { kind: 'machine' }];
+    expect(placesForPlan(places, true).map((place) => place.kind)).toEqual(['cloud', 'runner']);
+    expect(placesForPlan(places, false)).toEqual(places);
+  });
+
+  it("holds a plan for less than Codex's own MCP timeout, and as long as any card for other agents", () => {
+    expect(planHoldSeconds('codex', 300)).toBe(50);
+    expect(planHoldSeconds('codex', 30)).toBe(30);
+    expect(planHoldSeconds('claude-code', 300)).toBe(300);
+    expect(planHoldSeconds(null, 300)).toBe(300);
   });
 });

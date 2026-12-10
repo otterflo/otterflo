@@ -72,7 +72,7 @@ import { RunCascades, type StopKind } from './run-cascades.js';
 import { RunFields } from './run-fields.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, macRules, modeRank, planningRules, runRules } from '../lib/run-modes.js';
-import { PLAN_FIRST_NOTE } from '../../plans/lib/plan-words.js';
+import { PLAN_FIRST_NOTE, PLAN_FIRST_NOT_HERE, PLAN_TOOL, planFirstRefusedAt } from '../../plans/lib/plan-words.js';
 import type { ActionDone } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
 import {
@@ -160,9 +160,6 @@ export const FIX_RUN_OFF: Record<string, ToolRuleValue> = {
   open_pull_request: 'off',
   comment_on_pull_request: 'off',
 };
-
-/** Why a start with `planFirst` is refused where its agent applies the rules itself. */
-export const PLAN_FIRST_NOT_HERE = "Plan first runs on Otterflo's runners and remote runners only, for now: not on a person's own Mac, server or cloud machine.";
 
 /** How often a long event stream reads its reader's access again, so access changes apply. */
 const READER_REFRESH_MS = 15_000;
@@ -468,6 +465,9 @@ export class RunsService {
     await this.suspensions.refuse(start.workspaceId);
     const settings = await this.settings.resolved(start.workspaceId);
     const agentId = start.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
+    // Plan first, refused before anything is looked up where its agent would apply the rules itself; `auto` never
+    // places it there (contracts/agent-runs.md, "Plan first").
+    if (start.planFirst && planFirstRefusedAt(start.where)) throw invalid(PLAN_FIRST_NOT_HERE);
     // `auto` walks the person's run order (or the workspace's otterfloStarts); `cloud` is these runners (contracts/run-locations.md).
     const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine });
     const input: StartRunInput = { ...start, where: placed.where as RunWhere | null };
