@@ -83,8 +83,6 @@ const PATH_WRITES: Readonly<Record<string, readonly string[]>> = {
   design_delete_nodes: ['path'],
   design_add_asset: ['path'],
   design_bind_data: ['path'],
-  // Without saveTo it saves in the run's own place (sharedWriteOf).
-  generate_image: ['saveTo'],
   design_unbind: ['path'],
 };
 
@@ -97,11 +95,7 @@ const TASK_CONTENT_FIELDS = ['title', 'description', 'comment', 'labels'] as con
  * read (or isn't a write).
  */
 export function sharedWriteOf(tool: string, args: Record<string, unknown>, ctx: WriteContext): string | null {
-  // generate_image without saveTo saves in its run's own place: a chat run's own files, a task run's folder.
-  if (tool === 'generate_image' && !text(args.saveTo)) {
-    if (ctx.chatId) return ctx.chatShared ? "Saving an image in this chat's files would show it to the people who read the chat." : null;
-    return "Saving an image in the task's folder would show it to everyone who can open it.";
-  }
+  if (tool === 'generate_image') return imageWriteOf(args, ctx);
   if (Object.hasOwn(PATH_WRITES, tool)) {
     const path = PATH_WRITES[tool]!.map((name) => text(args[name])).find((value): value is string => value !== null) ?? null;
     // No path: it works somewhere the call doesn't say, so it counts as where others read.
@@ -141,6 +135,28 @@ export function sharedWriteOf(tool: string, args: Record<string, unknown>, ctx: 
     default:
       return null;
   }
+}
+
+/**
+ * generate_image writes in two places: its image at saveTo (without it, the run's own place: a chat
+ * run's own files, a task run's folder), and with designId into that design too, as design_add_asset
+ * would. Either where others read asks; a designId that isn't a path (a design's id) counts as where
+ * others read.
+ */
+function imageWriteOf(args: Record<string, unknown>, ctx: WriteContext): string | null {
+  const shows: string[] = [];
+  const saveTo = text(args.saveTo);
+  if (saveTo) {
+    if (!ownPath(saveTo, ctx)) shows.push(`Saving ${saveTo} would show it to ${readersOf(saveTo)}.`);
+  } else if (ctx.chatId) {
+    if (ctx.chatShared) shows.push("Saving an image in this chat's files would show it to the people who read the chat.");
+  } else {
+    shows.push("Saving an image in the task's folder would show it to everyone who can open it.");
+  }
+  const design = text(args.designId);
+  if (design && !design.startsWith('/')) shows.push('Adding it to a design would show it to everyone who can open the design.');
+  else if (design && !ownPath(design, ctx)) shows.push(`Adding it to ${design} would show it to ${readersOf(design)}.`);
+  return shows.length ? shows.join(' ') : null;
 }
 
 /** The card's details: why it asks, then what the write would show. */

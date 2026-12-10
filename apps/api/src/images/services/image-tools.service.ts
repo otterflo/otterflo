@@ -20,8 +20,7 @@ import type { RunModel } from '../../runs/lib/run-types.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
-import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { createImageToolset, type ImageToolset, type ImageWriter } from '../lib/image-toolset.js';
+import { createImageToolset, type ImageDesign, type ImageToolset, type ImageWriter } from '../lib/image-toolset.js';
 import { ImageModelsService } from './image-models.service.js';
 
 /** At most this many images a minute for one person, counted in Redis. */
@@ -35,8 +34,13 @@ export interface ImageCaller {
   run: (() => Promise<Run>) | null;
   /** The file tools' files for this caller: its access, and its run's scope for writes. */
   files: () => Promise<WorkspaceFiles>;
-  /** design_add_asset's context and its rule for this caller; null where the design tools aren't served. */
-  design: { open: () => Promise<DesignToolContext>; rule: () => Promise<ToolRuleValue> } | null;
+  /**
+   * design_add_asset's context and its rule for adding to a design (`path`) in this call, through the
+   * caller's per-call checks; null where the design tools aren't served.
+   */
+  design: { open: () => Promise<DesignToolContext>; rule: ImageDesign['rule'] } | null;
+  /** Why saving in a run's own place would ask first (ImagePlaces.ownAsks); none outside a run. */
+  ownAsks?: () => Promise<string | null>;
   /** A run's "Done · Undo" line. */
   notice?: (notice: ActionDone) => void;
   /** The agent hung up: a call in flight stops. */
@@ -54,6 +58,7 @@ function writerOf(files: WorkspaceFiles): ImageWriter {
       const saved = await files.writeFile(input);
       return { path: saved.path, version: saved.version, size: saved.size ?? null, created: saved.created, ...(saved.url ? { url: saved.url } : {}) };
     },
+    checkWrite: (path) => files.checkWrite(path),
   };
 }
 
@@ -117,8 +122,10 @@ export class ImageToolsService {
         named: {
           nodeAt: async (path) => writerOf(await caller.files()).nodeAt(path),
           writeFile: async (input) => writerOf(await caller.files()).writeFile(input),
+          checkWrite: async (path) => (await caller.files()).checkWrite(path),
         },
         own: run ? () => this.ownPlace(caller, run) : null,
+        ...(run && caller.ownAsks ? { ownAsks: caller.ownAsks } : {}),
       },
       spend: {
         hold: async (call) => {
@@ -186,7 +193,7 @@ export class ImageToolsService {
   }
 
   /** design_add_asset's own work and rule, for an image added to a design. */
-  private designFor(design: { open: () => Promise<DesignToolContext>; rule: () => Promise<ToolRuleValue> }) {
+  private designFor(design: { open: () => Promise<DesignToolContext>; rule: ImageDesign['rule'] }) {
     return {
       pathOf: async (designId: string) => {
         const context = await design.open();

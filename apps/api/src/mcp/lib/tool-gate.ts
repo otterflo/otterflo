@@ -26,6 +26,41 @@ export interface CallRule {
 /** A gate's per-call rules: the helper tools', the decision cards' and the plan file's. */
 export type CallRules = (tool: string, args: Record<string, unknown>, rules: Record<string, ToolRuleValue>) => Promise<CallRule | null>;
 
+const STRICTNESS: Record<ToolRuleValue, number> = { allowed: 0, ask: 1, off: 2 };
+
+/** The strictest of some rules: Off over Ask over Allowed. */
+export function stricterRule(...rules: ToolRuleValue[]): ToolRuleValue {
+  return rules.reduce<ToolRuleValue>((strictest, rule) => (STRICTNESS[rule] > STRICTNESS[strictest] ? rule : strictest), 'allowed');
+}
+
+/** Per-call rules tried in turn: the first that rules a call does. */
+export function composeCallRules(...each: Array<CallRules | null | undefined>): CallRules | undefined {
+  const rules = each.filter((one): one is CallRules => !!one);
+  if (!rules.length) return undefined;
+  return async (tool, args, current) => {
+    for (const one of rules) {
+      const ruled = await one(tool, args, current);
+      if (ruled) return ruled;
+    }
+    return null;
+  };
+}
+
+/**
+ * A call's rule as a gate makes it, without asking anyone: for work one tool does as another would
+ * (generate_image adding its image to a design as design_add_asset does). `answered`: the call's
+ * person already allowed it on its card, whose words covered this too. `refusal`: a per-call
+ * check's own words.
+ */
+export function ruleOfCall(tool: string, readOnly: boolean, rules: Record<string, ToolRuleValue>, special: CallRule | null, answered: boolean): { rule: ToolRuleValue; refusal?: string } {
+  if (special?.refusal) {
+    const said = special.refusal.content.find((part) => part.type === 'text') as { text?: string } | undefined;
+    return { rule: 'off', ...(said?.text ? { refusal: said.text } : {}) };
+  }
+  const rule = special?.rule ?? ruleForTool(ruleKeyOf(tool), rules, readOnly);
+  return { rule: rule === 'allowed' && special?.alwaysAsk && !answered ? 'ask' : rule };
+}
+
 /** Whether a tool is Off under these rules, by its rule key (`ask_to_merge` is `merge_pull_request`'s). */
 export function offUnder(rules: Record<string, ToolRuleValue>, tool: string): boolean {
   return (rules[ruleKeyOf(tool)] ?? rules['*']) === 'off';

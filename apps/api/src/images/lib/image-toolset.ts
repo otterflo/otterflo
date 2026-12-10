@@ -67,6 +67,8 @@ export interface ImageRoute {
 export interface ImageWriter {
   nodeAt(path: string): Promise<{ id: string; kind: 'file' | 'folder'; version?: number | null } | null>;
   writeFile(input: { path: string; content: Uint8Array; mediaType: string }): Promise<{ path: string; version: number; size: number | null; created: boolean; url?: string }>;
+  /** Throws what a write at `path` would refuse, before anything is spent (WorkspaceFiles.checkWrite). */
+  checkWrite?(path: string): Promise<void>;
 }
 
 /** The caller's files: references read with its access, and where images go. */
@@ -79,6 +81,12 @@ export interface ImagePlaces {
    * own files. Null for a caller outside a run: it names a place.
    */
   own: (() => Promise<{ folder: string; writer: ImageWriter; chatFiles: boolean }>) | null;
+  /**
+   * Why saving in the run's own place would ask first (a run that read its person's own account,
+   * whose own place others read: sharing/lib/shared-writes.ts), or null. An image `saveTo` couldn't
+   * take is never kept there then: nobody was asked.
+   */
+  ownAsks?: () => Promise<string | null>;
 }
 
 /** The money: the call's worst case held from every budget that charges it, then settled once. */
@@ -95,8 +103,12 @@ export interface ImageHold {
 export interface ImageDesign {
   /** The design's path, from its path or its id; throws when there is none. */
   pathOf(designId: string): Promise<string>;
-  /** design_add_asset's rule for this caller now: only Allowed adds it here. */
-  rule(): Promise<ToolRuleValue>;
+  /**
+   * design_add_asset's rule for adding to the design at `path` now, through the caller's per-call
+   * checks as its gate makes them (`call`: this call's arguments, for a card its person answered):
+   * only Allowed adds it here. `refusal`: a check's own words.
+   */
+  rule(path: string, call: GenerateImageInput): Promise<{ rule: ToolRuleValue; refusal?: string }>;
   addAsset(input: { path: string; name: string; from: string }): Promise<{ src: string; name: string }>;
 }
 
@@ -218,7 +230,23 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
     return references;
   }
 
-  /** Saves the image: at `saveTo`, else under a new name in the run's own place; at the run's place when `saveTo` is refused. */
+  /** `path`, or "name 2.jpg"… when a file is there: for a path the call's rules weren't checked for. */
+  async function freePath(writer: ImageWriter, path: string): Promise<string> {
+    const { parent, name } = splitPath(path);
+    const taken: string[] = [];
+    let candidate = name;
+    while (await writer.nodeAt(`${parent === '/' ? '' : parent}/${candidate}`)) {
+      taken.push(candidate);
+      if (taken.length > 50) throw new ToolError(`${parent} has too many files named like ${name}.`);
+      candidate = freeName(name, taken);
+    }
+    return `${parent === '/' ? '' : parent}/${candidate}`;
+  }
+
+  /**
+   * Saves the image: at `saveTo`, else under a new name in the run's own place; at the run's place
+   * when `saveTo` is refused, unless saving there would ask first (ImagePlaces.ownAsks).
+   */
   async function save(bytes: Buffer, kind: ImageKind, saveTo: string | null, at: Date) {
     const mediaType = MEDIA_TYPES[kind];
     const ownPlace = async () => {
@@ -241,13 +269,17 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       return { ...saved, nodeId: node?.id ?? null, before: before?.version ?? null, chatFiles: target.chatFiles };
     };
     if (!saveTo) return { ...(await write(await ownPlace())), note: null as string | null };
-    // The model made a JPEG or WebP though a PNG was asked: saved under its own extension beside the path given.
-    const path = kind === 'png' ? saveTo : saveTo.replace(/\.png$/i, `.${extensionOf(kind)}`);
+    // The model made a JPEG or WebP though a PNG was asked: saved under its own extension beside the path given, never over
+    // a file there (the call's rules were checked for saveTo, not for it).
+    const path = kind === 'png' ? saveTo : await freePath(options.places.named, saveTo.replace(/\.png$/i, `.${extensionOf(kind)}`));
     try {
       return { ...(await write({ path, writer: options.places.named, chatFiles: false })), note: path === saveTo ? null : `The model made a ${kind.toUpperCase()}, so it was saved as ${splitPath(path).name}.` };
     } catch (error) {
-      // The image is made and paid for: kept at the run's own place rather than lost, when there is one.
+      // The image is made and paid for: kept at the run's own place rather than lost, when there is one, and only when saving
+      // there wouldn't have asked first: nobody was asked about it.
       if (!(error instanceof ToolError) || !options.places.own) throw error;
+      const asks = (await options.places.ownAsks?.()) ?? null;
+      if (asks) throw new ToolError(`It couldn't be saved at ${path} (${error.message}), and it wasn't kept in the run's own place either, since that asks first: ${asks}`);
       const saved = await write(await ownPlace());
       return { ...saved, note: `It couldn't be saved at ${path} (${error.message}), so it was saved at ${saved.path} instead.` };
     }
@@ -274,8 +306,9 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       const effort = await options.effort();
       const size = input.size ?? sizeForEffort(effort);
       const references = await readReferences(referencePaths);
-      // Found before anything is spent: a design that isn't there costs nothing.
+      // Found before anything is spent: a design that isn't there, or a place the caller can't write, costs nothing.
       const designPath = designId ? await options.design!.pathOf(designId) : null;
+      if (saveTo) await options.places.named.checkWrite?.(saveTo);
 
       const call = { prompt, references, size, aspect: input.aspect ?? null, thinking: thinkingForEffort(effort, route.throughCloud) };
       const promptBytes = Buffer.byteLength(prompt, 'utf8');
@@ -364,9 +397,11 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       let designAsset: { src: string; name: string } | null = null;
       let designNote: string | null = null;
       if (designPath) {
-        const rule = await options.design!.rule();
-        if (rule !== 'allowed') {
-          designNote = `Not added to ${designPath}: adding assets to designs ${rule === 'ask' ? 'asks first' : 'is off'} here. Add it with design_add_asset, from ${saved.path}.`;
+        const ruled = await options.design!.rule(designPath, input);
+        if (ruled.rule !== 'allowed') {
+          designNote = ruled.refusal
+            ? `Not added to ${designPath}: ${ruled.refusal}`
+            : `Not added to ${designPath}: adding an image there ${ruled.rule === 'ask' ? 'asks first' : 'is off'} here. Add it with design_add_asset, from ${saved.path}.`;
         } else {
           try {
             designAsset = await options.design!.addAsset({ path: designPath, name: splitPath(saved.path).name, from: saved.path });

@@ -86,6 +86,10 @@ interface Setup {
   design?: ImageToolsetOptions['design'];
   throughCloud?: boolean;
   signal?: AbortSignal;
+  /** Why saving in the run's own place would ask first. */
+  ownAsks?: string;
+  /** What checkWrite refuses, for every saveTo. */
+  refuseCheck?: string;
 }
 
 function setup(options: Setup) {
@@ -113,6 +117,9 @@ function setup(options: Setup) {
       if (options.refuseWritesUnder && input.path.startsWith(options.refuseWritesUnder)) throw new ToolError(`This run can't write in ${options.refuseWritesUnder}.`);
       return memory.writer.writeFile(input);
     },
+    checkWrite: async () => {
+      if (options.refuseCheck) throw new ToolError(options.refuseCheck);
+    },
   };
   const places: ImagePlaces = {
     read: async (path) => {
@@ -122,6 +129,7 @@ function setup(options: Setup) {
     },
     named,
     own: options.own === false ? null : async () => ({ folder: '/Marketing/Projects/Spring launch', writer: memory.writer, chatFiles: false }),
+    ...(options.ownAsks ? { ownAsks: async () => options.ownAsks! } : {}),
   };
   const toolset = createImageToolset({
     route: async () => route,
@@ -325,24 +333,64 @@ describe('generate_image (contracts/model-routing.md, "Images")', () => {
 
   it("adds the image to a design through design_add_asset's work, only where its rule is Allowed", async () => {
     const added: unknown[] = [];
-    const design = (rule: 'allowed' | 'ask' | 'off'): ImageToolsetOptions['design'] => ({
+    const ruled: Array<{ path: string; call: unknown }> = [];
+    const design = (rule: 'allowed' | 'ask' | 'off', refusal?: string): ImageToolsetOptions['design'] => ({
       pathOf: async (designId) => (designId === '/Marketing/Spring launch/Social posts' ? designId : '/Marketing/Spring launch/Social posts'),
-      rule: async () => rule,
+      rule: async (path, call) => {
+        ruled.push({ path, call });
+        return { rule, ...(refusal ? { refusal } : {}) };
+      },
       addAsset: async (input) => {
         added.push(input);
         return { src: `../assets/${input.name}`, name: input.name };
       },
     });
     const allowed = setup({ answers: [made()], design: design('allowed') });
-    const answer = answerOf(await allowed.toolset.generate({ prompt: 'x', saveTo: '/Marketing/hero.png', designId: '/Marketing/Spring launch/Social posts' }));
+    const input = { prompt: 'x', saveTo: '/Marketing/hero.png', designId: '/Marketing/Spring launch/Social posts' };
+    const answer = answerOf(await allowed.toolset.generate(input));
     expect(added).toEqual([{ path: '/Marketing/Spring launch/Social posts', name: 'hero.png', from: '/Marketing/hero.png' }]);
     expect(answer.designAsset).toEqual({ src: '../assets/hero.png', name: 'hero.png' });
+    // Ruled for the design's path, with the call itself: a card its person answered for this call counts.
+    expect(ruled[0]).toEqual({ path: '/Marketing/Spring launch/Social posts', call: input });
+    expect(ruled[0]!.call).toBe(input);
 
     const asks = setup({ answers: [made()], design: design('ask') });
     const asked = answerOf(await asks.toolset.generate({ prompt: 'x', saveTo: '/Marketing/hero.png', designId: '4f0e2a77-1b2c-4d3e-8f90-123456789abc' }));
     expect(asked.designAsset).toBeUndefined();
-    expect(asked.note).toBe('Not added to /Marketing/Spring launch/Social posts: adding assets to designs asks first here. Add it with design_add_asset, from /Marketing/hero.png.');
+    expect(asked.note).toBe('Not added to /Marketing/Spring launch/Social posts: adding an image there asks first here. Add it with design_add_asset, from /Marketing/hero.png.');
+    // A per-call check's refusal, in its own words.
+    const refused = setup({ answers: [made()], design: design('off', 'This helper may change only /Marketing/copy.') });
+    const off = answerOf(await refused.toolset.generate({ prompt: 'x', saveTo: '/Marketing/hero.png', designId: '/Marketing/Spring launch/Social posts' }));
+    expect(off.note).toBe('Not added to /Marketing/Spring launch/Social posts: This helper may change only /Marketing/copy.');
     expect(added).toHaveLength(1);
+  });
+
+  it("never keeps an image in the run's own place when saving there would ask first", async () => {
+    const asks = "This run read Sam Taylor's own Gmail (sam@acme.example). Saving an image in the task's folder would show it to everyone who can open it.";
+    const t = setup({ answers: [made()], refuseWritesUnder: '/Private', ownAsks: asks });
+    await expect(t.toolset.generate({ prompt: 'A cover', saveTo: '/Private/cover.png' })).rejects.toThrow(
+      `The image was made (it cost $0.04) but couldn't be saved: It couldn't be saved at /Private/cover.png (This run can't write in /Private.), and it wasn't kept in the run's own place either, since that asks first: ${asks}`,
+    );
+    expect(t.memory.files.size).toBe(0);
+    expect(t.notices).toEqual([]);
+    // Made and paid for: charged as it was.
+    expect(t.settles).toEqual([expect.objectContaining({ status: 'finished' })]);
+  });
+
+  it('checks saveTo before anything is held or sent', async () => {
+    const t = setup({ answers: [made()], refuseCheck: "You don't have access to /Private." });
+    await expect(t.toolset.generate({ prompt: 'x', saveTo: '/Private/cover.png' })).rejects.toThrow("You don't have access to /Private.");
+    expect(t.holds).toEqual([]);
+    expect(t.provider.calls).toEqual([]);
+  });
+
+  it('saves a JPEG beside saveTo under a free name, never over a file its rules were not checked for', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const t = setup({ answers: [made(jpeg.toString('base64'))], files: { '/Marketing/hero.jpg': Buffer.from('someone else') } });
+    const answer = answerOf(await t.toolset.generate({ prompt: 'x', saveTo: '/Marketing/hero.png' }));
+    expect(answer.path).toBe('/Marketing/hero 2.jpg');
+    expect(answer.note).toBe('The model made a JPEG, so it was saved as hero 2.jpg.');
+    expect(t.memory.files.get('/Marketing/hero.jpg')?.bytes.toString()).toBe('someone else');
   });
 
   it("answers the image's details only to a model that can't see images", async () => {
