@@ -4,7 +4,8 @@ import { EFFORTS, effortHints, effortLabels, isEffort, type Effort } from "@/lib
 /*
  * Effort as a form row's select (contracts/model-routing.md, "Effort"): where a task run, a
  * routine or a settings screen picks its model. The composer uses EffortMenu instead. With
- * `defaultLabel`, an empty value means "the default" and can be picked back.
+ * `defaultLabel`, an empty value means "the default" and can be picked back. With `labelId`, the
+ * row's own label names it; without one, it is "Effort".
  */
 export const DEFAULT_EFFORT_VALUE = "default";
 
@@ -13,6 +14,7 @@ export function EffortSelect({
   onChange,
   defaultLabel,
   disabled,
+  labelId,
   className = "w-full",
 }: {
   value: Effort | null;
@@ -20,6 +22,8 @@ export function EffortSelect({
   /** "Workspace default": offered first, and shown while nothing is picked. Left out, a level is always picked. */
   defaultLabel?: string;
   disabled?: boolean;
+  /** The id of the row's label, as SettingsRow's `labelId`: it names the select for screen readers. */
+  labelId?: string;
   className?: string;
 }) {
   const shown = value ?? (defaultLabel ? DEFAULT_EFFORT_VALUE : "medium");
@@ -32,7 +36,7 @@ export function EffortSelect({
         else if (isEffort(next)) onChange(next);
       }}
     >
-      <SelectTrigger className={className} aria-label="Effort">
+      <SelectTrigger className={className} {...(labelId ? { "aria-labelledby": labelId } : { "aria-label": "Effort" })}>
         <SelectValue>{(picked: string) => (isEffort(picked) ? effortLabels[picked] : (defaultLabel ?? effortLabels.medium))}</SelectValue>
       </SelectTrigger>
       <SelectContent>

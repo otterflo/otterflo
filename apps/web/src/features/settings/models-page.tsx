@@ -166,6 +166,7 @@ export function ModelsPage() {
               </SettingsRow>
               <SettingsRow label="Effort" description="How hard the agent thinks by default" labelId="effort-label">
                 <EffortSelect
+                  labelId="effort-label"
                   value={settings.data.defaultEffort ?? null}
                   disabled={!manage || update.isPending}
                   onChange={(effort) => effort && save({ defaultEffort: effort }, "Effort")}

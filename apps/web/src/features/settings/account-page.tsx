@@ -177,6 +177,7 @@ function EffortRow() {
   return (
     <SettingsRow label="Default effort" description="How hard the agent thinks when a chat or run doesn't say." labelId="effort-label" height={52}>
       <EffortSelect
+        labelId="effort-label"
         value={settings.data?.defaultEffort ?? null}
         defaultLabel="Workspace default"
         disabled={settings.isPending || settings.isError}
