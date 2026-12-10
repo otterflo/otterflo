@@ -640,6 +640,35 @@ describe('the built-in agent in its sandbox', () => {
     expect(textOf(toolMessage.content)).toContain('The person you work for said no to Run touch denied.txt.');
   });
 
+  it("tells the model the runner's reason for a refusal, and never 'don't try again' for a plan not approved yet", async () => {
+    const box = sandbox();
+    const client = start(runFile({ sandbox: box }));
+    // As a runner that says why (stream E): a plan first, then a rule that is off, then an older runner's bare deny.
+    const answers = [
+      { code: 'plan_pending', reason: "Your plan isn't approved yet: send it with propose_plan, and run commands once it is." },
+      { code: 'rule_off', reason: 'Commands are off for this run.' },
+      null,
+    ];
+    client.answer = () => {
+      const next = answers.shift();
+      return { outcome: { outcome: 'selected', optionId: 'reject_once' }, ...(next ? { _meta: { otterflo: next } } : {}) };
+    };
+    const sessionId = await session(client);
+    model.queue(
+      { tools: [{ name: 'bash', args: { command: 'npm test' } }] },
+      { tools: [{ name: 'bash', args: { command: 'npm test' } }] },
+      { tools: [{ name: 'bash', args: { command: 'npm test' } }] },
+      { text: 'Waiting for the plan.' },
+    );
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const heard = (call: number) => textOf((model.calls[call]!.body.messages as Array<{ role: string; content: unknown }>).filter((message) => message.role === 'tool').at(-1)!.content);
+    expect(heard(1)).toBe("Your plan isn't approved yet: send it with propose_plan, and run commands once it is.");
+    expect(heard(2)).toBe("Commands are off for this run. Don't try it again; carry on without it, or say what you need in your last message.");
+    expect(heard(3)).toBe("The person you work for said no to Run npm test. Don't try it again; carry on without it, or say what you need in your last message.");
+    // Each is still a denied step to the runner.
+    expect(client.toolUpdates().filter((update) => update.sessionUpdate === 'tool_call_update').map((update) => update._meta.otterflo.approval)).toEqual(['denied', 'denied', 'denied']);
+  });
+
   it("reports a code mode script's nested calls under it, each with its own rules: MCP at the server, sandbox tools asked", async () => {
     const box = sandbox();
     writeFileSync(join(box.workspace, 'sales.csv'), 'month,total\nJan,3\n');
