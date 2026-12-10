@@ -383,8 +383,10 @@ fn mcp_tool(candidate: Option<&str>, names: &[(String, String)]) -> Option<ToolR
     None
 }
 
-/// Which MCP tool a built-in agent's call is: the one `_meta.otterflo` names. Its title and
-/// kind are for display only, so a call without the name counts as the agent's own.
+/// Which tool a built-in agent's call is: the one `_meta.otterflo` names, an MCP tool or, with
+/// server `sandbox`, one of its sandbox tools by its rule key (`shell`, `edit`, `read`, `glob`,
+/// `grep`), classified as a coding agent's (contracts/builtin-agent.md, "Sandbox tools"). Its
+/// title and kind are for display only, so a call without the name counts as the agent's own.
 pub fn meta_tool_ref(call: &Value) -> ToolRef {
     let text = |pointer: &str| {
         call.pointer(pointer)
@@ -392,6 +394,15 @@ pub fn meta_tool_ref(call: &Value) -> ToolRef {
             .filter(|value| !value.is_empty())
     };
     match text("/_meta/otterflo/tool") {
+        Some(tool) if text("/_meta/otterflo/server") == Some(SANDBOX_SERVER) => {
+            let known = NAMES
+                .iter()
+                .chain(MORE_NAMES.iter())
+                .find(|(name, _)| *name == tool)
+                .map(|(_, rule)| *rule);
+            // A name the runner doesn't know is still the sandbox's: its rules are the `*` rule's.
+            sandbox_tool(known.unwrap_or(tool))
+        }
         Some(tool) => ToolRef::new(
             tool,
             tool,
@@ -1044,7 +1055,10 @@ impl Session {
     }
 
     fn title(&self, step: &Step) -> String {
-        if step.tool.server == "agent" {
+        // The built-in agent titles its own sandbox steps ("Running in background: npm run dev",
+        // "Checking npm run dev"): its calls are trusted, as their `_meta` is.
+        let own = self.tools_from_meta && step.tool.server == SANDBOX_SERVER;
+        if step.tool.server == "agent" || own {
             return clip(
                 &text_of(&step.call, "title").unwrap_or_else(|| step.tool.name.clone()),
                 80,
@@ -1082,6 +1096,19 @@ impl Session {
             title: self.title(step),
             input: step_input(&step.call, &self.run, &step.tool.server),
             paths: self.paths(step),
+            // A script's call (the built-in agent's code mode): the script's step, when it has one.
+            parent: self
+                .tools_from_meta
+                .then(|| {
+                    text_of(
+                        step.call
+                            .get("_meta")
+                            .and_then(|m| m.get("otterflo"))
+                            .unwrap_or(&Value::Null),
+                        "parentToolCallId",
+                    )
+                })
+                .flatten(),
         };
         if let Some(step) = state.steps.get_mut(id) {
             step.started = true;
@@ -2444,12 +2471,163 @@ mod tests {
             meta_tool_ref(&call),
             ToolRef::new("read_file", "read_file", "otterflo")
         );
-        // The built-in agent's kind never makes a sandbox tool.
+        // The built-in agent's kind alone never makes a sandbox tool: only its `_meta` does.
         let unnamed = json!({ "title": "Edit", "kind": "edit" });
         assert_eq!(
             meta_tool_ref(&unnamed),
             ToolRef::new("tool", "tool", "agent")
         );
+        // Its sandbox tools, by the rule key it names, are a coding agent's (contracts/builtin-agent.md).
+        let sandbox = |tool: &str| json!({ "title": "x", "_meta": { "otterflo": { "tool": tool, "server": "sandbox" } } });
+        for (tool, key) in [
+            ("shell", "shell"),
+            ("edit", "edit"),
+            ("read", "read"),
+            ("glob", "glob"),
+            ("grep", "grep"),
+            ("bash", "shell"),
+            ("write", "edit"),
+        ] {
+            let found = meta_tool_ref(&sandbox(tool));
+            assert_eq!(
+                (found.server.as_str(), found.rule_key.as_str()),
+                ("sandbox", key),
+                "{tool}"
+            );
+        }
+        // Its code mode script is its own tool, which no rule names.
+        assert_eq!(
+            meta_tool_ref(
+                &json!({ "_meta": { "otterflo": { "tool": "codemode", "server": "agent" } } })
+            ),
+            ToolRef::new("codemode", "codemode", "agent")
+        );
+    }
+
+    #[tokio::test]
+    async fn rules_the_built_in_agents_sandbox_tools_as_a_coding_agents_and_folds_a_scripts_calls_under_it()
+     {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                let sandbox = |id: &str,
+                               tool: &str,
+                               title: &str,
+                               input: Value,
+                               parent: Option<&str>| {
+                    let mut meta = json!({ "tool": tool, "server": "sandbox" });
+                    if let Some(parent) = parent {
+                        meta["parentToolCallId"] = json!(parent);
+                    }
+                    json!({ "toolCallId": id, "title": title, "kind": "execute", "status": "pending", "rawInput": input, "_meta": { "otterflo": meta } })
+                };
+                // Allowed by its rule: the runner answers at once.
+                let call = sandbox(
+                    "call_1",
+                    "read",
+                    "Read sales.csv",
+                    json!({ "path": "/workspace/Sales/sales.csv" }),
+                    None,
+                );
+                c.tool(call.clone());
+                let read = c.ask(call).await;
+                // A script, then a command it runs: Ask, so the person decides.
+                c.tool(json!({ "toolCallId": "call_2", "title": "Run a script", "kind": "execute", "status": "in_progress",
+                    "rawInput": { "code": "await tools.bash({ command: 'python3 chart.py' })" },
+                    "_meta": { "otterflo": { "tool": "codemode", "server": "agent" } } }));
+                let nested = sandbox(
+                    "call_2/1",
+                    "shell",
+                    "Running in background: python3 chart.py",
+                    json!({ "command": "python3 chart.py", "background": true }),
+                    Some("call_2"),
+                );
+                c.tool(nested.clone());
+                let shell = c.ask(nested).await;
+                // Off: refused without asking anyone.
+                let edit = sandbox(
+                    "call_3",
+                    "edit",
+                    "Edit plan.md",
+                    json!({ "path": "/workspace/Sales/plan.md" }),
+                    None,
+                );
+                c.tool(edit.clone());
+                let refused = c.ask(edit).await;
+                let picked = |answer: &Value| {
+                    answer["outcome"]["optionId"]
+                        .as_str()
+                        .unwrap_or("cancelled")
+                        .to_string()
+                };
+                c.say(
+                    &format!("{} {} {}", picked(&read), picked(&shell), picked(&refused)),
+                    "msg_1",
+                );
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(crate::agents::otterflo_agent(), fake);
+        let mut built_in = run(
+            model("anthropic", "m", Some("ofp_token"), None),
+            rules(&[("*", Ask), ("read", Allowed), ("edit", Off)]),
+        );
+        built_in.run_file = Some(json!({ "version": 1 }));
+        let recorder = Recorder::new(|_| allow());
+        let result = harness
+            .run(built_in, recorder.clone(), CancellationToken::new())
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(result.summary, "once once reject");
+        // Only the command asked the person, as `shell`, with the agent's own title.
+        let asked = recorder.approvals.lock().unwrap().clone();
+        assert_eq!(
+            asked
+                .iter()
+                .map(|a| (a.tool.as_str(), a.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("shell", "Running in background: python3 chart.py")]
+        );
+        let started: Vec<(String, String, String, Option<String>)> = recorder
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                HarnessEvent::StepStarted {
+                    name,
+                    server,
+                    title,
+                    parent,
+                    ..
+                } => Some((name.clone(), server.clone(), title.clone(), parent.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            started,
+            [
+                (
+                    "read".into(),
+                    "sandbox".into(),
+                    "Read sales.csv".into(),
+                    None
+                ),
+                (
+                    "codemode".into(),
+                    "agent".into(),
+                    "Run a script".into(),
+                    None
+                ),
+                (
+                    "shell".into(),
+                    "sandbox".into(),
+                    "Running in background: python3 chart.py".into(),
+                    Some("call_2".into())
+                ),
+                ("edit".into(), "sandbox".into(), "Edit plan.md".into(), None),
+            ]
+        );
+        // The edit was off: its step ends denied, as a coding agent's would.
+        assert!(recorder.events().iter().any(|event| matches!(event,
+            HarnessEvent::StepFinished { step_id, status: StepStatus::Denied, .. } if step_id == "call_3")));
     }
 
     #[tokio::test]
@@ -3056,6 +3234,7 @@ mod tests {
             title: title.into(),
             input: (!input.is_null()).then_some(input),
             paths: Vec::new(),
+            parent: None,
         }
     }
 
@@ -3078,6 +3257,7 @@ mod tests {
                 server,
                 title,
                 input,
+                parent,
                 ..
             } => HarnessEvent::StepStarted {
                 step_id,
@@ -3086,6 +3266,7 @@ mod tests {
                 title,
                 input,
                 paths: named,
+                parent,
             },
             HarnessEvent::StepFinished {
                 step_id,

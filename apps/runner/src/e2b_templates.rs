@@ -108,7 +108,7 @@ fn coding_base() -> Vec<Step> {
             dest: "/opt/otterflo-python-requirements.txt".into(),
         },
         run(
-            "apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/otterflo-python && /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-requirements.txt && /opt/otterflo-python/bin/pip check --disable-pip-version-check && /opt/otterflo-python/bin/python -c \"import docx, openpyxl, pptx, pypdf\"",
+            "apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/otterflo-python && /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-requirements.txt && /opt/otterflo-python/bin/pip check --disable-pip-version-check && /opt/otterflo-python/bin/python -c \"import docx, openpyxl, pptx, pypdf, numpy, pandas, matplotlib\"",
         ),
         Step::Env(vec![
             (
@@ -116,6 +116,7 @@ fn coding_base() -> Vec<Step> {
                 "/opt/otterflo-python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
             ),
             ("PYTHONDONTWRITEBYTECODE", "1".into()),
+            ("MPLBACKEND", "Agg".into()),
         ]),
         // Package managers (contracts/agent-runs.md, "Templates"). E2B runs a RUN step as root
         // without the template's ENV so far (PATH, RUSTUP_HOME), so the steps name their paths
@@ -226,12 +227,13 @@ pub fn definitions() -> Vec<Definition> {
         Step::Workdir("/workspace"),
     ]);
     let into = |path: &str| format!("{BUILD_DIR}/{path}");
-    let built_in = vec![
+    // The built-in agent gets the coding agents' sandbox (contracts/builtin-agent.md, "Sandbox"):
+    // their base, the workspace view, then Pi's fd and the agent, as agent.Dockerfile does.
+    let mut built_in = coding_base();
+    built_in.extend(workspace_view());
+    built_in.extend([
         run(
-            "apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*",
-        ),
-        run(
-            "groupmod --new-name agent node && usermod --login agent --home /home/agent --move-home node && mkdir -p /etc/otterflo/run",
+            "apt-get update && apt-get install -y --no-install-recommends fd-find && rm -rf /var/lib/apt/lists/* && fdfind --version",
         ),
         // The `build` stage, in a folder of its own that goes once the agent is deployed.
         Step::Copy {
@@ -277,13 +279,14 @@ pub fn definitions() -> Vec<Definition> {
         ),
         Step::Env(vec![
             ("NODE_ENV", "production".into()),
-            ("MASTRA_TELEMETRY_DISABLED", "1".into()),
+            ("PI_OFFLINE", "1".into()),
+            ("PI_SKIP_VERSION_CHECK", "1".into()),
             ("OTTERFLO_RUN_FILE", "/etc/otterflo/run/run.json".into()),
             ("OTTERFLO_AGENT_VERSION", OTTERFLO_AGENT_VERSION.into()),
         ]),
         Step::User("agent"),
-        Step::Workdir("/home/agent"),
-    ];
+        Step::Workdir("/workspace"),
+    ]);
     vec![
         Definition {
             harness: "opencode",
@@ -313,13 +316,14 @@ pub fn definitions() -> Vec<Definition> {
             harness: BUILT_IN_HARNESS,
             name: "otterflo-agent",
             version: OTTERFLO_AGENT_VERSION,
-            mirrors: "sandbox/agent.Dockerfile, stages build and otterflo-agent",
+            mirrors: "sandbox/Dockerfile's base stage, then sandbox/agent.Dockerfile's build and otterflo-agent stages, plus the workspace view",
             from_image: NODE_IMAGE,
             steps: built_in,
             cpu_count: 2,
             memory_mb: 2048,
             // As agent.Dockerfile.dockerignore.
             ignore: vec![
+                "target",
                 "node_modules",
                 "dist",
                 "apps/agent/test",
@@ -1136,7 +1140,16 @@ mod tests {
             assert!(text(definition).contains("/etc/otterflo/run"));
         }
         assert_eq!(all[0].steps[n_last(&all[0])], Step::Workdir("/workspace"));
-        assert_eq!(all[2].steps[n_last(&all[2])], Step::Workdir("/home/agent"));
+        // The built-in agent works in the workspace too, on the coding agents' base, offline.
+        assert_eq!(all[2].steps[n_last(&all[2])], Step::Workdir("/workspace"));
+        assert_eq!(all[2].steps[..coding_base().len()], coding_base()[..]);
+        assert!(text(&all[2]).contains("fd-find") && text(&all[2]).contains("PI_OFFLINE=1"));
+        let agent_dockerfile =
+            std::fs::read_to_string(default_repo().join("sandbox/agent.Dockerfile")).unwrap();
+        assert!(
+            agent_dockerfile.contains("FROM ${SANDBOX_BASE} AS otterflo-agent")
+                && agent_dockerfile.contains("fd-find")
+        );
         // No template installs third-party software under its own license.
         assert!(all.iter().all(|definition| !definition.third_party));
         // The Dockerfiles pin the same base image.
@@ -1230,11 +1243,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_coding_agents_templates_get_fuse_and_never_the_docker_images() {
+    fn every_template_gets_fuse_and_never_the_docker_images() {
         let repo = default_repo();
+        // The built-in agent's too: it works in the workspace view as coding agents do.
         for definition in definitions() {
             let text = describe(&definition);
-            let coding = definition.harness != BUILT_IN_HARNESS;
             for needed in [
                 "fuse3",
                 "user_allow_other",
@@ -1243,30 +1256,31 @@ mod tests {
                 "install -m 0755 /opt/otterflo-fuse-build/target/release/otterflo-fuse /usr/local/bin/otterflo-fuse",
                 "rm -rf /opt/otterflo-fuse-build",
             ] {
-                assert_eq!(
+                assert!(
                     text.contains(needed),
-                    coding,
                     "{}: {needed}",
                     definition.reference()
                 );
             }
-            if coding {
+            if definition.harness != BUILT_IN_HARNESS {
                 assert_eq!(definition.ignore, vec!["target", "node_modules"]);
-                for krate in FUSE_CRATES {
-                    assert!(
-                        text.contains(&format!("COPY {krate} {FUSE_BUILD_DIR}/{krate}")),
-                        "{krate}"
-                    );
-                    assert!(repo.join(krate).join("Cargo.toml").exists(), "{krate}");
-                }
-                // FUSE comes before the agent: the agent's own steps are last.
-                let fuse = definition
-                    .steps
-                    .iter()
-                    .position(|step| matches!(step, Step::Run { command, .. } if command.contains("fuse3")))
-                    .unwrap();
-                assert_eq!(fuse, coding_base().len());
             }
+            for krate in FUSE_CRATES {
+                assert!(
+                    text.contains(&format!("COPY {krate} {FUSE_BUILD_DIR}/{krate}")),
+                    "{krate}"
+                );
+                assert!(repo.join(krate).join("Cargo.toml").exists(), "{krate}");
+            }
+            // FUSE comes before the agent: the agent's own steps are last.
+            let fuse = definition
+                .steps
+                .iter()
+                .position(
+                    |step| matches!(step, Step::Run { command, .. } if command.contains("fuse3")),
+                )
+                .unwrap();
+            assert_eq!(fuse, coding_base().len());
         }
         // The members line the build rewrites is there to rewrite.
         let manifest = std::fs::read_to_string(repo.join("Cargo.toml")).unwrap();

@@ -144,7 +144,7 @@ impl Default for Disk {
 
 impl Disk {
     /// The volumes for a sandbox whose workdir is `workdir`. A workdir that is one of the other
-    /// folders (the built-in agent works in its home) gets no volume of its own.
+    /// folders (such as the home) gets no volume of its own.
     pub fn mounts(&self, workdir: &str) -> Vec<DiskMount> {
         let elsewhere = self
             .home
