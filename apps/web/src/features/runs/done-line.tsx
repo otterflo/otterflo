@@ -6,8 +6,11 @@ import { HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { instructionKeys, instructionsApi } from "@/features/instructions/api";
 import { useFileActions } from "@/features/files/use-file-actions";
+import { useObjectUrl } from "@/features/chats/chat-file-chip";
+import { useChatFiles } from "@/features/chats/use-chat-files";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { undoDone, type DoneAction, type UndoDeps } from "./done-actions";
+import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { chatOfFilesPath, PREVIEW_BYTES, undoDone, type DoneAction, type DoneImage, type UndoDeps } from "./done-actions";
 
 type UndoState = "idle" | "undoing" | "undone";
 
@@ -41,8 +44,10 @@ export function DoneLine({ action, canUndo, className }: { action: DoneAction; c
       });
   };
 
-  return (
-    <span className={cn("flex min-h-6 min-w-0 items-center gap-2 text-xs text-muted-foreground", className)}>
+  // An image it made shows small under the line (until it is undone); the caller's padding then holds both.
+  const preview = action.image && state !== "undone" ? action.image : null;
+  const line = (
+    <span className={cn("flex min-h-6 min-w-0 items-center gap-2 text-xs text-muted-foreground", !preview && className)}>
       <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate" title={action.path ?? undefined}>
         {action.text}
@@ -67,5 +72,36 @@ export function DoneLine({ action, canUndo, className }: { action: DoneAction; c
         </>
       ) : null}
     </span>
+  );
+  if (!preview) return line;
+  return (
+    <div className={cn("flex min-w-0 flex-col", className)}>
+      {line}
+      <GeneratedImage image={preview} path={action.path} name={action.text.replace(/^Generated /, "")} />
+    </div>
+  );
+}
+
+/**
+ * An image an agent made (generate_image, contracts/model-routing.md, "Images"), small under its line:
+ * read with the workspace's files, or the chat's own files' token for an image saved there. Nothing
+ * shows while it loads, when it is large, or when it can't be read.
+ */
+function GeneratedImage({ image, path, name }: { image: DoneImage; path: string | null; name: string }) {
+  const chatId = chatOfFilesPath(path);
+  const chatFiles = useChatFiles(chatId);
+  const workspace = useWorkspaceStorage();
+  const storage = chatId ? (chatFiles?.storage ?? null) : (workspace?.storage ?? null);
+  const url = useObjectUrl(image.size <= PREVIEW_BYTES ? storage : null, image.nodeId);
+  if (!url) return null;
+  return (
+    <img
+      src={url}
+      alt={name}
+      width={image.width ?? undefined}
+      height={image.height ?? undefined}
+      data-generated-image={image.nodeId}
+      className="mt-1 mb-0.5 ml-5.5 h-auto max-h-36 w-auto max-w-56 rounded-md border border-border bg-muted object-contain"
+    />
   );
 }

@@ -118,6 +118,16 @@ describe("design", () => {
   });
 });
 
+describe("images", () => {
+  it("names generate_image as it works and what it saved, for any agent (contracts/model-routing.md, \"Images\")", () => {
+    expect(names(otterflo("generate_image", "Generate image", { input: { prompt: "An otter", saveTo: "/Marketing/hero.png" } }))).toEqual(["Generating an image", "Generated hero.png"]);
+    expect(stepName(otterflo("generate_image", "x", { input: { saveTo: "/Marketing/hero.png" } }))).toEqual(["Generated ", { text: "hero.png", path: "/Marketing/hero.png" }]);
+    expect(names(otterflo("generate_image", "x", { input: { prompt: "An otter" } }))).toEqual(["Generating an image", "Generated an image"]);
+    expect(names(agent("mcp__otterflo__generate_image", "Generate an image", { input: { prompt: "x" } }))).toEqual(["Generating an image", "Generated an image"]);
+    expect(many(otterflo("generate_image", "x"), 3)).toBe("Generated 3 images");
+  });
+});
+
 describe("the web", () => {
   it("searches the web: WebSearch, web_search, the runner's websearch", () => {
     expect(names(sandbox("websearch", 'Search the web for "launch videos"'))).toEqual(['Searching the web for "launch videos"', 'Searched the web for "launch videos"']);

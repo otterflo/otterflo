@@ -1,11 +1,12 @@
 /*
  * What an agent did on its own that can be undone (`action.done`, contracts/agent-runs.md,
- * "Events"): a restore, a task it made or changed, a Guide it changed. Runs in Auto do these
- * without a card, so the run shows each as one line with Undo. Plain functions, tested on their own.
+ * "Events"): a restore, a task it made or changed, a Guide it changed, an image it made
+ * (contracts/model-routing.md, "Images"). Runs in Auto do these without a card, so the run shows
+ * each as one line with Undo. Plain functions, tested on their own.
  */
 
 /** The tools whose calls come back as `action.done`. */
-export const DONE_TOOLS = ["restore_version", "create_task", "update_task", "update_instructions"] as const;
+export const DONE_TOOLS = ["restore_version", "create_task", "update_task", "update_instructions", "generate_image"] as const;
 export type DoneTool = (typeof DONE_TOOLS)[number];
 
 /**
@@ -13,6 +14,16 @@ export type DoneTool = (typeof DONE_TOOLS)[number];
  * a file), delete the file a task was made in, or bring back the workspace Guide's version.
  */
 export type DoneUndo = { kind: "restore"; nodeId: string; version: number } | { kind: "delete"; nodeId: string } | { kind: "instructions"; scope: "workspace"; version: number };
+
+/** The image a generate_image line shows small, under its words. */
+export interface DoneImage {
+  nodeId: string;
+  mediaType: string;
+  /** Bytes. */
+  size: number;
+  width: number | null;
+  height: number | null;
+}
 
 export interface DoneAction {
   /** The event's seq: one line per event. */
@@ -22,6 +33,8 @@ export interface DoneAction {
   text: string;
   path: string | null;
   undo: DoneUndo | null;
+  /** generate_image's: the image it made. */
+  image?: DoneImage;
 }
 
 type Data = Record<string, unknown>;
@@ -51,6 +64,17 @@ function parseUndo(value: unknown): DoneUndo | null {
   }
 }
 
+const side = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null);
+
+function parseImage(value: unknown): DoneImage | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const data = value as Data;
+  const nodeId = nonEmpty(data.nodeId);
+  const mediaType = nonEmpty(data.mediaType);
+  if (!nodeId || !mediaType || !/^image\/(png|jpeg|webp)$/.test(mediaType) || typeof data.size !== "number" || !Number.isInteger(data.size) || data.size < 0) return null;
+  return { nodeId, mediaType, size: data.size, width: side(data.width), height: side(data.height) };
+}
+
 /** An `action.done` event's data as a line, or null when it isn't one the contract describes. */
 export function parseDoneAction(seq: number, raw: unknown): DoneAction | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -58,7 +82,17 @@ export function parseDoneAction(seq: number, raw: unknown): DoneAction | null {
   const tool = DONE_TOOLS.find((each) => each === data.tool);
   const text = nonEmpty(data.text);
   if (!tool || !text) return null;
-  return { seq, tool, text, path: nonEmpty(data.path), undo: parseUndo(data.undo) };
+  const image = tool === "generate_image" ? parseImage(data.image) : null;
+  return { seq, tool, text, path: nonEmpty(data.path), undo: parseUndo(data.undo), ...(image ? { image } : {}) };
+}
+
+/** Images up to this size show as a preview under their line; bigger ones show the line alone. */
+export const PREVIEW_BYTES = 8_000_000;
+
+/** The chat whose own files a path is in ("/Chat files <chatId>/…"), or null: its preview reads with that chat's files token. */
+export function chatOfFilesPath(path: string | null): string | null {
+  const match = path ? /^\/Chat files ([0-9a-f-]{36})\//i.exec(path) : null;
+  return match ? match[1]!.toLowerCase() : null;
 }
 
 /** What Undo uses: the workspace's file actions (which say when they fail), and the Guide's restore. */

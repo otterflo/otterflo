@@ -125,6 +125,8 @@ const OTTERFLO_TOOLS = {
   design_check: 'design_check',
   design_screenshot: 'design_shot',
   design_add_asset: 'design_asset',
+  // An image an agent makes (contracts/model-routing.md, "Images").
+  generate_image: 'image',
   design_delete_nodes: 'design_layers',
   design_duplicate_nodes: 'design_layers',
   design_move_nodes: 'design_layers',
@@ -540,6 +542,15 @@ const NAMES = {
     live: () => ['Adding an image'],
     done: () => ['Added an image'],
     many: (n) => `Added ${plural(n, 'image', 'images')}`,
+  },
+  // generate_image: the file it saved, when the agent named where (`saveTo`); its "Done · Undo" line names the rest.
+  image: {
+    live: () => ['Generating an image'],
+    done: (f) => {
+      const saveTo = str(f.input.saveTo);
+      return saveTo && saveTo.startsWith('/') && f.tool.server === 'otterflo' ? ['Generated ', fileAt(saveTo)] : ['Generated an image'];
+    },
+    many: (n) => `Generated ${plural(n, 'image', 'images')}`,
   },
   design_layers: {
     live: (f) => [`${{ design_delete_nodes: 'Deleting', design_duplicate_nodes: 'Duplicating', design_move_nodes: 'Moving', design_rename_nodes: 'Renaming' }[f.tool.lower] ?? 'Changing'} layers`],
