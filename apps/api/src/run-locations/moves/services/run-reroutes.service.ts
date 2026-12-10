@@ -2,6 +2,7 @@ import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationB
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { AgentAvailabilityService } from '../../../agent-settings/services/agent-availability.service.js';
+import { AUTO_MODEL } from '../../../model-providers/lib/routing-catalog.js';
 import { AgentSettingsService } from '../../../agent-settings/services/agent-settings.service.js';
 import type { Actor } from '../../../auth/lib/actor.js';
 import { cloudModel } from '../../../mac-runs/lib/finish-in-cloud.js';
@@ -160,7 +161,10 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
       startedBy: person,
       instruction: run.instruction,
       agent: run.agent.id,
-      model: await this.modelFor(run, to),
+      // A run on Auto stays on Auto, at its effort: its table is built again for the new place
+      // (its providers there, one cloud token's worth), never kept from the old one (contracts/model-routing.md).
+      model: run.routing && to.kind !== 'mac' && to.kind !== 'server' ? { ...AUTO_MODEL } : await this.modelFor(run, to),
+      effort: run.effort,
       budget: run.budget,
       chatId: run.chatId,
       messageId: run.messageId,
@@ -173,15 +177,34 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     });
     const moved = await this.dataSource.transaction(async (tx) => {
       const updated: unknown[] = await tx.query(
-        `UPDATE "runs" SET "runner_id" = $2, "sandbox" = $3, "model" = $4, "budget" = $5, "agent" = $6, "updated_at" = now()
+        `UPDATE "runs" SET "runner_id" = $2, "sandbox" = $3, "model" = $4, "budget" = $5, "agent" = $6, "effort" = $8, "routing" = $9, "updated_at" = now()
          WHERE "id" = $1 AND "status" = 'queued' AND "claimed_at" IS NULL AND "finished_at" IS NULL AND "runner_id" IS NOT DISTINCT FROM $7 RETURNING "id"`,
-        [run.id, prepared.runnerId, JSON.stringify(prepared.sandbox), JSON.stringify(prepared.model), JSON.stringify(prepared.budget), JSON.stringify(prepared.agent), run.runnerId],
+        [
+          run.id,
+          prepared.runnerId,
+          JSON.stringify(prepared.sandbox),
+          JSON.stringify(prepared.model),
+          JSON.stringify(prepared.budget),
+          JSON.stringify(prepared.agent),
+          run.runnerId,
+          prepared.effort,
+          prepared.routing ? JSON.stringify(prepared.routing) : null,
+        ],
       );
       if (!(Array.isArray(updated[0]) ? (updated[0] as unknown[]) : updated).length) return null;
       // Nothing was borrowed yet (it was never claimed): who it charges is made again for the new place.
       await tx.query(`DELETE FROM "run_spend" WHERE "run_id" = $1 AND "settled_at" IS NULL`, [run.id]);
       await this.ledger.record(run.id, run.workspaceId, prepared.charge, prepared.budget.maxCostCents, tx);
-      const next = { ...run, runnerId: prepared.runnerId, sandbox: prepared.sandbox, model: prepared.model, budget: prepared.budget, agent: prepared.agent } as Run;
+      const next = {
+        ...run,
+        runnerId: prepared.runnerId,
+        sandbox: prepared.sandbox,
+        model: prepared.model,
+        effort: prepared.effort,
+        routing: prepared.routing,
+        budget: prepared.budget,
+        agent: prepared.agent,
+      } as Run;
       await this.sessions.attach(next, tx);
       await tx.query(
         `UPDATE "run_placements" SET "location" = $2, "fallback" = $3, "waiting" = NULL, "ask" = false, "kept_waiting_at" = NULL,
