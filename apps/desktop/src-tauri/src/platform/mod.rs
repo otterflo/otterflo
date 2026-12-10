@@ -464,6 +464,27 @@ pub fn tray_available() -> bool {
     }
 }
 
+/// Programs that tests write and run.
+#[cfg(all(test, unix))]
+pub(crate) mod tests_support {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    /// Writes `text` to `path` as a program (mode 0o755) that can run at once. `tee` writes it, in
+    /// a process of its own, so this process never has it open for writing. Tests start processes
+    /// on several threads, and a child started while this process had the file open keeps that
+    /// descriptor until it runs its own program. Linux won't run a file that any process has open
+    /// for writing ("Text file busy"), so a program written here and run at once sometimes didn't
+    /// start.
+    pub fn write_program(path: &Path, text: &str) {
+        let mut tee = Command::new("tee").arg(path).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        tee.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        assert!(tee.wait().unwrap().success(), "tee didn't write {}", path.display());
+        super::set_mode(path, 0o755).unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

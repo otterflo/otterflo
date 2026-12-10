@@ -4141,8 +4141,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         let root = dir.join("Code/acme");
         std::fs::create_dir_all(root.join("Development")).unwrap();
         let program = dir.join("adapter");
-        std::fs::write(&program, PROCESS_ADAPTER).unwrap();
-        crate::platform::set_mode(&program, 0o755).unwrap();
+        crate::platform::tests_support::write_program(&program, PROCESS_ADAPTER);
         let saw = dir.join("saw.json");
         // The command a run really starts (mac_runs::AgentInfo::command), plus the script's own settings.
         let claude = crate::mac_runs::AgentInfo {
@@ -4182,7 +4181,9 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         .await
         .unwrap();
         assert!(handle.done.is_set());
-        let saw: Value = serde_json::from_slice(&std::fs::read(&saw).unwrap()).unwrap();
+        // The adapter writes it at `session/new`. If the run ended before that, its events say why.
+        let written = std::fs::read(&saw).unwrap_or_else(|error| panic!("{} ({error}); the run's events: {}", saw.display(), json!(events(&recorded))));
+        let saw: Value = serde_json::from_slice(&written).unwrap();
         (events(&recorded), saw, io, tmp)
     }
 
@@ -4240,8 +4241,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         let root = dir.join("Code/acme");
         git.clone(&dir, "git@github.com:acme/app.git", &root.join("Development/app"), |_| {}).await.unwrap();
         let program = dir.join("adapter");
-        std::fs::write(&program, PROCESS_ADAPTER).unwrap();
-        crate::platform::set_mode(&program, 0o755).unwrap();
+        crate::platform::tests_support::write_program(&program, PROCESS_ADAPTER);
         let saw = dir.join("saw.json");
         let claude = crate::mac_runs::AgentInfo {
             cli: Some("/Users/alex/.local/bin/claude".into()),
@@ -4489,8 +4489,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         let root = dir.join("Code/acme");
         std::fs::create_dir_all(root.join("Development")).unwrap();
         let program = dir.join("codex-acp");
-        std::fs::write(&program, CODEX_PROCESS_ADAPTER).unwrap();
-        crate::platform::set_mode(&program, 0o755).unwrap();
+        crate::platform::tests_support::write_program(&program, CODEX_PROCESS_ADAPTER);
         let saw = dir.join("saw.json");
         let home = dir.join("codex-home");
         std::fs::create_dir_all(&home).unwrap();
@@ -4515,7 +4514,9 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         let spec = spec_of("codex", "Write the notes", json!({}), 30.0);
         tokio::time::timeout(Duration::from_secs(20), execute(spec, Some(root), Some(agent), outbox, handle.clone(), io.clone(), None)).await.unwrap();
         assert!(handle.done.is_set());
-        let saw: Value = serde_json::from_slice(&std::fs::read(&saw).unwrap()).unwrap();
+        // The adapter writes it at `session/new`. If the run ended before that, its events say why.
+        let written = std::fs::read(&saw).unwrap_or_else(|error| panic!("{} ({error}); the run's events: {}", saw.display(), json!(events(&recorded))));
+        let saw: Value = serde_json::from_slice(&written).unwrap();
         (events(&recorded), saw, io, tmp)
     }
 
