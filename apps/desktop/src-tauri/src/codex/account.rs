@@ -299,8 +299,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     async fn scripted(account: Value, limits: Option<Value>, hang: bool) -> (Option<Probe>, Value, String, Duration) {
         let dir = tempfile::tempdir().unwrap();
         let codex = dir.path().join("codex");
-        std::fs::write(&codex, SCRIPTED_APP_SERVER).unwrap();
-        crate::platform::set_mode(&codex, 0o755).unwrap();
+        crate::platform::tests_support::write_program(&codex, SCRIPTED_APP_SERVER);
         let (saw, pid) = (dir.path().join("saw.json"), dir.path().join("pid"));
         let home = dir.path().join("codex-home");
         std::fs::create_dir_all(&home).unwrap();
