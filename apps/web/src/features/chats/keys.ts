@@ -3,8 +3,8 @@ import type { ApprovalDecision } from "./run-types";
 
 /*
  * Keys in the chat panel (docs/design.md, "Keyboard shortcuts on buttons"):
- * - The composer: ↵ sends, ⇧↵ adds a line. While the @ list is open, ↑ ↓ move, ↵ or ⇥ add the
- *   file, Esc closes the list.
+ * - The composer: ↵ sends, ⇧↵ adds a line, ⌘U uploads files from the computer. While the @ list
+ *   is open, ↑ ↓ move, ↵ or ⇥ add the file, Esc closes the list.
  * - An approval card answers ⌘↵ (Allow once), ⌥⌘↵ (Always allow) and ⌘⌫ (Deny) while focus is
  *   inside it (the card is a shortcut scope). The person usually has the composer focused when
  *   a card arrives, so the panel passes those keys on to the card that waits for them, except
@@ -24,6 +24,9 @@ export const APPROVAL_SHORTCUTS: Readonly<Record<ApprovalDecision, string>> = {
 };
 
 export const STOP_SHORTCUT = "mod+.";
+
+/** Upload files from the computer, from the composer's text field (the "+" menu shows it). */
+export const UPLOAD_SHORTCUT = "mod+u";
 
 export interface ApprovalKeyContext {
   /** The key came from inside an approval card, whose own buttons answer it. */
@@ -48,15 +51,19 @@ export function approvalKeyDecision(event: KeyEventLike, context: ApprovalKeyCon
   return null;
 }
 
-/** `queue`: ⌥↵ sends it as a follow-up while an agent works (./run-messages.ts). */
-export type ComposerKeyAction = "send" | "queue" | "mention-next" | "mention-previous" | "mention-pick" | "mention-close";
+/** `queue`: ⌥↵ sends it as a follow-up while an agent works (./run-messages.ts). `upload`: ⌘U opens the file picker. */
+export type ComposerKeyAction = "send" | "queue" | "upload" | "mention-next" | "mention-previous" | "mention-pick" | "mention-close";
 
 /**
  * What a key in the composer's text field does; null leaves it to the field. `running`: an agent
  * works in the chat, so ⌥↵ queues; otherwise the field keeps ⌥↵ as it always had it.
  */
-export function composerKeyAction(event: KeyEventLike, context: { mentionOpen: boolean; running?: boolean }): ComposerKeyAction | null {
+export function composerKeyAction(
+  event: KeyEventLike,
+  context: { mentionOpen: boolean; running?: boolean; platform?: ShortcutPlatform },
+): ComposerKeyAction | null {
   if (event.isComposing) return null;
+  if (matchesShortcut(event, UPLOAD_SHORTCUT, context.platform)) return "upload";
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
   if (context.mentionOpen) {
     if (event.key === "ArrowDown" && plain) return "mention-next";

@@ -100,8 +100,8 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
       unavailableReason: null,
       enabled: true,
       personalSignIn: false,
-      // No provider added yet: the default model, served by the runner's development key.
-      models: [{ id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' }],
+      // No provider added yet: the default model, served by the runner's development key, with today's price.
+      models: [{ id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic', price: { input: 2, output: 10 } }],
       modelProviders: ['anthropic', 'openai', 'google', 'mistral', 'openai-compatible'],
     });
     expect(list.find((agent) => agent.id === 'chatgpt')).toEqual({
@@ -138,7 +138,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     // Models follow the providers the workspace added, by what each agent can use.
     await alex.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'openai', apiKey: 'sk-test-openai' }).expect(201);
     const withOpenai = await agents();
-    expect(withOpenai.find((agent) => agent.id === 'codex')!.models[0]).toEqual({ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: 'openai' });
+    expect(withOpenai.find((agent) => agent.id === 'codex')!.models[0]).toEqual({ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: 'openai', price: { input: 2, output: 10 } });
     expect(withOpenai.find((agent) => agent.id === 'claude-code')!.models).toEqual([]);
     // Auto first: with more than one model, the built-in agent can pick among them (contracts/model-routing.md, "Auto").
     expect(withOpenai.find((agent) => agent.id === 'otterflo')!.models.map((model: Json) => model.provider)).toEqual(['auto', 'openai', 'openai', 'openai', 'openai']);

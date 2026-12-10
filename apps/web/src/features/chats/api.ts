@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
 import type { Chat, ChatFilesToken, FromChatsToken, Member, Message, MessageDelivery, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
+import { chatFocusApi } from "./focus-api";
 import { parseApproval, parseApprovals, type Approval, type ApprovalDecision, type ApprovalStatus, type Run } from "./run-types";
 
 /*
@@ -87,8 +88,11 @@ export const chatsApi = {
   unarchiveChat: (chatId: string) => api.request<Chat>("DELETE", `${chat(chatId)}/archive`),
   /** Deletes the chat for everyone: its creator, owners and admins. A run at work stops first. */
   deleteChat: (chatId: string) => api.request<void>("DELETE", chat(chatId)),
-  createChat: (workspaceId: string, title?: string) =>
-    api.request<Chat>("POST", `${ws(workspaceId)}/chats`, title ? { title } : {}),
+  /** With `focusId`, a chat focused on that teamspace or project (./focus-api.ts; servers with chat focus only). */
+  createChat: (workspaceId: string, title?: string, options: { focusId?: string | null } = {}): Promise<Chat> =>
+    options.focusId
+      ? chatFocusApi.createChat(workspaceId, { title, focusId: options.focusId })
+      : api.request<Chat>("POST", `${ws(workspaceId)}/chats`, title ? { title } : {}),
   getChat: (chatId: string) => api.request<Chat>("GET", chat(chatId)),
   /** The creator's alone (`403` for members). Null clears the title; the chat keeps its place. */
   renameChat: (chatId: string, title: string | null) => api.request<Chat>("PATCH", chat(chatId), { title }),

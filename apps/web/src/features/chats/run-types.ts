@@ -107,6 +107,8 @@ export interface Run extends RunLocationFields {
    */
   planFirst?: boolean;
   planStatus?: "planning" | "approved" | null;
+  /** `ask`: every change asks first in this run (contracts/agent-runs.md, "Ask"). Null for Auto; older servers leave it out. */
+  permissionMode?: "ask" | null;
 }
 
 export type ApprovalStatus = "pending" | "allowed" | "denied" | "canceled" | "expired";
