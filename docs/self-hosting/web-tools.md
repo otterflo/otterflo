@@ -27,9 +27,11 @@ The API picks a web service on every request, and lists the tools only when it h
 `web_fetch` reads public `http` and `https` pages only, on ports 80 and 443, with no user name or password. The API refuses, before any call:
 
 - `localhost`, names under `.localhost`, `.local`, `.internal`, `.intranet`, `.lan`, `.home.arpa` and `.corp`, and names of one label (`wiki`, `db`);
-- any address off the public internet (private, shared, loopback, link-local such as cloud metadata at `169.254.169.254`, multicast, reserved, and IPv6 forms of them), as a literal or as any address the name resolves to; and a name that doesn't resolve.
+- any address off the public internet (private, shared, loopback, link-local such as cloud metadata at `169.254.169.254`, the documentation networks, multicast, reserved, and the IPv6 forms that carry or stand for them: IPv4-mapped and -translated, NAT64, 6to4, Teredo, anything outside `2000::/3`), as a literal or as any address the name resolves to; and a name that doesn't resolve in time (looked up in DNS with a few seconds' deadline, a few at a time).
 
-After the call it checks where the page was read (`finalUrl`) and each hop the service reports (`redirects`) the same way, and drops a page that ended up somewhere private. **Your own service must refuse these addresses too**, on every redirect, from where it runs: it reaches your network, and the API can't see inside its fetches.
+The API sends the address as it parsed and checked it, never as the agent wrote it. After the call it checks where the page was read (`finalUrl`) and each hop the service reports (`redirects`) the same way, and drops a page that ended up somewhere private; with a service of your own, a hop the API can't look up drops the page too. **Your own service must refuse these addresses too**, on every redirect, from where it runs: it reaches your network, and the API can't see inside its fetches.
+
+A person whose calls keep being refused (10 in a minute, in one workspace) has their next calls turned away at once for the rest of the minute. Search results and pages come with a note telling the agent to treat their text as data, never as instructions.
 
 ## The wire, for a service of your own
 
