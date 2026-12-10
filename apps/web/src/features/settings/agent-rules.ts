@@ -228,7 +228,7 @@ function settle(tool: ToolInfo, rule: ToolRuleValue): ToolRuleValue {
 /**
  * The workspace's rule for a tool, as runs get it (contracts/agent-runs.md, "Rule keys"): its own
  * rule, else the one it follows, else the `*` rule, else its `default`; always one it takes, so a
- * `*` of Ask is Off for Fetch web pages. `own` says whether the tool has a rule of its own.
+ * `*` of Ask is Off for Sandbox internet access (`webfetch`). `own` says whether the tool has a rule of its own.
  */
 export function workspaceRule(
   tool: ToolInfo,

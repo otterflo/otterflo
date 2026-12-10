@@ -495,7 +495,7 @@ pub fn install_note(hosts: &[String]) -> Option<String> {
     }
     let one = hosts.len() == 1;
     Some(format!(
-        "The sandbox reaches package registries only, and {} {}: git dependencies and private registries need the web for this run (Fetch web pages, Allowed).",
+        "The sandbox reaches package registries only, and {} {}: git dependencies and private registries need the web for this run (Sandbox internet access, Allowed).",
         list(hosts),
         if one { "isn't one" } else { "aren't" }
     ))
@@ -1242,7 +1242,7 @@ mod tests {
         );
         assert_eq!(
             install_note(&hosts(&["github.com"])).unwrap(),
-            "The sandbox reaches package registries only, and github.com isn't one: git dependencies and private registries need the web for this run (Fetch web pages, Allowed)."
+            "The sandbox reaches package registries only, and github.com isn't one: git dependencies and private registries need the web for this run (Sandbox internet access, Allowed)."
         );
         assert!(
             install_note(&hosts(&[
