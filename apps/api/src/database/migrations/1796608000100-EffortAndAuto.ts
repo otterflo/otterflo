@@ -7,8 +7,8 @@ import { MigrationInterface, QueryRunner } from "typeorm";
  * column (jsonb), and an Auto default model in the agent settings' `default_model` (jsonb): neither
  * needs a column.
  */
-export class EffortAndAuto1796608000000 implements MigrationInterface {
-    name = 'EffortAndAuto1796608000000'
+export class EffortAndAuto1796608000100 implements MigrationInterface {
+    name = 'EffortAndAuto1796608000100'
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`ALTER TABLE "runs" ADD "effort" text NOT NULL DEFAULT 'medium'`);
