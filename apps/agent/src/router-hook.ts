@@ -6,6 +6,7 @@
 //   has no usable default: the run then uses `model`;
 // - `effortPromptLines(effort)` returns the system prompt's lines for the effort (Ultra's).
 // Without that module, a run with `routing` runs on `model`, and no effort adds a line.
+import { fileURLToPath } from 'node:url';
 import { ModelRegistry, type ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { type ProxyModel, registerProxyModels } from './model.js';
 import type { Effort, RunFile } from './run-file.js';
@@ -38,17 +39,43 @@ export type LoadRouter = () => Promise<RouterModule | null>;
 
 const ROUTER_MODULE = './routing/index.js';
 
-/** A loader for the router module at `specifier`, relative to this file. */
+/** A router module that is there but can't be used: the run fails, saying so. */
+export class RouterLoadError extends Error {}
+
+/** A module's path without its extension: the build's .js is the source's .ts under the tests. */
+const stem = (path: string) => path.replace(/\.[cm]?[jt]s$/, '');
+
+/**
+ * Whether an import failed because the module at `wanted` isn't there: not a module it imports,
+ * which is a broken router. Node names the missing module in the error's `url` and its message;
+ * the tests' loader names it from the project's root.
+ */
+function isMissing(error: unknown, wanted: URL): boolean {
+  const failure = error as { code?: unknown; url?: unknown; message?: unknown } | null;
+  if (failure?.code !== 'ERR_MODULE_NOT_FOUND') return false;
+  const missing = typeof failure.url === 'string' ? failure.url : /Cannot find module '([^']+)'/.exec(String(failure.message))?.[1];
+  if (!missing) return false;
+  const path = stem(missing.startsWith('file:') ? fileURLToPath(missing) : missing);
+  return path.startsWith('/') && stem(fileURLToPath(wanted)).endsWith(path);
+}
+
+/**
+ * A loader for the router module at `specifier`, relative to this file: null when the module isn't
+ * in the build; a RouterLoadError when it is, but fails to load or exports no createRouter.
+ */
 export function routerLoader(specifier: string): LoadRouter {
+  const wanted = new URL(specifier, import.meta.url);
   return async () => {
+    let loaded: Partial<RouterModule>;
     try {
-      const loaded = (await import(specifier)) as Partial<RouterModule>;
-      return typeof loaded.createRouter === 'function' ? (loaded as RouterModule) : null;
+      loaded = (await import(specifier)) as Partial<RouterModule>;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ERR_MODULE_NOT_FOUND' && String((error as Error).message).includes(specifier.replace(/^\.\//, '').split('/')[0]!)) return null;
-      throw error;
+      if (isMissing(error, wanted)) return null;
+      const why = error instanceof Error ? error.message : String(error);
+      throw new RouterLoadError(`its model router could not load: ${why.split('\n')[0]}`);
     }
+    if (typeof loaded.createRouter !== 'function') throw new RouterLoadError('its model router has no createRouter.');
+    return loaded as RouterModule;
   };
 }
 

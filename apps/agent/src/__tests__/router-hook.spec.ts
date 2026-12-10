@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { registerProxyModels } from '../model.js';
-import { effortLines, loadRouter, routedModel, routerLoader, routingCandidates } from '../router-hook.js';
+import { effortLines, loadRouter, routedModel, RouterLoadError, routerLoader, routingCandidates } from '../router-hook.js';
 import { parseRunFile } from '../run-file.js';
 
 const candidate = (id: string, api = 'anthropic') => ({ provider: api === 'anthropic' ? 'anthropic' : 'openai', id, api, baseUrl: 'http://proxy/v1', apiKey: 'ofp_x', thinking: 'low', images: true });
@@ -22,6 +22,11 @@ describe('the routing hook', () => {
 
   it('loads the router module when the build has it, and finds none when it does not', async () => {
     await expect(routerLoader('./routing-not-built/index.js')()).resolves.toBeNull();
+    // A router that is there but broken fails the run, saying so: never a quiet fallback.
+    await expect(routerLoader('../test/fixtures/routers/broken.js')()).rejects.toThrow(RouterLoadError);
+    await expect(routerLoader('../test/fixtures/routers/broken.js')()).rejects.toThrow(/its model router could not load: .*not-built/);
+    await expect(routerLoader('../test/fixtures/routers/throwing.js')()).rejects.toThrow('its model router could not load: The routing table is not valid.');
+    await expect(routerLoader('../test/fixtures/routers/no-create.js')()).rejects.toThrow('its model router has no createRouter.');
     // ./routing is its own module: this build may or may not have it yet.
     const router = await loadRouter();
     expect(router === null || typeof router.createRouter === 'function').toBe(true);
