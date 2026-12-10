@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.23.0](https://github.com/otterflo/otterflo/compare/v0.22.1...v0.23.0) (2026-12-10)
+
+
+### Features
+
+* Otterflo's agent on Pi, messages mid-run, effort and Auto, plan first, web tools, images ([#134](https://github.com/otterflo/otterflo/issues/134)) ([0a24c61](https://github.com/otterflo/otterflo/commit/0a24c61610614a7b501dc188a35d524b40926f1f))
+
+
+### Bug Fixes
+
+* **desktop:** no line under the Mac's traffic lights ([#124](https://github.com/otterflo/otterflo/issues/124)) ([2d4a609](https://github.com/otterflo/otterflo/commit/2d4a6095aaab0af9cc23ef64805b189a7e4fa77d))
+* **web:** call agents started by an agent subagents ([#126](https://github.com/otterflo/otterflo/issues/126)) ([9f69ed7](https://github.com/otterflo/otterflo/commit/9f69ed784a9eb62b1e3ea0c0bfa8555ef18c7a80))
+
 ## [0.22.1](https://github.com/otterflo/otterflo/compare/v0.22.0...v0.22.1) (2026-12-09)
 
 
