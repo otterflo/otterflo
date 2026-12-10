@@ -1295,13 +1295,17 @@ export class RunsService {
   }
 
   private async attachedFiles(run: Run, actor: Actor, sent?: ChatMessage): Promise<RunAttachment[]> {
-    const message = sent ?? (run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null);
-    if (!message) return [];
-    const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
+    // The run's message, and the messages a held batch started it with (contracts/agent-runs.md,
+    // "Messages while a run works"), or one message sent to it while it works.
+    const started = sent ? [] : await this.messages.find({ where: { startedRunId: run.id }, order: { createdAt: 'ASC', id: 'ASC' } });
+    const first = sent ?? (run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null);
+    const messages = [...(first ? [first] : []), ...started.filter((message) => message.id !== first?.id)];
+    const attachments = messages.flatMap((message) => message.attachments ?? []);
+    const nodeIds = [...new Set(attachments.map((attachment) => attachment.nodeId).filter(isUuid))];
     if (!nodeIds.length) return [];
     // A file attached from the person's My files counts as used from the run's start, as the map's
     // folders do: the agent is told to read it (contracts/chat-sharing.md, "Hidden parts", "My files").
-    const mine = [...new Set((message?.attachments ?? []).filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
+    const mine = [...new Set(attachments.filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
     if (mine.length && run.myFiles && run.kind === 'chat') await this.recordUsedAtStart(run.id, mine);
     try {
       // With the run named, the token also reaches the chat's own files (pasted and dropped ones:

@@ -1,4 +1,4 @@
-import { HttpException, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, type EntityManager, In, Not, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
@@ -6,10 +6,13 @@ import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { Run } from '../../runs/entities/run.entity.js';
+import type { RunWhere } from '../../runs/lib/run-types.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { WaitingRuns } from '../../runs/services/waiting-runs.js';
+import { RunEventListeners } from '../../runs/services/run-event-listeners.js';
+import type { StoredRunEvent } from '../../runs/lib/run-events.js';
 import { ChatLeads } from './chat-leads.js';
 import { ChatAnswers } from './chat-answers.js';
 import { attachmentFor, hiddenBy, hiddenChats, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
@@ -45,10 +48,10 @@ import {
 import type { DeleteChatFacts } from '../../mcp/lib/approval-text.js';
 import { canDeleteChat, PIN_LIMIT, PIN_LIMIT_MESSAGE } from '../lib/chat-marks.js';
 import { reportFor } from '../lib/message-reports.js';
-import { batchInstruction, deliveryOf, nextBatch, sameWhere } from '../lib/queued-messages.js';
+import { batchInstruction, deliveryOf, movedStop, nextBatch, nextRunChoice, Offsets, refusedStart, sentSignedIn } from '../lib/queued-messages.js';
 import { ChatMark } from '../entities/chat-mark.entity.js';
 import { ChatMember } from '../entities/chat-member.entity.js';
-import { ChatMessage, type MessageAttachment } from '../entities/chat-message.entity.js';
+import { ChatMessage, type MessageAttachment, type MessageSentWith } from '../entities/chat-message.entity.js';
 import { Chat } from '../entities/chat.entity.js';
 import { ChatFilesService } from './chat-files.service.js';
 import { memoryActivity } from '../../memory/lib/memory-activity.js';
@@ -145,9 +148,12 @@ export class ChatsService {
     // Standing leads in the list, and typed answers to decision cards (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
     private readonly chatLeads: ChatLeads,
     private readonly chatAnswers: ChatAnswers,
+    private readonly runEvents: RunEventListeners,
   ) {
     // Messages still waiting when a run ends go to the chat's next run (contracts/agent-runs.md, "Messages while a run works").
     this.runs.onRunEnded((event) => this.settleQueued(event));
+    // A message sent while an agent worked answers a decision card it names once the agent has it, never before.
+    this.runEvents.add(['message.delivered'], (event) => this.answeredOnDelivery(event));
   }
 
   /**
@@ -208,6 +214,7 @@ export class ChatsService {
     const rows: Array<{ chat_id: string }> = await this.dataSource.query(
       `SELECT DISTINCT "chat_id" FROM "chat_messages"
         WHERE "chat_id" = ANY($1::uuid[]) AND "attachments" @> jsonb_build_array(jsonb_build_object('nodeId', $2::text))
+          AND "delivery_state" IS DISTINCT FROM 'removed'
        UNION
        SELECT DISTINCT "chat_id" FROM "runs"
         WHERE "chat_id" = ANY($1::uuid[]) AND $3::text IS NOT NULL AND "changed_files" ? $3::text`,
@@ -522,17 +529,24 @@ export class ChatsService {
    * A message sent while a chat's agent works: `steer` reaches the agent after its current step,
    * `follow_up` after its current work, and the run goes on either way. Who may send is who may send
    * a chat message. Only the run's own person, signed in, puts words into it (it acts with their
-   * access, accounts and budget, as with a waiting lead's wake): anyone else's message is held, and
-   * starts the chat's next run, for them, when this one ends. A run that has ended takes none: the
-   * message goes as the chat's next message, so it isn't lost.
+   * access, accounts and budget, as with a waiting lead's wake): anyone else's message, and any
+   * API key's, is held, and starts the chat's next run, for its sender as they sent it, when this
+   * one ends. A run that has ended takes none: the message goes as the chat's next message, so it
+   * isn't lost. A decision card the message names is answered when the agent gets it, not before.
    */
   async sendToRun(actor: Actor, runId: string, input: SendRunMessageDto): Promise<MessageDto> {
     const { run: named } = await this.runs.findForActor(actor, runId);
     if (named.kind !== 'chat' || !named.chatId) throw invalid('Only a chat run takes messages while it works. Comment on its task instead.');
     const { chat, access } = await this.find(actor, named.chatId);
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
+    // As a chat message: My files reach a run only when its person chose it, signed in (contracts/product-api.md, "Runs and My files").
+    if (input.agent?.myFiles && !isSignedIn(actor)) throw invalid('Only you, signed in, can let a run read your own My files.');
     const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
     const { delivery, ...plain } = input;
+    const sentWith: MessageSentWith = {
+      agent: input.agent ? { id: input.agent.id, ...(input.agent.model ? { model: input.agent.model } : {}), ...(input.agent.where ? { where: input.agent.where } : {}), ...(input.agent.myFiles ? { myFiles: true } : {}) } : null,
+      apiKey: actor.apiKey ? { id: actor.apiKey.id, name: actor.apiKey.name } : null,
+    };
     const taken = await this.dataSource.transaction(async (tx) => {
       // Messages sent at once, a run starting and a run's end take turns here.
       const locked = await tx.findOne(Chat, { where: { id: chat.id }, lock: { mode: 'pessimistic_write' } });
@@ -542,6 +556,12 @@ export class ChatsService {
       // Nothing at work, or a lead waiting for its agents that its own person wakes: an ordinary message.
       if (!going || (mine && going.status === 'waiting_helpers')) return null;
       const into = mine ? going : null;
+      // A run reads its person's own files only when it started with them: one it can't read is refused, never sent on unread.
+      if (into && !into.myFiles && attachments.some((attachment) => attachment.myFile)) {
+        throw invalid(
+          "This run can't read your own My files: it started without them. Attach the file from a shared folder, or send this after the run, with My files on.",
+        );
+      }
       const saved = await tx.save(
         tx.create(ChatMessage, {
           chatId: chat.id,
@@ -553,6 +573,7 @@ export class ChatsService {
           authorAgent: actorAgent(actor),
           delivery,
           deliveryState: 'queued',
+          sentWith,
           runId: into?.id ?? null,
         }),
       );
@@ -569,15 +590,12 @@ export class ChatsService {
       // Saved already: a control that can't go out now reaches the run from its context, or its end.
       await this.runs.deliverMessage(into, message).catch((error: unknown) => this.logger.warn(`Run ${into.id}: a message for it wasn't sent on: ${String(error)}`));
     }
-    await this.chatAnswers
-      .typed(actor, { chatId: chat.id, messageId: message.id, content: input.content, runId: into?.id ?? null })
-      .catch((error: unknown) => this.logger.warn(`Chat ${chat.id}: a typed answer to a card was not recorded: ${String(error)}`));
     return toMessageDto(message);
   }
 
   /**
    * Takes back a message sent while an agent works, before the agent has it: its sender only. It
-   * leaves every list, history and search. `409` once the agent has it.
+   * leaves every list, history and search, and never answers a card. `409` once the agent has it.
    */
   async removeQueued(actor: Actor, chatId: string, messageId: string): Promise<void> {
     const { chat } = await this.find(actor, chatId);
@@ -597,15 +615,47 @@ export class ChatsService {
   }
 
   /**
-   * A chat run ended: the chat's messages still waiting go on. Into the run at work there, when its
-   * own person sent them; else the oldest sender's (with what they sent right after it) start the
-   * chat's next run, acting for them, and the rest wait for its end. A run someone stopped takes
-   * its own queued messages with it: they stay in the chat as plain messages. Safe to repeat: the
-   * chat's lock and the messages' states decide.
+   * The agent got a message sent while it worked (`message.delivered`, stored): a decision card the
+   * message names is answered now, as by its sender (contracts/agent-swarms.md, "Asking the person").
+   * Safe to repeat: an answered card isn't answered again.
+   */
+  private async answeredOnDelivery(event: StoredRunEvent): Promise<void> {
+    const messageId = typeof event.data.messageId === 'string' && isUuid(event.data.messageId) ? event.data.messageId : null;
+    if (!messageId) return;
+    const message = await this.messages.findOne({ where: { id: messageId, runId: event.runId, deliveryState: 'delivered' } });
+    if (message) await this.answerCard(message);
+  }
+
+  /** A delivered message, as its sender typed it, answers a decision card it names. */
+  private async answerCard(message: ChatMessage): Promise<void> {
+    if (!message.authorUserId) return;
+    const sender: Actor = { userId: message.authorUserId, name: message.authorName, email: '', image: null, apiKey: null, activeWorkspaceId: null };
+    await this.chatAnswers
+      .typed(sender, { chatId: message.chatId, messageId: message.id, content: message.content, runId: message.runId })
+      .catch((error: unknown) => this.logger.warn(`Chat ${message.chatId}: a typed answer to a card was not recorded: ${String(error)}`));
+  }
+
+  /**
+   * A chat run ended: the chat's messages still waiting go on, each once, in the order they were
+   * sent (contracts/agent-runs.md, "Messages while a run works").
+   * - A move's stop: the run that carries it on takes them (RunsService.handOffMessages), not this.
+   * - A run going in the chat by then (another started as this one ended): the ended run's own
+   *   messages, sent signed in by that run's person, go into it. Held messages keep their turn.
+   * - A run someone stopped takes its own queued messages with it: they stay as plain messages.
+   * - Else the oldest held sender's messages in a row, sent the same way, start the chat's next run,
+   *   acting for them as they sent it (`sentWith`); the rest wait for its end.
+   * A refusal (a spent budget, an agent turned off) leaves the batch as plain messages; a passing
+   * failure (5xx) throws, so the hook tries again. Safe to repeat: the chat's lock and each
+   * message's state decide, so a retry never moves a message twice or ahead of its turn.
    */
   private async settleQueued(event: RunEndedEvent): Promise<void> {
     if (event.kind !== 'chat' || !event.chatId) return;
     const chatId = event.chatId;
+    const stops: Array<{ data: Record<string, unknown> }> = await this.dataSource.query(
+      `SELECT "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'run.stopped' ORDER BY "seq" DESC LIMIT 1`,
+      [event.runId],
+    );
+    if (event.status === 'stopped' && movedStop(stops[0]?.data)) return;
     const settled = await this.dataSource.transaction(async (tx) => {
       const chat = await tx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
       if (!chat || chat.deletedAt) return null;
@@ -614,80 +664,104 @@ export class ChatsService {
       const going = await this.runs.goingInChat(chatId, tx);
       if (going) {
         if (going.status === 'waiting_helpers') return null;
-        const moved = queued.filter((message) => message.runId !== going.id && message.authorUserId === going.startedBy);
+        const moved = queued.filter((message) => message.runId === event.runId && message.authorUserId === going.startedBy && sentSignedIn(message));
         if (moved.length) await tx.update(ChatMessage, { id: In(moved.map((message) => message.id)) }, { runId: going.id });
-        return { moved: moved.map((message) => Object.assign(message, { runId: going.id })), into: going, started: null };
+        return { moved: moved.map((message) => Object.assign(message, { runId: going.id })), into: going, started: null, batch: [] as ChatMessage[] };
       }
-      const ended = await tx.findOne(Run, { where: { id: event.runId } });
+      const offsets = new Offsets();
+      const at = (id: string, set: string, params: unknown[] = []) =>
+        tx.query(`UPDATE "chat_messages" SET ${set}, "created_at" = now() + make_interval(secs => $1::double precision / 1000000) WHERE "id" = $2`, [offsets.take(), id, ...params]);
       // A stop stops what was queued for the run too: those stay in the chat as said, after the
       // run, and start nothing. Anyone else's held messages go on.
       if (event.status === 'stopped') {
-        const kept = queued.filter((message) => message.runId === event.runId);
-        for (const [index, message] of kept.entries()) {
-          await tx.query(
-            `UPDATE "chat_messages" SET "delivery_state" = NULL, "delivery" = NULL, "created_at" = now() + make_interval(secs => $1::double precision / 1000000) WHERE "id" = $2`,
-            [index, message.id],
-          );
+        for (const message of queued.filter((message) => message.runId === event.runId)) {
+          await at(message.id, `"delivery_state" = NULL, "delivery" = NULL`);
         }
         queued = queued.filter((message) => message.runId !== event.runId);
       }
       while (queued.length) {
         const batch = nextBatch(queued);
         queued = queued.slice(batch.length);
-        const ids = batch.map((message) => message.id);
-        const author = batch[0]!.authorUserId;
-        const user = author ? await tx.findOne(User, { where: { id: author } }) : null;
-        const reader = user ? await this.readers.find(chatId, user.id) : null;
-        const member = user ? await this.access.isMember(chat.workspaceId, user.id) : false;
-        // A sender who left the workspace, or can only read the chat now: their messages stay as plain messages.
-        if (!user || !member || !reader?.access || reader.access === 'view') {
-          await tx.update(ChatMessage, { id: In(ids) }, { deliveryState: null, delivery: null });
-          continue;
-        }
-        const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: chat.workspaceId };
-        const same = ended?.startedBy === user.id;
-        const agentId = chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? ended?.agent.id ?? null;
-        let run: Run | null = null;
-        if (agentId) {
-          try {
-            run = await this.runs.create(
-              {
-                workspaceId: chat.workspaceId,
-                kind: 'chat',
-                startedBy: actor,
-                instruction: batchInstruction(batch),
-                agent: agentId,
-                // The ended run's model and place when it was theirs: a Mac stays on their own plan.
-                model: same && ended?.agent.id === agentId ? ended.model : null,
-                where: same && ended ? sameWhere(ended) : null,
-                chatId,
-                messageId: batch[0]!.id,
-                myFiles: same && !!ended?.myFiles,
-              },
-              tx,
-            );
-          } catch (error) {
-            // Refused before anything was saved (a budget, an agent turned off): plain messages, said in the log.
-            if (!(error instanceof HttpException)) throw error;
-            this.logger.warn(`Chat ${chatId}: messages sent while an agent worked couldn't start the next run: ${error.message}`);
-          }
-        }
+        const run = await this.startFrom(tx, chat, batch);
         if (!run) {
-          await tx.update(ChatMessage, { id: In(ids) }, { deliveryState: null, delivery: null });
+          for (const message of batch) await at(message.id, `"delivery_state" = NULL, "delivery" = NULL`);
           continue;
         }
-        // They enter the conversation now, in the order they were sent.
-        for (const [index, id] of ids.entries()) {
-          await tx.query(`UPDATE "chat_messages" SET "run_id" = $1, "delivery_state" = 'delivered', "created_at" = now() + make_interval(secs => $2::double precision / 1000000) WHERE "id" = $3`, [run.id, index, id]);
+        // They enter the conversation now, in the order they were sent, as the run's message and those after it.
+        for (const message of batch) {
+          await at(message.id, `"run_id" = $3, "delivery_state" = 'delivered', "started_run_id" = $3`, [run.id]);
+          Object.assign(message, { runId: run.id, deliveryState: 'delivered', startedRunId: run.id });
         }
         await tx.update(Chat, { id: chatId }, { updatedAt: () => 'now()' });
-        return { moved: [], into: null, started: run };
+        return { moved: [], into: null, started: run, batch };
       }
       return null;
     });
     if (!settled) return;
-    if (settled.started) await this.runs.enqueue(settled.started);
+    if (settled.started) {
+      await this.runs.enqueue(settled.started);
+      // They reached the new run as its instruction: a card they name is answered now.
+      for (const message of settled.batch) await this.answerCard(message);
+    }
     for (const message of settled.moved) await this.runs.deliverMessage(settled.into!, message);
+  }
+
+  /**
+   * Starts the chat's next run for a batch of held messages, as `POST /v1/chats/:chatId/messages`
+   * would have for its first one: its sender, signed in or with the same API key (still valid), their
+   * agent choice and place, My files only as they chose it. Null when the sender can't, or the run is
+   * refused (logged); a passing failure throws.
+   */
+  private async startFrom(tx: EntityManager, chat: Chat, batch: ChatMessage[]): Promise<Run | null> {
+    const first = batch[0]!;
+    const author = first.authorUserId;
+    const user = author ? await tx.findOne(User, { where: { id: author } }) : null;
+    const reader = user ? await this.readers.find(chat.id, user.id) : null;
+    const member = user ? await this.access.isMember(chat.workspaceId, user.id) : false;
+    // A sender who left the workspace, or can only read the chat now: their messages stay as plain messages.
+    if (!user || !member || !reader?.access || reader.access === 'view') return null;
+    const key = first.sentWith?.apiKey ?? null;
+    let apiKey: Actor['apiKey'] = null;
+    if (key) {
+      // The key it came with, if it still works for its person here: its own context, never theirs signed in.
+      const rows: Array<{ name: string | null }> = await tx.query(
+        `SELECT "name" FROM "api_keys" WHERE "id" = $1 AND "reference_id" = $2 AND COALESCE("enabled", true)
+           AND ("expires_at" IS NULL OR "expires_at" > now()) AND "metadata" IS NOT NULL AND ("metadata"::jsonb ->> 'workspaceId') = $3`,
+        [key.id, user.id, chat.workspaceId],
+      );
+      if (!rows[0]) {
+        this.logger.warn(`Chat ${chat.id}: messages sent with an API key that no longer works start no run.`);
+        return null;
+      }
+      apiKey = { id: key.id, name: rows[0].name ?? key.name, workspaceId: chat.workspaceId };
+    }
+    const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey, activeWorkspaceId: chat.workspaceId };
+    const choice = nextRunChoice(batch);
+    const agentId = choice.agentId ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null;
+    if (!agentId) return null;
+    try {
+      return await this.runs.create(
+        {
+          workspaceId: chat.workspaceId,
+          kind: 'chat',
+          startedBy: actor,
+          instruction: batchInstruction(batch),
+          agent: agentId,
+          model: choice.model,
+          where: (choice.where as RunWhere | null) ?? null,
+          chatId: chat.id,
+          messageId: first.id,
+          myFiles: choice.myFiles,
+        },
+        tx,
+      );
+    } catch (error) {
+      // A passing failure (a service down, 5xx) leaves them queued: the hook tries again. A refusal
+      // (a spent budget, an agent turned off, a place the key may not use) leaves plain messages.
+      if (!refusedStart(error)) throw error;
+      this.logger.warn(`Chat ${chat.id}: messages sent while an agent worked couldn't start the next run: ${error.message}`);
+      return null;
+    }
   }
 
   // --- sharing ---------------------------------------------------------------------------------

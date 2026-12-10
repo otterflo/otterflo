@@ -41,6 +41,17 @@ export type MessageDelivery = (typeof MESSAGE_DELIVERIES)[number];
 export const DELIVERY_STATES = ['queued', 'delivered', 'removed'] as const;
 export type DeliveryState = (typeof DELIVERY_STATES)[number];
 
+/**
+ * How a message sent while an agent worked was sent: its sender's agent choice and, from a script,
+ * its API key. A run it starts later is made from them, as `POST /v1/chats/:chatId/messages` would
+ * have made it then: never with a choice the key couldn't make.
+ */
+export interface MessageSentWith {
+  agent: { id: string; model?: { provider: string; id: string }; where?: string; myFiles?: boolean } | null;
+  /** The workspace API key it came with; null when its sender was signed in. */
+  apiKey: { id: string; name: string } | null;
+}
+
 /** A report's agent, its run and how that run ended (contracts/product-api.md, "Chats"). */
 export interface MessageReport {
   /** The agent's handle: its task's ID, `DEV-13`. */
@@ -162,6 +173,18 @@ export class ChatMessage {
   /** With `delivery`: whether the agent has it yet. Null otherwise. */
   @Column({ type: 'text', nullable: true })
   deliveryState: DeliveryState | null;
+
+  /** With `delivery`: how it was sent, for a run it starts later. Null otherwise. */
+  @Column({ type: 'jsonb', nullable: true })
+  sentWith: MessageSentWith | null;
+
+  /**
+   * A message sent while an agent worked that started a later run, with the messages before it:
+   * that run. Its attachments go to that run as its start message's do.
+   */
+  @Index('idx_chat_messages_started_run_id', { where: '"started_run_id" IS NOT NULL' })
+  @Column({ type: 'uuid', nullable: true })
+  startedRunId: string | null;
 
   /**
    * The run this message started (a person's message) or came from (an agent's). A message sent

@@ -1,6 +1,8 @@
 // Messages sent while an agent works (contracts/agent-runs.md, "Messages while a run works"):
-// what a client sees of one, and which wait for the chat's next run. Framework-free.
-import type { DeliveryState, MessageDelivery } from '../entities/chat-message.entity.js';
+// what a client sees of one, which wait for the chat's next run, and how that run is made. No
+// decorators: only HttpException, to tell a refusal from a passing failure.
+import { HttpException } from '@nestjs/common';
+import type { DeliveryState, MessageAttachment, MessageDelivery, MessageSentWith } from '../entities/chat-message.entity.js';
 
 /** A message's `delivery` as clients see it: how it goes to the agent, and whether the agent has it. Null on every other message. */
 export function deliveryOf(message: { delivery: MessageDelivery | null; deliveryState: DeliveryState | null }): { mode: MessageDelivery; state: 'queued' | 'delivered' } | null {
@@ -8,16 +10,35 @@ export function deliveryOf(message: { delivery: MessageDelivery | null; delivery
   return { mode: message.delivery, state: message.deliveryState };
 }
 
+/** A queued message as the run-end listener reads it. */
+export interface QueuedMessage {
+  id: string;
+  runId: string | null;
+  authorUserId: string | null;
+  sentWith: MessageSentWith | null;
+  content: string;
+  attachments: MessageAttachment[];
+}
+
+/** Its sender sent it signed in: not with an API key (nor as an agent). */
+export function sentSignedIn(message: Pick<QueuedMessage, 'sentWith'> & { authorAgent?: unknown }): boolean {
+  return !message.sentWith?.apiKey && !message.authorAgent;
+}
+
+/** Who sent a message, and how: one run acts for one sender, signed in or with one key. */
+const senderOf = (message: Pick<QueuedMessage, 'authorUserId' | 'sentWith'>): string => `${message.authorUserId ?? ''}|${message.sentWith?.apiKey?.id ?? ''}`;
+
 /**
  * The messages that start the chat's next run: the oldest queued one's, with what its sender sent
- * right after it. Everyone else's wait for that run's end, so each run acts for one person.
+ * right after it the same way (signed in, or with the same key). Everyone else's wait for that
+ * run's end, so each run acts for one sender, as they sent it.
  */
-export function nextBatch<T extends { authorUserId: string | null }>(queued: readonly T[]): T[] {
+export function nextBatch<T extends Pick<QueuedMessage, 'authorUserId' | 'sentWith'>>(queued: readonly T[]): T[] {
   const first = queued[0];
   if (!first) return [];
   const batch: T[] = [];
   for (const message of queued) {
-    if (message.authorUserId !== first.authorUserId) break;
+    if (senderOf(message) !== senderOf(first)) break;
     batch.push(message);
   }
   return batch;
@@ -29,13 +50,50 @@ export function batchInstruction(batch: ReadonlyArray<{ content: string }>): str
 }
 
 /**
- * Where the next run goes when it acts for the ended run's person: the same Mac or remote runner
- * they picked (a Mac runs on their own plan). Null: the usual place.
+ * What the next run is started with, as `POST /v1/chats/:chatId/messages` would have started it
+ * for the batch's first message: its sender's agent choice, and My files only when they chose it
+ * or attached their own, signed in. Never anything of the run that ended.
  */
-export function sameWhere(run: { sandbox: { kind: string; runnerId?: string } | null }): `mac:${string}` | `runner:${string}` | null {
-  const sandbox = run.sandbox;
-  if (!sandbox?.runnerId) return null;
-  if (sandbox.kind === 'mac') return `mac:${sandbox.runnerId}`;
-  if (sandbox.kind === 'runner') return `runner:${sandbox.runnerId}`;
-  return null;
+export function nextRunChoice(batch: ReadonlyArray<Pick<QueuedMessage, 'sentWith' | 'attachments'>>): {
+  agentId: string | null;
+  model: { provider: string; id: string } | null;
+  where: string | null;
+  myFiles: boolean;
+} {
+  const first = batch[0]?.sentWith ?? null;
+  const signedIn = !first?.apiKey;
+  return {
+    agentId: first?.agent?.id ?? null,
+    model: first?.agent?.model ?? null,
+    where: first?.agent?.where ?? null,
+    myFiles: signedIn && batch.some((message) => message.sentWith?.agent?.myFiles === true || message.attachments.some((attachment) => attachment.myFile)),
+  };
+}
+
+/**
+ * Hands out strictly increasing offsets, in microseconds after the transaction's `now()`, for the
+ * messages one run-end moves in the conversation: those a stop kept, then those that start the
+ * next run. No two share a time, so the chat's order (and a later run's history, read by time)
+ * never falls back on ids.
+ */
+export class Offsets {
+  private next = 0;
+
+  take(): number {
+    return this.next++;
+  }
+}
+
+/** Whether a run's stop was a move's: the run that carries it on takes its queued messages, not the run-end listener. */
+export function movedStop(data: Record<string, unknown> | null | undefined): boolean {
+  return data?.reason === 'moved' || data?.handoff === true;
+}
+
+/**
+ * Whether the next run's start was refused (a spent budget, an agent turned off, a place the sender
+ * may not use: a 4xx): its messages stay as plain messages. Anything else (a service down, a 5xx)
+ * may pass, so the run-end hook tries again and they stay queued.
+ */
+export function refusedStart(error: unknown): error is HttpException {
+  return error instanceof HttpException && error.getStatus() < 500;
 }
