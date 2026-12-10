@@ -5,7 +5,7 @@ import { CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
 import { autoChooses, buildRouting, type RunRouting, routingModels } from '../../model-providers/lib/model-routing.js';
 import { type RouterClassifier, routerClassifierFrom } from '../../model-providers/lib/router-classifier.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
-import { type CustomPrice, hasPrice } from '../../spend/lib/prices.js';
+import { type CustomPrice, hasPrice, PRICED_MODELS } from '../../spend/lib/prices.js';
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import type { Run } from '../entities/run.entity.js';
 import type { Effort } from '../lib/effort.js';
@@ -53,6 +53,18 @@ export class RunRoutingService {
   private async pricing(workspaceId: string): Promise<(model: RunModel) => boolean> {
     const custom = await this.modelPrices.forProvider(workspaceId, 'openai-compatible');
     return (model) => hasPrice(model.provider, model.id, custom);
+  }
+
+  /**
+   * Whether the runner can price a run's model: its table, the workspace's own price, the included
+   * models' price, or Otterflo Cloud's for a run on its models. Auto needs it of its default even with
+   * no monthly budget (contracts/model-routing.md, "Spend"): a run whose cost can't be counted holds
+   * nothing for its routed calls.
+   */
+  async priced(workspaceId: string, model: RunModel, onCloud: boolean): Promise<boolean> {
+    if (PRICED_MODELS.has(`${model.provider}/${model.id}`)) return true;
+    const prices = onCloud ? await this.providers.cloudPricesFor(model.provider) : await this.pricesFor(workspaceId, model);
+    return prices.some((price) => price.model === model.id);
   }
 
   /** Whether Auto has a choice to make here: the workspace can use more than one model the catalog ranks. */

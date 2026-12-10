@@ -97,6 +97,23 @@ describe('effort and Auto (e2e)', () => {
     expect(refused.body.error.message).toBe("Auto picks the model for Otterflo's built-in agent only, so Claude Code can't run on it. Pick a model.");
   });
 
+  it('refuses Auto when the default model has no price, with or without a monthly budget', async () => {
+    const local = (
+      await alex.agent
+        .post(`/v1/workspaces/${ws}/model-providers`)
+        .send({ provider: 'openai-compatible', label: 'Local', baseUrl: 'http://127.0.0.1:9/v1', models: ['local-model'] })
+        .expect(201)
+    ).body as Json;
+    await alex.agent.patch(settingsPath()).send({ defaultModel: { provider: 'openai-compatible', id: 'local-model' } }).expect(200);
+    // No budget charges these runs: before Auto, only a priced model's calls were held.
+    const refused = await startTask({ agent: 'otterflo', model: AUTO });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatchObject({ code: 'model_unpriced', provider: 'openai-compatible', model: 'local-model' });
+    expect(refused.body.error.message).toContain('Auto needs a price for local-model');
+    await alex.agent.patch(settingsPath()).send({ defaultModel: null }).expect(200);
+    await alex.agent.delete(`/v1/workspaces/${ws}/model-providers/${local.id}`).expect(204);
+  });
+
   it('takes the effort from the message, then the chat, then the person, then the workspace', async () => {
     const chatId = await newChat();
     expect((await send(chatId, { model: AUTO, effort: 'ultra' })).effort).toBe('ultra');

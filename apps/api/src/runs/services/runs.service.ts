@@ -586,6 +586,17 @@ export class RunsService {
           ...(runner ? { serves: servesOf(runner.serves).models } : {}),
         })
       : null;
+    // Auto's default needs a price whenever the run spends money, with or without a monthly budget:
+    // a run whose cost can't be counted holds nothing for its routed calls (contracts/model-routing.md, "Spend").
+    if (routing && charge.money && !(await this.routing.priced(input.workspaceId, runModel, onCloud))) {
+      throw spendError(
+        'model_unpriced',
+        `Auto needs a price for ${runModel.id}, the workspace's default model, to keep a run's model calls inside its spending limit. ` +
+          'An owner or admin can set its price under model providers, or pick a model with a price as the default.',
+        400,
+        { provider: runModel.provider, model: runModel.id },
+      );
+    }
     // Every model the run may call is priced in every budget that charges it, its routed ones too:
     // effort raises what a call may cost, and the proxy holds each call at its own model's price.
     const models = [runModel, fast, ...this.routing.models(routing)].filter(
