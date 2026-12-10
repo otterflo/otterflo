@@ -2,7 +2,9 @@
 // an AbortSignal. With private endpoints off (ALLOW_PRIVATE_MODEL_ENDPOINTS=false) the host is
 // checked as the connection is made, against the address it connects to, as the runner's model
 // proxy does, so a name can't point somewhere private between a check and the call. Redirects
-// are never followed. Framework-free.
+// are never followed. A call counts as sent (the provider may have it, so it may be charged) once
+// its connection is made: TCP's for http, TLS's handshake for https. One stopped before that
+// reached nobody. Framework-free.
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
@@ -26,6 +28,8 @@ const NOT_CONNECTED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTU
 
 export interface StreamedResponse {
   status: number;
+  /** Its headers, names in lower case, one value each. A fake may leave them out. */
+  headers?: Readonly<Record<string, string>>;
   /** The body as text, as it comes. Reading stops when the signal aborts. */
   chunks: AsyncIterable<string>;
   /** The whole body, at most 64 KiB, for an error. */
@@ -71,6 +75,8 @@ export function postStream(url: string, headers: Record<string, string>, body: s
 
   return new Promise<StreamedResponse>((resolve, reject) => {
     let settled = false;
+    // Until the connection is made, the provider can't have the call.
+    let connected = false;
     const fail = (error: ModelHttpError) => {
       if (settled) return;
       settled = true;
@@ -91,6 +97,10 @@ export function postStream(url: string, headers: Record<string, string>, body: s
           return;
         }
         settled = true;
+        const responseHeaders: Record<string, string> = {};
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (value !== undefined) responseHeaders[name.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
+        }
         response.setEncoding('utf8');
         const chunks: AsyncIterable<string> = {
           async *[Symbol.asyncIterator]() {
@@ -102,6 +112,7 @@ export function postStream(url: string, headers: Record<string, string>, body: s
         };
         resolve({
           status: response.statusCode ?? 0,
+          headers: responseHeaders,
           chunks,
           async text() {
             let text = '';
@@ -114,13 +125,18 @@ export function postStream(url: string, headers: Record<string, string>, body: s
         });
       },
     );
+    request.on('socket', (socket) => {
+      socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
+        connected = true;
+      });
+    });
     const timer = setTimeout(() => {
-      fail(new ModelHttpError('timeout', 'The model took too long to answer.'));
+      fail(new ModelHttpError('timeout', 'The model took too long to answer.', connected));
       request.destroy();
     }, options.headersTimeoutMs ?? 30_000);
     const onAbort = () => {
       clearTimeout(timer);
-      fail(new ModelHttpError('aborted', 'The answer was canceled.'));
+      fail(new ModelHttpError('aborted', 'The answer was canceled.', connected));
       request.destroy();
     };
     options.signal.addEventListener('abort', onAbort, { once: true });
@@ -128,7 +144,7 @@ export function postStream(url: string, headers: Record<string, string>, body: s
     request.on('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       if (error.code === 'EPRIVATE') return fail(new ModelHttpError('private_address', error.message, false));
-      fail(new ModelHttpError('unreachable', `The model's address can't be reached (${error.code ?? error.message}).`, !NOT_CONNECTED.has(error.code ?? '')));
+      fail(new ModelHttpError('unreachable', `The model's address can't be reached (${error.code ?? error.message}).`, connected && !NOT_CONNECTED.has(error.code ?? '')));
     });
     request.end(body);
   });
