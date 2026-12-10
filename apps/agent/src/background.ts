@@ -1,8 +1,13 @@
 // Background commands in the sandbox (contracts/builtin-agent.md, "Background commands"): `bash`
 // with `background: true` starts one and answers at once with its id; `command_output` reads what
 // it wrote since last time and whether it still runs; `stop_command` stops it. Each runs in a
-// process group of its own, so stopping it stops what it started too. They end with the agent's
-// prompt when it is canceled, and with the agent's process. At most five run at once.
+// process group of its own, and is the group: it runs while anything in it does, so a shell that
+// ends at once (`npm run dev &`) leaves a command that runs until what it started ends. Stopping
+// it signals the whole group. Every group ever started ends with the agent's prompt when it is
+// canceled, and with the agent's process. At most five run at once.
+//
+// A group whose processes all ended is gone for good: it is never signaled again, since its
+// number may be another's by then. The sandbox's init (tini, on Docker) reaps what a shell left.
 import { type ChildProcess, spawn } from 'node:child_process';
 
 /** The most commands that run at once. */
@@ -33,9 +38,12 @@ interface Running {
   /** The kept output; `base` is the offset of its first character in all the command wrote. */
   text: string;
   base: number;
+  /** The shell's exit code, once it ended. */
   exitCode: number | null;
-  running: boolean;
-  ended: Promise<void>;
+  /** The shell, the group's leader, still runs. */
+  leader: boolean;
+  /** Nothing in the group runs any more: it is never signaled again. */
+  gone: boolean;
 }
 
 /** A plain error the tool returns to the model. */
@@ -55,8 +63,9 @@ export class BackgroundCommands {
     return typeof id === 'string' ? (this.#commands.get(id)?.command ?? null) : null;
   }
 
+  /** Commands that run: each one's shell, or anything it started. */
   running(): number {
-    return [...this.#commands.values()].filter((command) => command.running).length;
+    return [...this.#commands.values()].filter((entry) => alive(entry)).length;
   }
 
   start(command: string): { commandId: string } {
@@ -65,28 +74,32 @@ export class BackgroundCommands {
       throw new CommandError(`At most ${MAX_BACKGROUND} commands run in the background at once. Stop one with stop_command first.`);
     }
     const id = `cmd_${++this.#next}`;
+    // A group of its own (detached), led by the shell: the group's number is the shell's pid.
     const child = spawn('bash', ['-c', command], { cwd: this.cwd, env: this.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let ended: () => void = () => {};
-    const entry: Running = { id, command, child, text: '', base: 0, exitCode: null, running: true, ended: new Promise((resolve) => (ended = resolve)) };
-    const append = (chunk: Buffer) => {
-      entry.text += chunk.toString('utf8');
+    const entry: Running = { id, command, child, text: '', base: 0, exitCode: null, leader: true, gone: false };
+    const append = (chunk: string) => {
+      entry.text += chunk;
       if (entry.text.length > KEPT_CHARS) {
         const drop = entry.text.length - KEPT_CHARS;
         entry.text = entry.text.slice(drop);
         entry.base += drop;
       }
     };
+    // Each stream decodes its own bytes, so a character split across two chunks comes out whole.
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', append);
     child.stderr?.on('data', append);
-    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (!entry.running) return;
-      entry.running = false;
-      entry.exitCode = code ?? (signal ? 128 + (signalNumbers[signal] ?? 15) : null);
-      ended();
+    const finish = (code: number | null, by: NodeJS.Signals | null) => {
+      if (!entry.leader) return;
+      entry.leader = false;
+      entry.exitCode = code ?? (by ? 128 + (signalNumbers[by] ?? 15) : null);
     };
     child.on('error', (error) => {
-      append(Buffer.from(`${error.message}\n`));
+      append(`${error.message}\n`);
       finish(127, null);
+      // It never started: there is no group.
+      if (!child.pid) entry.gone = true;
     });
     child.on('exit', finish);
     this.#commands.set(id, entry);
@@ -110,43 +123,67 @@ export class BackgroundCommands {
       skipped += output.length - READ_CHARS;
       output = output.slice(-READ_CHARS);
     }
-    return { commandId: entry.id, output, next: end, skipped, running: entry.running, exitCode: entry.exitCode };
+    const running = alive(entry);
+    // The shell's exit code once nothing runs: while what it started runs, the command does.
+    return { commandId: entry.id, output, next: end, skipped, running, exitCode: running ? null : entry.exitCode };
   }
 
-  /** Stops a command and what it started: TERM, then KILL after a grace time. */
+  /** Stops a command and everything it started, its shell ended or not: TERM, then KILL after a grace time. */
   async stop(id: unknown): Promise<{ commandId: string; running: boolean; exitCode: number | null }> {
     const entry = this.#entry(id);
-    if (entry.running) {
-      kill(entry, 'SIGTERM');
-      const timer = setTimeout(() => kill(entry, 'SIGKILL'), STOP_GRACE_MS);
-      await entry.ended;
-      clearTimeout(timer);
+    if (alive(entry)) {
+      signal(entry, 'SIGTERM');
+      if (!(await ended(entry, STOP_GRACE_MS))) {
+        signal(entry, 'SIGKILL');
+        await ended(entry, STOP_GRACE_MS);
+      }
     }
-    return { commandId: entry.id, running: entry.running, exitCode: entry.exitCode };
+    const running = alive(entry);
+    return { commandId: entry.id, running, exitCode: running ? null : entry.exitCode };
   }
 
-  /** Stops every command at once, without waiting: on a cancel and when the agent ends. */
+  /**
+   * Stops every command at once, without waiting: on a cancel and when the agent ends. Every group
+   * ever started that isn't gone, shells that ended long ago included.
+   */
   stopAll(): void {
-    for (const entry of this.#commands.values()) {
-      if (!entry.running) continue;
-      kill(entry, 'SIGKILL');
-    }
+    for (const entry of this.#commands.values()) signal(entry, 'SIGKILL');
   }
 }
 
 const signalNumbers: Partial<Record<NodeJS.Signals, number>> = { SIGHUP: 1, SIGINT: 2, SIGKILL: 9, SIGTERM: 15 };
 
-function kill(entry: Running, signal: NodeJS.Signals) {
+/** Whether anything in a command's group runs: its shell, or what it started. */
+function alive(entry: Running): boolean {
+  if (entry.gone) return false;
+  if (entry.leader) return true;
+  return signal(entry, 0);
+}
+
+/**
+ * Sends a signal to a command's whole process group (0: only checks it is there). False when the
+ * group is gone, which it then stays: its number is never signaled again.
+ */
+function signal(entry: Running, sent: NodeJS.Signals | 0): boolean {
   const pid = entry.child.pid;
-  if (!pid) return;
+  if (entry.gone || !pid) return false;
   try {
-    // The whole process group: the command and what it started.
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      entry.child.kill(signal);
-    } catch {
-      // Gone already.
-    }
+    process.kill(-pid, sent);
+    return true;
+  } catch (error) {
+    // EPERM: there, but not ours to signal. ESRCH: nothing in it runs.
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return true;
+    if (!entry.leader) entry.gone = true;
+    return false;
   }
+}
+
+/** Waits up to `ms` for nothing in a command's group to run. True when it ended. */
+async function ended(entry: Running, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (alive(entry)) {
+    if (Date.now() >= end) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return true;
 }

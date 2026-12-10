@@ -42,4 +42,50 @@ describe('background commands', () => {
     await until(() => commands.running() === 0);
     expect(() => commands.output('cmd_99')).toThrow('There is no background command cmd_99.');
   });
+
+  it('runs, counts and stops what a shell that ended at once started, as `npm run dev &` does', async () => {
+    const commands = new BackgroundCommands(cwd);
+    const { commandId } = commands.start('sleep 30 & echo "$!"');
+    await until(() => /\d+\n/.test(commands.output(commandId).output));
+    const grandchild = Number(commands.output(commandId).output.trim());
+    // The shell is gone at once; what it started runs on, and so does the command.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(running(grandchild)).toBe(true);
+    expect(commands.output(commandId)).toMatchObject({ running: true, exitCode: null });
+    expect(commands.running()).toBe(1);
+    // It counts toward the five.
+    const others = Array.from({ length: MAX_BACKGROUND - 1 }, () => commands.start('sleep 30 &').commandId);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(commands.running()).toBe(MAX_BACKGROUND);
+    expect(() => commands.start('sleep 30')).toThrow('At most 5 commands run in the background at once.');
+    // stop_command stops what it started, though its shell ended long ago.
+    expect(await commands.stop(commandId)).toEqual({ commandId, running: false, exitCode: 0 });
+    await until(() => !running(grandchild));
+    expect(commands.output(commandId)).toMatchObject({ running: false, exitCode: 0 });
+    // stopAll sweeps every group ever started, ended shells included.
+    expect(others.every((id) => commands.output(id).running)).toBe(true);
+    commands.stopAll();
+    await until(() => commands.running() === 0);
+    for (const id of others) expect(commands.output(id).running).toBe(false);
+    // A stopped command's group is never signaled again, and stopping it again says it ended.
+    expect(await commands.stop(commandId)).toEqual({ commandId, running: false, exitCode: 0 });
+  });
+
+  it('keeps a character whole when its bytes come in two chunks', async () => {
+    const commands = new BackgroundCommands(cwd);
+    // The euro sign's three bytes, split across two writes with a pause between.
+    const { commandId } = commands.start("printf '\\342\\202'; sleep 0.3; printf '\\254 and caf\\303'; sleep 0.3; printf '\\251\\n'");
+    await until(() => !commands.output(commandId).running);
+    expect(commands.output(commandId).output).toBe('€ and café\n');
+  });
 });
+
+/** Whether a process is there. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
