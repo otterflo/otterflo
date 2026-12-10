@@ -20,6 +20,10 @@ export const PRICED_MODELS: ReadonlySet<string> = new Set([
   'google/gemini-3.8-flash',
   'mistral/mistral-large-4',
   'mistral/mistral-small-2603',
+  // Auto's decision model (contracts/model-routing.md, "Classifier"): never a run's model.
+  'typesafe/jev-1.14',
+  'typesafe/jev-1.13',
+  'typesafe/jev-latest',
 ]);
 
 /** Providers whose models a workspace may price itself. */
