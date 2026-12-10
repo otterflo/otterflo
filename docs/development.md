@@ -156,7 +156,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `INCLUDED_MODELS` | `scripted-model` | unset. The models, comma-separated; the first is a new workspace's default model |
 | `INCLUDED_FAST_MODEL` | unset | unset. Their fast model; else the run's model |
 | `INCLUDED_IMAGE_MODELS` | unset | unset. Image models the included Google key makes images with for `generate_image` (`contracts/model-routing.md`, "Images"), comma-separated: `gemini-nano-banana-3`, `gemini-nano-banana-2.1`. Needs `INCLUDED_MODELS_PROVIDER=google`; Google's key must be on its paid tier. Unset: included models make no images |
-| `INCLUDED_PRICE_INPUT_USD_PER_MTOK`, `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` | `0`, `0` | unset. The price of included models the runner's price table doesn't have, in US dollars per million tokens. One without a price doesn't run |
+| `INCLUDED_PRICE_INPUT_USD_PER_MTOK`, `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` | `0`, `0` | unset. The price of included models the price table (`packages/model-prices/prices.json`) doesn't have, in US dollars per million tokens. One without a price doesn't run |
 | `INCLUDED_MONTHLY_CENTS` | unset (`500`) | unset (`500`). Each workspace's included allowance a month, in cents (`contracts/spend.md`, "Included AI") |
 | `INCLUDED_DAILY_CENTS` | unset (`10000`) | unset (`10000`). The whole deployment's included spend a day, in cents |
 | `ROUTER_CLASSIFIER_KEY` | unset | unset. Auto's decision model (`contracts/model-routing.md`, "Classifier"; "Auto's decision model" below): set alone, it turns on TypeSafe's `jev-latest`. Unset: Auto classifies messages with its own heuristic. Read from the environment only: never stored, returned or logged; it reaches only a server runner's model proxy, in a run's context, never a sandbox or a remote runner |
@@ -536,6 +536,8 @@ src/users/
 
 Two file or folder names, or two paths, compare by the storage service's name key: `crates/otterflo-names` (MIT) in Rust and the API's `src/common/lib/name-key.ts`, whose tests both read `crates/otterflo-names/cases.json`. Use them wherever names are compared, never a fold of your own.
 `@otterflo/policy` (`packages/policy`) is what Otterflo keeps out of what agents send: a tool call's input as cards show and store it, secrets removed and at most 64 KiB, and text shaped like an Anthropic credential. Plain JavaScript with types, so the API and the built-in agent import it without a build. `crates/otterflo-policy` is the same rules in Rust, for the runner and the Mac app. Its README is the rule, and `packages/policy/cases` pins it: both languages' tests read those cases, so a change to a rule changes both implementations and the cases together.
+
+`@otterflo/model-prices` (`packages/model-prices`, MIT) is every model price Otterflo counts with, in one file, `prices.json`, and its README says how to add a model. The model proxy crate reads it when it compiles (its build script checks it), the runner prices with it, and the API imports the package: plain JavaScript and types, no build step. `cases.json` pins the arithmetic: the crate's tests and the API's run the same cases. In Docker the runner restarts when `prices.json` changes, and the API when it restarts.
 
 ### Tests
 

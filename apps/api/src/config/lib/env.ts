@@ -204,7 +204,7 @@ export const envSchema = z
      * when empty: an operator who includes text models doesn't pay for images unless they say so.
      */
     INCLUDED_IMAGE_MODELS: list,
-    /** For included models the runner's price table doesn't have, US dollars per million tokens. */
+    /** For included models the price table (packages/model-prices) doesn't have, US dollars per million tokens. */
     INCLUDED_PRICE_INPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
     INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
     /** Each workspace's included allowance a calendar month, in cents (contracts/spend.md, "Included AI"). */

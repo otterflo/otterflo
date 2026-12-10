@@ -1,74 +1,110 @@
 import { readFileSync } from 'node:fs';
+import PRICES from '@otterflo/model-prices';
 import { describe, expect, it } from 'vitest';
-import { callCostCents, highestRates, MODEL_RATES, type ModelRates, type Rates, ratesFor } from '../model-rates.js';
-import { PRICED_MODELS } from '../prices.js';
+import {
+  CACHE_WRITE_1H,
+  CACHE_WRITE_5M,
+  type CallUsage,
+  callCostCents,
+  customRates,
+  highestRates,
+  modelPrice,
+  type Rates,
+  ratesFor,
+  webSearchDollars,
+  worstCaseCents,
+  worstCaseWrite,
+} from '../model-rates.js';
+import { type CustomPrice, hasPrice } from '../prices.js';
 
-const RATES = /rates\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)/;
-const toRates = (match: RegExpMatchArray): Rates => ({ input: Number(match[1]), output: Number(match[2]), cachedInput: Number(match[3]) });
-
-/** The runner's table, read from its source: every entry's key, rates, long-context tier and changes. */
-function runnerTable(): ModelRates[] {
-  const source = readFileSync(new URL('../../../../../runner/src/prices.rs', import.meta.url), 'utf8');
-  const table = source.slice(source.indexOf('pub const PRICES'), source.indexOf('];', source.indexOf('pub const PRICES')));
-  return table
-    .split('ModelPrice {')
-    .slice(1)
-    .map((entry) => {
-      const key = /key: "([^"]+)"/.exec(entry)![1]!;
-      const base = toRates(entry.match(new RegExp(`rates: ${RATES.source}`))!);
-      const long = new RegExp(`long_context: Some\\(\\((\\d[\\d_]*), ${RATES.source}\\)\\)`).exec(entry);
-      const changes = [...entry.matchAll(new RegExp(`\\("(\\d{4}-\\d{2}-\\d{2})", ${RATES.source}\\)`, 'g'))].map(
-        (match): [string, Rates] => [match[1]!, { input: Number(match[2]), output: Number(match[3]), cachedInput: Number(match[4]) }],
-      );
-      return {
-        key,
-        rates: base,
-        longContext: long ? [Number(long[1]!.replace(/_/g, '')), { input: Number(long[2]), output: Number(long[3]), cachedInput: Number(long[4]) }] : null,
-        changes,
-      };
-    });
+interface PriceCase {
+  name: string;
+  provider: string;
+  model: string;
+  at: string;
+  usage: Partial<CallUsage>;
+  custom?: CustomPrice[];
+  cloud?: CustomPrice[];
+  rates: Rates | null;
+  cents: number | null;
+  highest: Rates | null;
+  worstCents: number | null;
 }
 
-describe('the API’s copy of the runner’s price table', () => {
-  it('has every rate, long-context tier and change of apps/runner/src/prices.rs', () => {
-    const table = runnerTable();
-    expect(table.length).toBeGreaterThan(10);
-    expect(MODEL_RATES).toEqual(table);
-    expect(MODEL_RATES.map((entry) => entry.key).sort()).toEqual([...PRICED_MODELS].sort());
+// The cases the model proxy crate's tests run too (crates/otterflo-model-proxy/src/prices.rs): the
+// runner and this API price every call alike.
+const cases = JSON.parse(readFileSync(new URL('../../../../../../packages/model-prices/cases.json', import.meta.url), 'utf8')) as { prices: PriceCase[] };
+
+const near = (actual: number | null, expected: number | null) => {
+  if (expected === null || actual === null) return expect(actual).toBe(expected);
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1e-9 * Math.max(1, Math.abs(expected)));
+};
+
+const sameRates = (actual: Rates | null, expected: Rates | null) => {
+  if (expected === null || actual === null) return expect(actual).toBe(expected);
+  near(actual.input, expected.input);
+  near(actual.output, expected.output);
+  near(actual.cachedInput, expected.cachedInput);
+};
+
+describe('what a call costs, as the shared cases say (packages/model-prices/cases.json)', () => {
+  it('has the cases', () => {
+    expect(cases.prices.length).toBeGreaterThan(20);
+  });
+
+  it.each(cases.prices.map((one) => [one.name, one] as const))('%s', (_, one) => {
+    expect(one.at.endsWith('Z'), 'cases are in UTC').toBe(true);
+    const at = new Date(one.at);
+    const usage: CallUsage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, ...one.usage };
+    const options = { custom: one.custom, cloud: one.cloud };
+
+    const rates = ratesFor(one.provider, one.model, usage.inputTokens, at, options);
+    sameRates(rates, one.rates);
+    near(rates ? callCostCents(rates, usage, webSearchDollars(one.provider)) : null, one.cents);
+    expect(hasPrice(one.provider, one.model, [...(one.cloud ?? []), ...(one.custom ?? [])])).toBe(rates !== null);
+
+    const highest = highestRates(one.provider, one.model, at, options);
+    sameRates(highest, one.highest);
+    const searches = usage.webSearches ?? 0;
+    const dollars = webSearchDollars(one.provider);
+    const searchCents = searches === 0 ? 0 : dollars === null ? null : searches * dollars * 100;
+    near(highest && searchCents !== null ? worstCaseCents(highest, worstCaseWrite(one.provider), usage, searchCents) : null, one.worstCents);
   });
 });
 
-describe('model rates', () => {
-  const day = new Date('2026-11-22T12:00:00Z');
-
-  it('prices calls as the runner does: tiers, changes, cached input', () => {
-    // claude-sonnet-5-5: $2 in, $10 out, $0.10 cached in, per million tokens.
-    const sonnet = ratesFor('anthropic', 'claude-sonnet-5-5', 1_000_000, day)!;
-    expect(callCostCents(sonnet, { inputTokens: 1_000_000, outputTokens: 100_000, cachedInputTokens: 0 })).toBeCloseTo(300);
-    expect(callCostCents(sonnet, { inputTokens: 1_000_000, outputTokens: 0, cachedInputTokens: 1_000_000 })).toBeCloseTo(10);
-    // Haiku's long-context tier past 100,000 tokens of input.
-    expect(ratesFor('anthropic', 'claude-haiku-5-5', 100_000, day)?.input).toBe(0.1);
-    expect(ratesFor('anthropic', 'claude-haiku-5-5', 100_001, day)?.input).toBe(0.5);
-    // A change in force from its day.
-    expect(ratesFor('google', 'gemini-4-carbon', 10, new Date('2026-11-30T23:59:59Z'))?.input).toBe(2);
-    expect(ratesFor('google', 'gemini-4-carbon', 10, new Date('2026-12-01T00:00:00Z'))?.input).toBe(4);
+describe('the price table (packages/model-prices/prices.json)', () => {
+  it('is the file the runner reads, with its cache writes and searches', () => {
+    expect(PRICES.models.length).toBeGreaterThanOrEqual(16);
+    expect(modelPrice('anthropic', 'claude-haiku-5-5')?.longContext?.over).toBe(100_000);
+    expect(modelPrice('openai-compatible', 'llama3.3:70b')).toBeNull();
+    expect([CACHE_WRITE_5M, CACHE_WRITE_1H]).toEqual([1.25, 2]);
+    expect(worstCaseWrite('anthropic')).toBe(CACHE_WRITE_1H);
+    expect(worstCaseWrite('google')).toBe(1);
+    expect(webSearchDollars('anthropic')).toBe(0.01);
+    expect(webSearchDollars('openai')).toBeNull();
+    // Frozen: nothing in the API changes a price by accident.
+    expect(Object.isFrozen(PRICES.models[0]!.rates)).toBe(true);
   });
 
-  it('takes the cloud’s price first, the table next, then the workspace’s own', () => {
-    const custom = [{ model: 'llama3.3:70b', input: 0.5, output: 1, cachedInput: null }];
-    expect(ratesFor('openai-compatible', 'llama3.3:70b', 0, day, { custom })).toEqual({ input: 0.5, output: 1, cachedInput: null });
-    expect(ratesFor('openai-compatible', 'qwen3:32b', 0, day, { custom })).toBeNull();
-    // A workspace can't price a model the table prices below the table.
-    expect(ratesFor('anthropic', 'claude-opus-5-5', 0, day, { custom: [{ model: 'claude-opus-5-5', input: 0, output: 0, cachedInput: null }] })?.input).toBe(4);
-    // Otterflo Cloud's rates win over the table.
-    expect(ratesFor('anthropic', 'claude-opus-5-5', 0, day, { cloud: [{ model: 'claude-opus-5-5', input: 5, output: 25, cachedInput: 0.5 }] })?.input).toBe(5);
-    // A price that isn't a number is no price.
-    expect(ratesFor('openai-compatible', 'x', 0, day, { custom: [{ model: 'x', input: Number.NaN, output: 1, cachedInput: null }] })).toBeNull();
+  it('gives every model rates that are prices, and its changes oldest first', () => {
+    const prices = (rates: Rates) => [rates.input, rates.output, rates.cachedInput ?? 0].every((n) => Number.isFinite(n) && n >= 0);
+    for (const model of PRICES.models) {
+      expect(prices(model.rates), model.id).toBe(true);
+      if (model.longContext) expect(prices(model.longContext.rates) && model.longContext.over > 0, model.id).toBe(true);
+      const days = model.changes.map((change) => change.from);
+      expect(days, model.id).toEqual([...new Set(days)].sort());
+    }
   });
+});
 
-  it('reserves at the highest rates a call could be billed at', () => {
-    expect(highestRates('anthropic', 'claude-haiku-5-5', day)).toEqual({ input: 0.5, output: 2.5, cachedInput: 0.05 });
-    expect(highestRates('anthropic', 'claude-opus-5-5', day)).toEqual({ input: 4, output: 20, cachedInput: 0.2 });
-    expect(highestRates('openai-compatible', 'unpriced', day)).toBeNull();
+describe('a price a run brings', () => {
+  it('applies its long-context tier past the threshold, and is no price when a number of it is broken', () => {
+    const haiku = { model: 'claude-haiku-5-5', input: 0.1, output: 0.5, cachedInput: 0.01, longContext: { over: 100_000, input: 0.5, output: 2.5, cachedInput: 0.05 } };
+    expect(customRates(haiku, 100_000)?.input).toBe(0.1);
+    expect(customRates(haiku, 100_001)?.input).toBe(0.5);
+    expect(customRates({ ...haiku, longContext: { ...haiku.longContext, over: Number.NaN } }, 0)).toBeNull();
+    // A price from JSON that leaves cachedInput out: cached input at the input price.
+    expect(customRates({ model: 'm', input: 1, output: 2 } as CustomPrice, 0)).toEqual({ input: 1, output: 2, cachedInput: null });
+    expect(customRates({ model: 'm', input: Number.NaN, output: 1, cachedInput: null }, 0)).toBeNull();
   });
 });

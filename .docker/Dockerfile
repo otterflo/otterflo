@@ -85,6 +85,7 @@ RUN npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-n
 COPY packages/typescript-config packages/typescript-config
 COPY packages/agent-registry packages/agent-registry
 COPY packages/net-policy packages/net-policy
+COPY packages/model-prices packages/model-prices
 COPY packages/policy packages/policy
 COPY packages/design/package.json packages/design/
 COPY packages/ui/package.json packages/ui/
@@ -229,6 +230,8 @@ RUN set -eu; triple=$(cat /triple); \
 COPY crates crates
 COPY apps/storage apps/storage
 COPY apps/runner apps/runner
+# The model proxy crate reads Otterflo's model prices as it builds (its build.rs checks them).
+COPY packages/model-prices/prices.json packages/model-prices/
 # The runner reads the agents' versions as it builds (build.rs) and embeds Claude Code's pinned
 # install (agent_install.rs).
 COPY sandbox/versions.ts sandbox/

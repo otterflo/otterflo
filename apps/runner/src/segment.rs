@@ -885,7 +885,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn prices_a_google_models_calls_and_stops_at_the_budget_like_any_other() {
-        // The budget is twice the first call at today's rates, so a dated price change (prices.rs) can't break it.
+        // The budget is twice the first call at today's rates, so a dated price change (packages/model-prices/prices.json) can't break it.
         let rates =
             crate::prices::rates_for("google", "gemini-4-carbon", 1_000, Utc::now()).unwrap();
         let expected = (1_000.0 * rates.input + 350.0 * rates.output) / 1_000_000.0 * 100.0;

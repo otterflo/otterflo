@@ -1,0 +1,213 @@
+{
+  "about": "Every model price Otterflo counts with, in US dollars per million tokens, from each provider's own pricing page (sources). The runner and the model proxy crate read this file when they compile (crates/otterflo-model-proxy, which checks it first), and the product API imports it (@otterflo/model-prices). A model that isn't here has no price unless a workspace sets one: never guess a price, leave the model out. README.md says how to add one.",
+  "sources": {
+    "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "openai": "https://developers.openai.com/api/docs/pricing (Standard tier)",
+    "google": "https://aistudio.google.com/docs/pricing (Gemini API, paid tier)",
+    "mistral": "https://docs.mistral.ai/inference/pricing",
+    "typesafe": "https://typesafe.ai/pricing (and OpenRouter's TypeSafe models). Jev is Auto's decision model, never a run's: input tokens only, text and images alike; output is free"
+  },
+  "cacheWrites": {
+    "about": "Input written to the prompt cache costs these times the input price: for five minutes, or for an hour. Only these providers' APIs write at a price; there, a call's worst case reserves all its input at an hour's write.",
+    "providers": ["anthropic"],
+    "fiveMinutes": 1.25,
+    "oneHour": 2,
+    "checked": "2026-11-22"
+  },
+  "webSearches": {
+    "about": "One web search on the provider's side, in US dollars ($10 per 1,000 at Anthropic). A provider that isn't here has no price for its searches, so the model proxy refuses them.",
+    "dollars": { "anthropic": 0.01 },
+    "checked": "2026-11-22"
+  },
+  "models": [
+    {
+      "provider": "anthropic",
+      "id": "claude-opus-5-5",
+      "checked": "2026-11-21",
+      "rates": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "longContext": null,
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "anthropic",
+      "id": "claude-sonnet-5-5",
+      "checked": "2026-11-21",
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "longContext": null,
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "anthropic",
+      "id": "claude-haiku-5-5",
+      "checked": "2026-11-21",
+      "rates": { "input": 0.1, "output": 0.5, "cachedInput": 0.01 },
+      "longContext": { "over": 100000, "rates": { "input": 0.5, "output": 2.5, "cachedInput": 0.05 } },
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "anthropic",
+      "id": "claude-fable-5-2",
+      "checked": "2026-11-21",
+      "rates": { "input": 8, "output": 40, "cachedInput": 0.2 },
+      "longContext": null,
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6.2-sol",
+      "checked": "2026-11-21",
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "longContext": { "over": 272000, "rates": { "input": 4, "output": 15, "cachedInput": 0.2 } },
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6.2-astra",
+      "checked": "2026-11-21",
+      "rates": { "input": 8, "output": 40, "cachedInput": 0.4 },
+      "longContext": { "over": 272000, "rates": { "input": 16, "output": 60, "cachedInput": 0.8 } },
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6.1-sol",
+      "checked": "2026-11-21",
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "longContext": { "over": 272000, "rates": { "input": 4, "output": 15, "cachedInput": 0.2 } },
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6.1-terra",
+      "checked": "2026-11-21",
+      "rates": { "input": 1, "output": 5, "cachedInput": 0.05 },
+      "longContext": { "over": 272000, "rates": { "input": 2, "output": 7.5, "cachedInput": 0.1 } },
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6-luna",
+      "checked": "2026-11-21",
+      "rates": { "input": 0.1, "output": 0.5, "cachedInput": 0.01 },
+      "longContext": { "over": 272000, "rates": { "input": 0.2, "output": 0.75, "cachedInput": 0.02 } },
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6-sol",
+      "checked": "2026-11-21",
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.2 },
+      "longContext": { "over": 272000, "rates": { "input": 4, "output": 15, "cachedInput": 0.4 } },
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "google",
+      "id": "gemini-4-hydrogen",
+      "checked": "2026-11-21",
+      "rates": { "input": 1.5, "output": 7.5, "cachedInput": 0.075 },
+      "longContext": null,
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "google",
+      "id": "gemini-4-carbon",
+      "checked": "2026-11-21",
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "longContext": null,
+      "changes": [{ "from": "2026-12-01", "rates": { "input": 4, "output": 20, "cachedInput": 0.2 }, "longContext": null }],
+      "images": true
+    },
+    {
+      "provider": "google",
+      "id": "gemini-4-argon",
+      "checked": "2026-11-21",
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "longContext": null,
+      "changes": [{ "from": "2026-12-01", "rates": { "input": 4, "output": 20, "cachedInput": 0.2 }, "longContext": null }],
+      "images": true
+    },
+    {
+      "provider": "google",
+      "id": "gemini-3.8-flash",
+      "checked": "2026-11-21",
+      "rates": { "input": 0.75, "output": 3.75, "cachedInput": 0.075 },
+      "longContext": null,
+      "changes": [{ "from": "2027-01-01", "rates": { "input": 1.5, "output": 7.5, "cachedInput": 0.15 }, "longContext": null }],
+      "images": true
+    },
+    {
+      "provider": "mistral",
+      "id": "mistral-large-4",
+      "checked": "2026-11-21",
+      "rates": { "input": 0.7, "output": 2.1, "cachedInput": 0.07 },
+      "longContext": null,
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "mistral",
+      "id": "mistral-small-2603",
+      "checked": "2026-11-21",
+      "rates": { "input": 0.15, "output": 0.6, "cachedInput": 0.015 },
+      "longContext": null,
+      "changes": [],
+      "images": true
+    },
+    {
+      "provider": "typesafe",
+      "id": "jev-1.14",
+      "checked": "2026-12-10",
+      "rates": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "longContext": null,
+      "changes": [],
+      "images": false
+    },
+    {
+      "provider": "typesafe",
+      "id": "jev-1.13",
+      "checked": "2026-12-10",
+      "rates": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "longContext": null,
+      "changes": [],
+      "images": false
+    },
+    {
+      "provider": "typesafe",
+      "id": "jev-latest",
+      "checked": "2026-12-10",
+      "rates": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "longContext": null,
+      "changes": [],
+      "images": false
+    }
+  ],
+  "imageModels": [
+    {
+      "provider": "google",
+      "id": "gemini-nano-banana-3",
+      "checked": "2026-12-09",
+      "rates": { "input": 1.5, "output": 7.5, "image": 30 },
+      "imageTokens": { "1K": 1120, "2K": 1680, "4K": 3780 },
+      "maxOutputTokens": 65536
+    },
+    {
+      "provider": "google",
+      "id": "gemini-nano-banana-2.1",
+      "checked": "2026-12-09",
+      "rates": { "input": 1.5, "output": 7.5, "image": 30 },
+      "imageTokens": { "1K": 1120, "2K": 1680, "4K": 3780 },
+      "maxOutputTokens": 32768
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@otterflo/model-prices",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Every model price Otterflo counts with, in one file (prices.json) that the runner, the model proxy crate and the product API all read, and the shared cases (cases.json) that pin their arithmetic.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./prices.json": "./prices.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "prices.json"
+  ]
+}

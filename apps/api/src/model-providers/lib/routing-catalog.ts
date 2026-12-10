@@ -1,7 +1,7 @@
 // Auto's curated catalog (contracts/model-routing.md, "The catalog"): for each class of work and
 // each effort, the known models best first, and the thinking levels each model takes through the
-// model proxy. Only models of the runner's price table are here (apps/runner/src/prices.rs); a
-// test keeps the two in step. Framework-free.
+// model proxy. Only models of the price table are here (packages/model-prices/prices.json); a
+// test checks it. Framework-free.
 import type { Effort } from '../../runs/lib/effort.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 

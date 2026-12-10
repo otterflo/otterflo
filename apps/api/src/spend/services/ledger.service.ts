@@ -10,7 +10,8 @@ import { isUuid } from '../../common/lib/ids.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import { bindingBudget, budgetLabel, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, remaining, startRefusal, subjectsOf, waitingMessage, waitingSummary } from '../lib/budget-math.js';
 import { callFloorCents, MIN_CALL_CENTS } from '../lib/call-floor.js';
-import { type CustomPrice, hasPrice } from '../lib/prices.js';
+import { callCostCents, customRates } from '../lib/model-rates.js';
+import { type CustomPrice, hasPrice, pricesForCall } from '../lib/prices.js';
 import { withAllowances } from '../lib/spend-requests.js';
 import { spendError } from '../lib/spend-errors.js';
 import { fitSlices, parkOf, type PoolRow, poolRefusal, poolRoom, releaseOf, settledHelperUse } from '../lib/pools.js';
@@ -391,9 +392,8 @@ export class LedgerService {
     const budgets = await this.budgetsFor(workspaceId, charge.month, charge);
     if (!budgets.length) return floor;
     for (const model of models) {
-      const own = await this.prices.forProvider(workspaceId, model.provider);
-      const custom = charge.included && this.included ? [...own, ...this.included.prices] : own;
-      if (!hasPrice(model.provider, model.id, custom) && !cloudPrices.some((price) => price.model === model.id)) {
+      const custom = await this.callPrices(workspaceId, model, charge);
+      if (!hasPrice(model.provider, model.id, [...custom, ...cloudPrices])) {
         throw spendError(
           'model_unpriced',
           `${model.id} has no price, and runs here have a spending budget, so Otterflo can't keep this run inside it. ` +
@@ -477,9 +477,13 @@ export class LedgerService {
    * workspace's own.
    */
   async callFloor(workspaceId: string, model: RunModel, charge: Pick<RunCharge, 'included'>, cloudPrices: CustomPrice[] = []): Promise<number> {
-    const own = await this.prices.forProvider(workspaceId, model.provider);
-    const custom = charge.included && this.included ? [...own, ...this.included.prices] : own;
-    return callFloorCents(model, { custom, cloud: cloudPrices });
+    return callFloorCents(model, { custom: await this.callPrices(workspaceId, model, charge), cloud: cloudPrices });
+  }
+
+  /** The prices a run's model counts with besides the table's: the operator's alone on the included models, else the workspace's (pricesForCall). */
+  private async callPrices(workspaceId: string, model: RunModel, charge: Pick<RunCharge, 'included'>): Promise<CustomPrice[]> {
+    const operator = charge.included && this.included ? this.included.prices : null;
+    return pricesForCall(operator ? [] : await this.prices.forProvider(workspaceId, model.provider), operator);
   }
 
   /**
@@ -591,10 +595,10 @@ export class LedgerService {
    */
   private async includedCost(tx: EntityManager, runId: string, outcome: RunOutcome, borrowed: number): Promise<number> {
     const rows: Array<{ model: { provider: string; id: string } | null }> = await tx.query(`SELECT "model" FROM "runs" WHERE "id" = $1`, [runId]);
-    const price = this.included?.prices.find((entry) => entry.model === rows[0]?.model?.id);
-    if (!price) return borrowed;
-    const dollars = ((outcome.inputTokens ?? 0) * price.input + (outcome.outputTokens ?? 0) * price.output) / 1_000_000;
-    return cents(dollars * 100);
+    const input = outcome.inputTokens ?? 0;
+    const rates = customRates(this.included?.prices.find((entry) => entry.model === rows[0]?.model?.id), input);
+    const cost = rates ? callCostCents(rates, { inputTokens: input, outputTokens: outcome.outputTokens ?? 0, cachedInputTokens: 0 }, null) : null;
+    return cost === null ? borrowed : cents(cost);
   }
 
   /** What a workspace's runs spent on included models in a month, for the Usage page. Null when none are included. */
