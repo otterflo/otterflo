@@ -138,7 +138,7 @@ describe('the rest of a turn', () => {
     expect(route).toEqual({ model: carbon, thinkingLevel: 'medium' });
   });
 
-  it('retries on the same model, unless it was overloaded or the conversation did not fit', async () => {
+  it('retries on the same model, unless it was overloaded, the conversation did not fit, or its endpoint was refused', async () => {
     const failed = (errorMessage: string) => ({ model: carbon, thinkingLevel: 'medium', message: { stopReason: 'error', errorMessage } });
     expect(await auto.route({ reason: 'retry', state, failed: failed('Bad tool schema'), messages: [] }, { modelRegistry: registry() })).toEqual({
       model: carbon,
@@ -150,6 +150,18 @@ describe('the rest of a turn', () => {
     });
     expect(
       await auto.route({ reason: 'retry', state, failed: failed('prompt is too long: 1200000 tokens > 1048576 maximum'), messages: [] }, { modelRegistry: registry() }),
+    ).toEqual({ model: sonnet, thinkingLevel: 'medium' });
+    // The model proxy refused the model's endpoint: its address is on a private network now.
+    expect(
+      await auto.route(
+        {
+          reason: 'retry',
+          state,
+          failed: failed("403 llm.acme.example is on a private network. This server doesn't allow model endpoints on private networks."),
+          messages: [],
+        },
+        { modelRegistry: registry() },
+      ),
     ).toEqual({ model: sonnet, thinkingLevel: 'medium' });
   });
 
@@ -167,6 +179,7 @@ describe('helpers', () => {
     expect(worthSwitching({ errorMessage: 'Overloaded' })).toBe(true);
     expect(worthSwitching({ errorMessage: '429 Too Many Requests' })).toBe(true);
     expect(worthSwitching({ errorMessage: "This model's maximum context length is 272000 tokens" })).toBe(true);
+    expect(worthSwitching({ errorMessage: "10.0.0.5 is on a private network. This server doesn't allow model endpoints on private networks." })).toBe(true);
     expect(worthSwitching({ errorMessage: 'Invalid tool schema' })).toBe(false);
     expect(worthSwitching(undefined)).toBe(false);
   });
