@@ -37,6 +37,7 @@ use crate::endpoints::{is_private, is_private_literal, private_message};
 use crate::prices::{
     CACHE_WRITE_1H, CustomPrice, StepUsage, highest_rates_with, web_search_dollars,
 };
+use crate::protocol::CLASSIFIER_PRICE_PROVIDER;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -112,17 +113,18 @@ impl ProxyRoute {
 }
 
 /// Where Auto's classifier calls go (contracts/model-routing.md, "Classifier"): `POST /systemone`
-/// with the run's token reaches `<base_url>/systemone` with the real key, and each call costs
-/// `cents_per_call`.
+/// with the run's token reaches `<base_url>/systemone` with the real key. Each call is priced per
+/// token at `price_model`'s rates in the price table, under `CLASSIFIER_PRICE_PROVIDER`.
 #[derive(Clone)]
 pub struct ClassifierRoute {
     pub provider: String,
     pub model: String,
+    /// The price table's id for `model` (`classifier_price_id`), such as `jev-latest`.
+    pub price_model: String,
     /// The classifier's API root, such as https://api.typesafe.ai/v1.
     pub base_url: String,
     /// The real key. It never leaves this process.
     pub api_key: String,
-    pub cents_per_call: f64,
 }
 
 impl fmt::Debug for ClassifierRoute {
@@ -131,8 +133,8 @@ impl fmt::Debug for ClassifierRoute {
             .field("provider", &self.provider)
             .field("model", &self.model)
             .field("base_url", &self.base_url)
+            .field("price_model", &self.price_model)
             .field("api_key", &"[hidden]")
-            .field("cents_per_call", &self.cents_per_call)
             .finish()
     }
 }
@@ -171,9 +173,6 @@ pub trait Meter: Send + Sync {
     /// Counts a finished call, priced at the model that made it, with its route's provider and
     /// prices (a routed call's own: contracts/model-routing.md, "Model proxy").
     fn count(&self, usage: StepUsage, call: Priced<'_>);
-    /// Counts a call with a fixed price, in cents: Auto's classifier's (contracts/model-routing.md,
-    /// "Classifier").
-    fn count_cents(&self, cents: f64);
     /// A run on Auto sent a model call on another model, or at another thinking level, than the
     /// last one it announced (contracts/model-routing.md, "In the run view"): its `model.routed` event.
     fn routed(&self, provider: &str, model: &str, thinking: Option<&str>) {
@@ -709,14 +708,15 @@ enum Counted {
         routed: Option<usize>,
         model: String,
     },
-    Fixed(f64),
+    /// Auto's classifier: priced at its price table model, under `CLASSIFIER_PRICE_PROVIDER`.
+    Classifier { price_model: String },
 }
 
 impl Counted {
     fn name(&self) -> &str {
         match self {
             Counted::Model { model, .. } => model,
-            Counted::Fixed(_) => "The classifier",
+            Counted::Classifier { .. } => "The classifier",
         }
     }
 }
@@ -754,7 +754,14 @@ impl Ticket {
                         },
                     );
                 }
-                Counted::Fixed(cents) => self.entry.run.meter.count_cents(*cents),
+                Counted::Classifier { price_model } => self.entry.run.meter.count(
+                    usage,
+                    Priced {
+                        provider: CLASSIFIER_PRICE_PROVIDER,
+                        model: price_model,
+                        prices: &[],
+                    },
+                ),
             }
         }
         let idle = {
@@ -1627,8 +1634,11 @@ fn announce(entry: &Entry, provider: &str, model: &str, thinking: Option<&str>) 
 
 /// Auto's classifier call (contracts/model-routing.md, "Classifier"): `POST /systemone` with the
 /// run's token goes to the deployment's classifier with its real key, as JSON of at most 1 MiB,
-/// with the classifier's model in it. It reserves and counts the classifier's fixed price per
-/// call, inside the run's budget and what it borrowed, as any model call. Its key is never logged.
+/// with the classifier's model in it. It is priced per token at the price table's rates, inside the
+/// run's budget and what it borrowed, as any model call: it holds its input estimated from its size
+/// (`classifier_input_estimate`; System One's output is free), and counts the answer's
+/// `usage.input_tokens` and `usage.output_tokens`, or the estimate when the answer has none. Its key
+/// is never logged.
 async fn classify(
     inner: &Inner,
     entry: &Arc<Entry>,
@@ -1698,18 +1708,26 @@ async fn classify(
             host.trim_start_matches('[').trim_end_matches(']'),
         ));
     }
-    let cents = classifier.cents_per_call;
-    let price = Price {
+    let sent = serde_json::Value::Object(body).to_string();
+    let worst = StepUsage::tokens(classifier_input_estimate(sent.len()), 0, 0);
+    let price = crate::prices::rates_for(
+        CLASSIFIER_PRICE_PROVIDER,
+        &classifier.price_model,
+        worst.input_tokens,
+        chrono::Utc::now(),
+    )
+    .and_then(|rates| pricing::cost_cents(rates, worst, None))
+    .map(|cents| Price {
         fixed_cents: cents,
         per_output_cents: 0.0,
         slack_cents: 0.0,
         asked_output: 0,
         floor_output: 0,
+    });
+    let counted = Counted::Classifier {
+        price_model: classifier.price_model.clone(),
     };
-    let worst = StepUsage::default();
-    let mut ticket = admit(entry, Some(price), worst, Counted::Fixed(cents))
-        .await?
-        .ticket;
+    let mut ticket = admit(entry, price, worst, counted).await?.ticket;
     let mut outgoing = inner
         .client
         .post(url.clone())
@@ -1721,11 +1739,7 @@ async fn classify(
         outgoing = outgoing.header(CLASSIFIER_IMAGES_HEADER, "true");
     }
     ticket.sent = true;
-    let answer = match outgoing
-        .body(serde_json::Value::Object(body).to_string())
-        .send()
-        .await
-    {
+    let answer = match outgoing.body(sent).send().await {
         Ok(answer) => answer,
         Err(error) => {
             // One that never connected costs nothing; one that broke off counts its price.
@@ -1759,9 +1773,11 @@ async fn classify(
         .unwrap_or("application/json")
         .to_string();
     let bytes = answer.bytes().await;
-    // A refused call (its status says so) costs nothing; an answer counts the classifier's price.
+    // A refused call (its status says so) costs nothing; an answer counts its own usage, or the
+    // estimate when it reports none; one that broke off counts the estimate.
     ticket.finish(match (&bytes, status.is_success()) {
-        (Ok(_), true) | (Err(_), _) => Some(worst),
+        (Ok(answer), true) => Some(classifier_usage(answer).unwrap_or(worst)),
+        (Err(_), _) => Some(worst),
         (Ok(_), false) => None,
     });
     let bytes = bytes.map_err(|error| {
@@ -1786,6 +1802,28 @@ async fn classify(
 
 /// TypeSafe's opt-in header for images in a classifier call.
 const CLASSIFIER_IMAGES_HEADER: &str = "typesafe-danger-zone-images";
+
+/// A classifier call's input tokens before it goes (contracts/model-routing.md, "Classifier"): its
+/// body's bytes divided by 4, rounded up, images' base64 included, which is at least what System One
+/// counts for its text and images. What the call holds; and what it counts when the answer reports
+/// no usage.
+pub fn classifier_input_estimate(body_bytes: usize) -> u64 {
+    (body_bytes as u64).div_ceil(BYTES_PER_INPUT_TOKEN)
+}
+
+/// The usage a System One answer reports: `usage.input_tokens` and `usage.output_tokens`
+/// (TypeSafe's docs, and OpenRouter's System One endpoint, read 2026-12-10). None when it has
+/// none, or no input count.
+fn classifier_usage(answer: &[u8]) -> Option<StepUsage> {
+    let value: serde_json::Value = serde_json::from_slice(answer).ok()?;
+    let usage = value.get("usage")?;
+    let input = usage.get("input_tokens")?.as_u64()?;
+    let output = usage
+        .get("output_tokens")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    Some(StepUsage::tokens(input, output, 0))
+}
 
 fn authority(url: &reqwest::Url) -> String {
     match (url.host_str(), url.port()) {
@@ -2076,11 +2114,6 @@ mod tests {
             } else {
                 state.log.push("count".into());
             }
-        }
-        fn count_cents(&self, cents: f64) {
-            let mut state = self.state.lock().unwrap();
-            state.spent = state.spent.map(|spent| spent + cents);
-            state.log.push(format!("count {cents} cents"));
         }
         fn routed(&self, provider: &str, model: &str, thinking: Option<&str>) {
             self.state.lock().unwrap().routed.push(format!(
@@ -2382,30 +2415,40 @@ mod tests {
         assert_eq!(status, 404);
     }
 
-    fn with_classifier(setup: &Setup, cents: f64) -> ProxyRoute {
+    fn with_classifier(setup: &Setup) -> ProxyRoute {
         let mut route = auto_route(setup);
         route.classifier = Some(ClassifierRoute {
             provider: "typesafe".into(),
             model: "jev-latest".into(),
+            price_model: "jev-latest".into(),
             base_url: format!("{}/v1", setup.upstream_url),
             api_key: "ts-real-key".into(),
-            cents_per_call: cents,
         });
         route
     }
 
     #[tokio::test]
-    async fn forwards_autos_classifier_calls_with_its_key_and_counts_its_price() {
+    async fn forwards_autos_classifier_calls_with_its_key_and_counts_their_tokens() {
         let setup = setup().await;
         setup.upstream.answer(|seen| {
             if seen.body["state"]["fail"] == true {
                 json_answer(500, serde_json::json!({ "error": "busy" }))
+            } else if seen.body["state"]["quiet"] == true {
+                // An answer without its usage counts the call's estimate.
+                json_answer(200, serde_json::json!({ "answers": {} }))
             } else {
-                json_answer(200, serde_json::json!({ "answers": { "class": { "type": "choice", "choice": "analysis" } } }))
+                json_answer(
+                    200,
+                    serde_json::json!({
+                        "model": "jev-1.14.0",
+                        "answers": { "class": { "type": "choice", "choice": "analysis" } },
+                        "usage": { "input_tokens": 1000, "output_tokens": 50 }
+                    }),
+                )
             }
         });
         let meter = TestMeter::new("anthropic", 500.0);
-        let opened = open(&setup, with_classifier(&setup, 0.25), meter.clone());
+        let opened = open(&setup, with_classifier(&setup), meter.clone());
         let url = format!("{}/v1/systemone", setup.proxy.local_url());
         let ask = serde_json::json!({ "model": "anything", "state": { "prompt": "Compare Q3 and Q4" }, "questions": {} });
         let answer = reqwest::Client::new()
@@ -2436,21 +2479,64 @@ mod tests {
             500
         );
         let (status, _) =
-            error_of(post(url, &opened.token, false, serde_json::json!(["x"])).await).await;
+            error_of(post(url.clone(), &opened.token, false, serde_json::json!(["x"])).await).await;
         assert_eq!(status, 400);
         assert_eq!(setup.upstream.seen().len(), 2);
-        assert!((meter.spent().unwrap() - 0.25).abs() < 1e-9);
+        let quiet = serde_json::json!({ "state": { "quiet": true }, "questions": {} });
+        assert_eq!(post(url, &opened.token, false, quiet).await.status(), 200);
+        let sent = setup.upstream.seen()[2].body.to_string().len();
+        // Counted at Jev's price per token, as TypeSafe's (provider `typesafe`): the answer's own
+        // 1,000 input tokens, then the quiet answer's estimate, its body's bytes / 4.
+        let counted = meter.counted();
+        assert_eq!(
+            counted
+                .iter()
+                .map(|(usage, model)| (usage.input_tokens, usage.output_tokens, model.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (1000, 50, "jev-latest"),
+                (classifier_input_estimate(sent), 0, "jev-latest")
+            ]
+        );
         let state = meter.state.lock().unwrap();
-        assert_eq!(state.log, ["count 0.25 cents"]);
+        assert_eq!(
+            state.log,
+            [
+                "count on typesafe/jev-latest",
+                "count on typesafe/jev-latest"
+            ]
+        );
         // Classifier calls are never announced as the run's model.
         assert!(state.routed.is_empty());
+    }
+
+    #[test]
+    fn reads_a_system_one_answers_usage_and_estimates_a_calls_input() {
+        let usage = |body: serde_json::Value| classifier_usage(body.to_string().as_bytes());
+        let read = usage(serde_json::json!({ "answers": {}, "usage": { "input_tokens": 428, "output_tokens": 73 } })).unwrap();
+        assert_eq!((read.input_tokens, read.output_tokens), (428, 73));
+        let input_only = usage(serde_json::json!({ "usage": { "input_tokens": 12 } })).unwrap();
+        assert_eq!((input_only.input_tokens, input_only.output_tokens), (12, 0));
+        assert!(usage(serde_json::json!({ "answers": {} })).is_none());
+        assert!(usage(serde_json::json!({ "usage": { "output_tokens": 3 } })).is_none());
+        assert!(classifier_usage(b"not json").is_none());
+        // Bytes / 4, rounded up.
+        assert_eq!(classifier_input_estimate(0), 0);
+        assert_eq!(classifier_input_estimate(9), 3);
+        assert_eq!(classifier_input_estimate(1_048_576), 262_144);
+        // At $0.042 a million input tokens, output free: 1,000 tokens cost 0.0042 cents.
+        let rates =
+            crate::prices::rates_for("typesafe", "jev-latest", 1000, chrono::Utc::now()).unwrap();
+        let cents = pricing::cost_cents(rates, StepUsage::tokens(1000, 50, 0), None).unwrap();
+        assert!((cents - 0.0042).abs() < 1e-12, "{cents}");
     }
 
     #[tokio::test]
     async fn keeps_classifier_calls_inside_the_runs_budget() {
         let setup = setup().await;
-        let meter = TestMeter::new("anthropic", 0.1);
-        let opened = open(&setup, with_classifier(&setup, 0.25), meter.clone());
+        // Less than the call's estimated input could cost at Jev's price.
+        let meter = TestMeter::new("anthropic", 0.000_001);
+        let opened = open(&setup, with_classifier(&setup), meter.clone());
         let ask = serde_json::json!({ "state": {}, "questions": {} });
         let (status, error) = error_of(
             post(
@@ -4308,9 +4394,9 @@ mod tests {
             run.classifier = Some(ClassifierRoute {
                 provider: "typesafe".into(),
                 model: "jev-latest".into(),
+                price_model: "jev-latest".into(),
                 base_url: format!("{}/v1", setup.upstream_url),
                 api_key: "ts-real-key".into(),
-                cents_per_call: 0.25,
             });
             run
         };
