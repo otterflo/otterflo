@@ -61,6 +61,7 @@ import {
   waitingResult,
 } from '../lib/local-session.js';
 import type { CheckApproval } from '../lib/mcp-server.js';
+import { parseMcpBody } from '../lib/mcp-body.js';
 import { McpConnectionsService, TokenRejected } from '../services/mcp-connections.service.js';
 import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
@@ -292,7 +293,13 @@ export class McpController {
     const actor = await this.authenticate(res, req);
     await this.checkPath(req, actor);
     const key = actor.apiKey!;
-    const body: unknown = req.body;
+    // Read as bytes (mcp/lib/mcp-body.ts), parsed only now that the caller is known.
+    const parsed = parseMcpBody(req.body);
+    if ('invalid' in parsed) {
+      res.status(400).json(jsonRpcError(-32700, 'Parse error: the request body is not JSON.'));
+      return;
+    }
+    const body: unknown = parsed.body;
     const ttl = sessionTtl(actor);
 
     let session: McpSession | null = null;
