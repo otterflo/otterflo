@@ -43,6 +43,7 @@ export function registerPlanTools(server: McpServer, toolset: () => PlanToolset,
       outputSchema: {
         status: z.enum(PLAN_RESULT_STATUSES),
         mode: z.string().optional().describe('Approved: the mode you work in now.'),
+        permissionMode: z.string().optional().describe('Approved, in Ask: each change still waits for your person (`ask`).'),
         steps: z.array(z.string()).optional().describe('Approved: the steps to carry out.'),
         feedback: z.string().nullable().optional().describe('Changes asked: what the person wants changed.'),
       },

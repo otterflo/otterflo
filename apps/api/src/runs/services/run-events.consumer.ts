@@ -751,7 +751,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // MCP server's next call sees it at once; the event says so in the run's order, with the mode it works in now.
         const mode = (RUN_MODES as readonly string[]).includes(String(data.mode)) ? (data.mode as RunMode) : null;
         if (!mode) return null;
-        return { data: { mode, by: cleanPerson(data.by) } };
+        // And Ask, when the run still asks before each change (contracts/agent-runs.md, "Ask").
+        return { data: { mode, ...(data.permissionMode === 'ask' ? { permissionMode: 'ask' } : {}), by: cleanPerson(data.by) } };
       }
       // Placing's own events (contracts/run-locations.md, "Fields and events"): the API writes them as they are kept.
       case 'run.rerouted':

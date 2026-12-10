@@ -29,6 +29,15 @@ A run keeps planning wherever it goes on before its plan is approved: when you a
 
 Turn it on with **Plan first** in the **Mode** menu beside Send in the chat's message box, under Approvals in "Start with an agent" for a task, or in a routine's editor, under Mode. It works on Otterflo's own runners and on your team's runners, not yet for runs on your own computer, server or cloud machine.
 
+## Ask
+
+Pick **Ask** for a chat message when you want to see each change before it happens. The agent still reads, searches and looks things up on its own, but every change waits for you on a card: writing a file, making or changing a task, a command or code edit in its sandbox, a push, a message or change in a connected app, starting a subagent, saving to memory. Allow it, or say no and why. Anything turned off in Agent rules stays off.
+
+- **Ask works everywhere** an agent can run, your own computer, server and cloud machine included.
+- **With Plan first** the agent plans first, and once you approve the plan, it still asks before each change.
+- **It sticks with the run** wherever it goes on: when you answer a question it asked, when someone allows it past a budget, when it moves to another place, and in the subagents it starts.
+- A task run can ask the same way: send `permissionMode: "ask"` with its start from the API.
+
 ## What runs in Auto, and what still asks
 
 Runs on its own, because you can undo it:

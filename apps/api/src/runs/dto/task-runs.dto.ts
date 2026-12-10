@@ -6,7 +6,7 @@ import { RunDto } from './runs.dto.js';
 import { EFFORTS, type Effort } from '../lib/effort.js';
 import { AGENT_ID_PATTERN } from '../lib/agents-catalog.js';
 import { CHECK_NAME_MAX } from '../lib/check-fix.js';
-import { BUDGET_LIMITS, RUN_MODES, RUN_WHERE_PATTERN, SANDBOX_KINDS, type RunMode, type RunWhere } from '../lib/run-types.js';
+import { BUDGET_LIMITS, PERMISSION_MODES, type PermissionMode, RUN_MODES, RUN_WHERE_PATTERN, SANDBOX_KINDS, type RunMode, type RunWhere } from '../lib/run-types.js';
 
 export class RunBudgetInputDto {
   @ApiPropertyOptional({ example: 200, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents, description: 'Spend limit in US cents.' })
@@ -109,6 +109,16 @@ export class StartTaskRunDto {
   planFirst?: boolean;
 
   @ApiPropertyOptional({
+    enum: PERMISSION_MODES,
+    description:
+      '`ask`: every tool that changes something asks you first, whatever `mode` lets run (contracts/agent-runs.md, "Ask"); reads keep their rules and Off stays off. ' +
+      'With planFirst, once you approve the plan. Left out: `mode`\'s rules as they are.',
+  })
+  @IsOptional()
+  @IsIn(PERMISSION_MODES)
+  permissionMode?: PermissionMode;
+
+  @ApiPropertyOptional({
     type: FixesCheckInputDto,
     description:
       'The run fixes a failed check on the task\'s pull request ("Fix the failing check"). The API checks the pull request is linked to ' +
@@ -148,6 +158,11 @@ export class StartTaskRunsDto {
   @IsOptional()
   @IsBoolean()
   planFirst?: boolean;
+
+  @ApiPropertyOptional({ enum: PERMISSION_MODES, description: 'Each run asks before every change, as for one task (contracts/agent-runs.md, "Ask").' })
+  @IsOptional()
+  @IsIn(PERMISSION_MODES)
+  permissionMode?: PermissionMode;
 
   @ApiPropertyOptional({ type: String, example: 'auto', description: 'Where each run goes, as for one task: each is placed on its own.' })
   @IsOptional()

@@ -10,7 +10,7 @@ import { AUTO_MODEL, isAutoModel } from '../../model-providers/lib/routing-catal
 import type { Effort } from '../../runs/lib/effort.js';
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { turnedOffMessage } from '../../runs/lib/agents-catalog.js';
-import { DEFAULT_BUDGET, MAX_RUN_MODE, type RunBudget, type RunMode, type RunModel } from '../../runs/lib/run-types.js';
+import { DEFAULT_BUDGET, MAX_RUN_MODE, type RunBudget, type RunMode, type RunModel, SERVER_PERMISSION_MODES } from '../../runs/lib/run-types.js';
 import { mergeCaps, resolveCaps } from '../../spend/lib/role-caps.js';
 import type { RunBudgetCaps } from '../../spend/lib/spend-types.js';
 import { RuleChangesService } from '../../tool-rules/services/rule-changes.service.js';
@@ -182,6 +182,8 @@ export class AgentSettingsService {
     return {
       ...rest,
       defaultModel: defaultAuto ? { ...AUTO_MODEL } : settings.defaultModel,
+      // What a run's permissionMode takes on this server, Auto (sent as none) first (contracts/agent-runs.md, "Ask").
+      permissionModes: [...SERVER_PERMISSION_MODES],
       // Deprecated: the agents a run can use, with `enabled` as this server can run them.
       agents: agents
         .filter((agent) => agent.kind !== 'mcp')

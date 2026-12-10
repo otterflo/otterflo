@@ -34,4 +34,12 @@ describe('runInstructionTeams', () => {
     expect(runInstructionTeams('task', teams, everything, 'r-private')).toEqual([]);
     expect(runInstructionTeams('task', teams, everything, null)).toEqual([]);
   });
+
+  it("adds a chat's focus's team (a team's, or the one holding its project), as a task run there gets it, when the run reaches it", () => {
+    expect(names(runInstructionTeams('chat', teams, everything, null, 'r-fin'))).toEqual(['General', 'Development', 'Finance', 'Marketing']);
+    // A shared chat whose readers can't open the project's team folder: not its instructions.
+    expect(names(runInstructionTeams('chat', teams, sharedChat, null, 'r-dev'))).toEqual(['General', 'Marketing']);
+    // A team they are in already: once.
+    expect(names(runInstructionTeams('chat', teams, everything, null, 'r-mkt'))).toEqual(['General', 'Development', 'Marketing']);
+  });
 });

@@ -36,6 +36,8 @@ export interface FactsRun {
   run: Run;
   /** A task run's folder, as the task is now. */
   folder: { path: string; rootId: string } | null;
+  /** A chat run's focus's share root, its team's or its project's (contracts/agent-runs.md, "A chat's focus"): that team's instructions come too. */
+  focusRootId?: string | null;
   narrowing: RunStorageNarrowing | null;
   /** The run's rules, with its mode: for a run that plans first, the ones once its plan is approved (RunsService.rulesOnceApproved). */
   rules: Record<string, ToolRuleValue>;
@@ -146,11 +148,13 @@ export class AccessFactsService {
         rules: input.rules,
         // Plan first: the rules above are the ones once its plan is approved, and "Your access" says so.
         planFirst: run.planStatus === 'planning',
+        // Ask: every change asks, and "Your access" says so (contracts/agent-runs.md, "Ask").
+        ask: run.permissionMode === 'ask',
         mode: cappedMode(run.mode ?? DEFAULT_RUN_MODE, settings.maxRunMode),
         cap: settings.maxRunMode,
         sandbox: run.agent.harness !== 'otterflo',
       },
-      instructionTeams: runInstructionTeams(run.kind, teams, reachable, folder?.rootId ?? null),
+      instructionTeams: runInstructionTeams(run.kind, teams, reachable, folder?.rootId ?? null, input.focusRootId ?? null),
     };
   }
 

@@ -6,6 +6,7 @@ import { RunsModule } from '../runs/runs.module.js';
 import { SharingModule } from '../sharing/sharing.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
+import { TasksModule } from '../tasks/tasks.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
@@ -39,6 +40,8 @@ import { Chat } from './entities/chat.entity.js';
     MyFilesModule,
     // Deleting a chat ends its sessions (contracts/product-api.md, "Pin, archive and delete").
     SessionsModule,
+    // A chat's focus: a team or a project the person may work within (contracts/product-api.md, "A chat's focus").
+    TasksModule,
   ],
   // RunMessagesController: messages to a chat's agent while it works (contracts/agent-runs.md, "Messages while a run works").
   controllers: [ChatsController, RunMessagesController],

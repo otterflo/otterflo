@@ -73,6 +73,15 @@ You can keep writing while an agent works in the chat. The agent keeps going, an
 - Once the agent has it, your message shows where it came in, among the agent's work.
 - In a shared chat, a message from someone else waits until the agent's current run ends, then starts the next one, which works with their access. It's marked **Starts the next run** until then.
 
+## A chat's focus
+
+A chat can work within one of your teamspaces or projects. Pick it with the focus chip above the message box; **All of** your workspace (such as **All of Acme**) takes it off.
+
+- **The agent works there:** it's told the folder to work from, and gets that teamspace's Guide and memory. For a project it's also told to start from the project's project.md, and gets the project's memory and its teamspace's, as an agent working on one of the project's tasks does.
+- **What you can pick:** the teamspaces you're in, and the projects you can open. Only the person who started the chat changes its focus.
+- **The chat follows the folder:** rename or move the project and the chat goes with it. If it's deleted, or you lose access to it, the chat works in the whole workspace again.
+- **In a shared chat**, the agent gets the focus only when everyone who reads the chat can open it, and only when the person whose message it answers may have it.
+
 ## Model and effort
 
 The model picker under the message box picks the agent and its model, in one list you can search:
