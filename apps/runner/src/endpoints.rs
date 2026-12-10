@@ -4,8 +4,9 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// IPv4: "this network", private, shared (carrier-grade NAT), loopback, link-local (where cloud
-/// metadata lives), IETF protocol assignments, benchmarking, multicast and reserved.
-const BLOCKED_V4: [([u8; 4], u32); 11] = [
+/// metadata lives), IETF protocol assignments, the documentation networks, the old 6to4 relays,
+/// benchmarking, multicast and reserved: the ranges Otterflo Cloud's web service refuses too.
+const BLOCKED_V4: [([u8; 4], u32); 15] = [
     ([0, 0, 0, 0], 8),
     ([10, 0, 0, 0], 8),
     ([100, 64, 0, 0], 10),
@@ -13,17 +14,32 @@ const BLOCKED_V4: [([u8; 4], u32); 11] = [
     ([169, 254, 0, 0], 16),
     ([172, 16, 0, 0], 12),
     ([192, 0, 0, 0], 24),
+    ([192, 0, 2, 0], 24),
+    ([192, 88, 99, 0], 24),
     ([192, 168, 0, 0], 16),
     ([198, 18, 0, 0], 15),
+    ([198, 51, 100, 0], 24),
+    ([203, 0, 113, 0], 24),
     ([224, 0, 0, 0], 4),
     ([240, 0, 0, 0], 4),
 ];
 
-/// IPv6: unspecified, loopback, discard, unique local, link-local, old site-local and multicast.
-const BLOCKED_V6: [([u16; 8], u32); 7] = [
+/// IPv6: unspecified, loopback, IPv4-compatible and IPv4-translated forms, local NAT64, discard,
+/// Teredo and the other IETF assignments, documentation (both), 6to4, segment routing, unique
+/// local, link-local, old site-local and multicast.
+const BLOCKED_V6: [([u16; 8], u32); 16] = [
     ([0, 0, 0, 0, 0, 0, 0, 0], 128),
     ([0, 0, 0, 0, 0, 0, 0, 1], 128),
+    ([0, 0, 0, 0, 0, 0, 0, 0], 96),
+    ([0, 0, 0, 0, 0xffff, 0, 0, 0], 96),
+    ([0x64, 0xff9b, 1, 0, 0, 0, 0, 0], 48),
     ([0x100, 0, 0, 0, 0, 0, 0, 0], 64),
+    ([0x2001, 0, 0, 0, 0, 0, 0, 0], 23),
+    ([0x2001, 0, 0, 0, 0, 0, 0, 0], 32),
+    ([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0], 32),
+    ([0x2002, 0, 0, 0, 0, 0, 0, 0], 16),
+    ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20),
+    ([0x5f00, 0, 0, 0, 0, 0, 0, 0], 16),
     ([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7),
     ([0xfe80, 0, 0, 0, 0, 0, 0, 0], 10),
     ([0xfec0, 0, 0, 0, 0, 0, 0, 0], 10),
@@ -42,37 +58,41 @@ fn v4_blocked(address: Ipv4Addr) -> bool {
     })
 }
 
-fn v6_blocked(address: Ipv6Addr) -> bool {
-    let value = u128::from(address);
-    BLOCKED_V6.iter().any(|(network, prefix)| {
-        let mask = if *prefix == 0 {
-            0
-        } else {
-            u128::MAX << (128 - prefix)
-        };
-        value & mask == u128::from(Ipv6Addr::from(*network)) & mask
-    })
+fn in_v6(value: u128, network: [u16; 8], prefix: u32) -> bool {
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    };
+    value & mask == u128::from(Ipv6Addr::from(network)) & mask
 }
 
-/// The IPv4 address an IPv6 address carries: mapped, compatible, NAT64 or 6to4.
+fn v6_blocked(address: Ipv6Addr) -> bool {
+    let value = u128::from(address);
+    BLOCKED_V6
+        .iter()
+        .any(|(network, prefix)| in_v6(value, *network, *prefix))
+        // Outside 2000::/3 nothing is allocated for the internet.
+        || !in_v6(value, [0x2000, 0, 0, 0, 0, 0, 0, 0], 3)
+}
+
+/// The IPv4 address an IPv4-mapped (::ffff:0:0/96) or NAT64 (64:ff9b::/96) address stands for:
+/// those are judged by it.
 fn embedded_v4(address: Ipv6Addr) -> Option<Ipv4Addr> {
     let g = address.segments();
     let v4 = |high: u16, low: u16| {
         Ipv4Addr::new((high >> 8) as u8, high as u8, (low >> 8) as u8, low as u8)
     };
-    if g[..5].iter().all(|x| *x == 0) && (g[5] == 0xffff || g[5] == 0) {
+    if g[..5].iter().all(|x| *x == 0) && g[5] == 0xffff {
         return Some(v4(g[6], g[7]));
     }
     if g[0] == 0x64 && g[1] == 0xff9b && g[2..6].iter().all(|x| *x == 0) {
         return Some(v4(g[6], g[7]));
     }
-    if g[0] == 0x2002 {
-        return Some(v4(g[1], g[2]));
-    }
     None
 }
 
-/// Whether an address is off the public internet: private, loopback, link-local and the like.
+/// Whether an address is off the public internet: private, loopback, link-local, reserved and the like.
 pub fn is_private(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => v4_blocked(v4),
@@ -161,6 +181,22 @@ mod tests {
             "64:ff9b::a00:1",
             "2002:a00:1::",
             "[::1]",
+            // The ranges Otterflo Cloud's web service refuses too: documentation, 6to4 relays and
+            // 6to4 whatever it carries, IPv4-translated and -compatible, local NAT64, Teredo,
+            // documentation in IPv6 (both), segment routing, and anything outside 2000::/3.
+            "192.0.2.1",
+            "198.51.100.9",
+            "203.0.113.7",
+            "192.88.99.1",
+            "2002:808:808::",
+            "::ffff:0:7f00:1",
+            "::808:808",
+            "64:ff9b:1::a00:7",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001:db8::1",
+            "3fff::1",
+            "5f00::1",
+            "4000::1",
         ] {
             assert!(private(address), "{address}");
         }
@@ -169,9 +205,10 @@ mod tests {
             "1.1.1.1",
             "172.32.0.1",
             "100.128.0.1",
+            "93.184.215.14",
             "2606:4700::1111",
             "::ffff:8.8.8.8",
-            "2002:808:808::",
+            "64:ff9b::808:808",
         ] {
             assert!(!private(address), "{address}");
         }

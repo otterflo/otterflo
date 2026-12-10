@@ -113,7 +113,7 @@ describe('renderYourAccess', () => {
     expect(text).toContain('- Secrets this run may get: SENTRY_DSN, STRIPE_TEST_KEY');
     expect(text).toContain('- Budgets: this run may spend up to $2.50; no monthly budgets');
     expect(text).toMatch(
-      /shell commands ask first, editing code runs, pushing to GitHub runs, rewriting a pushed branch asks first, fetching web pages is off\. Mode: Accept edits: file, task and code edits run; other changes ask first$/,
+      /editing designs runs, searching and reading the web runs, shell commands ask first, editing code runs, pushing to GitHub runs, rewriting a pushed branch asks first, internet access in the sandbox is off\. Mode: Accept edits: file, task and code edits run; other changes ask first$/,
     );
   });
 

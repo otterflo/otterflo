@@ -855,28 +855,31 @@ export class LedgerService {
   }
 
   /**
-   * Holds money for a plugin call (contracts/plugins.md, "Spend"): what PrimaryAPI's quote says it
-   * costs at most, out of every monthly budget that charges the run (or, without a run, the
-   * person's and the workspace's) and out of the run's own limit while the run goes. A call that
-   * doesn't fit is refused with `403` `budget_spent`. Answers the month it counts in.
+   * Holds money for a priced call outside the model (contracts/spend.md, "Plugin calls"): a plugin
+   * call's quote, or a web call's price (contracts/web-tools.md, "Spend"), out of every monthly
+   * budget that charges the run (or, without a run, the person's and the workspace's) and out of
+   * the run's own limit while the run goes. A call that doesn't fit is refused with `403`
+   * `budget_spent`. A run on its person's own plan holds nothing, unless `ownPlanToo` (a web call:
+   * the plan pays for the model, not the web), and then only its budgets, having no limit of its
+   * own. Answers the month it counts in.
    */
-  async pluginHold(input: { runId: string | null; workspaceId: string; userId: string; teamId: string | null; cents: number }): Promise<string> {
+  async pluginHold(input: { runId: string | null; workspaceId: string; userId: string; teamId: string | null; cents: number; ownPlanToo?: boolean }): Promise<string> {
     const cost = cents(input.cents);
     const outcome = await this.dataSource.transaction(async (tx) => {
       const rows: RunSpendRow[] = input.runId && isUuid(input.runId) ? await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [input.runId]) : [];
       const run = rows[0] ?? null;
       const charge = run ? { workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id } : { workspaceId: input.workspaceId, userId: input.userId, teamId: input.teamId };
       const month = run ? run.month : monthOf(new Date());
-      if (cost <= 0 || (run && !run.money)) return { month, refused: null };
+      if (cost <= 0 || (run && !run.money && !input.ownPlanToo)) return { month, refused: null };
       const subjects = subjectsOf(charge);
       await this.lockTotals(tx, charge.workspaceId, month, subjects);
       const budgets = await this.budgetsFor(charge.workspaceId, month, { userId: charge.userId, teamId: charge.teamId }, tx);
       const short = budgets.find((budget) => budget.limitCents - budget.spentCents - budget.heldCents < cost);
       if (short) return { month, refused: short };
       // A lead's own limit is its pool, less what its helpers reserve and were charged.
-      if (run && !run.settled_at && poolRoom(poolOf(run)) < cost) return { month, refused: 'run' as const, limit: run.limit_cents };
+      if (run && run.money && !run.settled_at && poolRoom(poolOf(run)) < cost) return { month, refused: 'run' as const, limit: run.limit_cents };
       await this.addToTotals(tx, charge.workspaceId, month, subjects, 0, cost);
-      if (run) await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = "plugin_held_cents" + $2 WHERE "run_id" = $1`, [run.run_id, cost]);
+      if (run && run.money) await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = "plugin_held_cents" + $2 WHERE "run_id" = $1`, [run.run_id, cost]);
       return { month, refused: null };
     });
     if (outcome.refused === 'run') {
@@ -894,20 +897,20 @@ export class LedgerService {
     return outcome.month;
   }
 
-  /** Charges a plugin call what it cost, and lets go of what `pluginHold` held for it. */
-  async pluginSettle(input: { runId: string | null; workspaceId: string; userId: string; teamId: string | null; month: string; heldCents: number; spentCents: number }): Promise<void> {
+  /** Charges a priced call what it cost, and lets go of what `pluginHold` held for it (`ownPlanToo` as it held). */
+  async pluginSettle(input: { runId: string | null; workspaceId: string; userId: string; teamId: string | null; month: string; heldCents: number; spentCents: number; ownPlanToo?: boolean }): Promise<void> {
     const held = cents(input.heldCents);
     const spent = cents(input.spentCents);
     if (held <= 0 && spent <= 0) return;
     await this.dataSource.transaction(async (tx) => {
       const rows: RunSpendRow[] = input.runId && isUuid(input.runId) ? await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [input.runId]) : [];
       const run = rows[0] ?? null;
-      if (run && !run.money) return;
+      if (run && !run.money && !input.ownPlanToo) return;
       const charge = run ? { workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id } : { workspaceId: input.workspaceId, userId: input.userId, teamId: input.teamId };
       const subjects = subjectsOf(charge);
       await this.lockTotals(tx, charge.workspaceId, input.month, subjects);
       await this.addToTotals(tx, charge.workspaceId, input.month, subjects, spent, -held);
-      if (run) {
+      if (run && run.money) {
         await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = GREATEST("plugin_held_cents" - $2, 0), "plugin_spent_cents" = "plugin_spent_cents" + $3 WHERE "run_id" = $1`, [run.run_id, held, spent]);
       }
     });

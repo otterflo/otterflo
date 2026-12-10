@@ -98,11 +98,13 @@ export const RULE_PHRASES: readonly RulePhrase[] = [
   // A person's own instructions change at once, unless the tool is off (contracts/agents-anywhere.md, "Instructions").
   { label: 'changing team and workspace instructions', tools: ['update_instructions'] },
   { label: 'editing designs', tools: groupTools('design') },
+  // The web tools, through the web service (contracts/web-tools.md): for every agent, sandbox or not.
+  { label: 'searching and reading the web', tools: ['web_search', 'web_fetch'] },
   { label: 'shell commands', tools: ['shell'], plural: true, sandbox: true },
   { label: 'editing code', tools: ['edit'], sandbox: true },
   { label: 'pushing to GitHub', tools: ['git_push'], sandbox: true },
   { label: 'rewriting a pushed branch', tools: ['git_force_push'], sandbox: true },
-  { label: 'fetching web pages', tools: ['webfetch'], sandbox: true },
+  { label: 'internet access in the sandbox', tools: ['webfetch'], sandbox: true },
 ];
 
 const READ_ONLY = new Set(TOOL_CATALOG.filter((tool) => tool.readOnly).map((tool) => tool.tool));

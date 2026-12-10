@@ -157,6 +157,9 @@ const OTTERFLO_TOOLS = {
   get_plugin_result: 'app',
   // Agents under a lead (not built yet): named as Claude Code's Task is.
   start_helpers: 'agents',
+  // The web through the web service (contracts/web-tools.md): named as Claude Code's WebSearch and WebFetch are.
+  web_search: 'websearch',
+  web_fetch: 'webfetch',
   // Memory (contracts/memory.md, "MCP tools") and skills (contracts/skills.md, "Using a skill").
   recall: 'recall',
   remember: 'remember',

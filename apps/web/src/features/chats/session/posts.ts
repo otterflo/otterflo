@@ -77,6 +77,9 @@ const KINDS: Record<string, StepKind> = {
   bash: "command",
   webfetch: "web",
   websearch: "web",
+  // contracts/web-tools.md: Otterflo's own web_search and web_fetch, through the web service.
+  web_search: "web",
+  web_fetch: "web",
   // contracts/secrets.md: a chat run's card "Use STRIPE_SECRET_KEY in this chat?", before the agent
   // starts. Its title is already plain; it counts as nothing in the folded bar.
   use_secret: "other",

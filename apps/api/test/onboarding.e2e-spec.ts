@@ -22,7 +22,7 @@ type Json = Record<string, any>;
 type Browser = request.Agent;
 
 /** The invented public address the fixture sites "resolve" to; the dialer sends it to the local server. */
-const FIXTURE_ADDRESS = '203.0.113.10';
+const FIXTURE_ADDRESS = '93.184.215.10';
 
 /** A PNG of `width` × `height`, colored by `pixel`. */
 function png(width: number, height: number, pixel: (x: number, y: number) => [number, number, number, number]): Buffer {

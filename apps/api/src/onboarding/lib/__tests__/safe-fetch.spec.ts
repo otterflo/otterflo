@@ -4,7 +4,8 @@ import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FetchError, type FetchPolicy, LOOKUP_USER_AGENT, SafeFetcher } from '../safe-fetch.js';
 
-const PUBLIC = '203.0.113.10';
+// A public address (the example.com network's): the tests never connect to it, they dial a local server.
+const PUBLIC = '93.184.215.10';
 
 describe('SafeFetcher', () => {
   let server: Server;

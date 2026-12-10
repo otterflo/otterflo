@@ -73,7 +73,7 @@ import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.s
 import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import { ScopedWorkspaceFiles, WorkspaceFiles, type WriteGuard } from '../lib/workspace-files.js';
 import { sendWebResponse, toWebRequest } from '../lib/web-http.js';
-import { streamsProgress } from '../lib/protocol.js';
+import { listsOrCalls, streamsProgress } from '../lib/protocol.js';
 import { type LocalSession, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { type McpSession, McpSessionsService, SESSION_TTL_SECONDS } from '../services/mcp-sessions.service.js';
 import { RunCallCache } from '../services/run-call-cache.service.js';
@@ -104,6 +104,8 @@ import { SkillToolsService } from '../../skills/services/skill-tools.service.js'
 import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
 import { PlansService } from '../../plans/services/plans.service.js';
+import { WEB_TOOL_NAMES } from '../../web-tools/lib/web-tools.js';
+import { WebToolsService } from '../../web-tools/services/web-tools.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -126,14 +128,6 @@ function toolCalls(body: unknown): Array<{ id: unknown }> {
 
 /** The memory tools: their switch is read only for a request that lists or calls them. */
 const MEMORY_TOOL_NAMES = [REMEMBER_TOOL, RECALL_TOOL] as const;
-
-/** Whether a request lists tools, calls one of `names`, or is a batch (which might do either). */
-function listsOrCalls(body: unknown, names: readonly string[]): boolean {
-  if (Array.isArray(body)) return true;
-  const message = body && typeof body === 'object' ? (body as { method?: unknown; params?: { name?: unknown } }) : null;
-  if (message?.method === 'tools/list') return true;
-  return message?.method === 'tools/call' && typeof message.params?.name === 'string' && names.includes(message.params.name);
-}
 
 /** Whether a path may be a standing lead's plan file (`/Private/plans/…`, or `/My files/plans/…` from before), before its chat's title is read. */
 const mayBePlan = (path: unknown) => typeof path === 'string' && mayBePlanPath(path);
@@ -275,6 +269,8 @@ export class McpController {
     // The skill tools (contracts/skills.md, "Using a skill"), and Settings › Skills for whether agents change skills.
     private readonly skillTools: SkillToolsService,
     private readonly skillSettings: SkillsService,
+    // web_search and web_fetch through the web service (contracts/web-tools.md).
+    private readonly webTools: WebToolsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -399,6 +395,9 @@ export class McpController {
     const memoryOn = usesTools(body) && listsOrCalls(body, MEMORY_TOOL_NAMES) ? await this.memoryTools.listed(key.workspaceId) : false;
     // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
     const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
+    // The web service that serves the web tools (contracts/web-tools.md, "Which web service"): read only for a request
+    // that lists or calls them, so another tool's call costs nothing more. None: the tools aren't listed.
+    const webBackend = usesTools(body) && listsOrCalls(body, WEB_TOOL_NAMES) ? await this.webTools.backend() : null;
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
       () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
@@ -542,6 +541,14 @@ export class McpController {
           },
       // propose_plan, for every run token (contracts/agent-runs.md, "Plan first"); a run that doesn't plan first hears "Not in plan mode; go ahead."
       run ? () => this.plans.for({ run, signal: hangUp.signal }) : undefined,
+      // web_search and web_fetch, for every caller, charged to the run (its limit and budgets) or to the caller's person.
+      webBackend
+        ? () =>
+            this.webTools.for(
+              { workspaceId: actor.apiKey!.workspaceId, userId: actor.userId, runId: run ? async () => (await run()).id : null, signal: hangUp.signal },
+              webBackend,
+            )
+        : undefined,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.

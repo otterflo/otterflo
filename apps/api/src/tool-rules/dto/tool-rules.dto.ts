@@ -122,7 +122,7 @@ export class ToolRulesDto {
   @ApiProperty({ type: ToolRuleDto, isArray: true, description: "The caller's own rules (from Always allow, or set here)." })
   personal: ToolRuleDto[];
 
-  @ApiProperty({ example: 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people, editing designs and Fix with agent are allowed, and every other tool asks.', description: 'What happens to a tool with no rule.' })
+  @ApiProperty({ example: 'Read-only tools are allowed, searching and reading the web runs, a sandbox\'s own internet access is off, posting to people, editing designs and Fix with agent are allowed, and every other tool asks.', description: 'What happens to a tool with no rule.' })
   defaults: string;
 
   @ApiProperty({
