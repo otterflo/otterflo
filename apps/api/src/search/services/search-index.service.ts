@@ -360,7 +360,8 @@ export class SearchIndexService {
     const params: unknown[] = [];
     const add = (value: unknown) => `$${params.push(value)}`;
     // A deleted chat's messages are never written (contracts/product-api.md, "Pin, archive and delete").
-    const filters = [`m.role IN ('user', 'assistant')`, 'c.deleted_at IS NULL'];
+    // Nor a message its sender took back before the agent had it (contracts/agent-runs.md, "Messages while a run works").
+    const filters = [`m.role IN ('user', 'assistant')`, 'c.deleted_at IS NULL', `m.delivery_state IS DISTINCT FROM 'removed'`];
     if (where.ids) filters.push(`m.id = ANY(${add(where.ids.filter(isUuid))}::uuid[])`);
     if (where.runId) filters.push(`m.run_id = ${add(where.runId)}::uuid`);
     if (where.workspaceId) filters.push(`c.workspace_id = ${add(where.workspaceId)}::uuid`);

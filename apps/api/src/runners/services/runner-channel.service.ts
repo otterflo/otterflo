@@ -35,7 +35,7 @@ const RUNS_PER_POLL = 20;
 const ITEMS_PER_POLL = 50;
 /** Ended sessions a poll from the start lists at most. */
 const ENDED_SESSIONS_PER_POLL = 100;
-const CONTROL_TYPES = new Set(['stop', 'resume', 'hold', 'release']);
+const CONTROL_TYPES = new Set(['stop', 'resume', 'hold', 'release', 'message', 'drop_message']);
 
 export interface WorkQuery {
   wait?: number;
@@ -300,6 +300,17 @@ export function parseControl(fields: Record<string, string>): RunnerControl | nu
   if (type === 'stop' && fields.reason === 'moved') {
     control.reason = 'moved';
     control.from = fields.from || null;
+  }
+  // A person's message sent while the run works, and its removal (contracts/agent-runs.md, "Messages while a run works").
+  if (type === 'message' || type === 'drop_message') {
+    if (!isUuid(fields.messageId)) return null;
+    control.messageId = fields.messageId;
+  }
+  if (type === 'message') {
+    if (!fields.text || (fields.delivery !== 'steer' && fields.delivery !== 'follow_up')) return null;
+    control.text = fields.text;
+    control.name = fields.name ?? '';
+    control.delivery = fields.delivery;
   }
   if (type === 'resume') {
     control.decision = fields.decision;

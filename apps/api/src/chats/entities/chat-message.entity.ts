@@ -25,6 +25,22 @@ export type MessageRole = (typeof MESSAGE_ROLES)[number];
 export const MESSAGE_SOURCES = ['post', 'final_answer', 'report'] as const;
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];
 
+/**
+ * How a person's message sent while an agent works goes to it (contracts/agent-runs.md, "Messages
+ * while a run works"): `steer` reaches the agent after its current step, `follow_up` after its
+ * current work. Null for every other message.
+ */
+export const MESSAGE_DELIVERIES = ['steer', 'follow_up'] as const;
+export type MessageDelivery = (typeof MESSAGE_DELIVERIES)[number];
+
+/**
+ * Where a message sent while an agent works is: `queued` (the agent doesn't have it yet),
+ * `delivered` (it does, or the message started the chat's next run), `removed` (its sender took it
+ * back first: left out of every list, history and search).
+ */
+export const DELIVERY_STATES = ['queued', 'delivered', 'removed'] as const;
+export type DeliveryState = (typeof DELIVERY_STATES)[number];
+
 /** A report's agent, its run and how that run ended (contracts/product-api.md, "Chats"). */
 export interface MessageReport {
   /** The agent's handle: its task's ID, `DEV-13`. */
@@ -68,6 +84,9 @@ export interface AgentRef {
 // Named as its migration made it (1796509000000-SwarmReportsAndCommentRuns): the naming strategy's
 // own name for this expression would cut the table's name to fit Postgres's 63 characters.
 @Check('chk_chat_messages_source_in_post_final_answer_report', `"source" IS NULL OR "source" IN (${MESSAGE_SOURCES.map((source) => `'${source}'`).join(', ')})`)
+@Check('chk_chat_messages_delivery_in_steer_follow_up', `"delivery" IS NULL OR "delivery" IN (${MESSAGE_DELIVERIES.map((delivery) => `'${delivery}'`).join(', ')})`)
+@Check('chk_chat_messages_delivery_state_in_queued_delivered_removed', `"delivery_state" IS NULL OR "delivery_state" IN (${DELIVERY_STATES.map((state) => `'${state}'`).join(', ')})`)
+@Index('idx_chat_messages_queued', ['chatId', 'createdAt'], { where: `"delivery_state" = 'queued'` })
 export class ChatMessage {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -136,7 +155,18 @@ export class ChatMessage {
   @Column({ type: 'uuid', nullable: true })
   reportRunId: string | null;
 
-  /** The run this message started (a person's message) or came from (an agent's). */
+  /** A person's message sent while an agent worked: how it goes to the agent. Null otherwise. */
+  @Column({ type: 'text', nullable: true })
+  delivery: MessageDelivery | null;
+
+  /** With `delivery`: whether the agent has it yet. Null otherwise. */
+  @Column({ type: 'text', nullable: true })
+  deliveryState: DeliveryState | null;
+
+  /**
+   * The run this message started (a person's message) or came from (an agent's). A message sent
+   * while an agent works names the run it went into; one held for the chat's next run, none.
+   */
   @Index()
   @Column({ type: 'uuid', nullable: true })
   runId: string | null;

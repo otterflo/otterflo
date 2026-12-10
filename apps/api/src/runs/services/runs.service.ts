@@ -65,7 +65,7 @@ import type { StoredRunEvent } from '../lib/run-events.js';
 import { REPLAY_PAGE } from '../lib/run-events.stream.js';
 import { type RunEndedListener, RunHooks } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
-import { RunStreamsService } from './run-streams.service.js';
+import { type RunMessageControl, RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
 import { RunCascades, type StopKind } from './run-cascades.js';
@@ -328,6 +328,12 @@ export interface RunContext {
    * `turn-ended` when each of its agent's prompts ends.
    */
   swarm: RunContextExtras['swarm'];
+  /**
+   * The run's messages its agent doesn't have yet (contracts/agent-runs.md, "Messages while a run
+   * works"): sent before a runner held the run, or before a lead woke. The runner starts its inbox
+   * with them; the `message` controls that follow carry the same ids.
+   */
+  messages: RunMessageControl[];
 }
 
 /** A file attached to the run's chat message, as the run's context carries it. */
@@ -1136,7 +1142,59 @@ export class RunsService {
       // A cloud machine's run: never a secret that would take Claude Code off the person's plan.
       ...(machineId ? { secrets: machineSecrets(extras.secrets as Array<{ name: string }>), spend: null } : {}),
       machine: machineId ? { id: machineId } : null,
+      messages: await this.queuedMessages(run),
     };
+  }
+
+  /**
+   * A person's message sent while the run works, as its runner hears it (contracts/agent-runs.md,
+   * "Messages while a run works"): its words, then a line naming the files attached to it that the
+   * run's person can open, as a run's instruction names its own.
+   */
+  async messageForRunner(run: Run, message: ChatMessage): Promise<RunMessageControl> {
+    let paths: string[] = [];
+    if (message.attachments?.length) {
+      const user = await this.users.findOneBy({ id: run.startedBy });
+      if (user) {
+        const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
+        paths = (await this.attachedFiles(run, actor, message)).map((file) => file.path);
+      }
+    }
+    return {
+      messageId: message.id,
+      text: instructionOf(instructionParts({ ...run, instruction: message.content, posts: false }, paths)),
+      name: message.authorName,
+      delivery: message.delivery ?? 'follow_up',
+    };
+  }
+
+  /**
+   * Puts a person's message into a run at work: `message.queued` on its events, so everyone who
+   * reads the chat sees it waiting, then the `message` control for its runner. A runner that
+   * doesn't hold the run drops the control; the run's context, or its end, picks the message up.
+   */
+  async deliverMessage(run: Run, message: ChatMessage): Promise<void> {
+    const control = await this.messageForRunner(run, message);
+    await this.streams.appendEvent(run.id, 'message.queued', {
+      messageId: message.id,
+      delivery: control.delivery,
+      text: message.content,
+      author: { userId: message.authorUserId, name: message.authorName },
+    });
+    await this.streams.message(run.id, control);
+  }
+
+  /** Its sender took a queued message back: `message.removed` on the run's events, and `drop_message` for its runner. */
+  async dropMessage(runId: string, messageId: string): Promise<void> {
+    await this.streams.appendEvent(runId, 'message.removed', { messageId });
+    await this.streams.dropMessage(runId, messageId);
+  }
+
+  /** The run's messages its agent doesn't have yet, oldest first, for its context. */
+  private async queuedMessages(run: Run): Promise<RunMessageControl[]> {
+    if (run.kind !== 'chat' || !run.chatId) return [];
+    const queued = await this.messages.find({ where: { chatId: run.chatId, runId: run.id, deliveryState: 'queued' }, order: { createdAt: 'ASC', id: 'ASC' }, take: 50 });
+    return Promise.all(queued.map((message) => this.messageForRunner(run, message)));
   }
 
   /**
@@ -1236,9 +1294,9 @@ export class RunsService {
     );
   }
 
-  private async attachedFiles(run: Run, actor: Actor): Promise<RunAttachment[]> {
-    if (!run.messageId) return [];
-    const message = await this.messages.findOneBy({ id: run.messageId });
+  private async attachedFiles(run: Run, actor: Actor, sent?: ChatMessage): Promise<RunAttachment[]> {
+    const message = sent ?? (run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null);
+    if (!message) return [];
     const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
     if (!nodeIds.length) return [];
     // A file attached from the person's My files counts as used from the run's start, as the map's
@@ -1312,7 +1370,12 @@ export class RunsService {
     const start = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
     const before = start?.createdAt ?? run.createdAt;
     const rows = await this.messages.find({
-      where: { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before) },
+      // A message sent while an agent worked counts once the agent has it (contracts/agent-runs.md,
+      // "Messages while a run works"): never while queued, never once its sender removed it.
+      where: [
+        { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before), deliveryState: IsNull() },
+        { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before), deliveryState: 'delivered' },
+      ],
       order: { createdAt: 'DESC', id: 'DESC' },
       take: HISTORY_MESSAGES,
     });

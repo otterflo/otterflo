@@ -6,6 +6,7 @@ import {
   cleanChangedFiles,
   cleanDelta,
   cleanError,
+  cleanMessageDelivered,
   cleanMessageText,
   cleanPerson,
   cleanPlanEntries,
@@ -116,5 +117,13 @@ describe('run event data', () => {
       note: 'The input was too large to show.',
       inputTruncated: true,
     });
+  });
+
+  it("reads the runner's message.delivered and nothing else (contracts/agent-runs.md, \"Messages while a run works\")", () => {
+    expect(cleanMessageDelivered({ messageId: id.toUpperCase(), delivery: 'steer', via: 'steer', text: 'not kept' })).toEqual({ messageId: id, delivery: 'steer', via: 'steer' });
+    expect(cleanMessageDelivered({ messageId: id, delivery: 'follow_up', via: 'prompt' })).toEqual({ messageId: id, delivery: 'follow_up', via: 'prompt' });
+    expect(cleanMessageDelivered({ messageId: 'nope', delivery: 'steer', via: 'steer' })).toBeNull();
+    expect(cleanMessageDelivered({ messageId: id, delivery: 'interrupt', via: 'steer' })).toBeNull();
+    expect(cleanMessageDelivered({ messageId: id, delivery: 'steer' })).toBeNull();
   });
 });

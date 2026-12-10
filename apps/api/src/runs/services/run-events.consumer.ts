@@ -28,6 +28,7 @@ import {
   cleanChangedFiles,
   cleanDelta,
   cleanError,
+  cleanMessageDelivered,
   cleanMessageText,
   cleanPerson,
   cleanPlanEntries,
@@ -542,6 +543,35 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A change a run made without a card, from the MCP server ("Done · Undo"): its line, kept as sent.
         const done = cleanActionDone(data);
         return done ? { data: { ...done } } : null;
+      }
+      // A person's message sent while the run works (contracts/agent-runs.md, "Messages while a run
+      // works"): the API writes `message.queued` and `message.removed` as they are kept.
+      case 'message.queued':
+      case 'message.removed':
+        return { data };
+      case 'message.delivered': {
+        // The runner's: the agent got it. The message is the run's, in its chat; it enters the
+        // conversation now (its `created_at`), after the agent's words so far. One its sender
+        // removed as it went out counts as delivered: the agent saw it.
+        const delivered = cleanMessageDelivered(data);
+        if (!delivered || !isChatRun(run)) return null;
+        const found = await client.query<{ content: string; author_user_id: string | null; author_name: string; delivery: string | null }>(
+          `UPDATE "chat_messages" SET "delivery_state" = 'delivered', "created_at" = now()
+           WHERE "id" = $1 AND "chat_id" = $2 AND "run_id" = $3 AND "delivery_state" IN ('queued', 'removed')
+           RETURNING "content", "author_user_id", "author_name", "delivery"`,
+          [delivered.messageId, run.chatId, run.id],
+        );
+        // Not the run's, or delivered already (a repeat): nothing to store.
+        const message = found.rows[0];
+        if (!message) return null;
+        return {
+          data: {
+            ...delivered,
+            delivery: message.delivery === 'follow_up' ? 'follow_up' : message.delivery === 'steer' ? 'steer' : delivered.delivery,
+            text: message.content,
+            author: { userId: message.author_user_id, name: message.author_name },
+          },
+        };
       }
       case 'step.started': {
         const cleaned = cleanStepStarted(data);

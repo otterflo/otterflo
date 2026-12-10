@@ -168,6 +168,18 @@ export function cleanPerson(value: unknown): PersonRef | null {
   return { userId, name: text(person?.name, 200) ?? '' };
 }
 
+/**
+ * The runner's `message.delivered` (contracts/agent-runs.md, "Messages while a run works"): the
+ * agent got a person's message sent while it worked, `via` the ACP `_otterflo/steer` notification
+ * (`steer`) or as its next prompt (`prompt`). Null when it isn't one.
+ */
+export function cleanMessageDelivered(data: Record<string, unknown>): { messageId: string; delivery: 'steer' | 'follow_up'; via: 'steer' | 'prompt' } | null {
+  const messageId = typeof data.messageId === 'string' && isUuid(data.messageId) ? data.messageId.toLowerCase() : null;
+  const delivery = data.delivery === 'steer' || data.delivery === 'follow_up' ? data.delivery : null;
+  const via = data.via === 'steer' || data.via === 'prompt' ? data.via : null;
+  return messageId && delivery && via ? { messageId, delivery, via } : null;
+}
+
 export interface StepStarted {
   stepId: string;
   tool: { name: string; server: string };

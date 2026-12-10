@@ -162,7 +162,7 @@ export class SearchQueryService {
          LEFT JOIN chat_messages cm ON cm.id = m.message_id AND cm.chat_id = m.chat_id
          WHERE m.kind IN ('chat', 'message') AND $6::boolean AND ($7::uuid IS NULL OR m.chat_id = $7::uuid)
            AND (c.created_by = $8::uuid OR EXISTS (SELECT 1 FROM chat_members mem WHERE mem.chat_id = c.id AND mem.user_id = $8::uuid))
-           AND (m.kind = 'chat' OR (cm.id IS NOT NULL AND (
+           AND (m.kind = 'chat' OR (cm.id IS NOT NULL AND cm.delivery_state IS DISTINCT FROM 'removed' AND (
              (cm.role = 'user' AND cm.plugin_uses <@ $14::uuid[])
              OR (cm.role = 'assistant' AND (
                -- Every folder the answer drew on is one the reader opens now: opening every team

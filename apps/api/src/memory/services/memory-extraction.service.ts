@@ -328,7 +328,10 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
       created_at: Date;
     }> = await this.db.query(
       `SELECT "id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "source_roots", "source_uses", "plugin_uses", "source_chats", "run_id", "created_at"
-       FROM "chat_messages" WHERE "chat_id" = $1 AND "role" IN ('user', 'assistant') AND date_trunc('milliseconds', "created_at") > $2 ORDER BY "created_at" DESC, "id" DESC LIMIT $3`,
+       FROM "chat_messages" WHERE "chat_id" = $1 AND "role" IN ('user', 'assistant') AND date_trunc('milliseconds', "created_at") > $2
+         -- A message sent while an agent worked counts once it's in the conversation: never once its sender took it back.
+         AND "delivery_state" IS DISTINCT FROM 'removed'
+       ORDER BY "created_at" DESC, "id" DESC LIMIT $3`,
       [chatId, since, SLICE_MESSAGES],
     );
     // The newest kept within the characters.

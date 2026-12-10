@@ -12,6 +12,16 @@ export interface ResumeControl {
   by: { userId: string; name: string };
 }
 
+/** A message for a run at work, as the runner hears it (the context's `messages` carry the same). */
+export interface RunMessageControl {
+  messageId: string;
+  /** The message's words, with a line naming its attached files. */
+  text: string;
+  /** Who sent it. */
+  name: string;
+  delivery: 'steer' | 'follow_up';
+}
+
 /** Writes to the runner protocol's Redis streams. */
 @Injectable()
 export class RunStreamsService {
@@ -78,6 +88,38 @@ export class RunStreamsService {
    */
   async steer(runId: string): Promise<void> {
     await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'steer');
+  }
+
+  /**
+   * A person's message for a run at work (`message`, contracts/agent-runs.md, "Messages while a run
+   * works"): the runner gives it to an agent that steers (ACP `_otterflo/steer`), or sends it as the
+   * agent's next prompt when its current one ends. Not the swarm `steer`, which ends a helper's turn.
+   */
+  async message(runId: string, message: RunMessageControl): Promise<void> {
+    await this.redis.client.xadd(
+      RUN_CONTROL_STREAM,
+      'MAXLEN',
+      '~',
+      MAX_STREAM_LENGTH,
+      '*',
+      'runId',
+      runId,
+      'type',
+      'message',
+      'messageId',
+      message.messageId,
+      'text',
+      message.text,
+      'name',
+      message.name,
+      'delivery',
+      message.delivery,
+    );
+  }
+
+  /** Its sender took a queued message back (`drop_message`): the runner drops it if the agent doesn't have it yet. */
+  async dropMessage(runId: string, messageId: string): Promise<void> {
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'drop_message', 'messageId', messageId);
   }
 
   /**

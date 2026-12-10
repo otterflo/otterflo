@@ -1,11 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, EntityManager, Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, Not, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
-import type { Run } from '../../runs/entities/run.entity.js';
+import { Run } from '../../runs/entities/run.entity.js';
+import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { WaitingRuns } from '../../runs/services/waiting-runs.js';
@@ -37,12 +38,14 @@ import {
   type ListMessagesQueryDto,
   MESSAGES_PAGE,
   type MessageDto,
+  type SendRunMessageDto,
   type ShareChatPersonDto,
   type ShareCheckResultDto,
 } from '../dto/chats.dto.js';
 import type { DeleteChatFacts } from '../../mcp/lib/approval-text.js';
 import { canDeleteChat, PIN_LIMIT, PIN_LIMIT_MESSAGE } from '../lib/chat-marks.js';
 import { reportFor } from '../lib/message-reports.js';
+import { batchInstruction, deliveryOf, nextBatch, sameWhere } from '../lib/queued-messages.js';
 import { ChatMark } from '../entities/chat-mark.entity.js';
 import { ChatMember } from '../entities/chat-member.entity.js';
 import { ChatMessage, type MessageAttachment } from '../entities/chat-message.entity.js';
@@ -95,6 +98,8 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   model: message.model ? { provider: message.model.provider, id: message.model.id } : null,
   // A report of an agent a chat run started (contracts/agent-swarms.md, "A lead that stays"); null on every other message.
   report: reportFor(message.report, false),
+  // Sent while an agent worked (contracts/agent-runs.md, "Messages while a run works"); null on every other message.
+  delivery: deliveryOf(message),
   createdAt: message.createdAt,
 });
 
@@ -140,7 +145,10 @@ export class ChatsService {
     // Standing leads in the list, and typed answers to decision cards (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
     private readonly chatLeads: ChatLeads,
     private readonly chatAnswers: ChatAnswers,
-  ) {}
+  ) {
+    // Messages still waiting when a run ends go to the chat's next run (contracts/agent-runs.md, "Messages while a run works").
+    this.runs.onRunEnded((event) => this.settleQueued(event));
+  }
 
   /**
    * The caller's chats in a workspace, theirs and those shared with them, most recently active
@@ -408,6 +416,8 @@ export class ChatsService {
     const page = this.messages
       .createQueryBuilder('m')
       .where('m.chatId = :chatId', { chatId: chat.id })
+      // A message its sender took back before the agent had it is no one's to read.
+      .andWhere(`m.delivery_state IS DISTINCT FROM 'removed'`)
       .orderBy('m.createdAt', 'DESC')
       .addOrderBy('m.id', 'DESC')
       // One more than the page, to know whether older messages remain.
@@ -504,6 +514,180 @@ export class ChatsService {
       .typed(actor, { chatId: chat.id, messageId: message.id, content: input.content, runId: (run as Run | null)?.id ?? waiting?.id ?? null })
       .catch((error: unknown) => this.logger.warn(`Chat ${chat.id}: a typed answer to a card was not recorded: ${String(error)}`));
     return toMessageDto(message);
+  }
+
+  // --- messages while an agent works (contracts/agent-runs.md, "Messages while a run works") --------
+
+  /**
+   * A message sent while a chat's agent works: `steer` reaches the agent after its current step,
+   * `follow_up` after its current work, and the run goes on either way. Who may send is who may send
+   * a chat message. Only the run's own person, signed in, puts words into it (it acts with their
+   * access, accounts and budget, as with a waiting lead's wake): anyone else's message is held, and
+   * starts the chat's next run, for them, when this one ends. A run that has ended takes none: the
+   * message goes as the chat's next message, so it isn't lost.
+   */
+  async sendToRun(actor: Actor, runId: string, input: SendRunMessageDto): Promise<MessageDto> {
+    const { run: named } = await this.runs.findForActor(actor, runId);
+    if (named.kind !== 'chat' || !named.chatId) throw invalid('Only a chat run takes messages while it works. Comment on its task instead.');
+    const { chat, access } = await this.find(actor, named.chatId);
+    if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
+    const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
+    const { delivery, ...plain } = input;
+    const taken = await this.dataSource.transaction(async (tx) => {
+      // Messages sent at once, a run starting and a run's end take turns here.
+      const locked = await tx.findOne(Chat, { where: { id: chat.id }, lock: { mode: 'pessimistic_write' } });
+      if (!locked || locked.deletedAt) throw notFound('Chat not found.');
+      const going = await this.runs.goingInChat(chat.id, tx);
+      const mine = !!going && going.startedBy === actor.userId && isSignedIn(actor);
+      // Nothing at work, or a lead waiting for its agents that its own person wakes: an ordinary message.
+      if (!going || (mine && going.status === 'waiting_helpers')) return null;
+      const into = mine ? going : null;
+      const saved = await tx.save(
+        tx.create(ChatMessage, {
+          chatId: chat.id,
+          role: 'user',
+          content: input.content,
+          attachments,
+          authorUserId: actor.userId,
+          authorName: displayName(actor),
+          authorAgent: actorAgent(actor),
+          delivery,
+          deliveryState: 'queued',
+          runId: into?.id ?? null,
+        }),
+      );
+      await tx.update(Chat, { id: chat.id }, { updatedAt: () => 'now()' });
+      await tx.query(`UPDATE "chat_marks" SET "archived_at" = NULL WHERE "chat_id" = $1 AND "user_id" = $2 AND "archived_at" IS NOT NULL`, [chat.id, actor.userId]);
+      await tx.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1 AND "user_id" = $2 AND "pinned_at" IS NULL AND "archived_at" IS NULL`, [chat.id, actor.userId]);
+      return { message: saved, into };
+    });
+    if (!taken) return this.postMessage(actor, chat.id, plain);
+    const { message, into } = taken;
+    this.searchIndex.messagePosted(message.id);
+    memoryActivity.happened({ kind: 'message', workspaceId: chat.workspaceId, chatId: chat.id });
+    if (into) {
+      // Saved already: a control that can't go out now reaches the run from its context, or its end.
+      await this.runs.deliverMessage(into, message).catch((error: unknown) => this.logger.warn(`Run ${into.id}: a message for it wasn't sent on: ${String(error)}`));
+    }
+    await this.chatAnswers
+      .typed(actor, { chatId: chat.id, messageId: message.id, content: input.content, runId: into?.id ?? null })
+      .catch((error: unknown) => this.logger.warn(`Chat ${chat.id}: a typed answer to a card was not recorded: ${String(error)}`));
+    return toMessageDto(message);
+  }
+
+  /**
+   * Takes back a message sent while an agent works, before the agent has it: its sender only. It
+   * leaves every list, history and search. `409` once the agent has it.
+   */
+  async removeQueued(actor: Actor, chatId: string, messageId: string): Promise<void> {
+    const { chat } = await this.find(actor, chatId);
+    if (!isUuid(messageId)) throw notFound('Message not found.');
+    const removed = await this.dataSource.transaction(async (tx) => {
+      await tx.findOne(Chat, { where: { id: chat.id }, lock: { mode: 'pessimistic_write' } });
+      const message = await tx.findOne(ChatMessage, { where: { id: messageId, chatId: chat.id, deliveryState: Not('removed') } });
+      if (!message?.deliveryState) throw notFound('Message not found.');
+      if (message.authorUserId !== actor.userId) throw forbidden('Only its sender can take a queued message back.');
+      if (message.deliveryState === 'delivered') throw conflict('The agent has it already.');
+      await tx.update(ChatMessage, { id: message.id }, { deliveryState: 'removed' });
+      return message;
+    });
+    if (removed.runId) {
+      await this.runs.dropMessage(removed.runId, removed.id).catch((error: unknown) => this.logger.warn(`Run ${removed.runId}: a removed message wasn't dropped: ${String(error)}`));
+    }
+  }
+
+  /**
+   * A chat run ended: the chat's messages still waiting go on. Into the run at work there, when its
+   * own person sent them; else the oldest sender's (with what they sent right after it) start the
+   * chat's next run, acting for them, and the rest wait for its end. A run someone stopped takes
+   * its own queued messages with it: they stay in the chat as plain messages. Safe to repeat: the
+   * chat's lock and the messages' states decide.
+   */
+  private async settleQueued(event: RunEndedEvent): Promise<void> {
+    if (event.kind !== 'chat' || !event.chatId) return;
+    const chatId = event.chatId;
+    const settled = await this.dataSource.transaction(async (tx) => {
+      const chat = await tx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
+      if (!chat || chat.deletedAt) return null;
+      let queued = await tx.find(ChatMessage, { where: { chatId, deliveryState: 'queued', role: 'user' }, order: { createdAt: 'ASC', id: 'ASC' }, take: 200 });
+      if (!queued.length) return null;
+      const going = await this.runs.goingInChat(chatId, tx);
+      if (going) {
+        if (going.status === 'waiting_helpers') return null;
+        const moved = queued.filter((message) => message.runId !== going.id && message.authorUserId === going.startedBy);
+        if (moved.length) await tx.update(ChatMessage, { id: In(moved.map((message) => message.id)) }, { runId: going.id });
+        return { moved: moved.map((message) => Object.assign(message, { runId: going.id })), into: going, started: null };
+      }
+      const ended = await tx.findOne(Run, { where: { id: event.runId } });
+      // A stop stops what was queued for the run too: those stay in the chat as said, after the
+      // run, and start nothing. Anyone else's held messages go on.
+      if (event.status === 'stopped') {
+        const kept = queued.filter((message) => message.runId === event.runId);
+        for (const [index, message] of kept.entries()) {
+          await tx.query(
+            `UPDATE "chat_messages" SET "delivery_state" = NULL, "delivery" = NULL, "created_at" = now() + make_interval(secs => $1::double precision / 1000000) WHERE "id" = $2`,
+            [index, message.id],
+          );
+        }
+        queued = queued.filter((message) => message.runId !== event.runId);
+      }
+      while (queued.length) {
+        const batch = nextBatch(queued);
+        queued = queued.slice(batch.length);
+        const ids = batch.map((message) => message.id);
+        const author = batch[0]!.authorUserId;
+        const user = author ? await tx.findOne(User, { where: { id: author } }) : null;
+        const reader = user ? await this.readers.find(chatId, user.id) : null;
+        const member = user ? await this.access.isMember(chat.workspaceId, user.id) : false;
+        // A sender who left the workspace, or can only read the chat now: their messages stay as plain messages.
+        if (!user || !member || !reader?.access || reader.access === 'view') {
+          await tx.update(ChatMessage, { id: In(ids) }, { deliveryState: null, delivery: null });
+          continue;
+        }
+        const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: chat.workspaceId };
+        const same = ended?.startedBy === user.id;
+        const agentId = chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? ended?.agent.id ?? null;
+        let run: Run | null = null;
+        if (agentId) {
+          try {
+            run = await this.runs.create(
+              {
+                workspaceId: chat.workspaceId,
+                kind: 'chat',
+                startedBy: actor,
+                instruction: batchInstruction(batch),
+                agent: agentId,
+                // The ended run's model and place when it was theirs: a Mac stays on their own plan.
+                model: same && ended?.agent.id === agentId ? ended.model : null,
+                where: same && ended ? sameWhere(ended) : null,
+                chatId,
+                messageId: batch[0]!.id,
+                myFiles: same && !!ended?.myFiles,
+              },
+              tx,
+            );
+          } catch (error) {
+            // Refused before anything was saved (a budget, an agent turned off): plain messages, said in the log.
+            if (!(error instanceof HttpException)) throw error;
+            this.logger.warn(`Chat ${chatId}: messages sent while an agent worked couldn't start the next run: ${error.message}`);
+          }
+        }
+        if (!run) {
+          await tx.update(ChatMessage, { id: In(ids) }, { deliveryState: null, delivery: null });
+          continue;
+        }
+        // They enter the conversation now, in the order they were sent.
+        for (const [index, id] of ids.entries()) {
+          await tx.query(`UPDATE "chat_messages" SET "run_id" = $1, "delivery_state" = 'delivered', "created_at" = now() + make_interval(secs => $2::double precision / 1000000) WHERE "id" = $3`, [run.id, index, id]);
+        }
+        await tx.update(Chat, { id: chatId }, { updatedAt: () => 'now()' });
+        return { moved: [], into: null, started: run };
+      }
+      return null;
+    });
+    if (!settled) return;
+    if (settled.started) await this.runs.enqueue(settled.started);
+    for (const message of settled.moved) await this.runs.deliverMessage(settled.into!, message);
   }
 
   // --- sharing ---------------------------------------------------------------------------------
