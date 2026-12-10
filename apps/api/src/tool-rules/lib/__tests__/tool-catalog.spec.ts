@@ -9,6 +9,7 @@ import {
   defaultRule,
   HELPER_TOOLS,
   NO_ASK_TOOLS,
+  offeredToRuns,
   OWN_BRANCH_TOOLS,
   PLAN_KEEPS,
   planLocks,
@@ -368,11 +369,19 @@ describe('what a run that plans first is kept from (contracts/agent-runs.md, "Pl
   });
 
   it('keeps what only reads, talking to its person, plugin reads, the web and propose_plan itself', () => {
+    // The web tools only read (readOnlyHint), so they need no keeping by name.
     for (const tool of ['read_file', 'search', 'query_source', 'read', 'grep', 'web_search', 'web_fetch']) expect(planLocks(tool, true)).toBe(false);
-    // The web tools read the web under their own rules, however they are annotated.
-    for (const tool of ['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'web_search', 'web_fetch', 'webfetch', 'use_secret']) {
+    for (const tool of ['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'webfetch', 'use_secret']) {
       expect(PLAN_KEEPS.has(tool)).toBe(true);
       expect(planLocks(tool, false)).toBe(false);
     }
+    // Nothing is kept by a name that only people's tools have, nor by a web tool's name.
+    expect([...PLAN_KEEPS].sort()).toEqual(['ask_person', 'close_card', 'post_message', 'propose_plan', 'run_plugin_api', 'use_secret', 'webfetch']);
+    expect(planLocks('web_search', false)).toBe(true);
+  });
+
+  it("leaves the tools no run is offered out of a planning run's rules", () => {
+    for (const tool of ['fix_file', 'update_chat', 'delete_chat', 'list_chats']) expect(offeredToRuns(tool)).toBe(false);
+    for (const tool of ['write_file', 'shell', 'post_message', 'web_search']) expect(offeredToRuns(tool)).toBe(true);
   });
 });

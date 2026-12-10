@@ -38,6 +38,11 @@ describe('the rules of a run that plans first (contracts/agent-runs.md, "Plan fi
     }
   });
 
+  it('writes nothing for the tools no run is offered: buttons and chat lists', () => {
+    const planning = planningRules(runRules('auto', {}));
+    for (const tool of ['fix_file', 'update_chat', 'delete_chat']) expect(planning[tool], tool).toBeUndefined();
+  });
+
   it("leaves the rules after approval as they are, so the switch is to the run's mode", () => {
     const after = runRules('full_access', { shell: 'off' });
     const planning = planningRules(after);

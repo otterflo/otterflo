@@ -519,27 +519,19 @@ export function writeSandboxRules(rules: Record<string, ToolRuleValue>, place: R
 }
 
 /**
- * Plan first (contracts/agent-runs.md, "Plan first"): the tools that stay on while a run plans,
- * whatever their `readOnlyHint` says. `propose_plan` is how it ends planning; posting, asking and
- * closing its own card talk to its person; `run_plugin_api` keeps its reads (its writes are refused
- * while the run plans); the web tools and the sandbox's `webfetch` read the web, under their own
- * rules; `use_secret` asks before the run starts. The rest are offered only to people (buttons,
- * chat lists).
+ * Plan first (contracts/agent-runs.md, "Plan first"): the tools that change something but stay on
+ * while a run plans. `propose_plan` is how it ends planning; posting, asking and closing its own
+ * card talk to its person; `run_plugin_api` keeps its reads (its writes are refused while the run
+ * plans); `webfetch` is the sandbox's network, which reads the web under its own rule; `use_secret`
+ * asks before the run starts. Tools that only read (`readOnlyHint`, the web tools among them) are
+ * never kept from a planning run, so they need no place here.
  */
-export const PLAN_KEEPS: ReadonlySet<string> = new Set([
-  'propose_plan',
-  'post_message',
-  'ask_person',
-  'close_card',
-  'run_plugin_api',
-  'web_search',
-  'web_fetch',
-  'webfetch',
-  'use_secret',
-  'fix_file',
-  'update_chat',
-  'delete_chat',
-]);
+export const PLAN_KEEPS: ReadonlySet<string> = new Set(['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'webfetch', 'use_secret']);
+
+/** Tools no run is offered (people's buttons and chat lists): a planning run's rules leave them as they are. */
+export function offeredToRuns(tool: string): boolean {
+  return !BUTTON_TOOLS.has(tool) && !CHAT_TOOLS.some((chat) => chat.tool === tool);
+}
 
 /**
  * Whether a run that plans first is kept from a tool until its plan is approved: every tool that

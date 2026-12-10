@@ -1,6 +1,6 @@
 // Run modes (contracts/agent-runs.md, "Run modes"). Framework-free.
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { AUTO_BY_DEFAULT, planLocks, type RunPlace, settleNoAskTools, stricterRule, TOOL_CATALOG, writeSandboxRules } from '../../tool-rules/lib/tool-catalog.js';
+import { AUTO_BY_DEFAULT, offeredToRuns, planLocks, type RunPlace, settleNoAskTools, stricterRule, TOOL_CATALOG, writeSandboxRules } from '../../tool-rules/lib/tool-catalog.js';
 import { RUN_MODES, type RunMode, type RunSandbox } from './run-types.js';
 
 /**
@@ -76,6 +76,6 @@ export function macRules(
  */
 export function planningRules(rules: Record<string, ToolRuleValue>): Record<string, ToolRuleValue> {
   const planning = { ...rules };
-  for (const tool of TOOL_CATALOG) if (planLocks(tool.tool, tool.readOnly)) planning[tool.tool] = 'off';
+  for (const tool of TOOL_CATALOG) if (offeredToRuns(tool.tool) && planLocks(tool.tool, tool.readOnly)) planning[tool.tool] = 'off';
   return planning;
 }
