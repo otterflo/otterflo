@@ -5,8 +5,8 @@ import { MigrationInterface, QueryRunner } from "typeorm";
  * null for a run that doesn't plan first, `planning` until its plan is approved, then `approved`),
  * and a routine's choice to start its runs that way (`routines.plan_first`).
  */
-export class PlanFirst1796608000000 implements MigrationInterface {
-    name = 'PlanFirst1796608000000'
+export class PlanFirst1796608000200 implements MigrationInterface {
+    name = 'PlanFirst1796608000200'
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`ALTER TABLE "runs" ADD "plan_status" text`);
