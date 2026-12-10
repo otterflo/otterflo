@@ -391,6 +391,8 @@ impl Segment {
         }
         if !held {
             self.resume_clock(&key);
+            // Perhaps the plan card: its approval's rules may follow (contracts/agent-runs.md, "Plan first").
+            self.rules.answered();
             return;
         }
         self.pause_clock(&key);

@@ -3760,9 +3760,10 @@ mod tests {
         (run, live, approved)
     }
 
-    /// contracts/agent-runs.md, "Plan first": while the run plans, a change waits a little for
-    /// the plan's approval, then is refused in the plan's words, which the agent hears. The
-    /// approval's rules, landing while the next call waits, let the same agent go on by them.
+    /// contracts/agent-runs.md, "Plan first": while the run plans, a change is refused in the
+    /// plan's words, which the agent hears, at once while no approval can be on its way. Once its
+    /// plan card was answered, the next call waits for the approval's rules, which let the same
+    /// agent go on by them.
     #[tokio::test(start_paused = true)]
     async fn a_planning_run_holds_changes_back_until_its_plan_is_approved() {
         let (planning, live, approved) = planning_run();
@@ -3773,10 +3774,12 @@ mod tests {
                     c.tool(shell());
                     let asked = tokio::time::Instant::now();
                     assert_eq!(c.ask(shell()).await["outcome"]["optionId"], "reject");
-                    assert!(asked.elapsed() >= crate::rules::PLAN_WAIT);
+                    assert_eq!(asked.elapsed(), Duration::ZERO);
                     return json!({ "stopReason": "cancelled" });
                 }
-                // The plan is approved while the next command waits: it runs, asking nobody.
+                // The plan card is answered, and the plan approved while the next command waits:
+                // it runs, asking nobody.
+                live.answered();
                 let command = json!({ "toolCallId": "call_1", "name": "shell", "kind": "execute", "rawInput": { "command": "npm test" } });
                 c.tool(command.clone());
                 tokio::spawn(async move {
@@ -3848,7 +3851,9 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(1)).await;
             stopper.cancel();
         });
-        let (planning, _, _) = planning_run();
+        let (planning, live, _) = planning_run();
+        // Its plan card was just answered, so the call waits for the approval's rules.
+        live.answered();
         let recorder = Recorder::new(|_| allow());
         let result = harness.run(planning, recorder.clone(), stop).await;
         assert_eq!(result.status, Status::Stopped);

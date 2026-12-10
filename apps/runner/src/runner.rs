@@ -1523,7 +1523,8 @@ mod tests {
             crate::segment::tests::TestApprovals::never(0),
         );
         let live = segment.live_rules().clone();
-        assert_eq!(live.rules(), ctx.rules);
+        let planning = crate::rules::planning_now(&ctx.rules);
+        assert_eq!(live.rules(), planning);
         assert_eq!(
             live.after_plan(),
             Some(rules(&[("*", Ask), ("shell", Allowed)]))
@@ -1536,7 +1537,7 @@ mod tests {
         };
         // Not working here: nothing takes it, so a server runner passes it on to the others.
         assert!(!apply_control(&control, None, &approvals));
-        assert_eq!(live.rules(), ctx.rules);
+        assert_eq!(live.rules(), planning);
         assert!(apply_control(&control, Some(segment.clone()), &approvals));
         assert_eq!(live.rules(), approved);
         assert_eq!(live.after_plan(), None);

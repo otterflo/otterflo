@@ -965,10 +965,10 @@ async fn a_push_rule_of_off_refuses_every_push_and_full_access_asks_nobody() {
     assert!(open.upstream_tip(BRANCH).await.is_some());
 }
 
-/// contracts/agent-runs.md, "Plan first": while the run plans, a push waits a little for the
-/// plan's approval, then is refused in the plan's words and GitHub keeps the branch as it was.
-/// The approval's `rules` control, also one that lands while a push waits, lets pushes go by the
-/// approved rules from then on.
+/// contracts/agent-runs.md, "Plan first": while the run plans, a push is refused in the plan's
+/// words and GitHub keeps the branch as it was, at once while no approval can be on its way.
+/// Once a held call (its plan card) was answered, a push waits for the approval's `rules`
+/// control, which lets pushes go by the approved rules from then on.
 #[tokio::test]
 async fn a_planning_runs_pushes_wait_for_its_plan_and_go_once_it_is_approved() {
     let approved = json!({ "*": "ask", "git_push": "allowed", "git_force_push": "ask" });
@@ -987,14 +987,16 @@ async fn a_planning_runs_pushes_wait_for_its_plan_and_go_once_it_is_approved() {
     let (code, _, err) = sh(&repo, "git push origin HEAD", &[]).await;
     assert_ne!(code, 0);
     assert!(
-        err.contains("pushes wait until the person approves your plan"),
+        err.contains("pushes wait until your plan is approved"),
         "{err}"
     );
-    assert!(started.elapsed() >= otterflo_runner::rules::PLAN_WAIT);
+    assert!(started.elapsed() < otterflo_runner::rules::PLAN_WAIT);
     assert!(s.person.asked.lock().unwrap().is_empty());
     assert_eq!(s.upstream_tip(BRANCH).await, None);
 
-    // The approval lands while the next push waits: it goes, asking nobody.
+    // The plan card is answered, and the approval lands while the next push waits: it goes,
+    // asking nobody.
+    s.rules.answered();
     let approving = s.rules.clone();
     let rules = serde_json::from_value(approved).unwrap();
     tokio::spawn(async move {

@@ -22,8 +22,8 @@
 //!   asks with `scopes=1`, so the API lists a helper's repos only to a proxy that holds them.
 //!   Their branches made are told by their own runner, which sees them made.
 //! - **Plan first** (contracts/agent-runs.md, "Plan first"): a run's pushes follow its live
-//!   rules, which its plan's approval changes. While it plans, a push waits up to
-//!   `rules::PLAN_WAIT` for the approval, then is refused for the plan.
+//!   rules, which its plan's approval changes. While it plans, a push is refused for the plan, after
+//!   waiting up to `rules::PLAN_WAIT` for the approval when a held call was just answered.
 
 use crate::api::{Api, ApiError, GitUpstream};
 use crate::git_mirror::{Mirrors, Upstream, ZERO};
@@ -62,7 +62,7 @@ const MAX_FETCH_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 /// How often git hears that a push still waits for the person.
 const WAITING_EVERY: Duration = Duration::from_secs(20);
 /// Why a push is refused while the run's plan waits for its approval (`rules::PLAN_REFUSAL`).
-const PUSH_WAITS_FOR_PLAN: &str = "pushes wait until the person approves your plan: research with tools that only read, then call propose_plan with your plan";
+const PUSH_WAITS_FOR_PLAN: &str = "pushes wait until your plan is approved. If propose_plan already answered \"Approved. Go ahead.\", push again in a moment; if not, research with tools that only read, then call propose_plan";
 /// An upstream header is asked for again this long before it expires.
 const UPSTREAM_MARGIN_SECONDS: i64 = 5 * 60;
 /// The header a server's runner sends beside its run's token: the token is a MAC that names no

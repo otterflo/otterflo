@@ -597,12 +597,34 @@ pub fn planning_rules(now: &Rules, after: &Rules) -> Rules {
     merged
 }
 
-/// How long a call a run's plan holds back waits for the approval's `rules` control, which the
-/// agent's next call can overtake, before it is refused.
-pub const PLAN_WAIT: Duration = Duration::from_secs(5);
+/// The rules a planning run's own tools follow now (contracts/agent-runs.md, "Plan first"): the
+/// API's planning rules, with the sandbox tools that only read (and `webfetch`) written out as
+/// they resolve there, and `*` Off. So a tool with no rule of its own that doesn't only read (an
+/// agent's own tool Otterflo doesn't know, another MCP server's) is held back until the plan is
+/// approved, whatever `*` allows (Full access).
+pub fn planning_now(rules: &Rules) -> Rules {
+    let mut now = rules.clone();
+    for key in ["read", "glob", "grep", "skill", "webfetch"] {
+        if now.get(key).is_none() {
+            now.set(key, rule_for(&ToolRef::sandbox(key, key), rules));
+        }
+    }
+    now.set("*", Rule::Off);
+    now
+}
 
-/// What the agent hears when its plan holds a call back.
-pub const PLAN_REFUSAL: &str = "Changes wait until the person approves your plan. Research with tools that only read, then call propose_plan with your plan.";
+/// How long a call the plan holds back waits for the approval's `rules` control, when a call the
+/// MCP server held for the run (its plan card) was answered within RECENT_ANSWER: the approval
+/// and the agent's next call can cross, and a remote runner hears controls through its poll.
+pub const PLAN_WAIT: Duration = Duration::from_secs(30);
+
+/// A held call answered this recently may be the plan's approval, still on its way. With none, a
+/// call the plan holds back is refused at once: no approval is coming.
+pub const RECENT_ANSWER: Duration = Duration::from_secs(60);
+
+/// What the agent hears when its plan holds a call back: the same whether its plan is still to be
+/// approved or its approval hasn't reached the sandbox yet, which the runner can't tell apart.
+pub const PLAN_REFUSAL: &str = "Changes wait until your plan is approved. If propose_plan already answered \"Approved. Go ahead.\", try again in a moment; if not, research with tools that only read, then call propose_plan.";
 
 /// A run's rules as they are now (contracts/agent-runs.md, "Plan first"), shared by its clones:
 /// the agent's permission requests and its pushes read them at each call, and the `rules` control
@@ -614,6 +636,9 @@ struct LiveState {
     rules: Rules,
     /// While the run plans: the rules it gets once its plan is approved.
     after_plan: Option<Rules>,
+    /// When a call the MCP server held for the run was last answered (`release`): a plan approved
+    /// then may still be on its way.
+    answered_at: Option<tokio::time::Instant>,
 }
 
 /// A call's rule under a run's live rules.
@@ -625,12 +650,25 @@ pub enum Checked {
 }
 
 impl LiveRules {
-    /// `after_plan`: while the run plans, the rules it gets once its plan is approved.
+    /// `after_plan`: while the run plans, the rules it gets once its plan is approved. Its rules
+    /// now are then `planning_now`'s: no `*` lets a tool through before the plan is approved.
     pub fn new(rules: Rules, after_plan: Option<Rules>) -> Self {
+        let rules = match after_plan {
+            Some(_) => planning_now(&rules),
+            None => rules,
+        };
         Self(Arc::new(watch::Sender::new(LiveState {
             rules,
             after_plan,
+            answered_at: None,
         })))
+    }
+
+    /// A call the MCP server held for the run was answered (`release`): perhaps the plan card, whose
+    /// approval's `rules` control then follows.
+    pub fn answered(&self) {
+        self.0
+            .send_modify(|state| state.answered_at = Some(tokio::time::Instant::now()));
     }
 
     /// The rules now.
@@ -645,31 +683,41 @@ impl LiveRules {
 
     /// The `rules` control: the run's rules from now on. It no longer plans.
     pub fn set(&self, rules: Rules) {
-        self.0.send_replace(LiveState {
-            rules,
-            after_plan: None,
+        self.0.send_modify(|state| {
+            state.rules = rules;
+            state.after_plan = None;
         });
     }
 
-    /// The rule `of` reads from the rules now. A call the plan holds back waits up to `PLAN_WAIT`
-    /// for the approval, and is read again when the rules change.
+    /// The rule `of` reads from the rules now. A call the plan holds back is refused at once,
+    /// unless a held call was answered within RECENT_ANSWER: then it waits up to PLAN_WAIT for
+    /// the approval, read again whenever the rules change.
     pub async fn check(&self, of: impl Fn(&Rules) -> Rule) -> Checked {
         let mut seen = self.0.subscribe();
-        let deadline = tokio::time::Instant::now() + PLAN_WAIT;
+        let mut deadline = None;
         loop {
-            let checked = {
+            let (checked, answered_at) = {
                 let live = seen.borrow_and_update();
                 let rule = of(&live.rules);
-                match &live.after_plan {
+                let checked = match &live.after_plan {
                     Some(after) if rule == Rule::Off && of(after) != Rule::Off => {
                         Checked::WaitsForPlan
                     }
                     _ => Checked::Rule(rule),
-                }
+                };
+                (checked, live.answered_at)
             };
-            if checked != Checked::WaitsForPlan
+            if checked != Checked::WaitsForPlan {
+                return checked;
+            }
+            let now = tokio::time::Instant::now();
+            let until = *deadline.get_or_insert(match answered_at {
+                Some(at) if now.duration_since(at) <= RECENT_ANSWER => now + PLAN_WAIT,
+                _ => now,
+            });
+            if until <= now
                 || !matches!(
-                    tokio::time::timeout_at(deadline, seen.changed()).await,
+                    tokio::time::timeout_at(until, seen.changed()).await,
                     Ok(Ok(()))
                 )
             {
@@ -1181,44 +1229,102 @@ mod tests {
         let shell = |rules: &Rules| rule_for(&ToolRef::sandbox("shell", "shell"), rules);
         let read = |rules: &Rules| rule_for(&ToolRef::sandbox("read", "read"), rules);
         let fetch = |rules: &Rules| rule_for(&ToolRef::sandbox("webfetch", "webfetch"), rules);
+        let mystery = |rules: &Rules| rule_for(&ToolRef::new("mystery", "mystery", "agent"), rules);
         let approved = rules(&[
-            ("*", Ask),
+            ("*", Allowed),
             ("shell", Allowed),
             ("read", Allowed),
             ("webfetch", Off),
         ]);
-        let live = LiveRules::new(
-            rules(&[
-                ("*", Ask),
-                ("shell", Off),
-                ("read", Allowed),
-                ("webfetch", Off),
-            ]),
-            Some(approved.clone()),
-        );
+        let planning = rules(&[
+            ("*", Allowed),
+            ("shell", Off),
+            ("read", Allowed),
+            ("webfetch", Off),
+        ]);
+        let live = LiveRules::new(planning.clone(), Some(approved.clone()));
+        // Its rules now hold back what no rule of its own allows: Full access's `*` lets nothing through.
+        assert_eq!(live.rules(), planning_now(&planning));
+        assert_eq!(live.rules().get("*"), Some(Off));
         // Reads, and tools that stay Off once the plan is approved, answer at once.
         let started = tokio::time::Instant::now();
         assert_eq!(live.check(read).await, Checked::Rule(Allowed));
         assert_eq!(live.check(fetch).await, Checked::Rule(Off));
-        assert_eq!(started.elapsed(), Duration::ZERO);
-        // No approval comes: refused for the plan once the wait is up.
+        // No held call answered, so no approval is on its way: refused for the plan at once,
+        // an agent's own tool Otterflo doesn't know included.
         assert_eq!(live.check(shell).await, Checked::WaitsForPlan);
-        assert!(started.elapsed() >= PLAN_WAIT);
-        // The approval lands while the next call waits: it goes by the approved rules.
+        assert_eq!(live.check(mystery).await, Checked::WaitsForPlan);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        // The plan card was answered: the approval lands while the next call waits, and it goes
+        // by the approved rules.
+        live.answered();
         let approving = live.clone();
+        let rules_then = approved.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            approving.set(approved);
+            approving.set(rules_then);
         });
         let waited = tokio::time::Instant::now();
         assert_eq!(live.check(shell).await, Checked::Rule(Allowed));
         assert!(waited.elapsed() < PLAN_WAIT);
         assert_eq!(live.after_plan(), None);
         assert_eq!(live.rules().get("shell"), Some(Allowed));
+        assert_eq!(live.check(mystery).await, Checked::Rule(Allowed));
         // No longer planning: an Off is refused at once.
         live.set(rules(&[("shell", Off)]));
         let now = tokio::time::Instant::now();
         assert_eq!(live.check(shell).await, Checked::Rule(Off));
         assert_eq!(now.elapsed(), Duration::ZERO);
+
+        // A card answered with no approval (Change plan): the call waits PLAN_WAIT, then is refused.
+        let changed = LiveRules::new(planning.clone(), Some(approved.clone()));
+        changed.answered();
+        let waited = tokio::time::Instant::now();
+        assert_eq!(changed.check(shell).await, Checked::WaitsForPlan);
+        assert!(waited.elapsed() >= PLAN_WAIT);
+        // An answer longer ago than RECENT_ANSWER brings nothing more: refused at once again.
+        tokio::time::sleep(RECENT_ANSWER).await;
+        let again = tokio::time::Instant::now();
+        assert_eq!(changed.check(shell).await, Checked::WaitsForPlan);
+        assert_eq!(again.elapsed(), Duration::ZERO);
+    }
+
+    /// contracts/agent-runs.md, "Plan first": a planning run's own tools write out its reads and
+    /// webfetch as they resolve, then hold back everything else with no rule of its own.
+    #[test]
+    fn a_planning_runs_rules_now_keep_reads_and_hold_back_unknown_tools() {
+        let now = planning_now(&rules(&[("*", Allowed), ("read", Allowed), ("shell", Off)]));
+        assert_eq!(
+            now,
+            rules(&[
+                ("*", Off),
+                ("read", Allowed),
+                ("shell", Off),
+                ("glob", Allowed),
+                ("grep", Allowed),
+                ("skill", Allowed),
+                ("webfetch", Allowed),
+            ])
+        );
+        assert_eq!(
+            rule_for(&ToolRef::new("todo", "todo", "opencode"), &now),
+            Off
+        );
+        assert_eq!(
+            rule_for(
+                &ToolRef::new("create_issue", "create_issue", "linear"),
+                &now
+            ),
+            Off
+        );
+        assert_eq!(rule_for(&ToolRef::sandbox("grep", "grep"), &now), Allowed);
+        // The Otterflo server's own tools are the MCP server's to hold back.
+        assert_eq!(
+            rule_for(
+                &ToolRef::new("write_file", "write_file", OTTERFLO_SERVER),
+                &harness_rules(&now)
+            ),
+            Allowed
+        );
     }
 }

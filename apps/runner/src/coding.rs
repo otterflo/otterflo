@@ -10,7 +10,7 @@ use crate::protocol::{ModelRef, RunContext};
 use crate::proxy::{Api as ProxyApi, Lending, ModelProxy, ProxyRoute, ProxyRun, SpendWaits};
 use crate::records::{ParkedRun, RUNNER_LABEL};
 use crate::rules::{
-    OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, planning_rules, rule_for,
+    OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, planning_now, planning_rules, rule_for,
 };
 use crate::sandbox::SandboxNetwork;
 use crate::segment::{Approvals, SaveReport, Segment, StopReason};
@@ -1116,7 +1116,7 @@ impl Coding {
             // changes at approval, and the live rules answer (contracts/agent-runs.md, "Plan
             // first").
             rules: harness_rules(&match ctx.planning() {
-                Some(after) => planning_rules(&ctx.rules, after),
+                Some(after) => planning_rules(&planning_now(&ctx.rules), after),
                 None => ctx.rules.clone(),
             }),
             live_rules: Some(segment.live_rules().clone()),
@@ -2779,6 +2779,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         let (model_url, _) = fake_model(json!({})).await;
         let approved = rules(&[
             ("*", Ask),
+            ("read", Allowed),
             ("shell", Allowed),
             ("restore_version", Off),
             ("write_file", Allowed),
@@ -2790,6 +2791,8 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             Box::pin(async move {
                 let live = run.live_rules.clone().unwrap();
                 assert_eq!(live.rules().get("shell"), Some(Off));
+                // While it plans, no `*` lets a tool through.
+                assert_eq!(live.rules().get("*"), Some(Off));
                 assert_eq!(live.after_plan(), Some(after.clone()));
                 let segment = segment.lock().unwrap().clone().unwrap();
                 segment.live_rules().set(after.clone());
@@ -2801,6 +2804,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         let mut ctx = (*context(&model_url, (500.0, 30.0), 300.0)).clone();
         ctx.rules = rules(&[
             ("*", Ask),
+            ("read", Allowed),
             ("shell", Off),
             ("restore_version", Off),
             ("write_file", Off),
@@ -2820,14 +2824,20 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             })
             .await;
         assert!(matches!(ended, Ended::Finished(_)), "{ended:?}");
-        // Neither planning's Offs nor approval's Allowed: Off only where it stays Off.
+        // Neither planning's Offs nor approval's Allowed: Off only where it stays Off, and a tool
+        // with no rule of its own asks, so the runner holds it back while the run plans.
         let run = setup.harness.seen.lock().unwrap().clone().unwrap();
         assert_eq!(
             run.rules,
             rules(&[
                 ("*", Ask),
+                ("read", Allowed),
                 ("shell", Ask),
                 ("otterflo:restore_version", Off),
+                ("glob", Allowed),
+                ("grep", Allowed),
+                ("skill", Allowed),
+                ("webfetch", Ask),
                 ("otterflo:*", Allowed)
             ])
         );
