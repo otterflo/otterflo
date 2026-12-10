@@ -9,7 +9,9 @@ use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer,
 use crate::protocol::{ModelRef, RunContext};
 use crate::proxy::{Api as ProxyApi, Lending, ModelProxy, ProxyRoute, ProxyRun, SpendWaits};
 use crate::records::{ParkedRun, RUNNER_LABEL};
-use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
+use crate::rules::{
+    OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, planning_rules, rule_for,
+};
 use crate::sandbox::SandboxNetwork;
 use crate::segment::{Approvals, SaveReport, Segment, StopReason};
 use crate::storage::{StorageClient, Tokens};
@@ -934,7 +936,15 @@ impl Coding {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
-            (Some(git), false) => git.open(&ctx, segment.clone(), self.api.clone()).await,
+            (Some(git), false) => {
+                git.open(
+                    &ctx,
+                    segment.live_rules().clone(),
+                    segment.clone(),
+                    self.api.clone(),
+                )
+                .await
+            }
         };
         let mut checkouts = match opened {
             Ok(checkouts) => checkouts,
@@ -954,7 +964,7 @@ impl Coding {
         if let (Some(registry), false, SandboxNetwork::Internal) = (
             &self.registry,
             built_in,
-            sandbox_network(&ctx.rules, self.networks),
+            sandbox_network(ctx.rules_after_plan(), self.networks),
         ) {
             let opened = registry
                 .open_with_hosts(&ctx.run.id, &crate::git_worktree::server_hosts(&checkouts));
@@ -981,7 +991,7 @@ impl Coding {
                     image: harness.image(),
                     workdir: SANDBOX_WORKDIR,
                     checkouts_in: &checkouts_in,
-                    network: sandbox_network(&ctx.rules, self.networks),
+                    network: sandbox_network(ctx.rules_after_plan(), self.networks),
                 },
                 segment.clone(),
             )
@@ -994,7 +1004,7 @@ impl Coding {
                 run_id: ctx.run.id.clone(),
                 route,
                 meter: segment.clone(),
-                web: !built_in && web_allowed(&ctx.rules, egress),
+                web: !built_in && web_allowed(ctx.rules_after_plan(), egress),
                 // A run that spends the workspace's money borrows it in slices (contracts/spend.md),
                 // reporting its spend so far: a woken lead's earlier turns' too.
                 lending: ctx.spend.filter(|terms| terms.borrow).map(|terms| Lending {
@@ -1102,7 +1112,14 @@ impl Coding {
                 },
                 headers: vec![("Authorization".into(), format!("Bearer {}", ctx.mcp.token))],
             }],
-            rules: harness_rules(&ctx.rules),
+            // While the run plans first, its agent's own config asks for every call whose rule
+            // changes at approval, and the live rules answer (contracts/agent-runs.md, "Plan
+            // first").
+            rules: harness_rules(&match ctx.planning() {
+                Some(after) => planning_rules(&ctx.rules, after),
+                None => ctx.rules.clone(),
+            }),
+            live_rules: Some(segment.live_rules().clone()),
             files: match (&ctx.folder, storage_url) {
                 (Some(folder), Some(storage_url)) if !built_in => Some(HarnessFiles {
                     storage_url,
@@ -1123,7 +1140,7 @@ impl Coding {
             network: match (built_in, self.networks) {
                 (true, Networks::PerRun { .. }) => SandboxNetwork::Internal,
                 (true, Networks::EgressOnly) => SandboxNetwork::Egress,
-                (false, networks) => sandbox_network(&ctx.rules, networks),
+                (false, networks) => sandbox_network(ctx.rules_after_plan(), networks),
             },
             labels: BTreeMap::from([(RUNNER_LABEL.to_string(), self.consumer.clone())]),
             run_file,
@@ -2752,6 +2769,68 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             )
         );
         assert_eq!(setup.api.expired.lock().unwrap().len(), 1);
+    }
+
+    /// contracts/agent-runs.md, "Plan first": a planning run's agent config asks where the rules
+    /// change at approval, and its permission requests read the run's live rules: the ones the
+    /// `rules` control replaces on its segment.
+    #[tokio::test]
+    async fn a_planning_runs_agent_config_asks_and_its_live_rules_are_the_segments() {
+        let (model_url, _) = fake_model(json!({})).await;
+        let approved = rules(&[
+            ("*", Ask),
+            ("shell", Allowed),
+            ("restore_version", Off),
+            ("write_file", Allowed),
+        ]);
+        let tracked: Arc<Mutex<Option<Arc<crate::segment::Segment>>>> = Arc::default();
+        let (segment, after) = (tracked.clone(), approved.clone());
+        let setup = setup(Box::new(move |run, _callbacks, _stop| {
+            let (segment, after) = (segment.clone(), after.clone());
+            Box::pin(async move {
+                let live = run.live_rules.clone().unwrap();
+                assert_eq!(live.rules().get("shell"), Some(Off));
+                assert_eq!(live.after_plan(), Some(after.clone()));
+                let segment = segment.lock().unwrap().clone().unwrap();
+                segment.live_rules().set(after.clone());
+                assert_eq!((live.rules(), live.after_plan()), (after, None));
+                HarnessResult::new(Status::Finished, "Planned, then fixed it.")
+            })
+        }))
+        .await;
+        let mut ctx = (*context(&model_url, (500.0, 30.0), 300.0)).clone();
+        ctx.rules = rules(&[
+            ("*", Ask),
+            ("shell", Off),
+            ("restore_version", Off),
+            ("write_file", Off),
+        ]);
+        ctx.plan = Some(crate::protocol::PlanContext {
+            status: "planning".into(),
+            rules: approved,
+        });
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = setup
+            .coding
+            .run(Arc::new(ctx), approvals, move |segment| {
+                *tracked.lock().unwrap() = Some(segment);
+            })
+            .await;
+        assert!(matches!(ended, Ended::Finished(_)), "{ended:?}");
+        // Neither planning's Offs nor approval's Allowed: Off only where it stays Off.
+        let run = setup.harness.seen.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            run.rules,
+            rules(&[
+                ("*", Ask),
+                ("shell", Ask),
+                ("otterflo:restore_version", Off),
+                ("otterflo:*", Allowed)
+            ])
+        );
     }
 
     #[tokio::test]

@@ -906,7 +906,7 @@ pub struct RepoRun<'a> {
     pub person: &'a str,
     /// A chat's run: nothing opens a pull request when it ends (contracts/github.md, "Chats").
     pub chat: bool,
-    /// The run's rule for `git_push`.
+    /// The run's rule for `git_push`: a planning run's once its plan is approved.
     pub push: crate::rules::Rule,
 }
 
@@ -921,7 +921,7 @@ impl<'a> RepoRun<'a> {
                     crate::git_proxy::GIT_PUSH,
                     crate::git_proxy::GIT_PUSH,
                 ),
-                &ctx.rules,
+                ctx.rules_after_plan(),
             ),
         }
     }

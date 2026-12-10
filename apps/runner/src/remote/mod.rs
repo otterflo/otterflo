@@ -13,7 +13,7 @@
 //! | Claims | a key in Redis, then the context | `POST …/claim`, which mints the run's lease |
 //! | Context, storage tokens, approvals, slices | `/internal/runs`, service token | `/v1/runner/runs`, the run's lease |
 //! | Events | `otterflo:run-events` | `POST …/events`, the run's lease |
-//! | Stops, answers, holds | `otterflo:run-control` | control items in the work poll |
+//! | Stops, answers, holds, a plan's rules | `otterflo:run-control` | control items in the work poll |
 //! | MCP | the sandbox gateway | this runner's proxy, relaying `/mcp` with the lease |
 //! | Model keys | the workspace's (from the context) | its own ([`crate::coding::LocalKeys`]) |
 //! | Data sources | requests from Redis, with their connection | requests from the poll, connections from its own file |

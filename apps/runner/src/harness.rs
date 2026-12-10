@@ -58,8 +58,14 @@ pub struct HarnessRun {
     pub workdir: String,
     pub model: HarnessModel,
     pub mcp_servers: Vec<McpServer>,
-    /// By tool name, with `*` as the default.
+    /// By tool name, with `*` as the default: what the agent's own config is written from. While
+    /// the run plans first, they ask for every call whose rule changes at approval
+    /// (`rules::planning_rules`).
     pub rules: Rules,
+    /// The run's rules as they are now, which its plan's approval changes mid-run
+    /// (contracts/agent-runs.md, "Plan first"): its permission requests are answered by them, as
+    /// `rules::harness_rules` has them. None: by `rules`, which never change.
+    pub live_rules: Option<crate::rules::LiveRules>,
     pub files: Option<HarnessFiles>,
     pub network: SandboxNetwork,
     /// More labels for the sandbox, such as the runner that started it.
@@ -919,6 +925,7 @@ mod tests {
             },
             mcp_servers: vec![],
             rules: Rules::new(),
+            live_rules: None,
             files,
             network: SandboxNetwork::Internal,
             labels: BTreeMap::from([("dev.otterflo.runner".to_string(), "runner-a".to_string())]),

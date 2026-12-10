@@ -655,6 +655,7 @@ pub(crate) mod tests {
                 headers: vec![("Authorization".into(), "Bearer mcp-run-token".into())],
             }],
             rules,
+            live_rules: None,
             files: None,
             network: SandboxNetwork::Internal,
             labels: BTreeMap::new(),

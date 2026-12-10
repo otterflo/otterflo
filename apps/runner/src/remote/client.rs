@@ -706,6 +706,28 @@ mod tests {
                 WorkItem::Control(expected)
             );
         }
+        // A plan's approved rules (contracts/agent-runs.md, "Plan first"), as an object; rules
+        // that can't be read are no control at all.
+        assert_eq!(
+            WorkItem::parse(
+                &json!({ "type": "control", "control": { "runId": RUN, "type": "rules", "rules": { "*": "ask", "shell": "allowed" } } })
+            ),
+            WorkItem::Control(Control::Rules {
+                run_id: RUN.into(),
+                rules: crate::rules::rules(&[
+                    ("*", crate::rules::Rule::Ask),
+                    ("shell", crate::rules::Rule::Allowed)
+                ]),
+            })
+        );
+        for bad in [json!(null), json!({}), json!("{\"shell\":\"allowed\"}")] {
+            assert_eq!(
+                WorkItem::parse(
+                    &json!({ "type": "control", "control": { "runId": RUN, "type": "rules", "rules": bad } })
+                ),
+                WorkItem::Unknown
+            );
+        }
         assert!(matches!(
             WorkItem::parse(&json!({ "type": "source", "request": { "id": "q1" } })),
             WorkItem::Source(_)

@@ -13,6 +13,7 @@ use otterflo_runner::git_proxy::{GitProxy, GitProxyOptions};
 use otterflo_runner::git_worktree::{self, CHECK_OUT, Checkout, FINISH};
 use otterflo_runner::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent};
 use otterflo_runner::protocol::{Decision, RunContext};
+use otterflo_runner::rules::LiveRules;
 use otterflo_runner::sandbox::{
     ErrorCode, ExecOptions, ExecResult, Sandbox, SandboxError, SandboxFile, SandboxProcess,
 };
@@ -310,6 +311,8 @@ struct Setup {
     proxy: GitProxy,
     api: Arc<FakeApi>,
     person: Arc<Person>,
+    /// The run's live rules, as its segment keeps them: a `rules` control replaces them.
+    rules: LiveRules,
     checkout: Checkout,
     /// The sandbox's workdir, and the checkout in it.
     workdir: PathBuf,
@@ -395,11 +398,17 @@ async fn setup(rules: Value) -> Setup {
 
 /// `setup` for a run of its own (the runner keeps checkouts by run) and its repo's `branchMade`.
 async fn setup_for(rules: Value, run: &str, made: Option<bool>) -> Setup {
-    setup_with(rules, run, made, None).await
+    setup_with(rules, run, made, None, None).await
 }
 
-/// `setup_for`, with the run's `swarm` (a helper's, with its scope) when given.
-async fn setup_with(rules: Value, run: &str, made: Option<bool>, swarm: Option<Value>) -> Setup {
+/// `setup_for`, with the run's `swarm` (a helper's, with its scope) and its `plan` when given.
+async fn setup_with(
+    rules: Value,
+    run: &str,
+    made: Option<bool>,
+    swarm: Option<Value>,
+    plan: Option<Value>,
+) -> Setup {
     let dir = TempDir::new();
     ok(&dir.0, "git init -q --bare -b main upstream.git && git init -q -b main seed && cd seed && printf '# App\\n' > README.md && mkdir -p src && printf 'login\\n' > src/login.ts && git -c user.name=Sam -c user.email=sam@acme.example add -A && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -q -m 'First commit' && git push -q ../upstream.git main").await;
     let upstream = dir.0.join("upstream.git");
@@ -421,7 +430,14 @@ async fn setup_with(rules: Value, run: &str, made: Option<bool>, swarm: Option<V
     if let Some(swarm) = swarm {
         ctx.swarm = Some(serde_json::from_value(swarm).unwrap());
     }
-    let mut checkouts = proxy.open(&ctx, person.clone(), api.clone()).await.unwrap();
+    if let Some(plan) = plan {
+        ctx.plan = Some(serde_json::from_value(plan).unwrap());
+    }
+    let rules = LiveRules::new(ctx.rules.clone(), ctx.planning().cloned());
+    let mut checkouts = proxy
+        .open(&ctx, rules.clone(), person.clone(), api.clone())
+        .await
+        .unwrap();
     assert_eq!(checkouts.len(), 1);
     let checkout = checkouts.remove(0);
     let workdir = dir.0.join("workspace");
@@ -435,6 +451,7 @@ async fn setup_with(rules: Value, run: &str, made: Option<bool>, swarm: Option<V
         proxy,
         api,
         person,
+        rules,
         checkout,
         workdir,
         settings,
@@ -796,7 +813,14 @@ async fn a_helpers_push_outside_its_scope_is_refused_before_anything_leaves() {
     let swarm = json!({ "role": "helper", "depth": 1, "canStartHelpers": false,
         "helper": { "leadAgent": "Claude Code", "combine": "lead_branch",
                     "scope": { "write": ["/Engineering/projects/app/src"], "shared": [] } } });
-    let s = setup_with(json!({ "git_push": "ask" }), &new_run(), None, Some(swarm)).await;
+    let s = setup_with(
+        json!({ "git_push": "ask" }),
+        &new_run(),
+        None,
+        Some(swarm),
+        None,
+    )
+    .await;
     assert_eq!(s.check_out().await.0, 0);
     let repo = s.repo();
     ok(
@@ -939,6 +963,51 @@ async fn a_push_rule_of_off_refuses_every_push_and_full_access_asks_nobody() {
     .await;
     assert!(open.person.asked.lock().unwrap().is_empty());
     assert!(open.upstream_tip(BRANCH).await.is_some());
+}
+
+/// contracts/agent-runs.md, "Plan first": while the run plans, a push waits a little for the
+/// plan's approval, then is refused in the plan's words and GitHub keeps the branch as it was.
+/// The approval's `rules` control, also one that lands while a push waits, lets pushes go by the
+/// approved rules from then on.
+#[tokio::test]
+async fn a_planning_runs_pushes_wait_for_its_plan_and_go_once_it_is_approved() {
+    let approved = json!({ "*": "ask", "git_push": "allowed", "git_force_push": "ask" });
+    let s = setup_with(
+        json!({ "*": "ask", "git_push": "off", "git_force_push": "off" }),
+        &new_run(),
+        None,
+        None,
+        Some(json!({ "status": "planning", "rules": approved })),
+    )
+    .await;
+    assert_eq!(s.check_out().await.0, 0);
+    let repo = s.repo();
+    ok(&repo, "printf 'x\\n' >> README.md && git commit -qam 'X'").await;
+    let started = std::time::Instant::now();
+    let (code, _, err) = sh(&repo, "git push origin HEAD", &[]).await;
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("pushes wait until the person approves your plan"),
+        "{err}"
+    );
+    assert!(started.elapsed() >= otterflo_runner::rules::PLAN_WAIT);
+    assert!(s.person.asked.lock().unwrap().is_empty());
+    assert_eq!(s.upstream_tip(BRANCH).await, None);
+
+    // The approval lands while the next push waits: it goes, asking nobody.
+    let approving = s.rules.clone();
+    let rules = serde_json::from_value(approved).unwrap();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        approving.set(rules);
+    });
+    let (code, _, err) = sh(&repo, "git push -q origin HEAD", &[]).await;
+    assert_eq!(code, 0, "{err}");
+    assert!(s.person.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        s.upstream_tip(BRANCH).await,
+        Some(ok(&repo, "git rev-parse HEAD").await)
+    );
 }
 
 /// With no rule, a push of the run's own branch goes without asking (decided 2026-12-03): the

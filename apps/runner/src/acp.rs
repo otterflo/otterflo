@@ -12,7 +12,9 @@ use crate::harness::{
     StepStatus, run_in_sandbox,
 };
 use crate::protocol::Decision;
-use crate::rules::{Rule, ToolRef, mcp_server_names, rule_for};
+use crate::rules::{
+    Checked, PLAN_REFUSAL, Rule, ToolRef, harness_rules, mcp_server_names, rule_for,
+};
 use crate::sandbox::{SandboxProcess, SandboxProvider};
 use crate::text::{LineSplitter, from_sandbox, truncate};
 use crate::titles::{approval_details, clip, safe_input, step_title};
@@ -817,6 +819,8 @@ struct Denial {
     by_person: bool,
     /// Nobody answered in time; `message` tells the agent to carry on.
     expired: bool,
+    /// The run's plan held the call back; `message` tells the agent what to do instead.
+    for_plan: bool,
 }
 
 #[derive(Default)]
@@ -959,7 +963,8 @@ fn follow_up(denials: &[Denial]) -> String {
             ),
         });
     }
-    if !answered.is_empty() {
+    // Calls the plan held back go once it is approved, as their message says.
+    if answered.iter().any(|d| !d.for_plan) {
         lines.push("Don't try those again. Carry on without them, or say what you need in your last message.".into());
     }
     lines.join("\n")
@@ -1353,22 +1358,39 @@ impl Session {
         if internal {
             return choose("allow_once");
         }
-        let rule = rule_for(&tool, &self.run.rules);
+        self.start(&mut self.state.lock().unwrap(), &id);
+        // The run's rules now: a planning run's change waits a little for its plan's approval
+        // (contracts/agent-runs.md, "Plan first").
+        let checked = match &self.run.live_rules {
+            Some(live) => tokio::select! {
+                checked = live.check(|rules| rule_for(&tool, &harness_rules(rules))) => checked,
+                _ = self.canceled.cancelled() => return canceled,
+                _ = cut.cancelled() => return canceled,
+            },
+            None => Checked::Rule(rule_for(&tool, &self.run.rules)),
+        };
         {
             let mut state = self.state.lock().unwrap();
-            self.start(&mut state, &id);
-            if rule == Rule::Allowed || state.always_allowed.contains(&tool.rule_key) {
-                return choose("allow_once");
-            }
-            if rule == Rule::Off {
+            let refused = match checked {
+                Checked::WaitsForPlan => Some(PLAN_REFUSAL),
+                Checked::Rule(Rule::Off) => Some("That tool is turned off in this workspace."),
+                Checked::Rule(_) => None,
+            };
+            if let Some(message) = refused {
                 let denial = Denial {
                     title,
-                    message: Some("That tool is turned off in this workspace.".into()),
+                    message: Some(message.into()),
                     by_person: false,
                     expired: false,
+                    for_plan: checked == Checked::WaitsForPlan,
                 };
                 self.deny(&mut state, &id, denial);
                 return choose("reject_once");
+            }
+            if checked == Checked::Rule(Rule::Allowed)
+                || state.always_allowed.contains(&tool.rule_key)
+            {
+                return choose("allow_once");
             }
         }
         let request = ApprovalRequest {
@@ -1402,6 +1424,7 @@ impl Session {
                         message,
                         by_person: !decision.expired,
                         expired: decision.expired,
+                        for_plan: false,
                     },
                 );
                 choose("reject_once")
@@ -3714,6 +3737,126 @@ mod tests {
             )
             .await;
         assert_eq!(recorder.approvals.lock().unwrap().len(), 1);
+    }
+
+    /// A planning run (contracts/agent-runs.md, "Plan first"): its config asks where the rules
+    /// change at approval, and its rules now hold changes back until the approval's.
+    fn planning_run() -> (HarnessRun, crate::rules::LiveRules, crate::rules::Rules) {
+        let now = rules(&[("*", Ask), ("read", Allowed), ("shell", Off), ("edit", Off)]);
+        let approved = rules(&[
+            ("*", Ask),
+            ("read", Allowed),
+            ("shell", Allowed),
+            ("edit", Ask),
+        ]);
+        let live = crate::rules::LiveRules::new(now.clone(), Some(approved.clone()));
+        let run = HarnessRun {
+            live_rules: Some(live.clone()),
+            ..run(
+                model("anthropic", "claude-opus-5-5", None, None),
+                harness_rules(&crate::rules::planning_rules(&now, &approved)),
+            )
+        };
+        (run, live, approved)
+    }
+
+    /// contracts/agent-runs.md, "Plan first": while the run plans, a change waits a little for
+    /// the plan's approval, then is refused in the plan's words, which the agent hears. The
+    /// approval's rules, landing while the next call waits, let the same agent go on by them.
+    #[tokio::test(start_paused = true)]
+    async fn a_planning_run_holds_changes_back_until_its_plan_is_approved() {
+        let (planning, live, approved) = planning_run();
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let (live, approved) = (live.clone(), approved.clone());
+            Box::pin(async move {
+                if c.turn == 0 {
+                    c.tool(shell());
+                    let asked = tokio::time::Instant::now();
+                    assert_eq!(c.ask(shell()).await["outcome"]["optionId"], "reject");
+                    assert!(asked.elapsed() >= crate::rules::PLAN_WAIT);
+                    return json!({ "stopReason": "cancelled" });
+                }
+                // The plan is approved while the next command waits: it runs, asking nobody.
+                let command = json!({ "toolCallId": "call_1", "name": "shell", "kind": "execute", "rawInput": { "command": "npm test" } });
+                c.tool(command.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    live.set(approved);
+                });
+                let asked = tokio::time::Instant::now();
+                assert_eq!(c.ask(command).await["outcome"]["optionId"], "once");
+                assert!(asked.elapsed() < crate::rules::PLAN_WAIT);
+                // An edit asks the person, as the approved rules say.
+                let edit = json!({ "toolCallId": "call_2", "name": "edit", "kind": "edit", "rawInput": { "filePath": "/workspace/README.md" } });
+                c.tool(edit.clone());
+                assert_eq!(c.ask(edit).await["outcome"]["optionId"], "once");
+                c.say("Fixed the test.", "m1");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let recorder = Recorder::new(|_| allow());
+        let result = harness
+            .run(planning, recorder.clone(), CancellationToken::new())
+            .await;
+        assert_eq!(
+            (result.status, result.summary.as_str()),
+            (Status::Finished, "Fixed the test.")
+        );
+        assert!(recorder.events().contains(&finished(
+            "call_0",
+            StepStatus::Denied,
+            &format!("Denied: {PLAN_REFUSAL}")
+        )));
+        // ACP can't carry the reason: the agent hears it in its next prompt.
+        let prompts = fake.prompts.lock().unwrap().clone();
+        assert!(
+            prompts[1].contains(&format!("- Run npm test: no. {PLAN_REFUSAL}")),
+            "{}",
+            prompts[1]
+        );
+        // It isn't told to give them up: they go once the plan is approved.
+        assert!(
+            !prompts[1].contains("Don't try those again"),
+            "{}",
+            prompts[1]
+        );
+        let approvals = recorder.approvals.lock().unwrap().clone();
+        assert_eq!(approvals.len(), 1);
+        assert_eq!(approvals[0].tool, "edit");
+    }
+
+    /// A stop while a call waits for the plan's approval answers it canceled, as any stop does.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_while_a_call_waits_for_the_plan_answers_it_canceled() {
+        let answered: Arc<Mutex<Option<Value>>> = Arc::default();
+        let seen = answered.clone();
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                c.tool(shell());
+                let outcome = c.ask(shell()).await;
+                *seen.lock().unwrap() = Some(outcome);
+                c.canceled.cancelled().await;
+                json!({ "stopReason": "cancelled" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake);
+        let stop = CancellationToken::new();
+        let stopper = stop.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            stopper.cancel();
+        });
+        let (planning, _, _) = planning_run();
+        let recorder = Recorder::new(|_| allow());
+        let result = harness.run(planning, recorder.clone(), stop).await;
+        assert_eq!(result.status, Status::Stopped);
+        assert_eq!(
+            *answered.lock().unwrap(),
+            Some(json!({ "outcome": { "outcome": "cancelled" } }))
+        );
+        assert!(recorder.approvals.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

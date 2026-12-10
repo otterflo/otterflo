@@ -1236,6 +1236,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
         },
         mcp_servers: Vec::new(),
         rules: otterflo_runner::rules::Rules::new(),
+        live_rules: None,
         files: Some(HarnessFiles {
             storage_url: storage_url.clone(),
             folder: folder.clone(),

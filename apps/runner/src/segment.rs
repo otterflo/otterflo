@@ -171,6 +171,8 @@ pub struct Segment {
     clock: Mutex<Clock>,
     /// `yield` and `steer`, for a lead's or a helper's turns (`turns.rs`).
     signals: crate::turns::TurnSignals,
+    /// The run's rules as they are now, which its plan's approval changes (`rules` control).
+    rules: crate::rules::LiveRules,
     me: Weak<Segment>,
 }
 
@@ -183,6 +185,7 @@ impl Segment {
         // A model with no price has no known cost; only the time budget applies to it.
         let cost =
             has_price_with(&ctx.model.prices, &ctx.model.provider, &ctx.model.id).then_some(0.0);
+        let rules = crate::rules::LiveRules::new(ctx.rules.clone(), ctx.planning().cloned());
         let segment = Arc::new_cyclic(|me| Segment {
             ctx,
             stop: CancellationToken::new(),
@@ -217,6 +220,7 @@ impl Segment {
                 holds: HashMap::new(),
             }),
             signals: crate::turns::TurnSignals::default(),
+            rules,
             me: me.clone(),
         });
         let mut clock = segment.clock.lock().unwrap();
@@ -423,6 +427,12 @@ impl Segment {
     /// `steer`: a helper's lead interrupts it; its turn ends now.
     pub fn steer(&self) {
         self.signals.steer();
+    }
+
+    /// The run's rules as they are now (contracts/agent-runs.md, "Plan first"): its agent's
+    /// permission requests and its pushes read them, and the `rules` control replaces them.
+    pub fn live_rules(&self) -> &crate::rules::LiveRules {
+        &self.rules
     }
 
     // --- what the runner uses ------------------------------------------------------------------
