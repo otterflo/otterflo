@@ -54,14 +54,22 @@ describe('messages sent while an agent works', () => {
       model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
       where: `mac:${MAC}`,
       myFiles: false,
+      effort: null,
+      planFirst: false,
+    });
+    // Its effort and plan first, as the message named them: the run starts the way it would have then.
+    expect(nextRunChoice([message('1', ALEX, 'Plan it.', signedIn({ id: 'otterflo', effort: 'high', planFirst: true })), message('2', ALEX, 'Then go.', signedIn({ id: 'otterflo' }))])).toMatchObject({
+      agentId: 'otterflo',
+      effort: 'high',
+      planFirst: true,
     });
     // Their own file, or their choice, anywhere in the batch, signed in: the run reads My files.
     expect(nextRunChoice([message('1', ALEX, 'Go on.'), message('2', ALEX, 'This one.', signedIn(), [mine])]).myFiles).toBe(true);
     expect(nextRunChoice([message('1', ALEX, 'Go on.', signedIn({ id: 'otterflo', myFiles: true }))]).myFiles).toBe(true);
     // A key never: its message keeps the key's own context.
-    expect(nextRunChoice([message('1', ALEX, 'Go on.', withKey({ id: 'otterflo', myFiles: true }), [mine])])).toEqual({ agentId: 'otterflo', model: null, where: null, myFiles: false });
+    expect(nextRunChoice([message('1', ALEX, 'Go on.', withKey({ id: 'otterflo', myFiles: true }), [mine])])).toEqual({ agentId: 'otterflo', model: null, where: null, myFiles: false, effort: null, planFirst: false });
     // Nothing chosen: the chat's agent and the usual place.
-    expect(nextRunChoice([message('1', SAM, 'Hi', signedIn())])).toEqual({ agentId: null, model: null, where: null, myFiles: false });
+    expect(nextRunChoice([message('1', SAM, 'Hi', signedIn())])).toEqual({ agentId: null, model: null, where: null, myFiles: false, effort: null, planFirst: false });
   });
 
   it('tells a signed-in sender from a key or an agent', () => {

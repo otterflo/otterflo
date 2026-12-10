@@ -3,6 +3,7 @@
 // decorators: only HttpException, to tell a refusal from a passing failure.
 import { HttpException } from '@nestjs/common';
 import type { DeliveryState, MessageAttachment, MessageDelivery, MessageSentWith } from '../entities/chat-message.entity.js';
+import type { Effort } from '../../runs/lib/effort.js';
 
 /** A message's `delivery` as clients see it: how it goes to the agent, and whether the agent has it. Null on every other message. */
 export function deliveryOf(message: { delivery: MessageDelivery | null; deliveryState: DeliveryState | null }): { mode: MessageDelivery; state: 'queued' | 'delivered' } | null {
@@ -51,14 +52,17 @@ export function batchInstruction(batch: ReadonlyArray<{ content: string }>): str
 
 /**
  * What the next run is started with, as `POST /v1/chats/:chatId/messages` would have started it
- * for the batch's first message: its sender's agent choice, and My files only when they chose it
- * or attached their own, signed in. Never anything of the run that ended.
+ * for the batch's first message: its sender's agent choice, its effort and plan first, and My files
+ * only when they chose it or attached their own, signed in. Never anything of the run that ended.
+ * `effort` null: the chat's last, else the defaults, as for a message that names none.
  */
 export function nextRunChoice(batch: ReadonlyArray<Pick<QueuedMessage, 'sentWith' | 'attachments'>>): {
   agentId: string | null;
   model: { provider: string; id: string } | null;
   where: string | null;
   myFiles: boolean;
+  effort: Effort | null;
+  planFirst: boolean;
 } {
   const first = batch[0]?.sentWith ?? null;
   const signedIn = !first?.apiKey;
@@ -67,6 +71,8 @@ export function nextRunChoice(batch: ReadonlyArray<Pick<QueuedMessage, 'sentWith
     model: first?.agent?.model ?? null,
     where: first?.agent?.where ?? null,
     myFiles: signedIn && batch.some((message) => message.sentWith?.agent?.myFiles === true || message.attachments.some((attachment) => attachment.myFile)),
+    effort: first?.agent?.effort ?? null,
+    planFirst: first?.agent?.planFirst === true,
   };
 }
 

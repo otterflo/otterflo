@@ -550,7 +550,17 @@ export class ChatsService {
     const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
     const { delivery, ...plain } = input;
     const sentWith: MessageSentWith = {
-      agent: input.agent ? { id: input.agent.id, ...(input.agent.model ? { model: input.agent.model } : {}), ...(input.agent.where ? { where: input.agent.where } : {}), ...(input.agent.myFiles ? { myFiles: true } : {}) } : null,
+      agent: input.agent
+        ? {
+            id: input.agent.id,
+            ...(input.agent.model ? { model: input.agent.model } : {}),
+            ...(input.agent.where ? { where: input.agent.where } : {}),
+            ...(input.agent.myFiles ? { myFiles: true } : {}),
+            // Its effort and plan first, for a run it starts later (contracts/model-routing.md, "Effort"; contracts/agent-runs.md, "Plan first").
+            ...(input.agent.effort ? { effort: input.agent.effort } : {}),
+            ...(input.agent.planFirst ? { planFirst: true } : {}),
+          }
+        : null,
       apiKey: actor.apiKey ? { id: actor.apiKey.id, name: actor.apiKey.name } : null,
     };
     const taken = await this.dataSource.transaction(async (tx) => {
@@ -754,10 +764,13 @@ export class ChatsService {
           instruction: batchInstruction(batch),
           agent: agentId,
           model: choice.model,
+          // The message's effort, else the chat's last, as a message sent then would have had it.
+          effort: choice.effort ?? chat.effort ?? null,
           where: (choice.where as RunWhere | null) ?? null,
           chatId: chat.id,
           messageId: first.id,
           myFiles: choice.myFiles,
+          planFirst: choice.planFirst,
         },
         tx,
       );
