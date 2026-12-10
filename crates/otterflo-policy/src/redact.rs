@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 /// The most of a tool's input a card keeps: UTF-8 bytes of compact JSON.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024;
@@ -21,30 +23,47 @@ pub const MAX_INPUT_KEYS: usize = 200;
 /// nest far less (a filter of nested and/or groups, a page of blocks); MAX_INPUT_BYTES bounds the
 /// size.
 pub const MAX_INPUT_DEPTH: usize = 32;
-/// The words that name a secret, whole: a key with one among its words (`key_words`), or two in a
-/// row that make one (`api` `key`, `private` `key`, `pass` `word`), has its value removed.
-pub const SECRET_WORDS: [&str; 15] = [
-    "pass",
+/// Words that name a secret anywhere in a key, once it is folded (`fold_key`) and its separators
+/// are gone: `accessToken`, `db_password`, `x-api-key`, `apiKeys` and `CLIENT_SECRET` all hold one.
+pub const SECRET_WORDS: [&str; 11] = [
     "password",
     "passwd",
     "passphrase",
-    "passcode",
-    "secret",
-    "secrets",
     "token",
+    "secret",
     "apikey",
-    "authorization",
-    "cookie",
-    "cookies",
     "credential",
-    "credentials",
+    "cookie",
+    "authorization",
     "privatekey",
+    "bearer",
 ];
-/// Words that make `token` a number of them, never a secret: `token_count`, `maxToken`,
-/// `token_limit`.
-pub const COUNT_WORDS: [&str; 10] = [
-    "count", "max", "min", "num", "number", "total", "used", "limit", "usage", "budget",
+/// Ordinary words that hold a secret word, read as no secret: `tokenizer`, `secretary`. Longest
+/// first.
+pub const ORDINARY_WORDS: [&str; 6] = [
+    "tokenization",
+    "tokenized",
+    "tokenizer",
+    "tokenize",
+    "secretariat",
+    "secretary",
 ];
+/// Words that end in `pass` and name no secret. Any other word that is or ends in `pass` does
+/// (`pass`, `userpass`).
+pub const PASS_WORDS: [&str; 7] = [
+    "bypass",
+    "compass",
+    "encompass",
+    "overpass",
+    "underpass",
+    "surpass",
+    "trespass",
+];
+/// A key longer than this, before or after folding, has its value removed unread: nothing past it
+/// goes unchecked.
+pub const MAX_KEY_CHARS: usize = 4096;
+/// How much of a key is split into words for the `pass` rule.
+pub const MAX_WORD_CHARS: usize = 256;
 /// What a secret's value becomes.
 pub const REMOVED: &str = "[removed]";
 /// What an input becomes when even its shortest form is over MAX_INPUT_BYTES.
@@ -93,26 +112,51 @@ fn kind_of(c: char) -> Kind {
     }
 }
 
-/// A key's words and chunks, lowered with Unicode's rules. Chunks are the runs of letters and
-/// digits between anything else (`x-api-key`: x, api, key). Words split chunks again where case or
-/// digits change: before an uppercase letter after a lowercase one (`accessToken`), before the last
-/// of a run of uppercase letters followed by a lowercase one (`APIKey`: API, Key), and between
-/// digits and letters (`oauth2Token`: oauth, 2, Token).
-pub fn key_words(key: &str) -> (Vec<String>, Vec<String>) {
+/// Soft hyphens and zero-width characters, which no one sees in a key.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}'
+    )
+}
+
+/// What joins a key's words: `_`, `-`, `.`, a space, and the invisible characters.
+fn is_separator(c: char) -> bool {
+    matches!(c, ' ' | '_' | '-' | '.') || is_invisible(c)
+}
+
+/// A key as the secret rule reads it: compatibility-decomposed (NFKD, so fullwidth letters, `ſ` and
+/// accented letters come apart), lowered with Unicode's rules, and without combining marks
+/// (General_Category=Mark): `ＰＡＳＳＷＯＲＤ`, `paſsword`, `pásswörd` and `CREDENTİAL` are plain letters.
+pub fn fold_key(text: &str) -> String {
+    text.nfkd()
+        .collect::<String>()
+        .to_lowercase()
+        .chars()
+        .filter(|c| !is_combining_mark(*c))
+        .collect()
+}
+
+/// Whether `text` holds more than `max` characters, read only as far as it takes.
+fn longer_than(text: &str, max: usize) -> bool {
+    text.len() > max && text.chars().nth(max).is_some()
+}
+
+/// A key's words, each folded (`fold_key`): its runs of letters and digits, split again before an
+/// uppercase letter after a lowercase one (`userPass`), before the last of a run of uppercase
+/// letters followed by a lowercase one (`DBPass`: DB, Pass), and between digits and letters
+/// (`pass2`: pass, 2).
+pub fn key_words(key: &str) -> Vec<String> {
     let chars: Vec<char> = key.chars().collect();
     let kinds: Vec<Kind> = chars.iter().map(|c| kind_of(*c)).collect();
-    let (mut words, mut chunks) = (Vec::new(), Vec::new());
-    let (mut word, mut chunk) = (String::new(), String::new());
+    let mut words = Vec::new();
+    let mut word = String::new();
     for (i, c) in chars.iter().enumerate() {
         let kind = kinds[i];
         if kind == Kind::Other {
             if !word.is_empty() {
-                words.push(word.to_lowercase());
+                words.push(fold_key(&word));
                 word.clear();
-            }
-            if !chunk.is_empty() {
-                chunks.push(chunk.to_lowercase());
-                chunk.clear();
             }
             continue;
         }
@@ -122,35 +166,81 @@ pub fn key_words(key: &str) -> (Vec<String>, Vec<String>) {
             || (before == Some(Kind::Upper) && kind == Kind::Upper && after == Some(Kind::Lower))
             || ((before == Some(Kind::Digit)) != (kind == Kind::Digit));
         if !word.is_empty() && splits {
-            words.push(word.to_lowercase());
+            words.push(fold_key(&word));
             word.clear();
         }
         word.push(*c);
-        chunk.push(*c);
     }
     if !word.is_empty() {
-        words.push(word.to_lowercase());
+        words.push(fold_key(&word));
     }
-    if !chunk.is_empty() {
-        chunks.push(chunk.to_lowercase());
-    }
-    (words, chunks)
+    words
 }
 
-/// Whether a key names a secret: one of its words, two of them in a row, or one of its chunks is a
-/// secret word (`toKen`, with a Kelvin sign for its K, is one chunk, `token`). `token` among count
-/// words is a number of tokens (`token_count`), and a plural is no secret word (`max_tokens`).
-pub fn names_secret(key: &str) -> bool {
-    let (words, chunks) = key_words(key);
-    let counted = words
+/// How a key names a secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretKind {
+    /// A secret: its value is removed, whatever it holds.
+    Secret,
+    /// `token` is all it holds: a number or a boolean under it counts tokens and stays.
+    Token,
+}
+
+/// How a key names a secret, if it does. A key holds a secret word anywhere once folded and rid of
+/// separators (`_ - .`, spaces, soft hyphens and zero-width characters), ordinary words aside
+/// (`ORDINARY_WORDS`). `pass` counts only as a word of its own among the first MAX_WORD_CHARS
+/// characters' words, or as the end of one (`userpass`) that isn't an ordinary word
+/// (`PASS_WORDS`). A key longer than MAX_KEY_CHARS, before or after folding, is a secret unread.
+pub fn secret_kind(key: &str) -> Option<SecretKind> {
+    if longer_than(key, MAX_KEY_CHARS) {
+        return Some(SecretKind::Secret);
+    }
+    let folded: String = fold_key(key)
+        .chars()
+        .filter(|c| !is_separator(*c))
+        .collect();
+    if longer_than(&folded, MAX_KEY_CHARS) {
+        return Some(SecretKind::Secret);
+    }
+    let mut plain = folded;
+    for word in ORDINARY_WORDS {
+        plain = plain.replace(word, "|");
+    }
+    let found: Vec<&str> = SECRET_WORDS
         .iter()
-        .any(|word| COUNT_WORDS.contains(&word.as_str()));
-    let secret = |term: &str| SECRET_WORDS.contains(&term) && !(counted && term == "token");
-    words.iter().any(|word| secret(word))
-        || words
-            .windows(2)
-            .any(|pair| secret(&format!("{}{}", pair[0], pair[1])))
-        || chunks.iter().any(|chunk| secret(chunk))
+        .copied()
+        .filter(|word| plain.contains(word))
+        .collect();
+    if found.iter().any(|word| *word != "token") {
+        return Some(SecretKind::Secret);
+    }
+    let head: String = key
+        .chars()
+        .take(MAX_WORD_CHARS)
+        .filter(|c| !is_invisible(*c))
+        .collect();
+    let pass = key_words(&head).iter().any(|word| {
+        word == "pass" || (word.ends_with("pass") && !PASS_WORDS.contains(&word.as_str()))
+    });
+    if pass {
+        return Some(SecretKind::Secret);
+    }
+    (!found.is_empty()).then_some(SecretKind::Token)
+}
+
+/// Whether a key names a secret, `token` alone included.
+pub fn names_secret(key: &str) -> bool {
+    secret_kind(key).is_some()
+}
+
+/// Whether the value under `key` is removed. A key whose only secret word is `token` keeps a number
+/// or a boolean (`max_tokens: 4096`, `tokens_used: 3`): those count tokens. Any other value goes.
+pub fn hides_value(key: &str, value: &Value) -> bool {
+    match secret_kind(key) {
+        Some(SecretKind::Secret) => true,
+        Some(SecretKind::Token) => !(value.is_number() || value.is_boolean()),
+        None => false,
+    }
 }
 
 /// "48 KB", "3.0 MB", "12 MB": halves round up, in whole numbers, so both languages agree.
@@ -363,7 +453,7 @@ fn prepare_entries<'a>(
     let mut out = Vec::new();
     for (key, item) in kept_entries(entries, cut) {
         let node = match item {
-            _ if names_secret(&key) => Node::Fixed(REMOVED.into()),
+            _ if hides_value(&key, item) => Node::Fixed(REMOVED.into()),
             // A file deeper than the input's own (show_file): its size, never its bytes, so a card
             // for one is never cut.
             Value::String(letters) if key == BASE64_KEY && depth > 0 => {
@@ -417,9 +507,18 @@ fn string_bytes(text: &str) -> usize {
 /// measures with: whole numbers in full up to 21 digits (`1e20` is `100000000000000000000`), `100`
 /// for `100.0`, `0` for `-0`, and `1e+21` past that. serde_json writes some of them otherwise.
 fn number_bytes(number: &serde_json::Number) -> usize {
-    if number.is_u64() || number.is_i64() {
-        // An integer has as many digits either way (JavaScript writes up to 21 in full).
-        return number.to_string().len();
+    // JavaScript reads every number as a double: an integer it holds exactly (up to 2^53) has as
+    // many digits either way; a larger one is the double nearest to it (9999999999999999999 is
+    // 10000000000000000000), measured as a double.
+    const EXACT: u64 = 1 << 53;
+    if let Some(whole) = number.as_u64().filter(|whole| *whole <= EXACT) {
+        return whole.to_string().len();
+    }
+    if let Some(whole) = number
+        .as_i64()
+        .filter(|whole| whole.unsigned_abs() <= EXACT)
+    {
+        return whole.to_string().len();
     }
     let float = number.as_f64().unwrap_or(0.0);
     if float == 0.0 {

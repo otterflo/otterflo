@@ -8,6 +8,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde_json.workspace = true
+# float_roundtrip: a number reads as the exact double JavaScript reads it as, so a card measures
+# the same in both languages (`123456789012345680000`).
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Keys fold as JavaScript's `normalize("NFKD")` folds them.
+unicode-normalization.workspace = true
 # A file's short hash on a card ("sha256 1a2b3c4d5e6f").
 sha2.workspace = true

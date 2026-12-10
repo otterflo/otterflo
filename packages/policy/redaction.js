@@ -20,28 +20,30 @@ export const MAX_INPUT_KEYS = 200;
  */
 export const MAX_INPUT_DEPTH = 32;
 /**
- * The words that name a secret, whole: a key with one among its words (`keyWords`), or two in a
- * row that make one (`api` `key`, `private` `key`, `pass` `word`), has its value removed.
+ * Words that name a secret anywhere in a key, once it is folded (`foldKey`) and its separators are
+ * gone: `accessToken`, `db_password`, `x-api-key`, `apiKeys` and `CLIENT_SECRET` all hold one.
  */
 export const SECRET_WORDS = Object.freeze([
-  'pass',
   'password',
   'passwd',
   'passphrase',
-  'passcode',
-  'secret',
-  'secrets',
   'token',
+  'secret',
   'apikey',
-  'authorization',
-  'cookie',
-  'cookies',
   'credential',
-  'credentials',
+  'cookie',
+  'authorization',
   'privatekey',
+  'bearer',
 ]);
-/** Words that make `token` a number of them, never a secret: `token_count`, `maxToken`, `token_limit`. */
-export const COUNT_WORDS = Object.freeze(['count', 'max', 'min', 'num', 'number', 'total', 'used', 'limit', 'usage', 'budget']);
+/** Ordinary words that hold a secret word, read as no secret: `tokenizer`, `secretary`. Longest first. */
+export const ORDINARY_WORDS = Object.freeze(['tokenization', 'tokenized', 'tokenizer', 'tokenize', 'secretariat', 'secretary']);
+/** Words that end in `pass` and name no secret. Any other word that is or ends in `pass` does (`pass`, `userpass`). */
+export const PASS_WORDS = Object.freeze(['bypass', 'compass', 'encompass', 'overpass', 'underpass', 'surpass', 'trespass']);
+/** A key longer than this, before or after folding, has its value removed unread: nothing past it goes unchecked. */
+export const MAX_KEY_CHARS = 4096;
+/** How much of a key is split into words for the `pass` rule. */
+export const MAX_WORD_CHARS = 256;
 /** What a secret's value becomes. */
 export const REMOVED = '[removed]';
 /** What an input becomes when even its shortest form is over MAX_INPUT_BYTES. */
@@ -52,8 +54,39 @@ const BASE64_KEY = 'contentBase64';
 const FLAG = 'inputTruncated';
 const CUT = '…';
 const MIB = 1024 * 1024;
-const SECRET = new Set(SECRET_WORDS);
-const COUNT = new Set(COUNT_WORDS);
+const INVISIBLE = /[\u00AD\u200B\u200C\u200D\u2060\uFEFF]/g;
+const SEPARATORS = /[ _.\-\u00AD\u200B\u200C\u200D\u2060\uFEFF]/g;
+const MARKS = /\p{M}/gu;
+
+/**
+ * A key as the secret rule reads it: compatibility-decomposed (NFKD, so fullwidth letters, `ſ` and
+ * accented letters come apart), lowered with Unicode's rules, and without combining marks
+ * (\p{M}): `ＰＡＳＳＷＯＲＤ`, `paſsword`, `pásswörd` and `CREDENTİAL` are plain letters.
+ */
+export function foldKey(text) {
+  return text.normalize('NFKD').toLowerCase().replace(MARKS, '');
+}
+
+/** Whether `text` holds more than `max` characters (code points), read only as far as it takes. */
+function longerThan(text, max) {
+  if (text.length <= max) return false;
+  if (text.length > max * 2) return true;
+  let count = 0;
+  for (const _character of text) if (++count > max) return true;
+  return false;
+}
+
+/** The first `max` characters of `text`, read only as far as it takes. */
+function firstCharacters(text, max) {
+  if (text.length <= max) return text;
+  let out = '';
+  let count = 0;
+  for (const character of text) {
+    if (count++ === max) break;
+    out += character;
+  }
+  return out;
+}
 
 const UPPERCASE = /\p{Uppercase}/u;
 const LOWERCASE = /\p{Lowercase}/u;
@@ -81,52 +114,68 @@ function kindOf(character) {
 }
 
 /**
- * A key's words and chunks, lowered with Unicode's rules. Chunks are the runs of letters and
- * digits between anything else (`x-api-key`: x, api, key). Words split chunks again where case or
- * digits change: before an uppercase letter after a lowercase one (`accessToken`), before the last
- * of a run of uppercase letters followed by a lowercase one (`APIKey`: API, Key), and between
- * digits and letters (`oauth2Token`: oauth, 2, Token).
+ * A key's words, each folded (`foldKey`): its runs of letters and digits, split again before an
+ * uppercase letter after a lowercase one (`userPass`), before the last of a run of uppercase
+ * letters followed by a lowercase one (`DBPass`: DB, Pass), and between digits and letters
+ * (`pass2`: pass, 2).
  */
 export function keyWords(key) {
   const characters = Array.from(key);
   const kinds = characters.map(kindOf);
   const words = [];
-  const chunks = [];
   let word = '';
-  let chunk = '';
   const endWord = () => {
-    if (word) words.push(word.toLowerCase());
+    if (word) words.push(foldKey(word));
     word = '';
   };
   for (let i = 0; i < characters.length; i++) {
     const kind = kinds[i];
     if (kind === 'S') {
       endWord();
-      if (chunk) chunks.push(chunk.toLowerCase());
-      chunk = '';
       continue;
     }
     const before = kinds[i - 1];
     const after = kinds[i + 1];
     if (word && ((before === 'L' && kind === 'U') || (before === 'U' && kind === 'U' && after === 'L') || (before === 'D') !== (kind === 'D'))) endWord();
     word += characters[i];
-    chunk += characters[i];
   }
   endWord();
-  if (chunk) chunks.push(chunk.toLowerCase());
-  return { words, chunks };
+  return words;
 }
 
 /**
- * Whether a key names a secret: one of its words, two of them in a row, or one of its chunks is a
- * secret word (`toKen`, with a Kelvin sign for its K, is one chunk, `token`). `token` among count
- * words is a number of tokens (`token_count`), and a plural is no secret word (`max_tokens`).
+ * How a key names a secret: `secret`, `token` when `token` is all it holds, or null. A key holds a
+ * secret word anywhere once folded and rid of separators (`_ - .`, spaces, soft hyphens and
+ * zero-width characters), ordinary words aside (`ORDINARY_WORDS`). `pass` counts only as a word of
+ * its own among the first MAX_WORD_CHARS characters' words, or as the end of one (`userpass`) that
+ * isn't an ordinary word (`PASS_WORDS`). A key longer than MAX_KEY_CHARS, before or after folding,
+ * is a secret unread.
  */
+export function secretKind(key) {
+  if (longerThan(key, MAX_KEY_CHARS)) return 'secret';
+  const folded = foldKey(key).replace(SEPARATORS, '');
+  if (longerThan(folded, MAX_KEY_CHARS)) return 'secret';
+  let plain = folded;
+  for (const word of ORDINARY_WORDS) plain = plain.replaceAll(word, '|');
+  const found = SECRET_WORDS.filter((word) => plain.includes(word));
+  if (found.some((word) => word !== 'token')) return 'secret';
+  const words = keyWords(firstCharacters(key, MAX_WORD_CHARS).replace(INVISIBLE, ''));
+  if (words.some((word) => word === 'pass' || (word.endsWith('pass') && !PASS_WORDS.includes(word)))) return 'secret';
+  return found.length ? 'token' : null;
+}
+
+/** Whether a key names a secret, `token` alone included. */
 export function namesSecret(key) {
-  const { words, chunks } = keyWords(key);
-  const counted = words.some((word) => COUNT.has(word));
-  const secret = (term) => SECRET.has(term) && !(counted && term === 'token');
-  return words.some(secret) || words.some((word, i) => i > 0 && secret(words[i - 1] + word)) || chunks.some(secret);
+  return secretKind(key) !== null;
+}
+
+/**
+ * Whether the value under `key` is removed. A key whose only secret word is `token` keeps a number
+ * or a boolean (`max_tokens: 4096`, `tokens_used: 3`): those count tokens. Any other value goes.
+ */
+export function hidesValue(key, value) {
+  const kind = secretKind(key);
+  return kind === 'secret' || (kind === 'token' && typeof value !== 'number' && typeof value !== 'boolean');
 }
 
 /** "48 KB", "3.0 MB", "12 MB": halves round up, in whole numbers, so both languages agree. */
@@ -245,7 +294,7 @@ function prepare(value, depth, shape) {
   }
   return {
     object: keptEntries(value, shape).map(([key, item]) => {
-      if (namesSecret(key)) return [key, { fixed: REMOVED }];
+      if (hidesValue(key, item)) return [key, { fixed: REMOVED }];
       // A file deeper than the input's own (withFileShown): its size, never its bytes, so a card for one is never cut.
       const size = key === BASE64_KEY && depth > 0 && typeof item === 'string' ? base64Size(item) : -1;
       return [key, size >= 0 ? { fixed: `[a binary file of ${sizeWords(size)}]` } : prepare(item, depth + 1, shape)];

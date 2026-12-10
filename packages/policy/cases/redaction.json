@@ -21,24 +21,39 @@
       }
     },
     {
-      "name": "every secret word, whole, in any case and any way of joining words",
+      "name": "a secret word anywhere in a key, in any case and any way of joining words",
       "input": {
-        "PASSWORD": 1,
-        "passwd": 2,
-        "db_pass": 3,
-        "passphrase": 4,
-        "accessToken": 5,
-        "refresh_token": 6,
-        "x-api-key": 7,
-        "API_KEY": 8,
-        "apikey": 9,
-        "proxy-authorization": 10,
-        "set-cookie": 11,
-        "credentials": 12,
-        "privateKey": 13,
-        "private_key": 14,
-        "PRIVATE-KEY": 15,
-        "AWS_SECRET_ACCESS_KEY": 16
+        "PASSWORD": "v",
+        "passwd": "v",
+        "db_pass": "v",
+        "passphrase": "v",
+        "accessToken": "v",
+        "refresh_token": "v",
+        "x-api-key": "v",
+        "API_KEY": "v",
+        "apikey": "v",
+        "proxy-authorization": "v",
+        "set-cookie": "v",
+        "credentials": "v",
+        "privateKey": "v",
+        "private_key": "v",
+        "PRIVATE-KEY": "v",
+        "AWS_SECRET_ACCESS_KEY": "v",
+        "bearer": "v",
+        "Bearer_Token": "v",
+        "pass": "v",
+        "pass1": "v",
+        "PASS_2": "v",
+        "dbPass": "v",
+        "APIKey": "v",
+        "openaiApiKey": "v",
+        "OAuth2Token": "v",
+        "ID_TOKEN": "v",
+        "csrf-token": "v",
+        "clientSecrets": "v",
+        "pass_word": "v",
+        "Cookies": "v",
+        "user2Password": "v"
       },
       "output": {
         "PASSWORD": "[removed]",
@@ -56,28 +71,245 @@
         "privateKey": "[removed]",
         "private_key": "[removed]",
         "PRIVATE-KEY": "[removed]",
-        "AWS_SECRET_ACCESS_KEY": "[removed]"
+        "AWS_SECRET_ACCESS_KEY": "[removed]",
+        "bearer": "[removed]",
+        "Bearer_Token": "[removed]",
+        "pass": "[removed]",
+        "pass1": "[removed]",
+        "PASS_2": "[removed]",
+        "dbPass": "[removed]",
+        "APIKey": "[removed]",
+        "openaiApiKey": "[removed]",
+        "OAuth2Token": "[removed]",
+        "ID_TOKEN": "[removed]",
+        "csrf-token": "[removed]",
+        "clientSecrets": "[removed]",
+        "pass_word": "[removed]",
+        "Cookies": "[removed]",
+        "user2Password": "[removed]"
       }
     },
     {
-      "name": "a secret word inside a longer word is no secret",
-      "input": { "passengers": 3, "bypassCache": true, "bypassPermissions": true, "compass": "N", "passage": "p. 3", "tokenizer": "cl100k", "secretary": "Sam Taylor", "cookbook": "x", "passed": true },
-      "output": { "passengers": 3, "bypassCache": true, "bypassPermissions": true, "compass": "N", "passage": "p. 3", "tokenizer": "cl100k", "secretary": "Sam Taylor", "cookbook": "x", "passed": true }
+      "name": "secret words joined to other words count",
+      "input": {
+        "accesstoken": "v",
+        "ACCESSTOKEN": "v",
+        "authtoken": "v",
+        "apitoken": "v",
+        "githubtoken": "v",
+        "dbpassword": "v",
+        "adminpassword": "v",
+        "newpassword": "v",
+        "mypassword123": "v",
+        "clientsecret": "v",
+        "secretkey": "v",
+        "appsecret": "v",
+        "setcookie": "v",
+        "userpass": "v"
+      },
+      "output": {
+        "accesstoken": "[removed]",
+        "ACCESSTOKEN": "[removed]",
+        "authtoken": "[removed]",
+        "apitoken": "[removed]",
+        "githubtoken": "[removed]",
+        "dbpassword": "[removed]",
+        "adminpassword": "[removed]",
+        "newpassword": "[removed]",
+        "mypassword123": "[removed]",
+        "clientsecret": "[removed]",
+        "secretkey": "[removed]",
+        "appsecret": "[removed]",
+        "setcookie": "[removed]",
+        "userpass": "[removed]"
+      }
     },
     {
-      "name": "a number of tokens is no secret",
-      "input": { "max_tokens": 4096, "maxTokens": 4096, "num_tokens": 3, "token_count": 12, "tokens_used": 9, "tokenCount": 1, "token_limit": 8, "TOKEN_BUDGET": 2 },
-      "output": { "max_tokens": 4096, "maxTokens": 4096, "num_tokens": 3, "token_count": 12, "tokens_used": 9, "tokenCount": 1, "token_limit": 8, "TOKEN_BUDGET": 2 }
+      "name": "plurals count",
+      "input": {
+        "tokens": "v",
+        "passwords": "v",
+        "apikeys": "v",
+        "api_keys": "v",
+        "apiKeys": "v",
+        "authTokens": "v",
+        "access_tokens": "v",
+        "privatekeys": "v"
+      },
+      "output": {
+        "tokens": "[removed]",
+        "passwords": "[removed]",
+        "apikeys": "[removed]",
+        "api_keys": "[removed]",
+        "apiKeys": "[removed]",
+        "authTokens": "[removed]",
+        "access_tokens": "[removed]",
+        "privatekeys": "[removed]"
+      }
     },
     {
-      "name": "words split at camelCase, acronyms and digits, and two in a row can make one",
-      "input": { "APIKey": 1, "openaiApiKey": 2, "OAuth2Token": 3, "ID_TOKEN": 4, "apiToken": 5, "refreshToken": 6, "secretKey": 7, "clientSecrets": 8, "pass_word": 9, "Cookies": 10, "user2Password": 11, "csrf-token": 12 },
-      "output": { "APIKey": "[removed]", "openaiApiKey": "[removed]", "OAuth2Token": "[removed]", "ID_TOKEN": "[removed]", "apiToken": "[removed]", "refreshToken": "[removed]", "secretKey": "[removed]", "clientSecrets": "[removed]", "pass_word": "[removed]", "Cookies": "[removed]", "user2Password": "[removed]", "csrf-token": "[removed]" }
+      "name": "ordinary words stay: pass inside a word, words ending in pass that name none, and words holding token or secret",
+      "input": {
+        "bypass": "x",
+        "compass": "x",
+        "encompass": "x",
+        "overpass": "x",
+        "underpass": "x",
+        "surpass": "x",
+        "trespass": "x",
+        "passage": "x",
+        "passenger": "x",
+        "passengers": "x",
+        "passive": "x",
+        "passport": "x",
+        "secretary": "x",
+        "secretariat": "x",
+        "tokenizer": "x",
+        "tokenize": "x",
+        "tokenized": "x",
+        "tokenization": "x",
+        "bypassPermissions": "x",
+        "bypassCache": "x",
+        "cookbook": "x",
+        "passed": "x",
+        "author": "x",
+        "monkey": "x",
+        "key": "x",
+        "api": "x",
+        "pas": "x",
+        "auth": "x",
+        "private": "x"
+      },
+      "output": {
+        "bypass": "x",
+        "compass": "x",
+        "encompass": "x",
+        "overpass": "x",
+        "underpass": "x",
+        "surpass": "x",
+        "trespass": "x",
+        "passage": "x",
+        "passenger": "x",
+        "passengers": "x",
+        "passive": "x",
+        "passport": "x",
+        "secretary": "x",
+        "secretariat": "x",
+        "tokenizer": "x",
+        "tokenize": "x",
+        "tokenized": "x",
+        "tokenization": "x",
+        "bypassPermissions": "x",
+        "bypassCache": "x",
+        "cookbook": "x",
+        "passed": "x",
+        "author": "x",
+        "monkey": "x",
+        "key": "x",
+        "api": "x",
+        "pas": "x",
+        "auth": "x",
+        "private": "x"
+      }
     },
     {
-      "name": "keys without a secret word stay",
-      "input": { "key": "k1", "monkey": "m", "author": "Alex Morgan", "private": true, "api": "v2", "pas": "s", "auth": "basic" },
-      "output": { "key": "k1", "monkey": "m", "author": "Alex Morgan", "private": true, "api": "v2", "pas": "s", "auth": "basic" }
+      "name": "a key whose only secret word is token keeps a number or a boolean: it counts tokens",
+      "input": {
+        "max_tokens": 4096,
+        "maxTokens": 4096,
+        "num_tokens": 3,
+        "token_count": 12,
+        "tokens_used": 9,
+        "tokenCount": 1,
+        "token_limit": 8,
+        "TOKEN_BUDGET": 2,
+        "stream_tokens": true
+      },
+      "output": {
+        "max_tokens": 4096,
+        "maxTokens": 4096,
+        "num_tokens": 3,
+        "token_count": 12,
+        "tokens_used": 9,
+        "tokenCount": 1,
+        "token_limit": 8,
+        "TOKEN_BUDGET": 2,
+        "stream_tokens": true
+      }
+    },
+    {
+      "name": "the same keys holding text, or anything else, are hidden",
+      "input": {
+        "max_tokens": "4096",
+        "max_token": "sk-live-acme",
+        "usage_token": "acme-1",
+        "total_token": "acme-2",
+        "token_count": null,
+        "tokens_used": [
+          3
+        ]
+      },
+      "output": {
+        "max_tokens": "[removed]",
+        "max_token": "[removed]",
+        "usage_token": "[removed]",
+        "total_token": "[removed]",
+        "token_count": "[removed]",
+        "tokens_used": "[removed]"
+      }
+    },
+    {
+      "name": "a number under a key with another secret word is hidden",
+      "input": {
+        "password_length": 12,
+        "token_password": 3,
+        "secret_count": 1
+      },
+      "output": {
+        "password_length": "[removed]",
+        "token_password": "[removed]",
+        "secret_count": "[removed]"
+      }
+    },
+    {
+      "name": "keys fold first: fullwidth letters, a long s, accents and a dotted capital I are plain letters",
+      "input": {
+        "ＰＡＳＳＷＯＲＤ": "v",
+        "paſsword": "v",
+        "pásswörd": "v",
+        "CREDENTİAL": "v",
+        "TÓKEN": "v",
+        "ｂｅａｒｅｒ": "v"
+      },
+      "output": {
+        "ＰＡＳＳＷＯＲＤ": "[removed]",
+        "paſsword": "[removed]",
+        "pásswörd": "[removed]",
+        "CREDENTİAL": "[removed]",
+        "TÓKEN": "[removed]",
+        "ｂｅａｒｅｒ": "[removed]"
+      }
+    },
+    {
+      "name": "separators, soft hyphens and zero-width characters between letters are no separation",
+      "input": {
+        "pass­word": "v",
+        "to​ken": "v",
+        "se.cret": "v",
+        "api key": "v",
+        "cook⁠ie": "v",
+        "pa­ss": "v",
+        "p_a_s_s_w_o_r_d": "v"
+      },
+      "output": {
+        "pass­word": "[removed]",
+        "to​ken": "[removed]",
+        "se.cret": "[removed]",
+        "api key": "[removed]",
+        "cook⁠ie": "[removed]",
+        "pa­ss": "[removed]",
+        "p_a_s_s_w_o_r_d": "[removed]"
+      }
     },
     {
       "name": "a key is read after its NUL is dropped",
@@ -491,6 +723,198 @@
       "name": "numbers are measured as JavaScript writes them, which the API measures with",
       "input": { "a": 1e20, "b": 100.0, "c": 1e21, "d": 1.5e-7, "e": 0.000001, "f": -2.5, "s": { "$repeat": ["z", 65500] } },
       "output": { "a": 1e20, "b": 100.0, "c": 1e21, "d": 1.5e-7, "e": 0.000001, "f": -2.5, "s": { "$concat": [{ "$repeat": ["z", 65426] }, "\u2026"] }, "inputTruncated": true }
+    },
+    {
+      "name": "a key longer than 4,096 characters is hidden unread, whatever it holds",
+      "input": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "a",
+                4097
+              ]
+            },
+            1
+          ],
+          [
+            {
+              "$repeat": [
+                "b",
+                4096
+              ]
+            },
+            2
+          ]
+        ]
+      },
+      "output": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "a",
+                4097
+              ]
+            },
+            "[removed]"
+          ],
+          [
+            {
+              "$repeat": [
+                "b",
+                4096
+              ]
+            },
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "so is one that folds to more than 4,096: a ligature that comes apart",
+      "input": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                300
+              ]
+            },
+            1
+          ],
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                200
+              ]
+            },
+            2
+          ]
+        ]
+      },
+      "output": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                300
+              ]
+            },
+            "[removed]"
+          ],
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                200
+              ]
+            },
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "pass is read among a key's first 256 characters only; secret words throughout",
+      "input": {
+        "$entries": [
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_pass"
+              ]
+            },
+            "v"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_password"
+              ]
+            },
+            "v"
+          ]
+        ]
+      },
+      "output": {
+        "$entries": [
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_pass"
+              ]
+            },
+            "v"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_password"
+              ]
+            },
+            "[removed]"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "whole numbers past 2^53 are measured as JavaScript reads them",
+      "input": {
+        "a": 9999999999999999999,
+        "b": -9999999999999999999,
+        "c": 123456789012345680000,
+        "s": {
+          "$repeat": [
+            "z",
+            65500
+          ]
+        }
+      },
+      "output": {
+        "a": 9999999999999999999,
+        "b": -9999999999999999999,
+        "c": 123456789012345680000,
+        "s": {
+          "$concat": [
+            {
+              "$repeat": [
+                "z",
+                65426
+              ]
+            },
+            "…"
+          ]
+        },
+        "inputTruncated": true
+      }
     },
     {
       "name": "a key named __proto__ is an ordinary key",

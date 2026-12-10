@@ -10,7 +10,7 @@ License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
 
 | File | What |
 |---|---|
-| `src/redact.rs` | `redact_input`, `names_secret`, the limits and the secret words |
+| `src/redact.rs` | `redact_input`, `secret_kind`, `hides_value`, the limits and the secret words |
 | `src/tokens.rs` | `holds_token`, `mask_tokens`, `holds_token_bytes`, `token_finding`, `mask_tokens_value` |
 | `src/text.rs` | NUL dropped, text cut by characters |
 | `src/base64.rs` | Standard base64 read strictly (`base64_size`) and any base64 read loosely (`loose_base64_bytes`) |

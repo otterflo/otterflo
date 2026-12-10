@@ -455,7 +455,7 @@ fn workspace_path(value: &str, run: &HarnessRun) -> Option<String> {
 
 /// `step.started`'s `input`: every string or string-list argument of the call, each cut to
 /// 4096 characters, plus the paths ACP `locations` names; a secret-named argument's value is
-/// removed, as on a card (`otterflo_policy::names_secret`). Chat sharing reads where the step works
+/// removed, as on a card (`otterflo_policy::hides_value`). Chat sharing reads where the step works
 /// from it, and a step without it counts as every folder. So it is None when a location may be
 /// missing or wrong: the agent cut the arguments (`inputTruncated`), there are too many to keep,
 /// or a path of the agent's own tool (`sandbox`) stands for no workspace path. Only those paths
@@ -471,7 +471,7 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
     let cut = |text: &str| crate::text::truncate(text, INPUT_CHARS);
     let mut input = Map::new();
     for (key, value) in raw.into_iter().flatten() {
-        if otterflo_policy::names_secret(key) {
+        if otterflo_policy::hides_value(key, value) {
             input.insert(key.clone(), json!(otterflo_policy::REMOVED));
             continue;
         }

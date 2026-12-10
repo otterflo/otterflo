@@ -14,8 +14,9 @@ mod testing;
 
 pub use base64::{base64_size, loose_base64_bytes};
 pub use redact::{
-    COUNT_WORDS, MAX_INPUT_BYTES, MAX_INPUT_DEPTH, MAX_INPUT_ITEMS, MAX_INPUT_KEYS, REMOVED,
-    SECRET_WORDS, key_words, names_secret, redact_input,
+    MAX_INPUT_BYTES, MAX_INPUT_DEPTH, MAX_INPUT_ITEMS, MAX_INPUT_KEYS, MAX_KEY_CHARS,
+    MAX_WORD_CHARS, ORDINARY_WORDS, PASS_WORDS, REMOVED, SECRET_WORDS, SecretKind, fold_key,
+    hides_value, key_words, names_secret, redact_input, secret_kind,
 };
 pub use tokens::{
     MAX_TOKEN_DEPTH, TOKEN_MASK, TOKEN_PREFIX, TokenFinding, holds_token, holds_token_bytes,

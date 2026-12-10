@@ -22,22 +22,31 @@ export const MAX_INPUT_ITEMS: number;
 export const MAX_INPUT_KEYS: number;
 /** Objects and lists at this depth or deeper (the input itself is at 0) become "…" (32). */
 export const MAX_INPUT_DEPTH: number;
-/** The words that name a secret, whole, among a key's words or chunks (`keyWords`). */
+/** Words that name a secret anywhere in a folded key without separators: `password`, `token`, `apikey`, `bearer`… */
 export const SECRET_WORDS: readonly string[];
-/** Words that make `token` a number of them, never a secret (`token_count`). */
-export const COUNT_WORDS: readonly string[];
+/** Ordinary words that hold a secret word and name none: `tokenizer`, `secretary`… */
+export const ORDINARY_WORDS: readonly string[];
+/** Words ending in `pass` that name no secret: `bypass`, `compass`… */
+export const PASS_WORDS: readonly string[];
+/** A key longer than this (4096 characters), before or after folding, has its value removed unread. */
+export const MAX_KEY_CHARS: number;
+/** How much of a key (256 characters) is split into words for the `pass` rule. */
+export const MAX_WORD_CHARS: number;
 /** What a secret's value becomes: "[removed]". */
 export const REMOVED: string;
 /** The note an input too large to show at all becomes. */
 export const TOO_LARGE_NOTE: string;
 
-/**
- * A key's chunks (runs of letters and digits) and words (chunks split again where case or digits
- * change: `accessToken`, `APIKey`, `oauth2`), lowered with Unicode's rules.
- */
-export function keyWords(key: string): { words: string[]; chunks: string[] };
-/** Whether a key names a secret: a secret word among its words, two words in a row, or its chunks. */
+/** A key folded: NFKD, lowered with Unicode's rules, combining marks dropped. */
+export function foldKey(key: string): string;
+/** A key's words (runs of letters and digits, split again at camelCase, acronyms and digits), each folded. */
+export function keyWords(key: string): string[];
+/** How a key names a secret: `secret`, `token` when that is its only secret word, or null. */
+export function secretKind(key: string): 'secret' | 'token' | null;
+/** Whether a key names a secret, `token` alone included. */
 export function namesSecret(key: string): boolean;
+/** Whether the value under `key` is removed: a `token`-only key keeps a number or a boolean. */
+export function hidesValue(key: string, value: unknown): boolean;
 /**
  * A copy of a tool's input that is safe to show and store: secret-named keys' values removed, a
  * file sent as base64 shown as text or summed up, and as much of the rest as fits in
