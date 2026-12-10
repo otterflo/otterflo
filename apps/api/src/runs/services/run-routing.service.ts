@@ -79,7 +79,10 @@ export class RunRoutingService {
    */
   async build(workspaceId: string, effort: Effort, defaultModel: RunModel, options: { fast: RunModel; cloud: boolean; serves?: readonly string[] }): Promise<RunRouting> {
     const all = await this.providers.models(workspaceId);
-    const available = options.serves ? all.filter((model) => options.serves!.includes(model.provider)) : all;
+    // Only models served as the default is, so one key decision covers the run: an included model's
+    // key never reaches a run whose default isn't included (its checks were the default's).
+    const alike = await this.providers.servedAlike(workspaceId, defaultModel, all);
+    const available = options.serves ? alike.filter((model) => options.serves!.includes(model.provider)) : alike;
     return buildRouting({
       available,
       priced: await this.pricing(workspaceId),
