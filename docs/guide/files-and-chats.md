@@ -53,7 +53,7 @@ You can keep writing while an agent works in the chat. The agent keeps going, an
 - **Take one back** with the **×** beside it, until the agent has it.
 - **Stop** stops what you queued too: those messages stay in the chat as you wrote them, and the agent doesn't get them.
 - Once the agent has it, your message shows where it came in, among the agent's work.
-- In a shared chat, a message from someone else waits until the agent's current run ends, then starts the next one, which works with their access.
+- In a shared chat, a message from someone else waits until the agent's current run ends, then starts the next one, which works with their access. It's marked **Starts the next run** until then.
 
 ## Closing and resizing
 
