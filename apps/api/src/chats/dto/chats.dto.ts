@@ -22,6 +22,7 @@ import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { Trim } from '../../common/dto/common.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
 import { NAMED_WHERE } from '../../runs/lib/run-types.js';
+import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
 import { MESSAGE_ROLES, type MessageRole } from '../entities/chat-message.entity.js';
 
@@ -66,11 +67,24 @@ export class MessageAgentDto {
   @Matches(AGENT_ID_PATTERN, { message: 'agent.id must be an agent id such as otterflo' })
   id: string;
 
-  @ApiPropertyOptional({ type: ModelRefDto, description: "Default: the workspace's default model." })
+  @ApiPropertyOptional({
+    type: ModelRefDto,
+    description:
+      "Default: the workspace's default model. Auto (`{ provider: \"auto\", id: \"auto\" }`): the built-in agent picks the model for each request (contracts/model-routing.md).",
+  })
   @IsOptional()
   @ValidateNested()
   @Type(() => ModelRefDto)
   model?: ModelRefDto;
+
+  @ApiPropertyOptional({
+    enum: EFFORTS,
+    description:
+      'How hard the agent works on this message (contracts/model-routing.md, "Effort"). The chat keeps it for later messages. Default: the chat\'s last, else your default, else the workspace\'s, else medium.',
+  })
+  @IsOptional()
+  @IsIn(EFFORTS)
+  effort?: Effort;
 
   @ApiPropertyOptional({
     type: String,
@@ -189,6 +203,9 @@ export class ChatDto {
 
   @ApiProperty({ type: String, nullable: true, example: 'otterflo', description: "The agent that answers here: the last one a message named. Null: the workspace's default agent, if any." })
   agentId: string | null;
+
+  @ApiProperty({ enum: EFFORTS, nullable: true, description: "The effort the last message that named one picked; the chat's runs keep it. Null: none picked here." })
+  effort: Effort | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;

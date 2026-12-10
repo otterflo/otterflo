@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -11,12 +12,14 @@ import {
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import { type Effort, effortCheck } from '../../runs/lib/effort.js';
 
 /** A chat. Only the person who started it sees it. */
 @Entity({ name: 'chats' })
 @Index(['workspaceId', 'createdBy', 'updatedAt'])
 // One chat per files root (migration 1796090000000-ChatFiles).
 @Index('IDX_chats_files_root_id', ['filesRootId'], { unique: true, where: '"files_root_id" IS NOT NULL' })
+@Check(effortCheck('effort', true))
 export class Chat {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -31,6 +34,13 @@ export class Chat {
    */
   @Column({ type: 'text', nullable: true })
   agentId: string | null;
+
+  /**
+   * The effort the last message that named one picked (contracts/model-routing.md, "Effort"): the
+   * chat's later runs keep it. Null: the person's default, else the workspace's.
+   */
+  @Column({ type: 'text', nullable: true })
+  effort: Effort | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

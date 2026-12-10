@@ -74,7 +74,7 @@ export class RoutineCopiesService {
         name: input.name ?? nameWithoutFolder(first.name, first.folderName),
         description: '',
         folder: { teamId: input.folder.teamId, projectId: input.folder.projectId ?? null },
-        agent: { id: source.agent.id, model: { provider: source.agent.model.provider, id: source.agent.model.id }, where: source.agent.where ?? null },
+        agent: { id: source.agent.id, model: { provider: source.agent.model.provider, id: source.agent.model.id }, effort: source.agent.effort ?? null, where: source.agent.where ?? null },
         mode: source.mode,
         budget: { maxCostCents: source.budget.maxCostCents, maxMinutes: source.budget.maxMinutes },
         instruction: asLaneTemplate(source.instruction.trim(), first.folderName),

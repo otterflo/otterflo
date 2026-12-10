@@ -70,6 +70,9 @@ import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
 import { RunCascades, type StopKind } from './run-cascades.js';
 import { RunFields } from './run-fields.js';
+import { type ContextRouting, RunRoutingService } from './run-routing.service.js';
+import { DEFAULT_EFFORT, type Effort, resolveEffort } from '../lib/effort.js';
+import { autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, macRules, modeRank, runRules } from '../lib/run-modes.js';
 import type { ActionDone } from '../lib/action-notices.js';
@@ -104,7 +107,7 @@ import { RunnerTargetsService } from '../../runners/services/runner-targets.serv
 import { type PlacementRecord, RunLocationsService } from '../../run-locations/services/run-locations.service.js';
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
-import { macAccountsOf, macPlanFor } from '../../runners/lib/runner-types.js';
+import { macAccountsOf, macPlanFor, servesOf } from '../../runners/lib/runner-types.js';
 import { type SessionRef, SessionsService } from '../../sessions/services/sessions.service.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { WorkspaceMapService } from '../../workspace-map/services/workspace-map.service.js';
@@ -174,8 +177,16 @@ export interface StartRunInput {
   instruction: string;
   /** An agent id (`otterflo`, `opencode`). Default: the workspace's default agent, else `otterflo`. */
   agent?: string | null;
-  /** Default: the workspace's default model. */
+  /**
+   * Default: the workspace's default model, or Auto when an owner or admin made it the default for
+   * the built-in agent. `{ provider: "auto", id: "auto" }`: Auto (contracts/model-routing.md).
+   */
   model?: RunModel | null;
+  /**
+   * How hard the agent works (contracts/model-routing.md, "Effort"): the start's, or a chat's last.
+   * Default: the person's own default, else the workspace's, else medium.
+   */
+  effort?: Effort | null;
   /** Merged over the workspace's default budget. */
   budget?: Partial<RunBudget> | null;
   chatId?: string | null;
@@ -231,6 +242,8 @@ export type PreparedRun = Pick<
   | 'taskId'
   | 'agent'
   | 'model'
+  | 'effort'
+  | 'routing'
   | 'budget'
   | 'mode'
   | 'sandbox'
@@ -279,6 +292,13 @@ export interface RunContext {
   history: HistoryMessage[];
   /** `prices`: the workspace's prices for the provider's models the runner's table doesn't have. */
   model: ModelCredentials & { prices: CustomPrice[] };
+  /** How hard the person asked the agent to work (contracts/model-routing.md, "Effort"). */
+  effort: Effort;
+  /**
+   * Auto's routing table, each of its providers' credentials and the decision model
+   * (contracts/model-routing.md, "The routing table"), or null for a run on one model. Holds keys.
+   */
+  routing: ContextRouting | null;
   mcp: { url: string; token: string; expiresAt: Date };
   /**
    * The person's tool rules, with the run's mode on top and every sandbox tool's rule written out
@@ -410,6 +430,8 @@ export class RunsService {
     private readonly cascades: RunCascades,
     // A Run's `helper`, `swarm` and `helpersWait` (contracts/agent-swarms.md, "Run"): the swarms module fills them.
     private readonly fields: RunFields,
+    // Auto's routing tables (contracts/model-routing.md).
+    private readonly routing: RunRoutingService,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -418,6 +440,12 @@ export class RunsService {
     this.remoteMcpUrl = `${env.API_PUBLIC_URL}/v1/runner/mcp`;
     this.remoteStorageUrl = env.STORAGE_PUBLIC_URL;
     this.approvalTimeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
+  }
+
+  /** A person's own default effort (their account settings), or null. */
+  private async personEffort(userId: string): Promise<string | null> {
+    const rows: Array<{ default_effort: string | null }> = await this.dataSource.query(`SELECT "default_effort" FROM "user_settings" WHERE "user_id" = $1`, [userId]);
+    return rows[0]?.default_effort ?? null;
   }
 
   /**
@@ -478,6 +506,9 @@ export class RunsService {
           ? await this.runnerTargets.requireAgent(runner, agentId)
           : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
+    // Auto is the built-in agent's own (contracts/model-routing.md, "Auto").
+    const askedAuto = isAutoModel(input.model);
+    if (askedAuto && !agent.builtIn) throw invalid(autoOnlyMessage(agent.name));
     // The person's own cloud machine (contracts/agent-runs.md, "Which runs"): checks 1 to 6, in order.
     const machine = isMachineWhere(input.where)
       ? await this.machines.forRun(input.startedBy, input.workspaceId, agent, { routine: !!input.routine, planHelper: input.tree?.plan ?? null })
@@ -510,7 +541,19 @@ export class RunsService {
     };
     // A Mac's or a server's agent uses the model the person's own CLI picks (Claude Code, Codex), and so does a cloud machine's Claude Code.
     const own = mac ?? server ?? machine;
-    const model = machine ? { ...machine.model } : own ? macModelFor(agent.harness) : input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    // Auto (contracts/model-routing.md): the built-in agent's router picks each request's model from
+    // a table built below. Asked for, or the workspace's default when the start names no model.
+    const auto = agent.builtIn && !own && !input.fast && (askedAuto || (!input.model && settings.defaultAuto));
+    // On Auto, the workspace's default model: the table's default, and what every check below goes by.
+    const model = machine
+      ? { ...machine.model }
+      : own
+        ? macModelFor(agent.harness)
+        : input.model && !askedAuto
+          ? { provider: input.model.provider, id: input.model.id }
+          : settings.defaultModel;
+    // Effort: the start's (or its chat's), else the person's own default, else the workspace's, else medium.
+    const effort = resolveEffort(input.effort, input.effort ? null : await this.personEffort(input.startedBy.userId), settings.defaultEffort);
     // A remote runner calls models with its own keys only: never the workspace's, never the deployment's.
     if (runner) await this.runnerTargets.requireModel(runner, input.workspaceId, model, !!agent.personalSignIn);
     // The deployment's included models (contracts/agent-runs.md): for verified people only, and capped (contracts/spend.md).
@@ -535,7 +578,19 @@ export class RunsService {
         : fastModelFor(model, settings.fastModel);
     // A fix run works on the fast model alone (contracts/agent-runs.md, "Fix with agent").
     const runModel = input.fast ? { provider: fast.provider, id: fast.id } : model;
-    const models = fast.id === runModel.id ? [runModel] : [runModel, fast];
+    // Auto's table: the models the workspace can use, at the run's effort (a remote runner's providers only).
+    const routing = auto
+      ? await this.routing.build(input.workspaceId, effort, runModel, {
+          fast,
+          cloud: onCloud,
+          ...(runner ? { serves: servesOf(runner.serves).models } : {}),
+        })
+      : null;
+    // Every model the run may call is priced in every budget that charges it, its routed ones too:
+    // effort raises what a call may cost, and the proxy holds each call at its own model's price.
+    const models = [runModel, fast, ...this.routing.models(routing)].filter(
+      (one, index, all) => all.findIndex((other) => other.provider === one.provider && other.id === one.id) === index,
+    );
     charge.floorCents = await this.ledger.checkStart(input.workspaceId, charge, models, onCloud ? await this.providers.cloudPricesFor() : [], { fundCalls: input.fundCalls });
     return {
       workspaceId: input.workspaceId,
@@ -545,6 +600,8 @@ export class RunsService {
       taskId: input.taskId ?? null,
       agent: { id: agent.id, name: agent.name, harness: agent.harness },
       model: runModel,
+      effort,
+      routing,
       budget,
       mode,
       // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
@@ -1054,21 +1111,21 @@ export class RunsService {
       remote ? this.sessions.remoteRef(run) : this.sessions.refOf(run.sessionId),
     ]);
     // Otterflo Cloud's models: a token for this run from the cloud, and the gateway's address for
-    // its provider (contracts/cloud-services.md, "How a run uses it"). Never the server's key.
-    const runModel: ModelCredentials =
+    // its provider (contracts/cloud-services.md, "How a run uses it"). Never the server's key. On
+    // Auto, the token names every model of the run's table, and the gateway's address for each provider.
+    const cloudToken =
       model.providerId === CLOUD_PROVIDER_ID
-        ? {
-            ...model,
-            ...(await this.providers.cloud
-              .forRun(
-                { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
-                run.model,
-                fastModel,
-                rules.webfetch === 'allowed',
-              )
-              .then(({ apiKey, baseUrl }) => ({ apiKey, baseUrl }))),
-          }
-        : model;
+        ? await this.providers.cloud.forRun(
+            { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
+            run.model,
+            fastModel,
+            rules.webfetch === 'allowed',
+            machineId ? [] : this.routing.models(run.routing),
+          )
+        : null;
+    const runModel: ModelCredentials = cloudToken ? { ...model, apiKey: cloudToken.apiKey, baseUrl: cloudToken.baseUrl } : model;
+    // Auto's table with each provider's key, and the decision model (contracts/model-routing.md, "The routing table").
+    const routing = machineId ? null : await this.routing.contextFor(run, { remote, cloud: cloudToken ? { apiKey: cloudToken.apiKey, baseUrls: cloudToken.baseUrls } : null });
     // The inline workspace map (contracts/workspace-map.md): null when it can't be built, never a failed run.
     const workspaceMap = await this.workspaceMaps.forRun({
       runId: run.id,
@@ -1117,6 +1174,9 @@ export class RunsService {
       attachments: attached,
       history: fullHistory,
       model: { ...runModel, prices },
+      // How hard to work, and on Auto its table (contracts/model-routing.md).
+      effort: run.effort ?? DEFAULT_EFFORT,
+      routing,
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
       // a remote runner's sandbox reaches the public relay path through its runner.
       mcp: { url: remote ? this.remoteMcpUrl : this.sandboxMcpUrl, token, expiresAt },

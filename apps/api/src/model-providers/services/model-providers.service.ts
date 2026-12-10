@@ -24,6 +24,7 @@ import { privateEndpointProblem } from '../lib/private-endpoints.js';
 import { INCLUDED_PROVIDER_ID, type IncludedModels, includedModelsFrom, isIncludedModel } from '../lib/included-models.js';
 import { CLOUD_PROVIDER_ID, type CloudModelList, cloudDefault, cloudFastModel, cloudHas, cloudPrices } from '../lib/cloud-models.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
+import { isAutoModel } from '../lib/routing-catalog.js';
 import { CloudModelsService } from './cloud-models.service.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
@@ -191,7 +192,8 @@ export class ModelProvidersService {
    */
   async defaultModel(workspaceId: string, rows?: ModelProvider[]): Promise<RunModel> {
     const settings = await this.settings.findOneBy({ workspaceId });
-    if (settings?.defaultModel) return settings.defaultModel;
+    // Auto as the default (contracts/model-routing.md) still has a real model under it: the first one below.
+    if (settings?.defaultModel && !isAutoModel(settings.defaultModel)) return settings.defaultModel;
     const list = rows ?? (await this.rows(workspaceId));
     for (const row of list) {
       const first = modelsOf(row)[0];

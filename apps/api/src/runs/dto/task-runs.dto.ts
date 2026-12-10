@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { RunDto } from './runs.dto.js';
+import { EFFORTS, type Effort } from '../lib/effort.js';
 import { AGENT_ID_PATTERN } from '../lib/agents-catalog.js';
 import { CHECK_NAME_MAX } from '../lib/check-fix.js';
 import { BUDGET_LIMITS, RUN_MODES, RUN_WHERE_PATTERN, SANDBOX_KINDS, type RunMode, type RunWhere } from '../lib/run-types.js';
@@ -51,7 +52,10 @@ export class StartTaskRunDto {
   @Matches(AGENT_ID_PATTERN, { message: 'agent must be an agent id such as otterflo' })
   agent: string;
 
-  @ApiPropertyOptional({ type: ModelRefDto, description: "Default: the workspace's default model." })
+  @ApiPropertyOptional({
+    type: ModelRefDto,
+    description: "Default: the workspace's default model. Auto (`{ provider: \"auto\", id: \"auto\" }`) for the built-in agent only (contracts/model-routing.md).",
+  })
   @IsOptional()
   @ValidateNested()
   @Type(() => ModelRefDto)
@@ -85,6 +89,14 @@ export class StartTaskRunDto {
   @IsOptional()
   @IsIn(RUN_MODES)
   mode?: RunMode;
+
+  @ApiPropertyOptional({
+    enum: EFFORTS,
+    description: 'How hard the agent works (contracts/model-routing.md, "Effort"). Default: your default, else the workspace\'s, else medium.',
+  })
+  @IsOptional()
+  @IsIn(EFFORTS)
+  effort?: Effort;
 
   @ApiPropertyOptional({
     type: FixesCheckInputDto,

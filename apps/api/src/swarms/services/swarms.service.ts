@@ -1021,6 +1021,7 @@ export class SwarmsService implements OnModuleInit {
         instruction: item.title,
         agent: item.agent.id,
         model: item.model,
+        effort: lead.run?.effort ?? null,
         // A plan pays nothing in Otterflo's budgets: its run keeps the workspace's default money budget, unspent.
         budget: item.plan ? { maxMinutes: slice.maxMinutes } : slice,
         mode: item.mode,
@@ -1194,7 +1195,15 @@ export class SwarmsService implements OnModuleInit {
         row.taskId,
         row.plan
           ? { agent: row.agent.id, mode: row.mode, budget: { maxMinutes: row.slice.maxMinutes }, where: row.plan.where as never }
-          : { agent: row.agent.id, model: row.model ?? undefined, mode: row.mode, budget: row.slice, where: this.placeWhere(lead, row.where) as never },
+          : {
+              agent: row.agent.id,
+              model: row.model ?? undefined,
+              // A helper works as hard as its lead (contracts/model-routing.md, "Effort").
+              effort: lead.run?.effort,
+              mode: row.mode,
+              budget: row.slice,
+              where: this.placeWhere(lead, row.where) as never,
+            },
         swarm.workspaceId,
         {
           ...(lead.routine ? { routine: lead.routine } : {}),

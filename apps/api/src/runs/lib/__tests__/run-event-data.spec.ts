@@ -9,6 +9,7 @@ import {
   cleanMessageText,
   cleanPerson,
   cleanPlanEntries,
+  cleanRouted,
   cleanStepFinished,
   cleanStepPaths,
   cleanStepStarted,
@@ -116,5 +117,23 @@ describe('run event data', () => {
       note: 'The input was too large to show.',
       inputTruncated: true,
     });
+  });
+});
+
+describe('model.routed', () => {
+  it('keeps the model and a thinking level', () => {
+    expect(cleanRouted({ model: { provider: 'anthropic', id: 'claude-opus-5-5' }, thinking: 'high', extra: 'x' })).toEqual({
+      model: { provider: 'anthropic', id: 'claude-opus-5-5' },
+      thinking: 'high',
+    });
+    expect(cleanRouted({ model: { provider: 'google', id: 'gemini-4-carbon' } })).toEqual({ model: { provider: 'google', id: 'gemini-4-carbon' }, thinking: null });
+    expect(cleanRouted({ model: { provider: 'openai', id: 'gpt-6.2-sol' }, thinking: '<b>max</b>' })!.thinking).toBeNull();
+  });
+
+  it('drops data without a model', () => {
+    expect(cleanRouted({})).toBeNull();
+    expect(cleanRouted({ model: { provider: 'anthropic' } })).toBeNull();
+    expect(cleanRouted({ model: { provider: 'anthropic', id: 'x'.repeat(200) } })).toBeNull();
+    expect(cleanRouted({ model: 'anthropic/claude-opus-5-5' })).toBeNull();
   });
 });

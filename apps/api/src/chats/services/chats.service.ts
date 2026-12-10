@@ -65,6 +65,7 @@ const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] =
   title: chat.title,
   createdBy: chat.createdBy,
   agentId: chat.agentId,
+  effort: chat.effort ?? null,
   createdAt: chat.createdAt,
   updatedAt: chat.updatedAt,
   activeRun,
@@ -476,6 +477,8 @@ export class ChatsService {
             instruction: input.content,
             agent: agentId,
             model: input.agent?.model ?? null,
+            // The message's effort, else the chat's last (contracts/model-routing.md, "Effort"); prepare fills in the defaults.
+            effort: input.agent?.effort ?? locked.effort ?? null,
             // A remote runner for this message's run only (contracts/remote-runners.md).
             where: input.agent?.where ?? null,
             chatId: chat.id,
@@ -488,7 +491,8 @@ export class ChatsService {
         await tx.update(ChatMessage, { id: saved.id }, { runId: run.id });
       }
       // The database clock, like the timestamps it compares with. A named agent becomes the chat's.
-      await tx.update(Chat, { id: chat.id }, { updatedAt: () => 'now()', ...(input.agent ? { agentId: input.agent.id } : {}) });
+      // So does a named effort: the chat's later runs keep it.
+      await tx.update(Chat, { id: chat.id }, { updatedAt: () => 'now()', ...(input.agent ? { agentId: input.agent.id } : {}), ...(input.agent?.effort ? { effort: input.agent.effort } : {}) });
       // A chat its sender archived comes back to their list (contracts/product-api.md, "Pin, archive and delete").
       await tx.query(`UPDATE "chat_marks" SET "archived_at" = NULL WHERE "chat_id" = $1 AND "user_id" = $2 AND "archived_at" IS NOT NULL`, [chat.id, actor.userId]);
       await tx.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1 AND "user_id" = $2 AND "pinned_at" IS NULL AND "archived_at" IS NULL`, [chat.id, actor.userId]);

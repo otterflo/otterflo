@@ -3,6 +3,7 @@ import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, type EntityManager, In, IsNull, LessThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
+import { AUTO_MODEL, autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
 import { AgentSettingsService, type ResolvedAgentSettings } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
@@ -547,14 +548,20 @@ export class RoutinesService implements OnModuleInit {
     if (agent.kind === 'mcp') throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Pick an agent that runs here.`);
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
+    // Auto is the built-in agent's (contracts/model-routing.md, "Auto"); the workspace's Auto default is too.
+    if (input?.model && isAutoModel(input.model) && !agent.builtIn) throw invalid(autoOnlyMessage(agent.name));
     const model = input?.model
       ? { provider: input.model.provider, id: input.model.id }
       : current && current.id === agent.id
         ? current.model
-        : settings.defaultModel;
-    if (runner) await this.runnerTargets.requireModel(runner, workspaceId, model, !!agent.personalSignIn);
+        : settings.defaultAuto && agent.builtIn
+          ? { ...AUTO_MODEL }
+          : settings.defaultModel;
+    // A routine on Auto checks its models at each firing, when its table is built.
+    if (runner && !isAutoModel(model)) await this.runnerTargets.requireModel(runner, workspaceId, model, !!agent.personalSignIn);
     const kept = auto ? { where: 'auto' as const } : runner ? { where: `runner:${runner.id}` as const } : {};
-    return { id: agent.id, name: agent.name, model: { provider: model.provider, id: model.id }, ...kept };
+    const effort = input?.effort !== undefined ? input.effort : current && current.id === agent.id ? (current.effort ?? null) : null;
+    return { id: agent.id, name: agent.name, model: { provider: model.provider, id: model.id }, ...(effort ? { effort } : {}), ...kept };
   }
 
   private modeFor(mode: RunMode, settings: ResolvedAgentSettings): RunMode {
@@ -717,7 +724,13 @@ export class RoutinesService implements OnModuleInit {
           path: project?.path ?? (team ? `/${team.name}` : ''),
         },
         owner: { userId: row.ownerId, name: names.get(row.ownerId) ?? 'Former member' },
-        agent: { id: row.agent.id, name: row.agent.name, model: { provider: row.agent.model.provider, id: row.agent.model.id }, where: row.agent.where ?? null },
+        agent: {
+          id: row.agent.id,
+          name: row.agent.name,
+          model: { provider: row.agent.model.provider, id: row.agent.model.id },
+          effort: row.agent.effort ?? null,
+          where: row.agent.where ?? null,
+        },
         mode: row.mode,
         budget: { maxCostCents: row.budget?.maxCostCents ?? null, maxMinutes: row.budget?.maxMinutes ?? null },
         instruction: row.instruction,

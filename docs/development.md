@@ -156,6 +156,11 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `INCLUDED_PRICE_INPUT_USD_PER_MTOK`, `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` | `0`, `0` | unset. The price of included models the runner's price table doesn't have, in US dollars per million tokens. One without a price doesn't run |
 | `INCLUDED_MONTHLY_CENTS` | unset (`500`) | unset (`500`). Each workspace's included allowance a month, in cents (`contracts/spend.md`, "Included AI") |
 | `INCLUDED_DAILY_CENTS` | unset (`10000`) | unset (`10000`). The whole deployment's included spend a day, in cents |
+| `ROUTER_CLASSIFIER_PROVIDER` | unset | unset. Auto's decision model (`contracts/model-routing.md`, "Classifier"; "Auto's decision model" below): its provider, such as `typesafe` for TypeSafe's Jev. Unset: Auto classifies messages with its own heuristic |
+| `ROUTER_CLASSIFIER_MODEL` | unset | unset. Its model id, such as `jev-latest` |
+| `ROUTER_CLASSIFIER_BASE_URL` | unset | unset. Its API root (the System One protocol answers at `<root>/systemone`). Default for `typesafe`: `https://api.typesafe.ai/v1`; any other provider needs it |
+| `ROUTER_CLASSIFIER_KEY` | unset | unset. Its key. Read from the environment only: never stored, returned or logged; it reaches only a server runner's model proxy, in a run's context, never a sandbox or a remote runner |
+| `ROUTER_CLASSIFIER_CENTS_PER_CALL` | unset | unset. What one classification costs, in US cents; required with the others. Every call counts it against the run's budgets |
 
 ### Storage service (`apps/storage`)
 
@@ -277,6 +282,19 @@ docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -d -T -e SCRIP
 ```
 
 It answers every run the same scripted way, at no cost, and a question in search (the ⌘K palette) with its first source's first sentence, cited (`contracts/search.md`, "Answers"). To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
+
+### Auto's decision model
+
+Auto (`contracts/model-routing.md`) picks a model for each message from the class of work it asks for: quick, writing, analysis, reasoning, design or vision. By default the built-in agent finds the class with its own heuristic (`apps/agent/src/routing/heuristic.ts`), with no model call. A deployment can give it a decision model instead, such as TypeSafe's Jev, which speaks the System One protocol:
+
+```
+ROUTER_CLASSIFIER_PROVIDER=typesafe
+ROUTER_CLASSIFIER_MODEL=jev-latest
+ROUTER_CLASSIFIER_KEY=<the deployment's TypeSafe key>
+ROUTER_CLASSIFIER_CENTS_PER_CALL=<what one call costs, in cents>
+```
+
+Set all four, or none; `ROUTER_CLASSIFIER_BASE_URL` is needed only for another provider (`make up` passes all five through). The key stays in the API's environment and the runner's memory: the run's context carries it to a server runner, whose model proxy adds it to the agent's calls (`POST /systemone`), so the agent only ever holds the run's proxy token. Every call counts `ROUTER_CLASSIFIER_CENTS_PER_CALL` against the run's budgets. A remote runner's runs never get it, and when it fails or answers too slowly the agent falls back to its heuristic.
 
 ### Private model endpoints
 
