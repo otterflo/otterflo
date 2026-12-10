@@ -48,9 +48,13 @@ export interface AutoModelDefinition<M extends RoutedModel = RoutedModel> {
   route(request: RouteRequest<M>, ctx?: { modelRegistry: RouterRegistry<M> }): Promise<Route<M>>;
 }
 
-/** A failed request worth sending to another model: the provider is overloaded or limiting, or the conversation didn't fit. */
+/**
+ * A failed request worth sending to another model: the provider is overloaded or limiting, the
+ * conversation didn't fit, or the model proxy refused the model's endpoint for being on a private
+ * network (an address that changed since the run started: contracts/model-routing.md, "Model proxy").
+ */
 const SWITCH_ON =
-  /overload|over capacity|capacity|rate.?limit|too many requests|\b(429|503|529)\b|context.?(window|length|overflow)|prompt is too long|too many tokens|maximum context|exceeds? the (?:context|max)/i;
+  /overload|over capacity|capacity|rate.?limit|too many requests|\b(429|503|529)\b|context.?(window|length|overflow)|prompt is too long|too many tokens|maximum context|exceeds? the (?:context|max)|on a private network/i;
 
 export function worthSwitching(message: { stopReason?: string; errorMessage?: string } | undefined): boolean {
   return !!message?.errorMessage && SWITCH_ON.test(message.errorMessage);

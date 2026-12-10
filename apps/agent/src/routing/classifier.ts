@@ -44,6 +44,22 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
 }
 
 /**
+ * The answer, or null once `ms` pass: a call that ignores its signal still can't hold the turn past
+ * the limit. The timer goes when the call settles first.
+ */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * The decision model's class for the message, or null. `registry` is Pi's model registry; the
  * decision model is looked up there (`findOfType`), or passed as its provider and id, which is all
  * `classify()` reads of it.
@@ -57,11 +73,11 @@ export async function classifyMessage<M extends RoutedModel>(
 ): Promise<RouteClass | null> {
   if (!registry.classify || classes.length < 2 || !facts.text.trim()) return null;
   const model = registry.findOfType?.('classifier', classifier.provider, classifier.id) ?? { provider: classifier.provider, id: classifier.id };
+  const timeoutMs = options.timeoutMs ?? CLASSIFIER_TIMEOUT_MS;
   try {
-    const result = await registry.classify(model, classifierRequest(facts, classes), {
-      signal: withTimeout(options.signal, options.timeoutMs ?? CLASSIFIER_TIMEOUT_MS),
-    });
-    if (result.stopReason !== 'stop') return null;
+    // The signal asks the call to stop; the race makes sure the router moves on at the limit either way.
+    const result = await within(registry.classify(model, classifierRequest(facts, classes), { signal: withTimeout(options.signal, timeoutMs) }), timeoutMs);
+    if (!result || result.stopReason !== 'stop') return null;
     const answer = result.answers?.work;
     const choice = answer?.choice;
     if (answer?.type !== 'choice' || !choice || !(classes as readonly string[]).includes(choice)) return null;

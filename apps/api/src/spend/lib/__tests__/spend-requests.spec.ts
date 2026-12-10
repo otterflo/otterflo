@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planGrant } from '../budget-math.js';
-import { shownStatus, withAllowances } from '../spend-requests.js';
+import { shownStatus, startModel, withAllowances } from '../spend-requests.js';
 import type { BudgetState } from '../spend-types.js';
 
 const now = new Date('2026-11-23T12:00:00Z');
@@ -45,5 +45,17 @@ describe('withAllowances', () => {
 
   it('leaves every budget as it is without an allowance', () => {
     expect(withAllowances([marketing], new Map())).toEqual([marketing]);
+  });
+});
+
+describe('the model a run starts on again', () => {
+  const sonnet = { provider: 'anthropic', id: 'claude-sonnet-5-5' };
+  it('is Auto for a run on Auto, whose model is only its default (contracts/model-routing.md)', () => {
+    expect(startModel({ model: sonnet, auto: true })).toEqual({ provider: 'auto', id: 'auto' });
+  });
+  it('is the run’s model otherwise, and for a request from before Auto', () => {
+    expect(startModel({ model: sonnet, auto: false })).toEqual(sonnet);
+    expect(startModel({ model: sonnet })).toEqual(sonnet);
+    expect(startModel({ model: sonnet, auto: null })).toEqual(sonnet);
   });
 });

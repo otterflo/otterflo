@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AGENT_KINDS, type AgentKind } from '@otterflo/agent-registry';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, registerDecorator, type ValidationArguments, ValidateIf, ValidateNested } from 'class-validator';
 import { MODEL_PROVIDERS } from '../../model-providers/lib/model-catalog.js';
 import { MODEL_ID_PATTERN } from '../../model-providers/dto/model-providers.dto.js';
 import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
@@ -16,6 +16,20 @@ export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
 /** A model provider, or `auto` for Auto (`{ provider: "auto", id: "auto" }`, contracts/model-routing.md). */
 const MODEL_REF_PROVIDERS = [...MODEL_PROVIDERS, AUTO_MODEL.provider] as const;
 
+/** Auto is `{ provider: "auto", id: "auto" }` only: no other id goes with the provider `auto`. */
+function IsAutoIdForAuto(): PropertyDecorator {
+  return (target, propertyName) =>
+    registerDecorator({
+      name: 'isAutoIdForAuto',
+      target: target.constructor,
+      propertyName: String(propertyName),
+      options: { message: 'id must be auto when provider is auto' },
+      validator: {
+        validate: (value: unknown, args: ValidationArguments) => (args.object as { provider?: unknown }).provider !== AUTO_MODEL.provider || value === AUTO_MODEL.id,
+      },
+    });
+}
+
 export class ModelRefDto {
   @ApiProperty({
     enum: MODEL_REF_PROVIDERS,
@@ -28,6 +42,7 @@ export class ModelRefDto {
   @ApiProperty({ example: 'claude-sonnet-5-5' })
   @IsString()
   @Matches(MODEL_ID_PATTERN, { message: 'id must be a model id such as claude-sonnet-5-5' })
+  @IsAutoIdForAuto()
   id: string;
 }
 

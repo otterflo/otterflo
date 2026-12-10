@@ -5,7 +5,7 @@ import { CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
 import { autoChooses, buildRouting, type RunRouting, routingModels } from '../../model-providers/lib/model-routing.js';
 import { type RouterClassifier, routerClassifierFrom } from '../../model-providers/lib/router-classifier.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
-import { type CustomPrice, hasPrice } from '../../spend/lib/prices.js';
+import { type CustomPrice, hasPrice, PRICED_MODELS } from '../../spend/lib/prices.js';
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import type { Run } from '../entities/run.entity.js';
 import type { Effort } from '../lib/effort.js';
@@ -55,6 +55,18 @@ export class RunRoutingService {
     return (model) => hasPrice(model.provider, model.id, custom);
   }
 
+  /**
+   * Whether the runner can price a run's model: its table, the workspace's own price, the included
+   * models' price, or Otterflo Cloud's for a run on its models. Auto needs it of its default even with
+   * no monthly budget (contracts/model-routing.md, "Spend"): a run whose cost can't be counted holds
+   * nothing for its routed calls.
+   */
+  async priced(workspaceId: string, model: RunModel, onCloud: boolean): Promise<boolean> {
+    if (PRICED_MODELS.has(`${model.provider}/${model.id}`)) return true;
+    const prices = onCloud ? await this.providers.cloudPricesFor(model.provider) : await this.pricesFor(workspaceId, model);
+    return prices.some((price) => price.model === model.id);
+  }
+
   /** Whether Auto has a choice to make here: the workspace can use more than one model the catalog ranks. */
   async offered(workspaceId: string, available?: readonly RunModel[]): Promise<boolean> {
     return autoChooses(available ?? (await this.providers.models(workspaceId)), await this.pricing(workspaceId));
@@ -67,7 +79,10 @@ export class RunRoutingService {
    */
   async build(workspaceId: string, effort: Effort, defaultModel: RunModel, options: { fast: RunModel; cloud: boolean; serves?: readonly string[] }): Promise<RunRouting> {
     const all = await this.providers.models(workspaceId);
-    const available = options.serves ? all.filter((model) => options.serves!.includes(model.provider)) : all;
+    // Only models served as the default is, so one key decision covers the run: an included model's
+    // key never reaches a run whose default isn't included (its checks were the default's).
+    const alike = await this.providers.servedAlike(workspaceId, defaultModel, all);
+    const available = options.serves ? alike.filter((model) => options.serves!.includes(model.provider)) : alike;
     return buildRouting({
       available,
       priced: await this.pricing(workspaceId),
