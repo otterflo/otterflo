@@ -1,9 +1,14 @@
 import type { Run } from '../../runs/entities/run.entity.js';
+import type { PermissionMode } from '../../runs/lib/run-types.js';
 import type { ApprovalDto } from '../dto/approvals.dto.js';
 import type { Approval } from '../entities/approval.entity.js';
 
 /** A card for the API: a run's, with where the run came from, or a local session's, with its agent (`run` null). */
-export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatId' | 'taskId' | 'agent'> | null, requestedForName: string): ApprovalDto {
+export function toApprovalDto(
+  approval: Approval,
+  run: (Pick<Run, 'kind' | 'chatId' | 'taskId' | 'agent'> & { permissionMode?: PermissionMode | null }) | null,
+  requestedForName: string,
+): ApprovalDto {
   return {
     id: approval.id,
     runId: approval.runId,
@@ -19,7 +24,10 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
     decidedAt: approval.decidedAt,
     expiresAt: approval.expiresAt ?? null,
     plugin: approval.plugin ?? null,
-    run: run ? { kind: run.kind, chatId: run.chatId, taskId: run.taskId, agent: { id: run.agent.id, name: run.agent.name } } : null,
+    // Its run's permission mode too: a client leaves Always allow off an Ask run's cards (contracts/agent-runs.md, "Ask").
+    run: run
+      ? { kind: run.kind, chatId: run.chatId, taskId: run.taskId, agent: { id: run.agent.id, name: run.agent.name }, permissionMode: run.permissionMode ?? null }
+      : null,
     agent: run ? null : (approval.agent ?? null),
     // A helper's card is grouped under its lead in the Inbox: ApprovalsService fills it in.
     lead: null,
@@ -34,6 +42,7 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
             steps: approval.card.plan.steps,
             details: approval.card.plan.details ?? null,
             mode: approval.card.mode,
+            permissionMode: approval.card.permissionMode ?? null,
             answer: approval.card.answer ?? null,
           }
         : null,

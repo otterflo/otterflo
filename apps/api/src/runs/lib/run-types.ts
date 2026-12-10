@@ -132,6 +132,20 @@ export const MODE_NAMES: Record<RunMode, string> = {
  */
 export const PLAN_STATUSES = ['planning', 'approved'] as const;
 export type PlanStatus = (typeof PLAN_STATUSES)[number];
+/**
+ * A run's permission mode (contracts/agent-runs.md, "Ask"), on top of its `mode`: `ask`, every tool
+ * that changes something asks for the run; reads keep their rules and Off stays Off. Null: the
+ * mode's rules as they are (Auto, for a chat). Auto is never sent: it is no permission mode.
+ */
+export const PERMISSION_MODES = ['ask'] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+/**
+ * The permission modes a run takes on this server, as clients offer them (`permissionModes` in the
+ * agent settings): Auto, which is sent as none, then each PERMISSION_MODES value. Plan first is
+ * `planFirst`, not one of them.
+ */
+export const SERVER_PERMISSION_MODES = ['auto', ...PERMISSION_MODES] as const;
+export type ServerPermissionMode = (typeof SERVER_PERMISSION_MODES)[number];
 /** The highest mode a workspace allows unless an owner or admin lowers it (`maxRunMode`). */
 export const MAX_RUN_MODE: RunMode = 'full_access';
 

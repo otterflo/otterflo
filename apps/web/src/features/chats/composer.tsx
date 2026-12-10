@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
@@ -16,10 +17,9 @@ import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon, Upload01Icon, UserLock01Icon } from "@otterflo/ui/lib/icons";
+import { ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon, Upload01Icon, UserLock01Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
-import type { AgentEntry } from "@/lib/agents";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
@@ -31,18 +31,22 @@ import { itemTitleOf } from "@/features/files/item-titles";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
-import { AgentMenu, type WhereChoice } from "./agent-menu";
+import { AddMenu } from "./add-menu";
+import { DictationControl } from "./dictation/dictation-control";
+import { insertDictation } from "./dictation/insert-text";
+import { ModeChip, type ModeChoice } from "./mode-chip";
+import { ModelPicker, type EffortChoice } from "./model-picker";
+import type { PickerRow, TriggerLabel } from "./model-list";
+import { FocusChip, useFocusOptions, type FocusChoice } from "./focus-chip";
 import type { DeliveryMode } from "./run-messages";
 import { HELD_TIP, QueueButton, SEND_NOW_TIP } from "./steer-send";
-import type { EffortChoice } from "./effort-menu";
+import { ToolsMenu, type AccessChoice, type MyFilesChoice } from "./tools-menu";
+import { WhereChip, whereShown, type WhereChoice } from "./where-chip";
 import { fitField, onWidthChange } from "./auto-grow";
 import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
-import type { ModelChoice } from "./picker";
-import type { PlanFirstChoice } from "./plan-first";
-import { PlanFirstToggle } from "./plan-first-toggle";
 import type { StopBlock } from "./run-state";
 import {
   admit,
@@ -59,16 +63,21 @@ import {
 import { useChatUploads } from "./use-chat-uploads";
 
 /*
- * The composer (W04, W05; board 05): files ride along as chips (the file in view, and any added
- * with @ or +), the text, then the agent menu and Send. ↵ sends and ⇧↵ adds a line. While an
- * agent runs, Send and Stop sit side by side: a message sent then waits for the run to end.
- * Files from outside ride along too: an image pasted from the clipboard, any files dropped on the
- * box. Each uploads into the chat's own files first (./chat-uploader.ts), never the Files tree, with
- * its own chip, and Send waits for them (contracts/product-api.md, "Pasting and dropping files
+ * The composer (W04, W05; board 05; docs/guide/files-and-chats.md, "The message box"). Above the
+ * box, the context row: the chat's focus (a teamspace or a project) and where its runs go. In the box, files ride along as
+ * chips (the file in view, and any added with @ or +), then the text, then the tools row: +
+ * (upload, or add files from the workspace), Tools (access, Private files), the model picker, and
+ * at the right the mode, the mic and Send. ↵ sends and ⇧↵ adds a line. While an agent runs, Send
+ * and Stop sit side by side: a message sent then steers it, or queues with ⌥↵. Files from outside
+ * ride along too: an image pasted from the clipboard, files dropped on the box or picked with
+ * Upload. Each uploads into the chat's own files first (./chat-uploader.ts), never the Files tree,
+ * with its own chip, and Send waits for them (contracts/product-api.md, "Pasting and dropping files
  * into a message").
  */
 
 const MAX_MENTIONS = 8;
+
+export type { EffortChoice, WhereChoice };
 
 export interface ComposerSubmit {
   content: string;
@@ -77,19 +86,32 @@ export interface ComposerSubmit {
   delivery?: DeliveryMode;
 }
 
+/** The model picker's list and what is picked (./model-picker.tsx). */
+export interface PickerChoice {
+  rows: readonly PickerRow[];
+  picked: string | null;
+  label: TriggerLabel;
+  favorites: readonly string[];
+  onToggleFavorite: (key: string) => void;
+  effort: EffortChoice | null;
+  onPick: (row: PickerRow) => void;
+  onManage: () => void;
+  /** Opened from outside ("Start elsewhere" where there's only one place). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+type DictationState = "idle" | "recording" | "transcribing";
+
 export function Composer({
+  workspaceId,
   activeFile,
-  agents,
-  agent,
-  onAgentChange,
-  models,
-  model,
-  onModelChange,
-  effort = null,
+  picker,
   where,
-  canStartAgent,
-  agentMenuOpen,
-  onAgentMenuOpenChange,
+  whereMenuOpen,
+  onWhereMenuOpenChange,
+  focus = null,
+  access = null,
   running,
   heldForNext = false,
   stopping,
@@ -103,27 +125,23 @@ export function Composer({
   draftKey,
   chatFor = null,
   myFiles = null,
-  planFirst = null,
+  mode = null,
   shared = false,
   restore,
   release,
 }: {
+  workspaceId: string;
   activeFile: ChatPanelFile | null;
-  agents: readonly AgentEntry[];
-  agent: AgentEntry | null;
-  onAgentChange: (agentId: string) => void;
-  models: readonly ModelChoice[];
-  model: ModelChoice | null;
-  onModelChange: (key: string) => void;
-  /** The built-in agent's effort, beside the agent menu (contracts/model-routing.md); null for other agents. */
-  effort?: EffortChoice | null;
-  /** Where the message's run goes (W102), for owners and admins with runners. */
+  picker: PickerChoice;
+  /** Where the message's run goes (W102), for owners and admins with runners: the Where chip. */
   where?: WhereChoice | null;
-  /** Whether an agent can start: on this server, or on one of the person's runners. */
-  canStartAgent?: (agent: AgentEntry) => boolean;
-  /** The agent menu, opened from outside ("Start elsewhere" on a run its runner ended, W103). */
-  agentMenuOpen?: boolean;
-  onAgentMenuOpenChange?: (open: boolean) => void;
+  /** The Where menu, opened from outside ("Start elsewhere" on a run its runner ended, W103). */
+  whereMenuOpen?: boolean;
+  onWhereMenuOpenChange?: (open: boolean) => void;
+  /** The chat's focus, a teamspace or a project (./focus-chip.tsx); null where the server has no chat focus. */
+  focus?: FocusChoice | null;
+  /** Who can see the chat, in the Tools menu (./tools-menu.tsx). */
+  access?: AccessChoice | null;
   /** An agent is at work in this chat: Stop shows next to Send. */
   running: boolean;
   /**
@@ -153,10 +171,10 @@ export function Composer({
    * yet. Without it, files can't be pasted or dropped here.
    */
   chatFor?: (() => Promise<string>) | null;
-  /** "Use My files" for this chat's runs (contracts/product-api.md, "Runs and My files"), in the agent menu. */
-  myFiles?: { on: boolean; onChange: (on: boolean) => void } | null;
-  /** "Plan first" for this chat's runs (./plan-first.ts): beside the agent menu, hidden while sending is off. */
-  planFirst?: PlanFirstChoice | null;
+  /** "Use Private files" for this chat's runs (contracts/product-api.md, "Runs and My files"), in the Tools menu. */
+  myFiles?: MyFilesChoice | null;
+  /** The run's mode (./mode.ts): Auto, Ask or Plan first; hidden while sending is off. */
+  mode?: ModeChoice | null;
   /** The chat is shared with others: what a run finds in My files is hidden from them, and the composer says so. */
   shared?: boolean;
   /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
@@ -174,14 +192,21 @@ export function Composer({
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionClosedAt, setMentionClosedAt] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
+  const [dictation, setDictation] = useState<DictationState>("idle");
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const listId = `mentions-${useId().replace(/:/g, "")}`;
   const stopReasonId = `${listId}-stop`;
+  const platform = useKbdPlatform();
   const tree = useTreeState();
   const { workspace } = useActiveWorkspace();
   const { uploads, add: addUploads, remove: removeUpload, clear: clearUploads } = useChatUploads(draftKey, chatFor);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // The Focus chip hides where the server has no projects list (404), and the row with it when Where hides too.
+  const focusOptions = useFocusOptions(workspaceId, Boolean(focus));
+  const showsFocus = Boolean(focus) && !focusOptions.missing;
+  const showsWhere = whereShown(where) !== null;
 
   // Another chat: a fresh composer.
   const [loadedKey, setLoadedKey] = useState(draftKey);
@@ -295,12 +320,24 @@ export function Composer({
   /** Files can be pasted and dropped: there's a chat (or one can be made) to hold them. */
   const takesFiles = !disabled && chatFor !== null;
 
-  /** Pasted or dropped files: as many as the message has room for, each uploading at once. */
+  /** Pasted, dropped or picked files: as many as the message has room for, each uploading at once. */
   const addFiles = (files: readonly File[], folders = 0) => {
     if (!takesFiles) return;
     const { taken, refused } = admit(MAX_ATTACHMENTS - attachments.length - uploads.length, files);
     setNote(refusalNote(refused, folders));
     addUploads(taken);
+  };
+
+  /** Upload files (the + menu, ⌘U): the computer's file picker, then the same path as a drop. */
+  const openUpload = () => {
+    if (takesFiles) fileInput.current?.click();
+  };
+  const onPicked = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    // The same files can be picked again later.
+    event.target.value = "";
+    addFiles(files);
+    textarea.current?.focus();
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -358,9 +395,12 @@ export function Composer({
     },
   };
 
+  // While the mic listens or its words are on their way, Send waits for them.
+  const dictating = dictation !== "idle";
+
   const send = async (delivery?: DeliveryMode) => {
     const content = text.trim();
-    if (!content || sending || disabled || uploading) return;
+    if (!content || sending || disabled || uploading || dictating) return;
     const kept = { text, picked, dismissed };
     setSending(true);
     setText("");
@@ -383,7 +423,7 @@ export function Composer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention), running });
+    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention), running, platform });
     if (!action) return;
     event.preventDefault();
     switch (action) {
@@ -392,6 +432,9 @@ export function Composer({
         break;
       case "queue":
         void send("follow_up");
+        break;
+      case "upload":
+        openUpload();
         break;
       case "mention-next":
         setMentionIndex((index) => (matches.length ? (index + 1) % matches.length : 0));
@@ -428,7 +471,21 @@ export function Composer({
     });
   };
 
-  const canSend = text.trim() !== "" && !sending && !disabled && !uploading;
+  /** Dictation's words go in at the caret, and the caret after them. */
+  const insertSpoken = (spoken: string) => {
+    const element = textarea.current;
+    const at = element?.selectionStart ?? text.length;
+    const next = insertDictation(text, at, element?.selectionEnd ?? at, spoken);
+    setText(next.value);
+    requestAnimationFrame(() => {
+      if (!element) return;
+      element.focus();
+      element.setSelectionRange(next.caret, next.caret);
+      setCaret(next.caret);
+    });
+  };
+
+  const canSend = text.trim() !== "" && !sending && !disabled && !uploading && !dictating;
   const chips: ReactNode[] = attachments.map((nodeId) => {
     const node = getNode(tree, nodeId);
     // By what it is, as its tab says: a project.md its project, a MEMORY.md "Fernway memory" (features/files/item-titles.ts).
@@ -473,143 +530,143 @@ export function Composer({
     textarea.current?.focus();
   }} />);
 
+  const sendTip = dictating
+    ? "Sends once your words are in"
+    : uploading
+      ? "Sends once the files are uploaded"
+      : running
+        ? heldForNext
+          ? HELD_TIP
+          : SEND_NOW_TIP
+        : "Send";
+
   return (
-    <div
-      {...dragProps}
-      className={cn(
-        "relative flex flex-col rounded-xl border border-border bg-background focus-within:border-border-focus",
-        dragging && "border-primary bg-primary/5",
-      )}
-    >
-      {dragging ? (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-xl text-sm font-medium text-primary"
-        >
-          <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.75} className="size-4" />
-          Drop files to attach
+    <div className="@container/composer flex flex-col gap-1">
+      {/* The context row: the chat's focus and where its runs go. */}
+      {(showsFocus || showsWhere) && !disabled ? (
+        <div className="flex min-w-0 items-center gap-0.5">
+          {showsFocus && focus ? <FocusChip workspaceId={workspaceId} choice={focus} returnFocus={textarea} /> : null}
+          <WhereChip where={where} open={whereMenuOpen} onOpenChange={onWhereMenuOpenChange} returnFocus={textarea} />
         </div>
       ) : null}
-      {mention ? (
-        <MentionList
-          listId={listId}
-          matches={matches}
-          query={mention.query}
-          activeIndex={mentionIndex}
-          loaded={tree.loaded}
-          onPick={pick}
-          folderOf={(entry) =>
-            ancestorsOf(tree, entry.node.id)
-              .map((ancestor) => ancestor.name)
-              .join(" / ")
-          }
-        />
-      ) : null}
-      {chips.length > 0 ? <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">{chips}</div> : null}
-      {note ? (
-        <p role="status" className="px-3 pt-1.5 text-xs text-muted-foreground">
-          {note}
-        </p>
-      ) : null}
-      {myFilesNote ? (
-        <p role="note" className="flex items-center gap-1.5 px-3 pt-1.5 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          {myFilesNote}
-        </p>
-      ) : null}
-      <textarea
-        ref={textarea}
-        aria-label="Message"
-        rows={1}
-        value={text}
-        disabled={disabled}
-        placeholder={disabled ? (disabledReason ?? placeholder) : placeholder}
-        onChange={(event) => {
-          setText(event.target.value);
-          setCaret(event.target.selectionStart ?? event.target.value.length);
-          if (mentionClosedAt !== null && !mentionAt(event.target.value, event.target.selectionStart ?? 0)) setMentionClosedAt(null);
-        }}
-        onKeyDown={onKeyDown}
-        onPaste={onPaste}
-        onKeyUp={syncCaret}
-        onClick={syncCaret}
-        onSelect={syncCaret}
-        onBlur={() => setMentionClosedAt(mention?.start ?? null)}
-        onFocus={() => setMentionClosedAt(null)}
-        // The @ list is a combobox popup: focus stays here, the highlighted file is the active descendant.
-        {...comboboxFieldProps(listId, Boolean(mention), mentionIndex, matches.length)}
-        className="max-h-[200px] min-h-10 resize-none bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
-      />
-      <div className="flex items-center gap-1 px-1 pb-1">
-        <Tooltip>
-          <TooltipTrigger
-            render={<Button variant="ghost" size="icon" aria-label="Add files" disabled={disabled} onClick={startMention} />}
+      <div
+        {...dragProps}
+        className={cn(
+          "relative flex flex-col rounded-xl border border-border bg-background focus-within:border-border-focus",
+          dragging && "border-primary bg-primary/5",
+        )}
+      >
+        {dragging ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-xl text-sm font-medium text-primary"
           >
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
-          </TooltipTrigger>
-          <TooltipContent>Add files</TooltipContent>
-        </Tooltip>
-        <span className="flex-1" />
-        {myFiles?.on ? (
+            <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.75} className="size-4" />
+            Drop files to attach
+          </div>
+        ) : null}
+        {mention ? (
+          <MentionList
+            listId={listId}
+            matches={matches}
+            query={mention.query}
+            activeIndex={mentionIndex}
+            loaded={tree.loaded}
+            onPick={pick}
+            folderOf={(entry) =>
+              ancestorsOf(tree, entry.node.id)
+                .map((ancestor) => ancestor.name)
+                .join(" / ")
+            }
+          />
+        ) : null}
+        {chips.length > 0 ? <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">{chips}</div> : null}
+        {note ? (
+          <p role="status" className="px-3 pt-1.5 text-xs text-muted-foreground">
+            {note}
+          </p>
+        ) : null}
+        {myFilesNote ? (
+          <p role="note" className="flex items-center gap-1.5 px-3 pt-1.5 text-xs text-muted-foreground">
+            <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+            {myFilesNote}
+          </p>
+        ) : null}
+        {dictating ? (
+          <p role="status" className="px-3 pt-1.5 text-xs text-muted-foreground">
+            {dictation === "recording" ? "Listening. Click the mic again to stop, or press Esc to cancel." : "Turning your words into text"}
+          </p>
+        ) : null}
+        <textarea
+          ref={textarea}
+          aria-label="Message"
+          rows={1}
+          value={text}
+          disabled={disabled}
+          placeholder={disabled ? (disabledReason ?? placeholder) : placeholder}
+          onChange={(event) => {
+            setText(event.target.value);
+            setCaret(event.target.selectionStart ?? event.target.value.length);
+            if (mentionClosedAt !== null && !mentionAt(event.target.value, event.target.selectionStart ?? 0)) setMentionClosedAt(null);
+          }}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          onKeyUp={syncCaret}
+          onClick={syncCaret}
+          onSelect={syncCaret}
+          onBlur={() => setMentionClosedAt(mention?.start ?? null)}
+          onFocus={() => setMentionClosedAt(null)}
+          // The @ list is a combobox popup: focus stays here, the highlighted file is the active descendant.
+          {...comboboxFieldProps(listId, Boolean(mention), mentionIndex, matches.length)}
+          className="max-h-[200px] min-h-10 resize-none bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+        />
+        <input ref={fileInput} type="file" multiple hidden tabIndex={-1} aria-hidden onChange={onPicked} />
+        <div className="flex min-w-0 items-center gap-0.5 px-1 pb-1">
+          <AddMenu
+            disabled={disabled}
+            onUpload={openUpload}
+            uploadOff={takesFiles ? null : "Files can't be added here"}
+            onAddFiles={startMention}
+            returnFocus={textarea}
+          />
+          <ToolsMenu access={access} myFiles={myFiles} disabled={disabled} returnFocus={textarea} />
+          <ModelPicker {...picker} disabled={disabled} returnFocus={textarea} />
+          <span className="min-w-1 flex-1" />
+          {mode && !disabled ? <ModeChip choice={mode} returnFocus={textarea} /> : null}
+          {/* The mic (stream C's DictationControl): its words go in at the caret. */}
+          <DictationControl onText={insertSpoken} disabled={disabled || sending} onStateChange={setDictation} />
+          {running ? (
+            <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
+          ) : null}
+          {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
+          {running && !heldForNext ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button variant="ghost" size="sm" className="gap-1 px-1.5 text-xs text-muted-foreground" aria-label="Stop using Private files" onClick={() => myFiles.onChange(false)} />
+                <Button
+                  aria-label={running && !heldForNext ? "Send now" : "Send"}
+                  aria-keyshortcuts="Enter"
+                  variant={running ? "outline" : "default"}
+                  disabled={!canSend}
+                  onClick={() => void send()}
+                  className="pl-2.25"
+                />
               }
             >
-              <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} data-icon="inline-start" />
-              Private
-              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+              <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+              {/* ↵ belongs to the text field (it sends from there), so the chip is only a hint. */}
+              <Kbd aria-hidden variant={running ? "quiet" : "inverse"} size="sm">
+                ↵
+              </Kbd>
             </TooltipTrigger>
-            <TooltipContent>The agent can read your own files. Click to stop.</TooltipContent>
+            <TooltipContent>{sendTip}</TooltipContent>
           </Tooltip>
-        ) : null}
-        {planFirst && !disabled ? <PlanFirstToggle choice={planFirst} /> : null}
-        <AgentMenu
-          agents={agents}
-          agent={agent}
-          onAgentChange={onAgentChange}
-          models={models}
-          model={model}
-          onModelChange={onModelChange}
-          where={where}
-          canStart={canStartAgent}
-          open={agentMenuOpen}
-          onOpenChange={onAgentMenuOpenChange}
-          disabled={disabled}
-          myFiles={myFiles}
-          effort={effort}
-        />
-        {running ? (
-          <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
-        ) : null}
-        {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
-        {running && !heldForNext ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                aria-label={running && !heldForNext ? "Send now" : "Send"}
-                aria-keyshortcuts="Enter"
-                variant={running ? "outline" : "default"}
-                disabled={!canSend}
-                onClick={() => void send()}
-                className="pl-2.25"
-              />
-            }
-          >
-            <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-            {/* ↵ belongs to the text field (it sends from there), so the chip is only a hint. */}
-            <Kbd aria-hidden variant={running ? "quiet" : "inverse"} size="sm">
-              ↵
-            </Kbd>
-          </TooltipTrigger>
-          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? (heldForNext ? HELD_TIP : SEND_NOW_TIP) : "Send"}</TooltipContent>
-        </Tooltip>
+        </div>
       </div>
     </div>
   );
 }
+
 
 /**
  * A pasted or dropped file in the composer: a thumbnail for an image, its upload's progress, and

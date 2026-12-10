@@ -1,5 +1,5 @@
 {
-  "about": "Shared cases for what a model call costs and how a provider's usage is read. The model proxy crate's tests (crates/otterflo-model-proxy/src/prices.rs and usage.rs) and the API's (apps/api/src/spend/lib/__tests__/model-rates.spec.ts and apps/api/src/search-answers/lib/__tests__/model-stream.spec.ts) both run them, so the two languages can't price or count a call differently. They price with prices.json as it is: a case names the rates it expects, so a price change in prices.json changes its cases too. Change the arithmetic on both sides, and these cases with it.",
+  "about": "Shared cases for what a model call costs, how a provider's usage is read, and what a transcription costs (`transcription`: a recording's seconds at the model's price a minute, unrounded). The model proxy crate's tests (crates/otterflo-model-proxy/src/prices.rs and usage.rs) and the API's (apps/api/src/spend/lib/__tests__/model-rates.spec.ts, apps/api/src/search-answers/lib/__tests__/model-stream.spec.ts and, for `transcription`, apps/api/src/dictation/lib/__tests__/transcription.spec.ts) both run them, so the two languages can't price or count a call differently. They price with prices.json as it is: a case names the rates it expects, so a price change in prices.json changes its cases too. Change the arithmetic on both sides, and these cases with it.",
   "prices": [
     {
       "name": "Sonnet: input and output at the table's rates",
@@ -536,5 +536,20 @@
       "usage": { "inputTokens": 500, "outputTokens": 60, "cachedInputTokens": 100, "cacheWriteTokens": 0, "cacheWrite1hTokens": 0, "webSearches": 0 },
       "complete": true
     }
+  ],
+  "transcription": [
+    { "name": "gpt-transcribe: 37.5 seconds of audio at $0.0045 a minute", "provider": "openai", "model": "gpt-transcribe", "seconds": 37.5, "dollarsPerMinute": 0.0045, "cents": 0.28125 },
+    { "name": "gpt-transcribe: ten minutes, dictation's longest recording and so its worst case", "provider": "openai", "model": "gpt-transcribe", "seconds": 600, "dollarsPerMinute": 0.0045, "cents": 4.5 },
+    { "name": "gpt-transcribe: a recording the provider counted as no audio costs nothing", "provider": "openai", "model": "gpt-transcribe", "seconds": 0, "dollarsPerMinute": 0.0045, "cents": 0 },
+    { "name": "ElevenLabs Scribe v3: 37.5 seconds at $0.20 an hour", "provider": "elevenlabs", "model": "scribe_v3", "seconds": 37.5, "dollarsPerMinute": 0.0033333333333333335, "cents": 0.20833333333333334 },
+    { "name": "ElevenLabs Scribe v3: ten minutes", "provider": "elevenlabs", "model": "scribe_v3", "seconds": 600, "dollarsPerMinute": 0.0033333333333333335, "cents": 3.3333333333333335 },
+    { "name": "AssemblyAI-STT-3.7: 37.5 seconds at $0.21 an hour", "provider": "assemblyai", "model": "assemblyai-stt-3-7", "seconds": 37.5, "dollarsPerMinute": 0.0035, "cents": 0.21875 },
+    { "name": "AssemblyAI-STT-3.7: ten minutes", "provider": "assemblyai", "model": "assemblyai-stt-3-7", "seconds": 600, "dollarsPerMinute": 0.0035, "cents": 3.5 },
+    { "name": "AssemblyAI Universal-2: 37.5 seconds at $0.15 an hour", "provider": "assemblyai", "model": "universal-2", "seconds": 37.5, "dollarsPerMinute": 0.0025, "cents": 0.15625 },
+    { "name": "AssemblyAI Universal-2: ten minutes", "provider": "assemblyai", "model": "universal-2", "seconds": 600, "dollarsPerMinute": 0.0025, "cents": 2.5 },
+    { "name": "Deepgram Nova-3: 37.5 seconds at $0.0043 a minute", "provider": "deepgram", "model": "nova-3", "seconds": 37.5, "dollarsPerMinute": 0.0043, "cents": 0.26875 },
+    { "name": "Deepgram Nova-3: ten minutes", "provider": "deepgram", "model": "nova-3", "seconds": 600, "dollarsPerMinute": 0.0043, "cents": 4.3 },
+    { "name": "gpt-4o-mini-transcribe is deprecated, so the table has no price for it", "provider": "openai", "model": "gpt-4o-mini-transcribe", "seconds": 60, "dollarsPerMinute": null, "cents": null },
+    { "name": "A text model is no transcription model", "provider": "openai", "model": "gpt-6-luna", "seconds": 60, "dollarsPerMinute": null, "cents": null }
   ]
 }

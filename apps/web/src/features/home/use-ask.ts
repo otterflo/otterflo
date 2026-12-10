@@ -6,6 +6,7 @@ import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { chatsApi } from "@/features/chats/api";
+import { knowsChatFocus, type ChatWithFocus } from "@/features/chats/focus-api";
 import { sendInNewChat } from "@/features/chats/new-chat-text";
 import { titleFromMessage } from "@/features/chats/timeline";
 import { useFileActions } from "@/features/files/use-file-actions";
@@ -16,7 +17,8 @@ import { useLayoutState } from "@/shell/layout-store";
 /*
  * What the ask box sends: a new chat whose first message is the person's words, through the chat
  * panel's own start (features/chats/new-chat-text.ts: the agent, model and place it would pick for
- * a message typed there). A teamspace's scope attaches its folder, so the agent works there; files
+ * a message typed there). A teamspace's scope attaches its folder, so the agent works there, and on
+ * a server with chat focus the chat is focused on that teamspace (its Focus chip shows it); files
  * picked with + are uploaded to the person's Private folder first and attached too. The chat is
  * made first, named from the words, and opens in Home's center (`/w/{ws}?chat=`), so the person
  * stays in Home: a file opened from it opens in the panel beside it (the founder's rule,
@@ -71,8 +73,10 @@ export function useAsk(uploadFolderId: string | null): AskState {
       const words = text.trim();
       if (!words || uploading || starting) return;
       setStarting(true);
+      // The scope's teamspace becomes the chat's focus where the server knows chat focus (its chats carry `focus`).
+      const focusId = folderId && knowsChatFocus(queryClient.getQueryData<ChatWithFocus[]>(queryKeys.chats(workspace.id))) ? folderId : null;
       chatsApi
-        .createChat(workspace.id, titleFromMessage(words))
+        .createChat(workspace.id, titleFromMessage(words), focusId ? { focusId } : {})
         .then((chat) => {
           sendInNewChat({ chatId: chat.id, text: words, attachments: askAttachments(folderId, files) });
           setText("");

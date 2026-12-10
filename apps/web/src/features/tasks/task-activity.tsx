@@ -431,7 +431,7 @@ function RunItem({
         isTaskDecision(approval) ? (
           <TaskDecisionCard key={approval.id} approval={approval} agent={run.agent} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
         ) : (
-          <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
+          <ApprovalCard key={approval.id} approval={approval} run={run} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
         );
       })}
       {latest ? <TaskRunGithub workspaceId={workspaceId} taskId={taskId} run={run} live={live} now={now} /> : null}

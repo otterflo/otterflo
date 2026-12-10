@@ -35,7 +35,7 @@ export class CommentRunsService {
   async start(actor: Actor, workspaceId: string, agentId: string, prompt: CommentPromptInput): Promise<string | null> {
     let chatId: string | null = null;
     try {
-      chatId = (await this.chats.create(actor, workspaceId, commentChatTitle(prompt.path))).id;
+      chatId = (await this.chats.create(actor, workspaceId, { title: commentChatTitle(prompt.path) })).id;
       await this.chats.postMessage(actor, chatId, { content: commentPrompt(prompt), agent: { id: agentId } });
     } catch (error) {
       this.logger.warn(`The run asked for in a comment on ${prompt.path} didn't start: ${error instanceof Error ? error.message : String(error)}`);

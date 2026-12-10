@@ -114,6 +114,7 @@ check_value "$work/app.entitlements" com.apple.developer.team-identifier "$team"
 check_value "$work/app.entitlements" com.apple.security.application-groups "Array{$group}"
 check_value "$work/app.entitlements" keychain-access-groups "Array{$group}"
 check_value "$work/app.entitlements" com.apple.security.automation.apple-events true
+check_value "$work/app.entitlements" com.apple.security.device.audio-input true
 check_value "$work/drive.entitlements" com.apple.application-identifier "$team.com.otterflo.desktop.drive"
 check_value "$work/drive.entitlements" com.apple.developer.team-identifier "$team"
 check_value "$work/drive.entitlements" com.apple.security.app-sandbox true

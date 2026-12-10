@@ -606,7 +606,7 @@ function ExpandedApproval({
                 <Button variant="ghost" shortcut={APPROVAL_SHORTCUTS.deny} disabled={busy} onClick={() => onDenyingChange(true)}>
                   Deny
                 </Button>
-                {offersAlwaysAllow(approval) ? (
+                {offersAlwaysAllow(approval, approval.run) ? (
                   <Button
                     variant="outline"
                     shortcut={APPROVAL_SHORTCUTS.always_allow}

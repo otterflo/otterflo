@@ -9,6 +9,8 @@ import type { Effort } from "@/lib/effort";
 import { api } from "@/lib/api";
 import { membersQuery, queryKeys, teamsQuery } from "@/lib/api/queries";
 import { isApiError } from "@/lib/http/errors";
+import { dictationQuery } from "@/features/chats/dictation/api";
+import { readDictationEngines, type DictationEngines, type SpeechProviderKind } from "./dictation-engines";
 import type {
   CreateInvitationInput,
   Invitation,
@@ -113,7 +115,8 @@ export interface CloudModels {
 }
 
 export interface AddProviderInput {
-  provider: ModelProviderKind;
+  /** A model provider, or a speech provider (dictation only: a key, an optional base URL, no models). */
+  provider: ModelProviderKind | SpeechProviderKind;
   apiKey?: string;
   baseUrl?: string;
   label?: string;
@@ -146,6 +149,8 @@ export interface AgentSettings {
   agentPosts?: boolean;
   /** The largest `maxCostCents` a run may start with, by role, in cents (contracts/spend.md). */
   runBudgetCaps?: Record<"member" | "admin" | "owner", number>;
+  /** The permission modes a message may name besides Auto (contracts/agent-runs.md, "Permission mode"); older servers leave it out. */
+  permissionModes?: string[];
 }
 
 export type AgentSettingsInput = Partial<{
@@ -210,6 +215,7 @@ export const settingsKeys = {
   agentSettings: (workspaceId: string) => ["workspaces", workspaceId, "agent-settings"] as const,
   toolRules: (workspaceId: string) => ["workspaces", workspaceId, "tool-rules"] as const,
   agents: (workspaceId: string) => ["workspaces", workspaceId, "agents"] as const,
+  dictationEngines: (workspaceId: string) => ["workspaces", workspaceId, "dictation", "engines"] as const,
 };
 
 const asSettingsMembers = (members: Member[]) => members as SettingsMember[];
@@ -257,6 +263,13 @@ export const toolRulesQuery = (workspaceId: string) =>
   queryOptions({
     queryKey: settingsKeys.toolRules(workspaceId),
     queryFn: () => api.request<ToolRules>("GET", `${ws(workspaceId)}/tool-rules`),
+  });
+
+/** The engines that transcribe dictation here, the pick and what transcribes now (contracts/product-api.md, "Dictation"). */
+export const dictationEnginesQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.dictationEngines(workspaceId),
+    queryFn: async () => readDictationEngines(await api.request<unknown>("GET", `${ws(workspaceId)}/dictation/engines`)),
   });
 
 /** Every agent Otterflo knows, and whether this workspace runs it (contracts/agent-runs.md, "Agents list"). */
@@ -408,13 +421,25 @@ export function useRevokeApiKey(workspaceId: string) {
   });
 }
 
+/**
+ * A provider was added or removed: dictation's engines may have changed too (an OpenAI key, a
+ * speech provider), and with them whether the composer's microphone transcribes on the server.
+ */
+export function invalidateDictation(queryClient: QueryClient, workspaceId: string) {
+  void queryClient.invalidateQueries({ queryKey: settingsKeys.dictationEngines(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: dictationQuery(workspaceId).queryKey });
+}
+
 export function useAddProvider(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     onError: (error) => refreshRoleOnForbidden(queryClient, error),
     mutationFn: (input: AddProviderInput) =>
       api.request<ModelProvider>("POST", `${ws(workspaceId)}/model-providers`, input),
-    onSuccess: () => invalidateAgentModels(queryClient, workspaceId),
+    onSuccess: () => {
+      invalidateAgentModels(queryClient, workspaceId);
+      invalidateDictation(queryClient, workspaceId);
+    },
   });
 }
 
@@ -424,7 +449,24 @@ export function useRemoveProvider(workspaceId: string) {
     onError: (error) => refreshRoleOnForbidden(queryClient, error),
     mutationFn: (providerId: string) =>
       api.request<void>("DELETE", `${ws(workspaceId)}/model-providers/${encodeURIComponent(providerId)}`),
-    onSuccess: () => invalidateAgentModels(queryClient, workspaceId),
+    onSuccess: () => {
+      invalidateAgentModels(queryClient, workspaceId);
+      invalidateDictation(queryClient, workspaceId);
+    },
+  });
+}
+
+/** Picks the engine that transcribes first, or none (`null`) for the first in order. Owners and admins. */
+export function useSetDictationEngine(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: async (engine: string | null) =>
+      readDictationEngines(await api.request<unknown>("PUT", `${ws(workspaceId)}/dictation/engine`, { engine })),
+    onSuccess: (engines: DictationEngines) => {
+      queryClient.setQueryData(settingsKeys.dictationEngines(workspaceId), engines);
+      invalidateDictation(queryClient, workspaceId);
+    },
   });
 }
 

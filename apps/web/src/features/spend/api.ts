@@ -128,6 +128,11 @@ export interface Usage {
   answers: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
   /** Images agents made (generate_image, contracts/spend.md, "Images"): in the total, never in runs. Older servers leave it out. */
   images?: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
+  /**
+   * Dictation's transcriptions this month (contracts/spend.md, "Dictation"): in the total and `byPerson`, never in
+   * runs. `seconds` of audio. Older servers leave it out.
+   */
+  dictation?: { count: number; costCents: number; heldCents: number; seconds: number };
 }
 
 export interface ModelPrice {
@@ -268,7 +273,15 @@ export function parseUsage(value: unknown): Usage {
     }),
     included: parseIncluded(data.included),
     answers: parseAnswers(data.answers),
+    ...(obj(data.images) ? { images: parseAnswers(data.images) } : {}),
+    ...(obj(data.dictation) ? { dictation: parseDictation(data.dictation) } : {}),
   };
+}
+
+/** Dictation's month (contracts/spend.md, "Dictation"). */
+function parseDictation(value: unknown): NonNullable<Usage["dictation"]> {
+  const data = obj(value) ?? {};
+  return { count: num(data.count), costCents: num(data.costCents), heldCents: num(data.heldCents), seconds: num(data.seconds) };
 }
 
 /** Search answers' month (contracts/spend.md, "Search answers"); none from an API from before them. */

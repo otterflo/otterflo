@@ -17,7 +17,7 @@ import { latestRunId, titleFromMessage } from "./timeline";
 
 /** The chat endpoints sending uses; tests pass fakes. */
 export interface SendApi {
-  createChat(workspaceId: string, title?: string): Promise<Chat>;
+  createChat(workspaceId: string, title?: string, options?: { focusId?: string | null }): Promise<Chat>;
   postMessage(chatId: string, input: PostMessageInput): Promise<Message>;
   listChats(workspaceId: string): Promise<Chat[]>;
   listMessages(chatId: string): Promise<Message[]>;
@@ -33,6 +33,8 @@ export interface SendContext {
   agentName: string;
   /** Default: the app's chat endpoints. */
   api?: SendApi;
+  /** The focus (a teamspace's or a project's folder) a chat made here starts with (./focus-api.ts); left out for none. */
+  focusId?: string | null;
 }
 
 export type SendInput = PostMessageInput & { agent: NonNullable<PostMessageInput["agent"]> };
@@ -52,7 +54,8 @@ export async function postChatMessage(
   const api = context.api ?? chatsApi;
   let id = chatId;
   if (!id) {
-    const chat = await api.createChat(workspaceId, titleFromMessage(input.content));
+    const title = titleFromMessage(input.content);
+    const chat = await (context.focusId ? api.createChat(workspaceId, title, { focusId: context.focusId }) : api.createChat(workspaceId, title));
     id = chat.id;
     queryClient.setQueryData<Chat>(queryKeys.chat(chat.id), chat);
     updateNewestMessages(queryClient, chat.id, () => []);

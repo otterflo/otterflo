@@ -43,7 +43,10 @@ export type ErrorCode =
   // Memory (contracts/memory.md, "REST"): a file with no room for another fact, and a fact Otterflo never stores.
   | 'memory_full' | 'memory_refused'
   // Skills (contracts/skills.md, "REST"): a use of a skill the scan holds, and a skill past its limits.
-  | 'skill_held' | 'skill_too_large';
+  | 'skill_held' | 'skill_too_large'
+  // Dictation (contracts/product-api.md, "Dictation"): a recording too long or too large, nothing to transcribe it with now,
+  // an empty transcript, and a provider that couldn't transcribe it.
+  | 'too_large' | 'dictation_unavailable' | 'nothing_heard' | 'transcription_failed';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
 export class AppError extends HttpException {

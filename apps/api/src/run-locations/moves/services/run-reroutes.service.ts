@@ -175,6 +175,8 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
       mode: run.mode,
       // Placed again as it started: a run that plans first is refused where plan first can't run.
       planFirst: run.planStatus === 'planning',
+      // Ask stays with the run's row; named here so the check is the start's own.
+      permissionMode: run.permissionMode,
       where,
       routine: run.routineId && run.firingId ? { routineId: run.routineId, firingId: run.firingId } : null,
       fixesCheck: run.fixesCheck,

@@ -42,6 +42,8 @@ export interface PostOptions {
   allowPrivate: boolean;
   /** Until the response's headers arrive. */
   headersTimeoutMs?: number;
+  /** POST unless said (dictation's engines also read and delete with GET and DELETE). */
+  method?: 'POST' | 'GET' | 'DELETE';
 }
 
 const ERROR_BODY_BYTES = 64 * 1024;
@@ -64,6 +66,11 @@ function publicLookup(hostname: string, options: { all?: boolean }, callback: Lo
 
 /** POSTs `body` to `url` and answers once the response's headers arrive. */
 export function postStream(url: string, headers: Record<string, string>, body: string, options: PostOptions): Promise<StreamedResponse> {
+  return postBody(url, headers, body, options);
+}
+
+/** postStream, for a body of bytes too (dictation's multipart form), or none (`options.method` GET or DELETE). */
+export function postBody(url: string, headers: Record<string, string>, body: string | Buffer | null, options: PostOptions): Promise<StreamedResponse> {
   const target = new URL(url);
   const host = target.hostname.replace(/^\[|\]$/g, '');
   if (!options.allowPrivate && isIP(host) && isPrivateAddress(host)) {
@@ -85,8 +92,8 @@ export function postStream(url: string, headers: Record<string, string>, body: s
     const request = client.request(
       target,
       {
-        method: 'POST',
-        headers: { ...headers, 'content-length': String(Buffer.byteLength(body)) },
+        method: options.method ?? 'POST',
+        headers: body === null ? headers : { ...headers, 'content-length': String(Buffer.byteLength(body)) },
         ...(options.allowPrivate ? {} : { lookup: publicLookup as unknown as typeof dnsLookup }),
         agent: false,
       },
@@ -146,6 +153,7 @@ export function postStream(url: string, headers: Record<string, string>, body: s
       if (error.code === 'EPRIVATE') return fail(new ModelHttpError('private_address', error.message, false));
       fail(new ModelHttpError('unreachable', `The model's address can't be reached (${error.code ?? error.message}).`, connected && !NOT_CONNECTED.has(error.code ?? '')));
     });
-    request.end(body);
+    if (body === null) request.end();
+    else request.end(body);
   });
 }

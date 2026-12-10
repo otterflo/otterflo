@@ -567,6 +567,23 @@ export function planLocks(tool: string, readOnly: boolean): boolean {
   return !readOnly && !PLAN_KEEPS.has(ruleKeyOf(tool));
 }
 
+/**
+ * Tools whose own card is their person's ask (`ask_to_merge`: they merge from it), so the Ask
+ * permission mode adds no card before it.
+ */
+const OWN_CARD_TOOLS: ReadonlySet<string> = new Set(['ask_to_merge']);
+
+/**
+ * Whether a tool asks in a run with the Ask permission mode (contracts/agent-runs.md, "Ask"): every
+ * tool that changes something, as plan first holds back (planLocks: by `readOnlyHint`, on any MCP
+ * server or the sandbox), so a tool added later asks until it says it only reads. The ones plan
+ * first keeps (posting, asking and closing its own card, `propose_plan`, `run_plugin_api`'s reads,
+ * `webfetch`, `use_secret`) keep their rules, and so does a tool whose own card is the ask.
+ */
+export function askLocks(tool: string, readOnly: boolean): boolean {
+  return planLocks(tool, readOnly) && !OWN_CARD_TOOLS.has(tool);
+}
+
 const STRICTNESS: Record<ToolRuleValue, number> = { allowed: 0, ask: 1, off: 2 };
 
 /** The stricter of two rules: Off over Ask over Allowed. */

@@ -33,6 +33,8 @@ describe('chats and messages (e2e)', () => {
       pinned: false,
       archived: false,
       canDelete: true,
+      // No focus: the whole workspace (contracts/product-api.md, "A chat's focus"): test/chat-focus.e2e-spec.ts covers it.
+      focus: null,
       // Not a lead that stays (contracts/agent-swarms.md, "A lead that stays").
       lead: null,
     });

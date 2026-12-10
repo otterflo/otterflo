@@ -38,6 +38,9 @@ export const PLAN_FIRST_NOTE =
 /** Why a start with `planFirst` is refused where its agent applies the rules itself, and can't switch them when the plan is approved. */
 export const PLAN_FIRST_NOT_HERE = "Plan first runs on Otterflo's runners and remote runners only, for now: not on a person's own Mac, server or cloud machine.";
 
+/** The refusal's `reason` beside its words (`{ error: { code: "invalid", message, reason } }`), so a client can show the choice off where the run goes. */
+export const PLAN_FIRST_NOT_HERE_REASON = { reason: 'plan_first_not_here' } as const;
+
 /** The kinds of place a run that plans first never goes to (PLAN_FIRST_NOT_HERE). */
 export const PLAN_FIRST_OFF_PLACES: readonly string[] = ['mac', 'server', 'machine'];
 

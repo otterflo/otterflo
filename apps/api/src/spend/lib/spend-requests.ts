@@ -2,7 +2,7 @@
 // rules of spend requests and grants, without the database. Framework-free with relative imports
 // only, so entity files can use it.
 
-import type { RunBudget, RunMode, RunModel, RunWhere } from '../../runs/lib/run-types.js';
+import type { PermissionMode, RunBudget, RunMode, RunModel, RunWhere } from '../../runs/lib/run-types.js';
 import type { Effort } from '../../runs/lib/effort.js';
 import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
 import type { BudgetState } from './spend-types.js';
@@ -58,6 +58,8 @@ export interface TaskStart {
   where: RunWhere | null;
   /** The run plans first (contracts/agent-runs.md, "Plan first"). Absent on requests from before. */
   planFirst?: boolean;
+  /** The run asks before every change (contracts/agent-runs.md, "Ask"). Absent without it. */
+  permissionMode?: PermissionMode;
 }
 
 export interface ChatStart {
@@ -76,6 +78,8 @@ export interface ChatStart {
   budget: RunBudget;
   /** The message's run plans first (contracts/agent-runs.md, "Plan first"). Absent on requests from before. */
   planFirst?: boolean;
+  /** The message's run asks before every change (contracts/agent-runs.md, "Ask"). Absent without it. */
+  permissionMode?: PermissionMode;
 }
 
 export type RequestStart = TaskStart | ChatStart;

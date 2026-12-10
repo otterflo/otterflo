@@ -7,6 +7,7 @@ import { ProjectFolderMove } from './entities/project-folder-move.entity.js';
 import { ProjectIndexRow } from './entities/project-index-row.entity.js';
 import { ProjectsController } from './controllers/projects.controller.js';
 import { ProjectsService } from './services/projects.service.js';
+import { ChatFocusService } from './services/chat-focus.service.js';
 import { ProjectsFolderMoveService } from './services/projects-folder-move.service.js';
 import { FolderCaseRenameService } from './services/folder-case-rename.service.js';
 import { FolderCaseRename } from './entities/folder-case-rename.entity.js';
@@ -55,11 +56,13 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskChangeHooks,
     TaskRemovals,
     TaskDesignLinks,
+    ChatFocusService,
   ],
   // TaskChangeHooks: the index's writes, for routines' task triggers (contracts/routines.md).
   // TaskAccessService, ProjectsService: the swarms module puts a lead's helper tasks in a team and project it names (contracts/agent-swarms.md).
   // TaskIndexService, TaskStorageService: icons and design links write task files and project.md and keep the index current (contracts/icons-and-design-links.md).
   // TaskRemovals: the runs module stops the runs going on a task whose file was deleted (contracts/agent-swarms.md, "Stopping").
-  exports: [TasksService, TaskToolsFactory, TaskChangeHooks, TaskAccessService, ProjectsService, TaskRemovals, TaskIndexService, TaskStorageService, TaskDesignLinks],
+  // ChatFocusService: a chat's focus, for chats, their runs' context and their agent files (contracts/product-api.md, "A chat's focus").
+  exports: [TasksService, TaskToolsFactory, TaskChangeHooks, TaskAccessService, ProjectsService, TaskRemovals, TaskIndexService, TaskStorageService, TaskDesignLinks, ChatFocusService],
 })
 export class TasksModule {}
