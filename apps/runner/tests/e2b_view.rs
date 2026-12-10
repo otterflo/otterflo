@@ -542,6 +542,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
             session: None,
             images: Vec::new(),
             swarm: None,
+            inbox: None,
         };
         let mounting = Instant::now();
         let mounted = workspace_view::mount(sandbox_dyn.clone(), view, "opencode", &harness_run)

@@ -665,6 +665,7 @@ pub(crate) mod tests {
             session: None,
             images: Vec::new(),
             swarm: None,
+            inbox: None,
         }
     }
 

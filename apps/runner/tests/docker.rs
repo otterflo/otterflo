@@ -963,6 +963,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
         session: None,
         images: Vec::new(),
         swarm: None,
+        inbox: None,
     };
     sandbox
         .write_files((agent.files)(&run).unwrap())

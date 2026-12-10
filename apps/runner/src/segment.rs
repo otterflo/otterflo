@@ -171,6 +171,9 @@ pub struct Segment {
     clock: Mutex<Clock>,
     /// `yield` and `steer`, for a lead's or a helper's turns (`turns.rs`).
     signals: crate::turns::TurnSignals,
+    /// People's messages its agent doesn't have yet (`inbox.rs`): the context's, then the
+    /// `message` controls'.
+    inbox: Arc<crate::inbox::Inbox>,
     me: Weak<Segment>,
 }
 
@@ -217,8 +220,14 @@ impl Segment {
                 holds: HashMap::new(),
             }),
             signals: crate::turns::TurnSignals::default(),
+            inbox: Arc::new(crate::inbox::Inbox::default()),
             me: me.clone(),
         });
+        // Messages sent before this runner held the run (contracts/agent-runs.md, "Messages while
+        // a run works").
+        for message in &segment.ctx.messages {
+            segment.inbox.put(message.clone());
+        }
         let mut clock = segment.clock.lock().unwrap();
         segment.arm_timer(&mut clock);
         drop(clock);
@@ -425,6 +434,11 @@ impl Segment {
         self.signals.steer();
     }
 
+    /// People's messages for the run while its agent works (`message`, `drop_message`).
+    pub fn inbox(&self) -> Arc<crate::inbox::Inbox> {
+        self.inbox.clone()
+    }
+
     // --- what the runner uses ------------------------------------------------------------------
 
     /// Stops the run. The first reason wins.
@@ -454,6 +468,10 @@ impl Segment {
 
     /// Sends the text written since the last message as `message.completed`.
     pub async fn complete_message(&self) {
+        self.complete_message_now();
+    }
+
+    fn complete_message_now(&self) {
         let text = {
             let mut state = self.state.lock().unwrap();
             let text = std::mem::take(&mut state.message);
@@ -690,6 +708,20 @@ impl Callbacks for Segment {
             // The folders the workspace view touched (contracts/chat-sharing.md, "Hidden parts").
             HarnessEvent::ViewRoots(roots) => {
                 self.events.send("view.roots", json!({ "roots": roots }));
+            }
+            // The agent got a person's message: the agent's words before it make their own
+            // message, so the chat shows the person's in place (contracts/agent-runs.md, "Messages
+            // while a run works").
+            HarnessEvent::MessageDelivered {
+                message_id,
+                delivery,
+                via,
+            } => {
+                self.complete_message_now();
+                self.events.send(
+                    "message.delivered",
+                    json!({ "messageId": message_id, "delivery": delivery.as_str(), "via": via.as_str() }),
+                );
             }
         }
     }
@@ -931,6 +963,56 @@ pub(crate) mod tests {
         // The next message starts with room again.
         segment.text("Next.");
         assert_eq!(segment.state.lock().unwrap().message, "Next.");
+        segment.dispose();
+    }
+
+    #[tokio::test]
+    async fn says_when_the_agent_got_a_persons_message_after_its_words_so_far() {
+        // Sent before the runner held the run: the context carries it into the inbox.
+        let body = json!({
+            "run": { "id": RUN, "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+            "instruction": "Work on MKT-1",
+            "model": { "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-test", "baseUrl": null },
+            "mcp": { "url": "http://api:4302/mcp", "token": "ofr_test" },
+            "rules": {}, "budget": { "maxCostCents": 500.0, "maxMinutes": 30.0 },
+            "person": { "userId": "u1", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "messages": [{ "messageId": "3f8e1c2a-0000-4000-8000-0000000000aa", "text": "Use the blue logo.", "name": "Alex Morgan", "delivery": "steer" }],
+        });
+        let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
+        let (segment, memory) = make(ctx, TestApprovals::never(0));
+        let waiting = segment.inbox().take();
+        assert_eq!(waiting.len(), 1);
+        segment.text("Here is a first draft.");
+        segment.event(HarnessEvent::MessageDelivered {
+            message_id: waiting[0].message_id.clone(),
+            delivery: waiting[0].delivery,
+            via: crate::inbox::Via::Steer,
+        });
+        segment.text("Using the blue logo.");
+        segment.complete_message().await;
+        segment.events.flush().await.unwrap();
+        let events: Vec<(String, serde_json::Value)> = memory
+            .of(RUN)
+            .into_iter()
+            .filter(|(kind, _)| kind != "message.delta")
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    "message.completed".to_string(),
+                    json!({ "text": "Here is a first draft." })
+                ),
+                (
+                    "message.delivered".to_string(),
+                    json!({ "messageId": "3f8e1c2a-0000-4000-8000-0000000000aa", "delivery": "steer", "via": "steer" })
+                ),
+                (
+                    "message.completed".to_string(),
+                    json!({ "text": "Using the blue logo." })
+                ),
+            ]
+        );
         segment.dispose();
     }
 

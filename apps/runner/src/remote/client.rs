@@ -706,6 +706,31 @@ mod tests {
                 WorkItem::Control(expected)
             );
         }
+        // A person's message while the run works, and its removal (contracts/agent-runs.md,
+        // "Messages while a run works"), as the API's work poll passes them on.
+        assert_eq!(
+            WorkItem::parse(
+                &json!({ "type": "control", "control": { "runId": RUN, "type": "message", "messageId": RUN, "text": "Use the blue logo.", "name": "Alex Morgan", "delivery": "follow_up" } })
+            ),
+            WorkItem::Control(Control::Message {
+                run_id: RUN.into(),
+                message: crate::inbox::RunMessage {
+                    message_id: RUN.into(),
+                    text: "Use the blue logo.".into(),
+                    name: "Alex Morgan".into(),
+                    delivery: crate::inbox::Delivery::FollowUp,
+                },
+            })
+        );
+        assert_eq!(
+            WorkItem::parse(
+                &json!({ "type": "control", "control": { "runId": RUN, "type": "drop_message", "messageId": RUN } })
+            ),
+            WorkItem::Control(Control::DropMessage {
+                run_id: RUN.into(),
+                message_id: RUN.into()
+            })
+        );
         assert!(matches!(
             WorkItem::parse(&json!({ "type": "source", "request": { "id": "q1" } })),
             WorkItem::Source(_)
