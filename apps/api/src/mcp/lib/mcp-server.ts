@@ -26,6 +26,8 @@ import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-to
 import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
 import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
 import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
+import { registerImageTools } from '../../images/lib/image-tools.js';
+import type { ImageToolset } from '../../images/lib/image-toolset.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -115,6 +117,8 @@ export function createMcpServer(
   memory?: () => MemoryToolset,
   /** list_skills and use_skill, and save_skill and delete_skill when agents may change skills (contracts/skills.md). */
   skills?: { toolset: () => SkillToolset; saves: boolean },
+  /** generate_image, while the workspace can use an image model (contracts/model-routing.md, "Images"). */
+  images?: () => Promise<ImageToolset>,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -253,6 +257,8 @@ export function createMcpServer(
   if (decisions) registerDecisionTools(server, decisions, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // list_skills, use_skill, save_skill and delete_skill (contracts/skills.md, "Using a skill").
   if (skills) registerSkillTools(server, skills.toolset, tools, skills.saves);
+  // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
+  if (images) registerImageTools(server, images, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   if (gate) applyGate(tools, gate);

@@ -331,6 +331,13 @@ export class UsageDto {
       'Memory\'s extraction calls in the month, with the same scope: `{ count, costCents, heldCents, inputTokens, outputTokens }`. Their cost is in `totals.costCents` and their person\'s `byPerson` row, never in runs\' counts (contracts/memory.md, "Cost").',
   })
   memory?: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
+
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      'Images agents made in the month (generate_image), with the same scope: `{ count, costCents, heldCents, inputTokens, outputTokens }`, `outputTokens` counting the images\' own tokens. Their cost is in `totals.costCents` and their person\'s `byPerson` row, never in runs\' counts (contracts/spend.md, "Images").',
+  })
+  images?: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
 }
 
 export const NOTICE_FILTERS = ['open', 'handled', 'all'] as const;

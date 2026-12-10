@@ -132,6 +132,14 @@ export class ModelProvidersService {
     return cloud.list ? cloudHas(cloud.list, model) : true;
   }
 
+  /**
+   * Whether the workspace added a model provider of its own: then its own keys serve it, never the
+   * included models or Otterflo Cloud's (generate_image's route, contracts/model-routing.md, "Images").
+   */
+  async hasOwnProviders(workspaceId: string): Promise<boolean> {
+    return (await this.rows(workspaceId)).length > 0;
+  }
+
   /** A cloud run's fast model ("Fast model"): one the cloud serves, so the run's token names both. */
   async cloudFastModel(run: RunModel, settingsFast: RunModel | null): Promise<RunModel> {
     const list = await this.cloud.list();

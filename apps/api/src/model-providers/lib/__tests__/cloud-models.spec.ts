@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAKE_CLOUD_MODELS } from '../fake-cloud-models.js';
+import { FAKE_CLOUD_IMAGE_MODELS, FAKE_CLOUD_MODELS } from '../fake-cloud-models.js';
 import { readPlanLimit } from '../../../cloud/lib/plan-limits.js';
 import { CLOUD_MODEL_MESSAGES, cloudDefault, cloudFastModel, cloudHas, cloudPrices, mintedLimit, planLimitMessage, readModelList, tokenExpiry } from '../cloud-models.js';
 
@@ -20,11 +20,38 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
     expect(read.models.map((m) => m.id)).toEqual(['claude-sonnet-5-5', 'gpt-6.2-sol']);
     expect(read.models[1]).toMatchObject({ fast: false, default: false, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null } });
     expect(read.fastModel).toBeNull();
+    // A cloud from before image models lists none.
+    expect(read.images).toEqual([]);
+  });
+
+  it('reads the image models apart from the run models, keeping only whole ones (contracts/model-routing.md, "Images")', () => {
+    const read = readModelList({
+      models: FAKE_CLOUD_MODELS,
+      fastModel: 'claude-haiku-5-5',
+      images: [
+        ...FAKE_CLOUD_IMAGE_MODELS,
+        // Not Google's, no image price, a size missing: left out.
+        { id: 'x-image', provider: 'openai', name: 'X', prices: { input: 1, output: 1, imageOutput: 1 }, imageTokens: { '1K': 1, '2K': 1, '4K': 1 }, maxOutputTokens: 10 },
+        { id: 'y-image', provider: 'google', name: 'Y', prices: { input: 1, output: 1 }, imageTokens: { '1K': 1, '2K': 1, '4K': 1 }, maxOutputTokens: 10 },
+        { id: 'z-image', provider: 'google', name: 'Z', prices: { input: 1, output: 1, imageOutput: 1 }, imageTokens: { '1K': 1, '2K': 1 }, maxOutputTokens: 10 },
+      ],
+    });
+    expect(read.images.map((image) => image.id)).toEqual(['gemini-nano-banana-3', 'gemini-nano-banana-2.1']);
+    expect(read.images[0]).toEqual({
+      id: 'gemini-nano-banana-3',
+      provider: 'google',
+      name: 'Nano Banana 3',
+      prices: { input: 1.5, output: 7.5, imageOutput: 30 },
+      imageTokens: { '1K': 1120, '2K': 1680, '4K': 3780 },
+      maxOutputTokens: 65_536,
+    });
+    // An image model is never a run's model.
+    expect(read.models.some((model) => model.id.startsWith('gemini-nano-banana'))).toBe(false);
   });
 
   it("runs a new workspace on the cloud's default, and its quick calls on a fast model the cloud serves", () => {
     expect(cloudDefault(list)).toEqual({ provider: 'anthropic', id: 'claude-sonnet-5-5' });
-    expect(cloudDefault({ models: [], fastModel: null })).toBeNull();
+    expect(cloudDefault({ models: [], fastModel: null, images: [] })).toBeNull();
     const sonnet = { provider: 'anthropic', id: 'claude-sonnet-5-5' };
     expect(cloudFastModel(list, sonnet, null)).toEqual({ provider: 'anthropic', id: 'claude-haiku-5-5' });
     // The agent settings' fast model wins when it is on the run's provider and the cloud serves it.

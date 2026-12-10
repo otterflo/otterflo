@@ -100,6 +100,9 @@ import { isPlanPath, mayBePlanPath } from '../../swarms/lib/plan-file.js';
 import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
 import { SKILL_TOOL_NAMES } from '../../skills/lib/skill-tools.js';
 import { RECALL_TOOL, REMEMBER_TOOL } from '../../memory/lib/memory-tools.js';
+import { IMAGE_TOOL_NAMES } from '../../images/lib/image-tools.js';
+import type { ActionDone } from '../../runs/lib/action-notices.js';
+import { ImageToolsService } from '../../images/services/image-tools.service.js';
 import { SkillToolsService } from '../../skills/services/skill-tools.service.js';
 import { SkillsService } from '../../skills/services/skills.service.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
@@ -259,6 +262,8 @@ export class McpController {
     private readonly pluginCalls: PluginCallsService,
     private readonly instructionTools: InstructionToolsService,
     private readonly memoryTools: MemoryToolsService,
+    // generate_image (contracts/model-routing.md, "Images").
+    private readonly imageTools: ImageToolsService,
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
     private readonly chatTools: ChatToolsService,
@@ -397,6 +402,19 @@ export class McpController {
     const memoryOn = usesTools(body) && listsOrCalls(body, MEMORY_TOOL_NAMES) ? await this.memoryTools.listed(key.workspaceId) : false;
     // Whether agents may make and change skills here (Settings › Skills): read only for a request that lists or calls the skill tools.
     const skillSaves = usesTools(body) && listsOrCalls(body, SKILL_TOOL_NAMES) ? (await this.skillSettings.settingsOf(actor.apiKey!.workspaceId).catch(() => null))?.agentsSave ?? false : false;
+    // The design tools' context for this request: the same storage token as the file tools, so a task run reaches its team only.
+    const designOpen = this.designTools.for({
+      actor,
+      agent,
+      workspaceId: actor.apiKey!.workspaceId,
+      storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
+      writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+      writeGuard: async () => this.helperWrites(run),
+      links,
+    });
+    // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
+    // Read only for a request that lists or calls it, so another tool's call costs nothing more.
+    const imagesOn = usesTools(body) && listsOrCalls(body, IMAGE_TOOL_NAMES) ? await this.imageTools.listed(key.workspaceId).catch(() => false) : false;
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
       () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
@@ -434,16 +452,8 @@ export class McpController {
           writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
           writeGuard: async () => this.helperWrites(run),
         }),
-      // The design tools (contracts/design.md): the same storage token as the file tools, so a task run reaches its team only.
-      this.designTools.for({
-        actor,
-        agent,
-        workspaceId: actor.apiKey!.workspaceId,
-        storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
-        writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
-        writeGuard: async () => this.helperWrites(run),
-        links,
-      }),
+      // The design tools (contracts/design.md).
+      designOpen,
       // design_bind_data and design_unbind: the design tools' access, and a task run's sources are its team folder's only.
       () =>
         this.designDataTools.for({
@@ -536,6 +546,24 @@ export class McpController {
               }),
             saves: skillSaves,
           },
+      // generate_image: as the caller, with its file tools' files and its design tools' asset work; charged to the run or the person.
+      imagesOn
+        ? () =>
+            this.imageTools.for({
+              actor,
+              workspaceId: actor.apiKey!.workspaceId,
+              run,
+              files: once(() => this.files(actor, agent, team, run, links, plan)),
+              design: {
+                open: designOpen,
+                // design_add_asset's own rule decides whether the image goes into the design too.
+                rule: async () =>
+                  run ? ruleForTool('design_add_asset', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('design_add_asset', local.rules, false) : 'allowed',
+              },
+              ...(run ? { notice: (notice: ActionDone) => void run().then((record) => this.runCache.actionDone(record.id, notice)) } : {}),
+              signal: hangUp.signal,
+            })
+        : undefined,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.

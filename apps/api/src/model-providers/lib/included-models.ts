@@ -20,6 +20,8 @@ export interface IncludedModels {
   fastModel: string | null;
   /** Prices for the included models the runner's table doesn't have. */
   prices: CustomPrice[];
+  /** Image models the included Google key makes images with (INCLUDED_IMAGE_MODELS); none unless the operator says. */
+  imageModels: string[];
   monthlyCents: number;
   dailyCents: number;
 }
@@ -45,6 +47,7 @@ export function includedModelsFrom(env: Env): IncludedModels | null {
     models,
     fastModel,
     prices,
+    imageModels: provider === 'google' ? [...new Set(env.INCLUDED_IMAGE_MODELS)] : [],
     monthlyCents: env.INCLUDED_MONTHLY_CENTS,
     dailyCents: env.INCLUDED_DAILY_CENTS,
   };

@@ -13,6 +13,8 @@ export const TOOL_GROUPS = [
   { id: 'read', title: 'Read files and tasks' },
   { id: 'write', title: 'Write files' },
   { id: 'design', title: 'Edit designs' },
+  // generate_image (contracts/model-routing.md, "Images"): makes a file and spends money, so it is a switch of its own.
+  { id: 'images', title: 'Generate images' },
   { id: 'move', title: 'Move, rename and delete' },
   { id: 'restore', title: 'Restore old versions' },
   { id: 'tasks', title: 'Create and update tasks' },
@@ -202,6 +204,13 @@ export const DESIGN_TOOLS: readonly ToolInfo[] = [
 ];
 
 /**
+ * generate_image (src/images/lib/image-tools.ts, contracts/model-routing.md, "Images"), listed
+ * while the workspace can use an image model. It runs by default (AUTO_BY_DEFAULT): each image is
+ * a new version, and the spend guards hold its cost.
+ */
+export const IMAGE_TOOLS: readonly ToolInfo[] = [{ tool: 'generate_image', title: 'Generate an image', source: 'otterflo', readOnly: false, group: 'images' }];
+
+/**
  * The document tools (src/documents/lib/document-tools.ts, contracts/documents.md), served by the
  * same MCP server. read_document only reads; convert_document saves a file, so it is in the write
  * group and runs by default, like write_file.
@@ -322,6 +331,7 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...POST_TOOLS,
   ...COMMENT_TOOLS,
   ...DESIGN_TOOLS,
+  ...IMAGE_TOOLS,
   ...DOCUMENT_TOOLS,
   ...GITHUB_TOOLS,
   ...SECRET_TOOLS,
@@ -353,6 +363,8 @@ export const AUTO_BY_DEFAULT: readonly string[] = [
   'query_source',
   // Within the lead's own budget and the spend guards' caps.
   'start_helpers',
+  // A new version each time, its cost held by the spend guards (contracts/model-routing.md, "Images").
+  'generate_image',
   // A routine runs at most in its maker's mode, and can be paused or deleted.
   'create_routine',
   'update_routine',

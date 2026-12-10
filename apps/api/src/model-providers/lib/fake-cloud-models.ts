@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import type { FakeAnswer, FakeCloud, FakeInstance, FakeRequest } from '../../cloud/lib/fake-cloud.js';
 import { FakeError } from '../../cloud/lib/fake-cloud.js';
-import type { CloudModel } from './cloud-models.js';
+import type { CloudImageModel, CloudModel } from './cloud-models.js';
 
 /** The fake's models: the cloud's catalog (otterflo-cloud's models/lib/catalog.ts), its rates included. */
 export const FAKE_CLOUD_MODELS: CloudModel[] = [
@@ -17,14 +17,36 @@ export const FAKE_CLOUD_MODELS: CloudModel[] = [
   { id: 'gpt-6-luna', provider: 'openai', name: 'GPT-6 Luna', fast: true, default: false, prices: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: null } },
 ];
 
+/** The fake's image models, as the cloud lists them (`images`): Google's, at Google's own rates. */
+export const FAKE_CLOUD_IMAGE_MODELS: CloudImageModel[] = [
+  {
+    id: 'gemini-nano-banana-3',
+    provider: 'google',
+    name: 'Nano Banana 3',
+    prices: { input: 1.5, output: 7.5, imageOutput: 30 },
+    imageTokens: { '1K': 1120, '2K': 1680, '4K': 3780 },
+    maxOutputTokens: 65_536,
+  },
+  {
+    id: 'gemini-nano-banana-2.1',
+    provider: 'google',
+    name: 'Nano Banana 2.1',
+    prices: { input: 1.5, output: 7.5, imageOutput: 30 },
+    imageTokens: { '1K': 1120, '2K': 1680, '4K': 3780 },
+    maxOutputTokens: 32_768,
+  },
+];
+
 /** Where the fake's tokens send runs when no seed says: nowhere a runner can reach. */
 export const FAKE_GATEWAY_URL = 'https://models.fake.invalid';
 
 /** `OTTERFLO_CLOUD_FAKE_SEED`'s `cloud.models`. */
 export interface FakeCloudModelsSeed {
-  /** The gateway's base: `<gatewayUrl>/anthropic` and `<gatewayUrl>/openai/v1`. */
+  /** The gateway's base: `<gatewayUrl>/anthropic`, `<gatewayUrl>/openai/v1` and `<gatewayUrl>/google`. */
   gatewayUrl?: string;
   models?: CloudModel[];
+  /** The image models it lists; `[]` for a cloud from before them. */
+  images?: CloudImageModel[];
 }
 
 export interface FakeModelToken {
@@ -64,6 +86,7 @@ export class FakeCloudModels {
   /** The refusals mints answer now, first match wins (`refuse`). */
   readonly refusals: FakeModelsRefusal[] = [];
   models: CloudModel[];
+  images: CloudImageModel[];
   readonly gatewayUrl: string;
 
   constructor(
@@ -71,6 +94,7 @@ export class FakeCloudModels {
     seed: FakeCloudModelsSeed = {},
   ) {
     this.models = seed.models?.length ? seed.models : FAKE_CLOUD_MODELS;
+    this.images = seed.images ?? FAKE_CLOUD_IMAGE_MODELS;
     this.gatewayUrl = (seed.gatewayUrl ?? FAKE_GATEWAY_URL).replace(/\/+$/, '');
   }
 
@@ -105,7 +129,7 @@ export class FakeCloudModels {
     if (path === '/v1/models' && method === 'GET') {
       const defaultModel = this.models.find((m) => m.default) ?? this.models[0];
       const fast = defaultModel ? this.models.find((m) => m.fast && m.provider === defaultModel.provider) : undefined;
-      return { status: 200, body: { models: this.models, fastModel: fast?.id ?? null } };
+      return { status: 200, body: { models: this.models, fastModel: fast?.id ?? null, images: this.images } };
     }
     if (path === '/v1/models/tokens' && method === 'POST') return this.mint(instance, request.body);
     const one = /^\/v1\/models\/tokens\/([^/]+)$/.exec(path);
@@ -130,7 +154,7 @@ export class FakeCloudModels {
     // Hosted names the run's starter, the payer on Free (contracts/plans-and-billing.md, "Hosted sends who"); a self-hosted server's is ignored.
     if (instance.kind === 'hosted' && (typeof body.userId !== 'string' || !body.userId)) throw new FakeError(400, 'invalid', 'userId: hosted names the run’s starter.');
     if (!instance.workspaces.has(workspaceId)) throw new FakeError(404, 'not_found', 'This workspace isn’t registered with Otterflo Cloud.', { workspace: 'not_registered' });
-    const unknown = models.filter((id) => !this.models.some((m) => m.id === id));
+    const unknown = models.filter((id) => !this.models.some((m) => m.id === id) && !this.images.some((m) => m.id === id));
     if (unknown.length) throw new FakeError(400, 'invalid', `Otterflo Cloud doesn't serve ${unknown.join(', ')}.`, { models: unknown });
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new FakeError(400, 'invalid', 'expiresAt must be in the future.');
     if (expiresAt - Date.now() > 8 * 86_400_000) throw new FakeError(400, 'invalid', 'expiresAt must be at most 8 days away.');
@@ -192,7 +216,7 @@ export class FakeCloudModels {
         token: token.token,
         expiresAt: token.expiresAt,
         maxCostCents: token.maxCostCents,
-        baseUrls: { anthropic: `${this.gatewayUrl}/anthropic`, openai: `${this.gatewayUrl}/openai/v1` },
+        baseUrls: { anthropic: `${this.gatewayUrl}/anthropic`, openai: `${this.gatewayUrl}/openai/v1`, google: `${this.gatewayUrl}/google` },
       },
     };
   }
