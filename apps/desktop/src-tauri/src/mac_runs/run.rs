@@ -125,6 +125,56 @@ pub struct Answer {
     pub message: Option<String>,
 }
 
+/// A person's message sent while the run works (contracts/agent-runs.md, "Messages while a run
+/// works"): a `message` control, or the context's `messages` for one sent before the Mac held the
+/// run. Claude Code, Codex and Antigravity can't take one mid-prompt, so it goes as the agent's
+/// next prompt when the current one ends: a follow-up, never an interrupt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentMessage {
+    pub id: String,
+    /// Its words, with a line naming its attached files.
+    pub text: String,
+    /// Who sent it.
+    pub name: String,
+    /// `steer` or `follow_up`: either way, the next prompt here.
+    pub delivery: String,
+}
+
+impl SentMessage {
+    /// From a `message` control item, or an entry of the context's `messages`.
+    pub fn parse(value: &Value) -> Option<Self> {
+        let text = |key: &str| value.get(key).and_then(Value::as_str);
+        let delivery = text("delivery").filter(|delivery| matches!(*delivery, "steer" | "follow_up"))?;
+        let words = text("text").filter(|words| !words.trim().is_empty())?;
+        Some(Self {
+            id: text("messageId").filter(|id| !id.is_empty())?.to_string(),
+            text: words.chars().take(100_000).collect(),
+            name: text("name").unwrap_or_default().to_string(),
+            delivery: delivery.to_string(),
+        })
+    }
+}
+
+/// The messages that waited, as one prompt: each one's words, a blank line apart, with its sender's
+/// name before it when someone other than the run's person sent it.
+pub fn messages_prompt(messages: &[SentMessage], person: &str) -> String {
+    messages
+        .iter()
+        .map(|message| {
+            let name = message.name.trim();
+            if name.is_empty() || name == person.trim() { message.text.trim().to_string() } else { format!("{name}: {}", message.text.trim()) }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The run's messages its agent doesn't have yet, and every id seen (a message comes once).
+#[derive(Default)]
+struct Inbox {
+    waiting: Vec<SentMessage>,
+    seen: HashSet<String>,
+}
+
 pub struct RunHandle {
     pub run_id: String,
     /// The Mac it runs for: `<userId>.<workspaceId>`.
@@ -134,6 +184,8 @@ pub struct RunHandle {
     /// When the stop came: a move's save counts from it.
     stopped_at: Mutex<Option<Instant>>,
     approvals: Mutex<HashMap<String, oneshot::Sender<Answer>>>,
+    /// People's messages sent while it works: its next prompt.
+    inbox: Mutex<Inbox>,
     pub done: Signal,
 }
 
@@ -146,8 +198,33 @@ impl RunHandle {
             reason: Mutex::new(None),
             stopped_at: Mutex::new(None),
             approvals: Mutex::new(HashMap::new()),
+            inbox: Mutex::new(Inbox::default()),
             done: Signal::new(),
         })
+    }
+
+    /// A person's message for the agent. False: it came already, or its sender took it back.
+    pub fn put_message(&self, message: SentMessage) -> bool {
+        let mut inbox = self.inbox.lock().unwrap();
+        if !inbox.seen.insert(message.id.clone()) {
+            return false;
+        }
+        inbox.waiting.push(message);
+        true
+    }
+
+    /// Its sender took a message back before the agent had it; one that comes after is dropped.
+    pub fn drop_message(&self, id: &str) -> bool {
+        let mut inbox = self.inbox.lock().unwrap();
+        inbox.seen.insert(id.to_string());
+        let before = inbox.waiting.len();
+        inbox.waiting.retain(|message| message.id != id);
+        inbox.waiting.len() != before
+    }
+
+    /// Every waiting message, oldest first.
+    pub fn take_messages(&self) -> Vec<SentMessage> {
+        std::mem::take(&mut self.inbox.lock().unwrap().waiting)
     }
 
     /// Ends the run. The first reason wins.
@@ -172,11 +249,22 @@ impl RunHandle {
         self.stopped_at.lock().unwrap().unwrap_or_else(Instant::now) + MOVE_SAVE
     }
 
-    /// A control item of the work poll for this run: `stop`, or `resume` with a card's answer.
-    /// `hold` and `release` change nothing here: there is no clock to stop on a Mac.
+    /// A control item of the work poll for this run: `stop`, `resume` with a card's answer, or a
+    /// person's message (`message`, `drop_message`). `hold` and `release` change nothing here:
+    /// there is no clock to stop on a Mac.
     pub fn control(&self, control: &Value) {
         match control.get("type").and_then(Value::as_str) {
             Some("stop") => self.end(StopReason::of_stop(control)),
+            Some("message") => {
+                if let Some(message) = SentMessage::parse(control) {
+                    self.put_message(message);
+                }
+            }
+            Some("drop_message") => {
+                if let Some(id) = control.get("messageId").and_then(Value::as_str) {
+                    self.drop_message(id);
+                }
+            }
             Some("resume") => {
                 let Some(id) = control.get("approvalId").and_then(Value::as_str) else { return };
                 let Some(decision) = control.get("decision").and_then(Value::as_str).filter(|d| matches!(*d, "allow_once" | "always_allow" | "deny"))
@@ -332,6 +420,8 @@ pub struct RunSpec {
     pub swarm: Option<SwarmPart>,
     /// The conversation so far (the context's `history`), for a woken lead's new session.
     pub history: Vec<HistoryLine>,
+    /// People's messages sent before the Mac held the run (the context's `messages`).
+    pub messages: Vec<SentMessage>,
     /// What a woken lead's earlier turns used and changed (the context's `run.usage` and
     /// `run.changedFiles`, kept from its `run.parked`): its new session carries on from them, so
     /// its last event says the whole run's. Nothing for any other run.
@@ -555,6 +645,7 @@ impl RunSpec {
             repos: RunRepo::list(context),
             swarm: SwarmPart::from_context(context),
             history: history_of(context),
+            messages: context.get("messages").and_then(Value::as_array).map(|list| list.iter().filter_map(SentMessage::parse).collect()).unwrap_or_default(),
             carried: Carried::from_context(context, SwarmPart::from_context(context).is_some_and(|swarm| swarm.wake.is_some())),
             run_id,
         })
@@ -1896,11 +1987,23 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
         // ACP can't carry a reason with a denial: the person's words go in the next prompt.
         let told = denials.iter().any(|d| (d.by_person && d.message.is_some()) || d.expired || d.by_otterflo);
         // Otterflo never writes Antigravity a prompt of its own: a denial ends its turn.
-        if !antigravity && !denials.is_empty() && (stop_reason == "cancelled" || told) && turn < MAX_FOLLOW_UPS {
-            text = follow_up(&denials);
+        let tell = !antigravity && !denials.is_empty() && (stop_reason == "cancelled" || told) && turn < MAX_FOLLOW_UPS;
+        // People's messages sent while it worked go as its next prompt, in the same turn
+        // (contracts/agent-runs.md, "Messages while a run works"): their own words, so Antigravity
+        // gets them too. Not after a refusal, which ends the run.
+        let waiting = if stop_reason == "refusal" { Vec::new() } else { session.handle.take_messages() };
+        if tell || !waiting.is_empty() {
+            let parts: Vec<String> =
+                [tell.then(|| follow_up(&denials)), (!waiting.is_empty()).then(|| messages_prompt(&waiting, &session.spec.person_name))].into_iter().flatten().collect();
+            text = parts.join("\n\n");
             session.complete_message();
             session.state.lock().unwrap().text.clear();
-            turn += 1;
+            if tell {
+                turn += 1;
+            }
+            for message in &waiting {
+                session.outbox.push("message.delivered", json!({ "messageId": message.id, "delivery": message.delivery, "via": "prompt" }));
+            }
             continue;
         }
         session.close_steps("Did not finish");
@@ -1969,6 +2072,10 @@ pub async fn execute(
 ) {
     let device = spec.device.clone();
     let harness = spec.harness;
+    // Messages sent before the Mac held the run wait for its first prompt's end, as later ones do.
+    for message in &spec.messages {
+        handle.put_message(message.clone());
+    }
     outbox.push("run.started", json!({ "run": spec.run }));
     let fail = |error: String| {
         outbox.push(
@@ -2922,6 +3029,56 @@ pub mod tests {
         );
         let many: Vec<Value> = (0..150).map(|n| json!({ "content": format!("Step {n}"), "status": "pending" })).collect();
         assert_eq!(plan_entries(&json!({ "entries": many })).len(), MAX_PLAN_ENTRIES);
+    }
+
+    /// People's messages sent while the agent works (contracts/agent-runs.md, "Messages while a run
+    /// works"): Claude Code can't take one mid-prompt, so they go as its next prompt, never cutting it.
+    #[tokio::test]
+    async fn sends_peoples_messages_sent_while_it_works_as_its_next_prompt() {
+        let mut spec = spec(json!({}), 30.0);
+        // One sent before the Mac held the run, from the context.
+        spec.messages = SentMessage::parse(&json!({ "messageId": "m0", "text": "Keep it short.", "name": "Alex Morgan", "delivery": "follow_up" })).into_iter().collect();
+        let (h, mut fake, read, write) = harness_with(spec);
+        for message in &h.session.spec.messages {
+            h.handle.put_message(message.clone());
+        }
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Drafting the notes." } })).await;
+        let message = |id: &str, text: &str, name: &str, delivery: &str| {
+            json!({ "type": "message", "runId": "11111111-1111-4111-8111-111111111111", "messageId": id, "text": text, "name": name, "delivery": delivery })
+        };
+        h.handle.control(&message("m1", "Use the blue logo.", "Alex Morgan", "steer"));
+        h.handle.control(&message("m2", "Check the prices.", "Sam Taylor", "follow_up"));
+        h.handle.control(&message("m3", "Never mind.", "Alex Morgan", "follow_up"));
+        h.handle.control(&json!({ "type": "drop_message", "runId": "11111111-1111-4111-8111-111111111111", "messageId": "m3" }));
+        // A repeat comes once; nothing half-made comes at all.
+        h.handle.control(&message("m1", "Use the blue logo.", "Alex Morgan", "steer"));
+        h.handle.control(&message("m4", "Hi", "Alex Morgan", "interrupt"));
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        let follow = fake.next().await;
+        assert_eq!(follow["method"], "session/prompt");
+        assert_eq!(follow["params"]["prompt"][0]["text"], "Keep it short.\n\nUse the blue logo.\n\nSam Taylor: Check the prices.");
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Switched to the blue logo." } })).await;
+        fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap(),
+            Outcome::Finished("Switched to the blue logo.".into())
+        );
+        // No cancel: the first prompt ran to its end.
+        assert!(fake.seen.iter().all(|seen| seen["method"] != "session/cancel"));
+        let said: Vec<(String, Value)> = events(&h.recorded).into_iter().filter(|(kind, _)| kind == "message.completed" || kind == "message.delivered").collect();
+        assert_eq!(
+            said,
+            [
+                ("message.completed".to_string(), json!({ "text": "Drafting the notes." })),
+                ("message.delivered".to_string(), json!({ "messageId": "m0", "delivery": "follow_up", "via": "prompt" })),
+                ("message.delivered".to_string(), json!({ "messageId": "m1", "delivery": "steer", "via": "prompt" })),
+                ("message.delivered".to_string(), json!({ "messageId": "m2", "delivery": "follow_up", "via": "prompt" })),
+                ("message.completed".to_string(), json!({ "text": "Switched to the blue logo." })),
+            ]
+        );
     }
 
     #[tokio::test]
