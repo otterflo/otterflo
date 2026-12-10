@@ -38,8 +38,8 @@ describe("a lead in Usage's top runs", () => {
   });
 
   it("says it in the app's words", () => {
-    expect(treeCostLine({ helpers: 3, treeCostCents: 412, costCents: 120 })).toBe("Started 3 agents · $4.12 in all");
-    expect(treeCostLine({ helpers: 1, treeCostCents: 120, costCents: 120 })).toBe("Started 1 agent");
+    expect(treeCostLine({ helpers: 3, treeCostCents: 412, costCents: 120 })).toBe("Started 3 subagents · $4.12 in all");
+    expect(treeCostLine({ helpers: 1, treeCostCents: 120, costCents: 120 })).toBe("Started 1 subagent");
     expect(treeCostLine({ helpers: 0, treeCostCents: 120, costCents: 120 })).toBeNull();
   });
 });

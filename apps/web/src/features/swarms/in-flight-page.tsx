@@ -34,7 +34,7 @@ import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 /*
  * In flight ("In flight"): one page per person, beside the Inbox, with everything their agents
  * are carrying across chats, tasks and places. Every open card, oldest first; each lead with the
- * agents it started, their states, the pool spent and where each runs; every open pull request
+ * subagents it started, their states, the pool spent and where each runs; every open pull request
  * from their conversations, with its checks, its watch and where it came from; and the runs going
  * now, by place. Browse pages fill the width.
  */
@@ -212,7 +212,7 @@ export function InFlightView({ sections, logoFor, viewerName, loading, onOpenCar
             ))}
           </ul>
         ) : (
-          <Empty>No agent has started agents for you.</Empty>
+          <Empty>No agent has started subagents for you.</Empty>
         )}
       </section>
       <section aria-label="Pull requests">

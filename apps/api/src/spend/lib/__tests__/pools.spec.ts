@@ -72,7 +72,7 @@ describe("a lead's refusal", () => {
     });
     expect(poolRefusal(row({ reservedCents: 250, helpersSpentCents: 70 }))).toEqual({
       message: 'This run\'s spending limit of $5.00 is used up: $3.20 of it is for the agents it started.',
-      summary: 'The run reached its spending limit of $5.00, with $3.20 of it for the agents it started.',
+      summary: 'The run reached its spending limit of $5.00, with $3.20 of it for the subagents it started.',
     });
   });
 });

@@ -48,10 +48,11 @@ import {
 
 /*
  * The agents card (contracts/agent-swarms.md, "What people see"; W138): under a lead's live line
- * or post in a chat, and in a task lead's activity. "Claude Code started 3 agents", then one live
- * row per agent (its logo, its task's ID and title, its state, what it spent so far), Review on a
- * row ready for review, and a footer with the pool; while the lead waits, "Waiting for 2 of 3
- * agents" with Stop all. A row opens its task; a row the reader can't see says only its team.
+ * or post in a chat, and in a task lead's activity. "Claude Code started 3 subagents", then one
+ * live row per subagent (its logo, its task's ID and title, its state, what it spent so far),
+ * Review on a row ready for review, and a footer with the pool; while the lead waits, "Waiting
+ * for 2 of 3 subagents" with Stop all. A row opens its task; a row the reader can't see says only
+ * its team.
  */
 
 type LogoFor = (agentId: string) => AgentLogoProps["agent"];
@@ -248,7 +249,7 @@ export function AgentsCardView({ leadAgent, rows, logoFor, person, waiting, pool
   return (
     <section aria-label={title} className={cn("flex flex-col overflow-hidden rounded-lg border border-border bg-background", className)}>
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
-        <HalftoneSea state={working ? "working" : "done"} size="row" label={working ? "Agents working" : undefined} />
+        <HalftoneSea state={working ? "working" : "done"} size="row" label={working ? "Subagents working" : undefined} />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{title}</span>
         {needsYou ? <span className="shrink-0 text-xs font-medium text-warning">{needsYou}</span> : null}
         {plan ? (
@@ -258,7 +259,7 @@ export function AgentsCardView({ leadAgent, rows, logoFor, person, waiting, pool
           </Button>
         ) : null}
       </header>
-      <ul aria-label="Agents" className="flex flex-col">
+      <ul aria-label="Subagents" className="flex flex-col">
         {rows.map((row) => (
           <AgentRow
             key={isHiddenHelper(row) ? row.key : row.helper}

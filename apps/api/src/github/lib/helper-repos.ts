@@ -69,15 +69,15 @@ export interface CombinedHelper {
 }
 
 /**
- * The lead's pull request's lines about the agents it combined: "Agents Claude Code started for
- * this task:", then one line each, with "(failed)" or "(stopped)" after one that didn't finish.
- * Null when there are none. Read by people on GitHub, so it says "agents".
+ * The lead's pull request's lines about the subagents it combined: "Subagents Claude Code started
+ * for this task:", then one line each, with "(failed)" or "(stopped)" after one that didn't finish.
+ * Null when there are none. Read by people on GitHub, so it says "subagents".
  */
 export function combinedLines(leadAgent: string, helpers: readonly CombinedHelper[]): string | null {
   if (!helpers.length) return null;
   const end = (state: string) => (state === 'finished' ? '' : state === 'failed' ? ' (failed)' : ' (stopped)');
   return [
-    `Agents ${leadAgent} started for this task:`,
+    `Subagents ${leadAgent} started for this task:`,
     ...helpers.map((helper) => `- ${helper.taskId} ${oneLine(helper.title)}: ${helper.agent} on ${helper.branch}${end(helper.state)}`),
   ].join('\n');
 }

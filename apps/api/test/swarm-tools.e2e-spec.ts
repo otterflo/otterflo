@@ -145,7 +145,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     });
     const card = await eventually(async () => (await pending()).find((approval) => approval.tool === 'start_helpers'), 15_000);
     expect(card).toMatchObject({
-      title: 'Start 2 agents?',
+      title: 'Start 2 subagents?',
       runId: lead,
       start: {
         helpers: [
@@ -155,7 +155,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
         estimate: { helpers: 2 },
         pool: { maxCostCents: 500 },
         privateContext: null,
-        words: expect.stringContaining('Start 2 agents?'),
+        words: expect.stringContaining('Start 2 subagents?'),
       },
       pullRequest: null,
     });

@@ -281,7 +281,7 @@ describe('the agents a run starts, in its repos (e2e)', () => {
     await finish(lead, 'Rebuilt the pricing page with the table merged in.');
     const pull = await eventually(async () => fake.pulls.find((one) => one.headRef === LEAD_BRANCH));
     expect(pull).toMatchObject({ baseRef: 'main', title: 'ENG-1 Rebuild the pricing page' });
-    expect(pull.body).toContain(['Agents OpenCode started for this task:', '- ENG-2 Pricing table component: OpenCode on otterflo/ENG-2-pricing-table-component'].join('\n'));
+    expect(pull.body).toContain(['Subagents OpenCode started for this task:', '- ENG-2 Pricing table component: OpenCode on otterflo/ENG-2-pricing-table-component'].join('\n'));
     // Only the helpers with a branch in its repo: ENG-3 changed nothing there; ENG-4 opened its own.
     expect(pull.body).not.toContain('ENG-3');
     expect(pull.body).not.toContain('ENG-4');

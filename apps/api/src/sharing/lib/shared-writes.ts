@@ -127,7 +127,7 @@ export function sharedWriteOf(tool: string, args: Record<string, unknown>, ctx: 
     }
     case 'start_helpers':
     case 'message_helper':
-      return 'Agents it starts or messages work in tasks your team sees.';
+      return 'Subagents it starts or messages work in tasks your team sees.';
     case 'open_pull_request':
     case 'comment_on_pull_request':
       return 'Writing on GitHub would show it to everyone who can open the repository.';

@@ -32,7 +32,7 @@ const planOf = (overrides: Partial<HelpersPlan['estimate']> = {}, team = 'Sales'
     },
   ],
   estimate: { helpers: 1, maxCostCents: 150, maxMinutes: 15, sandboxMinutes: 15, places: [], plan: null, includedMinutesLeft: null, ...overrides },
-  words: 'Start 1 agent? Up to $1.50 and 15 minutes of Otterflo cloud time, from this run\'s $5.00 and 60 minutes.',
+  words: 'Start 1 subagent? Up to $1.50 and 15 minutes of Otterflo cloud time, from this run\'s $5.00 and 60 minutes.',
 });
 
 function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]; helper?: Partial<HelperView>; waits?: WaitForHelpersAnswer[] } = {}) {
@@ -83,11 +83,11 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
     const rule = await tools.callRules(caller(chatRun))('start_helpers', { helpers: [{ title: 'Launch emails', instructions: 'Write them.', team: 'Sales' }] }, {});
     expect(rule?.alwaysAsk).toBeUndefined();
     expect(rule?.card).toMatchObject({
-      title: 'Start 1 agent?',
+      title: 'Start 1 subagent?',
       card: {
         kind: 'start',
         forced: null,
-        start: { helpers: [{ title: 'Launch emails', team: 'Sales' }], pool: { maxCostCents: 500, maxMinutes: 60 }, privateContext: null, notes: [], words: expect.stringContaining('Start 1 agent?') },
+        start: { helpers: [{ title: 'Launch emails', team: 'Sales' }], pool: { maxCostCents: 500, maxMinutes: 60 }, privateContext: null, notes: [], words: expect.stringContaining('Start 1 subagent?') },
       },
     });
     // The share-check gets the lead run and the team of each helper of the call.
@@ -98,12 +98,12 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
     const { tools } = service({ hidden: ['Finance'] });
     const rule = await tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, { '*': 'allowed' });
     expect(rule?.alwaysAsk).toBe(true);
-    expect(rule?.card?.details).toBe("This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the agent does on it.");
+    expect(rule?.card?.details).toBe("This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the subagent does on it.");
     expect(rule?.card?.card).toMatchObject({ forced: 'private_context', start: { privateContext: { used: ['/Finance'], team: 'Sales' } } });
     // Two tasks in a team, and a data source and an account too: all of them named, once.
     const two = service({ plan: async () => ({ ...planOf(), helpers: [...planOf().helpers, { ...planOf().helpers[0]!, title: 'Follow-ups' }] }), hidden: ['Finance'] });
     expect((await two.tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, {}))?.card?.details).toBe(
-      "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the agents do on them.",
+      "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the subagents do on them.",
     );
   });
 
@@ -167,7 +167,7 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
 
   it("checks a chat lead's message to an agent at work as its start was checked, and always asks when the agent's team couldn't open what the chat used", async () => {
     // A message is the chat's context shared with the agent's team, as its task is (contracts/agent-swarms.md, "message_helper").
-    const words = "This chat used /Finance, which some of Engineering can't open. Everyone on Engineering will see this message and what the agent does with it.";
+    const words = "This chat used /Finance, which some of Engineering can't open. Everyone on Engineering will see this message and what the subagent does with it.";
     const { tools, asked } = service({ hidden: ['Finance'] });
     const rule = await tools.callRules(caller(chatRun))('message_helper', { helper: 'DEV-13', text: 'The Q4 numbers are up 12%.' }, { '*': 'allowed' });
     expect(rule).toEqual({
@@ -189,7 +189,7 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
   });
 
   it("always asks a chat lead's follow-up run the same way, by start_helpers' rule, and says so for a plan helper too", async () => {
-    const words = "This chat used /Finance, which some of Engineering can't open. Everyone on Engineering will see this message and what the agent does with it.";
+    const words = "This chat used /Finance, which some of Engineering can't open. Everyone on Engineering will see this message and what the subagent does with it.";
     const ended = service({ hidden: ['Finance'], helper: { state: 'finished' } });
     expect(await ended.tools.callRules(caller(chatRun))('message_helper', { helper: 'DEV-13', text: 'Again, with the Q4 numbers.' }, { start_helpers: 'allowed' })).toEqual({
       rule: 'allowed',

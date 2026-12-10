@@ -32,8 +32,8 @@ export const TOOL_GROUPS = [
   { id: 'secrets', title: 'Use secrets' },
   { id: 'web', title: 'Fetch web pages' },
   { id: 'post', title: 'Post to people' },
-  // Runs that start runs (contracts/agent-swarms.md, "The MCP tools"): screens say "agents", never "helpers".
-  { id: 'helpers', title: 'Start and manage agents' },
+  // Runs that start runs (contracts/agent-swarms.md, "The MCP tools"): screens say "subagents", never "helpers".
+  { id: 'helpers', title: 'Start and manage subagents' },
 ] as const;
 
 export type ToolGroupId = (typeof TOOL_GROUPS)[number]['id'];
@@ -275,13 +275,13 @@ export const CHAT_TOOLS: readonly ToolInfo[] = [
  * starts a run, so it follows `start_helpers`.
  */
 export const HELPER_TOOLS: readonly ToolInfo[] = [
-  { tool: 'start_helpers', title: 'Start agents', source: 'otterflo', readOnly: false, group: 'helpers' },
-  { tool: 'list_helpers', title: 'List agents', source: 'otterflo', readOnly: true, group: 'helpers' },
-  { tool: 'get_helper', title: 'Get an agent', source: 'otterflo', readOnly: true, group: 'helpers' },
-  { tool: 'get_helper_result', title: "Get an agent's result", source: 'otterflo', readOnly: true, group: 'helpers' },
-  { tool: 'wait_for_helpers', title: 'Wait for agents', source: 'otterflo', readOnly: true, group: 'helpers' },
-  { tool: 'message_helper', title: 'Message an agent', source: 'otterflo', readOnly: false, group: 'helpers' },
-  { tool: 'stop_helper', title: 'Stop an agent', source: 'otterflo', readOnly: false, group: 'helpers' },
+  { tool: 'start_helpers', title: 'Start subagents', source: 'otterflo', readOnly: false, group: 'helpers' },
+  { tool: 'list_helpers', title: 'List subagents', source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'get_helper', title: 'Get a subagent', source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'get_helper_result', title: "Get a subagent's result", source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'wait_for_helpers', title: 'Wait for subagents', source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'message_helper', title: 'Message a subagent', source: 'otterflo', readOnly: false, group: 'helpers' },
+  { tool: 'stop_helper', title: 'Stop a subagent', source: 'otterflo', readOnly: false, group: 'helpers' },
 ];
 
 /**
