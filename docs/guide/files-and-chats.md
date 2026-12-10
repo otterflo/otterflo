@@ -44,6 +44,15 @@ The chat beside your files has tabs, like the files do. Each open chat is a tab;
 
 The chat's buttons sit at the right of its tabs: **···** (open in Chats, rename, start fresh and more), share, the agent's session (ready, paused or resuming: point at it to see), and close or show the file panel. Earlier chats are in the side panel's Chats (**Show more**), the Chats page (its **Show** filter has **Archived**), and ⌘K.
 
+## Model and effort
+
+The agent menu under the message box picks the agent and its model. With the built-in agent:
+
+- **Auto** is first in the model list when your workspace can use more than one model. It picks the model for each thing the agent does: a quick model for a short question, a stronger one for analysis or a hard problem, one that sees images for a screenshot. A new chat starts on Auto until you pick a model; the menu remembers your pick.
+- **Effort**, beside the agent menu, says how hard the agent thinks: **Low**, **Medium** (the default), **High**, **Extra high**, **Max** or **Ultra**. More effort takes longer and costs more; your run's budget still applies. **Ultra** uses the strongest model at its deepest thinking, and the agent checks its own work before it answers.
+- A chat keeps the effort you picked for its next messages. Your own default is in Settings › Account, and the workspace's in Settings › Models. Task runs and routines pick an effort next to their model.
+- On Auto, the chat shows a quiet line when the agent moves to another model, such as "Auto → claude-opus-5-5 · high".
+
 ## Closing and resizing
 
 - **Close the chat** with the ✕ in its header: the file takes the whole width. **Show chat** in the file panel's tab bar, or ⌘J, brings it back.

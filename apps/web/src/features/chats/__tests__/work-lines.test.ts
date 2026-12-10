@@ -388,3 +388,42 @@ describe("the run's status line", () => {
     });
   });
 });
+
+describe("an Auto run's routed models", () => {
+  const routed = (id: string, thinking: string | null): Raw => ["model.routed", { model: { provider: "anthropic", id }, thinking }];
+  const auto: Raw = ["run.started", { run: run({ auto: true, effort: "high" }) }];
+
+  it("says each model it moved to as a quiet line, before the work done there", () => {
+    const state = stateOf([
+      auto,
+      routed("claude-haiku-5-5", "low"),
+      step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"),
+      done("s1"),
+      says("Read it."),
+      routed("claude-opus-5-5", "high"),
+      step("s2", "write_file", "otterflo", "Save /Marketing/plan.md"),
+      done("s2"),
+      says("Saved the plan."),
+      finished,
+    ]);
+    const pieces = runPieces(state);
+    expect(pieces.map((piece) => piece.kind)).toEqual(["routed", "work", "text", "routed", "work", "text"]);
+    expect(pieces.flatMap((piece) => (piece.kind === "routed" ? [piece.text] : []))).toEqual([
+      "Auto → claude-haiku-5-5 · low",
+      "Auto → claude-opus-5-5 · high",
+    ]);
+  });
+
+  it("keeps the live line while the run has only said its model", () => {
+    const pieces = runPieces(stateOf([auto, routed("claude-sonnet-5-5", "medium")]));
+    expect(pieces.map((piece) => piece.kind)).toEqual(["routed", "work"]);
+    expect(lines(pieces)[0]).toMatchObject({ live: true, stepCount: 0 });
+  });
+
+  it("shows nothing for a run that isn't on Auto, and reads a routed event once", () => {
+    expect(runPieces(stateOf([started, routed("claude-sonnet-5-5", null), says("Hi.")])).map((piece) => piece.kind)).toEqual(["text"]);
+    const event = parseRunEvent("model.routed", { seq: 3, model: { provider: "openai", id: "gpt-6.2-sol" }, thinking: "xhigh" });
+    expect(event).toEqual({ type: "model.routed", seq: 3, routed: { model: { provider: "openai", id: "gpt-6.2-sol" }, thinking: "xhigh" } });
+    expect(parseRunEvent("model.routed", { seq: 4, model: null })).toBeNull();
+  });
+});

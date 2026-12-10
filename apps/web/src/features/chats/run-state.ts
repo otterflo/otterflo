@@ -19,6 +19,7 @@ import type { PlanLimit } from "@/features/machines/plan-limit";
 import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
 import type { DoneAction } from "@/features/runs/done-actions";
+import type { RoutedModel } from "@/lib/effort";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -83,7 +84,9 @@ export type RunBlock =
   | FollowUpBlock
   | ThoughtBlock
   /** Something the agent did on its own that can be undone (`action.done`): its own line, with Undo. */
-  | { kind: "done"; key: string; action: DoneAction };
+  | { kind: "done"; key: string; action: DoneAction }
+  /** An Auto run's calls went to another model or thinking level (`model.routed`): a quiet line. */
+  | { kind: "routed"; key: string; routed: RoutedModel };
 
 export interface RunState {
   runId: string;
@@ -573,6 +576,13 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       // Where it came in: a queued one at the turn it reached, a steer where it cut in.
       next.blocks = [...state.blocks, followUpBlock(event)];
       return next;
+
+    case "model.routed": {
+      const key = `routed-${event.seq}`;
+      if (state.blocks.some((block) => block.key === key)) return next;
+      next.blocks = [...state.blocks, { kind: "routed", key, routed: event.routed }];
+      return next;
+    }
 
     case "action.done": {
       // Read again after a reload, each event is one line.

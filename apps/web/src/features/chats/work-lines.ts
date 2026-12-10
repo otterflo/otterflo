@@ -16,6 +16,7 @@ import { workingText } from "./working-words";
 import { isMacRun, macPlanText } from "@/features/runners/macs";
 import { planName } from "@/features/run-locations/words";
 import type { DoneAction } from "@/features/runs/done-actions";
+import { routedLine } from "@/lib/effort";
 
 /*
  * One work line between the agent's messages (the approved chat flow): every step, thought and
@@ -59,7 +60,9 @@ export type RunPiece =
   /** A card that waits for an answer, or one hidden from the reader: it stands on its own. */
   | { kind: "approval"; key: string; approvalId: string }
   /** Something the agent did on its own that can be undone (`action.done`): its own line below its work line, with Undo. */
-  | { kind: "done"; key: string; action: DoneAction };
+  | { kind: "done"; key: string; action: DoneAction }
+  /** An Auto run moved to another model (`model.routed`): a quiet line before the work it does there. */
+  | { kind: "routed"; key: string; text: string };
 
 type Entry =
   | { kind: "thought"; thought: ThoughtBlock }
@@ -108,6 +111,13 @@ export function runPieces(state: RunState): RunPiece[] {
     }
     // A lead's message to an agent it started shows in that agent's session, not in a chat's lines.
     if (block.kind === "follow_up") continue;
+    // An Auto run's model changed: the line before closes, and the next work is on the new model.
+    if (block.kind === "routed") {
+      if (state.run?.auto !== true) continue;
+      flush(false);
+      pieces.push({ kind: "routed", key: block.key, text: routedLine(block.routed) });
+      continue;
+    }
     // What it did on its own stands below the line it did it in, never folded into it.
     if (block.kind === "done") {
       done.push(block);
@@ -134,7 +144,7 @@ export function runPieces(state: RunState): RunPiece[] {
     }
   }
   const going = isRunActive(state) && state.status !== "queued";
-  flush(going && (entries.length > 0 || standing.length > 0 || pieces.length === 0));
+  flush(going && (entries.length > 0 || standing.length > 0 || pieces.every((piece) => piece.kind === "routed")));
   return pieces;
 }
 

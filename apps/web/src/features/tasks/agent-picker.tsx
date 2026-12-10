@@ -11,6 +11,7 @@ import type { AgentSettings, ModelProvider } from "@/features/settings/api";
 import { AskToGoOverButton, BudgetRefusedPanel } from "@/features/spend/ask";
 import { budgetRefusal, type BudgetRefusal } from "@/features/spend/requests";
 import { AgentLogo, type AgentEntry } from "@/lib/agents";
+import { EffortSelect } from "@/features/chats/effort-select";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
 import { useRunners } from "@/features/runners/api";
@@ -250,7 +251,7 @@ function PickerBody({
   const asking = refused !== null && action.kind === "start";
   const shownRows = pickerRows(state, context.agents, context.runners, context.macs, context.places);
   // A batch sends the agent, mode and place only: each run takes its own model and budget defaults.
-  const rows = batch ? { ...shownRows, model: false, budget: false } : shownRows;
+  const rows = batch ? { ...shownRows, model: false, effort: false, budget: false } : shownRows;
   const count = batch ? Math.min(batch.taskIds.length, MAX_TASK_RUNS) : 1;
   const cap = batch ? capNote(batch.taskIds.length) : null;
   const places = pickerWhereOptions(state, context);
@@ -265,6 +266,7 @@ function PickerBody({
       mode: state.mode,
       budgetKey: state.budgetKey ?? undefined,
       modelKey: state.modelKey ?? undefined,
+      effort: state.effort ?? undefined,
       where: context.places ? (state.place ?? undefined) : state.where === "docker" ? undefined : state.where,
       v: PICKER_MEMORY_VERSION,
     } satisfies PickerMemory);
@@ -447,6 +449,11 @@ function PickerBody({
                   ))}
                 </SelectContent>
               </Select>
+            </SettingRow>
+          ) : null}
+          {rows.effort ? (
+            <SettingRow label="Effort">
+              <EffortSelect value={state.effort} defaultLabel="Default" onChange={(effort) => dispatch({ type: "effort", effort })} />
             </SettingRow>
           ) : null}
           <SettingRow label="Approvals">

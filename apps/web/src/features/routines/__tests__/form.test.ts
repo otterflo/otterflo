@@ -118,6 +118,20 @@ describe("the form", () => {
     });
   });
 
+  it("sends the effort picked, and back to the defaults (contracts/model-routing.md)", () => {
+    expect(createInput(filled({ agentId: "otterflo", modelKey: "auto/auto", effort: "ultra" })).agent).toEqual({
+      id: "otterflo",
+      model: { provider: "auto", id: "auto" },
+      effort: "ultra",
+    });
+    expect(createInput(filled({ agentId: "otterflo" })).agent).toEqual({ id: "otterflo" });
+    const saved = { ...routine, agent: { ...routine.agent, effort: "high" as const } };
+    const draft = draftFromRoutine(saved);
+    expect(draft.effort).toBe("high");
+    expect(updateInput(draft, saved)).toEqual({});
+    expect(updateInput({ ...draft, effort: null }, saved)).toEqual({ agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-haiku-5-5" }, effort: null } });
+  });
+
   it("sends runs to a runner, and back to Otterflo cloud (W102)", () => {
     const mac = "runner:3f8e1c2a-0000-4000-8000-000000000001" as const;
     expect(createInput(filled({ agentId: "claude-code", where: mac })).agent).toEqual({ id: "claude-code", where: mac });

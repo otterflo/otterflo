@@ -114,6 +114,8 @@ export function relativePath(path: string, folder: string | null | undefined): s
  * `gemini-4-carbon` → "Gemini 4 Carbon". Unknown ids come back as they are.
  */
 export function modelLabel(id: string): string {
+  // Auto's id (contracts/model-routing.md): the built-in agent picks the model.
+  if (id === "auto") return "Auto";
   const claude = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
   if (claude) return `${capitalize(claude[1]!)} ${claude[2]}.${claude[3]}`;
   const gpt = /^gpt-([\d.]+)(?:-([a-z]+))?$/.exec(id);

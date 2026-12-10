@@ -1,5 +1,6 @@
 import type { PluginApproval } from "@/features/plugins/types";
 import type { RunLocationFields } from "@/features/run-locations/types";
+import type { Effort } from "@/lib/effort";
 import type { RunStatus, TaskAssignee, TaskPriority, TaskStatus } from "@otterflo/ui/lib/tasks";
 
 /*
@@ -193,6 +194,10 @@ export interface Run extends RunLocationFields {
    */
   routineId?: string | null;
   firingId?: string | null;
+  /** How hard the agent thinks (contracts/model-routing.md). Older servers leave it out. */
+  effort?: Effort;
+  /** The run is on Auto: the built-in agent picked a model for each action. */
+  auto?: boolean;
 }
 
 export type ApprovalDecision = "allow_once" | "always_allow" | "deny";
@@ -301,4 +306,6 @@ export interface StartRunInput {
   where?: SandboxKind | "auto" | "cloud" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}`;
   budget?: { maxCostCents?: number; maxMinutes?: number };
   mode?: RunMode;
+  /** How hard the built-in agent thinks (contracts/model-routing.md); left out: the defaults. */
+  effort?: Effort;
 }

@@ -35,6 +35,8 @@ import {
 import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
+import type { Effort } from "@/lib/effort";
+import { EffortSelect } from "@/features/chats/effort-select";
 import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at, idFromSlug } from "@/lib/links";
@@ -366,6 +368,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                 loading={agents.isPending || settings.isPending}
                 agentId={draft.agentId}
                 modelKey={draft.modelKey}
+                effort={draft.effort}
                 agent={agent}
                 onChange={(patch) => set({ ...patch, where: placeFor(patch) })}
               />
@@ -684,6 +687,7 @@ function AgentAndModel({
   loading,
   agentId,
   modelKey,
+  effort,
   agent,
   onChange,
 }: {
@@ -691,6 +695,7 @@ function AgentAndModel({
   loading: boolean;
   agentId: string | null;
   modelKey: string | null;
+  effort: Effort | null;
   agent: PickerAgent | undefined;
   onChange: (patch: Partial<RoutineDraft>) => void;
 }) {
@@ -705,7 +710,7 @@ function AgentAndModel({
         items={agentItems}
         onValueChange={(id) => {
           const next = runners.find((entry) => entry.id === id);
-          if (next?.available) onChange({ agentId: next.id, modelKey: next.models[0]?.key ?? null });
+          if (next?.available) onChange({ agentId: next.id, modelKey: next.models[0]?.key ?? null, ...(next.kind === "builtin" ? {} : { effort: null }) });
         }}
       >
         <SelectTrigger aria-label="Agent" className="w-full">
@@ -762,6 +767,8 @@ function AgentAndModel({
       ) : agent ? (
         <span className="flex h-7 items-center text-xs text-muted-foreground">{agent.name} brings its own model</span>
       ) : null}
+      {/* How hard its runs think: the built-in agent's (contracts/model-routing.md). */}
+      {agent?.kind === "builtin" ? <EffortSelect value={effort} defaultLabel="Default effort" onChange={(next) => onChange({ effort: next })} /> : null}
     </div>
   );
 }

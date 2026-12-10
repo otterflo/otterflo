@@ -1,4 +1,5 @@
 import { BUILT_IN_AGENT_ID, canStartAgent, isAssistant, isBuiltInAgent, offeredAgents, type AgentEntry } from "@/lib/agents";
+import { AUTO_DETAIL, AUTO_KEY, AUTO_LABEL, isAutoModel } from "@/lib/effort";
 import type { ModelRef } from "./run-types";
 
 /*
@@ -65,7 +66,13 @@ export function modelChoices(
   if (!agent || agent.modelProviders.length === 0) return [];
   const choices: ModelChoice[] = [];
   const seen = new Set<string>();
+  let auto: ModelChoice | null = null;
   for (const listed of agent.models) {
+    // Auto (contracts/model-routing.md): the built-in agent picks the model; listed when the workspace has more than one.
+    if (isAutoModel(listed)) {
+      auto ??= { key: AUTO_KEY, model: { provider: listed.provider, id: listed.id }, label: AUTO_LABEL, detail: AUTO_DETAIL };
+      continue;
+    }
     if (!agent.modelProviders.includes(listed.provider)) continue;
     const model = { provider: listed.provider, id: listed.id };
     const key = modelKey(model);
@@ -79,11 +86,15 @@ export function modelChoices(
     const index = choices.findIndex((choice) => choice.key === modelKey(defaultModel));
     if (index > 0) choices.unshift(...choices.splice(index, 1));
   }
+  // Auto first, so a new chat starts on it: the API lists it only where it is the default for new chats.
+  if (auto) choices.unshift(auto);
   return choices;
 }
 
 /** "claude-opus-5-5" → "Opus 5.5", "gpt-6.2-sol" → "GPT-6.2 Sol", others as they are. */
 export function modelLabel(id: string): string {
+  // Auto's id (contracts/model-routing.md): the built-in agent picks the model.
+  if (id === "auto") return "Auto";
   const claude = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
   if (claude) return `${capitalize(claude[1]!)} ${claude[2]}.${claude[3]}`;
   const gpt = /^gpt-([\d.]+)(?:-([a-z]+))?$/.exec(id);
