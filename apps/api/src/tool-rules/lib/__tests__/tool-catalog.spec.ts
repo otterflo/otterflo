@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rulesForMode } from '../../../runs/lib/run-modes.js';
+import { planningRules, rulesForMode } from '../../../runs/lib/run-modes.js';
 import {
   ALLOW_BY_DEFAULT,
   ASK_ONLY_TOOLS,
@@ -411,6 +411,14 @@ describe('what a run that plans first is kept from (contracts/agent-runs.md, "Pl
     // Nothing is kept by a name that only people's tools have, nor by a web tool's name.
     expect([...PLAN_KEEPS].sort()).toEqual(['ask_person', 'close_card', 'post_message', 'propose_plan', 'run_plugin_api', 'use_secret', 'webfetch']);
     expect(planLocks('web_search', false)).toBe(true);
+  });
+
+  it('locks generate_image while a run plans: it makes a file and spends money (contracts/model-routing.md, "Images")', () => {
+    const tool = TOOL_CATALOG.find((one) => one.tool === 'generate_image');
+    expect(tool?.readOnly).toBe(false);
+    expect(planLocks('generate_image', false)).toBe(true);
+    expect(planningRules({}).generate_image).toBe('off');
+    expect(planningRules({ generate_image: 'allowed' }).generate_image).toBe('off');
   });
 
   it("leaves the tools no run is offered out of a planning run's rules", () => {
