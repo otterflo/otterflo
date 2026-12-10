@@ -7,6 +7,26 @@ import PRICES from '@otterflo/model-prices';
 export const MODEL_PROVIDERS = ['anthropic', 'openai', 'google', 'mistral', 'openai-compatible'] as const;
 export type ModelProviderKind = (typeof MODEL_PROVIDERS)[number];
 
+/**
+ * Speech providers (contracts/product-api.md, "Dictation"): a workspace adds their key the way it
+ * adds a model provider's, and they transcribe dictation only, never serving a run's model. A
+ * workspace with only these has no model provider of its own.
+ */
+export const SPEECH_PROVIDERS = ['elevenlabs', 'assemblyai', 'deepgram'] as const;
+export type SpeechProviderKind = (typeof SPEECH_PROVIDERS)[number];
+
+export const SPEECH_PROVIDER_LABELS: Record<SpeechProviderKind, string> = {
+  elevenlabs: 'ElevenLabs',
+  assemblyai: 'AssemblyAI',
+  deepgram: 'Deepgram',
+};
+
+/** Every kind a `model_providers` row may be: model providers and speech providers. */
+export const PROVIDER_KINDS = [...MODEL_PROVIDERS, ...SPEECH_PROVIDERS] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+export const isSpeechProvider = (provider: string): provider is SpeechProviderKind => (SPEECH_PROVIDERS as readonly string[]).includes(provider);
+
 export const PROVIDER_LABELS: Record<ModelProviderKind, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',

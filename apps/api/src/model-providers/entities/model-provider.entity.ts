@@ -1,20 +1,20 @@
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation } from 'typeorm';
 import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
-import { MODEL_PROVIDERS, type ModelProviderKind } from '../lib/model-catalog.js';
+import { PROVIDER_KINDS, type ProviderKind } from '../lib/model-catalog.js';
 
 /**
- * A model provider a workspace added, with its own key. The key is encrypted at rest
+ * A model provider a workspace added, with its own key, or a speech provider (dictation only). The key is encrypted at rest
  * (AES-256-GCM, key derived from BETTER_AUTH_SECRET) and is never returned or logged.
  */
 @Entity({ name: 'model_providers' })
-@Check(`"provider" IN (${MODEL_PROVIDERS.map((provider) => `'${provider}'`).join(', ')})`)
+@Check(`"provider" IN (${PROVIDER_KINDS.map((provider) => `'${provider}'`).join(', ')})`)
 export class ModelProvider {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
   @Column({ type: 'text' })
-  provider: ModelProviderKind;
+  provider: ProviderKind;
 
   @Column({ type: 'text' })
   label: string;

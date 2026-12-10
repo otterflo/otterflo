@@ -51,7 +51,8 @@ export class CloudUsesService {
         [ROUTINE_NEEDS_DAYS],
       ) as Promise<Array<{ n: number }>>,
       this.db.query(
-        `SELECT count(*)::int AS "n" FROM "workspaces" w WHERE NOT EXISTS (SELECT 1 FROM "model_providers" p WHERE p."workspace_id" = w."id")`,
+        // Speech providers (dictation) serve no model: a workspace with only those still runs on the cloud's models.
+        `SELECT count(*)::int AS "n" FROM "workspaces" w WHERE NOT EXISTS (SELECT 1 FROM "model_providers" p WHERE p."workspace_id" = w."id" AND p."provider" NOT IN ('elevenlabs', 'assemblyai', 'deepgram'))`,
       ) as Promise<Array<{ n: number }>>,
       this.db.query(
         `SELECT count(DISTINCT "workspace_id")::int AS "n", coalesce(array_agg(DISTINCT "account_login"), '{}') AS "logins"

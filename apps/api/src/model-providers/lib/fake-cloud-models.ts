@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import type { FakeAnswer, FakeCloud, FakeInstance, FakeRequest } from '../../cloud/lib/fake-cloud.js';
 import { FakeError } from '../../cloud/lib/fake-cloud.js';
-import type { CloudImageModel, CloudModel } from './cloud-models.js';
+import type { CloudImageModel, CloudModel, CloudTranscriptionModel } from './cloud-models.js';
 
 /** The fake's models: the cloud's catalog, its rates and long-context tiers included, as its list sends them. */
 export const FAKE_CLOUD_MODELS: CloudModel[] = [
@@ -58,6 +58,9 @@ export const FAKE_CLOUD_IMAGE_MODELS: CloudImageModel[] = [
   },
 ];
 
+/** The fake's transcription model, as the cloud lists it (`transcription`): the cloud's own dictation, at its dearest rate. */
+export const FAKE_CLOUD_TRANSCRIPTION_MODELS: CloudTranscriptionModel[] = [{ id: 'otterflo-dictation', provider: 'otterflo', name: 'Otterflo Cloud dictation', prices: { perMinute: 0.0045 } }];
+
 /** Where the fake's tokens send runs when no seed says: nowhere a runner can reach. */
 export const FAKE_GATEWAY_URL = 'https://models.fake.invalid';
 
@@ -68,6 +71,8 @@ export interface FakeCloudModelsSeed {
   models?: CloudModel[];
   /** The image models it lists; `[]` for a cloud from before them. */
   images?: CloudImageModel[];
+  /** The transcription models it lists; `[]` for a cloud from before them. */
+  transcription?: CloudTranscriptionModel[];
 }
 
 export interface FakeModelToken {
@@ -108,6 +113,7 @@ export class FakeCloudModels {
   readonly refusals: FakeModelsRefusal[] = [];
   models: CloudModel[];
   images: CloudImageModel[];
+  transcription: CloudTranscriptionModel[];
   readonly gatewayUrl: string;
 
   constructor(
@@ -116,6 +122,7 @@ export class FakeCloudModels {
   ) {
     this.models = seed.models?.length ? seed.models : FAKE_CLOUD_MODELS;
     this.images = seed.images ?? FAKE_CLOUD_IMAGE_MODELS;
+    this.transcription = seed.transcription ?? FAKE_CLOUD_TRANSCRIPTION_MODELS;
     this.gatewayUrl = (seed.gatewayUrl ?? FAKE_GATEWAY_URL).replace(/\/+$/, '');
   }
 
@@ -150,7 +157,7 @@ export class FakeCloudModels {
     if (path === '/v1/models' && method === 'GET') {
       const defaultModel = this.models.find((m) => m.default) ?? this.models[0];
       const fast = defaultModel ? this.models.find((m) => m.fast && m.provider === defaultModel.provider) : undefined;
-      return { status: 200, body: { models: this.models, fastModel: fast?.id ?? null, images: this.images } };
+      return { status: 200, body: { models: this.models, fastModel: fast?.id ?? null, images: this.images, transcription: this.transcription } };
     }
     if (path === '/v1/models/tokens' && method === 'POST') return this.mint(instance, request.body);
     const one = /^\/v1\/models\/tokens\/([^/]+)$/.exec(path);
@@ -175,7 +182,7 @@ export class FakeCloudModels {
     // Hosted names the run's starter, the payer on Free (contracts/plans-and-billing.md, "Hosted sends who"); a self-hosted server's is ignored.
     if (instance.kind === 'hosted' && (typeof body.userId !== 'string' || !body.userId)) throw new FakeError(400, 'invalid', 'userId: hosted names the run’s starter.');
     if (!instance.workspaces.has(workspaceId)) throw new FakeError(404, 'not_found', 'This workspace isn’t registered with Otterflo Cloud.', { workspace: 'not_registered' });
-    const unknown = models.filter((id) => !this.models.some((m) => m.id === id) && !this.images.some((m) => m.id === id));
+    const unknown = models.filter((id) => !this.models.some((m) => m.id === id) && !this.images.some((m) => m.id === id) && !this.transcription.some((m) => m.id === id));
     if (unknown.length) throw new FakeError(400, 'invalid', `Otterflo Cloud doesn't serve ${unknown.join(', ')}.`, { models: unknown });
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new FakeError(400, 'invalid', 'expiresAt must be in the future.');
     if (expiresAt - Date.now() > 8 * 86_400_000) throw new FakeError(400, 'invalid', 'expiresAt must be at most 8 days away.');

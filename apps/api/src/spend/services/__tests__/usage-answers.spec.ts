@@ -43,3 +43,22 @@ describe('search answers in usage', () => {
     expect(withAnswers(summarize([], { month: '2026-12', own: true, viewer: 'u-alex' }), []).answers).toEqual({ count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 });
   });
 });
+
+describe('dictation in usage (contracts/spend.md, "Dictation")', () => {
+  it('counts in the total and its person’s row, with the seconds it added up, never as runs', () => {
+    const usage = withAnswers(
+      summarize([run], { month: '2026-12', own: false, viewer: 'u-alex' }),
+      [
+        { user_id: 'u-sam', person_name: 'Sam Taylor', count: 3, spent_cents: '0.2250', held_cents: '0.0000', input_tokens: '0', output_tokens: '0', seconds: '30.00' },
+        { user_id: 'u-alex', person_name: 'Alex Morgan', count: 1, spent_cents: '0.0450', held_cents: '4.5000', input_tokens: '0', output_tokens: '0', seconds: '6.00' },
+      ],
+      'dictation',
+    );
+    expect(usage.dictation).toEqual({ count: 4, costCents: 0.27, heldCents: 4.5, inputTokens: 0, outputTokens: 0, seconds: 36 });
+    expect(usage.totals.costCents).toBeCloseTo(12.77, 4);
+    expect(usage.totals.runs).toBe(1);
+    expect(usage.byPerson.find((group) => group.person?.userId === 'u-sam')).toMatchObject({ costCents: 0.225, runs: 0 });
+    // The other lines carry no seconds.
+    expect(withAnswers(summarize([], { month: '2026-12', own: false, viewer: 'u-alex' }), [], 'images').images).toEqual({ count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 });
+  });
+});

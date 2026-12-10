@@ -46,6 +46,18 @@ export interface ImageModelPrice {
   readonly maxOutputTokens: number;
 }
 
+/**
+ * One transcription model dictation can use (contracts/product-api.md, "Dictation"), billed by the
+ * length of its audio, not by tokens.
+ */
+export interface TranscriptionModelPrice {
+  readonly provider: string;
+  readonly id: string;
+  readonly checked: string;
+  /** US dollars per minute of audio, counted to the second's fraction. */
+  readonly dollarsPerMinute: number;
+}
+
 export interface PriceFile {
   readonly about: string;
   /** Each provider's pricing page, by provider id. */
@@ -68,6 +80,7 @@ export interface PriceFile {
   };
   readonly models: readonly ModelPrice[];
   readonly imageModels: readonly ImageModelPrice[];
+  readonly transcriptionModels: readonly TranscriptionModelPrice[];
 }
 
 declare const prices: PriceFile;

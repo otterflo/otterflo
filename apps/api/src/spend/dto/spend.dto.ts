@@ -338,6 +338,13 @@ export class UsageDto {
       'Images agents made in the month (generate_image), with the same scope: `{ count, costCents, heldCents, inputTokens, outputTokens }`, `outputTokens` counting the images\' own tokens. Their cost is in `totals.costCents` and their person\'s `byPerson` row, never in runs\' counts (contracts/spend.md, "Images").',
   })
   images?: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
+
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      'Recordings transcribed for dictation in the month, with the same scope: `{ count, costCents, heldCents, inputTokens, outputTokens, seconds }`, `seconds` the audio\'s length (transcription is priced by it; the tokens are 0). Their cost is in `totals.costCents` and their person\'s `byPerson` row, never in runs\' counts (contracts/spend.md, "Dictation").',
+  })
+  dictation?: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number; seconds: number };
 }
 
 export const NOTICE_FILTERS = ['open', 'handled', 'all'] as const;
