@@ -150,6 +150,32 @@ describe("Otterflo Cloud's models: the row, run tokens and refusals (e2e)", () =
     await finish(runId);
   });
 
+  it("refuses an image the plan has too little left for, in the plan's words, and stops its token (contracts/model-routing.md, \"Images\")", async () => {
+    // $0.10 left of the month's allowance: the cloud clamps the image's token to it, short of its worst case.
+    const usage = cloud.fake.instances.get(instanceId)!.usage;
+    const used = usage.allowanceUsed;
+    usage.allowanceUsed = usage.allowanceLimit! - 100_000;
+    try {
+      const call = { id: randomUUID(), workspaceId: ws, userId: admin.userId };
+      const refused = (await models.forImage(call, ['gemini-nano-banana-3', 'gemini-nano-banana-2.1'], 51.67).catch((error: unknown) => error)) as Json;
+      expect(refused).toMatchObject({
+        code: 'plan_limit',
+        message: "There isn't enough left in this plan for an image: one could cost up to $0.52, and $0.10 is left. An owner or admin can add a Google key in Settings › Models.",
+      });
+      expect(refused.message).not.toMatch(/\brun\b/);
+      // Its token stops at once: nothing could use it.
+      const minted = [...models.fake!.tokens.values()].filter((token) => token.runId === call.id);
+      expect(minted).toHaveLength(1);
+      expect(minted[0]!.revoked).toBe(true);
+    } finally {
+      usage.allowanceUsed = used;
+    }
+    // With enough left, it gets its token and the gateway's Google address.
+    const minted = await models.forImage({ id: randomUUID(), workspaceId: ws, userId: admin.userId }, ['gemini-nano-banana-3'], 51.67);
+    expect(minted.apiKey).toMatch(/^ofcm_/);
+    await models.revokeToken(minted.tokenId);
+  });
+
   it('refuses at start while the plan’s allowance is used up, and when a token is refused, as the gateway words it', async () => {
     // The cloud said the limit is reached (usage.limit): no run starts on its models.
     const resetsAt = new Date(Date.UTC(2031, 0, 1)).toISOString();

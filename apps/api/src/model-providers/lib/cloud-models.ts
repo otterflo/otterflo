@@ -185,6 +185,27 @@ export const CLOUD_MODEL_MESSAGES = {
   emailUnverified: "Verify your email address to use Otterflo Cloud's models, or add your own model key in Settings.",
 } as const;
 
+/**
+ * The same, for an image (generate_image, contracts/model-routing.md, "Images"): no run stops over an image, so none
+ * of them speaks of one.
+ */
+export const CLOUD_IMAGE_MESSAGES = {
+  unreachable: "Otterflo Cloud's models can't be reached right now. Try again in a few minutes.",
+  serviceOff:
+    "Otterflo Cloud's models are off on this server, so no image can be made with them. A server admin can turn them on in Settings › Otterflo Cloud, or an owner or admin can add a Google key in Settings › Models.",
+  notLinked:
+    "This server isn't linked to Otterflo Cloud any more, so no image can be made with its models. An owner or admin can add a Google key in Settings › Models, or a server admin can link the server again.",
+} as const;
+
+/** The words a refused mint is said in: a run's (CLOUD_MODEL_MESSAGES) or an image's (CLOUD_IMAGE_MESSAGES). */
+export type RefusalWords = { unreachable: string; serviceOff: string; notLinked: string };
+
+/** The plan's words when what it has left can't cover an image's worst case, held in full before the call. */
+export function imageShortMessage(neededCents: number, leftCents: number): string {
+  const money = (cents: number) => `$${(Math.max(0, cents) / 100).toFixed(2)}`;
+  return `There isn't enough left in this plan for an image: one could cost up to ${money(neededCents)}, and ${money(leftCents)} is left. An owner or admin can add a Google key in Settings › Models.`;
+}
+
 const OWN_KEY = 'add your own model key in Settings › Models.';
 
 /**

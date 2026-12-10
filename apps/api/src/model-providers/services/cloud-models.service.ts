@@ -8,13 +8,16 @@ import { readPlanLimit } from '../../cloud/lib/plan-limits.js';
 import { CloudService } from '../../cloud/services/cloud.service.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import {
+  CLOUD_IMAGE_MESSAGES,
   CLOUD_MODEL_MESSAGES,
   type CloudModelList,
   type CloudModelProvider,
+  imageShortMessage,
   type MintedModelToken,
   mintedLimit,
   planLimitMessage,
   readModelList,
+  type RefusalWords,
   tokenExpiry,
 } from '../lib/cloud-models.js';
 import { FakeCloudModels, type FakeCloudModelsSeed } from '../lib/fake-cloud-models.js';
@@ -230,7 +233,7 @@ export class CloudModelsService {
    */
   async forImage(call: { id: string; workspaceId: string; userId: string }, models: readonly string[], maxCostCents: number): Promise<{ apiKey: string; baseUrl: string; tokenId: string }> {
     const state = await this.state();
-    if (!state.on) throw conflict(CLOUD_MODEL_MESSAGES.notLinked);
+    if (!state.on) throw conflict(CLOUD_IMAGE_MESSAGES.notLinked);
     const body = {
       workspaceId: call.workspaceId,
       runId: call.id,
@@ -240,11 +243,18 @@ export class CloudModelsService {
       web: false,
       ...(this.cloud.mode === 'hosted' ? { userId: call.userId } : {}),
     };
-    const minted = await this.mintFor(call.workspaceId, body);
+    const minted = await this.mintFor(call.workspaceId, body, CLOUD_IMAGE_MESSAGES);
     const baseUrl = minted.baseUrls?.google;
     if (typeof minted.token !== 'string' || typeof baseUrl !== 'string') {
       await this.revoke(minted.id).catch(() => undefined);
-      throw unavailable(CLOUD_MODEL_MESSAGES.unreachable);
+      throw unavailable(CLOUD_IMAGE_MESSAGES.unreachable);
+    }
+    // The cloud clamps the token's limit to what the plan has left. An image's worst case is reserved in full, so a smaller
+    // limit could only be refused at the gateway, in a run's words: refused here, in the plan's.
+    const limit = mintedLimit(minted, body.maxCostCents);
+    if (limit < body.maxCostCents) {
+      await this.revoke(minted.id).catch(() => undefined);
+      throw new AppError('plan_limit', imageShortMessage(body.maxCostCents, limit), 403, { service: 'models', maxCostCents: limit });
     }
     return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), tokenId: minted.id };
   }
@@ -254,8 +264,8 @@ export class CloudModelsService {
     await this.revoke(tokenId);
   }
 
-  /** One mint for the workspace: registered first, once more if the cloud lost it, refusals in the contract's words. */
-  private async mintFor(workspaceId: string, body: Record<string, unknown>): Promise<MintedModelToken> {
+  /** One mint for the workspace: registered first, once more if the cloud lost it, refusals in the contract's words (an image's, `words`). */
+  private async mintFor(workspaceId: string, body: Record<string, unknown>, words: RefusalWords = CLOUD_MODEL_MESSAGES): Promise<MintedModelToken> {
     try {
       await this.cloud.ensureWorkspace(workspaceId);
       return await this.mint(body);
@@ -266,10 +276,10 @@ export class CloudModelsService {
           await this.cloud.ensureWorkspace(workspaceId, true);
           return await this.mint(body);
         } catch (again) {
-          throw this.refusal(again, await this.onFree(workspaceId));
+          throw this.refusal(again, await this.onFree(workspaceId), words);
         }
       }
-      throw this.refusal(error, await this.onFree(workspaceId));
+      throw this.refusal(error, await this.onFree(workspaceId), words);
     }
   }
 
@@ -316,19 +326,19 @@ export class CloudModelsService {
     return rows[0]?.plan_id === 'free';
   }
 
-  private refusal(error: unknown, free = false): Error {
+  private refusal(error: unknown, free = false, words: RefusalWords = CLOUD_MODEL_MESSAGES): Error {
     if (!(error instanceof CloudError)) return error instanceof Error ? error : new Error(String(error));
-    if (error.status === 0 || error.status >= 500) return unavailable(CLOUD_MODEL_MESSAGES.unreachable);
+    if (error.status === 0 || error.status >= 500) return unavailable(words.unreachable);
     if (error.code === 'plan_limit') {
       // Whose limit (a person's own, a hosted workspace's plan or its share of the day, the deployment's day, or this
       // server's account's), in the words for the plan the cloud is on: credit and upgrades only once billing is.
       const message = planLimitMessage(readPlanLimit(error.details), { hosted: this.cloud.mode === 'hosted', free });
       return new AppError('plan_limit', message, 403, { service: 'models', ...(error.details ?? {}) });
     }
-    if (error.code === 'service_off') return new AppError('service_off', CLOUD_MODEL_MESSAGES.serviceOff, 403);
-    if (error.status === 401 || error.code === 'not_linked' || error.code === 'server_mismatch') return conflict(CLOUD_MODEL_MESSAGES.notLinked);
+    if (error.code === 'service_off') return new AppError('service_off', words.serviceOff, 403);
+    if (error.status === 401 || error.code === 'not_linked' || error.code === 'server_mismatch') return conflict(words.notLinked);
     if (error.status === 426) return new AppError('upgrade_required', error.message, 503);
     if (error.status === 400) return invalid(error.message);
-    return unavailable(CLOUD_MODEL_MESSAGES.unreachable);
+    return unavailable(words.unreachable);
   }
 }
