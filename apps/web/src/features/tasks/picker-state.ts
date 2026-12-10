@@ -251,6 +251,8 @@ export interface PickerState {
    */
   place: string | null;
   mode: RunMode;
+  /** Plan first (`planFirstOff`): no changes until the person approves the run's plan. */
+  planFirst: boolean;
   budgetKey: string | null;
   query: string;
   showMoreRunners: boolean;
@@ -270,6 +272,8 @@ export interface PickerMemory {
   modelKey?: string;
   /** `runner:<id>` or `mac:<id>`, or left out for Otterflo cloud; with run locations also `auto`, `cloud` or `server:<id>`. */
   where?: string;
+  /** Left out: off. */
+  planFirst?: boolean;
 }
 
 export interface PickerContext {
@@ -364,6 +368,7 @@ export function initialPickerState(context: PickerContext, memory: PickerMemory 
     where: settledWhere({ agentId: agent?.id ?? null, modelKey }, context, memory.where ?? "docker"),
     place: memory.where ?? null,
     mode: clampMode(rememberedMode(memory) ?? DEFAULT_RUN_MODE, context.maxRunMode),
+    planFirst: memory.planFirst === true,
     budgetKey,
     query: "",
     // An agent picked from behind "N more" opens with its group shown.
@@ -377,6 +382,7 @@ export type PickerAction =
   | { type: "model"; key: string }
   | { type: "where"; where: string }
   | { type: "mode"; mode: RunMode }
+  | { type: "planFirst"; on: boolean }
   | { type: "budget"; key: string }
   | { type: "query"; query: string }
   | { type: "more"; group: "runners" | "assistants" };
@@ -410,6 +416,8 @@ export function pickerReducer(state: PickerState, action: PickerAction, context:
     }
     case "mode":
       return modeAllowed(action.mode, context.maxRunMode) ? { ...state, mode: action.mode } : state;
+    case "planFirst":
+      return { ...state, planFirst: action.on };
     case "budget":
       return context.budgets.some((budget) => budget.key === action.key) ? { ...state, budgetKey: action.key } : state;
     case "query":
@@ -488,6 +496,7 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
       ...(where ? { where } : {}),
       ...(budget ? { budget: { maxCostCents: budget.maxCostCents, maxMinutes: budget.maxMinutes } } : {}),
       mode,
+      ...(state.planFirst ? { planFirst: true } : {}),
     };
   }
   // A person's own Mac runs Claude Code on their plan: no model, no budget (contracts/remote-runners.md).
@@ -500,7 +509,18 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
     ...(where ? { where } : {}),
     ...(budget ? { budget: { maxCostCents: budget.maxCostCents, maxMinutes: budget.maxMinutes } } : {}),
     mode: clampMode(state.mode, context.maxRunMode),
+    ...(state.planFirst ? { planFirst: true } : {}),
   };
+}
+
+/**
+ * Plan first (contracts/agent-runs.md, "Plan first") can't run where this run goes: a place on the
+ * person's own plan (their Mac, server or cloud machine), which the API refuses. `startRunInput`
+ * leaves it out there, and the picker shows it off.
+ */
+export function planFirstOff(state: Pick<PickerState, "where" | "place">, context: Pick<PickerContext, "places">): boolean {
+  const placed = pickerPlace(state, context);
+  return placed ? ownPlan(placed) : Boolean(macIdOf(state.where));
 }
 
 /**

@@ -56,6 +56,8 @@ export interface RoutineDraft {
   taskDescription: string;
   taskStatus: string;
   mode: RunMode;
+  /** Its runs plan first: no changes until the owner approves the plan (contracts/agent-runs.md, "Plan first"); left out: off. */
+  planFirst?: boolean;
   /** Dollars a run as typed; empty: the workspace's default. */
   budget: string;
   /** Kept as it was: the form doesn't change it. */
@@ -119,6 +121,7 @@ export function draftFromRoutine(routine: Routine): RoutineDraft {
     taskDescription: routine.action.kind === "task" ? routine.action.description : "",
     taskStatus: routine.action.kind === "task" ? routine.action.status : "todo",
     mode: routine.mode,
+    planFirst: routine.planFirst === true,
     budget: dollarsText(routine.budget.maxCostCents),
     maxMinutes: routine.budget.maxMinutes,
     maxRunsPerDay: routine.limits.maxRunsPerDay,
@@ -261,6 +264,8 @@ export function createInput(draft: RoutineDraft): CreateRoutineInput {
     folder: { teamId: draft.teamId!, ...(draft.projectId ? { projectId: draft.projectId } : {}) },
     ...(draft.agentId ? { agent: { id: draft.agentId, ...(model ? { model } : {}), ...(draft.where ? { where: draft.where } : {}) } } : {}),
     mode: draft.mode,
+    // Off is the default: a server from before plan first never sees it unless it is on.
+    ...(draft.planFirst ? { planFirst: true } : {}),
     ...(budget.maxCostCents !== null || budget.maxMinutes !== null ? { budget } : {}),
     instruction: draft.instruction,
     action: actionInput(draft),
@@ -303,6 +308,7 @@ export function updateInput(draft: RoutineDraft, routine: Routine): UpdateRoutin
     input.agent = { id: draft.agentId, ...(model ? { model } : {}), ...(whereChanged ? { where: draft.where } : {}) };
   }
   if (draft.mode !== routine.mode) input.mode = draft.mode;
+  if ((draft.planFirst ?? false) !== (routine.planFirst ?? false)) input.planFirst = draft.planFirst ?? false;
   const budget = budgetInput(draft);
   if (budget.maxCostCents !== routine.budget.maxCostCents || budget.maxMinutes !== routine.budget.maxMinutes) input.budget = budget;
   if (draft.instruction !== routine.instruction) input.instruction = draft.instruction;

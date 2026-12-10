@@ -538,12 +538,20 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
             status: event.status,
             decision: event.decision ?? approval.decision,
             message: event.message ?? approval.message,
+            // A plan card says how it was answered: approved, changes asked, or canceled (./plan.ts).
+            ...(event.planAnswer && approval.plan ? { plan: { ...approval.plan, answer: event.planAnswer } } : {}),
           },
         };
       }
       next.decidedBy = { ...state.decidedBy, [event.approvalId]: event.by };
       const stillPending = Object.values(next.approvals).some(holdsRun);
       if (state.status === "waiting_approval" && !stillPending) next.status = "running";
+      return next;
+    }
+
+    case "run.plan_approved": {
+      // Its plan card folds to "Plan approved"; the run works in its mode from now on (./plan.ts).
+      if (state.run) next.run = { ...state.run, planStatus: "approved", ...(event.mode ? { mode: event.mode } : {}) };
       return next;
     }
 

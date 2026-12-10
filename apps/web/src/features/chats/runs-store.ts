@@ -11,7 +11,13 @@ import { isActiveRunStatus, type Approval, type ApprovalDecision, type PersonRef
 export interface RunsStoreApi {
   getRun(runId: string): Promise<Run>;
   stopRun(runId: string): Promise<void>;
-  decideApproval(approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>): Promise<Approval>;
+  decideApproval(
+    approvalId: string,
+    decision: ApprovalDecision,
+    message?: string,
+    inputs?: Array<Record<string, unknown> | null>,
+    options?: { cancel?: boolean },
+  ): Promise<Approval>;
 }
 
 /** The parts of `RunStreamClient` the store uses. */
@@ -173,19 +179,21 @@ export class RunsStore {
     }
   }
 
-  /** Answers an approval. The card settles as soon as the API agrees. */
+  /** Answers an approval. The card settles as soon as the API agrees. `cancel`: a plan card's Cancel, which ends the run. */
   async decide(
     runId: string,
     approvalId: string,
     decision: ApprovalDecision,
-    options: { message?: string; by?: PersonRef; inputs?: Array<Record<string, unknown> | null> } = {},
+    options: { message?: string; by?: PersonRef; inputs?: Array<Record<string, unknown> | null>; cancel?: boolean } = {},
   ): Promise<void> {
     const entry = this.#entry(runId);
     this.#set(entry, { ...entry.state, deciding: { ...entry.state.deciding, [approvalId]: decision } });
     try {
-      const answer = options.inputs
-        ? await this.#options.api.decideApproval(approvalId, decision, options.message, options.inputs)
-        : await this.#options.api.decideApproval(approvalId, decision, options.message);
+      const answer = options.cancel
+        ? await this.#options.api.decideApproval(approvalId, decision, options.message, options.inputs, { cancel: true })
+        : options.inputs
+          ? await this.#options.api.decideApproval(approvalId, decision, options.message, options.inputs)
+          : await this.#options.api.decideApproval(approvalId, decision, options.message);
       this.#set(entry, withApprovalAnswer(this.#withoutDeciding(entry.state, approvalId), answer, options.by ?? null));
     } catch (error) {
       this.#set(entry, this.#withoutDeciding(entry.state, approvalId));

@@ -241,6 +241,8 @@ export interface PostMessageInput {
     where?: "auto" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}`;
     /** Let the run read the sender's own My files, read-only (contracts/product-api.md, "Runs and My files"). */
     myFiles?: boolean;
+    /** The run plans first: no changes until the sender approves its plan (contracts/agent-runs.md, "Plan first"). Sent only when on. */
+    planFirst?: boolean;
   };
 }
 

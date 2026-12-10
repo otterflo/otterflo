@@ -144,16 +144,19 @@ export interface RunStartSettings {
   sandbox: { kind: string; runnerId?: string; name?: string } | null;
   budget: { maxCostCents: number; maxMinutes: number };
   mode: string;
+  /** It planned first (features/chats/plan.ts). */
+  planFirst?: boolean;
 }
 
 /**
  * The start that runs it again the same way (W103's Start again): the same agent, model, budget
- * and mode, on the same runner (`runner:<id>`) or Mac (`mac:<id>`), or the same kind of sandbox.
- * The built-in agent on the deployment's own runners has no sandbox and takes no `where`.
+ * and mode, plan first when it was, on the same runner (`runner:<id>`) or Mac (`mac:<id>`), or the
+ * same kind of sandbox. The built-in agent on the deployment's own runners has no sandbox and
+ * takes no `where`.
  */
 export function startAgainInput<Mode extends string>(
   run: RunStartSettings & { mode: Mode },
-): { agent: string; model: { provider: string; id: string }; where?: string; budget: { maxCostCents: number; maxMinutes: number }; mode: Mode } {
+): { agent: string; model: { provider: string; id: string }; where?: string; budget: { maxCostCents: number; maxMinutes: number }; mode: Mode; planFirst?: boolean } {
   const where = whereOfSandbox(run.sandbox);
   return {
     agent: run.agent.id,
@@ -161,5 +164,6 @@ export function startAgainInput<Mode extends string>(
     ...(where ? { where } : {}),
     budget: { maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
     mode: run.mode,
+    ...(run.planFirst ? { planFirst: true } : {}),
   };
 }

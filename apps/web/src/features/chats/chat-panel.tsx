@@ -59,6 +59,7 @@ import { Composer, type ComposerSubmit } from "./composer";
 import { takeNewChatSend, takeNewChatText, type NewChatSend } from "./new-chat-text";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
+import { planFirstBlocked, planFirstInput, usePlanFirst } from "./plan-first";
 import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
 import { useRunStopConfirm } from "@/features/swarms/stop-confirm";
 import { isReadableDecision } from "@/features/swarms/decision-card";
@@ -246,7 +247,7 @@ export function ChatPanel({
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
-      agent: { id: agent.id, ...(model && !onMac ? { model: model.model } : {}), ...(runner ? { where: runner } : {}), ...(myFiles.on ? { myFiles: true } : {}) },
+      agent: { id: agent.id, ...(model && !onMac ? { model: model.model } : {}), ...(runner ? { where: runner } : {}), ...(myFiles.on ? { myFiles: true } : {}), ...planFirstInput(planFirst) },
     };
     await sendInput(input);
   };
@@ -293,6 +294,10 @@ export function ChatPanel({
   };
   useEffect(() => setNewChatMyFiles(false), [chatId]);
 
+  // "Plan first", per chat on this device (./plan-first.ts): off where the run goes to the person's own Mac, server or cloud machine.
+  const planFirstChats = usePlanFirst(workspaceId, chatId);
+  const planFirst = { ...planFirstChats, blocked: planFirstBlocked(chatPlace ?? whereInput(runPlace)) };
+
   // A message the API refused, said above the composer until it sends or is dismissed (./send-refusal.tsx).
   const [refused, setRefused] = useState<{ chatId: string | null; error: unknown } | null>(null);
   const sendRefusal = refused && refused.chatId === chatId ? sendRefusalOf(refused.error) : null;
@@ -321,6 +326,7 @@ export function ChatPanel({
         setLastAgent(input.agent.id);
         // A new chat keeps "Use My files" as it was picked for its first message.
         if (input.agent.myFiles) myFilesChats.set(result.chatId, true);
+        if (input.agent.planFirst) planFirstChats.keep(result.chatId);
         setChatId(result.chatId);
       }
     } catch (error) {
@@ -359,7 +365,8 @@ export function ChatPanel({
     void sendInput({
       content: message.content,
       attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
-      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : { model: ran.model }), ...(where ? { where } : {}) },
+      // The same way: plan first too, when it started so.
+      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : { model: ran.model }), ...(where ? { where } : {}), ...planFirstInput({ on: ran.planFirst === true, blocked: planFirstBlocked(where) }) },
     }).catch(() => undefined);
   };
   const startElsewhere = (runId: string) => {
@@ -556,6 +563,7 @@ export function ChatPanel({
                   draftKey={chatId ?? "new"}
                   chatFor={chatFor}
                   myFiles={myFiles}
+                  planFirst={planFirst}
                   shared={(chat.data?.memberCount ?? 0) > 0}
                   activeFile={activeFile}
                   agents={agents}

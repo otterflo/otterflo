@@ -13,6 +13,7 @@ import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups"
 import { parseApprovalLead } from "@/features/swarms/parse";
 import { parseDoneAction, type DoneAction } from "@/features/runs/done-actions";
 import type { ApprovalLead } from "@/features/swarms/types";
+import { readApprovalPlan, readPlanAnswer, readRunMode, type ApprovalPlan, type PlanAnswer } from "./plan";
 
 /**
  * `waiting_helpers`: a lead whose turn ended while the agents it started work (contracts/agent-swarms.md).
@@ -93,6 +94,13 @@ export interface Run extends RunLocationFields {
    */
   routineId?: string | null;
   firingId?: string | null;
+  /**
+   * Plan first (./plan.ts): the run researches without changing anything until a person approves
+   * its plan, then works in `mode`. `planStatus` is `planning` until then, `approved` after, null
+   * when it isn't plan first. Older servers leave them out.
+   */
+  planFirst?: boolean;
+  planStatus?: "planning" | "approved" | null;
 }
 
 export type ApprovalStatus = "pending" | "allowed" | "denied" | "canceled" | "expired";
@@ -154,6 +162,8 @@ export interface Approval {
   estimate?: unknown;
   /** What an `ask_to_merge` card's pull request is now: its title, checks, files and lines. */
   pullRequest?: unknown;
+  /** A plan the agent proposes (`propose_plan`, ./plan.ts): its steps, the mode after, and its answer. Null on other cards. */
+  plan?: ApprovalPlan | null;
 }
 
 export type StepStatus = "ok" | "error" | "denied";
@@ -233,7 +243,11 @@ export type RunEvent = (
       by: PersonRef | null;
       /** What the person said with the answer: a denial's reason. */
       message: string | null;
+      /** A plan card's answer (./plan.ts). */
+      planAnswer?: PlanAnswer;
     }
+  /** Its plan was approved: the run left planning, and works in `mode` from now on (./plan.ts). */
+  | { type: "run.plan_approved"; seq: number; mode: RunMode | null; by: PersonRef | null }
   | {
       type: "run.finished";
       seq: number;
@@ -413,7 +427,14 @@ export function parseApproval(value: unknown): Approval | null {
       : {}),
     ...(hidden ? {} : withPlugin(data.plugin)),
     ...withSwarmFields(data, hidden),
+    ...(hidden ? {} : withPlan(data.plan)),
   };
+}
+
+/** A plan card's plan (./plan.ts); never on a card hidden from the reader. */
+function withPlan(value: unknown): { plan?: ApprovalPlan } {
+  const plan = readApprovalPlan(value);
+  return plan ? { plan } : {};
 }
 
 /** A lead's agent's card: its lead; a start card's and a merge card's own reading (features/swarms). */
@@ -513,6 +534,7 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
           : decision === "deny"
             ? "denied"
             : "allowed";
+      const planAnswer = readPlanAnswer(data.planAnswer);
       return {
         type,
         seq,
@@ -521,8 +543,11 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
         decision: decision === "allow_once" || decision === "always_allow" || decision === "deny" ? decision : null,
         by: person(data.by),
         message: str(data.message)?.trim() || null,
+        ...(planAnswer ? { planAnswer } : {}),
       };
     }
+    case "run.plan_approved":
+      return { type, seq, mode: readRunMode(data.mode), by: person(data.by) };
     case "run.finished":
       return {
         type,

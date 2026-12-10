@@ -146,3 +146,11 @@ describe("startAgainInput", () => {
     expect(startAgainInput({ ...base, sandbox: null })).not.toHaveProperty("where");
   });
 });
+
+describe("startAgainInput, plan first", () => {
+  it("plans first again when it did", () => {
+    const run = { agent: { id: "claude-code" }, model: { provider: "anthropic", id: "claude-sonnet-5-5" }, budget: { maxCostCents: 500, maxMinutes: 30 }, mode: "auto" as const };
+    expect(startAgainInput({ ...run, sandbox: { kind: "runner", runnerId: "r1" }, planFirst: true })).toMatchObject({ where: "runner:r1", mode: "auto", planFirst: true });
+    expect(startAgainInput({ ...run, sandbox: { kind: "runner", runnerId: "r1" }, planFirst: false })).not.toHaveProperty("planFirst");
+  });
+});

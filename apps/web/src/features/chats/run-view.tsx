@@ -175,9 +175,10 @@ export function RunView({
       </span>
     ) : null;
 
-  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
+  // `cancel`: a plan card's Cancel, which ends the run (./plan-card.tsx).
+  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) => {
     store
-      .decide(runId, approvalId, decision, { message, inputs, by: { userId: viewerId, name: "" } })
+      .decide(runId, approvalId, decision, { message, inputs, cancel: options?.cancel, by: { userId: viewerId, name: "" } })
       .then(() => onDenyingChange(null))
       .catch((error: unknown) => toast.error("Couldn't answer", { description: errorText(error) }));
   };
@@ -235,7 +236,7 @@ export function RunView({
                 viewerId={viewerId}
                 denying={denyingId === approval.id}
                 onDenyingChange={(denying) => onDenyingChange(denying ? approval.id : null)}
-                onDecide={(decision, message, inputs) => decide(approval.id, decision, message, inputs)}
+                onDecide={(decision, message, inputs, options) => decide(approval.id, decision, message, inputs, options)}
                 onStop={active ? stop : undefined}
               />
             );
@@ -382,7 +383,7 @@ function ApprovalBlock({
   viewerId: string;
   denying: boolean;
   onDenyingChange: (denying: boolean) => void;
-  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
+  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) => void;
   /** Stops the run (a hidden card that waits for the reader offers Stop). */
   onStop?: () => void;
 }) {

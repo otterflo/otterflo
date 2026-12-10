@@ -2,7 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { AgentEntry, AgentModel } from "@/lib/agents";
 import { placeChoices } from "@/features/run-locations/choices";
 import type { Place, RunOrder } from "@/features/run-locations/types";
-import { budgetChoices, budgetKey, initialPickerState, pickerAgents, pickerPlace, pickerReducer, pickerRows, startRunInput, type PickerContext } from "../picker-state";
+import {
+  budgetChoices,
+  budgetKey,
+  initialPickerState,
+  pickerAgents,
+  pickerPlace,
+  pickerReducer,
+  pickerRows,
+  planFirstOff,
+  startRunInput,
+  type PickerContext,
+  type PickerState,
+} from "../picker-state";
 
 /*
  * The task's Start menu with run locations (contracts/run-locations.md, "The run picker"):
@@ -125,5 +137,38 @@ describe("Where, with run locations", () => {
     const state = initialPickerState(ctx, { where: SERVER });
     expect(pickerPlace(state, ctx)).toBeNull();
     expect(startRunInput(state, ctx)?.where).toBe("docker");
+  });
+});
+
+describe("Plan first", () => {
+  it("is off until picked, then starts plan first where Otterflo's runners take the run", () => {
+    const ctx = context();
+    const start = initialPickerState(ctx);
+    expect(start.planFirst).toBe(false);
+    expect(startRunInput(start, ctx)).not.toHaveProperty("planFirst");
+    const on = pickerReducer(start, { type: "planFirst", on: true }, ctx);
+    expect(planFirstOff(on, ctx)).toBe(false);
+    expect(startRunInput(on, ctx)).toMatchObject({ agent: "claude-code", where: "auto", mode: "auto", planFirst: true });
+    const cloud = pickerReducer(on, { type: "where", where: "cloud" }, ctx);
+    expect(startRunInput(cloud, ctx)).toMatchObject({ where: "docker", planFirst: true });
+    expect(startRunInput(pickerReducer(cloud, { type: "planFirst", on: false }, ctx), ctx)).not.toHaveProperty("planFirst");
+  });
+
+  it("is off on the person's own plan, where the API refuses it: their server, cloud machine or Mac", () => {
+    const ctx = context();
+    const on = pickerReducer(initialPickerState(ctx), { type: "planFirst", on: true }, ctx);
+    const onServer = pickerReducer(on, { type: "where", where: SERVER }, ctx);
+    expect(planFirstOff(onServer, ctx)).toBe(true);
+    expect(startRunInput(onServer, ctx)).toEqual({ agent: "claude-code", where: SERVER, mode: "auto" });
+    // A server without run locations: a Mac picked as `where`.
+    const plain = context(null);
+    const onMac: PickerState = { ...initialPickerState(plain, { planFirst: true }), where: MAC as `mac:${string}` };
+    expect(planFirstOff(onMac, plain)).toBe(true);
+    expect(startRunInput(onMac, plain)).toEqual({ agent: "claude-code", where: MAC, mode: "auto" });
+  });
+
+  it("opens as it was picked last time", () => {
+    expect(initialPickerState(context(), { planFirst: true }).planFirst).toBe(true);
+    expect(initialPickerState(context(), {}).planFirst).toBe(false);
   });
 });
