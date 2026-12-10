@@ -6,7 +6,7 @@
 # PID 1, so background processes are reaped and `docker stop` is quick. Each target adds one
 # coding agent at a pinned version. The versions are set in one place, sandbox/versions.ts;
 # the Makefile reads them from there and passes them in, so build with make. The built-in
-# agent's image is agent.Dockerfile, beside this one.
+# agent's image is agent.Dockerfile, beside this one, on this file's base stage.
 #
 # Targets (from the repository root):
 #   opencode     make sandbox-image
@@ -31,8 +31,9 @@ RUN apt-get update \
 
 # Python 3 with document libraries (contracts/documents.md, "Sandbox images"), so agents make
 # and read .docx, .xlsx, .pptx and .pdf files with scripts: python-docx, openpyxl, python-pptx
-# and pypdf, from wheels only, pinned with their hashes in python-requirements.txt. They live in
-# a virtual environment first on PATH, so `python3` and `pip` are its.
+# and pypdf, and for data work and charts pandas, numpy and matplotlib, from wheels only, pinned
+# with their hashes in python-requirements.txt. They live in a virtual environment first on PATH,
+# so `python3` and `pip` are its. Charts draw without a display (MPLBACKEND).
 COPY python-requirements.txt /opt/otterflo-python-requirements.txt
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv \
@@ -40,10 +41,11 @@ RUN apt-get update \
  && python3 -m venv /opt/otterflo-python \
  && /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-requirements.txt \
  && /opt/otterflo-python/bin/pip check --disable-pip-version-check \
- && /opt/otterflo-python/bin/python -c "import docx, openpyxl, pptx, pypdf"
+ && /opt/otterflo-python/bin/python -c "import docx, openpyxl, pptx, pypdf, numpy, pandas, matplotlib"
 # The image is read-only in a sandbox: Python doesn't try to write bytecode next to the libraries.
 ENV PATH=/opt/otterflo-python/bin:$PATH \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    MPLBACKEND=Agg
 
 # Package managers (contracts/agent-runs.md, "Templates"), for repos' installs and the agents'
 # own, which reach the registries through the runner's registry proxy on a sandbox without the

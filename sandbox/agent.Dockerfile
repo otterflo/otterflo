@@ -11,11 +11,17 @@
 # there and passes it in. The agent is ours (AGPL-3.0-only), and its
 # packages are open source, so the image may be published.
 #
-# The runner starts it with a read-only root filesystem: the agent writes only to stdout and
-# stderr. Its home and /etc/otterflo/run are empty tmpfs volumes at run time, so nothing the agent
-# needs lives there.
+# It is built on the coding agents' shared base (sandbox/Dockerfile, the `base` stage), so the
+# agent has what they have: Python with the document and data libraries, uv, Node with pnpm and
+# Yarn, git, ripgrep, a C compiler and Rust. The Makefile builds that stage first, tagged
+# otterflo-sandbox:agent-base-<OTTERFLO_AGENT_VERSION>, and passes it in as SANDBOX_BASE.
+#
+# The runner starts it as it starts a coding agent's (contracts/builtin-agent.md, "Sandbox"): a
+# read-only root filesystem, the workspace at /workspace, and a writable home with the agent's
+# scratch folder. Nothing the agent needs lives in its home.
 
 ARG NODE_IMAGE=node:26.13.1-trixie-slim
+ARG SANDBOX_BASE
 
 # ---------------------------------------------------------------------------------------
 # Build: install the app's packages from the lockfile, compile, and keep the production ones
@@ -38,24 +44,24 @@ RUN pnpm --filter @otterflo/agent build \
  && rm -rf /out/src /out/test /out/tsconfig*.json /out/vitest.config*.ts
 
 # ---------------------------------------------------------------------------------------
-# The image: Node, tini as PID 1, and the agent user
+# The image: the shared sandbox base, fd for Pi's find tool, and the agent
 # ---------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS otterflo-agent
+FROM ${SANDBOX_BASE} AS otterflo-agent
 ARG OTTERFLO_AGENT_VERSION
 RUN test -n "$OTTERFLO_AGENT_VERSION" || { echo 'Build with make sandbox-image-agent, which passes the version.' >&2; exit 1; }
+# Pi's find tool runs fd (Debian's fd-find, as `fdfind`); its grep tool runs the base's ripgrep.
+# Neither is ever downloaded at run time (PI_OFFLINE).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends tini \
- && rm -rf /var/lib/apt/lists/*
-# The base image's `node` user (uid 1000) becomes `agent`, as in the other sandbox images.
-# /etc/otterflo/run is where the runner mounts the run file's volume.
-RUN groupmod --new-name agent node \
- && usermod --login agent --home /home/agent --move-home node \
- && mkdir -p /etc/otterflo/run
+ && apt-get install -y --no-install-recommends fd-find \
+ && rm -rf /var/lib/apt/lists/* \
+ && fdfind --version
 COPY --from=build /out /opt/otterflo-agent
 RUN printf '#!/bin/sh\nexec node /opt/otterflo-agent/dist/main.js "$@"\n' > /usr/local/bin/otterflo-agent \
  && chmod 0755 /usr/local/bin/otterflo-agent
+# No network of Pi's own: no model catalog refresh, no tool downloads, no version check.
 ENV NODE_ENV=production \
-    MASTRA_TELEMETRY_DISABLED=1 \
+    PI_OFFLINE=1 \
+    PI_SKIP_VERSION_CHECK=1 \
     OTTERFLO_RUN_FILE=/etc/otterflo/run/run.json \
     OTTERFLO_AGENT_VERSION=${OTTERFLO_AGENT_VERSION}
 LABEL org.opencontainers.image.title="Otterflo built-in agent" \
@@ -63,6 +69,4 @@ LABEL org.opencontainers.image.title="Otterflo built-in agent" \
       dev.otterflo.agent="otterflo" \
       dev.otterflo.agent.version="${OTTERFLO_AGENT_VERSION}"
 USER agent
-WORKDIR /home/agent
-ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["sleep", "infinity"]
+WORKDIR /workspace
