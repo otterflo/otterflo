@@ -11,6 +11,7 @@ import {
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity.js';
 import type { Effort } from '../../runs/lib/effort.js';
+import type { PermissionMode } from '../../runs/lib/run-types.js';
 import { Chat } from './chat.entity.js';
 
 export const MESSAGE_ROLES = ['user', 'assistant', 'tool'] as const;
@@ -48,8 +49,11 @@ export type DeliveryState = (typeof DELIVERY_STATES)[number];
  * have made it then: never with a choice the key couldn't make.
  */
 export interface MessageSentWith {
-  /** `effort` and `planFirst` as the message named them (contracts/model-routing.md, "Effort"; contracts/agent-runs.md, "Plan first"). */
-  agent: { id: string; model?: { provider: string; id: string }; where?: string; myFiles?: boolean; effort?: Effort; planFirst?: boolean } | null;
+  /**
+   * `effort`, `planFirst` and `permissionMode` as the message named them (contracts/model-routing.md,
+   * "Effort"; contracts/agent-runs.md, "Plan first", "Ask").
+   */
+  agent: { id: string; model?: { provider: string; id: string }; where?: string; myFiles?: boolean; effort?: Effort; planFirst?: boolean; permissionMode?: PermissionMode } | null;
   /** The workspace API key it came with; null when its sender was signed in. */
   apiKey: { id: string; name: string } | null;
 }

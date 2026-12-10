@@ -7,6 +7,7 @@ import { MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { BUTTON_TOOLS, ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
 import { PLAN_ACCESS_NOTE } from '../../plans/lib/plan-words.js';
+import { ASK_ACCESS_NOTE } from '../../runs/lib/permission-mode.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 
 export const ACCESS_CHARS = 3_000;
@@ -54,6 +55,8 @@ export interface AccessFacts {
    * ones once it is, and a line says nothing changes until then. Absent: it doesn't plan first.
    */
   planFirst?: boolean;
+  /** The run is in Ask (contracts/agent-runs.md, "Ask"): `rules` have every change asking, and a line says so. Absent: it isn't. */
+  ask?: boolean;
 }
 
 export { MODE_NAMES };
@@ -247,6 +250,7 @@ export function renderYourAccess(facts: AccessFacts): string {
     secretsLine(facts),
     budgetsLine(facts),
     facts.planFirst ? PLAN_ACCESS_NOTE : null,
+    facts.ask ? ASK_ACCESS_NOTE : null,
     rulesSentence(facts),
   ].filter((line): line is string => !!line);
   return [head, '', ...fitLines(head, lines)].join('\n');

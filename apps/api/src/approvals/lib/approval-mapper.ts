@@ -34,6 +34,7 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
             steps: approval.card.plan.steps,
             details: approval.card.plan.details ?? null,
             mode: approval.card.mode,
+            permissionMode: approval.card.permissionMode ?? null,
             answer: approval.card.answer ?? null,
           }
         : null,

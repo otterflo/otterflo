@@ -4,7 +4,7 @@ import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601,
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { APPROVAL_DECISIONS, APPROVAL_STATUSES, type ApprovalDecision, type ApprovalStatus } from '../entities/approval.entity.js';
 import { PLAN_ANSWERS, type PlanAnswer } from '../lib/plan-cards.js';
-import { RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
+import { PERMISSION_MODES, type PermissionMode, RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
 
 export class DecideApprovalDto {
   @ApiProperty({ enum: APPROVAL_DECISIONS, description: '`always_allow` also allows this tool for the caller from now on, in this workspace.' })
@@ -53,6 +53,9 @@ export class ApprovalPlanDto {
 
   @ApiProperty({ enum: RUN_MODES, description: 'The mode the run works in once the plan is approved.' })
   mode: RunMode;
+
+  @ApiProperty({ enum: PERMISSION_MODES, nullable: true, description: '`ask`: once the plan is approved, the run still asks before each change (contracts/agent-runs.md, "Ask"). Null: `mode` alone.' })
+  permissionMode: PermissionMode | null;
 
   @ApiProperty({ enum: PLAN_ANSWERS, nullable: true, description: 'How the person answered, once they did.' })
   answer: PlanAnswer | null;

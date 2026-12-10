@@ -134,6 +134,8 @@ describe('agent runs (e2e)', () => {
       defaultEffort: null,
       defaultBudget: { maxCostCents: 500, maxMinutes: 30 },
       maxRunMode: 'full_access',
+      // The permission modes runs take here: Auto (sent as none) and Ask (contracts/agent-runs.md, "Ask").
+      permissionModes: ['auto', 'ask'],
       fastModel: null,
       runBudgetCaps: { member: 500, admin: 5_000, owner: 100_000 },
       // Posts and the session (contracts/agent-runs.md): off until an owner or admin turns it on.

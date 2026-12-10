@@ -87,7 +87,7 @@ describe('plan first (e2e)', () => {
     // Change plan: the person says what to change; without it, the answer is refused.
     const first = propose(client);
     const card = await planCard(run.id);
-    expect(card.plan).toEqual({ summary: PLAN.summary, steps: PLAN.steps, details: null, mode: 'auto', answer: null });
+    expect(card.plan).toEqual({ summary: PLAN.summary, steps: PLAN.steps, details: null, mode: 'auto', permissionMode: null, answer: null });
     expect(card.title).toBe('Plan: Write the launch notes.');
     await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(400);
     await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny', message: 'Add a changelog section.' }).expect(200);

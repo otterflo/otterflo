@@ -219,7 +219,7 @@ export class OnboardingService implements OnModuleInit {
     instruction: string,
     options: { mode?: RunMode; writeScope?: RunWriteScope } = {},
   ): Promise<{ chatId: string; runId: string }> {
-    const chat = await this.chats.create(actor, workspaceId, title);
+    const chat = await this.chats.create(actor, workspaceId, { title });
     // Follow-up messages in the chat go to the built-in agent too.
     await this.dataSource.query(`UPDATE "chats" SET "agent_id" = $2 WHERE "id" = $1`, [chat.id, BUILT_IN_AGENT_ID]);
     const run = await this.runs.create({

@@ -76,7 +76,8 @@ export class FinishInCloudService {
       // Read again now the old run stopped: a helper's slice counts its whole spend, and its next slice is reserved.
       carried = await this.carry.afterStop(run, 'Otterflo cloud');
       if (run.kind === 'task' && run.taskId) {
-        const input: StartTaskRunDto = { agent: run.agent.id, model, mode: run.mode, budget: carried.budget };
+        // A run in Ask goes on asking (contracts/agent-runs.md, "Ask").
+        const input: StartTaskRunDto = { agent: run.agent.id, model, mode: run.mode, ...(run.permissionMode === 'ask' ? { permissionMode: 'ask' as const } : {}), budget: carried.budget };
         created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, {
           extraInstruction: note,
           ...(carried.routine ? { routine: carried.routine } : {}),
@@ -94,6 +95,7 @@ export class FinishInCloudService {
           model,
           budget: carried.budget,
           mode: run.mode,
+          permissionMode: run.permissionMode,
           chatId: run.chatId,
           messageId: run.messageId,
           routine: carried.routine,
