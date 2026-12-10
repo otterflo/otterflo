@@ -54,6 +54,14 @@ Still asks you first:
 - Tools from other MCP servers that Otterflo doesn't know.
 - Anything others can read, once the run has read one of your own accounts (your own mail or Notion, for instance, in a teamspace that uses each person's own). The card says why: "This run read Sam Taylor's own Notion. Saving /Sales/notes.md would show it to everyone who can open Sales." That covers files and designs in a teamspace, tasks and comments, a teamspace's or the workspace's Guide, shared skills, posts in a shared chat, routines, starting subagents and GitHub. A coding agent's changes in its sandbox wait for your OK before they are saved. Your Private, your own memories and a chat only you read don't ask. A run that never read one of your own accounts asks for none of this.
 
+## What Otterflo's own agent works with
+
+Otterflo's agent has a computer of its own for each run, like a coding agent's: your files for the run, Python with pandas, numpy and matplotlib, and Node. For work with data it writes and runs code, and it gives you finished files: charts as PNG or SVG, spreadsheets as .xlsx, documents as .docx and decks as .pptx. When its model can see images, it opens its own chart and checks it before saying it's done.
+
+For longer work it keeps a checklist you can follow as it goes, above its steps. A script it runs to do many things at once shows as one step that opens on each thing it did. Its commands and code edits follow the same rules as a coding agent's, above.
+
+When its computer doesn't hold the files it needs, as in a chat, it copies a workspace file in (**Copied q4.csv into the sandbox**) and saves a finished file back (**Saved q4-chart.png**), up to 25 MB each. Copying in follows your rule for reading files, and saving follows your rule for saving them: a save that asks first waits for your answer, as any other save does. It tells you where it saved each file.
+
 ## Done · Undo
 
 When an agent restores a version, makes or changes a task, or changes the Guide without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo** or **Changed the Guide for Marketing · Undo**. Undo puts it back: the version before, or no task at all for one the agent made. Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.

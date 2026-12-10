@@ -10,6 +10,7 @@ import { DECISION_CARD_SQL, isDecisionCard } from '../../approvals/lib/decision-
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isHelperResultTool, OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
+import { SANDBOX_TOOLS } from '../../tool-rules/lib/tool-catalog.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { iamAuthOf, type PgConnection, pgConnection } from '../../database/lib/database-connection.js';
@@ -73,6 +74,8 @@ const LEADER_LOCK = 0x6f66_7265;
 const LEADER_RETRY_MS = 5_000;
 const BATCH = 100;
 const BLOCK_MS = 2_000;
+/** The rule keys of sandbox tools: a runner card for one is a sandbox tool's, whatever the agent. */
+const SANDBOX_TOOL_KEYS: ReadonlySet<string> = new Set(SANDBOX_TOOLS.map((tool) => tool.tool));
 /** A run no runner has picked up after this long fails, with a message saying so. */
 export const QUEUE_TIMEOUT_MINUTES = 10;
 /** A stopped run the runner never ended (no event for this long) is ended by the API. */
@@ -687,9 +690,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           const used: StepUse = { roots: [], sources: null, plugins: { accounts: own, unplaced: false } };
           return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
         }
-        // A card the MCP server holds is for an Otterflo tool, and so is any card of the built-in
-        // agent, whose tools are all Otterflo's; a coding agent's own cards are for its sandbox's tools.
-        const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
+        // A card the MCP server holds is for an Otterflo tool; one the runner asks for is for a
+        // sandbox tool. The built-in agent's runner cards are sandbox tools' by their rule key
+        // (`shell`, `edit`…; contracts/builtin-agent.md, "Approvals"), any other of its cards an
+        // Otterflo tool's, as all its cards were before it had a sandbox.
+        const builtInTool = run.agent.harness === OTTERFLO_SERVER && !SANDBOX_TOOL_KEYS.has(approval.tool);
+        const server = approval.source === 'mcp' || builtInTool ? OTTERFLO_SERVER : 'sandbox';
         const asked = await this.useFor(run, { name: approval.tool, server }, approval.input);
         // A write card's own account is its call's, as the MCP server picked it (contracts/chat-sharing.md, "Plugins").
         const account = cardAccount(approval.plugin);

@@ -223,7 +223,7 @@ make sandbox-image
 
 `make sandbox-image-claude-code` and `make sandbox-image-codex` build the other two. Those images install Claude Code and the Codex CLI, which come under their own licenses: build them on your own machine only, and never publish them. The OpenCode image (MIT) may be published later.
 
-`make sandbox-image-agent` builds the built-in agent's image, `otterflo-sandbox:agent-<version>`, from `apps/agent` (`sandbox/agent.Dockerfile`, with the repository as its context). It speaks ACP, so the runner starts it like any coding agent (`contracts/builtin-agent.md`). It is ours, so it may be published. Without it, the built-in agent's runs fail, saying the image is not on this machine.
+`make sandbox-image-agent` builds the built-in agent's image, `otterflo-sandbox:agent-<version>`, from `apps/agent` (`sandbox/agent.Dockerfile`, with the repository as its context), on the coding agents' base stage, which it builds first as `otterflo-sandbox:agent-base-<version>`. It speaks ACP, so the runner starts it like any coding agent (`contracts/builtin-agent.md`). It is ours, so it may be published. Without it, the built-in agent's runs fail, saying the image is not on this machine.
 
 Every agent's version is set in `sandbox/versions.ts` (`sandbox/README.md`).
 

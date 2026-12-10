@@ -103,3 +103,13 @@ describe('approval input', () => {
     expect(redactInput({ rows: wide })).toEqual({ note: 'The input was too large to show.', inputTruncated: true });
   });
 });
+
+describe('a binary file on a card', () => {
+  it('shows its size, never its bytes, so the card is never cut', async () => {
+    const { redactInput } = await import('../approval-text.js');
+    const bytes = Buffer.alloc(3 * 1024 * 1024, 1);
+    const input = redactInput({ path: '/General/reports/chart.png', contentBase64: bytes.toString('base64'), baseVersion: 2 });
+    expect(input).toEqual({ path: '/General/reports/chart.png', contentBase64: '[a binary file of 3.0 MB]', baseVersion: 2 });
+    expect(redactInput({ path: '/General/a.png', contentBase64: 'eA==' })).toEqual({ path: '/General/a.png', contentBase64: '[a binary file of 1 KB]' });
+  });
+});

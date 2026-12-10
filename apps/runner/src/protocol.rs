@@ -530,8 +530,9 @@ pub struct RunContext {
 }
 
 /// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
-/// `guide` is the instruction sections of the run's AGENTS.md, which coding agents read in their
-/// sandbox: the built-in agent has no sandbox files, so it gets them here.
+/// `guide` is the instruction sections of the run's AGENTS.md, which coding agents read from
+/// their sandbox's agent files: the built-in agent gets none of those, so it gets them here.
+/// `effort` is how hard its model works, when the API sends one.
 pub const SHARED_KEYS: [&str; 11] = [
     "instruction",
     "history",
@@ -1160,6 +1161,14 @@ mod tests {
                 .unwrap()
                 .shared["guide"],
             serde_json::Value::Null
+        ); // How hard its model works, when the API says (contracts/builtin-agent.md, "Run file").
+        assert!(!context.shared.contains_key("effort"));
+        body["effort"] = serde_json::json!("high");
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .shared["effort"],
+            "high"
         );
     }
 

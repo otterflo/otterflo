@@ -738,10 +738,15 @@ impl Callbacks for Segment {
                 title,
                 input,
                 paths,
+                parent,
             } => {
                 let mut data = json!({ "stepId": step_id, "tool": { "name": name, "server": server }, "title": title, "paths": paths });
                 if let Some(input) = input {
                     data["input"] = input;
+                }
+                // A script's call folds under the script's step (contracts/agent-runs.md, "Step events").
+                if let Some(parent) = parent {
+                    data["parentStepId"] = json!(parent);
                 }
                 self.events.send("step.started", data);
             }
@@ -914,12 +919,23 @@ pub(crate) mod tests {
             title: "Save notes.md".into(),
             input,
             paths: vec!["/Marketing/notes.md".into()],
+            parent: None,
         };
         segment.event(started(
             "s1",
             Some(json!({ "path": "/Marketing/notes.md" })),
         ));
         segment.event(started("s2", None));
+        // A script's call: its step names the script's.
+        segment.event(HarnessEvent::StepStarted {
+            step_id: "s1/1".into(),
+            name: "read_file".into(),
+            server: "otterflo".into(),
+            title: "Read notes.md".into(),
+            input: None,
+            paths: Vec::new(),
+            parent: Some("s1".into()),
+        });
         segment.event(HarnessEvent::StepFinished {
             step_id: "s2".into(),
             status: crate::harness::StepStatus::Ok,
@@ -932,7 +948,9 @@ pub(crate) mod tests {
         assert!(steps[1].get("input").is_none());
         // Where each step works, beside its input, and an empty list when it says none.
         assert_eq!(steps[1]["paths"], json!(["/Marketing/notes.md"]));
-        assert_eq!(steps[2]["paths"], json!([]));
+        assert!(steps[0].get("parentStepId").is_none());
+        assert_eq!(steps[2]["parentStepId"], "s1");
+        assert_eq!(steps[3]["paths"], json!([]));
         segment.dispose();
     }
 

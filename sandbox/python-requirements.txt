@@ -1,6 +1,7 @@
-# Python document libraries in the coding agents' sandbox images (sandbox/Dockerfile, the base
-# stage; contracts/documents.md, "Sandbox images"). Every package and its dependencies, pinned
-# with their hashes, each version at least 7 days old when pinned (2026-11-27). Wheels only:
+# Python document and data libraries in the sandbox images (sandbox/Dockerfile, the base stage,
+# which the built-in agent's image builds on too; contracts/documents.md, "Sandbox images").
+# Every package and its dependencies, pinned with their hashes, each version at least 7 days old
+# when pinned (2026-11-27; pandas, numpy, matplotlib and theirs 2026-12-09). Wheels only:
 # Debian trixie's Python 3.13, on x86_64 and aarch64. pip installs them with --require-hashes
 # --only-binary=:all: --no-deps, so nothing else and nothing unpinned comes in.
 python-docx==1.2.0 \
@@ -25,3 +26,35 @@ xlsxwriter==3.3.2 \
     --hash=sha256:bc10b314ec3bbcc910b489f095f1a365863d9482afa681748f97d6d5e976f944
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+# Data work and charts (contracts/builtin-agent.md, "Sandbox"): pandas, numpy and matplotlib, and
+# theirs. Pure-Python packages have one wheel; those with native code one per architecture, and
+# fonttools its pure wheel too.
+numpy==2.5.5 \
+    --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4 \
+    --hash=sha256:ae2b8285d0b4eed24739c3ca9ec0fa424a0247489c01e1d5fe2815a599e11d33
+pandas==3.1.2 \
+    --hash=sha256:8b019b0f4875226840cd5ccaed037214f3498f11a28429b62e0d484686ca194f \
+    --hash=sha256:e15d65b03cd50a3fbb8a5853f1464ab46a601c0268f3ea62bc50ef1a8e57b5b4
+python-dateutil==4.0.0 \
+    --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c
+tzdata==2026.6 \
+    --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec
+matplotlib==3.11.2 \
+    --hash=sha256:1944895967f87c84c9b4bad29a707b31f5b36df4a3a2339ea1f8ea3ce5105539 \
+    --hash=sha256:af2661f6ac6bbd1d081996f54fdd9385715c625ace8cec0869055c0cfbf38981
+contourpy==1.4.0 \
+    --hash=sha256:f1219a8898523cba821085f2da8a1b962cc696325763f09d7f93538ba43b2d70 \
+    --hash=sha256:9c0e07c691f3b3321913ed9b8161c50ea5f77fadd006f52f5e755359b0dcbfc5
+cycler==0.12.1 \
+    --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30
+fonttools==4.69.1 \
+    --hash=sha256:845682da756e7d04f194778a9bdde667f34ab12da9d51068fbc752043d125150 \
+    --hash=sha256:eecfdfc4ebd28fdc8938536516c50ebc241b5520ac4adede6fdd498defe1a829 \
+    --hash=sha256:20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835
+kiwisolver==1.5.1 \
+    --hash=sha256:74ad5c3dad54a4641b4c28cd15ded70899d04459c6c7aeacafea716be97cce6d \
+    --hash=sha256:21e46b23a2da695c364124817bc01d970effd5483147f8d66a6a7167e3f6b851
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+pyparsing==3.3.3 \
+    --hash=sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4

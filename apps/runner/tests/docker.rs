@@ -926,12 +926,8 @@ async fn read_answer(
 /// Speaks just enough ACP to see an agent start: `initialize`, then `session/new`.
 async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::AcpAgent) -> String {
     use otterflo_runner::harness::{HarnessModel, HarnessRun};
-    // The built-in agent works in its home, from a run file; coding agents in the workspace.
-    let workdir = if agent.tools_from_meta {
-        otterflo_runner::agents::BUILT_IN_HOME
-    } else {
-        "/workspace"
-    };
+    // Every agent works in the workspace; the built-in one from a run file, which says so.
+    let workdir = "/workspace";
     let run = HarnessRun {
         run_id: "run-start".into(),
         instruction: "Say hello.".into(),
@@ -956,6 +952,8 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
                 "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
                 "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "api": "anthropic", "baseUrl": "http://127.0.0.1:9/v1", "apiKey": "ofp_not-a-real-token", "fastId": null },
                 "mcpToolTimeoutMs": 360_000,
+                // A chat on Docker: no workspace files in /workspace, and nothing there saved.
+                "sandbox": { "workspace": "/workspace", "scratch": "/home/agent/scratch", "view": "none", "saved": "none" },
             })
         }),
         workspace_map: None,
@@ -1024,14 +1022,7 @@ async fn opencode_claude_code_and_the_built_in_agent_start_with_only_their_folde
             .create(CreateOptions {
                 image: agent.image.clone(),
                 network: Some(SandboxNetwork::None),
-                workdir: Some(
-                    if agent.tools_from_meta {
-                        otterflo_runner::agents::BUILT_IN_HOME
-                    } else {
-                        "/workspace"
-                    }
-                    .into(),
-                ),
+                workdir: Some("/workspace".into()),
                 ..Default::default()
             })
             .await

@@ -1358,11 +1358,8 @@ impl Runner {
             .map(|(id, harness)| WarmTarget {
                 harness: id.clone(),
                 image: harness.image().to_string(),
-                workdir: if id == BUILT_IN_HARNESS {
-                    agents::BUILT_IN_HOME.into()
-                } else {
-                    SANDBOX_WORKDIR.into()
-                },
+                // Every agent works in /workspace, the built-in one too.
+                workdir: SANDBOX_WORKDIR.into(),
                 network,
                 labels: BTreeMap::from([
                     (RUNNER_LABEL.to_string(), self.config.consumer.clone()),

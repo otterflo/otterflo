@@ -166,6 +166,9 @@ pub enum HarnessEvent {
         input: Option<Value>,
         /// The workspace paths the step acts on (`/Marketing/brand.md`), for the run view.
         paths: Vec<String>,
+        /// The step this one runs inside: a script's call (the built-in agent's code mode), from
+        /// its `_meta.otterflo.parentToolCallId`. The run view folds it under that step.
+        parent: Option<String>,
     },
     StepFinished {
         step_id: String,

@@ -6,11 +6,11 @@ What the runner (`apps/runner`) starts agents in. One container per run, on a ne
 |---|---|
 | `versions.ts` | The agents' versions, each set here and nowhere else. The Makefile, `apps/runner/build.rs` and `scripts/smoke.sh` read its `export const NAME = '…';` lines as text; nothing imports it |
 | `Dockerfile` | The coding agents' images, one target each: `opencode`, `claude-code`, `codex` |
-| `python-requirements.txt` | The Python document libraries in the coding agents' images (`python-docx`, `openpyxl`, `python-pptx`, `pypdf` and their dependencies), pinned with their hashes, each at least 7 days old (`contracts/documents.md`, "Sandbox images") |
+| `python-requirements.txt` | The Python document and data libraries in the sandbox images (`python-docx`, `openpyxl`, `python-pptx`, `pypdf`, `pandas`, `numpy`, `matplotlib` and their dependencies), pinned with their hashes, each at least 7 days old (`contracts/documents.md`, "Sandbox images") |
 | `python-tools.txt` | uv, beside pip in the same environment, pinned with its hashes ("Package managers", below) |
 | `claude-code/package.json`, `claude-code/package-lock.json` | Claude Code as E2B sandboxes install it at start, pinned: Otterflo's own lockfile, names, URLs and hashes only ("Claude Code on E2B", below) |
 | `codex/package.json`, `codex/package-lock.json` | Codex's ACP adapter as the desktop app installs it on a person's Mac, pinned the same way, without Codex itself ("Codex's adapter on a Mac", below) |
-| `agent.Dockerfile` | The built-in agent's image (`apps/agent`, `contracts/builtin-agent.md`). It builds our own code, so its context is the repository root; `agent.Dockerfile.dockerignore` keeps that small |
+| `agent.Dockerfile` | The built-in agent's image (`apps/agent`, `contracts/builtin-agent.md`), on `Dockerfile`'s base stage, plus `fd-find` for its find tool. It builds our own code, so its context is the repository root; `agent.Dockerfile.dockerignore` keeps that small |
 | `fixtures/scripted-model.mjs`, `fixtures/scripted-anthropic.mjs` | Scripted models (OpenAI-style Chat Completions and Anthropic Messages) for the smoke test, so no real model is called |
 
 Build the images from the repository root:

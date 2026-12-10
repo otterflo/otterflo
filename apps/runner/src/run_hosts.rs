@@ -254,7 +254,9 @@ const PASSED: [&str; 5] = [
     "last-event-id",
 ];
 const RETURNED: [&str; 3] = ["content-type", "mcp-session-id", "cache-control"];
-const MAX_MCP_BYTES: usize = 20 * 1024 * 1024;
+/// The largest MCP call relayed: write_file with a binary file as base64 (up to 25 MB, about 34 MB
+/// of JSON; contracts/agent-runs.md, "Files as base64").
+const MAX_MCP_BYTES: usize = 40 * 1024 * 1024;
 
 impl McpRelay {
     /// `api_url`: the API as this runner reaches it (`API_INTERNAL_URL`).
@@ -331,7 +333,7 @@ impl crate::proxy::McpRelay for McpRelay {
         let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_MCP_BYTES).await else {
             return mcp_refused(
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "This MCP call is larger than 20 MiB.",
+                "This MCP call is larger than 40 MiB.",
             );
         };
         let answer = match upstream.body(body).send().await {

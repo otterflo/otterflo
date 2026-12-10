@@ -94,8 +94,8 @@ export interface ToolLocations {
  */
 export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = {
   list_files: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['depth'] },
-  read_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['version'] },
-  write_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['content', 'baseVersion'] },
+  read_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['version', 'as'] },
+  write_file: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['content', 'contentBase64', 'baseVersion'] },
   search_files: { rule: { kind: 'everywhere' }, within: [], other: ['query'] },
   list_versions: { rule: { kind: 'path', arg: 'path' }, within: [], other: [] },
   restore_version: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['version'] },
@@ -179,6 +179,17 @@ export const PATH_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = 
 export const DOCUMENT_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = {
   read_document: { path: 'path', alsoPaths: [], other: ['pages', 'sheet', 'rows', 'offset'] },
   convert_document: { path: 'path', alsoPaths: ['outputPath'], other: ['to', 'pageSize'] },
+};
+
+/**
+ * The built-in agent's own tools that copy a file between the workspace and its sandbox
+ * (contracts/builtin-agent.md, "Files in and out"), reported under Otterflo's server: fetch_file
+ * reads the workspace file `from` names (through read_file), save_file writes the one `to` names
+ * (through write_file). Their other path is in the sandbox, which is no place in the workspace.
+ */
+export const COPY_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = {
+  fetch_file: { path: 'from', alsoPaths: [], other: ['to'] },
+  save_file: { path: 'to', alsoPaths: [], other: ['from', 'baseVersion'] },
 };
 
 /**
@@ -315,6 +326,7 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (tool.name === POST_TOOL_LOCATIONS.tool) return postPlaces(input);
   if (Object.hasOwn(PATH_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(PATH_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(DOCUMENT_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(DOCUMENT_TOOL_LOCATIONS[tool.name]!, input);
+  if (Object.hasOwn(COPY_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(COPY_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(PLUGIN_TOOL_ARGS, tool.name)) return NOWHERE;
   if (Object.hasOwn(HELPER_TOOL_ARGS, tool.name)) return NOWHERE;
   if (tool.name === 'recall') return EVERYWHERE;

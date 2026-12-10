@@ -31,6 +31,7 @@ import { registerWebTools, type WebToolset } from '../../web-tools/lib/web-tools
 import { ToolError } from './paths.js';
 import { CHECK_APPROVAL_TOOL } from './protocol.js';
 import type { TaskToolset } from './run-scope.js';
+import { base64MediaType, decodeBase64, MAX_BASE64_CHARS, writeContentProblem } from './file-bytes.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
 import type { WorkspaceFiles } from './workspace-files.js';
 
@@ -150,15 +151,19 @@ export function createMcpServer(
       title: 'Read a file',
       description:
         'The text of a file (UTF-8), the latest version or an earlier one. An image (PNG, JPEG, GIF or WebP, up to 5 MiB) ' +
-        'comes back as an image when your model can see images. Other binary and very large files return their details only.',
+        'comes back as an image when your model can see images. Other binary and very large files return their details only. ' +
+        'With as: "base64", any file up to 25 MB comes back whole as contentBase64, with its size and mediaType: for a program to use, not to read.',
       inputSchema: {
         path,
         version: version.optional().describe('An earlier version to read. Defaults to the latest.'),
+        as: z.enum(['base64']).optional().describe('"base64": the whole file as contentBase64, any kind, up to 25 MB.'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args) =>
       run(open, async (files) => {
+        // The whole file, for a program (contracts/agent-runs.md, "Files as base64").
+        if (args.as === 'base64') return { content: [json(await files.readBase64({ path: args.path, ...(args.version !== undefined ? { version: args.version } : {}) }))] };
         const { meta, text, note, image } = await files.readFile(args);
         return {
           content: [
@@ -178,16 +183,28 @@ export function createMcpServer(
       description:
         'Creates a file (and missing folders) or saves new content as a new version. Pass baseVersion, the version you ' +
         'read: if someone saved after it, nothing is written and the error names the current version. ' +
+        'Send text as content, or a binary file (an image, .xlsx, .docx, .pptx, .pdf) as contentBase64, up to 25 MB: one of the two. ' +
         'After writing a task file (a .md file in a tasks/ folder), the answer has taskProblem when it ' +
         "doesn't read as a task: fix the file and write it again.",
       inputSchema: {
         path,
-        content: z.string().max(10_000_000).describe('The whole new content, as UTF-8 text.'),
+        content: z.string().max(10_000_000).optional().describe('The whole new content, as UTF-8 text.'),
+        contentBase64: z.string().max(MAX_BASE64_CHARS).optional().describe('Or the whole new content as base64, for a binary file, up to 25 MB decoded.'),
         baseVersion: version.optional().describe('The version you based the change on. Omit to create a file, or to overwrite the latest version.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    (args) => run(open, async (files) => ({ content: [json(await files.writeFile(args))] })),
+    (args) =>
+      run(open, async (files) => {
+        const problem = writeContentProblem(args);
+        if (problem) throw new ToolError(problem);
+        if (typeof args.contentBase64 !== 'string') return { content: [json(await files.writeFile({ ...args, content: args.content! }))] };
+        // Bytes, with their type from their first bytes or their name (contracts/agent-runs.md, "Files as base64").
+        const bytes = decodeBase64(args.contentBase64);
+        const name = args.path.split('/').pop() ?? '';
+        const { contentBase64: _sent, ...rest } = args;
+        return { content: [json(await files.writeFile({ ...rest, content: new Uint8Array(bytes), mediaType: base64MediaType(name, bytes) }))] };
+      }),
   );
 
   tools.search_files = server.registerTool(
@@ -267,7 +284,8 @@ export function createMcpServer(
   if (web) registerWebTools(server, web, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
-  if (gate) applyGate(tools, gate);
+  // A call whose input can't be right is refused before any rule or card.
+  if (gate) applyGate(tools, gate, { write_file: writeContentProblem });
   if (local) registerCheckApproval(server, local.checkApproval, ungated);
   return server;
 }

@@ -207,7 +207,8 @@ export function RunView({
   const pieces = loaded ? runPieces(run) : [];
   const planAt = pieces.findLastIndex((piece) => piece.kind === "work");
   const firstWork = pieces.find((piece) => piece.kind === "work")?.key;
-  const plan = run.plan?.length ? <PlanLine key="plan" entries={run.plan} /> : null;
+  // The checklist opens while the agent works, so people follow it item by item (contracts/builtin-agent.md, "Checklist").
+  const plan = run.plan?.length ? <PlanLine key="plan" entries={run.plan} defaultOpen={active} /> : null;
   // The agents it started (features/swarms), live: after the line that started them, else last.
   const agentsAt = startPieceIndex(pieces);
   const agents = <ChatAgentsCard key="agents" run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} reports={reports} />;

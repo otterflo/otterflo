@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIX_LINE, guideLine, instructionsFor, LEAD_LINE, LINK_LINE, messagesFor, TURN_CHARS, turnMessages } from '../prompt.js';
+import { CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -108,29 +108,81 @@ describe('the prompt', () => {
     expect(line).toContain('get_instructions has the latest; to change it, use update_instructions');
   });
 
-  it("puts the chat so far before the person's message, naming other people", () => {
-    expect(messagesFor(file('chat'), 'Now save it.')).toEqual([
-      { role: 'user', content: 'Look at the plan.' },
-      { role: 'assistant', content: 'Done.' },
-      { role: 'user', content: 'Sam Taylor: Shorter, please.' },
-      { role: 'user', content: 'Now save it.' },
+  it('gives the chat so far, naming other people, and names a message sent while it works the same way', () => {
+    expect(historyOf(file('chat'))).toEqual([
+      { role: 'user', text: 'Look at the plan.' },
+      { role: 'assistant', text: 'Done.' },
+      { role: 'user', text: 'Sam Taylor: Shorter, please.' },
     ]);
+    expect(personText(file('chat'), 'Dana Brooks', 'Use the blue logo.')).toBe('Dana Brooks: Use the blue logo.');
+    expect(personText(file('chat'), 'Alex Morgan', 'Use the blue logo.')).toBe('Use the blue logo.');
+    expect(personText(file('chat'), null, 'Use the blue logo.')).toBe('Use the blue logo.');
   });
 
-  it("puts the session's earlier turns after the chat and before the prompt", () => {
-    // contracts/builtin-agent.md, "session/prompt": a later prompt in the same session goes on from them.
-    const turns = turnMessages('Start helpers for the copy.', 'Started 2 helpers.', ['Start helpers', 'Wait for helpers']);
-    expect(turns).toEqual([
-      { role: 'user', content: 'Start helpers for the copy.' },
-      { role: 'assistant', content: 'Started 2 helpers.\n\nSteps: Start helpers, Wait for helpers' },
-    ]);
-    expect(messagesFor(file('chat'), 'Your helpers have news.', [], turns).slice(-3)).toEqual([
-      ...turns,
-      { role: 'user', content: 'Your helpers have news.' },
-    ]);
-    // A turn that said and did nothing leaves only its prompt; a long one is cut.
-    expect(turnMessages('Hello?', '  ', [])).toEqual([{ role: 'user', content: 'Hello?' }]);
-    expect(turnMessages('x', 'y'.repeat(TURN_CHARS + 50), [])[1]!.content.length).toBe(TURN_CHARS);
+  it('keeps a checklist and finds more tools, except in a fix run', () => {
+    const now = new Date('2026-12-09T12:00:00Z');
+    const chat = instructionsFor(file('chat'), { now });
+    expect(chat).toContain(CHECKLIST_LINE);
+    expect(chat).toContain('for work with three or more steps'.replace('f', 'F'));
+    expect(chat).toContain("When propose_plan's result says your plan was approved, make its steps your checklist.");
+    expect(chat).toContain(toolSearchLine(false));
+    expect(toolSearchLine(false)).toContain('Find them with tool_search.');
+    expect(toolSearchLine(true)).toContain('or with searchTools() in a codemode script');
+    const fix = instructionsFor(file('fix'), { now });
+    expect(fix).not.toContain('update_checklist');
+    expect(fix).not.toContain('tool_search');
+  });
+
+  it('tells an agent with a sandbox how to work there: scratch, data code, finished files it checks, codemode', () => {
+    const now = new Date('2026-12-09T12:00:00Z');
+    const sandbox = { workspace: '/workspace', scratch: '/home/agent/scratch', view: 'none' as const, saved: 'none' as const, folder: null };
+    const withSandbox = { ...file('chat'), sandbox };
+    const prompt = instructionsFor(withSandbox, { now });
+    expect(prompt).toContain(sandboxSection(sandbox, false));
+    expect(prompt).toContain('Put throwaway scripts, downloads and intermediate data in /home/agent/scratch.');
+    expect(prompt).toContain('say where each one is in the workspace, linked with the url its tool gave');
+    expect(prompt).toContain('Python 3 with pandas, numpy and matplotlib, or Node');
+    expect(prompt).toContain('charts as PNG or SVG, spreadsheets as .xlsx (openpyxl or xlsxwriter), documents as .docx (python-docx) and decks as .pptx (python-pptx)');
+    expect(prompt).toContain('Use codemode for bulk work');
+    expect(prompt).toContain('background: true');
+    // A model that sees images looks at its own chart; one that doesn't checks it with a script.
+    expect(sandboxSection(sandbox, true)).toContain('open it with read and look at it');
+    expect(sandboxSection(sandbox, false)).not.toContain('open it with read');
+    // The guide, the map and the date stay where they were.
+    expect(prompt.indexOf('You have a computer')).toBeLessThan(prompt.indexOf('Today is 2026-12-09.'));
+    // Without a sandbox (a runner from before it): nothing of it.
+    expect(instructionsFor(file('chat'), { now })).not.toContain('You have a computer');
+  });
+
+  it('says what its working folder holds and how a finished file reaches people, as the runner says (fix and chat runs included)', () => {
+    const box = (view: 'full' | 'folder' | 'none', saved: 'folder' | 'none', workspace = '/workspace', folder: string | null = null) => ({
+      workspace,
+      scratch: '/home/agent/scratch',
+      view,
+      saved,
+      folder,
+    });
+    // A task's folder in the view: saved as it goes, the rest read only, save_file for elsewhere.
+    const task = sandboxSection(box('full', 'folder', '/workspace/Marketing/Spring launch', '/Marketing/Spring launch'), false);
+    expect(task).toContain('Your working folder is /workspace/Marketing/Spring launch.');
+    expect(task).toContain('/workspace is a live view of the workspace: every file you can open is there at its workspace path (/workspace/General/notes.md is /General/notes.md)');
+    expect(task).toContain('What you save in your working folder is saved to /Marketing/Spring launch as you go; the rest of the view is read only, so save a finished file anywhere else with save_file.');
+    expect(task).toContain('never in your working folder: only finished results meant for people go there.');
+    // A chat's view: read only, so files for people go through save_file.
+    const chat = sandboxSection(box('full', 'none'), false);
+    expect(chat).toContain('The view is read only: save a finished file for people with save_file, at a workspace path in a team folder');
+    expect(chat).not.toContain('is saved to');
+    // A copy of the task's folder, saved when the run ends.
+    const copy = sandboxFilesLine(box('folder', 'folder', '/workspace', '/Sales'));
+    expect(copy).toBe(
+      'It holds a copy of /Sales, and what you save there is saved to /Sales when the run ends. For any other workspace file, fetch_file copies a workspace file into your sandbox (into /home/agent/scratch unless you say where), and save_file saves a file anywhere else in the workspace.',
+    );
+    expect(sandboxFilesLine(box('folder', 'none', '/workspace', '/Sales'))).toContain('nothing you change there is saved');
+    // No workspace files at all (a chat on Docker): fetch_file in, save_file out, never "saved to the workspace".
+    const none = sandboxSection(box('none', 'none'), false);
+    expect(none).toContain('It holds no workspace files, and nothing in it is saved. fetch_file copies a workspace file into your sandbox');
+    expect(none).toContain('save_file saves a finished file from your sandbox to the workspace, at a path in a team folder');
+    expect(none).not.toMatch(/what you save there is saved|saved to the workspace for people/);
   });
 
   it("tells a lead how to start helpers, and a helper whose it is, what it may change and where its summary goes", () => {

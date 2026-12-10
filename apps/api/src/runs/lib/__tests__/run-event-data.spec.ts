@@ -87,6 +87,9 @@ describe('run event data', () => {
     expect(cleanStepStarted({ ...step, paths: ['/Marketing/brand.md', '/tmp/../x'] })).toEqual({ ...step, paths: ['/Marketing/brand.md'] });
     expect(cleanStepStarted({ ...step, paths: [] })).toEqual({ ...step, paths: [] });
     expect(cleanStepStarted(step)).toEqual(step);
+    // A script's call names the script's step, so the run view folds it under it.
+    expect(cleanStepStarted({ ...step, stepId: 's1/1', parentStepId: 's1' })).toEqual({ ...step, stepId: 's1/1', parentStepId: 's1' });
+    expect(cleanStepStarted({ ...step, parentStepId: 42 })).toEqual(step);
     expect(cleanStepFinished({ stepId: 's1', status: 'ok', summary: 'Done', paths: ['/Marketing/brand.md'] })).toEqual({
       stepId: 's1',
       status: 'ok',

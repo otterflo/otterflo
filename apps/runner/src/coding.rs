@@ -484,6 +484,48 @@ pub fn run_file_routing(
     }))
 }
 
+/// What the built-in agent's working folder holds, and whether what it writes there is saved:
+/// the run file's `sandbox.view` and `sandbox.saved` (contracts/builtin-agent.md, "Run file").
+/// The agent saves a file for people with save_file when its folder isn't saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SandboxFiles {
+    /// `full`: the workspace view, every folder the run can open at its workspace path under the
+    /// mount; `folder`: a copy of the run's folder; `none`: no workspace files.
+    pub view: &'static str,
+    /// What the agent writes in its working folder reaches the workspace: as it writes through
+    /// the view, or from the copy when the run ends. Never a chat's (its view is read only, and
+    /// without the view its folder is a scratch one), nor a helper's that may change nothing.
+    pub saved: bool,
+}
+
+impl SandboxFiles {
+    pub fn of(ctx: &RunContext, view: bool) -> Self {
+        // A helper's changes go only to its scope's `write` paths (contracts/agent-swarms.md, "Scope").
+        let scope_writes = ctx
+            .swarm
+            .as_ref()
+            .and_then(|swarm| swarm.scope())
+            .map(|scope| !scope.write.is_empty());
+        if view {
+            // As the view lets changes go (`ViewRun::writes`): a helper's paths, else the task's folder.
+            Self {
+                view: "full",
+                saved: scope_writes.unwrap_or(false) || ctx.folder.is_some(),
+            }
+        } else if ctx.folder.is_some() {
+            Self {
+                view: "folder",
+                saved: scope_writes.unwrap_or(true),
+            }
+        } else {
+            Self {
+                view: "none",
+                saved: false,
+            }
+        }
+    }
+}
+
 /// The built-in agent's run file (contracts/builtin-agent.md): the context's own values, and the
 /// model as the agent calls it, through the proxy with the run's token. No real key, no MCP token.
 /// A run on Auto gets `routing` too (`run_file_routing`).
@@ -492,6 +534,8 @@ pub fn built_in_run_file(
     route: &ProxyRoute,
     token: &str,
     proxy_base: &str,
+    workdir: &str,
+    files: SandboxFiles,
 ) -> Value {
     let api = route.api;
     let fast_id = route.fast_model.as_deref();
@@ -531,8 +575,22 @@ pub fn built_in_run_file(
         "mcpToolTimeoutMs".into(),
         json!(((timeout + 60.0) * 1000.0).round() as u64),
     );
+    // Its sandbox, as a coding agent's: its working folder, what that holds and whether it is
+    // saved, and its own scratch folder.
+    file.insert(
+        "sandbox".into(),
+        json!({
+            "workspace": workdir,
+            "scratch": BUILT_IN_SCRATCH,
+            "view": files.view,
+            "saved": if files.saved { "folder" } else { "none" },
+        }),
+    );
     Value::Object(file)
 }
+
+/// The built-in agent's scratch folder, in its home: throwaway scripts and data, never saved.
+pub const BUILT_IN_SCRATCH: &str = "/home/agent/scratch";
 
 /// Gemini's OpenAI-compatible API.
 pub const GOOGLE_OPENAI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -888,8 +946,8 @@ impl Coding {
     /// Whether the run's sandbox mounts the workspace view: a coding agent's run, with the
     /// storage proxy on and a storage service to read (contracts/workspace-view.md, "Runs").
     pub fn mounts_view(&self, ctx: &RunContext) -> bool {
+        // Every agent in a sandbox, the built-in one included (contracts/builtin-agent.md, "Sandbox").
         self.view.is_some()
-            && ctx.is_coding()
             && (self.storage_url.is_some() || ctx.storage_url.is_some())
             // A helper that may change nothing gets a copy, whose save-back saves nothing: the
             // view has no way to be read only for it (contracts/agent-swarms.md, "Scope").
@@ -1125,7 +1183,9 @@ impl Coding {
             Some(Err(message)) => return Ended::Failed(message),
             None => None,
         };
-        // The built-in agent works only through the workspace's MCP tools: no files, no web.
+        // The built-in agent gets the sandbox a coding agent gets (contracts/builtin-agent.md,
+        // "Sandbox"): the workspace's files, its home, the registry proxy and the run's network.
+        // It has no secrets, repos or dependency caches, and its run file holds its context.
         let built_in = !ctx.is_coding();
         // A run on Auto: the other models its router may pick, and on this server's runners its
         // classifier (contracts/model-routing.md, "Model proxy").
@@ -1145,7 +1205,7 @@ impl Coding {
             drop_private_routes(route, routing, self.local_keys.as_ref(), self.allow_private).await;
         }
         let storage_url = self.storage_url.clone().or_else(|| ctx.storage_url.clone());
-        if !built_in && ctx.folder.is_some() && storage_url.is_none() {
+        if ctx.folder.is_some() && storage_url.is_none() {
             return Ended::Failed("The runner does not know where the storage service is, so it cannot copy the files in.".into());
         }
         // The run's secrets (contracts/secrets.md): a chat's asked for, then fetched, before
@@ -1212,9 +1272,8 @@ impl Coding {
         // A sandbox without the internet reaches the package registries through the registry
         // proxy, with a token of the run's own (contracts/agent-runs.md, "Registry proxy"), and a
         // server's sandbox the deployment's git proxy too.
-        if let (Some(registry), false, SandboxNetwork::Internal) = (
+        if let (Some(registry), SandboxNetwork::Internal) = (
             &self.registry,
-            built_in,
             sandbox_network(ctx.rules_after_plan(), self.networks),
         ) {
             let opened = registry
@@ -1269,16 +1328,9 @@ impl Coding {
                 }),
             })
         });
-        let run_file = match (&opened, &planned) {
-            (Some(opened), Some(route)) if built_in => Some(built_in_run_file(
-                &ctx,
-                route,
-                &opened.token,
-                &opened.base_url,
-            )),
-            _ => None,
-        };
-        drop(planned);
+        // The run file is written once the agent's working folder is known (below); the route
+        // goes with it.
+        let run_file_parts = (&opened, planned);
         // The workspace view, for task and chat runs alike: the person's tree, read on demand.
         let view = match (&self.view, &storage_url) {
             (Some(proxy), Some(storage_url)) if view_on => {
@@ -1327,6 +1379,25 @@ impl Coding {
             }),
         )
         .await;
+        // Where the agent works: the view's folder, or the copy's.
+        let workdir = if view && self.host_view.is_some() {
+            crate::host_view::workdir_for(ctx.folder.as_deref())
+        } else if view {
+            crate::workspace_view::workdir_for(ctx.folder.as_deref())
+        } else {
+            SANDBOX_WORKDIR.into()
+        };
+        let run_file = match run_file_parts {
+            (Some(opened), Some(route)) if built_in => Some(built_in_run_file(
+                &ctx,
+                &route,
+                &opened.token,
+                &opened.base_url,
+                &workdir,
+                SandboxFiles::of(&ctx, view),
+            )),
+            _ => None,
+        };
         let run = HarnessRun {
             run_id: ctx.run.id.clone(),
             instruction: crate::secrets::instruction_notes(
@@ -1337,15 +1408,7 @@ impl Coding {
                 ),
                 &secrets,
             ),
-            workdir: if built_in {
-                crate::agents::BUILT_IN_HOME.into()
-            } else if view && self.host_view.is_some() {
-                crate::host_view::workdir_for(ctx.folder.as_deref())
-            } else if view {
-                crate::workspace_view::workdir_for(ctx.folder.as_deref())
-            } else {
-                SANDBOX_WORKDIR.into()
-            },
+            workdir,
             // The proxy token stands in for the key; the base URL is the proxy's.
             model: HarnessModel {
                 provider: ctx.model.provider.clone(),
@@ -1373,7 +1436,7 @@ impl Coding {
             }),
             live_rules: Some(segment.live_rules().clone()),
             files: match (&ctx.folder, storage_url) {
-                (Some(folder), Some(storage_url)) if !built_in => Some(HarnessFiles {
+                (Some(folder), Some(storage_url)) => Some(HarnessFiles {
                     storage_url,
                     folder: folder.clone(),
                     tokens: Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
@@ -1388,12 +1451,9 @@ impl Coding {
                 }),
                 _ => None,
             },
-            // The built-in agent reaches the MCP gateway and the model proxy only.
-            network: match (built_in, self.networks) {
-                (true, Networks::PerRun { .. }) => SandboxNetwork::Internal,
-                (true, Networks::EgressOnly) => SandboxNetwork::Egress,
-                (false, networks) => sandbox_network(ctx.rules_after_plan(), networks),
-            },
+            // The internet only when the run's webfetch rule is Allowed, for every agent: the
+            // rule it works by once any plan is approved (contracts/agent-runs.md, "Plan first").
+            network: sandbox_network(ctx.rules_after_plan(), self.networks),
             labels: BTreeMap::from([(RUNNER_LABEL.to_string(), self.consumer.clone())]),
             run_file,
             // The built-in agent has the map in its run file (SHARED_KEYS).
@@ -2189,7 +2249,14 @@ mod tests {
                 });
                 drop_private_routes(&mut run, routing, None, allow_private).await;
                 let routed: Vec<String> = run.routed.iter().map(|r| r.model.clone()).collect();
-                let file = built_in_run_file(ctx, &run, "ofp_token", "http://p");
+                let file = built_in_run_file(
+                    ctx,
+                    &run,
+                    "ofp_token",
+                    "http://p",
+                    SANDBOX_WORKDIR,
+                    SandboxFiles::of(ctx, false),
+                );
                 let listed: Vec<String> = file["routing"]["table"]["analysis"]["high"]
                     .as_array()
                     .unwrap()
@@ -2321,6 +2388,8 @@ mod tests {
             &run,
             "ofp_token",
             "http://models.otterflo.internal:4310",
+            SANDBOX_WORKDIR,
+            SandboxFiles::of(&ctx, false),
         );
         assert_eq!(file["effort"], "xhigh");
         let entry = |provider: &str, id: &str, api: &str, thinking: Value| {
@@ -2359,9 +2428,16 @@ mod tests {
         other["routing"]["default"] = json!({ "provider": "mistral", "id": "mistral-large-4", "thinking": null, "images": true });
         let ctx = RunContext::parse(other.to_string().as_bytes()).unwrap();
         assert!(
-            built_in_run_file(&ctx, &run, "ofp_token", "http://p")
-                .get("routing")
-                .is_none()
+            built_in_run_file(
+                &ctx,
+                &run,
+                "ofp_token",
+                "http://p",
+                SANDBOX_WORKDIR,
+                SandboxFiles::of(&ctx, false)
+            )
+            .get("routing")
+            .is_none()
         );
     }
 
@@ -2908,6 +2984,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                         json!({ "command": "npm test", "cwd": "/Marketing/Spring launch" }),
                     ),
                     paths: Vec::new(),
+                    parent: None,
                 });
                 let request = ApprovalRequest {
                     tool: "shell".into(),
@@ -3074,6 +3151,53 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
+    #[test]
+    fn tells_the_built_in_agent_what_its_working_folder_holds_and_whether_it_is_saved() {
+        let context = |kind: &str, folder: Option<&str>, swarm: Value| {
+            let body = json!({
+                "run": { "id": RUN, "workspaceId": "w", "kind": kind, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+                "instruction": "Make the chart.",
+                "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-x", "baseUrl": null },
+                "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
+                "rules": {}, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+                "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+                "folder": folder, "storageUrl": "http://storage.test", "swarm": swarm,
+            });
+            RunContext::parse(body.to_string().as_bytes()).unwrap()
+        };
+        let files = |view: &'static str, saved: bool| SandboxFiles { view, saved };
+        let task = context("task", Some("/Marketing/Spring launch"), Value::Null);
+        let chat = context("chat", None, Value::Null);
+        // A task's folder is saved: as it writes through the view, or from its copy at the end.
+        assert_eq!(SandboxFiles::of(&task, true), files("full", true));
+        assert_eq!(SandboxFiles::of(&task, false), files("folder", true));
+        // A chat's view is read only, and without it its working folder holds nothing of the
+        // workspace: it saves files for people with save_file.
+        assert_eq!(SandboxFiles::of(&chat, true), files("full", false));
+        assert_eq!(SandboxFiles::of(&chat, false), files("none", false));
+        // A helper's copy is saved only when its scope has paths to change.
+        let helper = |write: Value| {
+            context(
+                "task",
+                Some("/Engineering/web"),
+                json!({ "role": "helper", "depth": 1, "canStartHelpers": false,
+                        "helper": { "leadAgent": "Otterflo", "scope": { "write": write, "shared": [] } } }),
+            )
+        };
+        assert_eq!(
+            SandboxFiles::of(&helper(json!([])), false),
+            files("folder", false)
+        );
+        assert_eq!(
+            SandboxFiles::of(&helper(json!(["/Engineering/web/src"])), false),
+            files("folder", true)
+        );
+        assert_eq!(
+            SandboxFiles::of(&helper(json!(["/Engineering/web/src"])), true),
+            files("full", true)
+        );
+    }
+
     #[tokio::test]
     async fn runs_the_built_in_agent_on_auto_with_each_call_on_its_own_model_and_announced() {
         let (model_url, calls) =
@@ -3156,7 +3280,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
     }
 
     #[tokio::test]
-    async fn runs_the_built_in_agent_from_its_image_with_a_run_file_and_no_workspace() {
+    async fn runs_the_built_in_agent_in_a_coding_agents_sandbox_with_its_run_file() {
         let setup = setup(Box::new(|_run, _callbacks, _stop| {
             Box::pin(async { HarnessResult::new(Status::Finished, "Saved the notes.") })
         }))
@@ -3192,10 +3316,20 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         let ended = setup.coding.run(ctx, approvals, |_| {}).await;
         assert_eq!(ended, Ended::Finished("Saved the notes.".into()));
         let run = setup.harness.seen.lock().unwrap().clone().unwrap();
-        // Its home, no files copied in or saved back, and only the gateway and the proxy.
-        assert_eq!(run.workdir, "/home/agent");
-        assert!(run.files.is_none());
+        // A coding agent's sandbox (contracts/builtin-agent.md, "Sandbox"): the task's folder
+        // copied into /workspace and saved back, and the run's network (webfetch asks: no internet).
+        assert_eq!(run.workdir, SANDBOX_WORKDIR);
+        assert_eq!(
+            run.files.as_ref().unwrap().folder,
+            "/Marketing/Spring launch"
+        );
         assert_eq!(run.network, SandboxNetwork::Internal);
+        // The run file says where: its working folder, a copy of the task's folder saved when
+        // the run ends, and its scratch folder.
+        assert_eq!(
+            run.run_file.as_ref().unwrap()["sandbox"],
+            json!({ "workspace": "/workspace", "scratch": "/home/agent/scratch", "view": "folder", "saved": "folder" })
+        );
         // No copies of skills: its guide lists them (contracts/skills.md, "Delivery").
         assert!(run.skills.is_none());
         let file = run.run_file.unwrap();
@@ -3962,6 +4096,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     title: format!("echo {SECRET_VALUE}"),
                     input: Some(json!({ "command": format!("curl -u {SECRET_VALUE}: https://api.stripe.example") })),
                     paths: Vec::new(),
+                    parent: None,
                 });
                 callbacks.event(HarnessEvent::StepFinished {
                     step_id: "s1".into(),

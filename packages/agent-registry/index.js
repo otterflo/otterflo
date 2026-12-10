@@ -31,7 +31,7 @@
 //   (Grok Build's `grok-shell-<server name>`).
 // - `clients`: deprecated, the same list as `mcpClientNames`.
 
-/** The built-in agent. It needs no sandbox. */
+/** The built-in agent: Otterflo's own, in a sandbox of its own like a coding agent's (contracts/builtin-agent.md). */
 export const BUILT_IN_AGENT_ID = 'otterflo';
 
 /** Agent and harness ids: lowercase letters, digits and dashes. */

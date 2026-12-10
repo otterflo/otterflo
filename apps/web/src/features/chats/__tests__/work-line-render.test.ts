@@ -146,5 +146,44 @@ describe("the plan line", () => {
       }),
     );
     expect(markup.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|")).toContain("|Plan|2 of 4|·|Find 10 videos and check each link|");
+    // Closed by default: the items show once it opens.
+    expect(markup).not.toContain('aria-label="Plan"');
+  });
+
+  it("opens on its items while the agent works: done ones checked, with no change of weight", () => {
+    const markup = render(
+      createElement(PlanLine, {
+        defaultOpen: true,
+        entries: [
+          { content: "Read the notes", status: "completed" },
+          { content: "Tidy them", status: "in_progress" },
+          { content: "Save them", status: "pending" },
+        ],
+      }),
+    );
+    expect(markup).toContain('aria-label="Plan"');
+    expect(markup).toContain('aria-label="Done"');
+    expect(markup).toContain('aria-label="In progress"');
+    expect(markup).toContain('aria-label="To do"');
+    expect(markup).not.toMatch(/font-(semibold|bold|medium)[^"]*"[^>]*>Read the notes/);
+  });
+});
+
+describe("a script's calls", () => {
+  it("open as one row for the script, its calls folded under it", () => {
+    const state = stateOf([
+      ["step.started", { stepId: "c1", tool: { name: "codemode", server: "agent" }, title: "Run a script" }],
+      ["step.started", { stepId: "c1/1", tool: { name: "read_file", server: "otterflo" }, title: "Read /Sales/q4.md", parentStepId: "c1" }],
+      ["step.finished", { stepId: "c1/1", status: "ok", summary: "Version 2" }],
+      ["step.finished", { stepId: "c1", status: "ok", summary: "Script completed" }],
+      ["message.completed", { messageId: "m1", text: "Read it." }],
+    ]);
+    const line = runPieces(state).find((piece) => piece.kind === "work")!;
+    const markup = render(createElement(WorkLineView, { line: (line as { line: WorkLine }).line, run: state, viewerId: "u-alex", defaultOpen: true }));
+    const rows = textOf(markup);
+    expect(rows).toContain("Ran a script");
+    // The call is under the script's row (closed), not a row of the line.
+    expect(markup.match(/<li /g)).toHaveLength(1);
+    expect(rows).toContain("2 steps");
   });
 });

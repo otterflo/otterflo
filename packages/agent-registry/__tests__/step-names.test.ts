@@ -83,6 +83,24 @@ describe("files", () => {
     expect(many(otterflo("write_file", "Save /Marketing/plan.md"), 2)).toBe("Saved 2 files");
   });
 
+  it("names the built-in agent's copies by their workspace file: in to the sandbox, and saved from it", () => {
+    // contracts/builtin-agent.md, "Files in and out": the runner gives each its workspace path.
+    const fetched = otterflo("fetch_file", "Copy /Finance/q4.csv into the sandbox", { paths: ["/Finance/q4.csv"], input: { from: "/Finance/q4.csv", to: "/home/agent/scratch/q4.csv" } });
+    expect(names(fetched)).toEqual(["Copying q4.csv into the sandbox", "Copied q4.csv into the sandbox"]);
+    expect(stepName(fetched, "done")).toEqual(["Copied ", { text: "q4.csv", path: "/Finance/q4.csv" }, " into the sandbox"]);
+    // From its input or its title alone, as an older event has it.
+    expect(names(otterflo("fetch_file", "Copy /Finance/q4.csv into the sandbox"))).toEqual(["Copying q4.csv into the sandbox", "Copied q4.csv into the sandbox"]);
+    expect(names(otterflo("fetch_file", "Fetch file", { input: { from: "/Finance/q4.csv" } }))).toEqual(["Copying q4.csv into the sandbox", "Copied q4.csv into the sandbox"]);
+    expect(many(fetched, 3)).toBe("Copied 3 files into the sandbox");
+    expect(countedName(fetched.tool, 2, 3)).toBe("Copying file 2 of 3 into the sandbox");
+    // save_file is a save like write_file's, and groups with them.
+    const saved = otterflo("save_file", "Save /Finance/reports/q4-chart.png", { paths: ["/Finance/reports/q4-chart.png"], summary: "Saved version 2", input: { from: "/home/agent/scratch/q4-chart.png", to: "/Finance/reports/q4-chart.png" } });
+    expect(names(saved)).toEqual(["Saving q4-chart.png", "Saved q4-chart.png (version 2)"]);
+    expect(names(otterflo("save_file", "Save /Finance/reports/q4-chart.png", { summary: "Created version 1" }))).toEqual(["Saving q4-chart.png", "Saved q4-chart.png (version 1)"]);
+    expect(stepKind(saved.tool)).toBe(stepKind({ name: "write_file", server: "otterflo" }));
+    expect(groupName([saved, otterflo("write_file", "Save /Finance/notes.md")])).toBe("Saved 2 files");
+  });
+
   it("edits a file, with the lines it changed when known", () => {
     expect(names(sandbox("edit", "Edit plan.md", { summary: "+12 −3" }))).toEqual(["Editing plan.md", "Edited plan.md (+12 −3)"]);
     expect(names(agent("Edit", "Edit", { input: { file_path: "/work/plan.md" } }))).toEqual(["Editing plan.md", "Edited plan.md"]);
@@ -180,10 +198,12 @@ describe("apps and keys", () => {
 });
 
 describe("agents and plans", () => {
-  it("starts agents: Task, start_helpers", () => {
-    expect(names(agent("Task", "Task", { input: { description: "Check the links" } }))).toEqual(["Starting an agent to check the links", "Started an agent to check the links"]);
-    expect(names(otterflo("start_helpers", "x", { input: { count: 2, goal: "Check the links" } }))[0]).toBe("Starting 2 agents to check the links");
-    expect(many(agent("Task", "Task"), 3)).toBe("Started 3 agents");
+  it("starts subagents: Task, start_helpers", () => {
+    expect(names(agent("Task", "Task", { input: { description: "Check the links" } }))).toEqual(["Starting a subagent to check the links", "Started a subagent to check the links"]);
+    expect(names(otterflo("start_helpers", "x", { input: { count: 2, goal: "Check the links" } }))).toEqual(["Starting 2 subagents to check the links", "Started 2 subagents to check the links"]);
+    expect(names(agent("Agent", "Agent"))).toEqual(["Starting a subagent", "Started a subagent"]);
+    expect(many(agent("Task", "Task"), 3)).toBe("Started 3 subagents");
+    expect(many(agent("Task", "Task"), 1)).toBe("Started 1 subagent");
   });
 
   it("knows the plan tools, which move the plan line instead of a row", () => {
@@ -253,5 +273,32 @@ describe("memory and skills", () => {
     expect(names(otterflo("save_skill", "save_skill", { input: { skill: "launch-email", reason: "added an alt-text check" } }))).toEqual(["Saving the launch-email skill", "Saved the launch-email skill"]);
     expect(names(otterflo("save_skill", "save_skill", { input: { title: "Launch email" } }))).toEqual(["Saving the Launch email skill", "Saved the Launch email skill"]);
     expect(names(otterflo("delete_skill", "delete_skill", { input: { skill: "launch-email" } }))).toEqual(["Deleting the launch-email skill", "Deleted the launch-email skill"]);
+  });
+});
+
+describe("the built-in agent's sandbox", () => {
+  // Its steps name their rule key on `sandbox` (contracts/builtin-agent.md, "Sandbox tools"), with its own titles.
+  it("names its code by what it does: running code, reading, editing and searching files", () => {
+    expect(names(sandbox("shell", "Run python3 chart.py", { input: { command: "python3 chart.py" } }))).toEqual(["Running code", "Ran code"]);
+    expect(names(sandbox("shell", "Run node build.mjs", { input: { command: "node build.mjs" } }))).toEqual(["Running code", "Ran code"]);
+    expect(names(sandbox("shell", "Run ls -la", { input: { command: "ls -la" } }))).toEqual(["Running ls -la", "Ran ls -la"]);
+    expect(names(sandbox("read", "Read sales.csv", { input: { path: "/workspace/Sales/sales.csv" } }))).toEqual(["Reading sales.csv", "Read sales.csv"]);
+    expect(names(sandbox("edit", "Edit notes.md", { input: { path: "notes.md" } }))).toEqual(["Editing notes.md", "Edited notes.md"]);
+    expect(names(sandbox("grep", 'Search files for "total"', { input: { pattern: "total" } }))).toEqual(['Searching files for "total"', 'Searched files for "total"']);
+  });
+
+  it("names a background command's steps by its own titles", () => {
+    expect(names(sandbox("shell", "Running in background: npm run dev", { input: { command: "npm run dev", background: "true" } }))).toEqual([
+      "Running in background: npm run dev",
+      "Started in the background: npm run dev",
+    ]);
+    expect(names(sandbox("shell", "Checking npm run dev", { input: { commandId: "cmd_1" } }))).toEqual(["Checking npm run dev", "Checked npm run dev"]);
+    expect(names(sandbox("shell", "Stopping npm run dev", { input: { commandId: "cmd_1" } }))).toEqual(["Stopping npm run dev", "Stopped npm run dev"]);
+  });
+
+  it("names a code mode script, and its checklist as a plan tool with no row", () => {
+    expect(names(agent("codemode", "Run a script"))).toEqual(["Running a script", "Ran a script"]);
+    expect(many(agent("codemode", "Run a script"), 2)).toBe("Ran 2 scripts");
+    expect(isPlanTool({ name: "update_checklist", server: "agent" })).toBe(true);
   });
 });

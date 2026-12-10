@@ -18,6 +18,14 @@ export class AcpClient {
   readonly #waiters = new Set<() => void>();
   #next = 1;
   closed = false;
+  /** The agent's own requests (session/request_permission), as it sent them. */
+  readonly requests: Array<{ method: string; params: Record<string, any> }> = [];
+  /**
+   * How the runner answers the agent's requests. By default it allows every permission request
+   * once, as the runner does under an Allowed rule.
+   */
+  answer: (method: string, params: Record<string, any>) => unknown | Promise<unknown> = (method) =>
+    method === 'session/request_permission' ? { outcome: { outcome: 'selected', optionId: 'allow_once' } } : undefined;
 
   constructor(
     private readonly toAgent: Writable,
@@ -28,7 +36,13 @@ export class AcpClient {
       const message = JSON.parse(line) as Record<string, any>;
       this.received.push(message);
       if (message.method === 'session/update') this.updates.push(message.params.update);
-      const pending = typeof message.id === 'number' ? this.#pending.get(message.id) : undefined;
+      if (message.method && message.id !== undefined && message.id !== null) {
+        this.requests.push({ method: message.method, params: message.params });
+        void Promise.resolve(this.answer(message.method, message.params)).then((result) =>
+          this.toAgent.write(`${JSON.stringify(result === undefined ? { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `No ${message.method}.` } } : { jsonrpc: '2.0', id: message.id, result })}\n`),
+        );
+      }
+      const pending = typeof message.id === 'number' && !message.method ? this.#pending.get(message.id) : undefined;
       if (pending && !message.method) {
         this.#pending.delete(message.id);
         if (message.error) pending.reject(message.error);

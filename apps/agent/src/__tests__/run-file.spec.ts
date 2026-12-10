@@ -31,6 +31,10 @@ describe('the run file', () => {
       workspaceMap: null,
       // Neither a lead nor a helper.
       swarm: null,
+      // A run file from before effort, Auto and the sandbox: the old agent, MCP tools only.
+      effort: null,
+      routing: null,
+      sandbox: null,
     });
     expect(parseRunFile({ ...base, maxSteps: 7 }).maxSteps).toBe(7);
     expect(parseRunFile({ ...base, model: { ...base.model, images: true } }).model.images).toBe(true);
@@ -41,6 +45,33 @@ describe('the run file', () => {
     expect(parseRunFile({ ...base, guide: '  ' }).guide).toBeNull();
     expect(parseRunFile({ ...base, guide: { workspace: 'Cite sources.' } }).guide).toBeNull();
     expect(parseRunFile({ ...base, mcpToolTimeoutMs: undefined }).mcpToolTimeoutMs).toBe(360_000);
+  });
+
+  it('reads effort, routing and the sandbox, leaving out what it cannot use', () => {
+    expect(parseRunFile({ ...base, effort: 'xhigh' }).effort).toBe('xhigh');
+    expect(parseRunFile({ ...base, effort: 'ultra' }).effort).toBe('ultra');
+    expect(parseRunFile({ ...base, effort: 'turbo' }).effort).toBeNull();
+    expect(parseRunFile({ ...base, routing: { classes: ['quick'], table: {} } }).routing).toEqual({ classes: ['quick'], table: {} });
+    expect(parseRunFile({ ...base, routing: null }).routing).toBeNull();
+    // A runner that says nothing of the working folder: no workspace files there, nothing saved.
+    expect(parseRunFile({ ...base, sandbox: { workspace: '/workspace/', scratch: '/home/agent/scratch' } }).sandbox).toEqual({
+      workspace: '/workspace',
+      scratch: '/home/agent/scratch',
+      view: 'none',
+      saved: 'none',
+      folder: null,
+    });
+    // What the working folder holds and whether it is saved, with the run's folder as its workspace path.
+    const task = parseRunFile({ ...base, folder: 'Marketing/Spring launch/', sandbox: { workspace: '/workspace/Marketing/Spring launch', scratch: '/home/agent/scratch', view: 'full', saved: 'folder' } });
+    expect(task.sandbox).toMatchObject({ view: 'full', saved: 'folder', folder: '/Marketing/Spring launch' });
+    expect(parseRunFile({ ...base, sandbox: { workspace: '/workspace', scratch: '/s', view: 'full', saved: 'none' } }).sandbox).toMatchObject({ view: 'full', saved: 'none', folder: null });
+    expect(parseRunFile({ ...base, folder: '/Sales', sandbox: { workspace: '/workspace', scratch: '/s', view: 'folder', saved: 'folder' } }).sandbox).toMatchObject({ view: 'folder', saved: 'folder', folder: '/Sales' });
+    // Nothing it can't read counts as saved: an unknown view holds no workspace files.
+    expect(parseRunFile({ ...base, folder: '/Sales/../Finance', sandbox: { workspace: '/workspace', scratch: '/s', view: 'cloud', saved: 'folder' } }).sandbox).toMatchObject({ view: 'none', saved: 'none', folder: null });
+    expect(parseRunFile({ ...base, sandbox: { workspace: '/workspace', scratch: '/s', view: 'folder', saved: true } }).sandbox).toMatchObject({ view: 'folder', saved: 'none' });
+    for (const sandbox of [{ workspace: '/workspace' }, { workspace: 'workspace', scratch: '/tmp' }, { workspace: '/workspace/../etc', scratch: '/tmp' }, 'yes']) {
+      expect(parseRunFile({ ...base, sandbox }).sandbox).toBeNull();
+    }
   });
 
   it("reads a lead's and a helper's part (contracts/agent-swarms.md, \"Runner protocol\")", () => {

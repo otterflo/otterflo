@@ -118,7 +118,7 @@ export const AuthRoutesModule = BetterAuthModule.forRootAsync({
   useFactory: (auth: Auth) => ({
     auth,
     disableTrustedOriginsCors: true,
-    // MCP write_file sends whole files as JSON, so allow more than the usual 100 KB.
+    // JSON bodies up to 10 MB; the MCP endpoints parse their own, larger ones first (mcp/lib/mcp-body.ts).
     bodyParser: {
       json: { limit: '10mb' },
       urlencoded: { limit: '1mb', extended: true },

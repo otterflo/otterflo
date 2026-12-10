@@ -122,12 +122,14 @@ export class RunToolGate implements ToolGate {
 }
 
 type Handler = (args: Record<string, unknown>, extra: unknown) => CallToolResult | InputRequiredResult | Promise<CallToolResult | InputRequiredResult>;
+/** A check of a tool's input before its rule: a message saying what's wrong, or null. */
+export type Precheck = (args: Record<string, unknown>) => string | null;
 
 /**
  * Puts a gate in front of a server's tools: Off tools are removed, so they are not listed, and
  * every other tool asks the gate before it runs.
  */
-export function applyGate(tools: Record<string, RegisteredTool>, gate: ToolGate): void {
+export function applyGate(tools: Record<string, RegisteredTool>, gate: ToolGate, prechecks: Readonly<Record<string, Precheck>> = {}): void {
   for (const [name, tool] of Object.entries(tools)) {
     if (gate.isOff(name)) {
       tool.remove();
@@ -135,7 +137,14 @@ export function applyGate(tools: Record<string, RegisteredTool>, gate: ToolGate)
     }
     const readOnly = tool.annotations?.readOnlyHint === true;
     const handler = tool.handler as unknown as Handler;
-    const gated: Handler = async (args, extra) => (await gate.check(name, readOnly, args ?? {}, extra as ServerContext)) ?? handler(args, extra);
+    const precheck = prechecks[name];
+    const gated: Handler = async (args, extra) => {
+      // Input the schema can't refuse on its own (write_file's one of content and contentBase64):
+      // refused before the gate, so it never makes a card.
+      const problem = precheck?.(args ?? {});
+      if (problem) return { isError: true, content: [{ type: 'text', text: problem }] };
+      return (await gate.check(name, readOnly, args ?? {}, extra as ServerContext)) ?? handler(args, extra);
+    };
     tool.update({ callback: gated as never });
   }
 }
