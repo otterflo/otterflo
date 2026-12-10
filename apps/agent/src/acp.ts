@@ -73,6 +73,9 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
     });
 
   const handlers: Record<string, (params: Record<string, unknown>) => Promise<unknown>> = {
+    // A message a person sent while the agent works (contracts/builtin-agent.md, "Steering").
+    [STEER_METHOD]: (params) => steer(params),
+
     async initialize() {
       // Image blocks only for a model that sees them, as the run file says; none while it can't be read.
       const images = await readRunFile(options.runFilePath).then(
@@ -175,17 +178,21 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
     session.session.cancel();
   }
 
-  /** A message a person sent while the agent works. No answer: one that finds no prompt is the runner's next prompt. */
-  function steer(params: Record<string, unknown>) {
-    if (!session || params.sessionId !== session.id) return;
+  /**
+   * A message a person sent while the agent works: `{ taken }`, true only when it went into the
+   * running prompt. One the prompt doesn't take is the runner's next prompt.
+   */
+  async function steer(params: Record<string, unknown>): Promise<{ taken: boolean }> {
+    if (!session || params.sessionId !== session.id) return { taken: false };
     const text = typeof params.text === 'string' ? params.text : '';
-    if (!text.trim()) return;
-    session.session.steer({
+    if (!text.trim()) return { taken: false };
+    const taken = await session.session.steer({
       messageId: typeof params.messageId === 'string' ? params.messageId : '',
       text,
       name: typeof params.name === 'string' && params.name.trim() ? params.name : null,
       delivery: params.delivery === 'follow_up' ? 'follow_up' : 'steer',
     });
+    return { taken };
   }
 
   async function handle(message: Record<string, unknown>) {
@@ -204,7 +211,8 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
     }
     if (!isRequest) {
       if (method === 'session/cancel') cancel(params);
-      if (method === STEER_METHOD) steer(params);
+      // A runner from before steering was a request: the same, unanswered.
+      if (method === STEER_METHOD) void steer(params).catch(() => undefined);
       return;
     }
     const handler = handlers[method];

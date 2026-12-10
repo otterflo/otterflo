@@ -162,7 +162,13 @@ export class Session {
   readonly #refused = new Map<string, 'denied' | 'canceled'>();
   readonly #pendingPermissions = new Set<(permission: Permission) => void>();
   /** Messages sent while it works, as they were queued, not yet seen in the conversation. */
-  readonly #steers: Array<SteerMessage & { queued: string }> = [];
+  readonly #steers: Array<SteerMessage & { queued: string; delivered: boolean }> = [];
+  /**
+   * Pi is settling the prompt: its last check for queued messages is done or under way, so a
+   * message now would not be processed before the prompt answers. Set at `agent_before_settle`,
+   * cleared when Pi starts another run of the loop.
+   */
+  #finishing = false;
   #prompting = false;
   #canceled = false;
   /** Model calls this prompt, and whether it stopped at its step limit. */
@@ -411,6 +417,11 @@ export class Session {
         },
       } as never);
     }
+    // The prompt is settling: messages from now on miss it (`taken: false`, "Steering").
+    pi.on('agent_before_settle', () => {
+      this.#finishing = true;
+      return undefined;
+    });
     pi.on('tool_call', async (event) => {
       const tool = SANDBOX_TOOLS[event.toolName];
       if (!tool) return undefined;
@@ -495,6 +506,10 @@ export class Session {
   #event(event: AgentSessionEvent) {
     const update = this.#options.update;
     switch (event.type) {
+      case 'agent_start':
+        // Another run of the loop (queued messages, a retry): messages go in again.
+        this.#finishing = false;
+        break;
       case 'message_start': {
         const message = event.message as unknown as Record<string, unknown>;
         // Each model call's text is a message of its own.
@@ -584,9 +599,10 @@ export class Session {
 
   /** A message sent while it worked entered the conversation: said once, with its id. */
   #delivered(text: string) {
-    const at = this.#steers.findIndex((steer) => steer.queued === text);
+    const at = this.#steers.findIndex((steer) => steer.queued === text && !steer.delivered);
     if (at === -1) return;
     const [steer] = this.#steers.splice(at, 1);
+    steer!.delivered = true;
     this.#options.update({
       sessionUpdate: 'user_message_chunk',
       content: { type: 'text', text: safeText(text) },
@@ -598,6 +614,7 @@ export class Session {
   async prompt(text: string, images: readonly PromptImage[] = []): Promise<StopReason> {
     this.#prompting = true;
     this.#canceled = false;
+    this.#finishing = false;
     this.#turns = 0;
     this.#limited = false;
     this.#last = null;
@@ -612,10 +629,8 @@ export class Session {
       thrown = error;
     } finally {
       this.#prompting = false;
-      // A message the prompt ended before (a cancel, or the last moment) never enters a later prompt
-      // on its own: it had no user_message_chunk, so the runner knows it wasn't delivered.
-      this.#steers.length = 0;
-      this.#session.clearQueue();
+      // A message it took that a cancel kept out of this prompt stays queued: it goes into the
+      // session's next prompt, and says so then (user_message_chunk). It is never lost.
     }
     for (const id of [...this.#open.keys()]) this.#finished(id, { content: [{ type: 'text', text: this.#canceled ? 'Stopped' : 'Did not finish' }] }, true);
     if (this.#canceled) return 'cancelled';
@@ -637,23 +652,34 @@ export class Session {
   }
 
   /**
-   * A message a person sent while the agent works: `steer` enters after the current step, a
-   * `follow_up` after the current work, in the same prompt. False when no prompt is running: the
-   * runner sends it as the next prompt instead.
+   * A message a person sent while the agent works (`_otterflo/steer`): `steer` enters after the
+   * current step, a `follow_up` after the current work, both in the running prompt, which answers
+   * only once Pi settled. True (`taken`) only when Pi's `steer()` or `followUp()` queued it while the
+   * prompt runs and before it started to settle, so it is processed before the prompt answers.
+   * False when no prompt runs, it is being canceled, or it is already settling: the runner then
+   * sends the message as the next prompt.
    */
-  steer(message: SteerMessage): boolean {
-    if (!this.#prompting || this.#canceled) return false;
+  async steer(message: SteerMessage): Promise<boolean> {
+    if (!this.#prompting || this.#canceled || this.#finishing) return false;
     const text = personText(this.#file, message.name, message.text);
-    const behavior = message.delivery === 'follow_up' ? 'followUp' : 'steer';
-    const streaming = this.#session.isStreaming;
-    // Between two runs of the loop, a slash at the start would read as an extension command.
-    const queuedText = streaming || !text.startsWith('/') ? text : ` ${text}`;
-    this.#steers.push({ ...message, queued: queuedText });
-    const queued = streaming
-      ? this.#session.prompt(queuedText, { expandPromptTemplates: false, streamingBehavior: behavior })
-      : this.#session[behavior](queuedText);
-    void Promise.resolve(queued).catch((error: unknown) => this.#options.log(`A message could not be queued: ${errorSummary(error)}`));
-    return true;
+    // Pi's steer() and followUp() refuse a text that reads as one of its commands.
+    const queued = text.startsWith('/') ? ` ${text}` : text;
+    const record = { ...message, queued, delivered: false };
+    this.#steers.push(record);
+    let disposition: string;
+    try {
+      disposition = await this.#session[message.delivery === 'follow_up' ? 'followUp' : 'steer'](queued);
+    } catch (error) {
+      this.#options.log(`A message could not be queued: ${errorSummary(error)}`);
+      disposition = 'refused';
+    }
+    if (disposition !== 'queued' && disposition !== 'handled') {
+      const at = this.#steers.indexOf(record);
+      if (at !== -1) this.#steers.splice(at, 1);
+      return false;
+    }
+    // Queued before Pi's last look at its queues: in this prompt, unless the prompt was canceled.
+    return record.delivered || (this.#prompting && !this.#canceled);
   }
 
   /** Stops the prompt: its model call, its tool calls and its permission requests. */

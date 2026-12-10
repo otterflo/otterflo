@@ -739,65 +739,101 @@ describe('the live checklist, tool search and steering', () => {
     expect(systemOf(model.calls[0]!.body)).toContain('Find them with tool_search');
   });
 
-  it('takes a message sent while it works after the current step, names its sender, and says when it went in', async () => {
+  const steer = (client: AcpClient, params: Record<string, unknown>) => client.request<{ taken: boolean }>('_otterflo/steer', params);
+
+  it('takes a message sent while it works (taken: true): after the current step, named, with its attachments, before the prompt answers', async () => {
     const client = start();
     const sessionId = await session(client);
-    mcp.autoAnswer = 'allow';
     model.queue({ tools: [{ name: T('write_file'), args: { path: '/Marketing/plan.md', content: 'Plan.' } }] }, { text: 'Used the blue logo.' });
-    mcp.autoAnswer = null;
     const answered = prompt(client, sessionId);
     const held = await mcp.nextHeld();
-    client.notify('_otterflo/steer', { sessionId, messageId: 'm-7', text: 'Use the blue logo.', name: 'Dana Brooks', delivery: 'steer' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const text = 'Use the blue logo.\n\nAttached: /Brand/logo-blue.png, /Brand/guide.pdf';
+    expect(await steer(client, { sessionId, messageId: 'm-7', text, name: 'Dana Brooks', delivery: 'steer' })).toEqual({ taken: true });
     held.answer('allow');
     expect(await answered).toEqual({ stopReason: 'end_turn' });
-    // It went in after the step, before the next model call.
+    // It went in after the step, before the next model call: another person's words carry their name.
     expect(model.calls).toHaveLength(2);
-    expect(chatOf(model.calls[1]!.body).at(-1)).toEqual({ role: 'user', text: 'Dana Brooks: Use the blue logo.' });
+    expect(chatOf(model.calls[1]!.body).at(-1)).toEqual({ role: 'user', text: `Dana Brooks: ${text}` });
     expect(client.updates.filter((update) => update.sessionUpdate === 'user_message_chunk')).toEqual([
-      { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Dana Brooks: Use the blue logo.' }, _meta: { otterflo: { messageId: 'm-7', delivery: 'steer' } } },
+      { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: `Dana Brooks: ${text}` }, _meta: { otterflo: { messageId: 'm-7', delivery: 'steer' } } },
     ]);
   });
 
-  it('takes a follow-up after the current work, in the same prompt, and ignores one that finds no prompt', async () => {
+  it('takes a follow-up after the current work, in the same prompt, and answers the prompt only once it settled', async () => {
     const client = start();
     const sessionId = await session(client);
-    // No prompt running: ignored (the runner sends it as the next prompt instead).
-    client.notify('_otterflo/steer', { sessionId, messageId: 'm-1', text: 'Too early.', name: 'Alex Morgan', delivery: 'follow_up' });
     model.queue({ tools: [{ name: T('write_file'), args: { path: '/Marketing/intro.md', content: 'Intro.' } }] }, { text: 'Intro written.' }, { text: 'Summary added.' });
     const answered = prompt(client, sessionId, 'Write the intro.');
     const held = await mcp.nextHeld();
-    client.notify('_otterflo/steer', { sessionId, messageId: 'm-2', text: 'Then add a summary.', name: 'Alex Morgan', delivery: 'follow_up' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await steer(client, { sessionId, messageId: 'm-2', text: 'Then add a summary.', name: 'Alex Morgan', delivery: 'follow_up' })).toEqual({ taken: true });
     held.answer('allow');
     expect(await answered).toEqual({ stopReason: 'end_turn' });
-    // Not after the step, as a steer would be: after the work, as the person's own words.
+    // Not after the step, as a steer would be: after the work, as the person's own words, then the answer.
     expect(model.calls).toHaveLength(3);
     expect(JSON.stringify(model.calls[1]!.body)).not.toContain('Then add a summary.');
     expect(chatOf(model.calls[2]!.body).slice(-2)).toEqual([
       { role: 'assistant', text: 'Intro written.' },
       { role: 'user', text: 'Then add a summary.' },
     ]);
-    expect(JSON.stringify(model.calls.map((call) => call.body))).not.toContain('Too early.');
     expect(client.messages()).toEqual(['Intro written.', 'Summary added.']);
+    // The prompt's answer came after the follow-up's own answer.
+    const answerAt = client.received.findIndex((message) => message.result?.stopReason === 'end_turn');
+    const lastChunkAt = client.received.findLastIndex((message) => message.params?.update?.sessionUpdate === 'agent_message_chunk');
+    expect(answerAt).toBeGreaterThan(lastChunkAt);
     expect(client.updates.filter((update) => update.sessionUpdate === 'user_message_chunk').map((update) => update._meta.otterflo)).toEqual([{ messageId: 'm-2', delivery: 'follow_up' }]);
   });
 
-  it("drops a message the prompt ended before: it never enters a later prompt, and has no user_message_chunk", async () => {
+  it("doesn't take a message when no prompt runs, or one being canceled (taken: false): the runner sends it as the next prompt", async () => {
+    const client = start();
+    const sessionId = await session(client);
+    expect(await steer(client, { sessionId, messageId: 'm-1', text: 'Too early.', name: 'Alex Morgan', delivery: 'follow_up' })).toEqual({ taken: false });
+    // Another session, or no text: not taken either.
+    expect(await steer(client, { sessionId: 'other', messageId: 'm-x', text: 'Hi.', name: 'Alex Morgan', delivery: 'steer' })).toEqual({ taken: false });
+    model.queue({ hang: true });
+    const answered = prompt(client, sessionId, 'Write the intro.');
+    await client.until(() => model.calls.length === 1, 'the model call');
+    expect(await steer(client, { sessionId, messageId: 'm-blank', text: '  ', name: 'Alex Morgan', delivery: 'steer' })).toEqual({ taken: false });
+    client.notify('session/cancel', { sessionId });
+    expect(await steer(client, { sessionId, messageId: 'm-late', text: 'Stop that.', name: 'Alex Morgan', delivery: 'steer' })).toEqual({ taken: false });
+    expect(await answered).toEqual({ stopReason: 'cancelled' });
+    expect(await steer(client, { sessionId, messageId: 'm-after', text: 'After.', name: 'Alex Morgan', delivery: 'steer' })).toEqual({ taken: false });
+    model.clear();
+    model.queue({ text: 'Fresh start.' });
+    expect(await prompt(client, sessionId, 'Now the outro.')).toEqual({ stopReason: 'end_turn' });
+    const sent = JSON.stringify(model.calls.map((call) => call.body.messages));
+    for (const word of ['Too early.', 'Stop that.', 'After.']) expect(sent).not.toContain(word);
+    expect(client.updates.filter((update) => update.sessionUpdate === 'user_message_chunk')).toEqual([]);
+  });
+
+  it('keeps a message it took when a cancel ends the prompt first: it goes into the next prompt, never lost', async () => {
     const client = start();
     const sessionId = await session(client);
     model.queue({ hang: true });
     const answered = prompt(client, sessionId, 'Write the intro.');
     await client.until(() => model.calls.length === 1, 'the model call');
-    client.notify('_otterflo/steer', { sessionId, messageId: 'm-9', text: 'Make it shorter.', name: 'Sam Taylor', delivery: 'steer' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await steer(client, { sessionId, messageId: 'm-9', text: 'Make it shorter.', name: 'Sam Taylor', delivery: 'steer' })).toEqual({ taken: true });
     client.notify('session/cancel', { sessionId });
     expect(await answered).toEqual({ stopReason: 'cancelled' });
     model.clear();
-    model.queue({ text: 'Fresh start.' });
+    model.queue({ text: 'Starting on the outro.' }, { text: 'Shorter, then.' });
     expect(await prompt(client, sessionId, 'Now the outro.')).toEqual({ stopReason: 'end_turn' });
-    expect(JSON.stringify(model.calls.at(-1)!.body.messages)).not.toContain('Make it shorter.');
-    expect(client.updates.filter((update) => update.sessionUpdate === 'user_message_chunk')).toEqual([]);
+    expect(JSON.stringify(model.calls.at(-1)!.body.messages)).toContain('Sam Taylor: Make it shorter.');
+    expect(client.updates.filter((update) => update.sessionUpdate === 'user_message_chunk').map((update) => update._meta.otterflo)).toEqual([{ messageId: 'm-9', delivery: 'steer' }]);
+  });
+
+  it('still takes the message as a notification from a runner before the request, with no answer', async () => {
+    const client = start();
+    const sessionId = await session(client);
+    model.queue({ tools: [{ name: T('write_file'), args: { path: '/Marketing/plan.md', content: 'Plan.' } }] }, { text: 'Noted.' });
+    const answered = prompt(client, sessionId);
+    const held = await mcp.nextHeld();
+    client.notify('_otterflo/steer', { sessionId, messageId: 'm-n', text: 'Keep it short.', name: 'Alex Morgan', delivery: 'steer' });
+    await client.until(() => client.updates.length > 0, 'the tool call');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    held.answer('allow');
+    expect(await answered).toEqual({ stopReason: 'end_turn' });
+    expect(chatOf(model.calls[1]!.body).at(-1)).toEqual({ role: 'user', text: 'Keep it short.' });
+    expect(client.received.some((message) => message.id !== undefined && message.result?.taken !== undefined)).toBe(false);
   });
 });
 
