@@ -1,7 +1,5 @@
 //! Node names and paths.
 
-use unicode_normalization::UnicodeNormalization;
-
 use crate::error::ApiError;
 
 /// Longest name, in bytes of UTF-8.
@@ -24,15 +22,11 @@ pub fn validate(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The form two names are compared in: "Plan.md" and "plan.MD" are the same name in a folder,
-/// as are the composed and decomposed spellings of "é" (macOS file names arrive decomposed).
-///
-/// Upper-casing before lower-casing folds characters whose lower case depends on context
-/// (Greek final sigma) or that have several lower-case partners (the Kelvin sign).
-pub fn name_key(name: &str) -> String {
-    let composed: String = name.nfc().collect();
-    composed.to_uppercase().to_lowercase().nfc().collect()
-}
+/// The form two names are compared in, which names are unique by in a folder (`name_key` in
+/// `storage.nodes`): "Plan.md" and "plan.MD" are the same name, as are the composed and
+/// decomposed spellings of "é" (macOS file names arrive decomposed). One rule for every side that
+/// compares names: crates/otterflo-names, with the runner's and the API's.
+pub use otterflo_names::name_key;
 
 /// Every person's own root's name since 2026-12-08 (contracts/product-api.md, "Private").
 pub const PRIVATE_ROOT_NAME: &str = "Private";

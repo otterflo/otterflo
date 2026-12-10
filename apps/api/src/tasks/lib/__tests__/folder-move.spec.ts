@@ -18,9 +18,10 @@ describe('movedPath', () => {
     expect(movedPath('/Sales/Spring launch', P, Q)).toBeNull();
   });
 
-  it('compares names as storage does (NFC)', () => {
+  it('compares names as storage does (common/lib/name-key.ts): composed or decomposed, any case', () => {
     const decomposed = '/Marketing/Café launch/menu.design';
     expect(movedPath(decomposed, '/Marketing/Café launch', '/Marketing/projects/Café launch')).toBe('/Marketing/projects/Café launch/menu.design');
+    expect(movedPath('/Sales/STRASSE/plan.md', '/Sales/Stra\u00dfe', '/Sales/Road')).toBe('/Sales/Road/plan.md');
   });
 });
 

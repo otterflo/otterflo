@@ -159,11 +159,10 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `INCLUDED_PRICE_INPUT_USD_PER_MTOK`, `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` | `0`, `0` | unset. The price of included models the runner's price table doesn't have, in US dollars per million tokens. One without a price doesn't run |
 | `INCLUDED_MONTHLY_CENTS` | unset (`500`) | unset (`500`). Each workspace's included allowance a month, in cents (`contracts/spend.md`, "Included AI") |
 | `INCLUDED_DAILY_CENTS` | unset (`10000`) | unset (`10000`). The whole deployment's included spend a day, in cents |
-| `ROUTER_CLASSIFIER_PROVIDER` | unset | unset. Auto's decision model (`contracts/model-routing.md`, "Classifier"; "Auto's decision model" below): its provider, such as `typesafe` for TypeSafe's Jev. Unset: Auto classifies messages with its own heuristic |
-| `ROUTER_CLASSIFIER_MODEL` | unset | unset. Its model id, such as `jev-latest` |
-| `ROUTER_CLASSIFIER_BASE_URL` | unset | unset. Its API root (the System One protocol answers at `<root>/systemone`). Default for `typesafe`: `https://api.typesafe.ai/v1`; any other provider needs it |
-| `ROUTER_CLASSIFIER_KEY` | unset | unset. Its key. Read from the environment only: never stored, returned or logged; it reaches only a server runner's model proxy, in a run's context, never a sandbox or a remote runner |
-| `ROUTER_CLASSIFIER_CENTS_PER_CALL` | unset | unset. What one classification costs, in US cents; required with the others. Every call counts it against the run's budgets |
+| `ROUTER_CLASSIFIER_KEY` | unset | unset. Auto's decision model (`contracts/model-routing.md`, "Classifier"; "Auto's decision model" below): set alone, it turns on TypeSafe's `jev-latest`. Unset: Auto classifies messages with its own heuristic. Read from the environment only: never stored, returned or logged; it reaches only a server runner's model proxy, in a run's context, never a sandbox or a remote runner |
+| `ROUTER_CLASSIFIER_PROVIDER` | unset (`typesafe`) | unset (`typesafe`). Who serves it: `typesafe`, or `openrouter` (OpenRouter's System One endpoint, with an OpenRouter key) |
+| `ROUTER_CLASSIFIER_MODEL` | unset (`jev-latest`) | unset (`jev-latest`). Its model: `jev-latest`, `jev-1.14` or `jev-1.13` (on OpenRouter also `typesafe/jev-1.14` and the like). A model the price table doesn't have turns the classifier off |
+| `ROUTER_CLASSIFIER_BASE_URL` | unset | unset. Its API root (System One answers at `<root>/systemone`). Default: `https://api.typesafe.ai/v1` for `typesafe`, `https://openrouter.ai/api/v1` for `openrouter` |
 
 ### Storage service (`apps/storage`)
 
@@ -288,16 +287,17 @@ It answers every run the same scripted way, at no cost, and a question in search
 
 ### Auto's decision model
 
-Auto (`contracts/model-routing.md`) picks a model for each message from the class of work it asks for: quick, writing, analysis, reasoning, design or vision. By default the built-in agent finds the class with its own heuristic (`apps/agent/src/routing/heuristic.ts`), with no model call. A deployment can give it a decision model instead, such as TypeSafe's Jev, which speaks the System One protocol:
+Auto (`contracts/model-routing.md`) picks a model for each message from the class of work it asks for: quick, writing, analysis, reasoning, design or vision. By default the built-in agent finds the class with its own heuristic (`apps/agent/src/routing/heuristic.ts`), with no model call. A deployment can give it TypeSafe's Jev instead, a decision model that speaks the System One protocol. The key is all it needs:
 
 ```
-ROUTER_CLASSIFIER_PROVIDER=typesafe
-ROUTER_CLASSIFIER_MODEL=jev-latest
 ROUTER_CLASSIFIER_KEY=<the deployment's TypeSafe key>
-ROUTER_CLASSIFIER_CENTS_PER_CALL=<what one call costs, in cents>
 ```
 
-Set all four, or none; `ROUTER_CLASSIFIER_BASE_URL` is needed only for another provider (`make up` passes all five through). The key stays in the API's environment and the runner's memory: the run's context carries it to a server runner, whose model proxy adds it to the agent's calls (`POST /systemone`), so the agent only ever holds the run's proxy token. Every call counts `ROUTER_CLASSIFIER_CENTS_PER_CALL` against the run's budgets. A remote runner's runs never get it, and when it fails or answers too slowly the agent falls back to its heuristic.
+That is TypeSafe's `jev-latest`, always the newest Jev. `ROUTER_CLASSIFIER_MODEL` picks another (`jev-1.14`, `jev-1.13`), `ROUTER_CLASSIFIER_PROVIDER=openrouter` uses OpenRouter's System One endpoint with an OpenRouter key instead (its ids, such as `typesafe/jev-1.14`, work too), and `ROUTER_CLASSIFIER_BASE_URL` changes the address (`make up` passes all four through).
+
+- **Priced per token, like every model.** Jev is in the runner's price table (`apps/runner/src/prices.rs`): $0.042 a million input tokens, text and images alike, and output free (TypeSafe's pricing, read 2026-12-10), whichever service serves it. Each call holds its input estimated from its size (its body's bytes ÷ 4, rounded up) and counts the answer's `usage.input_tokens` and `usage.output_tokens`, or the estimate when the answer reports none, against the run's budgets.
+- **It never stops the API.** Settings it can't use turn the classifier off with one warning in the API's log, and Auto uses its heuristic: a provider, model or address without the key; a provider other than `typesafe` or `openrouter`; an address that isn't http(s); a model the price table doesn't have, so no call goes unpriced. `ROUTER_CLASSIFIER_CENTS_PER_CALL`, which earlier builds read, is ignored with a warning.
+- The key stays in the API's environment and the runner's memory: the run's context carries it to a server runner, whose model proxy adds it to the agent's calls (`POST /systemone`), so the agent only ever holds the run's proxy token. A remote runner's runs never get it, and when it fails or answers too slowly the agent falls back to its heuristic.
 
 ### Private model endpoints
 
@@ -530,6 +530,11 @@ src/users/
 - **In Docker** the `deps` service builds it before the app starts, and the `app` container's `design` process (`tsc --watch`, under pm2) rebuilds it on change. The API loads the new build when it restarts: `make restart` if a change to the API itself hasn't restarted it already.
 - Its tests use vitest (`*.test.ts`): `pnpm --filter @otterflo/design test`.
 
+`@otterflo/net-policy` (`packages/net-policy`, MIT) holds the addresses and host names off the public internet (`blocked.json`): the API's private-network checks (model endpoints, web_fetch, mail hosts, the company lookup) and the web app's hint for a database host import it, plain JavaScript with no build (the web app through an alias, as for `step-names`), and the runner reads `blocked.json` as it builds (`apps/runner/src/endpoints.rs`). The runner's, the API's and the web app's tests all read its `cases.json`: change a rule there, and add cases for it.
+
+`packages/agent-registry/tools.json` is the API's tool catalog as the runner and the Mac app read it as they build: each tool's default rule, agents' names for their own tools, the arguments that name files, the size limits and the media types. The API's test `src/tool-rules/lib/__tests__/tools-file.spec.ts` writes it, and fails when it is out of date: after a change to the catalog (`tool-catalog.ts`, `tool-names.ts`) or those tables, `pnpm --filter @otterflo/api exec vitest run src/tool-rules --update` writes it again.
+
+Two file or folder names, or two paths, compare by the storage service's name key: `crates/otterflo-names` (MIT) in Rust and the API's `src/common/lib/name-key.ts`, whose tests both read `crates/otterflo-names/cases.json`. Use them wherever names are compared, never a fold of your own.
 `@otterflo/policy` (`packages/policy`) is what Otterflo keeps out of what agents send: a tool call's input as cards show and store it, secrets removed and at most 64 KiB, and text shaped like an Anthropic credential. Plain JavaScript with types, so the API and the built-in agent import it without a build. `crates/otterflo-policy` is the same rules in Rust, for the runner and the Mac app. Its README is the rule, and `packages/policy/cases` pins it: both languages' tests read those cases, so a change to a rule changes both implementations and the cases together.
 
 ### Tests

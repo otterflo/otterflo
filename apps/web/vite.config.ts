@@ -12,6 +12,8 @@ const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
 const designSrc = fileURLToPath(new URL("../../packages/design/src/index.ts", import.meta.url));
 // What agents' steps are called (packages/agent-registry/step-names.js), plain JavaScript the API reads too.
 const stepNames = fileURLToPath(new URL("../../packages/agent-registry/step-names.js", import.meta.url));
+// Addresses and host names off the public internet (packages/net-policy), plain JavaScript the API and the runner read too.
+const netPolicy = fileURLToPath(new URL("../../packages/net-policy/index.js", import.meta.url));
 
 // Hosts the dev server answers to: direct (localhost:4301) and through nginx
 // (app.otterflo.localhost:4300, see .docker/nginx/default.conf).
@@ -63,6 +65,7 @@ export default defineConfig(({ mode, command }) => {
         { find: /^@otterflo\/ui\/(components|lib|hooks)\//, replacement: `${uiSrc}/$1/` },
         { find: /^@otterflo\/design$/, replacement: designSrc },
         { find: /^@otterflo\/agent-registry\/step-names$/, replacement: stepNames },
+        { find: /^@otterflo\/net-policy$/, replacement: netPolicy },
       ],
       // One copy of the libraries that hold module state, whichever package imports them.
       // Not @base-ui/react: only packages/ui depends on it, and deduping a package the app can't

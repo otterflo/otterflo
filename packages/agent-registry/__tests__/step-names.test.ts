@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { countedName, groupName, isPlanTool, partsText, stepKind, stepLine, stepName, type StepFacts } from "../step-names.js";
+import tools from "../tools.json";
 
 /*
  * What every agent's steps are called (the approved chat flow's NAMES table): Otterflo's own tools,
@@ -317,5 +318,26 @@ describe("the built-in agent's sandbox", () => {
     expect(names(agent("codemode", "Run a script"))).toEqual(["Running a script", "Ran a script"]);
     expect(many(agent("codemode", "Run a script"), 2)).toBe("Ran 2 scripts");
     expect(isPlanTool({ name: "update_checklist", server: "agent" })).toBe(true);
+  });
+});
+
+describe("agents' own tools, by every name the runner and the Mac app read them by (tools.json)", () => {
+  it("names each by what its sandbox tool does", () => {
+    // What a step of each sandbox tool is called by; an edit by its name, a move or a delete by theirs.
+    const kinds: Record<string, string[]> = {
+      shell: ["shell"],
+      edit: ["edit", "move", "delete"],
+      write: ["write"],
+      patch: ["edit"],
+      read: ["read"],
+      glob: ["list"],
+      grep: ["grep"],
+      webfetch: ["webfetch"],
+      websearch: ["websearch"],
+      skill: ["skill"],
+    };
+    const names: Record<string, string> = tools.sandbox.toolNames;
+    for (const [name, tool] of Object.entries(names)) expect(kinds[tool], `${name} is ${tool}`).toContain(stepKind({ name, server: "sandbox" }));
+    for (const tool of Object.keys(kinds)) expect(kinds[tool], tool).toContain(stepKind({ name: tool, server: "sandbox" }));
   });
 });

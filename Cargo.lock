@@ -1981,6 +1981,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "otterflo-names"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "otterflo-policy"
 version = "0.0.1"
 dependencies = [
@@ -2003,6 +2012,7 @@ dependencies = [
  "dotenvy",
  "futures",
  "otterflo-model-proxy",
+ "otterflo-names",
  "otterflo-policy",
  "redis",
  "reqwest",
@@ -2016,7 +2026,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
  "uuid",
 ]
 
@@ -2040,6 +2049,7 @@ dependencies = [
  "mime_guess",
  "object_store",
  "otterflo-chunk",
+ "otterflo-names",
  "redis",
  "regex",
  "regex-syntax",

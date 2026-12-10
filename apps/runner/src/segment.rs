@@ -311,20 +311,6 @@ impl Segment {
         }
     }
 
-    /// Counts a call with a fixed price in cents (Auto's classifier, contracts/model-routing.md,
-    /// "Classifier"): no tokens. A run whose cost is already unknown stays so.
-    pub fn fixed_step(&self, cents: f64) {
-        {
-            let mut state = self.state.lock().unwrap();
-            if let Some(cost) = state.committed.cost_cents.as_mut() {
-                *cost += cents.max(0.0);
-            }
-        }
-        if self.over_budget() {
-            self.abort(StopReason::Cost);
-        }
-    }
-
     pub fn changed(&self, paths: &[String]) {
         let mut state = self.state.lock().unwrap();
         for path in paths.iter().filter(|p| p.starts_with('/')) {
@@ -677,10 +663,6 @@ impl Meter for Segment {
 
     fn count(&self, usage: StepUsage, call: Priced<'_>) {
         self.priced_step(usage, call);
-    }
-
-    fn count_cents(&self, cents: f64) {
-        self.fixed_step(cents);
     }
 
     /// contracts/model-routing.md, "In the run view": what the run view shows as "Auto → model · level".

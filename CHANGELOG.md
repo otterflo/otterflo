@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.1](https://github.com/otterflo/otterflo/compare/v0.23.0...v0.23.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **models:** price Jev per token, and never refuse to start over Auto's classifier settings ([#135](https://github.com/otterflo/otterflo/issues/135)) ([98099a6](https://github.com/otterflo/otterflo/commit/98099a6f48e08acc26e9ed1a8c8296231f66efff))
+
 ## [0.23.0](https://github.com/otterflo/otterflo/compare/v0.22.1...v0.23.0) (2026-12-10)
 
 

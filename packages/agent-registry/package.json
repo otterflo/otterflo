@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "The agents an Otterflo run can use, and what their steps are called. Read by the product API and the web app.",
+  "description": "The agents an Otterflo run can use, and what their steps are called. Read by the product API and the web app. tools.json, which the API's tests write from its tool catalog, holds what the runner and the Mac app read of the API's: tool rule defaults, agents' tool names, limits and media types.",
   "type": "module",
   "exports": {
     ".": {
@@ -13,12 +13,14 @@
     "./step-names": {
       "types": "./step-names.d.ts",
       "default": "./step-names.js"
-    }
+    },
+    "./tools.json": "./tools.json"
   },
   "files": [
     "index.js",
     "index.d.ts",
     "step-names.js",
-    "step-names.d.ts"
+    "step-names.d.ts",
+    "tools.json"
   ]
 }

@@ -35,7 +35,7 @@ describe('where a repo can be mounted', () => {
   });
 
   // The checkout's path a refusal names (repo-mounts.service.ts). Names compare as the workspace's do
-  // (repo-scope.ts nameKey), and some change length with their case or their form: the path is cut at
+  // (common/lib/name-key.ts), and some change length with their case or their form: the path is cut at
   // whole names, never at the folder's length.
   it('cuts a path inside a folder at whole names, whatever case and accents do to their length', () => {
     expect(relativeTo('/Engineering/\u212ait/src', '/Engineering/kit')).toBe('src');

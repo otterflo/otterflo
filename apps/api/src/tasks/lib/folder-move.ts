@@ -1,11 +1,9 @@
 // What names a path inside a folder that moved (P → Q), rewritten to name it where it is now.
-// Folder names compare as the storage service compares them (NFC, any case), at whole names
-// only: /Marketing/Spring is not inside /Marketing/Spr. What follows P keeps its own spelling.
-// Framework-free.
+// Folder names compare as the storage service compares them (`nameKey`: any case, composed or
+// decomposed accents), at whole names only: /Marketing/Spring is not inside /Marketing/Spr. What
+// follows P keeps its own spelling. Framework-free.
+import { nameKey } from '../../common/lib/name-key.js';
 import { segmentsOf } from './task-paths.js';
-
-/** A folder name as the storage service compares it. */
-const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
 
 /** The rest of `segments` after `from`'s, or null when they don't start with `from`'s names. */
 function restAfter(segments: string[], from: string[]): string[] | null {

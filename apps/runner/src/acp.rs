@@ -293,52 +293,6 @@ impl Connection {
 
 // --- Which tool a call is ----------------------------------------------------------------------
 
-/// Built-in tool names across agents, and the sandbox tool each one is.
-const NAMES: [(&str, &str); 28] = [
-    ("shell", "shell"),
-    ("bash", "shell"),
-    ("exec", "shell"),
-    ("exec_command", "shell"),
-    ("shell_command", "shell"),
-    ("local_shell", "shell"),
-    ("run_command", "shell"),
-    ("terminal", "shell"),
-    ("edit", "edit"),
-    ("multiedit", "edit"),
-    ("str_replace", "edit"),
-    ("notebookedit", "edit"),
-    ("delete", "edit"),
-    ("move", "edit"),
-    ("write", "write"),
-    ("create", "write"),
-    ("patch", "patch"),
-    ("apply_patch", "patch"),
-    ("read", "read"),
-    ("view", "read"),
-    ("glob", "glob"),
-    ("ls", "glob"),
-    ("list", "glob"),
-    ("grep", "grep"),
-    ("search", "grep"),
-    ("webfetch", "webfetch"),
-    ("web_fetch", "webfetch"),
-    ("fetch", "webfetch"),
-];
-const MORE_NAMES: [(&str, &str); 3] = [
-    ("websearch", "websearch"),
-    ("web_search", "websearch"),
-    ("skill", "skill"),
-];
-const KINDS: [(&str, &str); 7] = [
-    ("execute", "shell"),
-    ("edit", "edit"),
-    ("delete", "edit"),
-    ("move", "edit"),
-    ("read", "read"),
-    ("search", "grep"),
-    ("fetch", "webfetch"),
-];
-
 fn sandbox_tool(tool: &str) -> ToolRef {
     let rule_key = if tool == "write" || tool == "patch" {
         "edit"
@@ -397,11 +351,7 @@ pub fn meta_tool_ref(call: &Value) -> ToolRef {
     };
     match text("/_meta/otterflo/tool") {
         Some(tool) if text("/_meta/otterflo/server") == Some(SANDBOX_SERVER) => {
-            let known = NAMES
-                .iter()
-                .chain(MORE_NAMES.iter())
-                .find(|(name, _)| *name == tool)
-                .map(|(_, rule)| *rule);
+            let known = crate::rules::catalog().sandbox_tool_named(tool);
             // A name the runner doesn't know is still the sandbox's: its rules are the `*` rule's.
             sandbox_tool(known.unwrap_or(tool))
         }
@@ -426,23 +376,18 @@ pub fn acp_tool_ref(call: &Value, servers: &[&str]) -> ToolRef {
     if let Some(by_name) = mcp_tool(name.as_deref(), &names) {
         return by_name;
     }
-    if let Some(known) = name.as_ref().and_then(|n| {
-        let lower = n.to_lowercase();
-        NAMES
-            .iter()
-            .chain(MORE_NAMES.iter())
-            .find(|(k, _)| *k == lower)
-            .map(|(_, tool)| *tool)
-    }) {
+    let catalog = crate::rules::catalog();
+    if let Some(known) = name
+        .as_deref()
+        .and_then(|name| catalog.sandbox_tool_named(&name.to_lowercase()))
+    {
         return sandbox_tool(known);
     }
     let kind = text_of(call, "kind");
-    if let Some(by_kind) = kind.as_ref().and_then(|k| {
-        KINDS
-            .iter()
-            .find(|(known, _)| known == k)
-            .map(|(_, tool)| *tool)
-    }) {
+    if let Some(by_kind) = kind
+        .as_deref()
+        .and_then(|kind| catalog.sandbox_tool_of_kind(kind))
+    {
         return sandbox_tool(by_kind);
     }
     // Some agents name an MCP tool only in the title. Trusted last, for calls of no known kind.
@@ -474,32 +419,6 @@ const INPUT_CHARS: usize = 4096;
 /// The most arguments, and items of one list, a step's `input` takes: with more arguments it has
 /// none, and a longer list is left out (a list of paths, the whole input).
 const INPUT_ENTRIES: usize = 64;
-/// Arguments of the agent's own tools that name a file or folder: the ones chat sharing reads
-/// (`SANDBOX_PATH_ARGS` in apps/api/src/sharing/lib/step-places.ts), ACP `locations` aside.
-const PATH_ARGS: [&str; 22] = [
-    "path",
-    "filePath",
-    "file_path",
-    "filepath",
-    "notebook_path",
-    "paths",
-    "files",
-    "filePaths",
-    "file_paths",
-    "dir",
-    "directory",
-    "cwd",
-    "source",
-    "from",
-    "to",
-    "destination",
-    "dest",
-    "target",
-    "old_path",
-    "oldPath",
-    "new_path",
-    "newPath",
-];
 /// The server of the agent's own tools, which work on the sandbox's files.
 const SANDBOX_SERVER: &str = "sandbox";
 
@@ -556,7 +475,9 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
             input.insert(key.clone(), json!(otterflo_policy::REMOVED));
             continue;
         }
-        let path = sandbox && PATH_ARGS.contains(&key.as_str());
+        // Arguments that name a file or folder: the ones chat sharing reads too (tools.json's
+        // `pathArgs`, which apps/api/src/sharing/lib/step-places.ts reads), ACP `locations` aside.
+        let path = sandbox && crate::rules::catalog().is_path_arg(key);
         match value {
             Value::String(text) if path => {
                 input.insert(key.clone(), json!(cut(&workspace_path(text, run)?)));

@@ -3,6 +3,7 @@
  * files and one member, to view or to edit. The rules that need no database: levels, names on a
  * clash, the limits and the words. Framework-free.
  */
+import { nameKey } from '../../common/lib/name-key.js';
 import type { ItemGrant, StorageAction } from '../../tokens/lib/access-token.js';
 
 export const SHARE_LEVELS = ['view', 'edit'] as const;
@@ -31,13 +32,6 @@ export interface NamedShare {
   sharerName: string;
   createdAt: Date;
 }
-
-/**
- * Names compare as the storage service compares them in a folder (apps/storage/src/names.rs,
- * `name_key`): NFC, upper-cased then lower-cased, so "Straße.md" and "STRASSE.md" clash here as
- * they do there, and a later one gets its own name instead of being dropped from the token.
- */
-const nameKey = (name: string): string => name.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
 
 /** A name's limit in the storage service, in UTF-8 bytes. */
 const MAX_NAME_BYTES = 255;
@@ -107,6 +101,8 @@ export function shareNames(shares: readonly NamedShare[]): Map<string, string> {
   for (const share of oldestFirst) {
     const name = asSegment(share.name);
     let chosen = name;
+    // Names clash as they do in the storage service's folder (`nameKey`): "Straße.md" and "STRASSE.md" are one
+    // name, so a later one gets its own name instead of being dropped from the token.
     if (taken.has(nameKey(chosen))) {
       const [base, extension] = splitExtension(name, share.kind);
       const sharer = asSegment(share.sharerName.trim() || 'Someone', MAX_SHARER_BYTES);

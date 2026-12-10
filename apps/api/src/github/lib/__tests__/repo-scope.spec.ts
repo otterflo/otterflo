@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isInsideScope, nameKey, outsideScope, repoScope, scopeNames } from '../repo-scope.js';
+import { isInsideScope, outsideScope, repoScope, scopeNames } from '../repo-scope.js';
 
 // The cases the runner's tests read too (apps/runner/src/repo_scope.rs): the git proxies and this
 // API's check of a push decide alike which files are inside a helper's scope.
@@ -33,12 +33,10 @@ describe('the rule', () => {
     expect(scopeNames('')).toEqual([]);
   });
 
-  it('keys names as the workspace does', () => {
-    expect(nameKey('Plan.md')).toBe(nameKey('plan.MD'));
-    expect(nameKey('café')).toBe(nameKey('Café'));
-    expect(nameKey('ΣΟΦΟΣ')).toBe('σοφος');
-    expect(nameKey('Straße')).toBe(nameKey('STRASSE'));
-    expect(nameKey('pricing')).not.toBe(nameKey('pricing-old'));
+  it('compares names as the workspace does (common/lib/name-key.ts)', () => {
+    expect(isInsideScope('Docs/Cafe\u0301/Plan.md', 'docs/caf\u00e9')).toBe(true);
+    expect(isInsideScope('docs/STRASSE/a.md', 'docs/Stra\u00dfe')).toBe(true);
+    expect(isInsideScope('src/pricing-old.ts', 'src/pricing')).toBe(false);
   });
 
   it('lists the files outside, in their order', () => {

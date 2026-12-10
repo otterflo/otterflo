@@ -2,18 +2,23 @@
 //! "Rule keys", and what each harness makes of them.
 //!
 //! Rule keys a harness understands:
-//! - `*`: the default for every tool. Without it, tools that only read run, so do the sandbox's
-//!   `shell`, `edit` and `git_push` (ALLOWED_BY_DEFAULT), and everything else asks.
+//! - `*`: the default for every tool. Without it, a tool follows the API's default for it.
 //! - Sandbox tools: `shell`, `edit` (also covers write and patch), `read`, `glob`, `grep`,
 //!   `skill` and `webfetch`. `glob`, `grep` and `skill` follow `read` unless set. `bash`,
-//!   `write` and `patch` are other names for `shell` and `edit`.
+//!   `write` and `patch` are other names for `shell` and `edit`. Agents' own `websearch` and
+//!   `external_directory` are sandbox tools too, with no default of the API's: they ask.
 //! - Pushes through the git proxy: `git_push`, and `git_force_push` for a push that rewrites the
 //!   branch, which follows the stricter of the two.
 //! - MCP tools: the tool's name (`write_file`, on every MCP server), or `<server>:<tool>`.
 //!   `<server>:*` covers a whole server.
 //!
-//! The API writes every sandbox tool's rule into a run's rules, so the defaults here only matter
-//! for an API that doesn't.
+//! The defaults, which keys are the sandbox's, their other names and which only read are the
+//! API's tool catalog, as `packages/agent-registry/tools.json` has them (written by the API's
+//! tests, read here as the runner builds; the Mac app reads the same file). A tool with no rule
+//! of its own and no `*` follows the API's default for it, never one of the runner's own; a tool
+//! the catalog doesn't list asks. The API writes every sandbox tool's rule into a run's rules
+//! anyway, so the defaults only decide for a tool it left out: an agent's own tool, or a run from
+//! an API that doesn't write them.
 //!
 //! A run that plans first (contracts/agent-runs.md, "Plan first") has every change tool Off until
 //! its plan is approved, when the `rules` control brings the rules it works by from then on: its
@@ -21,8 +26,9 @@
 
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -125,27 +131,162 @@ impl Serialize for Rules {
 /// Where the harness writes the run's agent config. Root-owned in the sandbox images.
 pub const CONFIG_DIR: &str = "/etc/otterflo";
 
+/// OpenCode's permission actions for the sandbox's own tools, each a sandbox rule key of the
+/// API's catalog (a test checks them against tools.json).
 pub const SANDBOX_TOOLS: [&str; 7] = ["shell", "edit", "read", "glob", "grep", "skill", "webfetch"];
-const READ_FAMILY: [&str; 3] = ["glob", "grep", "skill"];
-/// Other names for sandbox tools, in the order they are looked up.
-const ALIASES: [(&str, &str); 3] = [("bash", "shell"), ("write", "edit"), ("patch", "edit")];
 /// OpenCode tool names that use another tool's permission action.
 const TOOL_ACTIONS: [(&str, &str); 2] = [("write", "edit"), ("patch", "edit")];
 
-/// Otterflo MCP tools that only read (`readOnlyHint`).
-pub const OTTERFLO_READ_ONLY: [&str; 11] = [
-    "list_files",
-    "read_file",
-    "search_files",
-    "list_versions",
-    "search",
-    "grep_files",
-    "workspace_map",
-    "describe_folder",
-    "list_sources",
-    "describe_source",
-    "list_routines",
-];
+/// The API's tool catalog as the runner reads it (`packages/agent-registry/tools.json`).
+const TOOLS_JSON: &str = include_str!("../../../packages/agent-registry/tools.json");
+
+/// tools.json: every catalog tool a run can be offered, the names agents give their own tools, and
+/// a saved file's media type by its extension.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Catalog {
+    tools: BTreeMap<String, CatalogTool>,
+    sandbox: SandboxNames,
+    media_types: MediaTypes,
+}
+
+/// Media types by extension (lower case): text files' first, then binary ones.
+#[derive(Deserialize)]
+struct MediaTypes {
+    text: HashMap<String, String>,
+    binary: HashMap<String, String>,
+}
+
+/// A catalog tool, by its rule key.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogTool {
+    /// `otterflo` (the Otterflo MCP server's) or `sandbox` (an agent's own, in its sandbox).
+    source: String,
+    read_only: bool,
+    /// What it follows with no rule of its own and no `*`, on a sandbox (the runner's places).
+    default: Rule,
+    /// The key whose rule it takes first: `read`, for `glob`, `grep` and `skill`.
+    follows: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SandboxNames {
+    /// Built-in tool names across agents (`exec_command`), lower case, and the sandbox tool each is.
+    tool_names: HashMap<String, String>,
+    /// ACP tool call kinds (`execute`), and the sandbox tool each is.
+    kinds: HashMap<String, String>,
+    /// Other names for sandbox rule keys, in the order they are looked up.
+    rule_aliases: Vec<(String, String)>,
+    /// Rule keys of agents' own sandbox tools that the catalog lists no default for.
+    agent_rule_keys: Vec<String>,
+    /// Arguments of agents' own tools that name a file or folder.
+    path_args: Vec<String>,
+}
+
+static CATALOG: LazyLock<Catalog> =
+    LazyLock::new(|| serde_json::from_str(TOOLS_JSON).expect("packages/agent-registry/tools.json"));
+
+/// The API's tool catalog (tools.json).
+pub fn catalog() -> &'static Catalog {
+    &CATALOG
+}
+
+impl Catalog {
+    fn tool(&self, source: &str, key: &str) -> Option<&CatalogTool> {
+        self.tools.get(key).filter(|tool| tool.source == source)
+    }
+
+    /// The Otterflo MCP tools that only read (`readOnlyHint`), by name.
+    pub fn otterflo_read_only(&self) -> impl Iterator<Item = &str> {
+        self.tools
+            .iter()
+            .filter(|(_, tool)| tool.source == OTTERFLO_SERVER && tool.read_only)
+            .map(|(key, _)| key.as_str())
+    }
+
+    /// The key a sandbox tool's rule key takes its rule from first (`read` for `grep`).
+    fn follows(&self, key: &str) -> Option<&str> {
+        self.tool(SANDBOX_SERVER, key)?.follows.as_deref()
+    }
+
+    /// Other names for a sandbox rule key (`bash` for `shell`), in the order they are looked up.
+    fn aliases_of<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
+        self.sandbox
+            .rule_aliases
+            .iter()
+            .filter(move |(_, target)| target == key)
+            .map(|(alias, _)| alias.as_str())
+    }
+
+    /// The rule key another name stands for (`shell` for `bash`), or the key itself.
+    fn rule_key_of<'a>(&'a self, key: &'a str) -> &'a str {
+        self.sandbox
+            .rule_aliases
+            .iter()
+            .find(|(alias, _)| alias == key)
+            .map_or(key, |(_, target)| target.as_str())
+    }
+
+    /// Whether a rule key (or another name for one) is a sandbox tool's: the catalog's sandbox
+    /// tools, and agents' own that it lists no default for.
+    fn is_sandbox_key(&self, key: &str) -> bool {
+        self.tool(SANDBOX_SERVER, key).is_some()
+            || self
+                .sandbox
+                .rule_aliases
+                .iter()
+                .any(|(alias, _)| alias == key)
+            || self
+                .sandbox
+                .agent_rule_keys
+                .iter()
+                .any(|known| known == key)
+    }
+
+    /// The sandbox tool an agent's built-in tool name is (`exec_command` is `shell`). The names are
+    /// lower case: a caller that reads names in any case lowers them first.
+    pub fn sandbox_tool_named(&self, name: &str) -> Option<&str> {
+        self.sandbox.tool_names.get(name).map(String::as_str)
+    }
+
+    /// The sandbox tool an ACP tool call's kind stands for (`execute` is `shell`).
+    pub fn sandbox_tool_of_kind(&self, kind: &str) -> Option<&str> {
+        self.sandbox.kinds.get(kind).map(String::as_str)
+    }
+
+    /// Whether an argument of an agent's own tool names a file or folder (`file_path`, `cwd`).
+    pub fn is_path_arg(&self, name: &str) -> bool {
+        self.sandbox.path_args.iter().any(|arg| arg == name)
+    }
+
+    /// The media type the API gives a file of this name, by its extension (`notes.MD` is
+    /// `text/markdown; charset=utf-8`), or None for an extension it doesn't know.
+    pub fn media_type(&self, name: &str) -> Option<&str> {
+        let (_, extension) = name.rsplit_once('.')?;
+        let extension = extension.to_lowercase();
+        self.media_types
+            .text
+            .get(&extension)
+            .or_else(|| self.media_types.binary.get(&extension))
+            .map(String::as_str)
+    }
+
+    /// The rule a tool follows with no rule of its own and no `*`: the API's default for it (on a
+    /// sandbox), or Ask for a tool the catalog doesn't list.
+    fn default_rule(&self, tool: &ToolRef) -> Rule {
+        let known = match tool.server.as_str() {
+            SANDBOX_SERVER => self.tool(SANDBOX_SERVER, &tool.rule_key),
+            OTTERFLO_SERVER => self.tool(OTTERFLO_SERVER, &tool.name),
+            _ => None,
+        };
+        known.map_or(Rule::Ask, |tool| tool.default)
+    }
+}
+
+/// The server of a coding agent's own tools, which work in its sandbox.
+const SANDBOX_SERVER: &str = "sandbox";
 
 /// The MCP server's name for the run's tools, in step events (`tool.server`).
 pub const OTTERFLO_SERVER: &str = "otterflo";
@@ -174,60 +315,30 @@ impl ToolRef {
     }
 
     pub fn sandbox(name: &str, rule_key: &str) -> Self {
-        Self::new(rule_key, name, "sandbox")
+        Self::new(rule_key, name, SANDBOX_SERVER)
     }
 }
-
-/// Sandbox tools that change something yet run when no rule is set (contracts/agent-runs.md,
-/// "Rule keys"). Commands and edits stay in the sandbox, which is thrown away, and changed files
-/// come back as versions the person keeps or rewinds (decided 2026-12-08). A push goes only to the
-/// conversation's own branch, and the person reviews it at the pull request (decided 2026-12-03).
-/// A saved Ask or Off still holds, and so does a `*`.
-pub const ALLOWED_BY_DEFAULT: [&str; 3] = ["shell", "edit", "git_push"];
 
 /// The rule key for a push that rewrites the conversation's branch (not a fast-forward). It asks
 /// when no rule is set, and a rewrite follows the stricter of it and `git_push` (`forced_push_rule`).
 pub const GIT_FORCE_PUSH: &str = "git_force_push";
 
-fn reads_only(tool: &ToolRef) -> bool {
-    if tool.server == "sandbox" {
-        return tool.rule_key == "read" || READ_FAMILY.contains(&tool.rule_key.as_str());
-    }
-    tool.server == OTTERFLO_SERVER && OTTERFLO_READ_ONLY.contains(&tool.name.as_str())
-}
-
-fn allowed_by_default(tool: &ToolRef) -> bool {
-    tool.server == "sandbox" && ALLOWED_BY_DEFAULT.contains(&tool.rule_key.as_str())
-}
-
-/// The rule for one tool: its own key (or another name for it), then `read` for glob, grep and
-/// skill, then the default. MCP tools look up `<server>:<tool>`, `<server>:*` and the bare name.
-/// A tool with no rule at all runs when it only reads (or is in ALLOWED_BY_DEFAULT), and asks
-/// otherwise.
+/// The rule for one tool: its own key (or another name for it), then the key it follows (`read`
+/// for glob, grep and skill), then `*`, then the API's default for it (tools.json). MCP tools look
+/// up `<server>:<tool>`, `<server>:*` and the bare name. A tool the catalog doesn't list, with no
+/// rule at all, asks.
 pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
-    let fallback = || {
-        rules
-            .get("*")
-            .unwrap_or(if reads_only(tool) || allowed_by_default(tool) {
-                Rule::Allowed
-            } else {
-                Rule::Ask
-            })
-    };
+    let catalog = catalog();
+    let fallback = || rules.get("*").unwrap_or_else(|| catalog.default_rule(tool));
     match tool.server.as_str() {
-        "sandbox" => {
+        SANDBOX_SERVER => {
             let key = tool.rule_key.as_str();
-            let own = rules.get(key).or_else(|| {
-                ALIASES
-                    .iter()
-                    .filter(|(_, target)| *target == key)
-                    .find_map(|(alias, _)| rules.get(alias))
-            });
-            let family = if READ_FAMILY.contains(&key) {
-                rules.get("read")
-            } else {
-                None
-            };
+            let own = rules
+                .get(key)
+                .or_else(|| catalog.aliases_of(key).find_map(|alias| rules.get(alias)));
+            let family = catalog
+                .follows(key)
+                .and_then(|followed| rules.get(followed));
             own.or(family).unwrap_or_else(fallback)
         }
         "opencode" | "agent" => rules.get(&tool.name).unwrap_or_else(fallback),
@@ -257,13 +368,10 @@ pub fn forced_push_rule(rules: &Rules) -> Rule {
     )
 }
 
-/// Whether a rule key names a sandbox tool (or another name for one), rather than an MCP tool.
+/// Whether a rule key names a sandbox tool (or another name for one), rather than an MCP tool:
+/// the catalog's sandbox tools (pushes through the git proxy among them), and agents' own.
 pub fn is_sandbox_rule_key(key: &str) -> bool {
-    let lower = key.to_lowercase();
-    SANDBOX_TOOLS.contains(&lower.as_str())
-        || ALIASES.iter().any(|(alias, _)| *alias == lower)
-        || lower == "websearch"
-        || lower == "external_directory"
+    catalog().is_sandbox_key(&key.to_lowercase())
 }
 
 /// OpenCode's name for a server or tool: anything but letters, digits, `_` and `-` becomes `_`.
@@ -466,7 +574,7 @@ pub fn plan_permissions<'a>(
             }
         };
         if original == OTTERFLO_SERVER {
-            OTTERFLO_READ_ONLY.iter().for_each(|tool| add(tool));
+            catalog().otterflo_read_only().for_each(&mut add);
         }
         for (key, _) in rules.iter() {
             match key.find(':') {
@@ -560,13 +668,9 @@ fn rule_of_key(key: &str, rules: &Rules) -> Rule {
     }
     let tool = match key.split_once(':') {
         Some((server, tool)) if !server.is_empty() => ToolRef::new(tool, tool, server),
-        _ if is_sandbox_rule_key(key) || key == "git_push" || key == GIT_FORCE_PUSH => {
+        _ if is_sandbox_rule_key(key) => {
             let name = key.to_lowercase();
-            let own = ALIASES
-                .iter()
-                .find(|(alias, _)| *alias == name)
-                .map_or(name.as_str(), |(_, target)| *target);
-            ToolRef::sandbox(&name, own)
+            ToolRef::sandbox(&name, catalog().rule_key_of(&name))
         }
         _ => ToolRef::new(key, key, OTTERFLO_SERVER),
     };
@@ -852,11 +956,13 @@ mod tests {
         assert_eq!(eval(&plan, "read"), "allow");
         assert_eq!(eval(&plan, "grep"), "allow");
         assert_eq!(eval(&plan, "otterflo_read_file"), "allow");
-        assert_eq!(eval(&plan, "otterflo_write_file"), "ask");
+        assert_eq!(eval(&plan, "otterflo_workspace_map"), "allow");
+        assert_eq!(eval(&plan, "otterflo_get_helper_result"), "allow");
         // Commands and edits stay in the sandbox: they run too.
         assert_eq!(eval(&plan, "shell"), "allow");
         assert_eq!(eval(&plan, "edit"), "allow");
-        assert_eq!(eval(&plan, "webfetch"), "ask");
+        // The sandbox's internet is Off unless a rule allows it, as the API has it.
+        assert_eq!(eval(&plan, "webfetch"), "deny");
         // A default rule covers reads too.
         assert_eq!(
             eval(
@@ -864,6 +970,97 @@ mod tests {
                 "otterflo_read_file"
             ),
             "ask"
+        );
+    }
+
+    /// tools.json is the API's catalog: with no rule and no `*`, every tool it lists follows the
+    /// API's default for it, and a tool it doesn't list asks. The API's test writes the file; this
+    /// reads it as the runner does.
+    #[test]
+    fn falls_back_on_the_apis_defaults_from_tools_json() {
+        let file: serde_json::Value = serde_json::from_str(TOOLS_JSON).unwrap();
+        let tools = file["tools"].as_object().unwrap();
+        assert!(tools.len() > 60);
+        for (key, tool) in tools {
+            let default: Rule = serde_json::from_value(tool["default"].clone()).unwrap();
+            let named = match tool["source"].as_str().unwrap() {
+                "sandbox" => ToolRef::sandbox(key, key),
+                source => ToolRef::new(key, key, source),
+            };
+            assert_eq!(rule_for(&named, &Rules::new()), default, "{key}");
+            // `*` holds over every default.
+            assert_eq!(rule_for(&named, &rules(&[("*", Off)])), Off, "{key}");
+        }
+        // The catalog's read-only Otterflo tools are the ones OpenCode's config lets through.
+        let read_only: Vec<&str> = catalog().otterflo_read_only().collect();
+        assert!(read_only.contains(&"read_file") && read_only.contains(&"recall"));
+        assert!(!read_only.contains(&"write_file") && !read_only.contains(&"read"));
+        // An agent's own tool and an MCP server's that the catalog doesn't list ask; so does the
+        // agents' web search, which no default of the API's covers.
+        for tool in [
+            ToolRef::sandbox("websearch", "websearch"),
+            ToolRef::sandbox("external_directory", "external_directory"),
+            ToolRef::new("todowrite", "todowrite", "opencode"),
+            ToolRef::new("read_file", "read_file", "github"),
+            ToolRef::new("propose_plan", "propose_plan", OTTERFLO_SERVER),
+        ] {
+            assert_eq!(rule_for(&tool, &Rules::new()), Ask, "{tool:?}");
+        }
+        // OpenCode's actions for sandbox tools are the catalog's sandbox rule keys.
+        for action in SANDBOX_TOOLS {
+            assert_eq!(tools[action]["source"], "sandbox", "{action}");
+        }
+        for key in [
+            "shell",
+            "bash",
+            "write",
+            "patch",
+            "git_push",
+            "git_force_push",
+            "websearch",
+            "external_directory",
+            "WebFetch",
+        ] {
+            assert!(is_sandbox_rule_key(key), "{key}");
+        }
+        for key in ["write_file", "*", "github:create_issue", "propose_plan"] {
+            assert!(!is_sandbox_rule_key(key), "{key}");
+        }
+        // Agents' names for their tools, the ACP kinds and the arguments that name files.
+        let names = catalog();
+        assert_eq!(names.sandbox_tool_named("exec_command"), Some("shell"));
+        assert_eq!(names.sandbox_tool_named("apply_patch"), Some("patch"));
+        assert_eq!(names.sandbox_tool_named("Bash"), None);
+        assert_eq!(names.sandbox_tool_of_kind("fetch"), Some("webfetch"));
+        assert!(names.is_path_arg("file_path") && names.is_path_arg("newPath"));
+        assert!(!names.is_path_arg("command") && !names.is_path_arg("locations"));
+        // Media types by extension, the text ones first.
+        assert_eq!(
+            names.media_type("notes.MD"),
+            Some("text/markdown; charset=utf-8")
+        );
+        assert_eq!(
+            names.media_type("csv/data.csv"),
+            Some("text/csv; charset=utf-8")
+        );
+        assert_eq!(
+            names.media_type("build.cjs"),
+            Some("text/javascript; charset=utf-8")
+        );
+        assert_eq!(names.media_type("chart.png"), Some("image/png"));
+        assert_eq!(names.media_type("logs.tar.gz"), Some("application/gzip"));
+        assert_eq!(names.media_type("Makefile"), None);
+        assert_eq!(names.media_type("data.unknown"), None);
+    }
+
+    /// The largest MCP call a relay takes is the API's own limit for an MCP request (tools.json's
+    /// `limits`, from apps/api/src/mcp/lib/mcp-body.ts).
+    #[test]
+    fn relays_mcp_calls_up_to_the_apis_limit() {
+        let file: serde_json::Value = serde_json::from_str(TOOLS_JSON).unwrap();
+        assert_eq!(
+            file["limits"]["mcpCallBytes"],
+            crate::proxy::MAX_MCP_CALL_BYTES
         );
     }
 
@@ -939,7 +1136,7 @@ mod tests {
         assert_eq!(parsed, rules(&[("read", Allowed)]));
         let plan = plan_permissions(&parsed, []);
         assert_eq!(eval(&plan, "shell"), "allow");
-        assert_eq!(eval(&plan, "webfetch"), "ask");
+        assert_eq!(eval(&plan, "webfetch"), "deny");
         assert_eq!(plan.permissions[0], PermissionRule::new("*", "*", "ask"));
     }
 
@@ -1046,10 +1243,18 @@ mod tests {
             ),
             Ask
         );
-        // Fetching stays off the default list.
+        // Fetching is Off with no rule, as the API has it: a sandbox can't ask before each
+        // connection. A default still holds.
         assert_eq!(
             rule_for(&ToolRef::sandbox("webfetch", "webfetch"), &Rules::new()),
-            Ask
+            Off
+        );
+        assert_eq!(
+            rule_for(
+                &ToolRef::sandbox("webfetch", "webfetch"),
+                &rules(&[("*", Allowed)])
+            ),
+            Allowed
         );
     }
 
@@ -1176,7 +1381,8 @@ mod tests {
                 "{tool:?}"
             );
         }
-        // The harness keeps no Off of planning's: the MCP server holds its own tools back.
+        // The harness keeps no Off of planning's: the MCP server holds its own tools back. Pushes
+        // are the sandbox's own keys (the git proxy reads them), never an MCP tool's.
         assert_eq!(
             harness_rules(&merged),
             rules(&[
@@ -1185,6 +1391,8 @@ mod tests {
                 ("edit", Ask),
                 ("read", Allowed),
                 ("webfetch", Ask),
+                ("git_push", Ask),
+                ("git_force_push", Ask),
                 ("otterflo:restore_version", Off),
                 ("otterflo:*", Allowed),
             ])

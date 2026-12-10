@@ -9,6 +9,8 @@ Copyright © 2026 The Otterflo Authors.
 | `crates/otterflo-sync`: the sync engine, used by the desktop app and the CLI | MIT | [crates/otterflo-sync/LICENSE](crates/otterflo-sync/LICENSE) |
 | `crates/otterflo-fuse`: the lazy workspace view, mounted in agents' sandboxes (Linux FUSE) | MIT | [crates/otterflo-fuse/LICENSE](crates/otterflo-fuse/LICENSE) |
 | `crates/otterflo-model-proxy`: the model proxy's rules (routes, request checks, headers, usage reading, pricing), shared by the runner and Otterflo Cloud's model gateway | MIT | [crates/otterflo-model-proxy/LICENSE](crates/otterflo-model-proxy/LICENSE) |
+| `crates/otterflo-names`: how file and folder names compare (the name key), shared by the storage service and the runner | MIT | [crates/otterflo-names/LICENSE](crates/otterflo-names/LICENSE) |
+| `packages/net-policy`: the addresses and host names off the public internet that servers refuse, shared by the API, the web app and the runner | MIT | [packages/net-policy/LICENSE](packages/net-policy/LICENSE) |
 | `crates/otterflo-policy` and `packages/policy`: what Otterflo keeps out of what agents send (secrets in tool inputs, text shaped like an Anthropic credential), in Rust and in TypeScript | MIT | [crates/otterflo-policy/LICENSE](crates/otterflo-policy/LICENSE), [packages/policy/LICENSE](packages/policy/LICENSE) |
 | `ee/`: enterprise features, once there are any | Source-available under a commercial license; production use needs a subscription | `ee/LICENSE`, added with the first feature |
 
