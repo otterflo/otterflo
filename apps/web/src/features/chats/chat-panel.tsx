@@ -27,7 +27,7 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
 import { agentDisplayName, isBuiltInAgent, type AgentEntry } from "@/lib/agents";
-import { pickEffort, type Effort } from "@/lib/effort";
+import { pickEffort, restartModel, type Effort } from "@/lib/effort";
 import { at } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
 import { useMyMacs } from "@/features/runners/macs-api";
@@ -359,8 +359,8 @@ export function ChatPanel({
   };
 
   // A run its runner ended (W103): Start again sends the message that started it once more, to the
-  // same agent, model and runner. Start elsewhere puts the message back in the composer and opens
-  // the agent menu, where "Where" picks another place.
+  // same agent, model (Auto when it ran on Auto), effort and runner. Start elsewhere puts the
+  // message back in the composer and opens the agent menu, where "Where" picks another place.
   const startedBy = (runId: string) => history.find((message) => message.role === "user" && message.runId === runId) ?? null;
   const startAgain = (runId: string) => {
     const message = startedBy(runId);
@@ -375,7 +375,7 @@ export function ChatPanel({
     void sendInput({
       content: message.content,
       attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
-      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : { model: ran.model }), ...(where ? { where } : {}) },
+      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : restartModel(ran)), ...(where ? { where } : {}) },
     }).catch(() => undefined);
   };
   const startElsewhere = (runId: string) => {

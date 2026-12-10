@@ -3,6 +3,7 @@
  * choice that picks the model for each action. Shared by the chat composer, the task picker,
  * routines and the settings screens. Plain functions, tested in __tests__/effort.test.ts.
  */
+import { BUILT_IN_AGENT_ID } from "@/lib/agents/agents";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -48,6 +49,28 @@ export const AUTO_DETAIL = "Picks the model";
 
 export function isAutoModel(model: { provider: string; id: string } | null | undefined): boolean {
   return model?.provider === AUTO_MODEL.provider && model.id === AUTO_MODEL.id;
+}
+
+/** A run, as far as starting it again or carrying it on needs: its agent, model, and Auto and effort. */
+export interface RestartableRun {
+  agent: { id: string };
+  model: { provider: string; id: string };
+  /** On Auto: `model` is only Auto's default. Older servers leave it out. */
+  auto?: boolean;
+  /** Older servers leave it out. */
+  effort?: Effort | null;
+}
+
+/**
+ * The model and effort to start a run again with, or to carry it on with (contracts/model-routing.md,
+ * "Auto"): Auto when it ran on Auto, since its `model` is only Auto's default, else its model; and
+ * its own effort, for the built-in agent only, as the composer sends it. A run from an older server,
+ * without `auto` or `effort`, starts again on its model at the defaults.
+ */
+export function restartModel(run: RestartableRun): { model: { provider: string; id: string }; effort?: Effort } {
+  const model = run.auto ? { provider: AUTO_MODEL.provider, id: AUTO_MODEL.id } : { provider: run.model.provider, id: run.model.id };
+  const effort = run.agent.id === BUILT_IN_AGENT_ID && isEffort(run.effort) ? run.effort : null;
+  return effort ? { model, effort } : { model };
 }
 
 /** A `model.routed` event's data (contracts/model-routing.md, "In the run view"), or null when it isn't one. */

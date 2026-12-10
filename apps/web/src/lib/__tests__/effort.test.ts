@@ -1,5 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_EFFORT, EFFORTS, effortHints, effortLabels, isAutoModel, isEffort, pickEffort, readRouted, routedLine } from "../effort";
+import { DEFAULT_EFFORT, EFFORTS, effortHints, effortLabels, isAutoModel, isEffort, pickEffort, readRouted, restartModel, routedLine } from "../effort";
+
+describe("starting a run again, or carrying it on", () => {
+  const sonnet = { provider: "anthropic", id: "claude-sonnet-5-5" };
+
+  it("keeps Auto and the effort of a built-in agent's run on Auto", () => {
+    expect(restartModel({ agent: { id: "otterflo" }, model: sonnet, auto: true, effort: "ultra" })).toEqual({
+      model: { provider: "auto", id: "auto" },
+      effort: "ultra",
+    });
+  });
+
+  it("keeps a run's own model and effort when it wasn't on Auto", () => {
+    expect(restartModel({ agent: { id: "otterflo" }, model: sonnet, auto: false, effort: "high" })).toEqual({ model: sonnet, effort: "high" });
+  });
+
+  it("sends no effort for another agent, as the composer doesn't", () => {
+    expect(restartModel({ agent: { id: "claude-code" }, model: sonnet, effort: "high" })).toEqual({ model: sonnet });
+  });
+
+  it("starts an older server's run on its model at the defaults", () => {
+    expect(restartModel({ agent: { id: "otterflo" }, model: sonnet })).toEqual({ model: sonnet });
+    expect(restartModel({ agent: { id: "otterflo" }, model: sonnet, effort: null })).toEqual({ model: sonnet });
+  });
+
+  it("copies the model rather than handing the run's own object on", () => {
+    const run = { agent: { id: "otterflo" }, model: sonnet };
+    expect(restartModel(run).model).not.toBe(sonnet);
+  });
+});
 
 describe("effort levels", () => {
   it("has six levels in order, Medium by default, with their names", () => {
