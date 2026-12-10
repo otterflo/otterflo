@@ -1,21 +1,15 @@
 //! What a model call costs: its counts ([`StepUsage`]), the rates it is billed at ([`Rates`]),
 //! and the arithmetic both the runner's model proxy and Otterflo Cloud's model gateway price
-//! with. The rates themselves are the caller's: the runner's price table, the gateway's catalog.
+//! with. The rates are the caller's: Otterflo's price table ([`crate::prices`], from
+//! packages/model-prices/prices.json) or the gateway's own catalog.
 
-/// Rates in US dollars per million tokens.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rates {
-    pub input: f64,
-    pub output: f64,
-    /// Input tokens read from the provider's prompt cache.
-    pub cached_input: Option<f64>,
-}
+/// Rates in US dollars per million tokens, as the price file holds them.
+pub use crate::price_file::Rates;
 
-/// Cache writes cost more than plain input (Anthropic): 1.25 times the input price for five
-/// minutes, twice for an hour. From https://platform.claude.com/docs/en/about-claude/pricing,
-/// checked 2026-11-22.
-pub const CACHE_WRITE_5M: f64 = 1.25;
-pub const CACHE_WRITE_1H: f64 = 2.0;
+// Cache writes cost more than plain input (Anthropic): `CACHE_WRITE_5M` times the input price for
+// five minutes, `CACHE_WRITE_1H` for an hour. The build script writes both from the price file
+// (packages/model-prices/prices.json, `cacheWrites`), which says where they come from.
+include!(concat!(env!("OUT_DIR"), "/cache_writes.rs"));
 
 /// The output a call that names no limit is reserved for.
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 128_000;

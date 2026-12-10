@@ -13,6 +13,8 @@ interface Setup {
   cloud?: boolean;
   credentials?: { apiKey: string | null; baseUrl: string | null; providerId: string | null; keyUnreadable?: boolean };
   verified?: boolean;
+  /** The workspace's own prices for the model's provider. */
+  own?: Array<{ model: string; input: number; output: number; cachedInput: number | null }>;
 }
 
 /** The service on stand-ins: the workspace's fast model, who serves it, and whether the person is verified. */
@@ -29,7 +31,7 @@ function service(setup: Setup): AnswerModelsService {
     cloud: { checkStart: async () => undefined },
     cloudPricesFor: async () => [{ model: setup.fast.id, input: 5, output: 25, cachedInput: null }],
   } as unknown as ModelProvidersService;
-  const prices = { forProvider: async () => [] } as unknown as ModelPricesService;
+  const prices = { forProvider: async () => setup.own ?? [] } as unknown as ModelPricesService;
   const users = { exists: async () => setup.verified !== false } as never;
   return new AnswerModelsService(settings, providers, prices, users, { ALLOW_PRIVATE_MODEL_ENDPOINTS: false } as Env);
 }
@@ -61,6 +63,15 @@ describe('which model answers in Search, with whose key', () => {
     const included = await service({ fast: { provider: 'openai-compatible', id: 'scripted' }, included: true, credentials: { apiKey: null, baseUrl: 'http://app:9999/v1', providerId: null } }).resolve('w', 'u');
     expect(included).toMatchObject({ included: true, target: { baseUrl: 'http://app:9999/v1' }, prices: { custom: [{ model: 'scripted', input: 1, output: 2 }] } });
     expect(await refusal(service({ fast: { provider: 'openai-compatible', id: 'scripted' }, included: true, verified: false }).resolve('w', 'u'))).toMatchObject({ code: 'email_unverified' });
+  });
+
+  it('prices an answer on the included models at the operator’s price, never a workspace’s own $0 for the same model', async () => {
+    const own = [{ model: 'scripted', input: 0, output: 0, cachedInput: null }];
+    const included = await service({ fast: { provider: 'openai-compatible', id: 'scripted' }, included: true, own, credentials: { apiKey: null, baseUrl: 'http://app:9999/v1', providerId: null } }).resolve('w', 'u');
+    expect(included.prices).toEqual({ custom: [{ model: 'scripted', input: 1, output: 2, cachedInput: null }] });
+    // On the workspace's own provider, its own price counts.
+    const mine = await service({ fast: { provider: 'openai-compatible', id: 'scripted' }, own, credentials: { apiKey: null, baseUrl: 'http://localhost:11434/v1', providerId: 'p3' } }).resolve('w', 'u');
+    expect(mine.prices).toEqual({ custom: own });
   });
 
   it('waits for a token from Otterflo Cloud on its models, at the cloud’s prices', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FAKE_CLOUD_IMAGE_MODELS, FAKE_CLOUD_MODELS, FAKE_CLOUD_TRANSCRIPTION_MODELS } from '../fake-cloud-models.js';
 import { readPlanLimit } from '../../../cloud/lib/plan-limits.js';
+import { callCostCents, highestRates, ratesFor } from '../../../spend/lib/model-rates.js';
 import { CLOUD_MODEL_MESSAGES, cloudDefault, cloudFastModel, cloudHas, cloudPrices, mintedLimit, planLimitMessage, readModelList, tokenExpiry } from '../cloud-models.js';
 
 const list = readModelList({ models: FAKE_CLOUD_MODELS, fastModel: 'claude-haiku-5-5' });
@@ -12,13 +13,16 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
         ...FAKE_CLOUD_MODELS.slice(0, 1),
         { id: 'gemini-4-carbon', provider: 'google', name: 'Gemini', fast: false, default: false, prices: { input: 1, output: 2 } },
         { id: 'no-prices', provider: 'openai', name: 'No prices' },
-        // A long-context tier the gateway counts: base rates are what the server shows.
-        { id: 'gpt-6.2-sol', provider: 'openai', name: 'GPT-6.2 Sol', prices: { input: 2, output: 10, cachedInput: 0.1, longContext: { over: 272000 } } },
+        // A long-context tier with no rates: counted without it, its long calls would count lower than the gateway's.
+        { id: 'gpt-6.1-sol', provider: 'openai', name: 'GPT-6.1 Sol', prices: { input: 2, output: 10, cachedInput: 0.1, longContext: { over: 272000 } } },
+        // A cloud from before tiers: none.
+        { id: 'gpt-6-luna', provider: 'openai', name: 'GPT-6 Luna', prices: { input: 0.1, output: 0.5, cachedInput: 0.01 } },
       ],
       fastModel: 7,
     });
-    expect(read.models.map((m) => m.id)).toEqual(['claude-sonnet-5-5', 'gpt-6.2-sol']);
-    expect(read.models[1]).toMatchObject({ fast: false, default: false, prices: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: null } });
+    expect(read.models.map((m) => m.id)).toEqual(['claude-sonnet-5-5', 'gpt-6-luna']);
+    expect(read.models[0]!.prices.longContext).toBeNull();
+    expect(read.models[1]).toMatchObject({ fast: false, default: false, prices: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: null, longContext: null } });
     expect(read.fastModel).toBeNull();
     // A cloud from before image models lists none.
     expect(read.images).toEqual([]);
@@ -84,11 +88,34 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
     expect(cloudHas(list, { provider: 'openai', id: 'claude-sonnet-5-5' })).toBe(false);
   });
 
-  it("prices cloud runs at the cloud's rates, and gives their tokens the run's day plus its minutes", () => {
+  it("reads the cloud's long-context tiers: the rates its gateway counts a long call at", () => {
+    const read = readModelList({
+      models: [{ id: 'claude-haiku-5-5', provider: 'anthropic', name: 'Claude Haiku 5.5', prices: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: 0.125, longContext: { over: 100000, input: 0.5, output: 2.5, cachedInput: 0.05, cacheWrite: 0.625 } } }],
+    });
+    expect(read.models[0]!.prices.longContext).toEqual({ over: 100_000, input: 0.5, output: 2.5, cachedInput: 0.05, cacheWrite: 0.625 });
+    // A tier whose threshold isn't a whole number of tokens, or with a rate that isn't a price: the model is left out.
+    for (const longContext of [{ over: 1.5, input: 1, output: 1, cachedInput: null }, { over: 10, input: -1, output: 1, cachedInput: null }, { over: 10, input: 1, output: 1, cachedInput: 'x' }, 'none']) {
+      expect(readModelList({ models: [{ id: 'm', provider: 'openai', name: 'M', prices: { input: 1, output: 1, cachedInput: null, longContext } }] }).models).toEqual([]);
+    }
+  });
+
+  it("prices cloud runs at the cloud's rates and tiers, and gives their tokens the run's day plus its minutes", () => {
+    // The context carries each tier, so the runner counts a call over its threshold as the gateway does.
     expect(cloudPrices(list, 'openai')).toEqual([
-      { model: 'gpt-6.2-sol', input: 2, output: 10, cachedInput: 0.1 },
-      { model: 'gpt-6-luna', input: 0.1, output: 0.5, cachedInput: 0.01 },
+      { model: 'gpt-6.2-sol', input: 2, output: 10, cachedInput: 0.1, longContext: { over: 272_000, input: 4, output: 15, cachedInput: 0.2 } },
+      { model: 'gpt-6-luna', input: 0.1, output: 0.5, cachedInput: 0.01, longContext: { over: 272_000, input: 0.2, output: 0.75, cachedInput: 0.02 } },
     ]);
+    expect(cloudPrices(list, 'anthropic')).toEqual([
+      { model: 'claude-sonnet-5-5', input: 2, output: 10, cachedInput: 0.1 },
+      { model: 'claude-opus-5-5', input: 4, output: 20, cachedInput: 0.2 },
+      { model: 'claude-haiku-5-5', input: 0.1, output: 0.5, cachedInput: 0.01, longContext: { over: 100_000, input: 0.5, output: 2.5, cachedInput: 0.05 } },
+    ]);
+    // Counted with them: Haiku over 100,000 tokens of input at $0.50 and $2.50, not its base $0.10 and $0.50.
+    const cloud = cloudPrices(list, 'anthropic');
+    const at = new Date('2026-12-10T12:00:00Z');
+    const rates = ratesFor('anthropic', 'claude-haiku-5-5', 150_000, at, { cloud })!;
+    expect(callCostCents(rates, { inputTokens: 150_000, outputTokens: 2_000, cachedInputTokens: 0 }, null)).toBeCloseTo(8, 10);
+    expect(highestRates('anthropic', 'claude-haiku-5-5', at, { cloud })).toEqual({ input: 0.5, output: 2.5, cachedInput: 0.05 });
     expect(cloudPrices(list)).toHaveLength(5);
     expect(tokenExpiry(30, 0).getTime()).toBe((24 * 60 + 30) * 60_000);
   });

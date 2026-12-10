@@ -1,73 +1,74 @@
-// What a model call costs, for the calls the API makes itself (contracts/search.md, "Cost and
-// limits"): the runner's price table (apps/runner/src/prices.rs) copied rate for rate, and its
-// arithmetic. A unit test reads that file and checks every rate, tier and change here, so the
-// two never drift. Framework-free.
+// What a model call costs (contracts/spend.md, "Model prices"; contracts/search.md, "Cost and
+// limits"): Otterflo's price table, packages/model-prices/prices.json, which the runner and the model
+// proxy crate read too, and the arithmetic they price with (crates/otterflo-model-proxy/src/prices.rs
+// and pricing.rs). packages/model-prices/cases.json pins both sides: a change to one language's
+// arithmetic fails the other's tests. Days are UTC: a price change starts at midnight UTC of its day.
+// Framework-free.
+import PRICES, { type ModelPrice, type Rates } from '@otterflo/model-prices';
 import type { CustomPrice } from './prices.js';
 
-/** US dollars per million tokens. */
-export interface Rates {
-  input: number;
-  output: number;
-  /** Input read from the provider's prompt cache; null: it costs the input price. */
-  cachedInput: number | null;
+export type { Rates } from '@otterflo/model-prices';
+
+/** Input written to the prompt cache for five minutes costs this many times the input price. */
+export const CACHE_WRITE_5M = PRICES.cacheWrites.fiveMinutes;
+/** For an hour: the dearest way input is billed. */
+export const CACHE_WRITE_1H = PRICES.cacheWrites.oneHour;
+
+const BY_KEY = new Map(PRICES.models.map((entry) => [`${entry.provider}/${entry.id}`, entry]));
+
+/** The table's price for a model, or null when it has none. */
+export function modelPrice(provider: string, model: string): ModelPrice | null {
+  return BY_KEY.get(`${provider}/${model}`) ?? null;
 }
 
-export interface ModelRates {
-  /** `<provider>/<model id>`. */
-  key: string;
-  rates: Rates;
-  /** Higher rates for a call whose input is larger than the number. */
-  longContext: [number, Rates] | null;
-  /** Price changes, by the day they start (YYYY-MM-DD, UTC). */
-  changes: Array<[string, Rates]>;
+/** One web search on the provider's side, in US dollars; null: its searches have no price. */
+export function webSearchDollars(provider: string): number | null {
+  return PRICES.webSearches.dollars[provider] ?? null;
 }
 
-const rates = (input: number, output: number, cachedInput: number): Rates => ({ input, output, cachedInput });
-
-/** The runner's table, in its order. */
-export const MODEL_RATES: readonly ModelRates[] = [
-  { key: 'anthropic/claude-opus-5-5', rates: rates(4.0, 20.0, 0.2), longContext: null, changes: [] },
-  { key: 'anthropic/claude-sonnet-5-5', rates: rates(2.0, 10.0, 0.1), longContext: null, changes: [] },
-  { key: 'anthropic/claude-haiku-5-5', rates: rates(0.1, 0.5, 0.01), longContext: [100_000, rates(0.5, 2.5, 0.05)], changes: [] },
-  { key: 'anthropic/claude-fable-5-2', rates: rates(8.0, 40.0, 0.2), longContext: null, changes: [] },
-  { key: 'openai/gpt-6.2-sol', rates: rates(2.0, 10.0, 0.1), longContext: [272_000, rates(4.0, 15.0, 0.2)], changes: [] },
-  { key: 'openai/gpt-6.2-astra', rates: rates(8.0, 40.0, 0.4), longContext: [272_000, rates(16.0, 60.0, 0.8)], changes: [] },
-  { key: 'openai/gpt-6.1-sol', rates: rates(2.0, 10.0, 0.1), longContext: [272_000, rates(4.0, 15.0, 0.2)], changes: [] },
-  { key: 'openai/gpt-6.1-terra', rates: rates(1.0, 5.0, 0.05), longContext: [272_000, rates(2.0, 7.5, 0.1)], changes: [] },
-  { key: 'openai/gpt-6-luna', rates: rates(0.1, 0.5, 0.01), longContext: [272_000, rates(0.2, 0.75, 0.02)], changes: [] },
-  { key: 'openai/gpt-6-sol', rates: rates(2.0, 10.0, 0.2), longContext: [272_000, rates(4.0, 15.0, 0.4)], changes: [] },
-  { key: 'google/gemini-4-hydrogen', rates: rates(1.5, 7.5, 0.075), longContext: null, changes: [] },
-  { key: 'google/gemini-4-carbon', rates: rates(2.0, 10.0, 0.1), longContext: null, changes: [['2026-12-01', rates(4.0, 20.0, 0.2)]] },
-  { key: 'google/gemini-4-argon', rates: rates(2.0, 10.0, 0.1), longContext: null, changes: [['2026-12-01', rates(4.0, 20.0, 0.2)]] },
-  { key: 'google/gemini-3.8-flash', rates: rates(0.75, 3.75, 0.075), longContext: null, changes: [['2027-01-01', rates(1.5, 7.5, 0.15)]] },
-  { key: 'mistral/mistral-large-4', rates: rates(0.7, 2.1, 0.07), longContext: null, changes: [] },
-  { key: 'mistral/mistral-small-2603', rates: rates(0.15, 0.6, 0.015), longContext: null, changes: [] },
-  // TypeSafe's Jev, Auto's decision model: input tokens only (https://typesafe.ai/pricing, read 2026-12-10).
-  { key: 'typesafe/jev-1.14', rates: rates(0.042, 0.0, 0.042), longContext: null, changes: [] },
-  { key: 'typesafe/jev-1.13', rates: rates(0.042, 0.0, 0.042), longContext: null, changes: [] },
-  { key: 'typesafe/jev-latest', rates: rates(0.042, 0.0, 0.042), longContext: null, changes: [] },
-];
-
-const BY_KEY = new Map(MODEL_RATES.map((entry) => [entry.key, entry]));
-
-const fine = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-
-/** A custom price as rates, or null when one of its numbers isn't a price. */
-function customRates(price: CustomPrice | undefined): Rates | null {
-  if (!price || !fine(price.input) || !fine(price.output) || (price.cachedInput !== null && !fine(price.cachedInput))) return null;
-  return { input: price.input, output: price.output, cachedInput: price.cachedInput };
+/**
+ * How many times the input price a call's worst case reserves its input at: an hour's cache write,
+ * the dearest, where the provider's API writes the prompt cache at a price (Anthropic's); the
+ * input price elsewhere.
+ */
+export function worstCaseWrite(provider: string): number {
+  return PRICES.cacheWrites.providers.includes(provider) ? CACHE_WRITE_1H : 1;
 }
 
-/** The table's rates in force on `date` for a call with `inputTokens` of input, as `rates_for`. */
-function tableRates(key: string, inputTokens: number, date: Date): Rates | null {
-  const entry = BY_KEY.get(key);
-  if (!entry) return null;
-  const day = date.toISOString().slice(0, 10);
-  const changed = entry.changes.filter(([from]) => from <= day).sort((a, b) => a[0].localeCompare(b[0]));
-  if (changed.length) return changed.at(-1)![1];
-  // A long-context tier is only known for the base price.
-  if (entry.longContext && inputTokens > entry.longContext[0]) return entry.longContext[1];
-  return entry.rates;
+const dayOf = (date: Date) => date.toISOString().slice(0, 10);
+
+/** The table's rates on `date` for a call with `inputTokens` of input, as the crate's `rates_for`. */
+function tableRates(price: ModelPrice, inputTokens: number, date: Date): Rates {
+  const day = dayOf(date);
+  // Changes go oldest first: the latest that started on the day or before replaces the rates and the tier.
+  const change = price.changes.findLast((one) => one.from <= day);
+  const rates = change ? change.rates : price.rates;
+  const tier = change ? change.longContext : price.longContext;
+  return tier && inputTokens > tier.over ? tier.rates : rates;
+}
+
+const fine = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** Rates from a price's numbers, or null when one isn't a price. Cached input left out is null: it costs the input price. */
+function checked(input: unknown, output: unknown, cachedInput: unknown): Rates | null {
+  const cached = cachedInput ?? null;
+  if (!fine(input) || !fine(output) || (cached !== null && !fine(cached))) return null;
+  return { input, output, cachedInput: cached };
+}
+
+/**
+ * A custom price's rates for a call with `inputTokens` of input: its long-context tier's when the
+ * input is over the tier's threshold. Null when one of its numbers, its tier's included, isn't a
+ * price: a broken price is no price.
+ */
+export function customRates(price: CustomPrice | undefined, inputTokens: number): Rates | null {
+  if (!price) return null;
+  const base = checked(price.input, price.output, price.cachedInput);
+  if (!base || !price.longContext) return base;
+  const tier = price.longContext;
+  const long = fine(tier.over) ? checked(tier.input, tier.output, tier.cachedInput) : null;
+  if (!long) return null;
+  return inputTokens > tier.over ? long : base;
 }
 
 export interface PriceOptions {
@@ -78,13 +79,17 @@ export interface PriceOptions {
 }
 
 /**
- * The rates for a call, as the runner's `rates_with`: the cloud's price first, then the table,
- * then the workspace's (or the operator's) own price. Null: no price.
+ * The rates for a call, as the crate's `rates_with`: the cloud's price first, then the table's, then
+ * the workspace's (or the operator's) own price for a model the table doesn't have, whatever its
+ * provider. The table wins over a workspace's price, so nobody prices a model below what its
+ * provider charges. Null: no price.
  */
 export function ratesFor(provider: string, model: string, inputTokens: number, date: Date, options: PriceOptions = {}): Rates | null {
-  const cloud = customRates(options.cloud?.find((price) => price.model === model));
+  const cloud = customRates(options.cloud?.find((price) => price.model === model), inputTokens);
   if (cloud) return cloud;
-  return tableRates(`${provider}/${model}`, inputTokens, date) ?? customRates(options.custom?.find((price) => price.model === model));
+  const table = modelPrice(provider, model);
+  if (table) return tableRates(table, inputTokens, date);
+  return customRates(options.custom?.find((price) => price.model === model), inputTokens);
 }
 
 /** The highest rates a call could be billed at on `date`, whatever its size: for its worst case. */
@@ -96,19 +101,50 @@ export function highestRates(provider: string, model: string, date: Date, option
   return { input: Math.max(base.input, long.input), output: Math.max(base.output, long.output), cachedInput: cached };
 }
 
-/** One call's counts. */
+/** One call's counts, as the crate's `StepUsage`. The ones left out are 0. */
 export interface CallUsage {
-  /** Every input token, cached ones included. */
+  /** Every input token, cache reads and writes included. */
   inputTokens: number;
   outputTokens: number;
   /** Input tokens read from the prompt cache. */
   cachedInputTokens: number;
+  /** Input tokens written to the prompt cache. */
+  cacheWriteTokens?: number;
+  /** Of those, the ones written for an hour. */
+  cacheWrite1hTokens?: number;
+  /** Web searches the provider ran for the call. */
+  webSearches?: number;
 }
 
-/** A call's cost in US cents at `rates`, as the model proxy's `cost_cents` (no cache writes, no searches). */
-export function callCostCents(rates: Rates, usage: CallUsage): number {
-  const cached = Math.min(Math.max(usage.cachedInputTokens, 0), usage.inputTokens);
-  const plain = usage.inputTokens - cached;
-  const dollars = (plain * rates.input + cached * (rates.cachedInput ?? rates.input) + usage.outputTokens * rates.output) / 1_000_000;
-  return dollars * 100;
+const count = (value: number | undefined) => Math.max(0, value ?? 0);
+
+/**
+ * A call's cost in US cents at `rates`, as the crate's `cost_cents`: plain input, cache reads at the
+ * cache's rate, cache writes at CACHE_WRITE_5M or CACHE_WRITE_1H times the input price, output, and
+ * `searchDollars` for each web search. Null when the call ran searches that have no price.
+ */
+export function callCostCents(rates: Rates, usage: CallUsage, searchDollars: number | null): number | null {
+  const input = count(usage.inputTokens);
+  const cached = Math.min(count(usage.cachedInputTokens), input);
+  const writes = Math.min(count(usage.cacheWriteTokens), input - cached);
+  const longWrites = Math.min(count(usage.cacheWrite1hTokens), writes);
+  const plain = input - cached - writes;
+  const tokens =
+    plain * rates.input +
+    cached * (rates.cachedInput ?? rates.input) +
+    (writes - longWrites) * rates.input * CACHE_WRITE_5M +
+    longWrites * rates.input * CACHE_WRITE_1H +
+    count(usage.outputTokens) * rates.output;
+  const searches = count(usage.webSearches);
+  if (searches > 0 && searchDollars === null) return null;
+  return (tokens / 1_000_000 + searches * (searchDollars ?? 0)) * 100;
+}
+
+/**
+ * A call's worst case in US cents at the model's highest `rates`, as the crate's `worst_case_cents`:
+ * its input at `write` times the input price (worstCaseWrite, for a call that may write the prompt
+ * cache; 1 for one that can't), all the output it may write, and `searchCents` for its searches.
+ */
+export function worstCaseCents(rates: Rates, write: number, worst: { inputTokens: number; outputTokens: number }, searchCents: number): number {
+  return ((count(worst.inputTokens) * rates.input * write + count(worst.outputTokens) * rates.output) / 1_000_000) * 100 + searchCents;
 }

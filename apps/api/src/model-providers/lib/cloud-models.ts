@@ -14,14 +14,26 @@ export const CLOUD_PROVIDER_ID = 'cloud';
 export const CLOUD_MODEL_PROVIDERS = ['anthropic', 'openai'] as const;
 export type CloudModelProvider = (typeof CLOUD_MODEL_PROVIDERS)[number];
 
-/** One model of `GET /v1/models`. Prices are US dollars per million tokens, set by the cloud. */
+/** A cloud model's long-context tier: a call whose input is over `over` tokens counts at these rates, the whole call. */
+export interface CloudLongContext {
+  over: number;
+  input: number;
+  output: number;
+  cachedInput: number | null;
+  cacheWrite: number | null;
+}
+
+/**
+ * One model of `GET /v1/models`. Prices are US dollars per million tokens, set by the cloud: what its
+ * model gateway counts a call with, the long-context tier included, so a cloud run counts the same.
+ */
 export interface CloudModel {
   id: string;
   provider: CloudModelProvider;
   name: string;
   fast: boolean;
   default: boolean;
-  prices: { input: number; output: number; cachedInput: number | null; cacheWrite: number | null };
+  prices: { input: number; output: number; cachedInput: number | null; cacheWrite: number | null; longContext: CloudLongContext | null };
 }
 
 /**
@@ -80,15 +92,37 @@ export function mintedLimit(minted: { maxCostCents?: unknown }, asked: number): 
   return typeof sent === 'number' && Number.isInteger(sent) && sent >= 1 && sent <= asked ? sent : asked;
 }
 
-/** The list as the cloud sent it, keeping only well-formed models of providers the gateway serves. */
+const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const tokens = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
+const priceOrNull = (value: unknown): number | null => (typeof value === 'number' ? value : null);
+
+/**
+ * A model's long-context tier as the cloud sent it: null when it has none (null, or left out by a
+ * cloud from before tiers), undefined when it is there but broken.
+ */
+function readLongContext(value: unknown): CloudLongContext | null | undefined {
+  if (value === undefined || value === null) return null;
+  const tier = value as Partial<CloudLongContext>;
+  if (typeof value !== 'object' || !tokens(tier.over) || !price(tier.input) || !price(tier.output)) return undefined;
+  if (tier.cachedInput != null && !price(tier.cachedInput)) return undefined;
+  return { over: tier.over, input: tier.input, output: tier.output, cachedInput: priceOrNull(tier.cachedInput), cacheWrite: priceOrNull(tier.cacheWrite) };
+}
+
+/**
+ * The list as the cloud sent it, keeping only well-formed models of providers the gateway serves. A
+ * model whose long-context tier is broken is left out with the rest: counted without it, its long
+ * calls would count lower than the gateway charges them.
+ */
 export function readModelList(body: unknown): CloudModelList {
   const raw = body as { models?: unknown; fastModel?: unknown } | null;
   const models: CloudModel[] = [];
   for (const entry of Array.isArray(raw?.models) ? raw.models : []) {
     const m = entry as Partial<CloudModel> | null;
     if (!m || typeof m.id !== 'string' || !(CLOUD_MODEL_PROVIDERS as readonly string[]).includes(String(m.provider))) continue;
-    const prices = (m.prices ?? {}) as Partial<CloudModel['prices']>;
+    const prices = (m.prices ?? {}) as Partial<Record<keyof CloudModel['prices'], unknown>>;
     if (typeof prices.input !== 'number' || typeof prices.output !== 'number') continue;
+    const longContext = readLongContext(prices.longContext);
+    if (longContext === undefined) continue;
     models.push({
       id: m.id,
       provider: m.provider as CloudModelProvider,
@@ -98,17 +132,15 @@ export function readModelList(body: unknown): CloudModelList {
       prices: {
         input: prices.input,
         output: prices.output,
-        cachedInput: typeof prices.cachedInput === 'number' ? prices.cachedInput : null,
-        cacheWrite: typeof prices.cacheWrite === 'number' ? prices.cacheWrite : null,
+        cachedInput: priceOrNull(prices.cachedInput),
+        cacheWrite: priceOrNull(prices.cacheWrite),
+        longContext,
       },
     });
   }
   const rest = body as { images?: unknown; transcription?: unknown } | null;
   return { models, fastModel: typeof raw?.fastModel === 'string' ? raw.fastModel : null, images: readImageModels(rest?.images), transcription: readTranscriptionModels(rest?.transcription) };
 }
-
-const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-const tokens = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
 
 /** The list's image models, keeping only well-formed ones with every price and size. */
 export function readImageModels(value: unknown): CloudImageModel[] {
@@ -173,11 +205,21 @@ export function cloudFastModel(list: CloudModelList, run: RunModel, settingsFast
   return { provider: run.provider, id: run.id };
 }
 
-/** The cloud's prices for a provider's models, as a run's context carries them (`model.prices`). */
+/**
+ * The cloud's prices for a provider's models, as a run's context carries them (`model.prices`), each
+ * with its long-context tier where it has one: the runner counts a call over the tier's threshold at
+ * the tier's rates, as the gateway does. A cache write's price isn't carried: the runner and the
+ * gateway both count writes at the price file's multiples of the input price.
+ */
 export function cloudPrices(list: CloudModelList, provider?: string): CustomPrice[] {
   return list.models
     .filter((m) => !provider || m.provider === provider)
-    .map((m) => ({ model: m.id, input: m.prices.input, output: m.prices.output, cachedInput: m.prices.cachedInput }));
+    .map((m) => {
+      const tier = m.prices.longContext;
+      const price: CustomPrice = { model: m.id, input: m.prices.input, output: m.prices.output, cachedInput: m.prices.cachedInput };
+      if (tier) price.longContext = { over: tier.over, input: tier.input, output: tier.output, cachedInput: tier.cachedInput };
+      return price;
+    });
 }
 
 /**

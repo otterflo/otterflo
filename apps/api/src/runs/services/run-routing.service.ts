@@ -5,7 +5,7 @@ import { CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
 import { autoChooses, buildRouting, type RunRouting, routingModels } from '../../model-providers/lib/model-routing.js';
 import { type RouterClassifier, routerClassifierFrom } from '../../model-providers/lib/router-classifier.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
-import { type CustomPrice, hasPrice, PRICED_MODELS } from '../../spend/lib/prices.js';
+import { type CustomPrice, hasPrice, PRICED_MODELS, pricesForCall } from '../../spend/lib/prices.js';
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import type { Run } from '../entities/run.entity.js';
 import type { Effort } from '../lib/effort.js';
@@ -53,10 +53,13 @@ export class RunRoutingService {
     this.classifier = settings.classifier;
   }
 
-  /** Whether the runner can price a model here: its table, or the workspace's own price. */
+  /**
+   * Whether the runner can price a model here: its table, or the workspace's own price, which only
+   * its OpenAI-compatible models take, so a model of the same id on another provider isn't priced by it.
+   */
   private async pricing(workspaceId: string): Promise<(model: RunModel) => boolean> {
     const custom = await this.modelPrices.forProvider(workspaceId, 'openai-compatible');
-    return (model) => hasPrice(model.provider, model.id, custom);
+    return (model) => hasPrice(model.provider, model.id, model.provider === 'openai-compatible' ? custom : []);
   }
 
   /**
@@ -68,7 +71,7 @@ export class RunRoutingService {
   async priced(workspaceId: string, model: RunModel, onCloud: boolean): Promise<boolean> {
     if (PRICED_MODELS.has(`${model.provider}/${model.id}`)) return true;
     const prices = onCloud ? await this.providers.cloudPricesFor(model.provider) : await this.pricesFor(workspaceId, model);
-    return prices.some((price) => price.model === model.id);
+    return hasPrice(model.provider, model.id, prices);
   }
 
   /** Whether Auto has a choice to make here: the workspace can use more than one model the catalog ranks. */
@@ -133,11 +136,10 @@ export class RunRoutingService {
     return routing ? routingModels(routing) : [];
   }
 
-  /** The workspace's own prices for a provider's models, and the included ones' when they serve it. */
+  /** The operator's prices alone when the included models serve the model, else the workspace's own (pricesForCall). */
   private async pricesFor(workspaceId: string, model: RunModel): Promise<CustomPrice[]> {
-    const custom = await this.modelPrices.forProvider(workspaceId, model.provider);
     const included = this.providers.included;
-    if (!included || !(await this.providers.servesIncluded(workspaceId, model))) return custom;
-    return [...custom, ...included.prices.filter((price) => !custom.some((own) => own.model === price.model))];
+    const operator = included && (await this.providers.servesIncluded(workspaceId, model)) ? included.prices : null;
+    return pricesForCall(operator ? [] : await this.modelPrices.forProvider(workspaceId, model.provider), operator);
   }
 }
