@@ -230,13 +230,13 @@ export function summaryLine(summary: Pick<RunningSummary, "running" | "toReview"
 }
 
 /**
- * "Waiting for 2 of 3 agents": a lead's line while it waits for the agents it started, whose clock
- * is stopped. Null for any other row.
+ * "Waiting for 2 of 3 subagents": a lead's line while it waits for the subagents it started,
+ * whose clock is stopped. Null for any other row.
  */
 export function leadWaitLine(row: Pick<RunningRow, "status" | "agents">): string | null {
   if (row.status !== "waiting_helpers") return null;
   const agents = row.agents;
-  return agents && agents.total > 0 ? waitingLine(agents.going, agents.total) : "Waiting for its agents";
+  return agents && agents.total > 0 ? waitingLine(agents.going, agents.total) : "Waiting for its subagents";
 }
 
 /** "Just started", "40 s", "2 min". */

@@ -23,8 +23,8 @@ import { isHiddenHelper, type Helper, type HelperRow } from "./types";
 import { agentsText, filesLeft, reviewAllNote, reviewAllQuestion } from "./words";
 
 /*
- * Review all ("What people see"): Keep all and Rewind all for every file a lead and the agents it
- * started changed, beside each agent's own review. The confirm lists them with their file counts.
+ * Review all ("What people see"): Keep all and Rewind all for every file a lead and the subagents
+ * it started changed, beside each one's own review. The confirm lists them with their file counts.
  * Keep all also moves their tasks in review to Done; Rewind all moves them to Canceled. Files
  * someone changed since are left as they are, and repo work goes through its pull requests.
  */
@@ -148,7 +148,7 @@ export function ReviewAllBar({ run, leadFiles, className }: { run: { id: string;
         onSuccess: (result) => toast.success(reviewAllOutcome(decision, result)),
         onError: (error) =>
           toast.error(decision === "keep" ? "Couldn't keep them" : "Couldn't rewind them", {
-            description: isApiError(error, "conflict") ? "Some of its agents are still working. Try again once they're done." : error instanceof Error ? error.message : undefined,
+            description: isApiError(error, "conflict") ? "Some of its subagents are still working. Try again once they're done." : error instanceof Error ? error.message : undefined,
           }),
         onSettled: () => setBusy(null),
       },

@@ -76,7 +76,7 @@ describe("the lead's pull request", () => {
       ]),
     ).toBe(
       [
-        'Agents Claude Code started for this task:',
+        'Subagents Claude Code started for this task:',
         '- ENG-2 Pricing table component: OpenCode on otterflo/ENG-2-pricing-table-component',
         '- ENG-3 Plan comparison copy: OpenCode on otterflo/ENG-3-plan-comparison-copy (failed)',
         '- ENG-4 Check prices: Otterflo on otterflo/ENG-4-check-prices (stopped)',

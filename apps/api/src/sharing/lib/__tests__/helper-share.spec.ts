@@ -65,7 +65,7 @@ describe('the share-check before a chat run starts agents', () => {
     expect(sales).toEqual({ teamId: 't-sales', name: 'Sales', tasks: 3, people: 2, folders: ['/Finance'], listed: [], dataSources: [], plugins: ['sam@acme.example'] });
     const check = shareCheckOf([sales]);
     expect(check.ask).toBe(true);
-    expect(check.words).toBe('This chat used /Finance and sam@acme.example, which some of Sales can\'t open. Everyone on Sales will see these 3 tasks and what the agents do on them.');
+    expect(check.words).toBe('This chat used /Finance and sam@acme.example, which some of Sales can\'t open. Everyone on Sales will see these 3 tasks and what the subagents do on them.');
   });
 
   it('follows the call\'s rule when nothing is hidden from anyone', () => {
@@ -77,10 +77,10 @@ describe('the share-check before a chat run starts agents', () => {
 
   it('words one task, several teams and long lists plainly', () => {
     const one = { teamId: 't-sales', name: 'Sales', tasks: 1, people: 1, folders: ["this chat's files"], listed: [], dataSources: [], plugins: [] };
-    expect(shareWords([one])).toBe("This chat used this chat's files, which some of Sales can't open. Everyone on Sales will see this task and what the agent does on it.");
+    expect(shareWords([one])).toBe("This chat used this chat's files, which some of Sales can't open. Everyone on Sales will see this task and what the subagent does on it.");
     const two = { teamId: 't-finance', name: 'Finance', tasks: 2, people: 4, folders: ['/Sales'], listed: [], dataSources: ['Customers'], plugins: ['Acme', 'sam@acme.example'] };
     expect(shareWords([one, two])).toBe(
-      "This chat used this chat's files, /Sales, Customers, Acme and 1 more, which some of Sales and Finance can't open. Everyone on Sales and Finance will see these 3 tasks and what the agents do on them.",
+      "This chat used this chat's files, /Sales, Customers, Acme and 1 more, which some of Sales and Finance can't open. Everyone on Sales and Finance will see these 3 tasks and what the subagents do on them.",
     );
     expect(listWords([])).toBe('');
     expect(listWords(['A'])).toBe('A');
@@ -120,28 +120,28 @@ describe('the share-check before a chat run starts agents', () => {
       expect(shareCheckOf([sales])).toEqual({
         ask: true,
         teams: [sales],
-        words: "This chat listed the workspace's folders, including some Sales can't open. Everyone on Sales will see this task and what the agent does on it.",
+        words: "This chat listed the workspace's folders, including some Sales can't open. Everyone on Sales will see this task and what the subagent does on it.",
       });
       const finance = { teamId: 't-finance', name: 'Finance', tasks: 2, people: 3, folders: ['/Sales', '/Legal'], listed: ['/Sales', '/Legal'], dataSources: [], plugins: [] };
       expect(shareWords([sales!, finance])).toBe(
-        "This chat listed the workspace's folders, including some Sales and Finance can't open. Everyone on Sales and Finance will see these 3 tasks and what the agents do on them.",
+        "This chat listed the workspace's folders, including some Sales and Finance can't open. Everyone on Sales and Finance will see these 3 tasks and what the subagents do on them.",
       );
     });
 
     it('names what the chat used, then says it listed more, when it holds both', () => {
       const used = { teamId: 't-sales', name: 'Sales', tasks: 3, people: 2, folders: ['/Finance', '/Legal'], listed: ['/Legal'], dataSources: [], plugins: ['sam@acme.example'] };
       expect(shareWords([used])).toBe(
-        "This chat used /Finance and sam@acme.example, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see these 3 tasks and what the agents do on them.",
+        "This chat used /Finance and sam@acme.example, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see these 3 tasks and what the subagents do on them.",
       );
       // A data source or an account alone is a use, never a listing.
       const looked = { teamId: 't-sales', name: 'Sales', tasks: 1, people: 1, folders: ['/Legal'], listed: ['/Legal'], dataSources: ['Customers'], plugins: [] };
       expect(shareWords([looked])).toBe(
-        "This chat used Customers, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this task and what the agent does on it.",
+        "This chat used Customers, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this task and what the subagent does on it.",
       );
       // A folder another team's people can't open because the chat used it is named, whatever another team's listing.
       const other = { teamId: 't-finance', name: 'Finance', tasks: 1, people: 1, folders: ['/Marketing'], listed: [], dataSources: [], plugins: [] };
       expect(shareWords([{ ...looked, dataSources: [] }, other])).toBe(
-        "This chat used /Marketing, which some of Sales and Finance can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales and Finance will see these 2 tasks and what the agents do on them.",
+        "This chat used /Marketing, which some of Sales and Finance can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales and Finance will see these 2 tasks and what the subagents do on them.",
       );
     });
   });

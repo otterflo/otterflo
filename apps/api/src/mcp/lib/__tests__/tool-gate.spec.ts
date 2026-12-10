@@ -71,7 +71,7 @@ describe("a run's gate: calls whose rule isn't their tool's plain rule (contract
     });
     return { gate, held };
   }
-  const card = { title: 'Start 2 agents?', details: 'Up to $3.00.', card: { kind: 'start', start: { helpers: [] }, forced: 'private_context' } };
+  const card = { title: 'Start 2 subagents?', details: 'Up to $3.00.', card: { kind: 'start', start: { helpers: [] }, forced: 'private_context' } };
 
   it('answers a refusal before anyone is asked', async () => {
     const refusal = { isError: true, content: [{ type: 'text' as const, text: '/General/x is outside /Engineering.' }], _meta: { otterflo: { error: 'scope_outside' } } };

@@ -11,9 +11,11 @@ import {
 } from "./types";
 
 /*
- * What screens say about a lead and the agents it started (contracts/agent-swarms.md, "What
- * people see" and "Screen words"). People read "agents": "Claude Code started 3 agents", "the 3
- * agents Claude Code started", "Started from DEV-12". Never helper, swarm, raft or sandbox.
+ * What screens say about a lead and the subagents it started (contracts/agent-swarms.md, "What
+ * people see" and "Screen words"). People read "subagents", one word, as Claude Code says it:
+ * "Claude Code started 3 subagents", "the 3 subagents Claude Code started", "Started from DEV-12".
+ * "Agent" stays the word for any agent (Claude Code, Codex, Otterflo's own), and a lead is named
+ * by its agent. Never helper, swarm, raft or sandbox.
  */
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
@@ -23,12 +25,12 @@ export function money(cents: number): string {
   return `$${(Math.max(0, Math.round(cents)) / 100).toFixed(2)}`;
 }
 
-/** "1 agent", "3 agents". */
+/** "1 subagent", "3 subagents". */
 export function agentsText(count: number): string {
-  return `${count} ${count === 1 ? "agent" : "agents"}`;
+  return `${count} ${count === 1 ? "subagent" : "subagents"}`;
 }
 
-/** "Claude Code started 3 agents". */
+/** "Claude Code started 3 subagents". */
 export function startedTitle(leadAgent: string, total: number): string {
   return `${leadAgent} started ${agentsText(total)}`;
 }
@@ -157,7 +159,7 @@ export function readyForReview(rows: readonly HelperRow[]): Helper[] {
   return rows.filter((row): row is Helper => !isHiddenHelper(row) && rowWords(row).review);
 }
 
-/** "Waiting for 2 of 3 agents": a lead whose turn ended while its agents work. */
+/** "Waiting for 2 of 3 subagents": a lead whose turn ended while its subagents work. */
 export function waitingLine(going: number, total: number): string {
   return `Waiting for ${going} of ${agentsText(total)}`;
 }
@@ -177,7 +179,7 @@ export function minutesText(minutes: number): string {
 }
 
 /**
- * The pool's line in the card's footer: what the lead and its agents spent of the lead's budget.
+ * The pool's line in the card's footer: what the lead and its subagents spent of the lead's budget.
  * "$1.40 of $5.00 · 22 of 60 min"; a pool without money (a plan's) says the minutes only.
  */
 export function poolLine(pool: { spentCents: number; maxCostCents: number; spentMinutes: number; maxMinutes: number }): string {
@@ -187,7 +189,7 @@ export function poolLine(pool: { spentCents: number; maxCostCents: number; spent
   return parts.join(" · ");
 }
 
-/** What the agents may still spend: "Up to $3.60 and 45 min for 3 agents". */
+/** What the subagents may still spend: "Up to $3.60 and 45 min for 3 subagents". */
 export function reservedLine(reserved: { cents: number; minutes: number }, going: number): string | null {
   if (going === 0 || (reserved.cents <= 0 && reserved.minutes <= 0)) return null;
   const parts = [reserved.cents > 0 ? money(reserved.cents) : null, reserved.minutes > 0 ? `${Math.round(reserved.minutes)} min` : null].filter(Boolean);
@@ -203,7 +205,7 @@ export function billingWords(billing: PlaceBillingRef | null, workspaceName: str
 }
 
 /**
- * The estimate in words ("Where helpers run"): "Up to 4 agents · up to $4.00 and 60 minutes ·
+ * The estimate in words ("Where helpers run"): "Up to 4 subagents · up to $4.00 and 60 minutes ·
  * in Otterflo cloud on Acme's keys · up to 60 of the 540 included minutes left this month".
  * A plan's: "… · on your Claude plan · 3 sessions at once with this one".
  */
@@ -226,7 +228,7 @@ export function estimateLine(estimate: SwarmEstimate, workspaceName: string): st
   return parts.join(" · ");
 }
 
-/** The start card's question: "Start 3 agents?". */
+/** The start card's question: "Start 3 subagents?". */
 export function startQuestion(count: number): string {
   return `Start ${agentsText(count)}?`;
 }
@@ -261,19 +263,19 @@ export function listText(items: readonly string[]): string {
 /**
  * The private-context line ("A private chat starting team tasks"): "This chat used /Finance and
  * sam@acme.example, which some of Sales can't open. Everyone on Sales will see these 3 tasks and
- * what the agents do on them."
+ * what the subagents do on them."
  */
 export function privateContextLine(context: NonNullable<StartCard["privateContext"]>, tasks: number): string {
   if (context.text) return context.text;
   const team = context.team ?? "the team";
   const used = context.used.length ? `This chat used ${listText(context.used)}, which some of ${team} can't open. ` : "";
-  const these = tasks === 1 ? "this task and what the agent does on it" : `these ${tasks} tasks and what the agents do on them`;
+  const these = tasks === 1 ? "this task and what the subagent does on it" : `these ${tasks} tasks and what the subagents do on them`;
   return `${used}Everyone on ${team} will see ${these}.`;
 }
 
-/** The stop confirm: "Stop Claude Code and the 3 agents it started?". */
+/** The stop confirm: "Stop Claude Code and the 3 subagents it started?". */
 export function stopQuestion(leadAgent: string, going: number): string {
-  return going === 1 ? `Stop ${leadAgent} and the agent it started?` : `Stop ${leadAgent} and the ${going} agents it started?`;
+  return going === 1 ? `Stop ${leadAgent} and the subagent it started?` : `Stop ${leadAgent} and the ${going} subagents it started?`;
 }
 
 /** A row the reader can't see: "A run in Sales". */
@@ -297,10 +299,10 @@ export function startedByText(agent: string, leadAgent: string, person: string):
   return `${agent}, started by ${leadAgent} for ${person}`;
 }
 
-/** The Inbox's group: "Claude Code for Alex Morgan · 3 agents it started". */
+/** The Inbox's group: "Claude Code for Alex Morgan · 3 subagents it started". */
 export function leadGroupTitle(leadAgent: string, person: string | null, agents: number): string {
   const who = person ? `${leadAgent} for ${person}` : leadAgent;
-  return agents > 0 ? `${who} · ${agents} ${agents === 1 ? "agent" : "agents"} it started` : who;
+  return agents > 0 ? `${who} · ${agentsText(agents)} it started` : who;
 }
 
 /** A standing lead's state in Chats ("A lead that stays"). */
@@ -319,13 +321,13 @@ export function standingWord(state: StandingState): string {
   }
 }
 
-/** Review all's confirm ("What people see", Review all): "Keep every change Claude Code and its 3 agents made?". */
+/** Review all's confirm ("What people see", Review all): "Keep every change Claude Code and its 3 subagents made?". */
 export function reviewAllQuestion(decision: "keep" | "rewind", leadAgent: string, agents: number): string {
   const who = agents > 0 ? `${leadAgent} and its ${agentsText(agents)}` : leadAgent;
   return `${decision === "keep" ? "Keep" : "Rewind"} every change ${who} made?`;
 }
 
-/** What Review all does to the agents' tasks, under its question. */
+/** What Review all does to the subagents' tasks, under its question. */
 export function reviewAllNote(decision: "keep" | "rewind"): string {
   return decision === "keep"
     ? "Their tasks in review move to Done. Files someone changed since stay as they are. Code goes through its pull requests."
@@ -338,7 +340,7 @@ export function placesLine(groups: ReadonlyArray<{ name: string; kind: string; c
 }
 
 /**
- * A lead's row in Usage's top runs: "Started 3 agents · $4.12 in all", what its whole tree cost
+ * A lead's row in Usage's top runs: "Started 3 subagents · $4.12 in all", what its whole tree cost
  * beside its own. Null for a run that started none.
  */
 export function treeCostLine(run: { helpers: number; treeCostCents: number; costCents: number }): string | null {

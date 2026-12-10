@@ -13,9 +13,9 @@ import { runSwarmFields } from "./parse";
 import { startedFromPlace } from "./words";
 
 /*
- * A task's place in a tree of agents ("What people see", a helper's task page): an agent's task
+ * A task's place in a tree of agents ("What people see", a helper's task page): a subagent's task
  * says "Started from DEV-12" (or "Started from a chat for Alex Morgan") with its lead's agent and
- * state, in its Properties panel; a task lead's page lists "Agents it started", their tasks with
+ * state, in its Properties panel; a task lead's page lists "Subagents it started", their tasks with
  * their states, under its description. The tasks themselves are ordinary tasks, on the board
  * like any.
  */
@@ -50,7 +50,7 @@ export function helperOfTask(task: object): HelperOf | null {
   };
 }
 
-/** A lead's state in a word, for its agents' tasks. */
+/** A lead's state in a word, for its subagents' tasks. */
 export function leadStateWord(status: string | null | undefined): string | null {
   switch (status) {
     case "queued":
@@ -60,7 +60,7 @@ export function leadStateWord(status: string | null | undefined): string | null 
     case "waiting_approval":
       return "Waiting for its person";
     case "waiting_helpers":
-      return "Waiting for its agents";
+      return "Waiting for its subagents";
     case "finished":
       return "Done";
     case "failed":
@@ -78,7 +78,7 @@ export function leadStateWord(status: string | null | undefined): string | null 
  * "Created by": nobody changes it.
  */
 export function StartedFromView({ of, leadState, className }: { of: HelperOf; leadState: string | null; className?: string }) {
-  const working = leadState === "Working" || leadState === "Waiting for its agents";
+  const working = leadState === "Working" || leadState === "Waiting for its subagents";
   return (
     <div className={cn("flex min-w-0 flex-col gap-1 text-xs text-muted-foreground", className)}>
       <span>Started from</span>
@@ -134,7 +134,7 @@ export function agentTaskState(task: TaskSummary): { label: string; working: boo
     const status = task.lastRun?.status as string | undefined;
     if (status === "waiting_approval") return { label: "Needs you", working: true, waiting: true };
     if (status === "queued") return { label: "Starting", working: false, waiting: false };
-    if (status === "waiting_helpers") return { label: "Waiting for its agents", working: true, waiting: false };
+    if (status === "waiting_helpers") return { label: "Waiting for its subagents", working: true, waiting: false };
     return { label: "Working", working: true, waiting: false };
   }
   if (task.status === "in_review") return { label: "Ready for review", working: false, waiting: false };
@@ -148,9 +148,9 @@ export function agentTaskState(task: TaskSummary): { label: string; working: boo
 export function AgentsItStartedView({ tasks }: { tasks: readonly TaskSummary[] }) {
   if (tasks.length === 0) return null;
   return (
-    <section aria-label="Agents it started" className="flex w-full max-w-[640px] flex-col gap-2">
+    <section aria-label="Subagents it started" className="flex w-full max-w-[640px] flex-col gap-2">
       <div className="flex items-center gap-1.5">
-        <h2 className="text-sm font-semibold text-foreground">Agents it started</h2>
+        <h2 className="text-sm font-semibold text-foreground">Subagents it started</h2>
         <span className="text-sm text-muted-foreground tabular-nums">{tasks.length}</span>
       </div>
       <ul className="flex flex-col overflow-hidden rounded-xl border border-border">
@@ -182,7 +182,7 @@ export function AgentsItStartedView({ tasks }: { tasks: readonly TaskSummary[] }
   );
 }
 
-/** "Agents it started" on a task lead's page: read only once one of its runs started agents. */
+/** "Subagents it started" on a task lead's page: read only once one of its runs started subagents. */
 export function AgentsItStarted({ task }: { task: Task }) {
   const { workspace } = useActiveWorkspace();
   const activity = useQuery({ ...activityQuery(workspace.id, task.id ?? ""), enabled: false });

@@ -95,8 +95,8 @@ describe("counts", () => {
   });
 
   it("says what a waiting lead waits for", () => {
-    expect(waitingLine(2, 3)).toBe("Waiting for 2 of 3 agents");
-    expect(waitingLine(1, 1)).toBe("Waiting for 1 of 1 agent");
+    expect(waitingLine(2, 3)).toBe("Waiting for 2 of 3 subagents");
+    expect(waitingLine(1, 1)).toBe("Waiting for 1 of 1 subagent");
   });
 });
 
@@ -114,7 +114,7 @@ describe("money and minutes", () => {
   });
 
   it("says what the agents going may still spend", () => {
-    expect(reservedLine({ cents: 240, minutes: 30 }, 2)).toBe("Up to $2.40 and 30 min for 2 agents");
+    expect(reservedLine({ cents: 240, minutes: 30 }, 2)).toBe("Up to $2.40 and 30 min for 2 subagents");
     expect(reservedLine({ cents: 0, minutes: 0 }, 2)).toBeNull();
     expect(reservedLine({ cents: 100, minutes: 5 }, 0)).toBeNull();
     expect(minutesText(65)).toBe("1 h 5 min");
@@ -127,13 +127,13 @@ describe("the start card's words", () => {
   const plan = parseEstimate({ helpers: 3, maxCostCents: 0, maxMinutes: 45, sandboxMinutes: 0, places: [{ where: "mac:m-1", name: "Alex's MacBook Pro", billing: { model: "plan", compute: "own" }, helpers: 3 }], plan: { name: "Claude plan", sessionsAtOnce: 3 }, includedMinutesLeft: null })!;
 
   it("says the estimate as the contract writes it", () => {
-    expect(estimateLine(cloud, "Acme")).toBe("Up to 4 agents · up to $4.00 and 60 minutes · in Otterflo cloud on Acme's keys · up to 60 of the 540 included minutes left this month");
-    expect(estimateLine(plan, "Acme")).toBe("Up to 3 agents · up to 45 minutes · on your Claude plan · 3 sessions at once with this one");
+    expect(estimateLine(cloud, "Acme")).toBe("Up to 4 subagents · up to $4.00 and 60 minutes · in Otterflo cloud on Acme's keys · up to 60 of the 540 included minutes left this month");
+    expect(estimateLine(plan, "Acme")).toBe("Up to 3 subagents · up to 45 minutes · on your Claude plan · 3 sessions at once with this one");
   });
 
   it("asks and sums up: from this run's budget", () => {
-    expect(startQuestion(3)).toBe("Start 3 agents?");
-    expect(startQuestion(1)).toBe("Start 1 agent?");
+    expect(startQuestion(3)).toBe("Start 3 subagents?");
+    expect(startQuestion(1)).toBe("Start 1 subagent?");
     const three = parseEstimate({ helpers: 3, maxCostCents: 300, maxMinutes: 45, sandboxMinutes: 45, places: [{ where: "cloud", name: "Otterflo cloud", billing: { model: "keys", compute: "otterflo" }, helpers: 3 }], plan: null, includedMinutesLeft: 540 });
     expect(startSummary({ estimate: three, pool: { maxCostCents: 500, maxMinutes: 60 }, plan: null })).toBe("Up to $3.00 and 45 minutes of Otterflo cloud time, from this run's $5.00 and 60 minutes.");
     expect(startSummary({ estimate: null, pool: null, plan: null })).toBeNull();
@@ -141,9 +141,9 @@ describe("the start card's words", () => {
   });
 
   it("warns about one plan's limits, and says who will see the tasks", () => {
-    expect(planWarning({ name: "Claude plan", sessionsAtOnce: 4 }, 3)).toBe("This runs 3 agents on your Claude plan at once, with this run: 4 sessions drawing on one plan's 5-hour limit.");
+    expect(planWarning({ name: "Claude plan", sessionsAtOnce: 4 }, 3)).toBe("This runs 3 subagents on your Claude plan at once, with this run: 4 sessions drawing on one plan's 5-hour limit.");
     expect(privateContextLine({ used: ["/Finance", "sam@acme.example"], team: "Sales", text: null }, 3)).toBe(
-      "This chat used /Finance and sam@acme.example, which some of Sales can't open. Everyone on Sales will see these 3 tasks and what the agents do on them.",
+      "This chat used /Finance and sam@acme.example, which some of Sales can't open. Everyone on Sales will see these 3 tasks and what the subagents do on them.",
     );
     expect(privateContextLine({ used: [], team: "Sales", text: "The API's own words." }, 1)).toBe("The API's own words.");
   });
@@ -163,12 +163,12 @@ describe("screen words", () => {
       agentsText(2),
       ...EVERY_STATE.filter((row) => !("hidden" in row)).map((row) => text(row as never)),
     ];
-    expect(words).toEqual(expect.arrayContaining(["Claude Code started 3 agents", "Stop Claude Code and the 3 agents it started?", "A run in Sales", "Started from DEV-12"]));
+    expect(words).toEqual(expect.arrayContaining(["Claude Code started 3 subagents", "Stop Claude Code and the 3 subagents it started?", "A run in Sales", "Started from DEV-12"]));
     for (const line of words) expect(line).not.toMatch(/helper|swarm|raft|sandbox/i);
-    expect(stopQuestion("Claude Code", 1)).toBe("Stop Claude Code and the agent it started?");
+    expect(stopQuestion("Claude Code", 1)).toBe("Stop Claude Code and the subagent it started?");
     expect(startedFromText({ leadTaskId: null, startedFor: "Alex Morgan" })).toBe("Started from a chat for Alex Morgan");
     expect(startedByText("OpenCode", "Claude Code", "Alex Morgan")).toBe("OpenCode, started by Claude Code for Alex Morgan");
-    expect(leadGroupTitle("Claude Code", "Alex Morgan", 3)).toBe("Claude Code for Alex Morgan · 3 agents it started");
+    expect(leadGroupTitle("Claude Code", "Alex Morgan", 3)).toBe("Claude Code for Alex Morgan · 3 subagents it started");
   });
 
   it("says a standing lead's state", () => {

@@ -282,7 +282,7 @@ describe('agents a run starts, end to end (e2e)', () => {
     // start_helpers on Ask: its card shows what the call would start, out of the lead's pool.
     const card = await cardOf(pricingLead, 'start_helpers');
     expect(card).toMatchObject({
-      title: 'Start 2 agents?',
+      title: 'Start 2 subagents?',
       start: {
         helpers: [
           {
@@ -297,7 +297,7 @@ describe('agents a run starts, end to end (e2e)', () => {
         ],
         pool: { maxCostCents: 500, maxMinutes: 30 },
         privateContext: null,
-        words: expect.stringMatching(/^Start 2 agents\? Up to \$3\.00 and 24 minutes/),
+        words: expect.stringMatching(/^Start 2 subagents\? Up to \$3\.00 and 24 minutes/),
       },
     });
     // The answer reads its agents' states as it is made: with no runner free to take them yet, both are queued.
@@ -375,7 +375,7 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect(pull).toMatchObject({ baseRef: 'main', title: `${pricingTask} Rebuild the pricing page` });
     expect(pull.body).toContain(
       [
-        'Agents OpenCode started for this task:',
+        'Subagents OpenCode started for this task:',
         `- ${table!.helper} Pricing table component: OpenCode on otterflo/${table!.helper}-pricing-table-component`,
         `- ${copy!.helper} Plan comparison copy: OpenCode on otterflo/${copy!.helper}-plan-comparison-copy`,
       ].join('\n'),
@@ -517,7 +517,7 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect([...context.used].sort()).toEqual(['/Engineering', '/Finance']);
     expect(context).toMatchObject({ team: 'Sales' });
     expect(context.text).toBe(
-      "This chat used /Finance, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this task and what the agent does on it.",
+      "This chat used /Finance, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this task and what the subagent does on it.",
     );
     expect(card.details).toBe(card.start.privateContext.text);
     await answer(card.id, { decision: 'deny', message: 'Keep the Finance numbers out of Sales.' });
@@ -571,7 +571,7 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect(card).toMatchObject({ title: `Send ${helper} a message?`, input: { text: 'Finance says Q4 is up 12%: check the pipeline against that.' } });
     expect(used).toEqual(expect.arrayContaining(['/Finance']));
     expect(card.details).toBe(
-      "This chat used /Finance, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this message and what the agent does with it.",
+      "This chat used /Finance, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this message and what the subagent does with it.",
     );
     expect(card.start.privateContext).toMatchObject({ team: 'Sales', text: card.details });
     // A no keeps it from the agent.
@@ -949,7 +949,7 @@ describe('agents a run starts, end to end (e2e)', () => {
     );
     const card = await until(async () => (await pending()).find((one) => one.tool === 'start_helpers' && one.runId === null));
     expect(card).toMatchObject({
-      title: 'Start 1 agent?',
+      title: 'Start 1 subagent?',
       agent: { name: 'Claude Code', device: "Alex's MacBook Pro" },
       start: { pool: { maxCostCents: 300, maxMinutes: 60 }, helpers: [{ title: 'Changelog', team: 'Engineering', slice: { maxCostCents: 240 } }] },
     });
