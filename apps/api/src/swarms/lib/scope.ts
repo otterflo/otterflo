@@ -1,6 +1,8 @@
 // A helper's scope: the paths it may change (contracts/agent-swarms.md, "Files, scopes and
-// conflicts"). Workspace paths, compared regardless of case at whole names, as folder moves compare
-// them. Framework-free.
+// conflicts"). Workspace paths, compared at whole names as the storage service compares names
+// (common/lib/name-key.ts): regardless of case and of composed or decomposed accents, as a repo
+// scope compares a push's files (github/lib/repo-scope.ts). Framework-free.
+import { nameKey } from '../../common/lib/name-key.js';
 import { type HelperScope, MAX_SCOPE_PATHS } from './swarm-types.js';
 
 /** A scope's problem, with the contract's code and a message an agent can act on. */
@@ -27,9 +29,10 @@ export function normalizeScopePath(path: string): string | null {
   return `/${names.join('/')}`;
 }
 
-const folded = (path: string) => path.toLowerCase();
+/** A path's key: its names' keys (nameKey compares a whole path name by name). */
+const folded = (path: string) => nameKey(path);
 
-/** Whether `path` is `folder` itself or inside it, at whole names, regardless of case. */
+/** Whether `path` is `folder` itself or inside it, at whole names, as the workspace compares names. */
 export function isInside(path: string, folder: string): boolean {
   const p = folded(path);
   const f = folded(folder);

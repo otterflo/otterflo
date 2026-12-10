@@ -1,0 +1,22 @@
+{
+  "name": "@otterflo/net-policy",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Addresses and host names off the public internet (blocked.json), with the cases every side's tests read (cases.json). The runner reads the file as it builds; the product API and the web app import it.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./blocked.json": "./blocked.json",
+    "./cases.json": "./cases.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "blocked.json",
+    "LICENSE"
+  ]
+}

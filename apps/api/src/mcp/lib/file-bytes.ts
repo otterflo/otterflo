@@ -9,7 +9,7 @@ import { mediaTypeFor, ToolError } from './paths.js';
 
 const MIB = 1024 * 1024;
 
-/** The most one file may be as base64, decoded: 25 MB. */
+/** The most one file may be as base64, decoded: 25 MB. The built-in agent copies files up to the same (packages/agent-registry/tools.json, `limits`). */
 export const MAX_BASE64_BYTES = 25 * MIB;
 
 /** The longest `contentBase64` the schema takes: the cap's base64, with room for line breaks. */
@@ -140,8 +140,11 @@ export class TransferLimit {
 /** This API process's transfers. */
 export const transfers = new TransferLimit();
 
-/** Binary types by extension, for a name `mediaTypeFor` (text types) doesn't know. */
-const BINARY_TYPES: Record<string, string> = {
+/**
+ * Binary types by extension, for a name `mediaTypeFor` (text types) doesn't know. The runner's
+ * save-back reads them too, after the text ones, from packages/agent-registry/tools.json.
+ */
+export const BINARY_MEDIA_TYPES: Readonly<Record<string, string>> = {
   ...DOCUMENT_TYPES,
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -149,6 +152,7 @@ const BINARY_TYPES: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
   zip: 'application/zip',
+  gz: 'application/gzip',
   parquet: 'application/vnd.apache.parquet',
   xls: 'application/vnd.ms-excel',
   doc: 'application/msword',
@@ -167,7 +171,7 @@ export function base64MediaType(name: string, bytes: Uint8Array): string {
   if (image) return image;
   if (bytes.length >= 5 && Buffer.from(bytes.subarray(0, 5)).toString('latin1') === '%PDF-') return 'application/pdf';
   const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
-  if (BINARY_TYPES[extension]) return BINARY_TYPES[extension]!;
+  if (BINARY_MEDIA_TYPES[extension]) return BINARY_MEDIA_TYPES[extension]!;
   const byName = mediaTypeFor(name);
   // mediaTypeFor falls back to plain text, which a file of another name written as bytes isn't.
   const plain = byName === 'text/plain; charset=utf-8' && !['txt', 'text', 'log'].includes(extension);

@@ -7,6 +7,9 @@ describe('Private (was My files)', () => {
     expect(isReservedRootName(' PRIVATE ')).toBe(true);
     expect(isReservedRootName('Private notes')).toBe(false);
     expect(isReservedRootName('favorites')).toBe(true);
+    // Compared as the storage service compares names (common/lib/name-key.ts).
+    expect(isReservedRootName('SHARED WITH YOU')).toBe(true);
+    expect(isMyFilesPath('/my FILES/plan.md')).toBe(true);
     expect(isReservedRootName(' Shared With You ')).toBe(true);
     expect(isReservedRootName('Favorites 2')).toBe(false);
     expect(isReservedRootName('skills')).toBe(true);

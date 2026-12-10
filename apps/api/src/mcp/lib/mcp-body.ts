@@ -9,8 +9,11 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { apiKeyFromHeaders } from '../../auth/lib/api-key-header.js';
 
-/** The largest MCP request: write_file with a 25 MB file as base64 (about 33.4 MiB), with room for the call around it. */
-export const MCP_BODY_LIMIT = '40mb';
+/**
+ * The largest MCP request, in bytes: write_file with a 25 MB file as base64 (about 33.4 MiB), with
+ * room for the call around it. The runner's relays take the same (packages/agent-registry/tools.json, `limits`).
+ */
+export const MCP_BODY_LIMIT = 40 * 1024 * 1024;
 
 /** What a request with no credential at all may send: every other route's limit. */
 export const UNSIGNED_BODY_LIMIT = '10mb';

@@ -1,0 +1,15 @@
+[package]
+name = "otterflo-names"
+description = "How Otterflo compares file and folder names: the name key the storage service keeps names unique by"
+version.workspace = true
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true

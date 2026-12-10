@@ -7,6 +7,8 @@
 // the run's person can open, and is `unplaced`: its hidden marker names no folder, since it may
 // have touched none of them. Partial input never narrows the roots.
 
+import { TOOL_PATH_ARGS } from '../../tool-rules/lib/tool-names.js';
+
 /** The MCP server's name for the built-in tools in step events (`tool.server`). */
 export const OTTERFLO_SERVER = 'otterflo';
 /** The server of a coding agent's own tools, in its sandbox (`tool.server`). */
@@ -38,35 +40,12 @@ export const SANDBOX_FILE_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The arguments of a sandbox file tool that name a file or folder: ACP `locations`, the paths
- * agents' file tools take, and others that name a second place (a move's destination). Each one
- * present must be a workspace path in a team folder, or the step counts as every folder.
+ * The arguments of a sandbox file tool that name a file or folder: ACP `locations`, and the paths
+ * agents' file tools take, others that name a second place (a move's destination) among them
+ * (tool-rules/lib/tool-names.ts, which the runner and the Mac app read too). Each one present must
+ * be a workspace path in a team folder, or the step counts as every folder.
  */
-export const SANDBOX_PATH_ARGS: readonly string[] = [
-  'locations',
-  'path',
-  'filePath',
-  'file_path',
-  'filepath',
-  'notebook_path',
-  'paths',
-  'files',
-  'filePaths',
-  'file_paths',
-  'dir',
-  'directory',
-  'cwd',
-  'source',
-  'from',
-  'to',
-  'destination',
-  'dest',
-  'target',
-  'old_path',
-  'oldPath',
-  'new_path',
-  'newPath',
-];
+export const SANDBOX_PATH_ARGS: readonly string[] = ['locations', ...TOOL_PATH_ARGS];
 
 /** How a tool's input says where it works. */
 export type LocationRule =

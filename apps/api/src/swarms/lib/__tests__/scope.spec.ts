@@ -16,6 +16,16 @@ describe('scope paths', () => {
     expect(isInside('/Marketing/copy', '/Marketing/copy')).toBe(true);
     expect(isInside('/Marketing/copywriting', '/Marketing/copy')).toBe(false);
   });
+
+  // As the storage service compares names, and a repo scope a push's files (common/lib/name-key.ts):
+  // a decomposed "Café" from a Mac is the same folder as a composed one.
+  it('nests regardless of composed or decomposed accents, and of the other case folds names get', () => {
+    expect(isInside('/Marketing/Cafe\u0301/menu.md', '/Marketing/Caf\u00e9')).toBe(true);
+    expect(isInside('/Marketing/CAF\u00c9', '/marketing/cafe\u0301')).toBe(true);
+    expect(isInside('/Sales/STRASSE/plan.md', '/Sales/Stra\u00dfe')).toBe(true);
+    expect(isInside('/Marketing/Cafe/menu.md', '/Marketing/Caf\u00e9')).toBe(false);
+    expect(scopeAccess('/Marketing/Cafe\u0301/menu.md', { write: ['/Marketing/Caf\u00e9'], shared: [] })).toBe('write');
+  });
 });
 
 describe("a helper's scope", () => {

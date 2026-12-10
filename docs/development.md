@@ -530,6 +530,12 @@ src/users/
 - **In Docker** the `deps` service builds it before the app starts, and the `app` container's `design` process (`tsc --watch`, under pm2) rebuilds it on change. The API loads the new build when it restarts: `make restart` if a change to the API itself hasn't restarted it already.
 - Its tests use vitest (`*.test.ts`): `pnpm --filter @otterflo/design test`.
 
+`@otterflo/net-policy` (`packages/net-policy`, MIT) holds the addresses and host names off the public internet (`blocked.json`): the API's private-network checks (model endpoints, web_fetch, mail hosts, the company lookup) and the web app's hint for a database host import it, plain JavaScript with no build (the web app through an alias, as for `step-names`), and the runner reads `blocked.json` as it builds (`apps/runner/src/endpoints.rs`). The runner's, the API's and the web app's tests all read its `cases.json`: change a rule there, and add cases for it.
+
+`packages/agent-registry/tools.json` is the API's tool catalog as the runner and the Mac app read it as they build: each tool's default rule, agents' names for their own tools, the arguments that name files, the size limits and the media types. The API's test `src/tool-rules/lib/__tests__/tools-file.spec.ts` writes it, and fails when it is out of date: after a change to the catalog (`tool-catalog.ts`, `tool-names.ts`) or those tables, `pnpm --filter @otterflo/api exec vitest run src/tool-rules --update` writes it again.
+
+Two file or folder names, or two paths, compare by the storage service's name key: `crates/otterflo-names` (MIT) in Rust and the API's `src/common/lib/name-key.ts`, whose tests both read `crates/otterflo-names/cases.json`. Use them wherever names are compared, never a fold of your own.
+
 ### Tests
 
 - A unit test goes in a `__tests__` folder inside the folder that holds the file it tests, in every TypeScript app and package. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
