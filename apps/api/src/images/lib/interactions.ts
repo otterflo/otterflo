@@ -4,6 +4,7 @@
 // `x-goog-api-key`, the image asked for in `response_format`, answered at once with the image as
 // base64 in a `model_output` step. Otterflo Cloud's gateway takes the same call at its Google
 // address, with the call's cloud token as the key. Framework-free.
+import { redactSecrets } from '../../memory/lib/never-store.js';
 import type { ImageUsage } from './image-cost.js';
 import type { AspectRatio, ImageSize, ImageThinking } from './image-models.js';
 
@@ -101,6 +102,43 @@ export function usageOf(value: unknown): ImageUsage | null {
   return { inputTokens: input, imageTokens: image, textTokens: Math.max(0, output - image) + thought };
 }
 
+/** What Otterflo Cloud's gateway charged for a call (`x-otterflo-charged`), in cents. */
+export interface ChargeReport {
+  kind: 'none' | 'used' | 'worst';
+  cents: number;
+}
+
+const MICROS_PER_CENT = 10_000;
+
+function chargeReport(kind: unknown, micros: unknown): ChargeReport | null {
+  if (kind !== 'none' && kind !== 'used' && kind !== 'worst') return null;
+  const amount = typeof micros === 'string' && /^\d+$/.test(micros) ? Number(micros) : micros;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return null;
+  return { kind, cents: kind === 'none' ? 0 : amount / MICROS_PER_CENT };
+}
+
+/** The gateway's charge, from an answer's headers; null from Google, or a gateway before it said. */
+export function chargeReportOf(headers: Readonly<Record<string, string>> | undefined): ChargeReport | null {
+  return headers ? chargeReport(headers['x-otterflo-charged'], headers['x-otterflo-charged-micros']) : null;
+}
+
+/** The header that asks the gateway to keep a call alive past the edge's 100 seconds, and that its answer says back. */
+export const KEEPALIVE_HEADER = 'x-otterflo-keepalive';
+
+/** A kept-alive answer's envelope: Google's status, the gateway's charge, and Google's body. */
+export interface KeptAliveAnswer {
+  status: number;
+  charged: ChargeReport | null;
+  body: unknown;
+}
+
+/** Reads a kept-alive answer: newlines while the call worked, then `{"status","charged","chargedMicros","body"}`. */
+export function readKeptAlive(text: string): KeptAliveAnswer {
+  const parsed = JSON.parse(text) as unknown;
+  if (!isObject(parsed) || typeof parsed.status !== 'number' || !Number.isInteger(parsed.status)) throw new Error("Otterflo Cloud's answer had no status.");
+  return { status: parsed.status, charged: chargeReport(parsed.charged, parsed.chargedMicros), body: parsed.body };
+}
+
 /** Reads a `200` answer: the images and text of its `model_output` steps, and its usage. */
 export function readImageAnswer(body: unknown): ImageAnswer {
   const answer = isObject(body) ? body : {};
@@ -154,26 +192,45 @@ export function firstLine(text: string, max = 300): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-function errorOf(body: string): { code: string | null; message: string | null } {
-  try {
-    const parsed = JSON.parse(body) as unknown;
-    const error = isObject(parsed) && isObject(parsed.error) ? parsed.error : null;
-    const code = error && typeof error.code === 'string' ? error.code : null;
-    const message = error && typeof error.message === 'string' && error.message.trim() ? error.message.trim() : null;
-    return { code, message };
-  } catch {
-    return { code: null, message: null };
+/** An error answer's code and message, from its text or, in a kept-alive answer's envelope, its JSON. */
+function errorOf(body: unknown): { code: string | null; message: string | null } {
+  let parsed = body;
+  if (typeof body === 'string') {
+    try {
+      parsed = JSON.parse(body) as unknown;
+    } catch {
+      return { code: null, message: null };
+    }
   }
+  const error = isObject(parsed) && isObject(parsed.error) ? parsed.error : null;
+  const code = error && typeof error.code === 'string' ? error.code : null;
+  const message = error && typeof error.message === 'string' && error.message.trim() ? error.message.trim() : null;
+  return { code, message };
 }
 
+/** A project's number in a provider's words (`project_number:1234…`, `projects/1234…`, `project 1234…`). */
+const PROJECT_NUMBER = /(\bprojects?(?:_number|_id| number)?[\s:='"/#]{0,3})\d{5,}/gi;
+
 /**
- * An error answer in plain words. `label` names who answered: "Google" for a workspace's own key
- * and the included models, "Otterflo Cloud" through the gateway, whose own refusals (its plan, the
- * call's limit) are said as the cloud says them.
+ * A provider's words with what names an account taken out, before an agent sees them: key-shaped
+ * text (memory/lib/never-store.ts), each key in use, and project numbers.
  */
-export function describeImageRefusal(label: string, model: string, status: number, body: string): ImageRefusal {
+export function redactProviderText(text: string, keys: ReadonlyArray<string | null | undefined> = []): string {
+  return redactSecrets(text, keys).replace(PROJECT_NUMBER, '$1[redacted]');
+}
+
+/** The statuses an edge in front of Otterflo Cloud answers when the gateway or its connection fails: Cloudflare's 52x among them. */
+export const EDGE_FAILURES: ReadonlySet<number> = new Set([502, 504, 520, 521, 522, 523, 524, 525, 526, 527]);
+
+/**
+ * An error answer in plain words, with any key taken out (`keys`: the ones in use). `label` names
+ * who answered: "Google" for a workspace's own key and the included models, whose refusal of the key
+ * itself is said in fixed words (Google's name the key and the project); "Otterflo Cloud" through
+ * the gateway, whose own refusals (its plan, the call's limit) are said as the cloud says them.
+ */
+export function describeImageRefusal(label: string, model: string, status: number, body: unknown, keys: ReadonlyArray<string | null | undefined> = []): ImageRefusal {
   const { code, message } = errorOf(body);
-  const said = message ? firstLine(message) : null;
+  const said = message ? redactProviderText(firstLine(message), keys) : null;
   if (code && BLOCKED_CODES.has(code)) {
     return {
       kind: 'blocked',
@@ -188,14 +245,11 @@ export function describeImageRefusal(label: string, model: string, status: numbe
     // Otterflo Cloud's refusals (its plan's allowance, the call's limit, the service off) carry its own words.
     if (label !== 'Google' && said) return { kind: 'key', code, message: said };
     if (status === 402) return { kind: 'key', code, message: `${label} says the prepaid credit of the key this workspace uses is used up, so no image was made.` };
-    return {
-      kind: 'key',
-      code,
-      message: said ? `${label} refused the call: ${said}` : `${label} refused the key this workspace uses for images. An owner or admin can check it in Settings › Models.`,
-    };
+    // Google's own words for a refused key name the key and its project: never passed on.
+    return { kind: 'key', code, message: `${label} refused the key this workspace uses for images. An owner or admin can check it in Settings › Models.` };
   }
   if (status === 404) return { kind: 'busy', code, message: said ? `${label} doesn't serve ${model}: ${said}` : `${label} doesn't serve ${model}.` };
-  if (status === 429 || status === 500 || status === 503 || status === 504) {
+  if (status === 429 || status === 500 || status === 503 || EDGE_FAILURES.has(status)) {
     return { kind: 'busy', code, message: said ? `${label} couldn't make the image now (${status}): ${said}` : `${label} is busy (${status}). Try again in a minute.` };
   }
   return { kind: 'other', code, message: said ? `The call to ${label} failed: ${said}` : `The call to ${label} failed (${status}).` };

@@ -12,10 +12,12 @@ Images are for pictures. Charts, diagrams and layouts with text are better built
 
 - **In a chat**, the image goes into the chat's own files, which everyone in the chat can open. Later you find it in your Private, under **From chats**.
 - **In a task**, it goes into the task's project folder, or its teamspace's folder.
-- **Somewhere you name**: "save it as Marketing/Spring launch/hero.png". A file already there gets a new version.
-- **In a design**, the agent can also add the image to the design's assets, so it can place it on an artboard.
+- **Somewhere you name**: "save it as Marketing/Spring launch/hero.png". A file already there gets a new version, so the agent then follows your rule for saving files too: if saving files asks first, so does that image. If the model makes a JPEG instead of a PNG, it goes beside the name you gave, never over another file. A place the agent can't write is refused before anything is spent.
+- **In a design**, the agent can also add the image to the design's assets, so it can place it on an artboard. It follows your rule for adding images to designs.
 
-The run shows each image as a line with a small preview, such as **Generated hero.png · Undo**. Undo deletes the image, or brings back the version it replaced. In a shared chat, someone who can't open the folder the image is in sees the line hidden.
+The run shows each image as a line with a small preview, such as **Generated hero.png · Undo**, and its step names the file it saved and its type. Undo deletes the image, or brings back the version it replaced. In a shared chat, someone who can't open the folder the image is in sees the line hidden.
+
+If a run has read your own accounts, such as your mail, it asks you before it saves an image where others can see it, or adds one to a design others can open. The card says where. If the place the agent named turns out to be one it can't write, the image is kept in the run's own folder only when saving there wouldn't have asked you.
 
 ## Size and effort
 
@@ -37,11 +39,11 @@ Otterflo uses the best image model your workspace can use, the same way the run'
 - **On this server's included AI**, when the server's operator turned images on.
 - **On Otterflo Cloud's models**, through Otterflo Cloud.
 
-An image costs a few cents: at Google's prices about $0.03 at 1K, $0.05 at 2K and $0.11 at 4K, plus the words of the request. It counts against the run's budget and your monthly budgets, like the agent's own model calls, and **Usage** shows images on a line of their own. Before each image, Otterflo sets aside the most it could cost (about 50 cents) and gives the rest back once it's made, so a run that's nearly out of budget may not make one.
+An image costs a few cents: at Google's prices about $0.03 at 1K, $0.05 at 2K and $0.11 at 4K, plus the words of the request. It counts against the run's budget and your monthly budgets, like the agent's own model calls, and **Usage** shows images on a line of their own. Before each image, Otterflo sets aside the most it could cost (about 50 cents) and gives the rest back once it's made, so a run that's nearly out of budget may not make one. Through Otterflo Cloud, an image is charged what Otterflo Cloud charged for it, and when your plan has less left than an image could cost, the agent says so before anything is made.
 
 ## When it doesn't make one
 
-The image model turns down some requests, such as ones its safety rules block. The agent tells you why, and nothing is charged. If the model only answers in words, the agent says so and tries a different description if you ask.
+The image model turns down some requests, such as ones its safety rules block. The agent tells you why, and nothing is charged. If the model only answers in words, the agent says so and tries a different description if you ask. If Google refuses the key itself, the agent says only that, and never repeats Google's words, which can name the key.
 
 ## Turning it off
 

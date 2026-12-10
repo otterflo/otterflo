@@ -410,6 +410,32 @@ export class WorkspaceFiles {
     return this.storage.resolve(at).catch((error) => explain(error, at));
   }
 
+  /**
+   * Throws what writeFile would refuse at `path` before anything is written: a path outside a team
+   * folder, a team's own AGENTS.md, a memory file, a folder there, or a folder the caller can't
+   * reach (the nearest one that is there; writeFile makes the rest). generate_image checks its
+   * `saveTo` so, before it spends anything. The storage service still decides the write itself.
+   */
+  async checkWrite(path: string): Promise<void> {
+    const at = normalizePath(path);
+    if (depthOf(at) < 2) throw new ToolError('Write to a file inside a team folder, for example /General/notes.md.');
+    const teamFile = teamFileRefusal(at);
+    if (teamFile) throw new ToolError(teamFile);
+    await this.refuseMemoryFile(at);
+    const existing = await this.storage.resolve(at).catch((error) => explain(error, at));
+    if (existing) {
+      if (existing.kind === 'folder') throw new ToolError(`${existing.path} is a folder.`);
+      return;
+    }
+    for (let folder = splitPath(at).parent; depthOf(folder) >= 1; folder = splitPath(folder).parent) {
+      const node = await this.storage.resolve(folder).catch((error) => explain(error, folder));
+      if (!node) continue;
+      if (node.kind === 'file') throw new ToolError(`${node.path} is a file, not a folder.`);
+      return;
+    }
+    throw new ToolError(`There is no team folder "${pathSegments(at)[0]}". Use list_files with path "/" to see them.`);
+  }
+
   protected async file(path: string): Promise<StorageNode> {
     if (path === '/') throw new ToolError('Give the path of a file, for example /General/notes.md.');
     const node = await this.storage.resolve(path).catch((error) => explain(error, path));
@@ -546,6 +572,11 @@ export class ScopedWorkspaceFiles extends WorkspaceFiles {
   override async writeFile(input: WriteFileInput) {
     await this.inside(input.path, { kind: 'write', ...(input.baseVersion !== undefined ? { baseVersion: input.baseVersion } : {}) });
     return super.writeFile(input);
+  }
+
+  override async checkWrite(path: string) {
+    await this.inside(path, { kind: 'write' });
+    return super.checkWrite(path);
   }
 
   override async restoreVersion(input: { path: string; version: number }) {

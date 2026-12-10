@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolRuleValue } from '../../../tool-rules/entities/tool-rule.entity.js';
-import { type CallRules, offUnder, planLockedResult, RunToolGate } from '../tool-gate.js';
+import { type CallRules, composeCallRules, offUnder, planLockedResult, ruleOfCall, RunToolGate, stricterRule } from '../tool-gate.js';
 
 const WAITING = { content: [{ type: 'text' as const, text: 'waiting' }] };
 
@@ -190,5 +190,37 @@ describe("a run's gate while it plans first (contracts/agent-runs.md, \"Plan fir
     const { gate, held } = planning({ write_file: 'ask' }, false);
     expect(await gate.check('write_file', false, {})).toEqual(WAITING);
     expect(held).toEqual(['write_file']);
+  });
+});
+
+describe('rules made from more than one (contracts/model-routing.md, "Images")', () => {
+  it('takes the strictest: Off over Ask over Allowed', () => {
+    expect(stricterRule('allowed', 'allowed')).toBe('allowed');
+    expect(stricterRule('allowed', 'ask')).toBe('ask');
+    expect(stricterRule('ask', 'off')).toBe('off');
+    expect(stricterRule('off', 'allowed')).toBe('off');
+  });
+
+  it('tries per-call rules in turn, the first that rules a call winning', async () => {
+    const helpers: CallRules = async (tool) => (tool === 'start_helpers' ? { alwaysAsk: true } : null);
+    const images: CallRules = async (tool) => (tool === 'generate_image' ? { rule: 'ask' } : null);
+    const both = composeCallRules(null, helpers, undefined, images)!;
+    expect(await both('start_helpers', {}, {})).toEqual({ alwaysAsk: true });
+    expect(await both('generate_image', {}, {})).toEqual({ rule: 'ask' });
+    expect(await both('write_file', {}, {})).toBeNull();
+    expect(composeCallRules(null, undefined)).toBeUndefined();
+  });
+
+  it("rules a call as its gate would, without asking: a check's refusal, its rule, and a card already answered", () => {
+    const rules: Record<string, ToolRuleValue> = { design_add_asset: 'allowed' };
+    expect(ruleOfCall('design_add_asset', false, rules, null, false)).toEqual({ rule: 'allowed' });
+    expect(ruleOfCall('design_add_asset', false, { design_add_asset: 'off' }, null, false)).toEqual({ rule: 'off' });
+    // A run that read its person's own account asks before a write where others read...
+    expect(ruleOfCall('design_add_asset', false, rules, { alwaysAsk: true }, false)).toEqual({ rule: 'ask' });
+    // ...unless its person allowed this very call on a card that said so.
+    expect(ruleOfCall('design_add_asset', false, rules, { alwaysAsk: true }, true)).toEqual({ rule: 'allowed' });
+    // Off still holds.
+    expect(ruleOfCall('design_add_asset', false, { design_add_asset: 'off' }, { alwaysAsk: true }, true)).toEqual({ rule: 'off' });
+    expect(ruleOfCall('design_add_asset', false, rules, { refusal: { isError: true, content: [{ type: 'text', text: 'Not in your scope.' }] } }, true)).toEqual({ rule: 'off', refusal: 'Not in your scope.' });
   });
 });

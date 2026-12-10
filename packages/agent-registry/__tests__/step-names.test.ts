@@ -138,8 +138,15 @@ describe("design", () => {
 
 describe("images", () => {
   it("names generate_image as it works and what it saved, for any agent (contracts/model-routing.md, \"Images\")", () => {
-    expect(names(otterflo("generate_image", "Generate image", { input: { prompt: "An otter", saveTo: "/Marketing/hero.png" } }))).toEqual(["Generating an image", "Generated hero.png"]);
-    expect(stepName(otterflo("generate_image", "x", { input: { saveTo: "/Marketing/hero.png" } }))).toEqual(["Generated ", { text: "hero.png", path: "/Marketing/hero.png" }]);
+    // What it saved and its type, once its run said: never the saveTo it asked for.
+    const saved = { path: "/Marketing/hero 2.jpg", mediaType: "image/jpeg" };
+    expect(names(otterflo("generate_image", "Generate image", { input: { prompt: "An otter", saveTo: "/Marketing/hero.png" }, saved }))).toEqual(["Generating an image", "Generated hero 2.jpg (JPEG)"]);
+    expect(stepName(otterflo("generate_image", "x", { input: { saveTo: "/Marketing/hero.png" }, saved: { path: "/Marketing/hero.png", mediaType: "image/png" } }))).toEqual([
+      "Generated ",
+      { text: "hero.png", path: "/Marketing/hero.png" },
+      " (PNG)",
+    ]);
+    expect(names(otterflo("generate_image", "x", { input: { prompt: "An otter", saveTo: "/Marketing/hero.png" } }))).toEqual(["Generating an image", "Generated an image"]);
     expect(names(otterflo("generate_image", "x", { input: { prompt: "An otter" } }))).toEqual(["Generating an image", "Generated an image"]);
     expect(names(agent("mcp__otterflo__generate_image", "Generate an image", { input: { prompt: "x" } }))).toEqual(["Generating an image", "Generated an image"]);
     expect(many(otterflo("generate_image", "x"), 3)).toBe("Generated 3 images");

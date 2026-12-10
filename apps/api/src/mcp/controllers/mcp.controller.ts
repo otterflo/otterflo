@@ -67,7 +67,7 @@ import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
 import { normalizePath, ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
-import { type CallRule, type CallRules, offResult, offUnder, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
+import { type CallRule, type CallRules, composeCallRules, offResult, offUnder, ruleOfCall, RunToolGate, stricterRule, type ToolGate } from '../lib/tool-gate.js';
 import { approvalTitle } from '../lib/approval-text.js';
 import { ownAccountSentence, sharedWriteDetails, sharedWriteOf } from '../../sharing/lib/shared-writes.js';
 import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
@@ -364,7 +364,12 @@ export class McpController {
     const plan = once(async () => (run ? this.standingLeads.planOf(await run()) : null));
     // A local session (a connection or a key, outside any run) follows its person's rules too.
     const era = clientEra(req, body);
-    const local = !run && usesTools(body) ? await this.localFor(actor, agent, era, meta, hangUp.signal, helperCaller ? this.helperTools.callRules(helperCaller) : undefined) : null;
+    // generate_image over a file that's there follows the stricter of its own rule and write_file's (contracts/model-routing.md, "Images").
+    const imageRules: CallRules = async (tool, args, rules) => (tool === 'generate_image' ? this.imageOverwriteRule(() => this.files(actor, agent, team, run), args, rules) : null);
+    const local =
+      !run && usesTools(body)
+        ? await this.localFor(actor, agent, era, meta, hangUp.signal, composeCallRules(helperCaller ? this.helperTools.callRules(helperCaller) : null, imageRules))
+        : null;
     // A local session's wait_for_helpers holds as check_approval does: the shorter of 540 seconds and its client's tool timeout less 10.
     const waitSeconds = localHoldSeconds(actor.connection ? actor.connection.agent.id : null, !actor.connection, WAIT_HOLD_SECONDS);
     // Calls of this request its person allowed on their cards, by their arguments: a plan helper's start needs its person's own yes.
@@ -372,12 +377,9 @@ export class McpController {
     const helpers: HelperToolset | undefined = helperCaller
       ? ((await this.helperTools.for(helperCaller, { holdSeconds: waitSeconds, signal: hangUp.signal, answeredFor: (args) => answered.get(args) ?? null })) ?? undefined)
       : undefined;
-    const gate =
-      run && usesTools(body)
-        ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan, run), (_tool, args, by) =>
-            answered.set(args, by),
-          )
-        : (local?.gate ?? undefined);
+    // A run's per-call rules: its gate's, and generate_image's design step's (it adds to a design as design_add_asset would).
+    const runRules = run && usesTools(body) ? this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan, run, imageRules) : null;
+    const gate = run && runRules ? await this.gateFor(await run(), hangUp.signal, runRules, (_tool, args, by) => answered.set(args, by)) : (local?.gate ?? undefined);
     // Decision cards, for runs that work for their person in a conversation: never a fix run, nor one kept to one folder.
     const asks = run && usesTools(body) ? ((record: Run) => record.kind !== 'fix' && !record.writeScope)(await run()) : false;
     // An Off tool isn't listed; a call to one anyway gets a plain answer.
@@ -576,10 +578,19 @@ export class McpController {
               files: once(() => this.files(actor, agent, team, run, links, plan)),
               design: {
                 open: designOpen,
-                // design_add_asset's own rule decides whether the image goes into the design too.
-                rule: async () =>
-                  run ? ruleForTool('design_add_asset', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('design_add_asset', local.rules, false) : 'allowed',
+                // design_add_asset's rule, through the run's per-call checks as its gate makes them, decides whether the image goes
+                // into the design too. A card its person answered for this call already named the design (approval-text.ts) and
+                // said who'd see it (shared-writes.ts): it isn't asked again.
+                rule: async (path, call) => {
+                  if (run && runRules) {
+                    const rules = await this.runCache.rulesFor(await run());
+                    return ruleOfCall('design_add_asset', false, rules, await runRules('design_add_asset', { path }, rules), answered.has(call));
+                  }
+                  return { rule: local ? ruleForTool('design_add_asset', local.rules, false) : 'allowed' };
+                },
               },
+              // An image saveTo couldn't take is kept in the run's own place only when saving there wouldn't ask first.
+              ...(run ? { ownAsks: async () => (await this.ownAccountWrite(await run(), 'generate_image', {}))?.details ?? null } : {}),
               ...(run ? { notice: (notice: ActionDone) => void run().then((record) => this.runCache.actionDone(record.id, notice)) } : {}),
               signal: hangUp.signal,
             })
@@ -743,7 +754,7 @@ export class McpController {
    * without asking unless it is Off, in a chat that isn't shared (contracts/agent-swarms.md,
    * "Approvals", "Asking the person", "A lead that stays").
    */
-  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>): CallRules {
+  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>, imageRules?: CallRules): CallRules {
     return async (tool, args, rules): Promise<CallRule | null> => {
       if (tool === 'ask_to_merge') return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
       // Its own chat's plan file only (keyed by the chat's id), and only for that chat's lead while the chat isn't shared;
@@ -754,13 +765,26 @@ export class McpController {
           return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
         }
       }
-      const helper = helperRules ? await helperRules(tool, args, rules) : null;
+      const helper = (helperRules ? await helperRules(tool, args, rules) : null) ?? (imageRules ? await imageRules(tool, args, rules) : null);
       if (helper?.refusal) return helper;
       const own = await this.ownAccountWrite(await run(), tool, args);
       if (!own) return helper;
       // It asks, whatever its rule (Off still holds), with a card that says why; a helper start keeps its own card's parts.
       return { ...helper, alwaysAsk: true, card: helper?.card ? { ...helper.card, details: own.details } : own };
     };
+  }
+
+  /**
+   * generate_image saving over a file that's there makes a new version of someone's file: it follows the
+   * stricter of its own rule and write_file's. Null when saveTo names no file that is there (a path the caller
+   * can't read writes nothing: the tool refuses it).
+   */
+  private async imageOverwriteRule(files: () => Promise<WorkspaceFiles>, args: Record<string, unknown>, rules: Record<string, ToolRuleValue>): Promise<CallRule | null> {
+    const saveTo = typeof args.saveTo === 'string' && args.saveTo.trim() ? args.saveTo.trim() : null;
+    if (!saveTo) return null;
+    const node = await (await files()).nodeAt(saveTo).catch(() => null);
+    if (node?.kind !== 'file') return null;
+    return { rule: stricterRule(ruleForTool('generate_image', rules, false), ruleForTool('write_file', rules, false)) };
   }
 
   /**

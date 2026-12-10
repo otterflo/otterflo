@@ -83,4 +83,28 @@ describe('writes where others read, once a run used its person’s own account',
     expect(sharedWriteOf('generate_image', { prompt: 'x' }, sharedChat)).toBe("Saving an image in this chat's files would show it to the people who read the chat.");
     expect(sharedWriteOf('generate_image', { prompt: 'x' }, taskRun)).toBe("Saving an image in the task's folder would show it to everyone who can open it.");
   });
+
+  it('asks before an image goes into a design others read, wherever the image itself is saved', () => {
+    // Saved in Sam's Private, added to a design in Marketing: the design is where others read it.
+    expect(sharedWriteOf('generate_image', { prompt: 'x', saveTo: '/Private/cover.png', designId: '/Marketing/Spring launch/Social posts' }, privateChat)).toBe(
+      'Adding it to /Marketing/Spring launch/Social posts would show it to everyone who can open Marketing.',
+    );
+    expect(sharedWriteOf('generate_image', { prompt: 'x', designId: '/Marketing/Spring launch/Social posts' }, privateChat)).toBe(
+      'Adding it to /Marketing/Spring launch/Social posts would show it to everyone who can open Marketing.',
+    );
+    // Both: each, in one card.
+    expect(sharedWriteOf('generate_image', { prompt: 'x', designId: '/Marketing/Social posts' }, taskRun)).toBe(
+      "Saving an image in the task's folder would show it to everyone who can open it. Adding it to /Marketing/Social posts would show it to everyone who can open Marketing.",
+    );
+    // A design named by its id: where it is isn't known, so it counts as where others read.
+    expect(sharedWriteOf('generate_image', { prompt: 'x', saveTo: '/Private/cover.png', designId: '4f0e2a77-1b2c-4d3e-8f90-123456789abc' }, privateChat)).toBe(
+      'Adding it to a design would show it to everyone who can open the design.',
+    );
+    // A design in Sam's own Private stays his.
+    expect(sharedWriteOf('generate_image', { prompt: 'x', saveTo: '/Private/cover.png', designId: '/Private/Moodboard' }, privateChat)).toBeNull();
+    // design_add_asset on the same design asks the same way.
+    expect(sharedWriteOf('design_add_asset', { path: '/Marketing/Spring launch/Social posts' }, privateChat)).toBe(
+      'Saving /Marketing/Spring launch/Social posts would show it to everyone who can open Marketing.',
+    );
+  });
 });

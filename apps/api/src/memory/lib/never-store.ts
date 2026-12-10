@@ -140,6 +140,20 @@ function credentialWithValue(text: string): boolean {
   return false;
 }
 
+/**
+ * `text` with every key-shaped run (KEY_SHAPES: API keys, tokens, private keys, JWTs, a URL's
+ * password) and each of `known` (the exact keys in use) replaced by `[redacted]`: for a provider's
+ * error before an agent sees it (generate_image, contracts/model-routing.md, "Images").
+ */
+export function redactSecrets(text: string, known: ReadonlyArray<string | null | undefined> = []): string {
+  let out = text;
+  for (const secret of known) {
+    if (secret && secret.length >= MIN_SECRET_CHARS) out = out.split(secret).join('[redacted]');
+  }
+  for (const shape of KEY_SHAPES) out = out.replace(new RegExp(shape.source, `${shape.flags.replace('g', '')}g`), '[redacted]');
+  return out;
+}
+
 /** The backstop for what Otterflo learns on its own: health, money and HR details about people. */
 const CATEGORIES =
   /\b(?:diagnos\w*|pregnan\w*|salary|salaries|fired|laid off|performance reviews?|performance improvement plan|disciplinary|disabilit(?:y|ies)|disabled|religion|religious|immigration status|visa status|criminal records?|union membership|sexual orientation|mental health|health condition|therap(?:y|ist)|sick leave|medical leave|divorce)\b/i;

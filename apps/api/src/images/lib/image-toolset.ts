@@ -14,7 +14,20 @@ import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.j
 import { imageCharge, type ImageLimits, type ImageUsage, imageWorstCase } from './image-cost.js';
 import { extensionOf, freeName, generatedImageName, imageKind, type ImageKind, MEDIA_TYPES, pngSize } from './image-files.js';
 import { type AspectRatio, type ImageRates, type ImageSize, sizeForEffort, thinkingForEffort } from './image-models.js';
-import { describeImageRefusal, firstLine, type ImageRefusal, imageRequest, readImageAnswer, type ReferenceImage } from './interactions.js';
+import {
+  type ChargeReport,
+  chargeReportOf,
+  describeImageRefusal,
+  EDGE_FAILURES,
+  firstLine,
+  type ImageRefusal,
+  imageRequest,
+  KEEPALIVE_HEADER,
+  readImageAnswer,
+  readKeptAlive,
+  redactProviderText,
+  type ReferenceImage,
+} from './interactions.js';
 
 /** generate_image's arguments, as the MCP tool takes them. */
 export interface GenerateImageInput {
@@ -41,6 +54,8 @@ export const SHOWN_IMAGE_SIDE = 8000;
 export const IMAGE_TIMEOUT_MS = 300_000;
 /** The most an answer may be: a 4K PNG in base64, with room. */
 export const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
+/** A kept-alive answer's newlines and envelope around its body. */
+const ENVELOPE_BYTES = 1024 * 1024;
 
 /** One image model a call may go to, with the prices it is counted at (the cloud's, through the cloud). */
 export interface ImageCandidate {
@@ -67,6 +82,8 @@ export interface ImageRoute {
 export interface ImageWriter {
   nodeAt(path: string): Promise<{ id: string; kind: 'file' | 'folder'; version?: number | null } | null>;
   writeFile(input: { path: string; content: Uint8Array; mediaType: string }): Promise<{ path: string; version: number; size: number | null; created: boolean; url?: string }>;
+  /** Throws what a write at `path` would refuse, before anything is spent (WorkspaceFiles.checkWrite). */
+  checkWrite?(path: string): Promise<void>;
 }
 
 /** The caller's files: references read with its access, and where images go. */
@@ -79,6 +96,12 @@ export interface ImagePlaces {
    * own files. Null for a caller outside a run: it names a place.
    */
   own: (() => Promise<{ folder: string; writer: ImageWriter; chatFiles: boolean }>) | null;
+  /**
+   * Why saving in the run's own place would ask first (a run that read its person's own account,
+   * whose own place others read: sharing/lib/shared-writes.ts), or null. An image `saveTo` couldn't
+   * take is never kept there then: nobody was asked.
+   */
+  ownAsks?: () => Promise<string | null>;
 }
 
 /** The money: the call's worst case held from every budget that charges it, then settled once. */
@@ -95,8 +118,12 @@ export interface ImageHold {
 export interface ImageDesign {
   /** The design's path, from its path or its id; throws when there is none. */
   pathOf(designId: string): Promise<string>;
-  /** design_add_asset's rule for this caller now: only Allowed adds it here. */
-  rule(): Promise<ToolRuleValue>;
+  /**
+   * design_add_asset's rule for adding to the design at `path` now, through the caller's per-call
+   * checks as its gate makes them (`call`: this call's arguments, for a card its person answered):
+   * only Allowed adds it here. `refusal`: a check's own words.
+   */
+  rule(path: string, call: GenerateImageInput): Promise<{ rule: ToolRuleValue; refusal?: string }>;
   addAsset(input: { path: string; name: string; from: string }): Promise<{ src: string; name: string }>;
 }
 
@@ -130,8 +157,11 @@ export interface ImageToolset {
 /** One try on one model: an image, a refusal, or a failure, and what it is charged. */
 type Attempt =
   | { kind: 'image'; bytes: Buffer; imageKind: ImageKind; usage: ImageUsage | null; chargeCents: number; costCents: number | null }
-  | { kind: 'refused'; refusal: ImageRefusal; chargeCents: 0 }
+  | { kind: 'refused'; refusal: ImageRefusal; chargeCents: number; costCents: number | null }
   | { kind: 'failed'; message: string; chargeCents: number; costCents: number | null; usage: ImageUsage | null; canceled?: boolean };
+
+/** A charge as Otterflo Cloud's gateway reported it. */
+const reported = (report: ChargeReport) => ({ chargeCents: report.cents, costCents: report.kind === 'used' ? report.cents : null });
 
 const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });
 const cents = (value: number) => Math.round(value * 100) / 100;
@@ -151,8 +181,12 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
   const now = () => options.now?.() ?? new Date();
 
   /** One call to one model: its answer read, what it made, and what it is charged. */
-  async function attempt(route: ImageRoute, candidate: ImageCandidate, target: { baseUrl: string; apiKey: string | null }, call: Parameters<typeof imageRequest>[1], worstCents: number): Promise<Attempt> {
+  async function attempt(id: string, route: ImageRoute, candidate: ImageCandidate, target: { baseUrl: string; apiKey: string | null }, call: Parameters<typeof imageRequest>[1], worstCents: number): Promise<Attempt> {
     const request = imageRequest({ model: candidate.model.id, baseUrl: target.baseUrl, apiKey: target.apiKey }, call);
+    // Through the cloud, the gateway keeps the call alive past the edge's 100 seconds and says what it charged.
+    const headers = route.throughCloud ? { ...request.headers, [KEEPALIVE_HEADER]: '1' } : request.headers;
+    // Any key in a provider's words, the one in use first, never reaches the agent.
+    const clean = (text: string) => redactProviderText(text, [target.apiKey]);
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -166,36 +200,60 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       return { kind: 'failed', message: 'The call stopped: the agent hung up.', chargeCents: 0, costCents: null, usage: null, canceled: true };
     }
     options.signal?.addEventListener('abort', hangUp, { once: true });
-    const charged = (usage: ImageUsage | null) => imageCharge(candidate.rates, { sent: true, refused: false, usage, worstCents });
+    // What the gateway said it charged, once its answer said it.
+    let report: ChargeReport | null = null;
     try {
-      const response = await post(request.url, request.headers, request.body, { signal: controller.signal, allowPrivate: route.allowPrivate, headersTimeoutMs: IMAGE_TIMEOUT_MS });
-      if (response.status < 200 || response.status >= 300) {
-        return { kind: 'refused', refusal: describeImageRefusal(route.label, candidate.model.id, response.status, await response.text()), chargeCents: 0 };
+      const response = await post(request.url, headers, request.body, { signal: controller.signal, allowPrivate: route.allowPrivate, headersTimeoutMs: IMAGE_TIMEOUT_MS });
+      let status = response.status;
+      let body: unknown;
+      report = route.throughCloud ? chargeReportOf(response.headers) : null;
+      if (route.throughCloud && status === 200 && response.headers?.[KEEPALIVE_HEADER] === '1') {
+        // Newlines while Google worked, then the envelope: Google's status and body, and the gateway's charge.
+        const kept = readKeptAlive(await readAll(response, MAX_ANSWER_BYTES + ENVELOPE_BYTES));
+        status = kept.status;
+        report = kept.charged;
+        body = kept.body;
+      } else {
+        body = status < 200 || status >= 300 ? await response.text() : (JSON.parse(await readAll(response, MAX_ANSWER_BYTES)) as unknown);
       }
-      const answer = readImageAnswer(JSON.parse(await readAll(response, MAX_ANSWER_BYTES)) as unknown);
+      if (status < 200 || status >= 300) {
+        // Refused: nothing, unless the gateway charged it; through the cloud with no word of it, an edge's failure (502,
+        // 52x) may have cut a call Google finishes, so it counts at its worst case, as the gateway counts it.
+        const charge = report ? reported(report) : route.throughCloud && EDGE_FAILURES.has(status) ? { chargeCents: worstCents, costCents: null } : { chargeCents: 0, costCents: null };
+        return { kind: 'refused', refusal: describeImageRefusal(route.label, candidate.model.id, status, body, [target.apiKey]), ...charge };
+      }
+      const answer = readImageAnswer(body);
+      const charged = report ? reported(report) : imageCharge(candidate.rates, { sent: true, refused: false, usage: answer.usage, worstCents });
+      // Without its usage a call costs its worst case, many times an image's price: said in the log, so a field Google
+      // renames shows up before every bill does. Never the prompt.
+      if (!answer.usage && (!report || report.kind === 'worst')) {
+        options.onProblem?.(`Image ${id}: ${candidate.model.id}'s answer had no usage, so it is charged its worst case ($${(charged.chargeCents / 100).toFixed(2)}).`);
+      }
       const image = answer.images.at(-1);
       if (!image) {
-        const said = answer.text ? `: "${firstLine(answer.text, 200)}"` : '.';
-        return { kind: 'failed', message: `The model answered without an image${said} Describe the image another way and try again.`, ...charged(answer.usage), usage: answer.usage };
+        const said = answer.text ? `: "${clean(firstLine(answer.text, 200))}"` : '.';
+        return { kind: 'failed', message: `The model answered without an image${said} Describe the image another way and try again.`, ...charged, usage: answer.usage };
       }
       const bytes = Buffer.from(image.data, 'base64');
       const kind = imageKind(bytes);
-      if (!kind) return { kind: 'failed', message: "The model's answer held no image Otterflo can read. Try again.", ...charged(answer.usage), usage: answer.usage };
-      return { kind: 'image', bytes, imageKind: kind, usage: answer.usage, ...charged(answer.usage) };
+      if (!kind) return { kind: 'failed', message: "The model's answer held no image Otterflo can read. Try again.", ...charged, usage: answer.usage };
+      return { kind: 'image', bytes, imageKind: kind, usage: answer.usage, ...charged };
     } catch (error) {
       // Never connected: Google never saw it, so it costs nothing.
       if (error instanceof ModelHttpError && !error.sent) {
         const message = error.code === 'private_address' ? error.message : `${route.label} can't be reached right now. Try again in a few minutes.`;
         return { kind: 'failed', message, chargeCents: 0, costCents: null, usage: null };
       }
-      // It went out: Google finishes a call that isn't streamed, so it counts at its worst case.
+      // It went out: Google finishes a call that isn't streamed, so it counts at its worst case, unless the gateway said
+      // what it charged before its answer couldn't be read.
       const canceled = !!options.signal?.aborted && !timedOut;
       const message = canceled
         ? 'The call stopped: the agent hung up.'
         : timedOut
           ? 'The image took too long to make. Try a smaller size, or try again.'
-          : `${route.label}'s answer couldn't be read${error instanceof Error && error.message ? ` (${firstLine(error.message, 120)})` : ''}. Try again.`;
-      return { kind: 'failed', message, chargeCents: worstCents, costCents: null, usage: null, canceled };
+          : `${route.label}'s answer couldn't be read${error instanceof Error && error.message ? ` (${clean(firstLine(error.message, 120))})` : ''}. Try again.`;
+      const charge = report ? reported(report) : { chargeCents: worstCents, costCents: null };
+      return { kind: 'failed', message, ...charge, usage: null, canceled };
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', hangUp);
@@ -218,7 +276,23 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
     return references;
   }
 
-  /** Saves the image: at `saveTo`, else under a new name in the run's own place; at the run's place when `saveTo` is refused. */
+  /** `path`, or "name 2.jpg"… when a file is there: for a path the call's rules weren't checked for. */
+  async function freePath(writer: ImageWriter, path: string): Promise<string> {
+    const { parent, name } = splitPath(path);
+    const taken: string[] = [];
+    let candidate = name;
+    while (await writer.nodeAt(`${parent === '/' ? '' : parent}/${candidate}`)) {
+      taken.push(candidate);
+      if (taken.length > 50) throw new ToolError(`${parent} has too many files named like ${name}.`);
+      candidate = freeName(name, taken);
+    }
+    return `${parent === '/' ? '' : parent}/${candidate}`;
+  }
+
+  /**
+   * Saves the image: at `saveTo`, else under a new name in the run's own place; at the run's place
+   * when `saveTo` is refused, unless saving there would ask first (ImagePlaces.ownAsks).
+   */
   async function save(bytes: Buffer, kind: ImageKind, saveTo: string | null, at: Date) {
     const mediaType = MEDIA_TYPES[kind];
     const ownPlace = async () => {
@@ -241,13 +315,17 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       return { ...saved, nodeId: node?.id ?? null, before: before?.version ?? null, chatFiles: target.chatFiles };
     };
     if (!saveTo) return { ...(await write(await ownPlace())), note: null as string | null };
-    // The model made a JPEG or WebP though a PNG was asked: saved under its own extension beside the path given.
-    const path = kind === 'png' ? saveTo : saveTo.replace(/\.png$/i, `.${extensionOf(kind)}`);
+    // The model made a JPEG or WebP though a PNG was asked: saved under its own extension beside the path given, never over
+    // a file there (the call's rules were checked for saveTo, not for it).
+    const path = kind === 'png' ? saveTo : await freePath(options.places.named, saveTo.replace(/\.png$/i, `.${extensionOf(kind)}`));
     try {
       return { ...(await write({ path, writer: options.places.named, chatFiles: false })), note: path === saveTo ? null : `The model made a ${kind.toUpperCase()}, so it was saved as ${splitPath(path).name}.` };
     } catch (error) {
-      // The image is made and paid for: kept at the run's own place rather than lost, when there is one.
+      // The image is made and paid for: kept at the run's own place rather than lost, when there is one, and only when saving
+      // there wouldn't have asked first: nobody was asked about it.
       if (!(error instanceof ToolError) || !options.places.own) throw error;
+      const asks = (await options.places.ownAsks?.()) ?? null;
+      if (asks) throw new ToolError(`It couldn't be saved at ${path} (${error.message}), and it wasn't kept in the run's own place either, since that asks first: ${asks}`);
       const saved = await write(await ownPlace());
       return { ...saved, note: `It couldn't be saved at ${path} (${error.message}), so it was saved at ${saved.path} instead.` };
     }
@@ -274,8 +352,9 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       const effort = await options.effort();
       const size = input.size ?? sizeForEffort(effort);
       const references = await readReferences(referencePaths);
-      // Found before anything is spent: a design that isn't there costs nothing.
+      // Found before anything is spent: a design that isn't there, or a place the caller can't write, costs nothing.
       const designPath = designId ? await options.design!.pathOf(designId) : null;
+      if (saveTo) await options.places.named.checkWrite?.(saveTo);
 
       const call = { prompt, references, size, aspect: input.aspect ?? null, thinking: thinkingForEffort(effort, route.throughCloud) };
       const promptBytes = Buffer.byteLength(prompt, 'utf8');
@@ -307,7 +386,7 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
         const target = await route.open({ id, models: route.candidates.map((candidate) => candidate.model.id), worstCents });
         try {
           for (const [index, candidate] of route.candidates.entries()) {
-            const tried = await attempt(route, candidate, target, call, worsts[index]!);
+            const tried = await attempt(id, route, candidate, target, call, worsts[index]!);
             chargeCents += tried.chargeCents;
             if (tried.chargeCents > 0) charged = candidate.model;
             if (tried.kind === 'image') {
@@ -318,8 +397,10 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
               break;
             }
             if (tried.kind === 'refused') {
-              // Overloaded or not served: the next model, once, under the same hold.
-              if (tried.refusal.kind === 'busy' && index < route.candidates.length - 1) continue;
+              // Overloaded or not served, and charged nothing: the next model, once, under the same hold. One charged (an
+              // edge cut a call Google may finish) isn't tried again on another.
+              if (tried.refusal.kind === 'busy' && tried.chargeCents === 0 && index < route.candidates.length - 1) continue;
+              if (tried.chargeCents > 0) costCents = costCents === null || tried.costCents === null ? null : costCents + tried.costCents;
               failure = tried.refusal.message;
               break;
             }
@@ -364,9 +445,11 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       let designAsset: { src: string; name: string } | null = null;
       let designNote: string | null = null;
       if (designPath) {
-        const rule = await options.design!.rule();
-        if (rule !== 'allowed') {
-          designNote = `Not added to ${designPath}: adding assets to designs ${rule === 'ask' ? 'asks first' : 'is off'} here. Add it with design_add_asset, from ${saved.path}.`;
+        const ruled = await options.design!.rule(designPath, input);
+        if (ruled.rule !== 'allowed') {
+          designNote = ruled.refusal
+            ? `Not added to ${designPath}: ${ruled.refusal}`
+            : `Not added to ${designPath}: adding an image there ${ruled.rule === 'ask' ? 'asks first' : 'is off'} here. Add it with design_add_asset, from ${saved.path}.`;
         } else {
           try {
             designAsset = await options.design!.addAsset({ path: designPath, name: splitPath(saved.path).name, from: saved.path });

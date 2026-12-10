@@ -237,4 +237,22 @@ describe('writes where others read, after a run used its person’s own account 
     expect((await t.db.query(`SELECT 1 FROM tool_rules WHERE tool = 'save_shared'`)).rowCount).toBe(0);
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
   });
+
+  it('asks Sam before his run, which read his own Notion, adds an image to a design in Sales, even saving the image in his Private', async () => {
+    // generate_image is listed while the workspace has a Google key of its own. Nothing here reaches Google: Sam denies the card,
+    // and the call never runs.
+    await alex.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'anthropic', apiKey: 'sk-ant-test-0123456789' }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'google', apiKey: 'test-google-key-ownwrites-0001' }).expect(201);
+    const { runId, client } = await taskRun(sam, 'A cover for the pitch deck');
+    await readsOwnNotion(client);
+    const held = tool(client, 'generate_image', { prompt: 'A cover for the pitch deck', saveTo: '/Private/cover.png', designId: '/Sales/Decks/Pitch' });
+    const card = await pendingCard(runId);
+    expect(card).toMatchObject({ tool: 'generate_image', title: 'Make an image: cover.png' });
+    expect(card.details).toBe("This run read Sam Taylor's own Notion (sam@acme.example). Adding it to /Sales/Decks/Pitch would show it to everyone who can open Sales.");
+    await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
+    expect((await held).result.isError).toBe(true);
+    // Nothing was held or sent: the call never ran.
+    expect((await t.db.query(`SELECT 1 FROM image_generations WHERE run_id = $1`, [runId])).rowCount).toBe(0);
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
+  });
 });
