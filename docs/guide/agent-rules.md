@@ -25,6 +25,8 @@ Turn on **Plan first** to see what an agent means to do before it changes anythi
 
 Only the person the run works for answers a plan. Everyone else, in a shared chat for instance, sees it and whom it waits for. A plan nobody answers within a few minutes stays the agent's answer, with nothing changed: reply in the chat to go on.
 
+A run keeps planning wherever it goes on before its plan is approved: when you answer a question it asked, when someone allows it past a budget, and when it moves to another place.
+
 Turn it on with **Plan first** next to the agent menu in the chat's message box, under Approvals in "Start with an agent" for a task, or in a routine's editor, under Mode. It works on Otterflo's own runners and on your team's runners, not yet for runs on your own computer, server or cloud machine.
 
 ## What runs in Auto, and what still asks
