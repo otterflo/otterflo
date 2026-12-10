@@ -11,7 +11,7 @@ import { TINY_PNG } from './fixtures.js';
 
 // A fake Google image provider: it answers the calls it is given, and keeps what it was sent. No
 // real provider is ever called.
-type Answer = { status: number; body: unknown } | Error;
+type Answer = { status: number; body: unknown; headers?: Record<string, string> } | Error;
 function fakeProvider(answers: Answer[]) {
   const calls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
   const post: typeof postStream = async (url, headers, body) => {
@@ -22,6 +22,7 @@ function fakeProvider(answers: Answer[]) {
     const text = typeof next.body === 'string' ? next.body : JSON.stringify(next.body);
     return {
       status: next.status,
+      ...(next.headers ? { headers: next.headers } : {}),
       chunks: (async function* () {
         yield text;
       })(),
@@ -30,6 +31,13 @@ function fakeProvider(answers: Answer[]) {
   };
   return { post, calls };
 }
+
+/** Otterflo Cloud's kept-alive answer: newlines while Google worked, then the envelope. */
+const keptAlive = (status: number, body: unknown, charged: 'none' | 'used' | 'worst', micros: number) => ({
+  status: 200,
+  headers: { 'x-otterflo-keepalive': '1', 'content-type': 'application/json' },
+  body: `\n\n\n${JSON.stringify({ status, charged, chargedMicros: micros, body })}`,
+});
 
 /** A made image, as Google answers it: some words, the image, and what it used. */
 const made = (data = TINY_PNG.toString('base64')) => ({
@@ -131,6 +139,7 @@ function setup(options: Setup) {
     own: options.own === false ? null : async () => ({ folder: '/Marketing/Projects/Spring launch', writer: memory.writer, chatFiles: false }),
     ...(options.ownAsks ? { ownAsks: async () => options.ownAsks! } : {}),
   };
+  const problems: string[] = [];
   const toolset = createImageToolset({
     route: async () => route,
     effort: async () => options.effort ?? 'medium',
@@ -148,9 +157,10 @@ function setup(options: Setup) {
     newId: () => '11111111-2222-4333-8444-555555555555',
     now: () => new Date('2026-12-09T18:42:07.000Z'),
     post: provider.post,
+    onProblem: (message) => void problems.push(message),
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  return { toolset, provider, memory, holds, settles, notices, opened, released: () => released };
+  return { toolset, provider, memory, holds, settles, notices, opened, problems, released: () => released };
 }
 
 const answerOf = (result: CallToolResult) => JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown>;
@@ -391,6 +401,74 @@ describe('generate_image (contracts/model-routing.md, "Images")', () => {
     expect(answer.path).toBe('/Marketing/hero 2.jpg');
     expect(answer.note).toBe('The model made a JPEG, so it was saved as hero 2.jpg.');
     expect(t.memory.files.get('/Marketing/hero.jpg')?.bytes.toString()).toBe('someone else');
+  });
+
+  it("never passes a key on in Google's words: fixed words for a refused key, and every key taken out of the rest", async () => {
+    const key = 'AIzaSyA-1234567890abcdefghijklmnopqrs';
+    const suspended = setup({ answers: [refused(403, 'PERMISSION_DENIED', `Consumer 'api_key:${key}' has been suspended.`)] });
+    const error = await suspended.toolset.generate({ prompt: 'x' }).catch((e: unknown) => e as Error);
+    expect(error.message).toBe('Google refused the key this workspace uses for images. An owner or admin can check it in Settings › Models.');
+    // Any other error: key-shaped text, the key in use and project numbers come out.
+    const other = setup({ answers: [refused(400, 'invalid_argument', `Key test-google-key or ${key} isn't valid for project 123456789012.`)] });
+    await expect(other.toolset.generate({ prompt: 'x' })).rejects.toThrow("The call to Google failed: Key [redacted] or [redacted] isn't valid for project [redacted].");
+    const cut = setup({ answers: [new ModelHttpError('unreachable', 'reset while sending test-google-key', true)] });
+    const failed = await cut.toolset.generate({ prompt: 'x' }).catch((e: unknown) => e as Error);
+    expect(failed.message).not.toContain('test-google-key');
+    expect(failed.message).toContain('[redacted]');
+  });
+
+  it("charges what Otterflo Cloud's gateway says it charged, and keeps the call alive past the edge", async () => {
+    // Its answer's headers: what it charged, in micro-dollars.
+    const plain = setup({ answers: [{ ...made(), headers: { 'x-otterflo-charged': 'used', 'x-otterflo-charged-micros': '40000' } }], throughCloud: true });
+    await plain.toolset.generate({ prompt: 'x' });
+    expect(plain.provider.calls[0]!.headers['x-otterflo-keepalive']).toBe('1');
+    expect(plain.settles[0]).toMatchObject({ status: 'finished', chargeCents: 4, costCents: 4 });
+
+    // A kept-alive answer: newlines while Google worked, then the envelope.
+    const kept = setup({ answers: [keptAlive(200, made().body, 'used', 41_000)], throughCloud: true });
+    const answer = answerOf(await kept.toolset.generate({ prompt: 'x', saveTo: '/Marketing/hero.png' }));
+    expect(answer).toMatchObject({ path: '/Marketing/hero.png', costCents: 4.1 });
+    expect(kept.settles[0]).toMatchObject({ status: 'finished', chargeCents: 4.1 });
+
+    // Google's refusal in the envelope: its words, nothing charged.
+    const blocked = setup({ answers: [keptAlive(400, { error: { code: 'image_safety', message: 'Blocked.' } }, 'none', 0)], throughCloud: true });
+    await expect(blocked.toolset.generate({ prompt: 'x' })).rejects.toThrow('Otterflo Cloud declined to make this image: Blocked.');
+    expect(blocked.settles[0]).toMatchObject({ status: 'failed', chargeCents: 0 });
+
+    // The gateway charged a call Google never finished reading: its worst case, as it said.
+    const worst = setup({ answers: [keptAlive(502, { error: { code: 'api_error', message: "Google's answer couldn't be passed on." } }, 'worst', 516_700)], throughCloud: true });
+    await expect(worst.toolset.generate({ prompt: 'x' })).rejects.toThrow();
+    expect(worst.settles[0]!.chargeCents).toBeCloseTo(51.67, 6);
+    expect(worst.provider.calls).toHaveLength(1);
+
+    // Google directly: no keep-alive asked.
+    const direct = setup({ answers: [made()] });
+    await direct.toolset.generate({ prompt: 'x' });
+    expect(direct.provider.calls[0]!.headers['x-otterflo-keepalive']).toBeUndefined();
+  });
+
+  it("charges the worst case for an edge's failure through the cloud with no word of the charge, and tries no other model", async () => {
+    for (const status of [502, 524]) {
+      const t = setup({ answers: [refused(status, 'edge', 'A timeout occurred.'), made()], throughCloud: true });
+      await expect(t.toolset.generate({ prompt: 'x' })).rejects.toThrow(`Otterflo Cloud couldn't make the image now (${status})`);
+      expect(t.provider.calls).toHaveLength(1);
+      expect(t.settles).toEqual([expect.objectContaining({ status: 'failed', chargeCents: nb3Worst('1K', 1), costCents: null, model: expect.objectContaining({ id: 'gemini-nano-banana-3' }) })]);
+    }
+    // Google's own 503, said by the gateway as charging nothing: the next model.
+    const busy = setup({ answers: [{ ...refused(503, 'unavailable', 'Overloaded.'), headers: { 'x-otterflo-charged': 'none', 'x-otterflo-charged-micros': '0' } }, made()], throughCloud: true });
+    await busy.toolset.generate({ prompt: 'x' });
+    expect(busy.provider.calls.map((call) => call.body.model)).toEqual(['gemini-nano-banana-3', 'gemini-nano-banana-2.1']);
+  });
+
+  it('says in the log when an answer had no usage and was charged its worst case, never the prompt', async () => {
+    const noUsage = { status: 200, body: { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'image', mime_type: 'image/png', data: TINY_PNG.toString('base64') }] }] } };
+    const t = setup({ answers: [noUsage] });
+    await t.toolset.generate({ prompt: 'A secret launch plan for Acme' });
+    expect(t.settles[0]).toMatchObject({ chargeCents: nb3Worst('1K', Buffer.byteLength('A secret launch plan for Acme')) });
+    expect(t.problems).toHaveLength(1);
+    expect(t.problems[0]).toContain('Image 11111111-2222-4333-8444-555555555555: gemini-nano-banana-3');
+    expect(t.problems[0]).toContain('no usage');
+    expect(t.problems[0]).not.toContain('secret launch plan');
   });
 
   it("answers the image's details only to a model that can't see images", async () => {

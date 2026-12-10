@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { API_REVISION, BLOCKED_CODES, describeImageRefusal, GOOGLE_API_ROOT, imageRequest, readImageAnswer, usageOf } from '../interactions.js';
+import { API_REVISION, BLOCKED_CODES, chargeReportOf, describeImageRefusal, GOOGLE_API_ROOT, imageRequest, readImageAnswer, readKeptAlive, redactProviderText, usageOf } from '../interactions.js';
 
 describe("an image call on Google's Interactions API", () => {
   it('posts the references first, then the prompt, for a PNG of the size asked, keeping nothing on Google', () => {
@@ -91,5 +91,50 @@ describe("a refused image call, in plain words", () => {
     const words = "This month's included AI is used up. It resets on Jan 1, or add your own model key in Settings › Models.";
     expect(describeImageRefusal('Otterflo Cloud', 'm', 403, body('plan_limit', words))).toEqual({ kind: 'key', code: 'plan_limit', message: words });
     expect(describeImageRefusal('Google', 'm', 400, body('invalid_request', 'Bad aspect.'))).toEqual({ kind: 'other', code: 'invalid_request', message: 'The call to Google failed: Bad aspect.' });
+  });
+});
+
+describe("what an image call's error may say", () => {
+  const body = (code: string, message: string) => JSON.stringify({ error: { code, message } });
+  const key = 'AIzaSyA-1234567890abcdefghijklmnopqrs';
+
+  it("never says Google's words for a refused key: they name the key and the project", () => {
+    for (const status of [401, 403]) {
+      const refusal = describeImageRefusal('Google', 'm', status, body('PERMISSION_DENIED', `Consumer 'api_key:${key}' has been suspended.`), [key]);
+      expect(refusal.message).toBe('Google refused the key this workspace uses for images. An owner or admin can check it in Settings › Models.');
+    }
+  });
+
+  it('takes keys and project numbers out of every other error, the key in use whatever its shape', () => {
+    expect(describeImageRefusal('Google', 'm', 429, body('resource_exhausted', "Quota exceeded for consumer 'project_number:123456789012'."), [key]).message).toBe(
+      "Google couldn't make the image now (429): Quota exceeded for consumer 'project_number:[redacted]'.",
+    );
+    expect(redactProviderText('Key my-own-key-42 or AIzaSyA-1234567890abcdefghijklmnopqrs in projects/987654321', ['my-own-key-42'])).toBe('Key [redacted] or [redacted] in projects/[redacted]');
+    expect(redactProviderText('The 2026 plan for project Alpha.')).toBe('The 2026 plan for project Alpha.');
+  });
+
+  it("treats an edge's failure in front of the cloud as busy", () => {
+    for (const status of [502, 504, 520, 524, 527]) {
+      expect(describeImageRefusal('Otterflo Cloud', 'm', status, '<html>timeout</html>')).toMatchObject({ kind: 'busy', message: `Otterflo Cloud is busy (${status}). Try again in a minute.` });
+    }
+  });
+});
+
+describe("Otterflo Cloud's word on a charge", () => {
+  it('reads its headers, in cents, and nothing from an answer without them', () => {
+    expect(chargeReportOf({ 'x-otterflo-charged': 'used', 'x-otterflo-charged-micros': '35505' })).toEqual({ kind: 'used', cents: 3.5505 });
+    expect(chargeReportOf({ 'x-otterflo-charged': 'none', 'x-otterflo-charged-micros': '0' })).toEqual({ kind: 'none', cents: 0 });
+    expect(chargeReportOf({ 'x-otterflo-charged': 'worst', 'x-otterflo-charged-micros': '516700' })).toEqual({ kind: 'worst', cents: 51.67 });
+    expect(chargeReportOf({ 'x-otterflo-charged': 'some' })).toBeNull();
+    expect(chargeReportOf({ 'x-otterflo-charged': 'used', 'x-otterflo-charged-micros': '-1' })).toBeNull();
+    expect(chargeReportOf({})).toBeNull();
+    expect(chargeReportOf(undefined)).toBeNull();
+  });
+
+  it("reads a kept-alive answer's envelope after its newlines", () => {
+    const text = `\n\n${JSON.stringify({ status: 200, charged: 'used', chargedMicros: 1234, body: { steps: [] } })}`;
+    expect(readKeptAlive(text)).toEqual({ status: 200, charged: { kind: 'used', cents: 0.1234 }, body: { steps: [] } });
+    expect(() => readKeptAlive('\n{"body":{}}')).toThrow('no status');
+    expect(() => readKeptAlive('\n\n')).toThrow();
   });
 });
