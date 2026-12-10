@@ -1,0 +1,46 @@
+{
+  "about": "How two names compare in a folder (src/lib.rs, `name_key`): the cases this crate's tests and the product API's (apps/api/src/common/lib/__tests__/name-key.spec.ts) read, so the storage service, the runner and the API key names alike. `same` and `different` hold pairs of names or paths; `keys` holds a name and its exact key. Accents, ligatures and other letters that look alike are written as escapes, so each pair shows what it holds. Change the rule and these cases together.",
+  "same": [
+    ["Plan.md", "plan.MD"],
+    ["Marketing", "MARKETING"],
+    ["Caf\u00e9", "Cafe\u0301"],
+    ["CAF\u00c9", "cafe\u0301"],
+    ["Stra\u00dfe", "STRASSE"],
+    ["Stra\u00dfe.md", "strasse.MD"],
+    ["\u03a3\u039f\u03a6\u039f\u03a3", "\u03c3\u03bf\u03c6\u03bf\u03c2"],
+    ["\u03c3\u03bf\u03c6\u03bf\u03c3", "\u03c3\u03bf\u03c6\u03bf\u03c2"],
+    ["\u03bf\u03b4\u03bf\u03c2.md", "\u039f\u0394\u039f\u03a3.MD"],
+    ["\u0130stanbul", "i\u0307stanbul"],
+    ["\u212aelvin", "kelvin"],
+    ["\u212b", "\u00e5"],
+    ["\ufb01le", "FILE"],
+    ["\ufb00", "FF"],
+    ["\u0131", "I"],
+    ["\u1112\u1161\u11ab", "\ud55c"],
+    ["\u01c5", "\u01c4"],
+    ["/Marketing/Caf\u00e9/Plan.md", "/marketing/cafe\u0301/PLAN.md"],
+    ["/Notes/\u03a3\u039f\u03a6\u039f\u03a3/a.md", "/notes/\u03c3\u03bf\u03c6\u03bf\u03c3/A.md"]
+  ],
+  "different": [
+    ["pricing", "pricing-old"],
+    ["caf\u00e9", "cafe"],
+    ["Istanbul", "\u0130stanbul"],
+    ["plan.md", "plan.md "],
+    [" plan.md", "plan.md"],
+    ["a b", "a  b"],
+    ["\uff21", "A"],
+    ["/Marketing/Spring", "/Marketing/Spr"]
+  ],
+  "keys": [
+    { "name": "Plan.MD", "key": "plan.md" },
+    { "name": "Stra\u00dfe", "key": "strasse" },
+    { "name": "\u03a3\u039f\u03a6\u039f\u03a3", "key": "\u03c3\u03bf\u03c6\u03bf\u03c2" },
+    { "name": "\u039f\u0394\u039f\u03a3.MD", "key": "\u03bf\u03b4\u03bf\u03c3.md" },
+    { "name": "Cafe\u0301", "key": "caf\u00e9" },
+    { "name": "\u0130stanbul", "key": "i\u0307stanbul" },
+    { "name": "\u212aelvin", "key": "kelvin" },
+    { "name": "\ufb01le", "key": "file" },
+    { "name": "\u0131", "key": "i" },
+    { "name": "\uff21", "key": "\uff41" }
+  ]
+}

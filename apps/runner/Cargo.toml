@@ -21,6 +21,8 @@ futures.workspace = true
 # The model proxy's rules (routes, request checks, headers, usage reading, pricing), shared with
 # Otterflo Cloud's model gateway.
 otterflo-model-proxy.workspace = true
+# Names compare as the workspace compares them (repo_scope.rs, git_proxy.rs).
+otterflo-names.workspace = true
 redis.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true
@@ -35,8 +37,6 @@ tokio = { workspace = true, features = ["io-util", "process"] }
 tokio-util = { workspace = true, features = ["rt", "io"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
-# A helper's repo scope compares names as the workspace does (repo_scope.rs).
-unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

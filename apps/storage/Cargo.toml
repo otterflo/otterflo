@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 otterflo-chunk = { workspace = true, features = ["serde"] }
+# Names compare by one key everywhere (crates/otterflo-names).
+otterflo-names.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true

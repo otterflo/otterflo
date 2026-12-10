@@ -6,6 +6,7 @@
       "@otterflo/ui/*": ["../../packages/ui/src/*"],
       "@otterflo/design": ["../../packages/design/src/index.ts"],
       "@otterflo/agent-registry/step-names": ["../../packages/agent-registry/step-names.d.ts"],
+      "@otterflo/net-policy": ["../../packages/net-policy/index.d.ts"],
       // packages/ui's tests run with the app's (vitest.config.ts): they find vitest here.
       "vitest": ["./node_modules/vitest"]
     }

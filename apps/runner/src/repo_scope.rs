@@ -15,8 +15,6 @@
 //!   as a scope path holds nothing; so does a path with no names. A layer that decodes or resolves
 //!   paths can't read one of them as a path inside the scope.
 
-use unicode_normalization::UnicodeNormalization;
-
 /// Percent-escapes of `/`, `\`, `.` and `%`, in lower case.
 const ESCAPES: [&str; 4] = ["%2f", "%5c", "%2e", "%25"];
 
@@ -49,12 +47,10 @@ fn escapes_a_separator(name: &str) -> bool {
     ESCAPES.iter().any(|escape| lower.contains(escape))
 }
 
-/// The form two names compare in, the workspace's (`name_key` in `apps/storage/src/names.rs`):
-/// composed, upper-cased, then lower-cased, which folds Greek final sigma and `ß` too.
-pub fn name_key(name: &str) -> String {
-    let composed: String = name.nfc().collect();
-    composed.to_uppercase().to_lowercase().nfc().collect()
-}
+/// The form two names compare in, the workspace's (crates/otterflo-names, which the storage
+/// service keys names by): composed, upper-cased, then lower-cased, which folds Greek final sigma
+/// and `ß` too.
+pub use otterflo_names::name_key;
 
 /// Whether `names` begins with every name of `prefix`.
 fn starts_with(names: &[&str], prefix: &[&str]) -> bool {
@@ -192,16 +188,13 @@ mod tests {
         assert_eq!(outside(&files, &[]).len(), files.len());
     }
 
-    /// The workspace's own key (apps/storage/src/names.rs): the same name in a folder.
+    /// The workspace's own key (crates/otterflo-names, whose cases pin it): the same name in a folder.
     #[test]
     fn keys_names_as_the_workspace_does() {
         assert_eq!(name_key("Plan.md"), name_key("plan.MD"));
         assert_eq!(name_key("cafe\u{301}"), name_key("Caf\u{e9}"));
-        assert_eq!(
-            name_key("\u{3a3}\u{39f}\u{3a6}\u{39f}\u{3a3}"),
-            "\u{3c3}\u{3bf}\u{3c6}\u{3bf}\u{3c2}"
-        );
         assert_eq!(name_key("Stra\u{df}e"), name_key("STRASSE"));
         assert_ne!(name_key("pricing"), name_key("pricing-old"));
+        assert!(is_inside("docs/Cafe\u{301}/menu.md", "docs/caf\u{e9}"));
     }
 }

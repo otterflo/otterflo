@@ -3,6 +3,7 @@
 // roots each part used and what the reader can open now. Framework-free.
 import type { MessageAttachment } from '../../chats/entities/chat-message.entity.js';
 import { isPrivateRootId } from '../../chats/lib/chat-files.js';
+import { nameKey } from '../../common/lib/name-key.js';
 import { filesOf } from '../../my-files/lib/my-files.js';
 import type { RunDto } from '../../runs/dto/runs.dto.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
@@ -47,8 +48,8 @@ export interface Reader {
   rootsOfPath(path: string): string[];
 }
 
-/** Folder names are unique in a workspace regardless of case, as the storage service compares them. */
-export const folderKey = (name: string) => name.normalize('NFC').toLowerCase();
+/** Folder names are unique in a workspace by their key, as the storage service compares them (common/lib/name-key.ts). */
+export const folderKey = (name: string): string => nameKey(name);
 
 export function readerFor(teams: readonly TeamRoot[], access: RootAccess): Reader {
   const names = new Map(teams.map((team) => [team.rootId, team.name]));

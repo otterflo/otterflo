@@ -1,112 +1,161 @@
-//! Model endpoints on private networks, for `ALLOW_PRIVATE_MODEL_ENDPOINTS=false`. Kept in step
-//! with the API's `model-providers/lib/private-endpoints.ts`.
+//! Addresses off the public internet: model endpoints with `ALLOW_PRIVATE_MODEL_ENDPOINTS=false`,
+//! data sources with `ALLOW_PRIVATE_SOURCES=false`, the registry proxy's upstreams and E2B's
+//! pinned hosts. What counts is `packages/net-policy/blocked.json`, read as the runner builds: the
+//! product API and the web app import the same file (`@otterflo/net-policy`), and every side's
+//! tests read the same cases (`packages/net-policy/cases.json`).
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
+use std::sync::LazyLock;
 
-/// IPv4: "this network", private, shared (carrier-grade NAT), loopback, link-local (where cloud
-/// metadata lives), IETF protocol assignments, the documentation networks, the old 6to4 relays,
-/// benchmarking, multicast and reserved: the ranges Otterflo Cloud's web service refuses too.
-const BLOCKED_V4: [([u8; 4], u32); 15] = [
-    ([0, 0, 0, 0], 8),
-    ([10, 0, 0, 0], 8),
-    ([100, 64, 0, 0], 10),
-    ([127, 0, 0, 0], 8),
-    ([169, 254, 0, 0], 16),
-    ([172, 16, 0, 0], 12),
-    ([192, 0, 0, 0], 24),
-    ([192, 0, 2, 0], 24),
-    ([192, 88, 99, 0], 24),
-    ([192, 168, 0, 0], 16),
-    ([198, 18, 0, 0], 15),
-    ([198, 51, 100, 0], 24),
-    ([203, 0, 113, 0], 24),
-    ([224, 0, 0, 0], 4),
-    ([240, 0, 0, 0], 4),
-];
+use serde::Deserialize;
 
-/// IPv6: unspecified, loopback, IPv4-compatible and IPv4-translated forms, local NAT64, discard,
-/// Teredo and the other IETF assignments, documentation (both), 6to4, segment routing, unique
-/// local, link-local, old site-local and multicast.
-const BLOCKED_V6: [([u16; 8], u32); 16] = [
-    ([0, 0, 0, 0, 0, 0, 0, 0], 128),
-    ([0, 0, 0, 0, 0, 0, 0, 1], 128),
-    ([0, 0, 0, 0, 0, 0, 0, 0], 96),
-    ([0, 0, 0, 0, 0xffff, 0, 0, 0], 96),
-    ([0x64, 0xff9b, 1, 0, 0, 0, 0, 0], 48),
-    ([0x100, 0, 0, 0, 0, 0, 0, 0], 64),
-    ([0x2001, 0, 0, 0, 0, 0, 0, 0], 23),
-    ([0x2001, 0, 0, 0, 0, 0, 0, 0], 32),
-    ([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0], 32),
-    ([0x2002, 0, 0, 0, 0, 0, 0, 0], 16),
-    ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20),
-    ([0x5f00, 0, 0, 0, 0, 0, 0, 0], 16),
-    ([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7),
-    ([0xfe80, 0, 0, 0, 0, 0, 0, 0], 10),
-    ([0xfec0, 0, 0, 0, 0, 0, 0, 0], 10),
-    ([0xff00, 0, 0, 0, 0, 0, 0, 0], 8),
-];
+/// The rules and their networks (its `rules` say how they apply).
+const BLOCKED_JSON: &str = include_str!("../../../packages/net-policy/blocked.json");
 
-fn v4_blocked(address: Ipv4Addr) -> bool {
-    let value = u32::from(address);
-    BLOCKED_V4.iter().any(|(network, prefix)| {
-        let mask = if *prefix == 0 {
-            0
-        } else {
-            u32::MAX << (32 - prefix)
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BlockedFile {
+    ipv4: Vec<Entry>,
+    ipv6: Vec<Entry>,
+    ipv4_in_ipv6: Vec<Entry>,
+    ipv6_internet: Entry,
+    internal_names: InternalNames,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    network: String,
+}
+
+#[derive(Deserialize)]
+struct InternalNames {
+    endings: Vec<String>,
+}
+
+/// blocked.json, read: networks as (address, prefix length).
+struct Blocked {
+    ipv4: Vec<(u32, u32)>,
+    ipv6: Vec<(u128, u32)>,
+    ipv4_in_ipv6: Vec<(u128, u32)>,
+    ipv6_internet: (u128, u32),
+    endings: Vec<String>,
+}
+
+static BLOCKED: LazyLock<Blocked> =
+    LazyLock::new(|| Blocked::read(BLOCKED_JSON).expect("packages/net-policy/blocked.json"));
+
+impl Blocked {
+    fn read(json: &str) -> Result<Self, String> {
+        let file: BlockedFile = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let ipv4 = |entry: &Entry| match network(&entry.network)? {
+            (IpAddr::V4(address), prefix) => Ok((u32::from(address), prefix)),
+            _ => Err(format!("{} is not an IPv4 network", entry.network)),
         };
-        value & mask == u32::from(Ipv4Addr::from(*network)) & mask
-    })
-}
-
-fn in_v6(value: u128, network: [u16; 8], prefix: u32) -> bool {
-    let mask = if prefix == 0 {
-        0
-    } else {
-        u128::MAX << (128 - prefix)
-    };
-    value & mask == u128::from(Ipv6Addr::from(network)) & mask
-}
-
-fn v6_blocked(address: Ipv6Addr) -> bool {
-    let value = u128::from(address);
-    BLOCKED_V6
-        .iter()
-        .any(|(network, prefix)| in_v6(value, *network, *prefix))
-        // Outside 2000::/3 nothing is allocated for the internet.
-        || !in_v6(value, [0x2000, 0, 0, 0, 0, 0, 0, 0], 3)
-}
-
-/// The IPv4 address an IPv4-mapped (::ffff:0:0/96) or NAT64 (64:ff9b::/96) address stands for:
-/// those are judged by it.
-fn embedded_v4(address: Ipv6Addr) -> Option<Ipv4Addr> {
-    let g = address.segments();
-    let v4 = |high: u16, low: u16| {
-        Ipv4Addr::new((high >> 8) as u8, high as u8, (low >> 8) as u8, low as u8)
-    };
-    if g[..5].iter().all(|x| *x == 0) && g[5] == 0xffff {
-        return Some(v4(g[6], g[7]));
+        let ipv6 = |entry: &Entry| match network(&entry.network)? {
+            (IpAddr::V6(address), prefix) => Ok((u128::from(address), prefix)),
+            _ => Err(format!("{} is not an IPv6 network", entry.network)),
+        };
+        let ipv4_in_ipv6 = file
+            .ipv4_in_ipv6
+            .iter()
+            .map(|entry| match ipv6(entry)? {
+                (_, 96) => ipv6(entry),
+                _ => Err(format!(
+                    "{} must be a /96 to carry an IPv4 address",
+                    entry.network
+                )),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            ipv4: file.ipv4.iter().map(ipv4).collect::<Result<_, _>>()?,
+            ipv6: file.ipv6.iter().map(ipv6).collect::<Result<_, _>>()?,
+            ipv4_in_ipv6,
+            ipv6_internet: ipv6(&file.ipv6_internet)?,
+            endings: file.internal_names.endings,
+        })
     }
-    if g[0] == 0x64 && g[1] == 0xff9b && g[2..6].iter().all(|x| *x == 0) {
-        return Some(v4(g[6], g[7]));
+
+    fn ipv4_private(&self, value: u32) -> bool {
+        self.ipv4
+            .iter()
+            .any(|(network, prefix)| value & v4_mask(*prefix) == network & v4_mask(*prefix))
     }
-    None
 }
 
-/// Whether an address is off the public internet: private, loopback, link-local, reserved and the like.
+/// `10.0.0.0/8` or `fc00::/7`, with no bits set past its prefix.
+fn network(cidr: &str) -> Result<(IpAddr, u32), String> {
+    let invalid = || format!("{cidr} is not a network");
+    let (address, prefix) = cidr.split_once('/').ok_or_else(invalid)?;
+    let address: IpAddr = address.parse().map_err(|_| invalid())?;
+    let prefix: u32 = prefix.parse().map_err(|_| invalid())?;
+    let clear = match address {
+        IpAddr::V4(v4) if prefix <= 32 => u32::from(v4) & !v4_mask(prefix) == 0,
+        IpAddr::V6(v6) if prefix <= 128 => u128::from(v6) & !v6_mask(prefix) == 0,
+        _ => return Err(invalid()),
+    };
+    if !clear {
+        return Err(format!("{cidr} has bits set past its prefix"));
+    }
+    Ok((address, prefix))
+}
+
+fn v4_mask(prefix: u32) -> u32 {
+    u32::MAX.checked_shl(32 - prefix).unwrap_or(0)
+}
+
+fn v6_mask(prefix: u32) -> u128 {
+    u128::MAX.checked_shl(128 - prefix).unwrap_or(0)
+}
+
+fn in_v6(value: u128, (network, prefix): (u128, u32)) -> bool {
+    value & v6_mask(prefix) == network & v6_mask(prefix)
+}
+
+/// Whether an address is off the public internet: private, loopback, link-local, documentation,
+/// reserved and the like. An IPv6 address that carries an IPv4 one (IPv4-mapped, NAT64) is judged
+/// by it; any other IPv6 address outside 2000::/3 is private.
 pub fn is_private(address: IpAddr) -> bool {
+    let blocked = &*BLOCKED;
     match address {
-        IpAddr::V4(v4) => v4_blocked(v4),
-        IpAddr::V6(v6) => match embedded_v4(v6) {
-            Some(v4) => v4_blocked(v4),
-            None => v6_blocked(v6),
-        },
+        IpAddr::V4(v4) => blocked.ipv4_private(u32::from(v4)),
+        IpAddr::V6(v6) => {
+            let value = u128::from(v6);
+            if blocked
+                .ipv4_in_ipv6
+                .iter()
+                .any(|carrier| in_v6(value, *carrier))
+            {
+                // The IPv4 address is the last 32 bits.
+                return blocked.ipv4_private(value as u32);
+            }
+            blocked.ipv6.iter().any(|network| in_v6(value, *network))
+                || !in_v6(value, blocked.ipv6_internet)
+        }
     }
+}
+
+/// Whether a host name only means something inside a network: a name of one label (`db`), or
+/// one with an internal ending (`localhost`, `printer.local`), in any case, with or without a
+/// final dot. An IP address is no name. The API's web_fetch and company lookup refuse these
+/// names before any lookup; the runner's own checks judge the addresses a name resolves to.
+pub fn is_internal_name(host: &str) -> bool {
+    let name = host.trim_end_matches('.').to_lowercase();
+    if name.is_empty() || name.parse::<IpAddr>().is_ok() {
+        return false;
+    }
+    !name.contains('.')
+        || BLOCKED.endings.iter().any(|ending| {
+            name == *ending
+                || name
+                    .strip_suffix(ending.as_str())
+                    .is_some_and(|rest| rest.ends_with('.'))
+        })
 }
 
 /// Whether a host as written in a URL (an IP literal, maybe in brackets, maybe with a zone) is private.
 pub fn is_private_literal(host: &str) -> Option<bool> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    // A zone (fe80::1%en0) only goes with link-local addresses.
+    // An address with a zone (fe80::1%en0) is private, whatever the address (blocked.json's rules).
     if host.contains('%') {
         return Some(true);
     }
@@ -151,68 +200,83 @@ pub async fn private_endpoint_problem(base_url: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn private(address: &str) -> bool {
-        is_private_literal(address).unwrap()
+    #[derive(Deserialize)]
+    struct Cases {
+        addresses: Vec<AddressCase>,
+        hosts: Vec<HostCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct AddressCase {
+        address: String,
+        private: bool,
+    }
+
+    #[derive(Deserialize)]
+    struct HostCase {
+        host: String,
+        internal: bool,
+    }
+
+    /// The cases the API's and the web app's tests read too.
+    fn cases() -> Cases {
+        serde_json::from_str(include_str!("../../../packages/net-policy/cases.json")).unwrap()
     }
 
     #[test]
-    fn knows_private_addresses_in_ipv4_and_ipv6() {
-        for address in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "172.16.0.1",
-            "172.31.255.255",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "0.0.0.0",
-            "224.0.0.1",
-            "255.255.255.255",
-            "198.18.0.1",
-            "::1",
-            "::",
-            "fc00::1",
-            "fd12:3456::1",
-            "fe80::1",
-            "fe80::1%en0",
-            "ff02::1",
-            "::ffff:127.0.0.1",
-            "::ffff:10.0.0.1",
-            "64:ff9b::a00:1",
-            "2002:a00:1::",
-            "[::1]",
-            // The ranges Otterflo Cloud's web service refuses too: documentation, 6to4 relays and
-            // 6to4 whatever it carries, IPv4-translated and -compatible, local NAT64, Teredo,
-            // documentation in IPv6 (both), segment routing, and anything outside 2000::/3.
-            "192.0.2.1",
-            "198.51.100.9",
-            "203.0.113.7",
-            "192.88.99.1",
-            "2002:808:808::",
-            "::ffff:0:7f00:1",
-            "::808:808",
-            "64:ff9b:1::a00:7",
-            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
-            "2001:db8::1",
-            "3fff::1",
-            "5f00::1",
-            "4000::1",
+    fn reads_the_shared_file() {
+        let blocked = Blocked::read(BLOCKED_JSON).unwrap();
+        assert_eq!(blocked.ipv4.len(), 15);
+        assert_eq!(blocked.ipv6.len(), 16);
+        assert_eq!(blocked.ipv4_in_ipv6.len(), 2);
+        assert_eq!(blocked.ipv6_internet, (0x2000 << 112, 3));
+        assert!(blocked.endings.iter().any(|ending| ending == "home.arpa"));
+        // What it refuses to read.
+        for (cidr, error) in [
+            ("10.0.0.1/8", "10.0.0.1/8 has bits set past its prefix"),
+            ("fc00::1/7", "fc00::1/7 has bits set past its prefix"),
+            ("10.0.0.0/33", "10.0.0.0/33 is not a network"),
+            ("10.0.0.0", "10.0.0.0 is not a network"),
         ] {
-            assert!(private(address), "{address}");
+            assert_eq!(network(cidr).unwrap_err(), error);
         }
-        for address in [
-            "8.8.8.8",
-            "1.1.1.1",
-            "172.32.0.1",
-            "100.128.0.1",
-            "93.184.215.14",
-            "2606:4700::1111",
-            "::ffff:8.8.8.8",
-            "64:ff9b::808:808",
-        ] {
-            assert!(!private(address), "{address}");
+        let carrier = BLOCKED_JSON.replace("\"::ffff:0:0/96\"", "\"::ffff:0:0/112\"");
+        assert!(
+            Blocked::read(&carrier)
+                .err()
+                .unwrap()
+                .contains("must be a /96")
+        );
+    }
+
+    #[test]
+    fn judges_addresses_as_the_shared_cases_say() {
+        let cases = cases().addresses;
+        assert!(cases.len() > 80);
+        for case in cases {
+            assert_eq!(
+                is_private_literal(&case.address),
+                Some(case.private),
+                "{}",
+                case.address
+            );
         }
+        // As a URL writes them, too.
+        assert_eq!(is_private_literal("[::1]"), Some(true));
+        assert_eq!(is_private_literal("[2606:4700:4700::1111]"), Some(false));
         assert_eq!(is_private_literal("api.example.com"), None);
+    }
+
+    #[test]
+    fn judges_names_as_the_shared_cases_say() {
+        let cases = cases().hosts;
+        assert!(cases.len() > 20);
+        for case in cases {
+            assert_eq!(is_internal_name(&case.host), case.internal, "{}", case.host);
+        }
+        assert!(!is_internal_name("10.0.0.1"));
+        assert!(!is_internal_name("::1"));
+        assert!(!is_internal_name(""));
     }
 
     #[tokio::test]

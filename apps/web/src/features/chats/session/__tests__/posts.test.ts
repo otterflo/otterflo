@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import tools from "../../../../../../../packages/agent-registry/tools.json";
 import type { Message } from "@/lib/api/types";
 import { applyRunEvents, emptyRunState, type RunState } from "../../run-state";
 import type { Approval, Run, RunEvent } from "../../run-types";
@@ -98,6 +99,10 @@ describe("posts and the session", () => {
     expect(stepKind({ tool: { name: "convert_document", server: "otterflo" } })).toBe("edit");
     // A chat's secret card (contracts/secrets.md) counts as nothing in the folded bar.
     expect(stepKind({ tool: { name: "use_secret", server: "sandbox" } })).toBe("other");
+    // Every sandbox tool the runner and the Mac app name an agent's call by (packages/agent-registry/tools.json).
+    const counted: Record<string, string> = { shell: "command", edit: "edit", write: "edit", patch: "edit", read: "read", glob: "search", grep: "search", webfetch: "web", websearch: "web", skill: "read" };
+    expect([...new Set(Object.values(tools.sandbox.toolNames))].sort()).toEqual(Object.keys(counted).sort());
+    for (const [tool, kind] of Object.entries(counted)) expect(stepKind({ tool: { name: tool, server: "sandbox" } }), tool).toBe(kind);
   });
 
   it("says what the run is doing while it works, and nothing once it ended", () => {

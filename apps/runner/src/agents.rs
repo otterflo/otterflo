@@ -948,12 +948,19 @@ pub(crate) mod tests {
                 .contains(&json!("mcp__otterflo__read_file"))
         );
         let none = claude_managed_settings(&Rules::new(), &[]);
-        // With no rules, commands and edits run in the sandbox; fetching asks.
+        // With no rules, commands and edits run in the sandbox; fetching is Off, as the API has
+        // the sandbox's internet with no rule; a web search asks.
         let allow = none["permissions"]["allow"].as_array().unwrap();
         for tool in ["Bash", "Edit", "Write", "NotebookEdit", "Read"] {
             assert!(allow.contains(&json!(tool)), "{tool}");
         }
-        assert_eq!(none["permissions"]["ask"], json!(["WebFetch", "WebSearch"]));
+        assert_eq!(none["permissions"]["ask"], json!(["WebSearch"]));
+        assert!(
+            none["permissions"]["deny"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("WebFetch"))
+        );
         assert_eq!(none["permissions"]["defaultMode"], "default");
         assert_eq!(
             none["permissions"]["disableBypassPermissionsMode"],

@@ -34,6 +34,7 @@
     "@noble/hashes": "2.4.0",
     "@otterflo/agent-registry": "workspace:*",
     "@otterflo/design": "workspace:*",
+    "@otterflo/net-policy": "workspace:*",
     "@thallesp/nestjs-better-auth": "2.8.0",
     "better-auth": "1.7.27",
     "class-transformer": "0.5.1",

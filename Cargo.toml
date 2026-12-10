@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 otterflo-chunk = { path = "crates/otterflo-chunk" }
 otterflo-model-proxy = { path = "crates/otterflo-model-proxy" }
+otterflo-names = { path = "crates/otterflo-names" }
 otterflo-sync = { path = "crates/otterflo-sync" }
 
 # Chunking and hashing. Chunk boundaries are a wire format (chunker "v1"): the golden tests in
