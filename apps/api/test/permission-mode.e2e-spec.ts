@@ -78,8 +78,33 @@ describe('the Ask permission mode (e2e)', () => {
     expect(((await client.callTool({ name: 'list_files', arguments: { path: '/' } })) as ToolResult).isError).toBeFalsy();
     const held = write(client, `ask-${randomUUID().slice(0, 6)}`);
     const card = await pending(runId, 'write_file');
+    // The Inbox's card says its run is in Ask, so a client leaves Always allow off it.
+    expect(card.run).toMatchObject({ kind: 'chat', permissionMode: 'ask' });
+    expect((await alex.agent.get(`/v1/approvals/${card.id}`).expect(200)).body.run.permissionMode).toBe('ask');
+    // Always allow is refused, and the card still waits; no rule is saved.
+    expect((await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'always_allow' }).expect(400)).body.error).toEqual({
+      code: 'invalid',
+      message: 'This run asks before each change (Ask), so its cards take Allow once or Deny, not Always allow.',
+      reason: 'always_allow_in_ask',
+    });
+    expect((await alex.agent.get(`/v1/approvals/${card.id}`).expect(200)).body.status).toBe('pending');
+    const rules = (await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body as { personal: Array<{ tool: string }> };
+    expect(rules.personal.map((rule) => rule.tool)).not.toContain('write_file');
     await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
     expect((await held).isError).toBeFalsy();
+    await finish(runId);
+  });
+
+  it("takes Always allow on a card of a run without Ask, as ever, and says the run isn't in Ask", async () => {
+    await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'restore_version', rule: 'ask', personal: true }).expect(200);
+    const runId = await send(await newChat(), {});
+    const { client } = await connect(runId);
+    const held = client.callTool({ name: 'restore_version', arguments: { path: '/General/none.md', version: 1 } }) as Promise<ToolResult>;
+    const card = await pending(runId, 'restore_version');
+    expect(card.run.permissionMode).toBeNull();
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'always_allow' }).expect(200);
+    await held;
+    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/restore_version?personal=true`).expect(204);
     await finish(runId);
   });
 

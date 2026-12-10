@@ -277,7 +277,8 @@ describe('agent runs (e2e)', () => {
         expiresAt: null,
         // Not a write to an app account (contracts/plugins.md, "Approval cards for writes").
         plugin: null,
-        run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' } },
+        // Its run's permission mode: null without Ask (contracts/agent-runs.md, "Ask").
+        run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' }, permissionMode: null },
         // A local session's card names its agent here instead (contracts/agents-anywhere.md, "Attribution").
         agent: null,
         // Not a card of an agent another run started (contracts/agent-swarms.md, "Approvals").

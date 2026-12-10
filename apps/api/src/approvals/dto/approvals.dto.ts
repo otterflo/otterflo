@@ -73,6 +73,13 @@ class ApprovalRunDto {
 
   @ApiProperty({ example: { id: 'otterflo', name: 'Otterflo' } })
   agent: { id: string; name: string };
+
+  @ApiProperty({
+    enum: PERMISSION_MODES,
+    nullable: true,
+    description: '`ask`: the run asks before each change (contracts/agent-runs.md, "Ask"), so its cards take Allow once or Deny, never Always allow (400). Null: without it.',
+  })
+  permissionMode: PermissionMode | null;
 }
 
 /** The lead of a helper's card (contracts/agent-swarms.md, "Approvals"): the Inbox groups a lead's helpers' cards under it. */
