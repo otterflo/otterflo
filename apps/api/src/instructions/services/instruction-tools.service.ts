@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import type { RunTeam } from '../../mcp/lib/run-scope.js';
+import { PLAN_INSTRUCTIONS_NOTE, planLockedText } from '../../plans/lib/plan-words.js';
 import { ToolError } from '../../mcp/lib/paths.js';
 import { McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
@@ -72,11 +73,19 @@ export class InstructionToolsService {
     return caller.actor.apiKey!.workspaceId;
   }
 
-  /** The caller's rules now: a run's, with its mode; a key's, its person's. */
+  /**
+   * The caller's rules: a run's, with its mode; a key's, its person's. A run that plans first gets the
+   * ones once its plan is approved: while it plans, nothing changes at all (`planning`).
+   */
   private async rules(caller: InstructionCaller): Promise<Record<string, ToolRuleValue>> {
     // A local session's rules come with its connection's mode (a key's: the default), as the MCP server's gate has them.
-    if (caller.run) return this.runs.rulesFor(await caller.run());
+    if (caller.run) return this.runs.rulesOnceApproved(await caller.run());
     return this.runs.rulesFor({ workspaceId: this.workspaceOf(caller), startedBy: caller.actor.userId, mode: caller.actor.connection?.mode ?? DEFAULT_RUN_MODE });
+  }
+
+  /** A run that plans first and whose plan isn't approved yet (contracts/agent-runs.md, "Plan first"). */
+  private async planning(caller: InstructionCaller): Promise<boolean> {
+    return caller.run ? (await caller.run()).planStatus === 'planning' : false;
   }
 
   /** The teams the caller reaches, and their person's role: a task run, its team; else what the person can open. */
@@ -127,10 +136,13 @@ export class InstructionToolsService {
       }
     }
     if (wants('personal')) layers.push({ ...(await this.instructions.stored(reach.workspaceId, 'personal', caller.actor.userId)), change: this.changeOf('personal', rule, false) });
-    return { layers };
+    // While the run plans, `change` is what applies once its plan is approved, so the agent can put instruction changes in its plan.
+    return (await this.planning(caller)) ? { layers, note: PLAN_INSTRUCTIONS_NOTE } : { layers };
   }
 
   async update(caller: InstructionCaller, input: UpdateInstructionsInput): Promise<CallToolResult> {
+    // Nothing changes while the run plans, its person's own notes included (contracts/agent-runs.md, "Plan first").
+    if (await this.planning(caller)) throw new ToolError(planLockedText(UPDATE_TOOL));
     const change = this.parse(input);
     const reach = await this.reach(caller);
     const rules = await this.rules(caller);
