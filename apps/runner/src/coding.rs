@@ -7,7 +7,8 @@ use crate::endpoints::private_endpoint_problem;
 use crate::events::{EventSink, EventWriter};
 use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
 use crate::protocol::{
-    CLASSIFIER_API, ContextModel, ContextRouting, ModelRef, RouteCandidate, RunContext,
+    CLASSIFIER_API, CLASSIFIER_PRICE_PROVIDER, ContextModel, ContextRouting, ModelRef,
+    RouteCandidate, RunContext, classifier_price_id,
 };
 use crate::proxy::{
     Api as ProxyApi, ClassifierRoute, Lending, ModelProxy, ProxyRoute, ProxyRun, SpendWaits,
@@ -390,23 +391,32 @@ pub async fn drop_private_routes(
 }
 
 /// Auto's classifier (contracts/model-routing.md, "Classifier"), when the context has one the
-/// proxy can forward: its wire format is `typesafe-system-one`, with an address, a key and a
-/// price per call that is a number of cents, 0 or more.
+/// proxy can forward and price: its wire format is `typesafe-system-one`, with an address, a key,
+/// and a model the price table has (`classifier_price_id`). Without a price there is no
+/// classifier, so no call goes unpriced: the agent uses its heuristic.
 pub fn classifier_route(routing: &ContextRouting) -> Option<ClassifierRoute> {
     let classifier = routing.classifier.as_ref()?;
-    let cents = classifier.cents_per_call;
+    let price_model = classifier_price_id(&classifier.id);
     let usable = classifier.api == CLASSIFIER_API
         && !classifier.base_url.trim().is_empty()
         && !classifier.api_key.is_empty()
-        && !classifier.id.is_empty()
-        && cents.is_finite()
-        && cents >= 0.0;
-    usable.then(|| ClassifierRoute {
+        && !classifier.id.is_empty();
+    if !usable {
+        return None;
+    }
+    if !crate::prices::has_price_with(&[], CLASSIFIER_PRICE_PROVIDER, &price_model) {
+        tracing::warn!(
+            "Auto's classifier {} has no price in the runner's table, so its runs use the heuristic",
+            classifier.id
+        );
+        return None;
+    }
+    Some(ClassifierRoute {
         provider: classifier.provider.clone(),
         model: classifier.id.clone(),
+        price_model,
         base_url: classifier.base_url.trim().trim_end_matches('/').to_string(),
         api_key: classifier.api_key.clone(),
-        cents_per_call: cents,
     })
 }
 
@@ -2330,23 +2340,42 @@ mod tests {
     }
 
     #[test]
-    fn takes_a_classifier_only_with_its_wire_format_address_key_and_a_price() {
+    fn takes_a_classifier_only_with_its_wire_format_address_key_and_a_priced_model() {
         let routing = routing_of(routing_json("https://llm.acme.example/v1"));
         let classifier = classifier_route(&routing).unwrap();
         assert_eq!(
             (
                 classifier.model.as_str(),
-                classifier.base_url.as_str(),
-                classifier.cents_per_call
+                classifier.price_model.as_str(),
+                classifier.base_url.as_str()
             ),
-            ("jev-latest", "https://classifier.example.com/v1", 0.2)
+            (
+                "jev-latest",
+                "jev-latest",
+                "https://classifier.example.com/v1"
+            )
         );
         assert!(!format!("{classifier:?}").contains("ts-real"));
+        // OpenRouter's ids are priced as TypeSafe's; an older API's centsPerCall is ignored.
+        for (id, price_model) in [
+            ("typesafe/jev-1.14", "jev-1.14"),
+            ("~typesafe/jev-latest", "jev-latest"),
+        ] {
+            let mut value = routing_json("x");
+            value["classifier"]["id"] = json!(id);
+            value["classifier"]["centsPerCall"] = json!(-1);
+            let route = classifier_route(&routing_of(value)).unwrap();
+            assert_eq!(
+                (route.model.as_str(), route.price_model.as_str()),
+                (id, price_model)
+            );
+        }
         for change in [
             json!({ "api": "openai" }),
             json!({ "apiKey": "" }),
             json!({ "baseUrl": " " }),
-            json!({ "centsPerCall": -1 }),
+            // A model the price table doesn't have: no classifier, so no unpriced call.
+            json!({ "id": "jev-9.9" }),
         ] {
             let mut value = routing_json("x");
             for (key, v) in change.as_object().unwrap() {

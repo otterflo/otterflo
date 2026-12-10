@@ -358,7 +358,8 @@ impl fmt::Debug for RoutingCredential {
 }
 
 /// The deployment's classifier for Auto (contracts/model-routing.md, "Classifier"): server
-/// runners only. Each call costs `cents_per_call`. The key stays in memory: never log it.
+/// runners only. Its calls are priced per token from the price table (`classifier_price_id`);
+/// an older API's `centsPerCall` is ignored. The key stays in memory: never log it.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassifierContext {
@@ -368,8 +369,6 @@ pub struct ClassifierContext {
     pub api: String,
     pub base_url: String,
     pub api_key: String,
-    #[serde(default)]
-    pub cents_per_call: f64,
 }
 
 impl fmt::Debug for ClassifierContext {
@@ -380,13 +379,23 @@ impl fmt::Debug for ClassifierContext {
             .field("api", &self.api)
             .field("base_url", &self.base_url)
             .field("api_key", &"[hidden]")
-            .field("cents_per_call", &self.cents_per_call)
             .finish()
     }
 }
 
 /// The classifier wire format the proxy forwards (`POST /systemone`).
 pub const CLASSIFIER_API: &str = "typesafe-system-one";
+
+/// The provider the price table names classifier models under.
+pub const CLASSIFIER_PRICE_PROVIDER: &str = "typesafe";
+
+/// The price table's id for a classifier model (contracts/model-routing.md, "Classifier"): Jev is
+/// priced as TypeSafe's whichever service serves it, so OpenRouter's `typesafe/jev-1.14` and
+/// `~typesafe/jev-latest` are `jev-1.14` and `jev-latest`, under `CLASSIFIER_PRICE_PROVIDER`.
+pub fn classifier_price_id(id: &str) -> String {
+    let id = id.trim().trim_start_matches('~');
+    id.strip_prefix("typesafe/").unwrap_or(id).to_string()
+}
 
 /// A run on Auto (contracts/model-routing.md, "The routing table"): by class, then effort, the
 /// models the router tries in order; the default (the context's `model`); each provider's key;
@@ -1033,7 +1042,7 @@ mod tests {
         // A cloud credential's prices are the cloud's, over the table; a workspace's are not.
         assert!(routing.credential("anthropic").unwrap().prices[0].over_table);
         assert!(!routing.credential("openai").unwrap().prices[0].over_table);
-        assert_eq!(routing.classifier.as_ref().unwrap().cents_per_call, 0.1);
+        assert_eq!(routing.classifier.as_ref().unwrap().id, "jev-latest");
         let printed = format!("{context:?}");
         for secret in ["sk-ant", "sk-oai", "ts-secret", "ofr_secret"] {
             assert!(!printed.contains(secret), "a key is in the log");
