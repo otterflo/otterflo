@@ -62,8 +62,17 @@ Talk instead of typing: the mic under the message box turns what you say into te
 - **Click the mic** (or press ⌘⇧., Ctrl Shift . on Windows and Linux) and talk. The mic shows how long you've been talking and a level that moves with your voice; Send waits while it records. **Click it again** (or press the keys again) to stop: your words go into the message for you to read and change before you send it. **Esc** cancels, and nothing is sent.
 - **The arrow beside the mic** opens its menu: a meter that moves when your microphone hears you, your microphones (the one in use has a check), and **Language**. **Auto** tells the language by itself; pick one when it guesses wrong. Otterflo remembers both for you on this device. Your browser shows the microphones' names once you've allowed Otterflo to use one.
 - A dictation stops itself after 10 minutes, and what you said until then goes in.
-- **What happens to the recording:** it goes to your workspace's model provider, or Otterflo Cloud's, to be turned into text, and is never stored. It counts in Settings › Usage as **Dictation**, at what it costs, like other AI use.
-- **Without a model that transcribes,** the mic uses your browser's own speech recognition, which may send your voice to the browser's maker, and says so when you point at it. Your words appear as you speak. Where the browser has none either, there's no mic.
+- **What happens to the recording:** it goes to the workspace's dictation engine to be turned into text, and Otterflo never stores it. It counts in Settings › Usage as **Dictation**, at what it costs, like other AI use.
+- **Without an engine,** the mic uses your browser's own speech recognition, which may send your voice to the browser's maker, and says so when you point at it. Your words appear as you speak. Where the browser has none either, there's no mic.
+
+### Dictation engines
+
+Settings › Models has a **Dictation** section: the engines that turn the mic into text in this workspace, what each costs a minute, and which one is **In use**.
+
+- **Engines:** an owner or admin can **Add speech provider** there: ElevenLabs, AssemblyAI or Deepgram, with the provider's API key (stored encrypted; nobody sees it again), and a base URL only for a proxy or a regional address. The workspace's OpenAI key (Providers, above) transcribes too, and so does an OpenAI-compatible server that lists a transcription model (a self-hosted Whisper server, Groq).
+- **Order:** with no pick, the engines go best quality per dollar first: ElevenLabs, AssemblyAI, OpenAI, Deepgram, then an OpenAI-compatible server. With two or more, **Engine** picks the one that goes first (owners and admins). When an engine is out or refuses its key, the recording goes to the next one.
+- **None of its own:** a workspace on Otterflo Cloud's models uses Otterflo Cloud's dictation. Otherwise the mic uses the browser's own speech recognition, as above.
+- Removing a speech provider (**⋯ › Remove**) deletes its key; dictation moves on to the next engine.
 - **The first time,** your browser or the desktop app asks to use the microphone. If you said no, the mic tells you where to allow it: the site's settings in your browser's address bar, or on the Mac, System Settings › Privacy & Security › Microphone.
 
 ## Model and effort
