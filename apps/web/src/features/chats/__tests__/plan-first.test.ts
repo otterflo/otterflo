@@ -32,6 +32,16 @@ describe("a message's planFirst", () => {
   });
 });
 
+/** The markup's text: tags stripped until none is left (one pass could leave a tag behind). */
+function stripTags(markup: string): string {
+  let text = markup;
+  for (let previous = ""; previous !== text; ) {
+    previous = text;
+    text = text.replace(/<[^<>]*>/g, "");
+  }
+  return text.replace(/[<>]/g, "");
+}
+
 describe("the chats it is on for", () => {
   it("adds a chat once, takes it out, and keeps the newest 200", () => {
     expect(withPlanFirst(["c1"], "c2", true)).toEqual(["c1", "c2"]);
@@ -52,7 +62,7 @@ describe("the toggle", () => {
     const off = button(render({ on: false, onChange: () => {} }));
     expect(on[1]).toContain('aria-pressed="true"');
     expect(off[1]).toContain('aria-pressed="false"');
-    expect(on[2]!.replace(/<[^>]+>/g, "")).toBe("Plan first");
+    expect(stripTags(on[2]!)).toBe("Plan first");
     // On only tints it (color and background); the weight is the same either way.
     expect(on[1]).toContain("aria-pressed:bg-tint");
     expect(on[1]).toContain("aria-pressed:text-tint-foreground");

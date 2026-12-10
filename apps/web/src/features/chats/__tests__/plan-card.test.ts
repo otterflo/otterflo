@@ -58,11 +58,20 @@ function render(props: Partial<PlanCardProps> = {}): string {
   );
 }
 
+/** The markup's text: tags stripped until none is left (one pass could leave a tag behind). */
+function stripTags(markup: string): string {
+  let text = markup;
+  for (let previous = ""; previous !== text; ) {
+    previous = text;
+    text = text.replace(/<[^<>]*>/g, "");
+  }
+  return text.replace(/[<>]/g, "");
+}
+
 /** Each button's text (without its key chip) and whether it is off. */
 function buttons(html: string): Array<{ text: string; disabled: boolean }> {
   return [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map(([, attributes, inner]) => ({
-    text: inner!
-      .replace(/<[^>]+>/g, "")
+    text: stripTags(inner!)
       .replace(/[^A-Za-z ]+$/, "")
       .trim(),
     disabled: /\sdisabled=""/.test(attributes!) || /aria-disabled="true"/.test(attributes!),
