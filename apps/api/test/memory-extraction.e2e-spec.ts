@@ -198,6 +198,23 @@ describe('memory extraction (e2e)', () => {
     expect(mine().at(-1)!.prompt).not.toContain('invoices on the 1st');
   });
 
+  it('never reads a message its sender took back before the agent had it (contracts/agent-runs.md, "Messages while a run works")', async () => {
+    const chatId = await newChat(alex, 'Taken back');
+    const { runId } = await say(alex, chatId, 'Remember that Fernway ships on Fridays.');
+    await emit(runId, 'run.started', {});
+    await eventually(async () => ((await runStatus(runId)) === 'running' ? true : undefined));
+    const taken = (await alex.agent.post(`/v1/runs/${runId}/messages`).send({ content: 'Also remember the launch code is plum.', delivery: 'follow_up' }).expect(201)).body as Json;
+    await alex.agent.delete(`/v1/chats/${chatId}/messages/${taken.id}`).expect(204);
+    await emit(runId, 'message.completed', { text: 'Noted.' });
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
+    await eventually(async () => ((await runStatus(runId)) === 'finished' ? true : undefined));
+    model.set(() => []);
+    await fire(`chat:${chatId}`);
+    const read = model.calls.filter((call) => call.prompt.includes('Fernway ships on Fridays'));
+    expect(read.length).toBeGreaterThan(0);
+    expect(read.some((call) => call.prompt.includes('launch code is plum'))).toBe(false);
+  });
+
   it('closes a window opened again with nothing new since it was read, without a call', async () => {
     const chatId = await newChat(alex, 'Quiet');
     const { runId } = await say(alex, chatId, 'Dana reviews client copy on Tuesdays.');
