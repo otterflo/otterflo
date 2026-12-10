@@ -603,6 +603,23 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
     (raw.is_some() || !input.is_empty()).then_some(Value::Object(input))
 }
 
+/// The built-in agent's `save_file` reads a file in its sandbox (`from`; contracts/builtin-agent.md,
+/// "Files in and out"). Under the workspace's folders there (the view, a folder's copy) it stands
+/// for a workspace path, which chat sharing then places the step at too, so a reader who can't open
+/// that folder never sees it; anywhere else (scratch, `/tmp`) it names no place, and is left out.
+fn copy_input(mut input: Value, tool: &ToolRef, run: &HarnessRun) -> Value {
+    if tool.server != crate::rules::OTTERFLO_SERVER || tool.name != "save_file" {
+        return input;
+    }
+    if let Some(object) = input.as_object_mut()
+        && let Some(Value::String(from)) = object.remove("from")
+        && let Some(path) = sandbox_to_workspace(&from, &run.workdir, &sandbox_roots(run))
+    {
+        object.insert("from".into(), json!(path));
+    }
+    input
+}
+
 /// The arguments `step.*`'s `paths` reads, ACP `locations` aside: the agents' own file tools'
 /// (Claude Code's `file_path` and `notebook_path`, OpenCode's `filePath`) and Otterflo's MCP tools'.
 const STEP_PATH_ARGS: [&str; 5] = ["path", "file_path", "filePath", "notebook_path", "paths"];
@@ -1099,7 +1116,8 @@ impl Session {
             name: step.tool.name.clone(),
             server: step.tool.server.clone(),
             title: self.title(step),
-            input: step_input(&step.call, &self.run, &step.tool.server),
+            input: step_input(&step.call, &self.run, &step.tool.server)
+                .map(|input| copy_input(input, &step.tool, &self.run)),
             paths: self.paths(step),
             // A script's call (the built-in agent's code mode): the script's step, when it has one.
             parent: self
@@ -2406,6 +2424,56 @@ mod tests {
         assert_eq!(
             (titled.name.as_str(), titled.server.as_str()),
             ("write_file", "otterflo")
+        );
+    }
+
+    #[test]
+    fn places_the_built_in_agents_save_by_the_workspace_file_it_read_from_the_view() {
+        // contracts/builtin-agent.md, "Files in and out": a file read from the view stands for its
+        // workspace path; one from scratch names no place.
+        let mut chat = run(model("anthropic", "m", None, None), base_rules());
+        chat.workdir = "/workspace".into();
+        chat.files = Some(crate::harness::HarnessFiles {
+            storage_url: "x".into(),
+            folder: "/".into(),
+            tokens: crate::storage::testing::tokens(&["t"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        });
+        let save = ToolRef::new("save_file", "save_file", "otterflo");
+        let input = |from: &str| {
+            let call = json!({ "rawInput": { "from": from, "to": "/General/reports/q4.csv" } });
+            copy_input(step_input(&call, &chat, "otterflo").unwrap(), &save, &chat)
+        };
+        assert_eq!(
+            input("/workspace/Finance/q4.csv"),
+            json!({ "from": "/Finance/q4.csv", "to": "/General/reports/q4.csv" })
+        );
+        assert_eq!(
+            input("Finance/q4.csv"),
+            json!({ "from": "/Finance/q4.csv", "to": "/General/reports/q4.csv" })
+        );
+        assert_eq!(
+            input("/home/agent/scratch/q4.csv"),
+            json!({ "to": "/General/reports/q4.csv" })
+        );
+        // Without the workspace's files in the sandbox (a chat on Docker), nothing maps.
+        let mut bare = chat.clone();
+        bare.files = None;
+        let call = json!({ "rawInput": { "from": "/workspace/q4.csv", "to": "/General/q4.csv" } });
+        assert_eq!(
+            copy_input(step_input(&call, &bare, "otterflo").unwrap(), &save, &bare),
+            json!({ "to": "/General/q4.csv" })
+        );
+        // Other tools' inputs stay as they were.
+        let write = ToolRef::new("write_file", "write_file", "otterflo");
+        let other = json!({ "rawInput": { "from": "/workspace/x", "path": "/General/x.md" } });
+        assert_eq!(
+            copy_input(
+                step_input(&other, &chat, "otterflo").unwrap(),
+                &write,
+                &chat
+            ),
+            json!({ "from": "/workspace/x", "path": "/General/x.md" })
         );
     }
 

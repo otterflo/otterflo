@@ -54,6 +54,11 @@ export interface LocalCard {
   tool: string;
   args: Record<string, unknown>;
   callDigest: string | null;
+  /**
+   * The call was too large to keep for check_approval (over MAX_KEPT_CALL_BYTES): only the held call
+   * itself, or a retry with the card's `requestState`, runs it.
+   */
+  notKept: boolean;
   expiresAt: Date | null;
   /** A write to an app account: the API runs it once allowed, and check_approval reads its result. */
   plugin: boolean;
@@ -64,6 +69,13 @@ const sessionKey = (session: Pick<LocalSession, 'connectionId' | 'apiKeyId'>) =>
 const NOBODY_PREFIX = 'otterflo:mcp:nobody-answering:';
 /** A local card's call (its digest and arguments), for check_approval: never shown on the card. */
 const LOCAL_CALL_PREFIX = 'otterflo:mcp:local-call:';
+/**
+ * The largest call a local card keeps in Redis for check_approval to run later (its arguments as
+ * JSON). A larger one, a file sent as base64 above all (contracts/agent-runs.md, "Files as
+ * base64"), keeps only its digest: it runs when its own held call is allowed, or when a 2026-07-28
+ * client retries it with the card's answer; check_approval says to call again.
+ */
+export const MAX_KEPT_CALL_BYTES = 1024 * 1024;
 const EXPIRED_IN_A_ROW_PREFIX = 'otterflo:mcp:expired-in-a-row:';
 /** How often this instance ends local cards nobody answered. */
 const LOCAL_SWEEP_MS = 30_000;
@@ -476,7 +488,10 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
         card?.card ? JSON.stringify(card.card) : null,
       ],
     );
-    await this.redis.client.set(`${LOCAL_CALL_PREFIX}${approvalId}`, JSON.stringify({ digest: callDigest, args }), 'EX', LOCAL_CARD_SECONDS + 3600);
+    // The call itself only when it is small: a card never holds megabytes in Redis for 70 minutes.
+    const call = JSON.stringify({ digest: callDigest, args });
+    const kept = Buffer.byteLength(call) <= MAX_KEPT_CALL_BYTES ? call : JSON.stringify({ digest: callDigest, notKept: true });
+    await this.redis.client.set(`${LOCAL_CALL_PREFIX}${approvalId}`, kept, 'EX', LOCAL_CARD_SECONDS + 3600);
     await this.events
       .publish('approval', [{ userId: session.userId, data: { workspaceId: session.workspaceId, approvalId } }])
       .catch((error: unknown) => this.logger.warn(`Could not announce approval ${approvalId}: ${String(error)}`));
@@ -535,8 +550,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     // Another session's card, even the same person's: each agent waits on its own.
     if (!row || row.connection_id !== session.connectionId || row.api_key_id !== session.apiKeyId) return null;
     const call = await this.redis.client.get(`${LOCAL_CALL_PREFIX}${approvalId}`).catch(() => null);
-    const parsed = call ? (JSON.parse(call) as { digest?: string; args?: Record<string, unknown> }) : null;
-    return { id: row.id, tool: row.tool, args: parsed?.args ?? {}, callDigest: parsed?.digest ?? null, expiresAt: row.expires_at, plugin: row.plugin };
+    const parsed = call ? (JSON.parse(call) as { digest?: string; args?: Record<string, unknown>; notKept?: boolean }) : null;
+    return { id: row.id, tool: row.tool, args: parsed?.args ?? {}, callDigest: parsed?.digest ?? null, notKept: parsed?.notKept === true, expiresAt: row.expires_at, plugin: row.plugin };
   }
 
   /**

@@ -5,7 +5,7 @@
 //! sandbox never sees the lease.
 
 use super::client::RemoteRuns;
-use crate::proxy::McpRelay;
+use crate::proxy::{MAX_MCP_CALL_BYTES, McpRelay, mcp_call_too_large};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::Request;
@@ -28,8 +28,6 @@ const PASSED: [&str; 5] = [
 ];
 /// Answer headers passed back.
 const RETURNED: [&str; 3] = ["content-type", "mcp-session-id", "cache-control"];
-/// write_file sends whole files as JSON.
-const MAX_BODY_BYTES: usize = 20 * 1024 * 1024;
 /// A call held for an approval waits up to 9 minutes at the API: the relay waits longer.
 const CALL_TIMEOUT: Duration = Duration::from_secs(11 * 60);
 
@@ -102,13 +100,12 @@ impl McpRelay for LeaseRelay {
                 upstream = upstream.header(name, value.clone());
             }
         }
-        let body = match axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES).await {
+        // write_file sends whole files as JSON, a binary one as base64: as large as a server's
+        // relay takes (`MAX_MCP_CALL_BYTES`).
+        let body = match axum::body::to_bytes(request.into_body(), MAX_MCP_CALL_BYTES).await {
             Ok(body) => body,
             Err(_) => {
-                return refused(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "This MCP call is larger than 20 MiB.",
-                );
+                return refused(StatusCode::PAYLOAD_TOO_LARGE, &mcp_call_too_large());
             }
         };
         let answer = match upstream.body(body).send().await {

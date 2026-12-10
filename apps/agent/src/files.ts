@@ -4,7 +4,8 @@
 // MCP server applies read_file's and write_file's rules and approvals to them. Both run in the
 // agent's process: a file's bytes never pass through the model, which sees where the file is, its
 // size and its version.
-import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { type FileHandle, lstat, mkdir, open, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { RunSandbox } from './run-file.js';
@@ -122,13 +123,79 @@ async function realPathOf(path: string): Promise<string> {
   }
 }
 
+/** Copies the agent runs at once; more wait their turn (the API takes two a run at a time). */
+export const MAX_COPIES = 2;
+
+/**
+ * A file to save, read once from one open handle: opened without following a link at its name
+ * (nor blocking on a pipe), checked on that handle, and read up to the limit and a byte, so a
+ * file that grows past it, or is swapped after the check, is never read whole.
+ */
+async function readWhole(path: string, limit: number): Promise<{ bytes: Buffer } | { problem: 'missing' | 'link' | 'not-file' | 'too-large'; size?: number }> {
+  let handle: FileHandle;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { problem: code === 'ELOOP' || code === 'EMLINK' ? 'link' : 'missing' };
+  }
+  try {
+    const found = await handle.stat();
+    if (!found.isFile()) return { problem: 'not-file' };
+    if (found.size > limit) return { problem: 'too-large', size: found.size };
+    // To its end, never past the limit and a byte, however it changes meanwhile.
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(1024 * 1024, limit + 1 - total));
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, total);
+      if (bytesRead === 0) break;
+      chunks.push(chunk.subarray(0, bytesRead));
+      total += bytesRead;
+      if (total > limit) return { problem: 'too-large', size: total };
+    }
+    return { bytes: Buffer.concat(chunks, total) };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Where an open file really is, where the system says (Linux's /proc): null elsewhere. */
+async function openedPath(path: string): Promise<string | null> {
+  let handle: FileHandle | null = null;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    return await readlink(`/proc/self/fd/${handle.fd}`);
+  } catch {
+    return null;
+  } finally {
+    await handle?.close();
+  }
+}
+
 export class FileCopies {
+  /** Copies under way, and the ones waiting for a turn. */
+  #running = 0;
+  readonly #waiting: Array<() => void> = [];
+
   constructor(
     private readonly sandbox: RunSandbox,
     private readonly call: CallTool,
     /** Whether the server offers a tool to this run: one turned off isn't there. */
     private readonly offered: (tool: string) => boolean,
   ) {}
+
+  /** Runs a copy when one of MAX_COPIES is free: a script that copies many waits, never refused for it. */
+  async #turn<T>(work: () => Promise<T>): Promise<T> {
+    if (this.#running >= MAX_COPIES) await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    this.#running++;
+    try {
+      return await work();
+    } finally {
+      this.#running--;
+      this.#waiting.shift()?.();
+    }
+  }
 
   /** Where a sandbox path the model gave is: relative ones from the working folder, as Pi's tools have them. */
   #sandboxPath(path: string): string {
@@ -146,6 +213,10 @@ export class FileCopies {
    * default the scratch folder under the file's own name.
    */
   async fetch(params: unknown, signal?: AbortSignal): Promise<CopyResult> {
+    return this.#turn(() => this.#fetch(params, signal));
+  }
+
+  async #fetch(params: unknown, signal?: AbortSignal): Promise<CopyResult> {
     const input = object(params) ?? {};
     const from = text(input.from);
     if (!from) return failed('fetch_file needs from: a workspace path, such as /General/data/sales.csv.');
@@ -194,25 +265,36 @@ export class FileCopies {
 
   /** save_file: `from`, a file in the sandbox; `to`, a workspace path; `baseVersion`, the version it replaces. */
   async save(params: unknown, signal?: AbortSignal): Promise<CopyResult> {
+    return this.#turn(() => this.#save(params, signal));
+  }
+
+  async #save(params: unknown, signal?: AbortSignal): Promise<CopyResult> {
     const input = object(params) ?? {};
     const asked = text(input.from);
     const to = text(input.to);
     if (!asked || !to) return failed('save_file needs from, a file in your sandbox, and to, a workspace path such as /General/reports/chart.png.');
     if (!this.offered('write_file')) return failed('save_file saves through write_file, which is off for this run.', { workspacePath: to });
     const from = this.#sandboxPath(asked);
-    const real = await realpath(from).catch(() => null);
-    if (!real) return failed(`There is no file at ${from} in your sandbox.`, { workspacePath: to });
-    if (!(await this.#roots()).some((root) => inside(real, root))) {
-      return failed(`save_file saves files from your working folder, ${this.sandbox.scratch}, your home or /tmp, not ${from}.`, { workspacePath: to });
+    // Its folder's real path (links there followed), and the file itself opened once, never through a link.
+    const real = await realPathOf(from);
+    const roots = await this.#roots();
+    const outside = () => failed(`save_file saves files from your working folder, ${this.sandbox.scratch}, your home or /tmp, not ${from}.`, { workspacePath: to });
+    if (!roots.some((root) => inside(real, root))) return outside();
+    // Where the system says it opened (Linux): still inside, after any swap since the check.
+    const opened = await openedPath(real);
+    if (opened && !roots.some((root) => inside(opened, root))) return outside();
+    const read = await readWhole(real, MAX_FILE_BYTES);
+    if ('problem' in read) {
+      if (read.problem === 'missing') return failed(`There is no file at ${from} in your sandbox.`, { workspacePath: to });
+      if (read.problem === 'link') return failed(`${from} is a link: save the file it points to by its own path.`, { workspacePath: to });
+      if (read.problem === 'not-file') return failed(`${from} is not a file.`, { workspacePath: to });
+      return failed(`${from} is ${sizeWords(read.size ?? MAX_FILE_BYTES + 1)}; save_file saves files up to ${sizeWords(MAX_FILE_BYTES)}.`, { workspacePath: to });
     }
-    const found = await stat(real);
-    if (!found.isFile()) return failed(`${from} is not a file.`, { workspacePath: to });
-    if (found.size > MAX_FILE_BYTES) return failed(`${from} is ${sizeWords(found.size)}; save_file saves files up to ${sizeWords(MAX_FILE_BYTES)}.`, { workspacePath: to });
+    const found = { size: read.bytes.length };
     const baseVersion = typeof input.baseVersion === 'number' && Number.isInteger(input.baseVersion) ? input.baseVersion : undefined;
     let result: ToolResult;
     try {
-      const bytes = await readFile(real);
-      result = await this.call('write_file', { path: to, contentBase64: bytes.toString('base64'), ...(baseVersion !== undefined ? { baseVersion } : {}) }, signal);
+      result = await this.call('write_file', { path: to, contentBase64: read.bytes.toString('base64'), ...(baseVersion !== undefined ? { baseVersion } : {}) }, signal);
     } catch (error) {
       return failed(`save_file could not save ${to}: ${errorSummary(error)}`, { workspacePath: to });
     }

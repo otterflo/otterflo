@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { base64MediaType, decodeBase64, MAX_BASE64_BYTES, sizeWords, writeContentProblem } from '../file-bytes.js';
+import { base64MediaType, base64Problem, decodeBase64, isUtf8Text, MAX_BASE64_BYTES, sizeWords, TransferLimit, writeContentProblem } from '../file-bytes.js';
 import { ToolError } from '../paths.js';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
@@ -24,6 +24,44 @@ describe('files as base64 (contracts/agent-runs.md, "Files as base64")', () => {
     const over = 'A'.repeat((Math.ceil((MAX_BASE64_BYTES + 3) / 3)) * 4);
     expect(() => decodeBase64(over)).toThrow(`The file is ${sizeWords(MAX_BASE64_BYTES + 3)}; write_file takes files up to 25 MB.`);
     expect(decodeBase64('A'.repeat((MAX_BASE64_BYTES / 3) * 4 - ((MAX_BASE64_BYTES / 3) * 4) % 4)).length).toBeLessThanOrEqual(MAX_BASE64_BYTES);
+  });
+
+  it('checks base64 without copying it: its characters, its padding and its size, for the pre-check', () => {
+    expect(base64Problem(PNG.toString('base64'))).toBeNull();
+    expect(base64Problem('eA==\n')).toBeNull();
+    expect(base64Problem('eA=a')).toMatch(/not valid base64/);
+    expect(base64Problem('e===')).toMatch(/not valid base64/);
+    expect(base64Problem('eA-_')).toMatch(/not valid base64/);
+    expect(writeContentProblem({ contentBase64: 'not base64!' })).toMatch(/not valid base64/);
+    expect(writeContentProblem({ contentBase64: 'A'.repeat(Math.ceil((MAX_BASE64_BYTES + 3) / 3) * 4) })).toBe(`The file is ${sizeWords(MAX_BASE64_BYTES + 3)}; write_file takes files up to 25 MB.`);
+  });
+
+  it('tells text from other bytes: UTF-8 with no NUL', () => {
+    expect(isUtf8Text(Buffer.from('month,total\nJan,3\nCafé ☕\n'))).toBe(true);
+    expect(isUtf8Text(Buffer.alloc(0))).toBe(true);
+    expect(isUtf8Text(PNG)).toBe(false);
+    expect(isUtf8Text(Buffer.from('a\u0000b'))).toBe(false);
+    expect(isUtf8Text(Buffer.from([0xc3, 0x28]))).toBe(false);
+  });
+
+  it('runs two transfers a key and eight a process at once, and refuses the next at once, saying why', async () => {
+    const limit = new TransferLimit(2, 3);
+    const held: Array<() => void> = [];
+    const work = () => new Promise<void>((resolve) => held.push(resolve));
+    const first = limit.run('run-1', work);
+    const second = limit.run('run-1', work);
+    await expect(limit.run('run-1', work)).rejects.toThrow('2 files are being copied as base64 for this run already. Wait for one to finish, then try again.');
+    const other = limit.run('run-2', work);
+    await expect(limit.run('run-3', work)).rejects.toThrow('Otterflo is copying as many files as base64 as it can right now. Try again in a moment.');
+    // A slot comes back when its transfer ends, failed or not.
+    held.shift()!();
+    await first;
+    const third = limit.run('run-1', async () => 'done');
+    await expect(third).resolves.toBe('done');
+    await expect(limit.run('run-2', async () => Promise.reject(new Error('storage down')))).rejects.toThrow('storage down');
+    for (const release of held) release();
+    await Promise.all([second, other]);
+    await expect(limit.run('run-1', async () => 1)).resolves.toBe(1);
   });
 
   it('takes exactly one of content and contentBase64', () => {

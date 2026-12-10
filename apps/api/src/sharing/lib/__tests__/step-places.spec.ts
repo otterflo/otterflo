@@ -90,11 +90,20 @@ describe('which arguments of the built-in tools say where they work', () => {
     // fetch_file reads the workspace file `from` names, save_file writes the one `to` names; the other is a sandbox path.
     expect(stepPlaces(otterflo('fetch_file'), { from: '/Finance/q4.csv', to: '/home/agent/scratch/q4.csv' })).toEqual({ everywhere: false, paths: ['/Finance/q4.csv'], teams: [], taskIds: [] });
     expect(stepPlaces(otterflo('fetch_file'), { from: '/Finance/q4.csv' })).toMatchObject({ paths: ['/Finance/q4.csv'] });
-    expect(stepPlaces(otterflo('save_file'), { from: '/home/agent/scratch/chart.png', to: '/General/reports/chart.png', baseVersion: '2' })).toMatchObject({ paths: ['/General/reports/chart.png'] });
+    // save_file from scratch: the runner leaves its sandbox path out, so it is placed where it saves.
+    expect(stepPlaces(otterflo('save_file'), { to: '/General/reports/chart.png', baseVersion: '2' })).toMatchObject({ paths: ['/General/reports/chart.png'] });
+    // From the workspace view: the runner sends the workspace path it read, and the step is placed there too.
+    expect(stepPlaces(otterflo('save_file'), { from: '/Finance/q4.csv', to: '/General/reports/q4.csv' })).toEqual({
+      everywhere: false,
+      paths: ['/General/reports/q4.csv', '/Finance/q4.csv'],
+      teams: [],
+      taskIds: [],
+    });
     // Without a workspace path, or with one that isn't in a team folder, it could be anywhere.
-    expect(stepPlaces(otterflo('save_file'), { from: '/home/agent/scratch/chart.png' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('save_file'), { from: '/Finance/q4.csv' })).toBe(UNPLACED);
     expect(stepPlaces(otterflo('fetch_file'), { from: '/' })).toBe(UNPLACED);
-    expect(stepPlaces(otterflo('save_file'), { from: 'chart.png', to: '/General/../Finance/chart.png' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('save_file'), { to: '/General/../Finance/chart.png' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('save_file'), { from: '/', to: '/General/chart.png' })).toBe(UNPLACED);
     expect(stepPlaces(otterflo('save_file'), { to: '/General/chart.png', inputTruncated: true })).toBe(UNPLACED);
     // They are the agent's own tools, never the MCP server's: a server tool of the same name would be placed twice.
     const served = new Set((await serverTools()).map((tool) => tool.name));

@@ -33,7 +33,7 @@ import type { ImageToolset } from '../../images/lib/image-toolset.js';
 import { ToolError } from './paths.js';
 import { CHECK_APPROVAL_TOOL } from './protocol.js';
 import type { TaskToolset } from './run-scope.js';
-import { base64MediaType, decodeBase64, MAX_BASE64_CHARS, writeContentProblem } from './file-bytes.js';
+import { base64Content, decodeBase64, MAX_BASE64_CHARS, transfers, writeContentProblem } from './file-bytes.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
 import type { WorkspaceFiles } from './workspace-files.js';
 
@@ -166,8 +166,11 @@ export function createMcpServer(
     },
     (args) =>
       run(open, async (files) => {
-        // The whole file, for a program (contracts/agent-runs.md, "Files as base64").
-        if (args.as === 'base64') return { content: [json(await files.readBase64({ path: args.path, ...(args.version !== undefined ? { version: args.version } : {}) }))] };
+        // The whole file, for a program (contracts/agent-runs.md, "Files as base64"), a few at a time.
+        if (args.as === 'base64') {
+          const input = { path: args.path, ...(args.version !== undefined ? { version: args.version } : {}) };
+          return transfers.run(files.transferKey, async () => ({ content: [json(await files.readBase64(input))] }));
+        }
         const { meta, text, note, image } = await files.readFile(args);
         return {
           content: [
@@ -203,11 +206,13 @@ export function createMcpServer(
         const problem = writeContentProblem(args);
         if (problem) throw new ToolError(problem);
         if (typeof args.contentBase64 !== 'string') return { content: [json(await files.writeFile({ ...args, content: args.content! }))] };
-        // Bytes, with their type from their first bytes or their name (contracts/agent-runs.md, "Files as base64").
-        const bytes = decodeBase64(args.contentBase64);
-        const name = args.path.split('/').pop() ?? '';
-        const { contentBase64: _sent, ...rest } = args;
-        return { content: [json(await files.writeFile({ ...rest, content: new Uint8Array(bytes), mediaType: base64MediaType(name, bytes) }))] };
+        // A file as base64 (contracts/agent-runs.md, "Files as base64"), a few at a time: text as
+        // text is written, other bytes with their own type.
+        const { contentBase64, ...rest } = args;
+        return transfers.run(files.transferKey, async () => {
+          const bytes = decodeBase64(contentBase64);
+          return { content: [json(await files.writeFile({ ...rest, ...base64Content(args.path, bytes) }))] };
+        });
       }),
   );
 

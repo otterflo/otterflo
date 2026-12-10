@@ -61,6 +61,7 @@ import {
   waitingResult,
 } from '../lib/local-session.js';
 import type { CheckApproval } from '../lib/mcp-server.js';
+import { parseMcpBody } from '../lib/mcp-body.js';
 import { McpConnectionsService, TokenRejected } from '../services/mcp-connections.service.js';
 import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
@@ -295,7 +296,13 @@ export class McpController {
     const actor = await this.authenticate(res, req);
     await this.checkPath(req, actor);
     const key = actor.apiKey!;
-    const body: unknown = req.body;
+    // Read as bytes (mcp/lib/mcp-body.ts), parsed only now that the caller is known.
+    const parsed = parseMcpBody(req.body);
+    if ('invalid' in parsed) {
+      res.status(400).json(jsonRpcError(-32700, 'Parse error: the request body is not JSON.'));
+      return;
+    }
+    const body: unknown = parsed.body;
     const ttl = sessionTtl(actor);
 
     let session: McpSession | null = null;
@@ -648,6 +655,10 @@ export class McpController {
         if (outcome.status === 'gone') return { isError: true, content: [{ type: 'text', text: 'The wait was ended before anyone answered.' }] };
         return { isError: true, content: [{ type: 'text', text: `Nobody answered the card in time, so ${card.tool} did not run.` }] };
       }
+      if (card.notKept) {
+        // Too large to keep for check_approval (MAX_KEPT_CALL_BYTES): it runs as itself, called again.
+        return { isError: true, content: [{ type: 'text', text: `That ${card.tool} call was too large for Otterflo to keep, so check_approval can't run it. Call ${card.tool} again as it was: the person's answer to a new card lets it through.` }] };
+      }
       if (!card.callDigest || card.callDigest !== callDigest(card.tool, card.args)) {
         return { isError: true, content: [{ type: 'text', text: `The call that card was for can't be run any more. Call ${card.tool} again to ask again.` }] };
       }
@@ -908,6 +919,8 @@ export class McpController {
       : new WorkspaceFiles(session);
     // Files' and folders' pages in the app, as `url` in listings, reads and writes.
     if (links) files.links = links;
+    // Base64 transfers run a few at a time for each key, a run's token being its own (file-bytes.ts).
+    files.transferKey = actor.apiKey!.id;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
     if (record) files.seesImages = seesImages(record.model);
     // A run's restore says so in the run, with Undo ("Done · Undo", contracts/agent-runs.md, "Events").
@@ -939,9 +952,12 @@ export class McpController {
       return planned && isPlanPath(path, planned) ? planned : null;
     };
     const read = files.readFile.bind(files);
+    const readBase64 = files.readBase64.bind(files);
     const write = files.writeFile.bind(files);
     const versions = files.listVersions.bind(files);
     files.readFile = async (input) => ((await planAt(input.path)) ? (await mine()).readFile(input) : read(input));
+    // read_file as base64 reads the plan where read_file does (fetch_file, contracts/builtin-agent.md).
+    files.readBase64 = async (input) => ((await planAt(input.path)) ? (await mine()).readBase64(input) : readBase64(input));
     files.listVersions = async (input) => ((await planAt(input.path)) ? (await mine()).listVersions(input) : versions(input));
     files.writeFile = async (input) => {
       const path = await planAt(input.path);

@@ -543,11 +543,45 @@ describe('files as base64 through the MCP tools (contracts/agent-runs.md, "Files
     expect(both).toMatchObject({ isError: true, content: [{ text: 'Send the file as content (text) or contentBase64 (binary), not both.' }] });
     const neither = await call('write_file', { path: '/General/a.png' });
     expect(neither).toMatchObject({ isError: true, content: [{ text: 'Send the file as content (UTF-8 text) or contentBase64 (base64, for a binary file).' }] });
-    expect(asked).toEqual([]);
+    // What isn't base64, and a file over 25 MB, are refused before the rule too: nobody is asked about a call that would fail.
     const bad = await call('write_file', { path: '/General/a.png', contentBase64: 'not base64!' });
     expect(bad.isError).toBe(true);
     expect(bad.content[0]!.text).toMatch(/^contentBase64 is not valid base64/);
+    const over = await call('write_file', { path: '/General/a.bin', contentBase64: 'A'.repeat(Math.ceil((25 * 1024 * 1024 + 3) / 3) * 4) });
+    expect(over).toMatchObject({ isError: true, content: [{ text: 'The file is 25 MB; write_file takes files up to 25 MB.' }] });
+    expect(asked).toEqual([]);
+    await call('write_file', { path: '/General/a.png', contentBase64: PNG.toString('base64') });
     expect(asked).toEqual(['write_file']);
+    await close();
+  });
+
+  it('writes text sent as base64 as text: the task check, the icon line and a text type, as for content', async () => {
+    const { fake, call, close } = await client();
+    const base64 = (text: string) => Buffer.from(text).toString('base64');
+    // A task file: the same taskProblem as the text gets.
+    const task = '---\nid: GEN-1\ntitle: Order lunch\nstatus: whenever\n---\n';
+    const sent = answer(await call('write_file', { path: '/General/tasks/GEN-1 Order lunch.md', contentBase64: base64(task) }));
+    expect(sent.taskProblem).toMatch(/^The status "whenever" isn't one Otterflo knows\./);
+    // project.md keeps its icon line: an agent never sets one (contracts/icons-and-design-links.md).
+    const project = '/General/Launch/project.md';
+    await call('write_file', { path: project, content: '# Launch\n' });
+    // Its icon, as a person set it in Otterflo.
+    const created = fake.nodes.find((item) => item.path === project)!;
+    fake.contents.set(`${created.id}@1`, Buffer.from('---\nicon: icon:star:red\n---\n# Launch\n'));
+    const changed = answer(await call('write_file', { path: project, contentBase64: base64('---\nicon: icon:rocket:blue\n---\n# Launch, soon\n'), baseVersion: 1 }));
+    expect(changed).toMatchObject({ version: 2, note: expect.any(String) });
+    const node = fake.nodes.find((item) => item.path === project)!;
+    expect(fake.contents.get(`${node.id}@2`)!.toString('utf8')).toBe('---\nicon: icon:star:red\n---\n# Launch, soon\n');
+    // A text file keeps its text type; a CSV sent as base64 is a CSV, never octet-stream.
+    await call('write_file', { path: '/General/notes.txt', content: 'v1' });
+    fake.nodes.find((item) => item.path === '/General/notes.txt')!.mediaType = 'text/plain; charset=utf-8';
+    await call('write_file', { path: '/General/notes.txt', contentBase64: base64('v2') });
+    expect(fake.nodes.find((item) => item.path === '/General/notes.txt')!.mediaType).toBe('text/plain; charset=utf-8');
+    await call('write_file', { path: '/General/sales.csv', contentBase64: base64('month,total\nJan,3\n') });
+    expect(fake.nodes.find((item) => item.path === '/General/sales.csv')!.mediaType).toMatch(/^text\/csv/);
+    // Bytes that aren't text can't be a task file or project.md.
+    const binaryTask = await call('write_file', { path: '/General/tasks/GEN-2 Chart.md', contentBase64: PNG.toString('base64') });
+    expect(binaryTask).toMatchObject({ isError: true, content: [{ text: '/General/tasks/GEN-2 Chart.md must be UTF-8 text: task files and project.md are Markdown. Send it as content.' }] });
     await close();
   });
 

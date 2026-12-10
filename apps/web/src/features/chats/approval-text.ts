@@ -82,7 +82,9 @@ export function approvalInputText(approval: Pick<Approval, "tool" | "input">): s
   if (command) return command.trimEnd();
   const path = str(input.path) ?? str(input.file_path) ?? str(input.filePath);
   if (name === "write_file" || name === "write" || name === "edit" || name === "patch") {
-    const content = str(input.content) ?? str(input.new_string) ?? str(input.patch);
+    // A binary file sent as base64 shows as its name, size, type and hash, as the API words it
+    // (contracts/agent-runs.md, "Files as base64"); text sent that way arrives as `content`.
+    const content = str(input.content) ?? str(input.new_string) ?? str(input.patch) ?? str(input.contentBase64);
     if (path && content) return `${path}\n\n${content}`.trimEnd();
     if (path) return path;
   }
