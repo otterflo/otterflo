@@ -172,10 +172,12 @@ describe("apps and keys", () => {
 });
 
 describe("agents and plans", () => {
-  it("starts agents: Task, start_helpers", () => {
-    expect(names(agent("Task", "Task", { input: { description: "Check the links" } }))).toEqual(["Starting an agent to check the links", "Started an agent to check the links"]);
-    expect(names(otterflo("start_helpers", "x", { input: { count: 2, goal: "Check the links" } }))[0]).toBe("Starting 2 agents to check the links");
-    expect(many(agent("Task", "Task"), 3)).toBe("Started 3 agents");
+  it("starts subagents: Task, start_helpers", () => {
+    expect(names(agent("Task", "Task", { input: { description: "Check the links" } }))).toEqual(["Starting a subagent to check the links", "Started a subagent to check the links"]);
+    expect(names(otterflo("start_helpers", "x", { input: { count: 2, goal: "Check the links" } }))).toEqual(["Starting 2 subagents to check the links", "Started 2 subagents to check the links"]);
+    expect(names(agent("Agent", "Agent"))).toEqual(["Starting a subagent", "Started a subagent"]);
+    expect(many(agent("Task", "Task"), 3)).toBe("Started 3 subagents");
+    expect(many(agent("Task", "Task"), 1)).toBe("Started 1 subagent");
   });
 
   it("knows the plan tools, which move the plan line instead of a row", () => {

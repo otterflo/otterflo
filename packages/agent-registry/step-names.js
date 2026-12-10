@@ -159,7 +159,7 @@ const OTTERFLO_TOOLS = {
   describe_plugin_api: 'apps',
   run_plugin_api: 'app',
   get_plugin_result: 'app',
-  // Agents under a lead (not built yet): named as Claude Code's Task is.
+  // Subagents a lead starts: named as Claude Code's Task is.
   start_helpers: 'agents',
   // Memory (contracts/memory.md, "MCP tools") and skills (contracts/skills.md, "Using a skill").
   recall: 'recall',
@@ -668,20 +668,21 @@ const NAMES = {
     done: (f) => [`Used ${keyOf(f)}`],
     many: (n) => `Used ${plural(n, 'key', 'keys')}`,
   },
+  // Agents another agent starts are "subagents" on screen (start_helpers, Claude Code's Task and Agent).
   agents: {
     live: (f) => {
       const count = num(f.input.count) ?? (Array.isArray(f.input.tasks) ? f.input.tasks.length : null);
       const what = str(f.input.description) ?? str(f.input.goal);
-      const who = count && count > 1 ? `${count} agents` : 'an agent';
+      const who = count && count > 1 ? `${count} subagents` : 'a subagent';
       return [what ? `Starting ${who} to ${lowerFirst(clip(what, 50)).replace(/\.$/, '')}` : `Starting ${who}`];
     },
     done: (f) => {
       const count = num(f.input.count) ?? (Array.isArray(f.input.tasks) ? f.input.tasks.length : null);
       const what = str(f.input.description) ?? str(f.input.goal);
-      const who = count && count > 1 ? `${count} agents` : 'an agent';
+      const who = count && count > 1 ? `${count} subagents` : 'a subagent';
       return [what ? `Started ${who} to ${lowerFirst(clip(what, 50)).replace(/\.$/, '')}` : `Started ${who}`];
     },
-    many: (n) => `Started ${plural(n, 'agent', 'agents')}`,
+    many: (n) => `Started ${plural(n, 'subagent', 'subagents')}`,
   },
   // The run view shows no row for these: the plan line moves instead. The Running list may still name one.
   plan: {
