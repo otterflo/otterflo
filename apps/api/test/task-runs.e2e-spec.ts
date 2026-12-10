@@ -473,6 +473,8 @@ describe('agents working on tasks (e2e)', () => {
       shell: 'ask',
       query_source: 'ask',
       start_helpers: 'ask',
+      // An image costs money: not an edit Accept edits lets through (contracts/model-routing.md, "Images").
+      generate_image: 'ask',
       create_routine: 'ask',
       update_routine: 'ask',
       update_instructions: 'ask',
