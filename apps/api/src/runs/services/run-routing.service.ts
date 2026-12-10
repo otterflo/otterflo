@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
@@ -38,6 +38,7 @@ export interface CloudRoutingToken {
  */
 @Injectable()
 export class RunRoutingService {
+  private readonly logger = new Logger(RunRoutingService.name);
   /** Auto's decision model, from ROUTER_CLASSIFIER_*: only server runners get it. */
   private readonly classifier: RouterClassifier | null;
 
@@ -46,7 +47,10 @@ export class RunRoutingService {
     private readonly modelPrices: ModelPricesService,
     @InjectEnv() env: Env,
   ) {
-    this.classifier = routerClassifierFrom(env);
+    // Never stops the API: settings it can't use turn the classifier off, said once here.
+    const settings = routerClassifierFrom(env);
+    for (const warning of settings.warnings) this.logger.warn(warning);
+    this.classifier = settings.classifier;
   }
 
   /** Whether the runner can price a model here: its table, or the workspace's own price. */
