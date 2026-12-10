@@ -1,0 +1,469 @@
+{
+  "about": "Shared cases for what a model call costs and how a provider's usage is read. The model proxy crate's tests (crates/otterflo-model-proxy/src/prices.rs and usage.rs) and the API's (apps/api/src/spend/lib/__tests__/model-rates.spec.ts and apps/api/src/search-answers/lib/__tests__/model-stream.spec.ts) both run them, so the two languages can't price or count a call differently. They price with prices.json as it is: a case names the rates it expects, so a price change in prices.json changes its cases too. Change the arithmetic on both sides, and these cases with it.",
+  "prices": [
+    {
+      "name": "Sonnet: input and output at the table's rates",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "outputTokens": 100000 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 300,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 500
+    },
+    {
+      "name": "Sonnet: input read from the prompt cache costs the cache's rate",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "cachedInputTokens": 1000000 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 10,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 400
+    },
+    {
+      "name": "Sonnet: five minutes' cache writes cost 1.25 times the input price",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "cacheWriteTokens": 1000000 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 250,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 400
+    },
+    {
+      "name": "Sonnet: an hour's cache writes cost twice the input price",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "cacheWriteTokens": 1000000, "cacheWrite1hTokens": 1000000 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 400,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 400
+    },
+    {
+      "name": "Opus: plain input, cache reads, and writes for five minutes and for an hour, each at its own price",
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 4000000, "cachedInputTokens": 1000000, "cacheWriteTokens": 2000000, "cacheWrite1hTokens": 1000000 },
+      "rates": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "cents": 1720,
+      "highest": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "worstCents": 3200
+    },
+    {
+      "name": "Sonnet: cache reads and writes never count past the input they are part of",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 100, "cachedInputTokens": 80, "cacheWriteTokens": 50, "cacheWrite1hTokens": 50 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 0.0088,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 0.04
+    },
+    {
+      "name": "Sonnet: ten web searches at $10 per 1,000",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "webSearches": 10 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 10,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 10
+    },
+    {
+      "name": "Opus: a call with web searches reserves its input at an hour's cache write, and every search",
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 10000, "outputTokens": 1000, "webSearches": 5 },
+      "rates": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "cents": 11,
+      "highest": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "worstCents": 15
+    },
+    {
+      "name": "GPT-6.2 Sol: OpenAI's web searches have no price, so neither the call nor its worst case has one",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000, "webSearches": 3 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": null,
+      "highest": { "input": 4, "output": 15, "cachedInput": 0.2 },
+      "worstCents": null
+    },
+    {
+      "name": "Haiku: at its long-context threshold, the base rates",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 100000 },
+      "rates": { "input": 0.1, "output": 0.5, "cachedInput": 0.01 },
+      "cents": 1,
+      "highest": { "input": 0.5, "output": 2.5, "cachedInput": 0.05 },
+      "worstCents": 10
+    },
+    {
+      "name": "Haiku: one token over its threshold, the whole call at the long-context tier",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 100001, "outputTokens": 1000 },
+      "rates": { "input": 0.5, "output": 2.5, "cachedInput": 0.05 },
+      "cents": 5.25005,
+      "highest": { "input": 0.5, "output": 2.5, "cachedInput": 0.05 },
+      "worstCents": 10.2501
+    },
+    {
+      "name": "GPT-6.2 Sol: over 272,000 tokens of input, its long-context tier",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 300000, "outputTokens": 10000 },
+      "rates": { "input": 4, "output": 15, "cachedInput": 0.2 },
+      "cents": 135,
+      "highest": { "input": 4, "output": 15, "cachedInput": 0.2 },
+      "worstCents": 135
+    },
+    {
+      "name": "GPT-6 Luna: at 272,000 tokens exactly, the base rates; its worst case at the tier's",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 272000 },
+      "rates": { "input": 0.1, "output": 0.5, "cachedInput": 0.01 },
+      "cents": 2.72,
+      "highest": { "input": 0.2, "output": 0.75, "cachedInput": 0.02 },
+      "worstCents": 5.44
+    },
+    {
+      "name": "Gemini 4 Carbon: the last second before its price change, the old rates",
+      "provider": "google",
+      "model": "gemini-4-carbon",
+      "at": "2026-11-30T23:59:59Z",
+      "usage": { "inputTokens": 1000000, "outputTokens": 1000000 },
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 1200,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 1200
+    },
+    {
+      "name": "Gemini 4 Carbon: from the change's day (UTC), the new rates",
+      "provider": "google",
+      "model": "gemini-4-carbon",
+      "at": "2026-12-01T00:00:00Z",
+      "usage": { "inputTokens": 1000000, "outputTokens": 1000000 },
+      "rates": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "cents": 2400,
+      "highest": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "worstCents": 2400
+    },
+    {
+      "name": "Gemini 3.8 Flash: its change starts on 2027-01-01, so the old rates on the last day of 2026",
+      "provider": "google",
+      "model": "gemini-3.8-flash",
+      "at": "2026-12-31T12:00:00Z",
+      "usage": { "inputTokens": 1000000 },
+      "rates": { "input": 0.75, "output": 3.75, "cachedInput": 0.075 },
+      "cents": 75,
+      "highest": { "input": 0.75, "output": 3.75, "cachedInput": 0.075 },
+      "worstCents": 75
+    },
+    {
+      "name": "Gemini 3.8 Flash: from 2027-01-01, the new rates",
+      "provider": "google",
+      "model": "gemini-3.8-flash",
+      "at": "2027-01-01T00:00:00Z",
+      "usage": { "inputTokens": 1000000 },
+      "rates": { "input": 1.5, "output": 7.5, "cachedInput": 0.15 },
+      "cents": 150,
+      "highest": { "input": 1.5, "output": 7.5, "cachedInput": 0.15 },
+      "worstCents": 150
+    },
+    {
+      "name": "Jev, Auto's decision model: its input tokens at $0.042 per million, its output free",
+      "provider": "typesafe",
+      "model": "jev-latest",
+      "at": "2026-12-10T12:00:00Z",
+      "usage": { "inputTokens": 1000, "outputTokens": 50 },
+      "rates": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "cents": 0.0042,
+      "highest": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "worstCents": 0.0042
+    },
+    {
+      "name": "Jev 1.14: the same price, its input only",
+      "provider": "typesafe",
+      "model": "jev-1.14",
+      "at": "2026-12-10T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "outputTokens": 1000 },
+      "rates": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "cents": 4.2,
+      "highest": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "worstCents": 4.2
+    },
+    {
+      "name": "Jev 1.13: the same price, its input only",
+      "provider": "typesafe",
+      "model": "jev-1.13",
+      "at": "2026-12-10T12:00:00Z",
+      "usage": { "inputTokens": 428, "outputTokens": 73 },
+      "rates": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "cents": 0.0017976,
+      "highest": { "input": 0.042, "output": 0, "cachedInput": 0.042 },
+      "worstCents": 0.0017976
+    },
+    {
+      "name": "An OpenAI-compatible model with no price: nothing to count with",
+      "provider": "openai-compatible",
+      "model": "llama3.3:70b",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 5, "outputTokens": 5 },
+      "rates": null,
+      "cents": null,
+      "highest": null,
+      "worstCents": null
+    },
+    {
+      "name": "An OpenAI-compatible model at the workspace's price: cached input costs the input price when the price has none",
+      "provider": "openai-compatible",
+      "model": "llama3.3:70b",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "outputTokens": 100000, "cachedInputTokens": 500000 },
+      "custom": [{ "model": "llama3.3:70b", "input": 0.6, "output": 2.4, "cachedInput": null }],
+      "rates": { "input": 0.6, "output": 2.4, "cachedInput": null },
+      "cents": 84,
+      "highest": { "input": 0.6, "output": 2.4, "cachedInput": null },
+      "worstCents": 84
+    },
+    {
+      "name": "A price that leaves cachedInput out is a price, its cached input at the input price",
+      "provider": "openai-compatible",
+      "model": "own-model",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "cachedInputTokens": 1000000 },
+      "custom": [{ "model": "own-model", "input": 1, "output": 2 }],
+      "rates": { "input": 1, "output": 2, "cachedInput": null },
+      "cents": 100,
+      "highest": { "input": 1, "output": 2, "cachedInput": null },
+      "worstCents": 100
+    },
+    {
+      "name": "A price with a number that can't be one is no price",
+      "provider": "openai-compatible",
+      "model": "own-model",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000 },
+      "custom": [{ "model": "own-model", "input": -1, "output": 1, "cachedInput": null }],
+      "rates": null,
+      "cents": null,
+      "highest": null,
+      "worstCents": null
+    },
+    {
+      "name": "The table wins over a workspace's price, so a model can't be priced below what its provider charges",
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000 },
+      "custom": [{ "model": "claude-opus-5-5", "input": 0, "output": 0, "cachedInput": null }],
+      "rates": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "cents": 400,
+      "highest": { "input": 4, "output": 20, "cachedInput": 0.2 },
+      "worstCents": 800
+    },
+    {
+      "name": "A price the run brings counts for a model the table lacks, whatever its provider (an included model the operator priced)",
+      "provider": "anthropic",
+      "model": "claude-custom-1",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "outputTokens": 100000 },
+      "custom": [{ "model": "claude-custom-1", "input": 3, "output": 15, "cachedInput": 0.3 }],
+      "rates": { "input": 3, "output": 15, "cachedInput": 0.3 },
+      "cents": 450,
+      "highest": { "input": 3, "output": 15, "cachedInput": 0.3 },
+      "worstCents": 750
+    },
+    {
+      "name": "Otterflo Cloud's price wins over the table: a cloud run pays the cloud's rates",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000000, "outputTokens": 100000 },
+      "cloud": [{ "model": "claude-sonnet-5-5", "input": 3, "output": 15, "cachedInput": 0.3 }],
+      "rates": { "input": 3, "output": 15, "cachedInput": 0.3 },
+      "cents": 450,
+      "highest": { "input": 3, "output": 15, "cachedInput": 0.3 },
+      "worstCents": 750
+    },
+    {
+      "name": "Otterflo Cloud's Haiku at or under its threshold: the cloud's base rates",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 100000 },
+      "cloud": [{ "model": "claude-haiku-5-5", "input": 0.1, "output": 0.5, "cachedInput": 0.01, "longContext": { "over": 100000, "input": 0.5, "output": 2.5, "cachedInput": 0.05 } }],
+      "rates": { "input": 0.1, "output": 0.5, "cachedInput": 0.01 },
+      "cents": 1,
+      "highest": { "input": 0.5, "output": 2.5, "cachedInput": 0.05 },
+      "worstCents": 10
+    },
+    {
+      "name": "Otterflo Cloud's Haiku over its threshold: the whole call at the cloud's long-context tier, as the gateway counts it",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 150000, "outputTokens": 2000 },
+      "cloud": [{ "model": "claude-haiku-5-5", "input": 0.1, "output": 0.5, "cachedInput": 0.01, "longContext": { "over": 100000, "input": 0.5, "output": 2.5, "cachedInput": 0.05 } }],
+      "rates": { "input": 0.5, "output": 2.5, "cachedInput": 0.05 },
+      "cents": 8,
+      "highest": { "input": 0.5, "output": 2.5, "cachedInput": 0.05 },
+      "worstCents": 15.5
+    },
+    {
+      "name": "Otterflo Cloud's GPT-6 Luna over 272,000 tokens: the cloud's tier",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 300000, "outputTokens": 1000, "cachedInputTokens": 100000 },
+      "cloud": [{ "model": "gpt-6-luna", "input": 0.1, "output": 0.5, "cachedInput": 0.01, "longContext": { "over": 272000, "input": 0.2, "output": 0.75, "cachedInput": 0.02 } }],
+      "rates": { "input": 0.2, "output": 0.75, "cachedInput": 0.02 },
+      "cents": 4.275,
+      "highest": { "input": 0.2, "output": 0.75, "cachedInput": 0.02 },
+      "worstCents": 6.075
+    },
+    {
+      "name": "A cloud price without a tier counts its own rates at any size, not the table's tier",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 300000 },
+      "cloud": [{ "model": "gpt-6.2-sol", "input": 2, "output": 10, "cachedInput": 0.1 }],
+      "rates": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "cents": 60,
+      "highest": { "input": 2, "output": 10, "cachedInput": 0.1 },
+      "worstCents": 60
+    },
+    {
+      "name": "A cloud price whose tier has a number that can't be one is no price",
+      "provider": "openai-compatible",
+      "model": "own-model",
+      "at": "2026-11-22T12:00:00Z",
+      "usage": { "inputTokens": 1000 },
+      "cloud": [{ "model": "own-model", "input": 1, "output": 1, "cachedInput": null, "longContext": { "over": 10, "input": -1, "output": 1, "cachedInput": null } }],
+      "rates": null,
+      "cents": null,
+      "highest": null,
+      "worstCents": null
+    }
+  ],
+  "usage": [
+    {
+      "name": "Anthropic: the input in message_start, the output in message_delta",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 1000, "output_tokens": 1, "cache_read_input_tokens": 200, "cache_creation_input_tokens": 0 } } },
+        { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Launch day is Dec 25." } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 40 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 200, "cacheWriteTokens": 0, "cacheWrite1hTokens": 0, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: message_delta's input counts when it is more than message_start's (server tools add to it), with its searches",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 1000, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 } } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "input_tokens": 3000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 50, "server_tool_use": { "web_search_requests": 2 } } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 3000, "outputTokens": 50, "cachedInputTokens": 0, "cacheWriteTokens": 0, "cacheWrite1hTokens": 0, "webSearches": 2 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: cache writes, split into five minutes' and an hour's",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 100, "output_tokens": 1, "cache_read_input_tokens": 50, "cache_creation_input_tokens": 400, "cache_creation": { "ephemeral_5m_input_tokens": 300, "ephemeral_1h_input_tokens": 100 } } } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 10 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 550, "outputTokens": 10, "cachedInputTokens": 50, "cacheWriteTokens": 400, "cacheWrite1hTokens": 100, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: cache writes without the split count as an hour's, the dearer",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": 40 } } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 5 } },
+        { "type": "message_stop" }
+      ],
+      "usage": { "inputTokens": 41, "outputTokens": 5, "cachedInputTokens": 0, "cacheWriteTokens": 40, "cacheWrite1hTokens": 40, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Anthropic: a stream cut after message_start has no final counts, so its call counts at its worst case",
+      "api": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 1000, "output_tokens": 1, "cache_read_input_tokens": 200, "cache_creation_input_tokens": 0 } } },
+        { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Launch" } }
+      ],
+      "usage": { "inputTokens": 1200, "outputTokens": 1, "cachedInputTokens": 200, "cacheWriteTokens": 0, "cacheWrite1hTokens": 0, "webSearches": 0 },
+      "complete": false
+    },
+    {
+      "name": "Chat Completions: the counts in the last chunk, cached tokens among the input",
+      "api": "chat",
+      "events": [
+        { "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "Dec 25" } }] },
+        { "choices": [{ "index": 0, "delta": { "content": " [1]." }, "finish_reason": "stop" }] },
+        { "choices": [], "usage": { "prompt_tokens": 1200, "completion_tokens": 40, "total_tokens": 1240, "prompt_tokens_details": { "cached_tokens": 200 } } },
+        "[DONE]"
+      ],
+      "usage": { "inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 200, "cacheWriteTokens": 0, "cacheWrite1hTokens": 0, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Chat Completions from Gemini: thinking left out of completion_tokens counts from total_tokens",
+      "api": "chat",
+      "events": [
+        { "choices": [{ "index": 0, "delta": { "content": "Dec 25" } }] },
+        { "choices": [], "usage": { "prompt_tokens": 900, "completion_tokens": 5, "total_tokens": 950, "prompt_tokens_details": { "cached_tokens": 100 } } },
+        "[DONE]"
+      ],
+      "usage": { "inputTokens": 900, "outputTokens": 50, "cachedInputTokens": 100, "cacheWriteTokens": 0, "cacheWrite1hTokens": 0, "webSearches": 0 },
+      "complete": true
+    },
+    {
+      "name": "Chat Completions without a usage chunk: no counts at all",
+      "api": "chat",
+      "events": [
+        { "choices": [{ "index": 0, "delta": { "content": "Dec 25" }, "finish_reason": "stop" }] },
+        "[DONE]"
+      ],
+      "usage": null,
+      "complete": false
+    },
+    {
+      "name": "The Responses API: the counts in response.completed (the runner's model proxy reads it; the API makes no such call)",
+      "api": "responses",
+      "events": [
+        { "type": "response.created", "response": { "usage": null } },
+        { "type": "response.output_text.delta", "delta": "Dec 25" },
+        { "type": "response.completed", "response": { "usage": { "input_tokens": 500, "output_tokens": 60, "input_tokens_details": { "cached_tokens": 100 } } } }
+      ],
+      "usage": { "inputTokens": 500, "outputTokens": 60, "cachedInputTokens": 100, "cacheWriteTokens": 0, "cacheWrite1hTokens": 0, "webSearches": 0 },
+      "complete": true
+    }
+  ]
+}

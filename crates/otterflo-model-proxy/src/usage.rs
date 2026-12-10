@@ -482,6 +482,80 @@ mod tests {
         }
     }
 
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        usage: Vec<UsageCase>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct UsageCase {
+        name: String,
+        api: String,
+        /// Each event's data, or `[DONE]`.
+        events: Vec<Value>,
+        usage: Option<CaseCounts>,
+        complete: bool,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CaseCounts {
+        input_tokens: u64,
+        output_tokens: u64,
+        cached_input_tokens: u64,
+        cache_write_tokens: u64,
+        cache_write1h_tokens: u64,
+        web_searches: u64,
+    }
+
+    /// A case's events as a provider streams them: `event:` with the data's `type` when it has
+    /// one, then `data:`.
+    fn stream_of(events: &[Value]) -> String {
+        let mut stream = String::new();
+        for event in events {
+            if let Some(kind) = event.get("type").and_then(Value::as_str) {
+                stream.push_str(&format!("event: {kind}\n"));
+            }
+            match event.as_str() {
+                Some(text) => stream.push_str(&format!("data: {text}\n\n")),
+                None => stream.push_str(&format!("data: {event}\n\n")),
+            }
+        }
+        stream
+    }
+
+    /// The cases the API's stream reader runs too (packages/model-prices/cases.json, `usage`;
+    /// apps/api/src/search-answers/lib/__tests__/model-stream.spec.ts), for the APIs it calls.
+    #[test]
+    fn reads_usage_as_the_shared_cases_say() {
+        let cases: Cases =
+            serde_json::from_str(include_str!("../../../packages/model-prices/cases.json"))
+                .unwrap();
+        assert!(cases.usage.len() >= 8);
+        for case in cases.usage {
+            assert!(
+                ["anthropic", "chat", "responses"].contains(&case.api.as_str()),
+                "{}",
+                case.name
+            );
+            let mut reader = UsageReader::new(Some("text/event-stream"));
+            for chunk in stream_of(&case.events).as_bytes().chunks(7) {
+                reader.push(chunk);
+            }
+            let reading = reader.end();
+            let expected = case.usage.map(|c| StepUsage {
+                input_tokens: c.input_tokens,
+                output_tokens: c.output_tokens,
+                cached_input_tokens: c.cached_input_tokens,
+                cache_write_tokens: c.cache_write_tokens,
+                cache_write_1h_tokens: c.cache_write1h_tokens,
+                web_searches: c.web_searches,
+            });
+            assert_eq!(reading.usage, expected, "{}", case.name);
+            assert_eq!(reading.complete, case.complete, "{}", case.name);
+        }
+    }
+
     #[test]
     fn counts_thinking_that_a_chat_answer_leaves_out_of_completion_tokens() {
         // Gemini's OpenAI-compatible API: thinking is in total_tokens, billed as output.

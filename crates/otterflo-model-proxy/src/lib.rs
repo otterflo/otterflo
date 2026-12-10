@@ -8,13 +8,18 @@
 //! - [`headers`]: which headers go on and come back;
 //! - [`usage`] and [`stream`]: reading token counts from plain and streamed answers as they pass
 //!   through, and settling each call once;
-//! - [`pricing`]: what a call costs at given rates, and its worst case before it goes out.
+//! - [`pricing`]: what a call costs at given rates, and its worst case before it goes out;
+//! - [`prices`]: Otterflo's price table (packages/model-prices/prices.json, read when the crate
+//!   compiles), which the product API reads too, and the prices a run brings for other models.
 //!
-//! The rates, the keys, the budgets and the server are the caller's.
+//! The keys, the budgets and the server are the caller's, and so are the rates when it has its own
+//! (Otterflo Cloud's model gateway prices with its catalog).
 
 pub mod body;
 pub mod calls;
 pub mod headers;
+mod price_file;
+pub mod prices;
 pub mod pricing;
 pub mod routes;
 pub mod stream;

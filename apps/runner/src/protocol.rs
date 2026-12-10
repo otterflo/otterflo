@@ -1213,7 +1213,11 @@ mod tests {
             "instruction": "Hi",
             "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "ofcm_secret", "baseUrl": "https://cloud.otterflo.com/models/anthropic",
                        "providerId": "cloud", "keyUnreadable": false,
-                       "prices": [{ "model": "claude-sonnet-5-5", "input": 2, "output": 10, "cachedInput": 0.1 }] },
+                       "prices": [
+                           { "model": "claude-sonnet-5-5", "input": 2, "output": 10, "cachedInput": 0.1 },
+                           { "model": "claude-haiku-5-5", "input": 0.1, "output": 0.5, "cachedInput": 0.01,
+                             "longContext": { "over": 100000, "input": 0.5, "output": 2.5, "cachedInput": 0.05 } }
+                       ] },
             "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
             "budget": { "maxCostCents": 500, "maxMinutes": 30 },
             "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
@@ -1222,6 +1226,31 @@ mod tests {
         assert!(context.model.is_cloud());
         assert!(context.model.prices.iter().all(|price| price.over_table));
         assert!(!format!("{context:?}").contains("ofcm_secret"));
+        // The cloud's long-context tier comes through, and a call over its threshold counts at it,
+        // as the cloud's model gateway counts it: 150,000 in and 2,000 out at $0.50 and $2.50.
+        let now = chrono::Utc::now();
+        let haiku = |input| {
+            crate::prices::step_cost_cents_with(
+                &context.model.prices,
+                "anthropic",
+                "claude-haiku-5-5",
+                crate::prices::StepUsage::tokens(input, 2_000, 0),
+                now,
+            )
+            .unwrap()
+        };
+        assert!((haiku(150_000) - 8.0).abs() < 1e-9);
+        assert!((haiku(100_000) - 1.1).abs() < 1e-9);
+        assert_eq!(
+            crate::prices::highest_rates_with(
+                &context.model.prices,
+                "anthropic",
+                "claude-haiku-5-5",
+                now
+            )
+            .map(|rates| (rates.input, rates.output)),
+            Some((0.5, 2.5))
+        );
     }
 
     #[test]

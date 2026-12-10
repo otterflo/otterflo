@@ -107,11 +107,20 @@ export function modelRequest(target: ModelTarget, prompt: Prompt, maxTokens = MA
   };
 }
 
-/** What the provider counted. `inputTokens` includes cached ones. */
+/**
+ * What the provider counted, as the model proxy crate's `StepUsage`. `inputTokens` includes cache
+ * reads and writes.
+ */
 export interface StreamCounts {
   inputTokens: number;
   outputTokens: number;
+  /** Input read from the prompt cache. */
   cachedInputTokens: number;
+  /** Input written to the prompt cache, and of those the ones written for an hour. */
+  cacheWriteTokens: number;
+  cacheWrite1hTokens: number;
+  /** Web searches the provider ran. */
+  webSearches: number;
 }
 
 /** What reading a chunk of the stream gave. */
@@ -119,26 +128,93 @@ export type StreamItem = { type: 'text'; text: string } | { type: 'error'; messa
 
 const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 
+interface Counts {
+  input: number;
+  output: number;
+  cached: number;
+  writes: number;
+  longWrites: number;
+  searches: number;
+}
+
+/**
+ * The counts in one `usage` object, as the model proxy crate reads them (crates/otterflo-model-proxy/src/usage.rs,
+ * `counts_of`; packages/model-prices/cases.json, `usage`, pins both).
+ */
+function countsOf(usage: unknown): Counts | null {
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
+  const u = usage as Record<string, any>;
+  // Anthropic's web searches, priced per search.
+  const searches = num(u.server_tool_use?.web_search_requests);
+  if ('prompt_tokens' in u || 'completion_tokens' in u) {
+    // Chat Completions: prompt_tokens includes cached ones. Gemini's completion_tokens may leave its
+    // thinking out, but not its total_tokens, and bills it as output: whichever is more counts.
+    const input = num(u.prompt_tokens);
+    const output = Math.max(num(u.completion_tokens), Math.max(0, num(u.total_tokens) - input));
+    return { input, output, cached: num(u.prompt_tokens_details?.cached_tokens), writes: 0, longWrites: 0, searches: 0 };
+  }
+  if ('cache_read_input_tokens' in u || 'cache_creation_input_tokens' in u) {
+    // Anthropic: input_tokens leaves out cache reads and writes. Writes for an hour cost more;
+    // without the split, every write counts as one.
+    const read = num(u.cache_read_input_tokens);
+    const writes = num(u.cache_creation_input_tokens);
+    const split = u.cache_creation && typeof u.cache_creation === 'object' && !Array.isArray(u.cache_creation) ? u.cache_creation : null;
+    const longWrites = split ? Math.min(num(split.ephemeral_1h_input_tokens), writes) : writes;
+    return { input: num(u.input_tokens) + read + writes, output: num(u.output_tokens), cached: read, writes, longWrites, searches };
+  }
+  if ('input_tokens' in u || 'output_tokens' in u || searches > 0) {
+    // The Responses API (input_tokens includes cached ones), or Anthropic without cache fields.
+    return { input: num(u.input_tokens), output: num(u.output_tokens), cached: num(u.input_tokens_details?.cached_tokens), writes: 0, longWrites: 0, searches };
+  }
+  return null;
+}
+
+/** Each count at its most, across the events that said them. */
+function most(a: Counts | null, b: Counts | null): Counts | null {
+  if (!a || !b) return a ?? b;
+  return {
+    input: Math.max(a.input, b.input),
+    output: Math.max(a.output, b.output),
+    cached: Math.max(a.cached, b.cached),
+    writes: Math.max(a.writes, b.writes),
+    longWrites: Math.max(a.longWrites, b.longWrites),
+    searches: Math.max(a.searches, b.searches),
+  };
+}
+
 /**
  * Reads a call's server-sent events as they come: the text, an error the provider sends inside
- * the stream, and its counts. `usage` is null until the stream has said them all: a stream cut
- * short has none, and is charged its worst case.
+ * the stream, and its counts, as the model proxy reads them: from every event's usage, each count at
+ * its most (Anthropic's input may grow past `message_start`'s by its end). `usage` is null until a
+ * final count came (Anthropic's `message_delta`, Chat Completions' last chunk): a stream cut short
+ * has none, and is charged its worst case.
  */
 export class ModelStreamReader {
   private buffer = '';
   private event = '';
   private data: string[] = [];
-  private input: number | null = null;
-  private cached = 0;
-  private output: number | null = null;
+  /** Counts that aren't final: Anthropic's `message_start`. */
+  private partial: Counts | null = null;
+  /** Final counts: a top-level `usage`, or the Responses API's `response.usage`. */
+  private last: Counts | null = null;
   private ended = false;
 
   constructor(private readonly api: ModelApi) {}
 
-  /** The counts, once the stream has given them; null before (or when it never does). */
+  /** The counts, once the stream has given its final ones; null before (or when it never does). */
   get usage(): StreamCounts | null {
-    if (this.input === null || this.output === null) return null;
-    return { inputTokens: this.input, outputTokens: this.output, cachedInputTokens: Math.min(this.cached, this.input) };
+    if (!this.last) return null;
+    const counts = most(this.partial, this.last)!;
+    const cached = Math.min(counts.cached, counts.input);
+    const writes = Math.min(counts.writes, counts.input - cached);
+    return {
+      inputTokens: counts.input,
+      outputTokens: counts.output,
+      cachedInputTokens: cached,
+      cacheWriteTokens: writes,
+      cacheWrite1hTokens: Math.min(counts.longWrites, writes),
+      webSearches: counts.searches,
+    };
   }
 
   /** The provider said the stream is over (`message_stop`, `[DONE]`). */
@@ -183,24 +259,17 @@ export class ModelStreamReader {
     } catch {
       return [];
     }
+    if (!body || typeof body !== 'object') return [];
+    this.last = most(this.last, countsOf(body.usage));
+    this.last = most(this.last, countsOf(body.response?.usage));
+    this.partial = most(this.partial, countsOf(body.message?.usage));
     return this.api === 'anthropic' ? this.anthropic(event || String(body.type ?? ''), body) : this.chat(body);
   }
 
   private anthropic(event: string, body: Record<string, any>): StreamItem[] {
     switch (event) {
-      case 'message_start': {
-        const usage = body.message?.usage ?? {};
-        const cached = num(usage.cache_read_input_tokens);
-        this.cached = cached;
-        this.input = num(usage.input_tokens) + num(usage.cache_creation_input_tokens) + cached;
-        return [];
-      }
       case 'content_block_delta':
         return body.delta?.type === 'text_delta' && typeof body.delta.text === 'string' && body.delta.text ? [{ type: 'text', text: body.delta.text }] : [];
-      case 'message_delta':
-        // Cumulative: the last one counts.
-        if (body.usage && typeof body.usage.output_tokens === 'number') this.output = num(body.usage.output_tokens);
-        return [];
       case 'message_stop':
         this.ended = true;
         return [];
@@ -217,14 +286,6 @@ export class ModelStreamReader {
     for (const choice of Array.isArray(body.choices) ? body.choices : []) {
       const text = choice?.delta?.content;
       if (typeof text === 'string' && text) items.push({ type: 'text', text });
-    }
-    if (body.usage && typeof body.usage === 'object') {
-      const prompt = num(body.usage.prompt_tokens);
-      // Gemini's `completion_tokens` may leave its thinking out; its total doesn't (as the model proxy reads it).
-      const output = Math.max(num(body.usage.completion_tokens), num(body.usage.total_tokens) - prompt);
-      this.input = prompt;
-      this.output = output;
-      this.cached = num(body.usage.prompt_tokens_details?.cached_tokens);
     }
     return items;
   }

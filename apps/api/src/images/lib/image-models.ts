@@ -1,9 +1,11 @@
 // The image models generate_image can use (contracts/model-routing.md, "Images"), with what they
-// cost and what they take: Google's own docs, read 2026-12-09 (aistudio.google.com/docs: pricing,
-// models/gemini-nano-banana-3, models/gemini-nano-banana-2.1, image-generation). The runner never
-// calls an image model, so its price table (apps/runner/src/prices.rs) has none: this table is the
-// one the API counts with. Never guess a price; leave a model out instead. Framework-free.
-// Type imports only: the environment's schema reads this table (INCLUDED_IMAGE_MODELS).
+// cost and what they take: Otterflo's price table (packages/model-prices/prices.json, `imageModels`),
+// from Google's own docs (aistudio.google.com/docs: pricing, the models' pages, image-generation).
+// The API alone prices image calls; the runner never calls an image model. Never guess a price;
+// leave a model out instead. Framework-free.
+// Type imports and the price table's plain JavaScript only: the environment's schema reads this
+// table (INCLUDED_IMAGE_MODELS).
+import PRICES from '@otterflo/model-prices';
 import type { Effort } from '../../runs/lib/effort.js';
 
 /** The sizes an agent may ask for. Nano Banana 3 also makes 8K, which Otterflo never asks for. */
@@ -40,27 +42,23 @@ export interface ImageModel {
   maxOutputTokens: number;
 }
 
-const GOOGLE_IMAGE_TOKENS: Record<ImageSize, number> = { '1K': 1120, '2K': 1680, '4K': 3780 };
+/** Display names. A model the table adds without one shows its id. */
+const IMAGE_MODEL_NAMES: Record<string, string> = {
+  'gemini-nano-banana-3': 'Nano Banana 3',
+  'gemini-nano-banana-2.1': 'Nano Banana 2.1',
+};
 
-/** Google Gemini API, paid tier (neither has a free tier): https://aistudio.google.com/docs/pricing. */
-export const IMAGE_MODELS: readonly ImageModel[] = [
-  {
+/** Google's image models in the price table (Gemini API, paid tier: neither has a free tier), best first. */
+export const IMAGE_MODELS: readonly ImageModel[] = PRICES.imageModels
+  .filter((model) => model.provider === 'google')
+  .map((model) => ({
     provider: 'google',
-    id: 'gemini-nano-banana-3',
-    name: 'Nano Banana 3',
-    rates: { input: 1.5, output: 7.5, image: 30 },
-    imageTokens: GOOGLE_IMAGE_TOKENS,
-    maxOutputTokens: 65_536,
-  },
-  {
-    provider: 'google',
-    id: 'gemini-nano-banana-2.1',
-    name: 'Nano Banana 2.1',
-    rates: { input: 1.5, output: 7.5, image: 30 },
-    imageTokens: GOOGLE_IMAGE_TOKENS,
-    maxOutputTokens: 32_768,
-  },
-];
+    id: model.id,
+    name: IMAGE_MODEL_NAMES[model.id] ?? model.id,
+    rates: { input: model.rates.input, output: model.rates.output, image: model.rates.image },
+    imageTokens: { '1K': model.imageTokens['1K'], '2K': model.imageTokens['2K'], '4K': model.imageTokens['4K'] },
+    maxOutputTokens: model.maxOutputTokens,
+  }));
 
 const BY_KEY = new Map(IMAGE_MODELS.map((model) => [`${model.provider}/${model.id}`, model]));
 

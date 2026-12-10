@@ -68,7 +68,7 @@ export class RunRoutingService {
   async priced(workspaceId: string, model: RunModel, onCloud: boolean): Promise<boolean> {
     if (PRICED_MODELS.has(`${model.provider}/${model.id}`)) return true;
     const prices = onCloud ? await this.providers.cloudPricesFor(model.provider) : await this.pricesFor(workspaceId, model);
-    return prices.some((price) => price.model === model.id);
+    return hasPrice(model.provider, model.id, prices);
   }
 
   /** Whether Auto has a choice to make here: the workspace can use more than one model the catalog ranks. */

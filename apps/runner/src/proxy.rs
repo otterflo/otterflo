@@ -35,7 +35,7 @@
 
 use crate::endpoints::{is_private, is_private_literal, private_message};
 use crate::prices::{
-    CACHE_WRITE_1H, CustomPrice, StepUsage, highest_rates_with, web_search_dollars,
+    CustomPrice, StepUsage, highest_rates_with, web_search_dollars, worst_case_write,
 };
 use crate::protocol::CLASSIFIER_PRICE_PROVIDER;
 use async_trait::async_trait;
@@ -646,7 +646,8 @@ impl Price {
 
 /// A call's worst case with `output` tokens out: its estimated input (and what web tools may add
 /// to it), all that output, and every web search it may run, at the model's highest rates.
-/// Input is reserved as if it were all written to the prompt cache for an hour, its dearest price.
+/// Input is reserved as if it were all written to the prompt cache for an hour, its dearest price,
+/// on a provider whose API writes the cache at a price (packages/model-prices/prices.json).
 fn worst_case(
     route: &ProxyRoute,
     model: &str,
@@ -661,11 +662,7 @@ fn worst_case(
         call.web_input_tokens,
         call.web_searches,
     );
-    let write = if route.api == Api::Anthropic {
-        CACHE_WRITE_1H
-    } else {
-        1.0
-    };
+    let write = worst_case_write(&route.provider);
     let searches = match call.web_searches {
         0 => Some(0.0),
         n => web_search_dollars(&route.provider).map(|price| n as f64 * price * 100.0),

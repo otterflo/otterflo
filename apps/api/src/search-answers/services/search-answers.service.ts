@@ -7,7 +7,7 @@ import { RedisService } from '../../redis/services/redis.service.js';
 import { type ResultKind, ScopeError } from '../../search/lib/scope.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { monthOf } from '../../spend/lib/budget-math.js';
-import { callCostCents, highestRates, ratesFor } from '../../spend/lib/model-rates.js';
+import { type CallUsage, callCostCents, highestRates, ratesFor, webSearchDollars, worstCaseCents } from '../../spend/lib/model-rates.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { AskAnswerDto } from '../dto/search-answers.dto.js';
@@ -24,18 +24,22 @@ import { KeptAnswersService } from './kept-answers.service.js';
 /** A prompt's input tokens are counted at most as its UTF-8 bytes divided by this, for its worst case. */
 const BYTES_PER_TOKEN = 3;
 
-/** An answer's worst case in cents, and whether its model has a price (contracts/search.md, "Cost and limits"). */
+/**
+ * An answer's worst case in cents, and whether its model has a price (contracts/search.md, "Cost and
+ * limits"). Its input counts at the input price: the API's own calls never ask the provider to write
+ * its prompt cache, and use no web tools.
+ */
 export function worstCase(model: AnswerModel, prompt: Prompt, at: Date): { worstCents: number; priced: boolean } {
   const rates = highestRates(model.model.provider, model.model.id, at, model.prices);
   if (!rates) return { worstCents: 0, priced: false };
   const input = Math.ceil(promptBytes(prompt) / BYTES_PER_TOKEN);
-  return { worstCents: ((input * rates.input + MAX_OUTPUT_TOKENS * rates.output) / 1_000_000) * 100, priced: true };
+  return { worstCents: worstCaseCents(rates, 1, { inputTokens: input, outputTokens: MAX_OUTPUT_TOKENS }, 0), priced: true };
 }
 
 /** What an answer that ran is charged (contracts/search.md, "Cost and limits"). */
 export function chargeFor(
   model: AnswerModel,
-  outcome: { called: boolean; refused: boolean; usage: StreamCounts | null; worstCents: number },
+  outcome: { called: boolean; refused: boolean; usage: CallUsage | null; worstCents: number },
   at: Date,
 ): { chargeCents: number; costCents: number | null } {
   // No call went out, or the provider refused it before any work: nothing to pay.
@@ -44,7 +48,9 @@ export function chargeFor(
   // Cut short, with no counts: its worst case, as the model proxy charges a call it couldn't count.
   if (!outcome.usage) return { chargeCents: outcome.worstCents, costCents: null };
   if (!rates) return { chargeCents: 0, costCents: null };
-  const cost = callCostCents(rates, outcome.usage);
+  const cost = callCostCents(rates, outcome.usage, webSearchDollars(model.model.provider));
+  // Searches without a price (none should run: the call has no tools): its worst case, as the gateway counts one.
+  if (cost === null) return { chargeCents: outcome.worstCents, costCents: null };
   return { chargeCents: cost, costCents: cost };
 }
 

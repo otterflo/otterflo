@@ -393,7 +393,7 @@ export class LedgerService {
     for (const model of models) {
       const own = await this.prices.forProvider(workspaceId, model.provider);
       const custom = charge.included && this.included ? [...own, ...this.included.prices] : own;
-      if (!hasPrice(model.provider, model.id, custom) && !cloudPrices.some((price) => price.model === model.id)) {
+      if (!hasPrice(model.provider, model.id, [...custom, ...cloudPrices])) {
         throw spendError(
           'model_unpriced',
           `${model.id} has no price, and runs here have a spending budget, so Otterflo can't keep this run inside it. ` +

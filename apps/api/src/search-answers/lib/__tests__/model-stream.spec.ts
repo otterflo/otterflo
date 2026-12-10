@@ -1,6 +1,32 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { describeRefusal, modelRequest, ModelStreamReader } from '../model-stream.js';
+import { describeRefusal, type ModelApi, modelRequest, ModelStreamReader, type StreamCounts } from '../model-stream.js';
 import type { Prompt } from '../prompt.js';
+
+interface UsageCase {
+  name: string;
+  api: string;
+  /** Each event's data, or `[DONE]`. */
+  events: unknown[];
+  usage: StreamCounts | null;
+  complete: boolean;
+}
+
+// The cases the model proxy crate's reader runs too (crates/otterflo-model-proxy/src/usage.rs): the
+// runner and this API count a call's tokens alike. The API calls Anthropic's Messages API and Chat
+// Completions only, so it runs their cases.
+const cases = JSON.parse(readFileSync(new URL('../../../../../../packages/model-prices/cases.json', import.meta.url), 'utf8')) as { usage: UsageCase[] };
+
+/** A case's events as a provider streams them: `event:` with the data's `type` when it has one, then `data:`. */
+function streamOf(events: unknown[]): string {
+  return events
+    .map((event) => {
+      const type = event && typeof event === 'object' ? (event as { type?: unknown }).type : undefined;
+      const data = typeof event === 'string' ? event : JSON.stringify(event);
+      return `${typeof type === 'string' ? `event: ${type}\n` : ''}data: ${data}\n\n`;
+    })
+    .join('');
+}
 
 const prompt: Prompt = { system: 'Answer from the sources.', messages: [{ role: 'user', content: 'Sources: …\n\nQuestion: When?' }] };
 
@@ -12,6 +38,22 @@ function read(reader: ModelStreamReader, stream: string): string {
   }
   return text;
 }
+
+describe('a call’s counts, as the shared cases say (packages/model-prices/cases.json)', () => {
+  const ours = cases.usage.filter((one) => one.api === 'anthropic' || one.api === 'chat');
+
+  it('has the cases of both APIs the API calls', () => {
+    expect(ours.filter((one) => one.api === 'anthropic').length).toBeGreaterThanOrEqual(4);
+    expect(ours.filter((one) => one.api === 'chat').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(ours.map((one) => [one.name, one] as const))('%s', (_, one) => {
+    const reader = new ModelStreamReader(one.api as ModelApi);
+    read(reader, streamOf(one.events));
+    // Counts that aren't final count for nothing here: a call without them is charged its worst case.
+    expect(reader.usage).toEqual(one.complete ? one.usage : null);
+  });
+});
 
 describe('an answer’s model call', () => {
   it('asks Anthropic’s Messages API for a streamed, capped answer, with the key in its header', () => {
@@ -113,7 +155,7 @@ describe('an answer’s model call', () => {
       'event: message_stop\ndata: {"type":"message_stop"}\n\n',
     ].join('');
     expect(read(reader, stream)).toBe('Launch day is Dec 25 [1].');
-    expect(reader.usage).toEqual({ inputTokens: 1200, outputTokens: 12, cachedInputTokens: 0 });
+    expect(reader.usage).toEqual({ inputTokens: 1200, outputTokens: 12, cachedInputTokens: 0, cacheWriteTokens: 0, cacheWrite1hTokens: 0, webSearches: 0 });
     expect(reader.done).toBe(true);
   });
 
@@ -132,7 +174,7 @@ describe('an answer’s model call', () => {
       'data: [DONE]\n\n',
     ].join('');
     expect(read(reader, stream)).toBe('Dec 25 [1].');
-    expect(reader.usage).toEqual({ inputTokens: 900, outputTokens: 50, cachedInputTokens: 100 });
+    expect(reader.usage).toEqual({ inputTokens: 900, outputTokens: 50, cachedInputTokens: 100, cacheWriteTokens: 0, cacheWrite1hTokens: 0, webSearches: 0 });
     expect(reader.done).toBe(true);
     const failing = new ModelStreamReader('chat');
     expect(failing.push('data: {"error":{"message":"overloaded"}}\n\n')).toEqual([{ type: 'error', message: 'overloaded' }]);

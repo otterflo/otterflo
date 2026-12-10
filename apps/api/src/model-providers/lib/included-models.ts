@@ -3,8 +3,7 @@
 // their own. Framework-free.
 import type { Env } from '../../config/lib/env.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
-import type { CustomPrice } from '../../spend/lib/prices.js';
-import { PRICED_MODELS } from '../../spend/lib/prices.js';
+import { type CustomPrice, hasPrice, PRICED_MODELS } from '../../spend/lib/prices.js';
 import type { ModelProviderKind } from './model-catalog.js';
 
 /** The id of the model providers list's read-only Included row. */
@@ -18,7 +17,7 @@ export interface IncludedModels {
   /** The first is a new workspace's default model. */
   models: string[];
   fastModel: string | null;
-  /** Prices for the included models the runner's table doesn't have. */
+  /** Prices for the included models the price table doesn't have. */
   prices: CustomPrice[];
   /** Image models the included Google key makes images with (INCLUDED_IMAGE_MODELS); none unless the operator says. */
   imageModels?: string[];
@@ -59,7 +58,7 @@ export function isIncludedModel(included: IncludedModels | null, model: RunModel
   return included.models.includes(model.id) || included.fastModel === model.id;
 }
 
-/** Whether an included model has a price: in the runner's table, or the environment's. */
+/** Whether an included model has a price: in the price table, or the environment's. */
 export function includedPriced(included: IncludedModels, model: RunModel): boolean {
-  return PRICED_MODELS.has(`${model.provider}/${model.id}`) || included.prices.some((price) => price.model === model.id);
+  return hasPrice(model.provider, model.id, included.prices);
 }
