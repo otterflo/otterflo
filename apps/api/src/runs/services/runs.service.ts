@@ -1210,7 +1210,7 @@ export class RunsService {
       if (!to) {
         for (const [index, message] of queued.entries()) {
           await tx.query(
-            `UPDATE "chat_messages" SET "delivery_state" = NULL, "delivery" = NULL, "created_at" = now() + make_interval(secs => $1::double precision / 1000000) WHERE "id" = $2`,
+            `UPDATE "chat_messages" SET "delivery_state" = NULL, "delivery" = NULL, "created_at" = now() + make_interval(secs => $1::double precision / 1000) WHERE "id" = $2`,
             [index, message.id],
           );
         }

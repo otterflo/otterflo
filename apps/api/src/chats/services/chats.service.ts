@@ -670,7 +670,7 @@ export class ChatsService {
       }
       const offsets = new Offsets();
       const at = (id: string, set: string, params: unknown[] = []) =>
-        tx.query(`UPDATE "chat_messages" SET ${set}, "created_at" = now() + make_interval(secs => $1::double precision / 1000000) WHERE "id" = $2`, [offsets.take(), id, ...params]);
+        tx.query(`UPDATE "chat_messages" SET ${set}, "created_at" = now() + make_interval(secs => $1::double precision / 1000) WHERE "id" = $2`, [offsets.take(), id, ...params]);
       // A stop stops what was queued for the run too: those stay in the chat as said, after the
       // run, and start nothing. Anyone else's held messages go on.
       if (event.status === 'stopped') {

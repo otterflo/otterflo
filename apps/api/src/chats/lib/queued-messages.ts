@@ -71,10 +71,10 @@ export function nextRunChoice(batch: ReadonlyArray<Pick<QueuedMessage, 'sentWith
 }
 
 /**
- * Hands out strictly increasing offsets, in microseconds after the transaction's `now()`, for the
+ * Hands out strictly increasing offsets, in milliseconds after the transaction's `now()`, for the
  * messages one run-end moves in the conversation: those a stop kept, then those that start the
- * next run. No two share a time, so the chat's order (and a later run's history, read by time)
- * never falls back on ids.
+ * next run. No two share a time, even as clients read times (to the millisecond), so the chat's
+ * order, and a later run's history, read by time, never fall back on ids.
  */
 export class Offsets {
   private next = 0;
