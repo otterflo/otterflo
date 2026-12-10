@@ -36,6 +36,7 @@
     "@otterflo/design": "workspace:*",
     "@otterflo/model-prices": "workspace:*",
     "@otterflo/net-policy": "workspace:*",
+    "@otterflo/policy": "workspace:*",
     "@thallesp/nestjs-better-auth": "2.8.0",
     "better-auth": "1.7.27",
     "class-transformer": "0.5.1",

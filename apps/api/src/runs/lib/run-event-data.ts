@@ -1,6 +1,7 @@
 // Checks and trims what the runner sends in events, before the API stores or acts on it. Text is
 // cut by characters, never in the middle of one, and loses NUL: Postgres refuses NUL and half
 // an emoji, and one such event used to stop event storage for every run.
+import { MAX_INPUT_BYTES, redactInput } from '@otterflo/policy';
 import type { ApprovalCard } from '../../approvals/entities/approval.entity.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isUuid } from '../../common/lib/ids.js';
@@ -267,16 +268,14 @@ export interface RequestedApproval {
   card: ApprovalCard | null;
 }
 
-const MAX_INPUT_BYTES = 64 * 1024;
-
 export function cleanApproval(value: unknown): RequestedApproval | null {
   const approval = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const tool = text(approval.tool, 100);
   if (!isUuid(approval.id) || !tool) return null;
-  let input = safeJson(
-    approval.input && typeof approval.input === 'object' && !Array.isArray(approval.input) ? (approval.input as Record<string, unknown>) : {},
-  );
-  if (JSON.stringify(input).length > MAX_INPUT_BYTES) input = { note: 'The input was too large to show.', inputTruncated: true };
+  // Redacted again on its way in, whatever sent it (a runner, the Mac app, a person's own runner,
+  // the MCP server): secret-named keys' values removed, at most 64 KiB, flagged when cut, as every
+  // card's input is (packages/policy). What already follows the rule comes through unchanged.
+  const input = redactInput(approval.input);
   const source = approval.source === 'mcp' ? 'mcp' : 'worker';
   const expires = typeof approval.expiresAt === 'string' ? new Date(approval.expiresAt) : null;
   return {
@@ -308,4 +307,18 @@ function cleanPlugin(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const plugin = safeJson(value as Record<string, unknown>);
   return JSON.stringify(plugin).length > 2 * MAX_INPUT_BYTES ? null : plugin;
+}
+
+/**
+ * An event's data as `run_event_failures` keeps it when the event couldn't be stored, with the
+ * tool input it carries (an approval's, a step's) redacted as a card's is. Null when it carries
+ * none, so the entry is kept as it came.
+ */
+export function redactedEventData(type: string, data: Record<string, unknown>): Record<string, unknown> | null {
+  const approval = data.approval;
+  if (type === 'approval.requested' && approval && typeof approval === 'object' && !Array.isArray(approval)) {
+    return { ...data, approval: { ...(approval as Record<string, unknown>), input: redactInput((approval as Record<string, unknown>).input) } };
+  }
+  if (type === 'step.started' && Object.hasOwn(data, 'input')) return { ...data, input: redactInput(data.input) };
+  return null;
 }

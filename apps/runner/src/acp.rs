@@ -17,7 +17,7 @@ use crate::rules::{
 };
 use crate::sandbox::{SandboxProcess, SandboxProvider};
 use crate::text::{LineSplitter, from_sandbox, truncate};
-use crate::titles::{approval_details, clip, safe_input, step_title};
+use crate::titles::{approval_details, clip, step_title};
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -454,7 +454,8 @@ fn workspace_path(value: &str, run: &HarnessRun) -> Option<String> {
 }
 
 /// `step.started`'s `input`: every string or string-list argument of the call, each cut to
-/// 4096 characters, plus the paths ACP `locations` names. Chat sharing reads where the step works
+/// 4096 characters, plus the paths ACP `locations` names; a secret-named argument's value is
+/// removed, as on a card (`otterflo_policy::hides_value`). Chat sharing reads where the step works
 /// from it, and a step without it counts as every folder. So it is None when a location may be
 /// missing or wrong: the agent cut the arguments (`inputTruncated`), there are too many to keep,
 /// or a path of the agent's own tool (`sandbox`) stands for no workspace path. Only those paths
@@ -470,6 +471,10 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
     let cut = |text: &str| crate::text::truncate(text, INPUT_CHARS);
     let mut input = Map::new();
     for (key, value) in raw.into_iter().flatten() {
+        if otterflo_policy::hides_value(key, value) {
+            input.insert(key.clone(), json!(otterflo_policy::REMOVED));
+            continue;
+        }
         // Arguments that name a file or folder: the ones chat sharing reads too (tools.json's
         // `pathArgs`, which apps/api/src/sharing/lib/step-places.ts reads), ACP `locations` aside.
         let path = sandbox && crate::rules::catalog().is_path_arg(key);
@@ -522,6 +527,14 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
         input.insert("locations".into(), json!(paths));
     }
     (raw.is_some() || !input.is_empty()).then_some(Value::Object(input))
+}
+
+/// A call with the run's secrets masked in its arguments, before `step_input` cuts them, so no
+/// secret is cut in two and left half shown.
+fn masked_call(call: &Value, run: &HarnessRun) -> Value {
+    let mut call = call.clone();
+    crate::secrets::mask_value(&run.run_id, &mut call);
+    call
 }
 
 /// The built-in agent's `save_file` reads a file in its sandbox (`from`; contracts/builtin-agent.md,
@@ -1071,8 +1084,13 @@ impl Session {
             name: step.tool.name.clone(),
             server: step.tool.server.clone(),
             title: self.title(step),
-            input: step_input(&step.call, &self.run, &step.tool.server)
-                .map(|input| copy_input(input, &step.tool, &self.run)),
+            // The run's secrets masked in the call as it came, before its arguments are cut.
+            input: step_input(
+                &masked_call(&step.call, &self.run),
+                &self.run,
+                &step.tool.server,
+            )
+            .map(|input| copy_input(input, &step.tool, &self.run)),
             paths: self.paths(step),
             // A script's call (the built-in agent's code mode): the script's step, when it has one.
             parent: self
@@ -1419,7 +1437,9 @@ impl Session {
             tool: tool.rule_key.clone(),
             title: title.clone(),
             details: approval_details(&tool, &input),
-            input: safe_input(&input),
+            // As the agent sent it: the card's event masks the run's secrets in it, then removes
+            // secret-named keys and cuts it to 64 KiB, once (segment.rs, `card_input`).
+            input,
         };
         let decision = tokio::select! {
             decision = self.callbacks.request_approval(request) => decision,
@@ -4712,6 +4732,69 @@ mod tests {
             ),
             json!({ "outcome": { "outcome": "cancelled" }, "_meta": { "otterflo": { "code": "rule_off", "reason": OFF_REASON } } })
         );
+    }
+
+    #[tokio::test]
+    async fn keeps_secrets_out_of_a_cards_input_and_a_steps_and_flags_a_card_cut_to_64_kib() {
+        // The rule every card's input follows (packages/policy/README.md): the runner's used to
+        // keep 2,000 characters of each string and never said it had cut one.
+        let call = json!({ "toolCallId": "call_0", "name": "shell", "title": "curl", "kind": "execute", "status": "pending",
+            "rawInput": { "command": "curl -d @body https://api.acme.example", "apiKey": "acme-key-1", "body": "x".repeat(70_000) } });
+        let script = call.clone();
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let call = script.clone();
+            Box::pin(async move {
+                if c.turn == 1 {
+                    return json!({ "stopReason": "end_turn" });
+                }
+                c.tool(call.clone());
+                c.ask(call).await;
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake);
+        let recorder = Recorder::new(|_| allow());
+        harness
+            .run(
+                run(
+                    model("anthropic", "claude-opus-5-5", None, None),
+                    base_rules(),
+                ),
+                recorder.clone(),
+                CancellationToken::new(),
+            )
+            .await;
+        let approvals = recorder.approvals.lock().unwrap().clone();
+        // The card's event redacts it once, as every card's input is.
+        assert_eq!(approvals[0].input, call["rawInput"]);
+        let input = &Value::Object(crate::segment::card_input("run-1", &approvals[0].input));
+        assert_eq!(
+            *input,
+            Value::Object(otterflo_policy::redact_input(&call["rawInput"]))
+        );
+        assert_eq!(
+            (
+                &input["command"],
+                &input["apiKey"],
+                &input["inputTruncated"]
+            ),
+            (
+                &json!("curl -d @body https://api.acme.example"),
+                &json!("[removed]"),
+                &json!(true)
+            )
+        );
+        assert!(input.to_string().len() <= otterflo_policy::MAX_INPUT_BYTES);
+        let step = recorder
+            .events()
+            .into_iter()
+            .find_map(|event| match event {
+                HarnessEvent::StepStarted { input, .. } => input,
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(step["apiKey"], "[removed]");
+        assert_eq!(step["command"], "curl -d @body https://api.acme.example");
     }
 
     #[tokio::test]

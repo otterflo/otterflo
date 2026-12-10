@@ -21,7 +21,6 @@ use crate::sandbox::{CreateOptions, ErrorCode, ExecOptions, Sandbox, SandboxNetw
 use async_trait::async_trait;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -846,46 +845,13 @@ pub fn forget(run_id: &str) {
 
 // --- Token-shaped text ------------------------------------------------------------------------------
 
-/// What every Anthropic credential starts with (`sk-ant-oat01-…`, `sk-ant-ort01-…`,
-/// `sk-ant-api03-…`): text shaped like one never leaves a machine through Otterflo.
-pub const TOKEN_PREFIX: &str = "sk-ant-";
-const TOKEN_MASK: &str = "[Anthropic credential]";
-
-fn token_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '-' || c == '_'
-}
-
-/// Whether `text` holds token-shaped text.
-pub fn holds_token(text: &str) -> bool {
-    text.match_indices(TOKEN_PREFIX).any(|(at, _)| {
-        text[at + TOKEN_PREFIX.len()..]
-            .chars()
-            .next()
-            .is_some_and(token_char)
-    })
-}
-
-/// `text` with every token-shaped run replaced; borrowed when it holds none.
-pub fn mask_tokens(text: &str) -> Cow<'_, str> {
-    if !holds_token(text) {
-        return Cow::Borrowed(text);
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(TOKEN_PREFIX) {
-        let tail = &rest[at + TOKEN_PREFIX.len()..];
-        let len = tail.find(|c: char| !token_char(c)).unwrap_or(tail.len());
-        out.push_str(&rest[..at]);
-        if len == 0 {
-            out.push_str(TOKEN_PREFIX);
-        } else {
-            out.push_str(TOKEN_MASK);
-        }
-        rest = &tail[len..];
-    }
-    out.push_str(rest);
-    Cow::Owned(out)
-}
+// What text shaped like an Anthropic credential is (`sk-ant-` and a letter, digit, `_` or `-`), and
+// how it is masked in a machine run's events, keys and files sent as base64 included, is
+// otterflo-policy's: the rule the API's refusal of MCP calls applies too
+// (packages/policy/README.md, "Anthropic credentials"). Text shaped like one never leaves a
+// machine through Otterflo.
+use otterflo_policy::is_token_char;
+pub use otterflo_policy::{TOKEN_PREFIX, holds_token, mask_tokens, mask_tokens_value};
 
 /// Where a machine run's streamed text must wait for its next piece: from the earliest place
 /// the rest could still be the start of a token, so a token cut between two pieces is masked whole.
@@ -898,7 +864,7 @@ pub fn token_hold_back(text: &str) -> usize {
         let unfinished = TOKEN_PREFIX.starts_with(tail)
             || tail
                 .strip_prefix(TOKEN_PREFIX)
-                .is_some_and(|after| after.chars().all(token_char));
+                .is_some_and(|after| after.chars().all(is_token_char));
         if unfinished {
             return at;
         }
@@ -906,28 +872,11 @@ pub fn token_hold_back(text: &str) -> usize {
     text.len()
 }
 
-/// Every string in `value`, keys included, with token-shaped text masked.
-pub fn mask_tokens_value(value: &mut Value) {
-    match value {
-        Value::String(text) => {
-            if let Cow::Owned(masked) = mask_tokens(text) {
-                *text = masked;
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(mask_tokens_value),
-        Value::Object(map) => {
-            let entries: Vec<(String, Value)> = std::mem::take(map).into_iter().collect();
-            for (key, mut item) in entries {
-                mask_tokens_value(&mut item);
-                map.insert(mask_tokens(&key).into_owned(), item);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Before a machine run's save-back (`harness.rs`): the view's changed files that hold
-/// token-shaped text are dropped from its draft, never saved, and named with the reason.
+/// Before a machine run's save-back (`harness.rs`): the view's changed files that hold the prefix
+/// (`sk-ant-`) at all are dropped from its draft, never saved, and named with the reason. This is
+/// stricter than `holds_token`, which wants a token character after the prefix: `grep -F` looks for
+/// the prefix alone, a fixed string, so a file holding a bare `sk-ant-` is refused too. The API's
+/// check of a file sent as base64 (`holds_token_bytes`'s rule, packages/policy) is the narrower one.
 pub async fn refuse_token_files(run_id: &str, sandbox: &dyn Sandbox) -> Vec<(String, String)> {
     if !is_machine_run(run_id) {
         return Vec::new();
@@ -1764,6 +1713,7 @@ pub(crate) fn state_body(state: &str, probed: Option<&(bool, Account, Option<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::borrow::Cow;
 
     #[test]
     fn keeps_only_the_method_the_email_the_plan_and_when_the_sign_in_ends() {

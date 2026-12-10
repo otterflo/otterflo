@@ -1,22 +1,13 @@
 // What an approval card says for a tool call the MCP server holds: a short title ("Save
-// plan.md"), one plain sentence ("OpenCode wants to save /General/plan.md.") and the input with
-// secrets removed. The runner words the cards it makes the same way, and the built-in agent
-// redacts its steps' input the same way (apps/agent/src/redact.ts). Everything here is stored in run events,
-// so it goes through safe-text: Postgres refuses NUL and half an emoji. Framework-free.
-import { createHash } from 'node:crypto';
-import { clipText, safeText } from '../../common/lib/safe-text.js';
-import { base64MediaType, isUtf8Text, sizeWords } from './file-bytes.js';
+// plan.md") and one plain sentence ("OpenCode wants to save /General/plan.md."). The runner words
+// the cards it makes the same way. A card's input, secrets removed and cut to 64 KiB, is
+// @otterflo/policy's `redactInput`, the rule every card and step follows (packages/policy). Everything
+// here is stored in run events, so it goes through safe-text: Postgres refuses NUL and half an
+// emoji. Framework-free.
+import { clipText } from '../../common/lib/safe-text.js';
 
 type Args = Record<string, unknown>;
 
-const SECRET_KEY = /(pass(word)?|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)/i;
-
-/** The most of a tool's input a card keeps, as UTF-8 JSON: what a run event takes. */
-export const MAX_INPUT_BYTES = 64 * 1024;
-/** Beyond these, values are cut too. Tool schemas keep real inputs far below them. */
-const MAX_ITEMS = 500;
-const MAX_KEYS = 200;
-const MAX_DEPTH = 8;
 /**
  * In characters. Each is at most two UTF-16 units, so titles stay under the run event's 200
  * and details under its 500, and nothing cuts them again.
@@ -154,105 +145,4 @@ export function approvalDetails(agentName: string, tool: string, args: Args): st
     }
   })();
   return clipText(sentence, MAX_DETAILS);
-}
-
-/** At most `limit` characters of a string, made safe. Notes in `cut` when something went. */
-function cutString(value: string, limit: number, cut: { any: boolean }): string {
-  // A character is at most two UTF-16 units: never look at more of a long string than that.
-  const head = value.length > 2 * limit + 2 ? value.slice(0, 2 * limit + 2) : value;
-  const kept = clipText(head, limit);
-  if (head !== value || kept !== safeText(head)) cut.any = true;
-  return kept;
-}
-
-function clean(value: unknown, depth: number, limit: number, cut: { any: boolean }): unknown {
-  if (typeof value === 'string') return cutString(value, limit, cut);
-  if (value === null || typeof value !== 'object') return value;
-  if (depth >= MAX_DEPTH) {
-    cut.any = true;
-    return '…';
-  }
-  if (Array.isArray(value)) {
-    if (value.length > MAX_ITEMS) cut.any = true;
-    return value.slice(0, MAX_ITEMS).map((item) => clean(item, depth + 1, limit, cut));
-  }
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length > MAX_KEYS) cut.any = true;
-  return Object.fromEntries(
-    entries
-      .slice(0, MAX_KEYS)
-      // A top-level file is shown already (withFileShown); one deeper, by its size.
-      .map(([key, item]) => [safeText(key), SECRET_KEY.test(key) ? '[removed]' : key === BASE64_KEY && typeof item === 'string' && depth > 0 ? base64Summary(item) : clean(item, depth + 1, limit, cut)]),
-  );
-}
-
-/** write_file's binary content (contracts/agent-runs.md, "Files as base64"). */
-const BASE64_KEY = 'contentBase64';
-
-/**
- * A call's input as a card shows it, a file sent as base64 included (contracts/agent-runs.md,
- * "Files as base64"). Text, which is what write_file writes it as, is shown as `content` and cut as
- * text is, so a card for more than it shows can't be allowed unseen. Other bytes are shown by
- * their name, size, type and a short hash: there is nothing to read in them.
- */
-function withFileShown(input: unknown): unknown {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
-  const { [BASE64_KEY]: base64, ...rest } = input as Record<string, unknown>;
-  if (typeof base64 !== 'string') return input;
-  const bytes = Buffer.from(base64, 'base64');
-  if (isUtf8Text(bytes)) return { ...rest, content: bytes.toString('utf8') };
-  return { ...rest, [BASE64_KEY]: binarySummary(typeof rest.path === 'string' ? rest.path : null, bytes) };
-}
-
-/** "[a binary file: chart.png, 3.0 MB, image/png, sha256 1a2b3c4d5e6f]". */
-export function binarySummary(path: string | null, bytes: Uint8Array): string {
-  const name = path?.split('/').filter(Boolean).pop() ?? null;
-  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
-  return `[a binary file: ${name ? `${name}, ` : ''}${sizeWords(bytes.length)}, ${base64MediaType(name ?? '', bytes)}, sha256 ${hash}]`;
-}
-
-/**
- * A file sent as base64 deeper in an input than a card reads it: its size, never its bytes, so a
- * card for one is never cut.
- */
-function base64Summary(value: string): string {
-  const compact = value.replace(/\s+/g, '');
-  const bytes = Math.max(0, Math.floor((compact.length * 3) / 4) - (compact.endsWith('==') ? 2 : compact.endsWith('=') ? 1 : 0));
-  return `[a binary file of ${bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`}]`;
-}
-
-/** The input with secrets removed and strings cut to `limit` characters, flagged when anything was cut. */
-function redactedWithin(input: unknown, limit: number): Record<string, unknown> {
-  const cut = { any: false };
-  const cleaned = clean(input ?? {}, 0, limit, cut);
-  const object = cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned) ? (cleaned as Record<string, unknown>) : { value: cleaned };
-  return cut.any ? { ...object, inputTruncated: true } : object;
-}
-
-const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= MAX_INPUT_BYTES;
-
-/**
- * A copy of a tool's input that is safe to show and store: secrets removed, and as much of the
- * rest as fits in MAX_INPUT_BYTES of JSON. When anything was cut it carries `inputTruncated:
- * true`, so a card can say the person isn't seeing everything, or refuse to allow it.
- */
-export function redactInput(given: unknown): Record<string, unknown> {
-  const input = withFileShown(given);
-  const whole = redactedWithin(input, MAX_INPUT_BYTES);
-  if (fits(whole)) return whole;
-  // Cut long strings to the longest length that still fits.
-  let shortest = 1;
-  let longest = MAX_INPUT_BYTES - 1;
-  let best: Record<string, unknown> | null = null;
-  while (shortest <= longest) {
-    const limit = Math.floor((shortest + longest) / 2);
-    const candidate = redactedWithin(input, limit);
-    if (fits(candidate)) {
-      best = candidate;
-      shortest = limit + 1;
-    } else {
-      longest = limit - 1;
-    }
-  }
-  return best ?? { note: 'The input was too large to show.', inputTruncated: true };
 }

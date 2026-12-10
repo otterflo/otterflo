@@ -1,0 +1,36 @@
+{
+  "name": "@otterflo/policy",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "What Otterflo keeps out of what agents send: secrets in tool inputs on approval cards and steps, and text shaped like an Anthropic credential. Read by the product API and the built-in agent; crates/otterflo-policy is the same rules in Rust.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./cases": {
+      "types": "./cases.d.ts",
+      "default": "./cases.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "base64.js",
+    "credentials.js",
+    "redaction.js",
+    "text.js"
+  ],
+  "scripts": {
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@otterflo/typescript-config": "workspace:*",
+    "@types/node": "26.6.6",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

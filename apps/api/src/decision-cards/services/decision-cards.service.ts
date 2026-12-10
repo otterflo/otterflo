@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { redactInput } from '@otterflo/policy';
 import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
 import { DECISION_CARD_SQL } from '../../approvals/lib/decision-cards.js';
@@ -15,7 +16,6 @@ import { AppError, conflict, invalid, unavailable } from '../../common/lib/error
 import { clipText } from '../../common/lib/safe-text.js';
 import type { MergeCardPull } from '../../github/lib/merge-cards.js';
 import { type GithubCaller, GithubToolsService } from '../../github/services/github-tools.service.js';
-import { redactInput } from '../../mcp/lib/approval-text.js';
 import { normalizePath, ToolError } from '../../mcp/lib/paths.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { isGoingStatus } from '../../runs/lib/run-types.js';
