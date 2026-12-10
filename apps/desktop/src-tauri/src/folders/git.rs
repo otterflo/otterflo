@@ -487,7 +487,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn runs_nothing_a_repos_config_or_hooks_say_and_still_pushes() {
-        use std::os::unix::fs::PermissionsExt;
         let Some(git) = git_for_tests() else { return };
         let dir = tempfile::tempdir().unwrap();
         let dir = std::fs::canonicalize(dir.path()).unwrap();
@@ -500,8 +499,7 @@ mod tests {
         run(&repo, &["config", "core.hooksPath", "hooks"]);
         std::fs::create_dir_all(repo.join("hooks")).unwrap();
         for hook in ["pre-commit", "post-commit", "reference-transaction", "pre-push", "post-checkout"] {
-            std::fs::write(repo.join("hooks").join(hook), format!("#!/bin/sh\n{}\n", touch(hook))).unwrap();
-            std::fs::set_permissions(repo.join("hooks").join(hook), std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::platform::tests_support::write_program(&repo.join("hooks").join(hook), &format!("#!/bin/sh\n{}\n", touch(hook)));
         }
         run(&repo, &["config", "protocol.ext.allow", "always"]);
         run(&repo, &["remote", "add", "other", &format!("ext::sh -c touch% {}", marker("ext").display())]);
