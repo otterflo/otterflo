@@ -28,7 +28,7 @@ export function cloudWebBackend(client: CloudClient): WebBackend {
       const { body: answer } = await client.request({ method: 'POST', path, body, workspaceId: context.workspaceId, timeoutMs, signal: context.signal });
       return answer;
     } catch (error) {
-      if (error instanceof CloudError) throw new WebServiceError(error.status, error.code, error.message, error.details);
+      if (error instanceof CloudError) throw new WebServiceError(error.status, error.code, error.message, error.details, error.requestId);
       throw error;
     }
   };
@@ -74,7 +74,13 @@ export function ownWebBackend(options: { baseUrl: string; token: string; transpo
       const error = parsed && typeof parsed === 'object' ? ((parsed as { error?: Record<string, unknown> }).error ?? {}) : {};
       const code = typeof error.code === 'string' ? error.code : response.status === 401 || response.status === 403 ? 'unauthorized' : response.status === 429 ? 'rate_limited' : 'unavailable';
       const details = error.details && typeof error.details === 'object' ? (error.details as Record<string, unknown>) : null;
-      throw new WebServiceError(response.status, code, typeof error.message === 'string' ? error.message.slice(0, 500) : `The web service answered ${response.status}.`, details);
+      throw new WebServiceError(
+        response.status,
+        code,
+        typeof error.message === 'string' ? error.message.slice(0, 500) : `The web service answered ${response.status}.`,
+        details,
+        response.headers[CLOUD_HEADERS.requestId] ?? null,
+      );
     }
     return parsed;
   };

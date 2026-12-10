@@ -106,7 +106,7 @@ describe("Otterflo Cloud's web service, on the fake cloud", () => {
   it('resolves the fake names offline: *.example public, private.acme.example private, the rest for real', async () => {
     const real = async (host: string) => [`real:${host}`];
     const resolve = fakeWebResolve(real);
-    expect(await resolve('www.acme.example')).toEqual(['203.0.113.7']);
+    expect(await resolve('www.acme.example')).toEqual(['93.184.215.14']);
     expect(await resolve('private.acme.example')).toEqual([FAKE_PRIVATE_ADDRESS]);
     expect(await resolve('otterflo.com')).toEqual(['real:otterflo.com']);
   });

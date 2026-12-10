@@ -15,8 +15,8 @@ export interface FakeCloudWebSeed {
   pages?: Record<string, { title?: string; markdown: string }>;
 }
 
-/** The address the fake's names resolve to: a documentation address, public as far as the checks go. */
-export const FAKE_PUBLIC_ADDRESS = '203.0.113.7';
+/** The address the fake's names resolve to: a public one (the example.com network's). Nothing ever connects to it. */
+export const FAKE_PUBLIC_ADDRESS = '93.184.215.14';
 /** Where `private.acme.example` resolves, and where `redirect.acme.example` sends a fetch. */
 export const FAKE_PRIVATE_ADDRESS = '10.0.0.7';
 /** How long `huge.acme.example`'s page is. */

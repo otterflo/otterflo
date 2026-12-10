@@ -8,7 +8,7 @@ import { FETCH_MAX_CHARS, type FetchBody, type SearchBody, WebServiceError } fro
 
 const resolve: Resolve = async (host) => {
   if (host === 'private.acme.example') return ['10.0.0.7'];
-  if (host.endsWith('.example')) return ['203.0.113.7'];
+  if (host.endsWith('.example')) return ['93.184.215.14'];
   throw new Error(`ENOTFOUND ${host}`);
 };
 
@@ -146,5 +146,77 @@ describe('web_fetch', () => {
   it('words a page that could not be read', async () => {
     const { service } = backend({ fetch: () => Promise.reject(new WebServiceError(422, 'fetch_failed', 'x', { reason: 'not_found' })) });
     await expect(options(service, budgets().spend).fetch({ url: 'https://acme.example/gone' })).rejects.toThrow("https://acme.example/gone doesn't exist (404).");
+  });
+
+  it('sends the address as this server parsed and checked it, never the text as the agent wrote it', async () => {
+    const { service, sent } = backend();
+    await options(service, budgets().spend).fetch({ url: 'https://acme.example\\@169.254.169.254/x' });
+    await options(service, budgets().spend).fetch({ url: ' HTTPS://ACME.example:443/a/../pricing ' });
+    expect(sent.map((call) => (call.body as FetchBody).url)).toEqual(['https://acme.example/@169.254.169.254/x', 'https://acme.example/pricing']);
+  });
+
+  it("holds a server's own web service to every hop resolving here, and Otterflo Cloud's not", async () => {
+    const hop = (kind: 'own' | 'cloud') => {
+      const { service } = backend({ fetch: (body) => ({ url: body.url, finalUrl: 'https://nowhere.unknown-name.test/', redirects: [], content: 'x' }) });
+      return createWebToolset({ backend: { ...service, kind }, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 1, fetchCents: 0.5 }, spend: budgets().spend, resolve });
+    };
+    await expect(hop('own').fetch({ url: 'https://acme.example/' })).rejects.toThrow("acme.example redirected to nowhere.unknown-name.test, which is an address this server could not look up, so the page isn't read.");
+    await expect(hop('cloud').fetch({ url: 'https://acme.example/' })).resolves.toMatchObject({ finalUrl: 'https://nowhere.unknown-name.test/' });
+  });
+
+  it("turns a caller away at once after too many refused calls, before any lookup, and doesn't count a page's own trouble", async () => {
+    let refused = 0;
+    let looked = 0;
+    const counting: Resolve = async (host) => {
+      looked++;
+      return resolve(host);
+    };
+    const failing = backend({ fetch: (body) => (body.url.includes('gone') ? Promise.reject(new WebServiceError(422, 'fetch_failed', 'x', { reason: 'not_found' })) : { url: body.url, finalUrl: body.url, content: 'x' }) });
+    const toolset = createWebToolset({
+      backend: failing.service,
+      workspaceId: 'ws-1',
+      userId: 'user-1',
+      hosted: false,
+      prices: { searchCents: 1, fetchCents: 0.5 },
+      spend: budgets().spend,
+      resolve: counting,
+      refusals: { over: () => refused >= 2, note: () => void refused++ },
+    });
+    await expect(toolset.fetch({ url: 'https://acme.example/gone' })).rejects.toThrow('(404)');
+    expect(refused).toBe(0);
+    await expect(toolset.fetch({ url: 'https://private.acme.example/' })).rejects.toThrow('private network');
+    await expect(toolset.fetch({ url: 'http://db/' })).rejects.toThrow('internal address');
+    expect(refused).toBe(2);
+    const lookups = looked;
+    const turned = await toolset.fetch({ url: 'https://acme.example/' }).catch((caught: unknown) => caught);
+    expect(turned).toMatchObject({ message: "Too many of this agent's web calls were refused. Wait a minute and try again.", code: 'rate_limited' });
+    expect(looked).toBe(lookups);
+    await expect(toolset.search({ query: 'acme' })).rejects.toMatchObject({ code: 'rate_limited' });
+  });
+
+  it('logs a call the service refused as invalid as a bug, without its input', async () => {
+    const problems: string[] = [];
+    const { service } = backend({ fetch: () => Promise.reject(new WebServiceError(400, 'invalid', 'url: Invalid URL https://acme.example/secret', null, 'req_01')) });
+    const toolset = createWebToolset({ backend: service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 1, fetchCents: 0.5 }, spend: budgets().spend, resolve, onProblem: (message) => problems.push(message) });
+    await expect(toolset.fetch({ url: 'https://acme.example/secret' })).rejects.toThrow('Something went wrong. Try again.');
+    expect(problems).toEqual(['The web service refused a web_fetch call as invalid (request req_01): a bug in the API or the service.']);
+    // A search it couldn't run is the query's, not a bug.
+    const query = backend({ search: () => Promise.reject(new WebServiceError(400, 'invalid', 'x', { reason: 'query_refused' })) });
+    const words = await createWebToolset({ backend: query.service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 1, fetchCents: 0.5 }, spend: budgets().spend, resolve, onProblem: (message) => problems.push(message) })
+      .search({ query: 'acme' })
+      .catch((caught: unknown) => caught);
+    expect(words).toMatchObject({ message: "The web service couldn't run that search. Try other words." });
+    expect(problems).toHaveLength(1);
+  });
+
+  it("words the service's address refusals by their reason", async () => {
+    const refusing = (details: Record<string, unknown>) => backend({ fetch: () => Promise.reject(new WebServiceError(400, 'private_address', 'x', details)) }).service;
+    const words = async (details: Record<string, unknown>) =>
+      ((await options(refusing(details), budgets().spend).fetch({ url: 'https://acme.example/' }).catch((caught: unknown) => caught)) as Error).message;
+    expect(await words({ host: 'acme.example', reason: 'port', redirected: true })).toBe("The page redirected to a port other than 80 or 443, so it isn't read.");
+    expect(await words({ host: 'wiki', reason: 'internal_name', redirected: true })).toBe("The page redirected to wiki, an internal address, so it isn't read.");
+    expect(await words({ host: '10.0.0.7', reason: 'private_network', redirected: false })).toBe("10.0.0.7 is on a private network, so it isn't read.");
+    expect(await words({ host: 'acme.example', reason: 'scheme', redirected: false })).toBe('Only http and https addresses are read.');
+    expect(await words({ host: 'acme.example', reason: 'credentials', redirected: false })).toBe('Addresses with a user name or password are not read.');
   });
 });

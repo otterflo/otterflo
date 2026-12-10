@@ -131,9 +131,31 @@ export class WebServiceError extends Error {
     readonly code: string,
     message: string,
     readonly details: Record<string, unknown> | null = null,
+    /** The service's id for the request (`Otterflo-Request-Id`), for support and the logs. */
+    readonly requestId: string | null = null,
   ) {
     super(message);
     this.name = 'WebServiceError';
+  }
+}
+
+/** Why the web service refused an address (`private_address`'s `details.reason`). */
+export type AddressRefusal = 'internal_name' | 'private_network' | 'scheme' | 'port' | 'credentials';
+
+/** `private_address` in words, by its reason, as the service words it: a port isn't a private network. */
+export function addressRefusalWords(reason: string, host: string | null, redirected: boolean): string {
+  const at = host || 'That address';
+  switch (reason as AddressRefusal) {
+    case 'internal_name':
+      return redirected ? `The page redirected to ${at}, an internal address, so it isn't read.` : `${at} is an internal address, so it isn't read.`;
+    case 'scheme':
+      return redirected ? "The page redirected to an address that isn't http or https, so it isn't read." : 'Only http and https addresses are read.';
+    case 'port':
+      return redirected ? 'The page redirected to a port other than 80 or 443, so it isn\'t read.' : 'Only addresses on port 80 or 443 are read.';
+    case 'credentials':
+      return redirected ? 'The page redirected to an address with a user name or password, so it isn\'t read.' : 'Addresses with a user name or password are not read.';
+    default:
+      return redirected ? `The page redirected to ${at}, on a private network, so it isn't read.` : `${at} is on a private network, so it isn't read.`;
   }
 }
 
@@ -146,7 +168,7 @@ export function refusalWords(error: WebServiceError, call: { tool: 'web_search' 
   switch (error.code) {
     case 'private_address': {
       const at = typeof error.details?.host === 'string' && error.details.host ? error.details.host : host;
-      return `${at ?? 'That address'} is on a private network, so it isn't read.`;
+      return addressRefusalWords(String(error.details?.reason ?? 'private_network'), at, error.details?.redirected === true);
     }
     case 'fetch_failed':
       return fetchFailedWords(String(error.details?.reason ?? ''), call.url ?? '');

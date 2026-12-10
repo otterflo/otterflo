@@ -46,28 +46,28 @@ describe('resolveMailHost', () => {
 
   it('refuses a name that resolves to a private address, or to any among public ones', async () => {
     expect(await refusal('imap.acme.example', answers(['10.0.0.5']))).toMatchObject({ problem: 'host_not_allowed' });
-    expect(await refusal('imap.acme.example', answers(['203.0.113.10', 'fd00::7']))).toMatchObject({ problem: 'host_not_allowed' });
+    expect(await refusal('imap.acme.example', answers(['93.184.215.10', 'fd00::7']))).toMatchObject({ problem: 'host_not_allowed' });
     expect(await refusal('localhost', answers(['127.0.0.1', '::1']))).toMatchObject({ problem: 'host_not_allowed' });
   });
 
   it('allows a public address and connects to it, with the name for TLS', async () => {
-    await expect(resolveMailHost('203.0.113.10', { allowPrivateHosts: false, resolve: noDns })).resolves.toEqual({
-      host: '203.0.113.10',
-      address: '203.0.113.10',
+    await expect(resolveMailHost('93.184.215.10', { allowPrivateHosts: false, resolve: noDns })).resolves.toEqual({
+      host: '93.184.215.10',
+      address: '93.184.215.10',
       servername: undefined,
     });
-    await expect(resolveMailHost('[2001:db8::1]', { allowPrivateHosts: false, resolve: noDns })).resolves.toEqual({
-      host: '2001:db8::1',
-      address: '2001:db8::1',
+    await expect(resolveMailHost('[2606:4700:4700::1111]', { allowPrivateHosts: false, resolve: noDns })).resolves.toEqual({
+      host: '2606:4700:4700::1111',
+      address: '2606:4700:4700::1111',
       servername: undefined,
     });
-    await expect(resolveMailHost('IMAP.Acme.Example.', { allowPrivateHosts: false, resolve: answers(['2001:db8::1', '203.0.113.10']) })).resolves.toEqual({
+    await expect(resolveMailHost('IMAP.Acme.Example.', { allowPrivateHosts: false, resolve: answers(['2606:4700:4700::1111', '93.184.215.10']) })).resolves.toEqual({
       host: 'imap.acme.example',
-      address: '203.0.113.10',
+      address: '93.184.215.10',
       servername: 'imap.acme.example',
     });
-    await expect(resolveMailHost('imap.acme.example', { allowPrivateHosts: false, resolve: answers(['2001:db8::1']) })).resolves.toMatchObject({
-      address: '2001:db8::1',
+    await expect(resolveMailHost('imap.acme.example', { allowPrivateHosts: false, resolve: answers(['2606:4700:4700::1111']) })).resolves.toMatchObject({
+      address: '2606:4700:4700::1111',
     });
   });
 
@@ -87,7 +87,7 @@ describe('resolveMailHost', () => {
   });
 
   it('gives up on a slow resolver', async () => {
-    const slow = () => new Promise<string[]>((resolve) => setTimeout(() => resolve(['203.0.113.10']), 1_000));
+    const slow = () => new Promise<string[]>((resolve) => setTimeout(() => resolve(['93.184.215.10']), 1_000));
     await expect(resolveMailHost('imap.acme.example', { allowPrivateHosts: false, resolve: slow, timeoutMs: 10 })).rejects.toMatchObject({ problem: 'unreachable' });
   });
 });

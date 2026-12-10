@@ -21,7 +21,7 @@ type Person = Awaited<ReturnType<TestApp['signUp']>> & { key: string };
 type Json = Record<string, any>;
 
 /** An invented public address: the fetcher's checks pass it, and only it reaches the local server. */
-const SITE_ADDRESS = '203.0.113.20';
+const SITE_ADDRESS = '93.184.215.20';
 const DNS: Record<string, string[]> = {
   'images.acme.example': [SITE_ADDRESS],
   'internal.acme.example': ['10.0.0.5'],

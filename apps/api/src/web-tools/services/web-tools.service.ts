@@ -6,6 +6,7 @@ import { CloudService } from '../../cloud/services/cloud.service.js';
 import type { Resolve } from '../../model-providers/lib/private-endpoints.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { FakeCloudWeb, type FakeCloudWebSeed, fakeWebResolve } from '../lib/fake-cloud-web.js';
+import { RefusedCalls } from '../lib/refused-calls.js';
 import { resolveAll } from '../lib/web-address.js';
 import { cloudWebBackend, ownWebBackend, type WebBackend } from '../lib/web-client.js';
 import type { WebToolset } from '../lib/web-tools.js';
@@ -35,6 +36,8 @@ export class WebToolsService {
   private readonly resolve: Resolve;
   private readonly own: WebBackend | null;
   private readonly cloudBackend: WebBackend;
+  /** Each person's refused calls in a workspace (lib/refused-calls.ts): many refusals turn their next calls away at once. */
+  readonly refused = new RefusedCalls();
 
   constructor(
     private readonly cloud: CloudService,
@@ -81,8 +84,10 @@ export class WebToolsService {
         return { settle: (answered) => this.ledger.pluginSettle({ ...charge, month, heldCents: cents, spentCents: answered ? cents : 0 }) };
       },
     };
+    const key = `${caller.workspaceId}:${caller.userId}`;
     return createWebToolset({
       backend,
+      refusals: { over: () => this.refused.over(key), note: () => this.refused.note(key) },
       workspaceId: caller.workspaceId,
       userId: caller.userId,
       // Only hosted Otterflo names its person, and only to its own cloud.
