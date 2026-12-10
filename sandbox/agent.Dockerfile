@@ -56,12 +56,17 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && fdfind --version
 COPY --from=build /out /opt/otterflo-agent
+# Pi's own folder (PI_CODING_AGENT_DIR), empty and root's, as OpenCode's config is: Pi runs an fd or
+# rg it finds in its bin folder before the system's, and puts that folder first on every command's
+# PATH, so it must be one no command in the sandbox can write to (by default it is ~/.pi/agent).
 RUN printf '#!/bin/sh\nexec node /opt/otterflo-agent/dist/main.js "$@"\n' > /usr/local/bin/otterflo-agent \
- && chmod 0755 /usr/local/bin/otterflo-agent
+ && chmod 0755 /usr/local/bin/otterflo-agent \
+ && mkdir -m 0755 -p /etc/otterflo/pi
 # No network of Pi's own: no model catalog refresh, no tool downloads, no version check.
 ENV NODE_ENV=production \
     PI_OFFLINE=1 \
     PI_SKIP_VERSION_CHECK=1 \
+    PI_CODING_AGENT_DIR=/etc/otterflo/pi \
     OTTERFLO_RUN_FILE=/etc/otterflo/run/run.json \
     OTTERFLO_AGENT_VERSION=${OTTERFLO_AGENT_VERSION}
 LABEL org.opencontainers.image.title="Otterflo built-in agent" \

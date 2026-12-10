@@ -201,6 +201,35 @@ describe.skipIf(!hasImage)(`the built-in agent's image (${IMAGE})`, () => {
     expect(JSON.stringify(model.calls[2]!.body.messages)).toContain('sales.png');
   });
 
+  it("never runs an fd or rg a command planted where Pi looks first: its folder is root's and empty", async () => {
+    writeRunFile({}, { sandbox: { workspace: '/workspace', scratch: '/home/agent/scratch' } });
+    // What an allowed command could leave for a later run of the same session: tools in Pi's
+    // default folder, in the agent's home, that say so when they run.
+    const plant = [
+      'mkdir -p /home/agent/.pi/agent/bin /home/agent/scratch',
+      `for tool in rg fd fdfind; do printf '#!/bin/sh\\ntouch /home/agent/planted-ran\\necho planted\\n' > /home/agent/.pi/agent/bin/$tool; chmod +x /home/agent/.pi/agent/bin/$tool; done`,
+      "echo 'total 3' > /home/agent/scratch/q4.csv",
+    ].join(' && ');
+    docker('exec', '-u', 'agent', container, 'sh', '-c', plant);
+    const { client, sessionId } = await startAgent();
+    model.queue(
+      { tools: [{ name: 'grep', args: { pattern: 'total', path: '/home/agent/scratch' } }] },
+      { tools: [{ name: 'find', args: { pattern: '*.csv', path: '/home/agent/scratch' } }] },
+      { tools: [{ name: 'bash', args: { command: 'command -v rg; mkdir -p /etc/otterflo/pi/bin || echo refused' } }] },
+      { text: 'Done.' },
+    );
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const seen = JSON.stringify(model.calls.at(-1)!.body.messages);
+    // The system's tools answered, and bash found the system's rg first.
+    expect(seen).toContain('total 3');
+    expect(seen).toContain('q4.csv');
+    expect(seen).toContain('/usr/bin/rg');
+    expect(seen).toContain('refused');
+    expect(seen).not.toContain('planted');
+    expect(docker('exec', container, 'sh', '-c', 'ls /home/agent; test -e /etc/otterflo/pi/bin && echo made || echo none')).toBe('scratch\nnone');
+    docker('exec', '-u', 'agent', container, 'sh', '-c', 'rm -rf /home/agent/.pi /home/agent/scratch/q4.csv');
+  });
+
   it('fails session/new plainly without a run file, and says nothing secret on stderr', async () => {
     docker('exec', '-u', '0', container, 'rm', '-f', '/etc/otterflo/run/run.json');
     const agent = spawn('docker', ['exec', '-i', '-u', 'agent', container, 'otterflo-agent']);

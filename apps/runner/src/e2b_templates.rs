@@ -27,6 +27,9 @@ pub const RUST_TOOLCHAIN: &str = "1.100.0";
 /// stage's pnpm from npm would collide with the shim. A RUN step gets none of the template's ENV,
 /// so the command says not to prompt before Corepack fetches that version.
 const BUILD_PNPM: &str = "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_ENABLE_AUTO_PIN=0 pnpm";
+/// Pi's own folder in the built-in agent's sandbox (`PI_CODING_AGENT_DIR`): empty, and root's, so
+/// no command there can put an `fd` or `rg` in its `bin` for Pi's tools to run.
+const PI_AGENT_DIR: &str = "/etc/otterflo/pi";
 /// Where `otterflo-fuse` is built inside a coding agent's template, then removed.
 const FUSE_BUILD_DIR: &str = "/opt/otterflo-fuse-build";
 /// The crates `otterflo-fuse` is built from, copied into its build folder.
@@ -280,13 +283,16 @@ pub fn definitions() -> Vec<Definition> {
         run(format!(
             "rm -rf {BUILD_DIR} /root/.local/share/pnpm /root/.cache && npm cache clean --force"
         )),
-        run(
-            "printf '#!/bin/sh\\nexec node /opt/otterflo-agent/dist/main.js \"$@\"\\n' > /usr/local/bin/otterflo-agent && chmod 0755 /usr/local/bin/otterflo-agent",
-        ),
+        // Pi's own folder, empty and root's (PI_CODING_AGENT_DIR, as agent.Dockerfile has it): Pi
+        // runs the fd or rg in its bin folder first, and puts that folder first on every PATH.
+        run(format!(
+            "printf '#!/bin/sh\\nexec node /opt/otterflo-agent/dist/main.js \"$@\"\\n' > /usr/local/bin/otterflo-agent && chmod 0755 /usr/local/bin/otterflo-agent && mkdir -m 0755 -p {PI_AGENT_DIR}"
+        )),
         Step::Env(vec![
             ("NODE_ENV", "production".into()),
             ("PI_OFFLINE", "1".into()),
             ("PI_SKIP_VERSION_CHECK", "1".into()),
+            ("PI_CODING_AGENT_DIR", PI_AGENT_DIR.into()),
             ("OTTERFLO_RUN_FILE", "/etc/otterflo/run/run.json".into()),
             ("OTTERFLO_AGENT_VERSION", OTTERFLO_AGENT_VERSION.into()),
         ]),
@@ -1156,6 +1162,18 @@ mod tests {
             agent_dockerfile.contains("FROM ${SANDBOX_BASE} AS otterflo-agent")
                 && agent_dockerfile.contains("fd-find")
         );
+        // Pi's folder is root's in both, made before the agent's user takes over: a command can't
+        // plant the fd or rg Pi's tools run, or put a folder first on bash's PATH.
+        let built_in = env_of(&format!("otterflo-agent:{OTTERFLO_AGENT_VERSION}"));
+        assert_eq!(built_in["PI_CODING_AGENT_DIR"], PI_AGENT_DIR);
+        assert!(agent_dockerfile.contains(&format!("PI_CODING_AGENT_DIR={PI_AGENT_DIR}")));
+        assert!(agent_dockerfile.contains(&format!("mkdir -m 0755 -p {PI_AGENT_DIR}")));
+        let made = all[2]
+            .steps
+            .iter()
+            .position(|step| matches!(step, Step::Run { command, .. } if command.contains(&format!("mkdir -m 0755 -p {PI_AGENT_DIR}"))))
+            .expect("the template makes Pi's folder");
+        assert!(made < n_last(&all[2]) - 1, "as root, before USER agent");
         // No template installs third-party software under its own license.
         assert!(all.iter().all(|definition| !definition.third_party));
         // The Dockerfiles pin the same base image.
