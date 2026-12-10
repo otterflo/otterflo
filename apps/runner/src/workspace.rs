@@ -915,14 +915,16 @@ pub async fn save_back(
             || snapshot
                 .folders
                 .contains_key(relative.split('/').next().unwrap_or_default());
-        let memory_beside =
-            memory_files.contains(&name_key(&format!("{}/MEMORY.md", dirname(&path))));
         let refusal = if relative.split('/').any(|name| !is_valid_name(name)) {
             Some(NAME_NOT_ALLOWED.to_string())
         } else if let Some(why) = placement_refusal(&path, team_exists) {
             Some(why.to_string())
+        } else if otterflo_names::same_name(basename(relative), "project.md") {
+            // A MEMORY.md beside it matters only to a project.md.
+            let beside = memory_files.contains(&name_key(&format!("{}/MEMORY.md", dirname(&path))));
+            new_project_file_note(&path, beside)
         } else {
-            new_project_file_note(&path, memory_beside)
+            None
         };
         match refusal {
             None => true,

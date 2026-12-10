@@ -1070,6 +1070,61 @@ async fn save_back_keeps_a_teams_instructions_its_memory_and_icon_lines() {
     });
 }
 
+/// Planning a save-back looks at each changed file once: a folder holding the run's limit of new
+/// files (10,000) takes about ten times as long as one holding 1,000, never a hundred, as it would
+/// if each file looked through the whole folder. `changes` plans as `save_back` and `discard_all`
+/// do, under the view's lock.
+#[tokio::test]
+async fn planning_a_save_back_stays_linear_in_the_files_it_holds() {
+    let h = Harness::new(|s| {
+        s.folder("/Marketing/projects/Big");
+        s.file(
+            "/Marketing/projects/Big/project.md",
+            b"---\nname: Big\n---\n",
+        );
+    })
+    .await;
+    let make = |from: usize, to: usize| {
+        let view = h.view.clone();
+        async move {
+            for i in from..to {
+                view.write_path(&format!("/Marketing/projects/Big/file {i:05}.md"), b"x")
+                    .await
+                    .unwrap();
+            }
+            // A memory file and a new project.md, which the rules look beside, among them.
+            for name in ["MEMORY.md", "project.md"] {
+                let path = format!("/Marketing/projects/Big/sub {to}/{name}");
+                write_making_folders(&view, &path, b"- x").await.unwrap();
+            }
+        }
+    };
+    // The fastest of a few plans, so a busy machine's pause doesn't count.
+    let plan = || {
+        (0..3)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                assert!(h.view.changes().len() >= 1_000);
+                started.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    make(0, 1_000).await;
+    h.view
+        .write_path("/Marketing/projects/Big/MEMORY.md", b"- planted")
+        .await
+        .unwrap();
+    let thousand = plan();
+    make(1_000, 10_000).await;
+    let ten_thousand = plan();
+    let floor = Duration::from_millis(5);
+    assert!(
+        ten_thousand < thousand.max(floor) * 30,
+        "1,000 new files planned in {thousand:?}, 10,000 in {ten_thousand:?}"
+    );
+}
+
 /// Writes a whole file in the view, making the folders it is in as `mkdir -p` does.
 async fn write_making_folders(view: &View, path: &str, data: &[u8]) -> Result<()> {
     let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();

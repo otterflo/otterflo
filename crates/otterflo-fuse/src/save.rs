@@ -13,8 +13,10 @@
 //! team's AGENTS.md, what Otterflo remembers, and a new project.md beside a MEMORY.md stay as
 //! storage has them, said why; and an `icon:` line is kept as people set it, said in `notes`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use otterflo_chunk::Hash;
 use otterflo_names::{name_key, same_name};
@@ -158,7 +160,8 @@ impl View {
         };
         // Whether a folder holds a project.md, in storage or the draft: its MEMORY.md is then a
         // project's memory.
-        let holds_project = |folder: &str| holds(&tree, folder, "project.md", false);
+        let folders = Folders::new(&tree);
+        let holds_project = |folder: &str| folders.holds(folder, "project.md", false);
         let mut renamed_in_case = HashSet::new();
         for &ino in &tree.touched {
             let Some(inode) = tree.inodes.get(&ino) else {
@@ -253,10 +256,18 @@ impl View {
             // A new file goes inside a team folder storage has, and is no project.md that would
             // make a MEMORY.md storage has a project's.
             if let Class::New = class {
-                let memory_beside = holds(&tree, parent_path(&item.path), "MEMORY.md", true);
+                // A MEMORY.md beside it matters only to a project.md.
                 let refusal = placement_refusal(&item.path, team_in_storage(&tree, &item.path))
                     .map(str::to_string)
-                    .or_else(|| new_project_file_note(&item.path, memory_beside));
+                    .or_else(|| {
+                        same_name(&item.name, "project.md")
+                            .then(|| {
+                                let beside =
+                                    folders.holds(parent_path(&item.path), "MEMORY.md", true);
+                                new_project_file_note(&item.path, beside)
+                            })
+                            .flatten()
+                    });
                 if let Some(why) = refusal {
                     plan.skipped.push((item.path, why));
                     continue;
@@ -588,7 +599,8 @@ impl View {
         };
         let memory = is_memory_file_name(&item.name);
         // The run's own project.md beside it counts, as in the plan.
-        let drafted = memory && holds(&self.tree(), parent_path(&item.path), "project.md", false);
+        let drafted = memory
+            && Folders::new(&self.tree()).holds(parent_path(&item.path), "project.md", false);
         let project = memory && (drafted || stored("project.md").await?);
         if let Some(note) = kept_from_runs(&item.path, |_| project) {
             return Ok(Some(note));
@@ -903,51 +915,108 @@ fn settle(tree: &mut Tree, ino: Ino) {
     }
 }
 
-/// Whether the folder at a view path holds a file named `name`: in the draft or in storage, or
-/// with `in_storage`, in storage only (one the draft deleted, moved away or put something else in
-/// place of still counts). Names compare as storage compares them, and every folder the view
-/// knows by a spelling of the path counts: the draft's `spring launch` beside storage's `Spring
-/// launch` is one folder to storage.
-fn holds(tree: &Tree, folder: &str, name: &str, in_storage: bool) -> bool {
-    let key = name_key(name);
-    folders_at(tree, folder).into_iter().any(|dir| {
-        let Some(dir) = tree.inodes.get(&dir).and_then(|inode| inode.dir.as_ref()) else {
-            return false;
-        };
-        let stored = dir
-            .whiteouts
-            .iter()
-            .any(|(entry, whiteout)| whiteout.kind == Kind::File && name_key(entry) == key);
-        stored
-            || dir.children.iter().any(|(entry, ino)| {
-                name_key(entry) == key
-                    && tree.inodes.get(ino).is_some_and(|inode| {
-                        inode.kind == Kind::File
-                            && (!in_storage
-                                || inode.replaces.is_some()
-                                || (inode.origin == Origin::Storage && inode.in_home()))
-                    })
-            })
-    })
+/// What the rules ask of the view's folders, for one plan: each folder's entries by name key,
+/// indexed the first time a check looks in it, and each answer kept. A save-back looks at every
+/// changed file once, so a folder of 10,000 new files is indexed once, never per file.
+struct Folders<'t> {
+    tree: &'t Tree,
+    entries: RefCell<HashMap<Ino, Rc<Entries>>>,
+    /// By the folder path's key, the file name's key, and `in_storage`.
+    answers: RefCell<HashMap<(String, String, bool), bool>>,
 }
 
-/// The folders the view knows at a view path, each name matched as storage compares names.
-fn folders_at(tree: &Tree, path: &str) -> Vec<Ino> {
-    let mut at = vec![ROOT_INO];
-    for name in path.split('/').filter(|s| !s.is_empty()) {
-        let key = name_key(name);
-        at = at
-            .iter()
-            .filter_map(|ino| tree.inodes.get(ino)?.dir.as_ref())
-            .flat_map(|dir| {
-                dir.children
-                    .iter()
-                    .filter(|(entry, _)| name_key(entry) == key)
-                    .map(|(_, ino)| *ino)
-            })
-            .collect();
+/// A folder's entries by name key: its children, and the kinds of what the draft took out of it.
+#[derive(Default)]
+struct Entries {
+    children: HashMap<String, Vec<Ino>>,
+    whiteouts: HashMap<String, Vec<Kind>>,
+}
+
+impl<'t> Folders<'t> {
+    fn new(tree: &'t Tree) -> Self {
+        Self {
+            tree,
+            entries: RefCell::default(),
+            answers: RefCell::default(),
+        }
     }
-    at
+
+    fn entries(&self, dir: Ino) -> Rc<Entries> {
+        if let Some(entries) = self.entries.borrow().get(&dir) {
+            return entries.clone();
+        }
+        let mut entries = Entries::default();
+        if let Some(listed) = self.tree.inodes.get(&dir).and_then(|i| i.dir.as_ref()) {
+            for (name, ino) in &listed.children {
+                entries
+                    .children
+                    .entry(name_key(name))
+                    .or_default()
+                    .push(*ino);
+            }
+            for (name, whiteout) in &listed.whiteouts {
+                entries
+                    .whiteouts
+                    .entry(name_key(name))
+                    .or_default()
+                    .push(whiteout.kind);
+            }
+        }
+        let entries = Rc::new(entries);
+        self.entries.borrow_mut().insert(dir, entries.clone());
+        entries
+    }
+
+    /// The folders the view knows at a view path, each name matched as storage compares names:
+    /// the draft's `spring launch` beside storage's `Spring launch` is one folder to storage.
+    fn at(&self, path: &str) -> Vec<Ino> {
+        let mut at = vec![ROOT_INO];
+        for name in path.split('/').filter(|s| !s.is_empty()) {
+            let key = name_key(name);
+            at = at
+                .iter()
+                .flat_map(|dir| {
+                    self.entries(*dir)
+                        .children
+                        .get(&key)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+        }
+        at
+    }
+
+    /// Whether the folder at a view path, in any of its spellings, holds a file named `name`: in
+    /// the draft or in storage, or with `in_storage`, in storage only (one the draft deleted,
+    /// moved away or put something else in place of still counts).
+    fn holds(&self, folder: &str, name: &str, in_storage: bool) -> bool {
+        let asked = (name_key(folder), name_key(name), in_storage);
+        if let Some(answer) = self.answers.borrow().get(&asked) {
+            return *answer;
+        }
+        let key = &asked.1;
+        let answer = self.at(folder).into_iter().any(|dir| {
+            let entries = self.entries(dir);
+            let stored = entries
+                .whiteouts
+                .get(key)
+                .is_some_and(|kinds| kinds.contains(&Kind::File));
+            stored
+                || entries.children.get(key).is_some_and(|inos| {
+                    inos.iter().any(|ino| {
+                        self.tree.inodes.get(ino).is_some_and(|inode| {
+                            inode.kind == Kind::File
+                                && (!in_storage
+                                    || inode.replaces.is_some()
+                                    || (inode.origin == Origin::Storage && inode.in_home()))
+                        })
+                    })
+                })
+        });
+        self.answers.borrow_mut().insert(asked, answer);
+        answer
+    }
 }
 
 /// Whether storage has the team folder a view path is in: its first folder.
