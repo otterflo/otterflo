@@ -288,6 +288,27 @@ export class RepoReadsService {
     };
   }
 
+  /**
+   * A file's bytes at `ref`, up to `maxBytes` (`truncated` past them), for read_file as base64 in a
+   * repo folder (contracts/github.md, "Agents' file tools in a repo folder"). From GitHub, never a
+   * runner's mirror, which keeps a file's text only.
+   */
+  async fileBytes(actor: Actor, mountId: string, query: { ref?: string; path?: string }, maxBytes: number): Promise<{ ref: string; sha: string; path: string; size: number; bytes: Buffer; truncated: boolean }> {
+    const ctx = await this.open(actor, mountId);
+    const { mount } = ctx;
+    const ref = this.ref(query.ref, mount);
+    const path = repoPath(query.path);
+    if (!path) throw invalid('Name a file of the repo from its top, such as src/export/csv.ts.');
+    const reads = this.reads();
+    const sha = await this.commitOf(ctx, reads, ref);
+    try {
+      const read = await reads.file(ctx.link, mount.repo, sha, path, maxBytes);
+      return { ref, sha, path, size: read.size, bytes: read.bytes, truncated: read.truncated };
+    } catch (error) {
+      throw this.problem(error, `${path} isn't in ${mount.repo} at ${ref}.`);
+    }
+  }
+
   /** A task's branches (TaskBranch), with `commitsAhead` of their base and the checks on their head. */
   async taskBranches(actor: Actor, taskId: string, workspaceId?: string): Promise<TaskBranchDto[]> {
     const branches = await this.mounts.taskBranches(actor, taskId, workspaceId);

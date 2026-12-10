@@ -904,9 +904,12 @@ export class McpController {
       return planned && isPlanPath(path, planned) ? planned : null;
     };
     const read = files.readFile.bind(files);
+    const readBase64 = files.readBase64.bind(files);
     const write = files.writeFile.bind(files);
     const versions = files.listVersions.bind(files);
     files.readFile = async (input) => ((await planAt(input.path)) ? (await mine()).readFile(input) : read(input));
+    // read_file as base64 reads the plan where read_file does (fetch_file, contracts/builtin-agent.md).
+    files.readBase64 = async (input) => ((await planAt(input.path)) ? (await mine()).readBase64(input) : readBase64(input));
     files.listVersions = async (input) => ((await planAt(input.path)) ? (await mine()).listVersions(input) : versions(input));
     files.writeFile = async (input) => {
       const path = await planAt(input.path);
