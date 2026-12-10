@@ -87,7 +87,8 @@ export interface ImageSpend {
 }
 
 export interface ImageHold {
-  settle(outcome: { status: 'finished' | 'failed' | 'canceled'; chargeCents: number; costCents: number | null; usage: ImageUsage | null }): Promise<void>;
+  /** `model`: the model the charge is for (the one that answered), when it isn't the one held for. */
+  settle(outcome: { status: 'finished' | 'failed' | 'canceled'; chargeCents: number; costCents: number | null; usage: ImageUsage | null; model: { provider: string; id: string } | null }): Promise<void>;
 }
 
 /** A design to add the image to, through design_add_asset's own work and rule. */
@@ -274,8 +275,9 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       const call = { prompt, references, size, aspect: input.aspect ?? null, thinking: thinkingForEffort(effort, route.throughCloud) };
       const promptBytes = Buffer.byteLength(prompt, 'utf8');
       const worsts = route.candidates.map((candidate) => imageWorstCase(candidate.rates, candidate.limits, { promptBytes, references: references.length, size }).cents);
-      // Held once for the call: enough for whichever model ends up answering.
+      // Held once for the call: enough for whichever model ends up answering. Every candidate is priced.
       const worstCents = Math.max(...worsts);
+      if (!Number.isFinite(worstCents) || worstCents <= 0) throw new ToolError("The image model has no price here, so no image can be made inside the budgets.");
       const at = now();
       const id = options.newId();
       const hold = await options.spend.hold({ id, model: route.candidates[0]!.model, size, worstCents, included: route.included });
@@ -283,6 +285,8 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
       let chargeCents = 0;
       let costCents: number | null = 0;
       let usage: ImageUsage | null = null;
+      // The model the charge is for: the last one that was sent the call and charged for it.
+      let charged: ImageCandidate['model'] | null = null;
       let made: { bytes: Buffer; kind: ImageKind; candidate: ImageCandidate } | null = null;
       let failure: string | null = null;
       let canceled = false;
@@ -291,7 +295,7 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
         if (settled) return;
         settled = true;
         await hold
-          .settle({ status, chargeCents, costCents: costCents === null ? null : costCents, usage })
+          .settle({ status, chargeCents, costCents: costCents === null ? null : costCents, usage, model: charged })
           .catch((error: unknown) => options.onProblem?.(`Image ${id} wasn't settled: ${error instanceof Error ? error.message : String(error)}`));
       };
       try {
@@ -300,10 +304,12 @@ export function createImageToolset(options: ImageToolsetOptions): ImageToolset {
           for (const [index, candidate] of route.candidates.entries()) {
             const tried = await attempt(route, candidate, target, call, worsts[index]!);
             chargeCents += tried.chargeCents;
+            if (tried.chargeCents > 0) charged = candidate.model;
             if (tried.kind === 'image') {
               costCents = costCents === null || tried.costCents === null ? null : costCents + tried.costCents;
               usage = tried.usage;
               made = { bytes: tried.bytes, kind: tried.imageKind, candidate };
+              charged = candidate.model;
               break;
             }
             if (tried.kind === 'refused') {

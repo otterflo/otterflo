@@ -36,8 +36,8 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
         { id: 'z-image', provider: 'google', name: 'Z', prices: { input: 1, output: 1, imageOutput: 1 }, imageTokens: { '1K': 1, '2K': 1 }, maxOutputTokens: 10 },
       ],
     });
-    expect(read.images.map((image) => image.id)).toEqual(['gemini-nano-banana-3', 'gemini-nano-banana-2.1']);
-    expect(read.images[0]).toEqual({
+    expect(read.images?.map((image) => image.id)).toEqual(['gemini-nano-banana-3', 'gemini-nano-banana-2.1']);
+    expect(read.images?.[0]).toEqual({
       id: 'gemini-nano-banana-3',
       provider: 'google',
       name: 'Nano Banana 3',

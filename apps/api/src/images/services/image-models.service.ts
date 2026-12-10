@@ -8,6 +8,7 @@ import type { CloudImageModel } from '../../model-providers/lib/cloud-models.js'
 import { IMAGE_CATALOG } from '../../model-providers/lib/routing-catalog.js';
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import type { Effort } from '../../runs/lib/effort.js';
+import type { RunModel } from '../../runs/lib/run-types.js';
 import { User } from '../../users/entities/user.entity.js';
 import { imageModel } from '../lib/image-models.js';
 import type { ImageCandidate, ImageRoute } from '../lib/image-toolset.js';
@@ -42,10 +43,12 @@ const NO_IMAGE_MODEL = "Making images needs a Google key, and this workspace's m
 
 /**
  * Which image model makes a caller's image, and with whose key (contracts/model-routing.md,
- * "Images"), as search answers resolve theirs: the workspace's own Google key when it added model
- * providers of its own; else the deployment's included image models (INCLUDED_IMAGE_MODELS);
- * else Otterflo Cloud's, with a token minted for each call. Never a runner's development key, and
- * no key ever leaves the API.
+ * "Images"): served the way its run's model is (else the workspace's default model), as a run on
+ * Auto routes only among models served alike, so the same checks pass and the same payer pays.
+ * A model of the workspace's own providers: its own Google key. An included model: the
+ * deployment's included image models (INCLUDED_IMAGE_MODELS). Otterflo Cloud's: the cloud's image
+ * models, with a token minted for each call. Never a runner's development key, and no key ever
+ * leaves the API.
  */
 @Injectable()
 export class ImageModelsService {
@@ -59,28 +62,41 @@ export class ImageModelsService {
     this.allowPrivate = env.ALLOW_PRIVATE_MODEL_ENDPOINTS;
   }
 
-  /** Whether generate_image is listed for the workspace now: an image model it can use, as far as can be told without a call. */
-  async listed(workspaceId: string): Promise<boolean> {
-    if (await this.providers.hasOwnProviders(workspaceId)) {
-      const first = ranked('medium')[0]!;
-      return (await this.providers.credentialsFor(workspaceId, first)).providerId !== null;
-    }
-    const included = this.providers.included;
-    if (included) return included.imageModels.length > 0;
-    const cloud = await this.providers.cloudFor([]);
-    return !!cloud?.list?.images.length;
+  /**
+   * The model an image call goes the way of (contracts/model-routing.md, "Images"): its run's model,
+   * served as it is; else (outside a run, or a run on its person's own plan, which Otterflo's keys
+   * don't serve) the workspace's default model.
+   */
+  async anchorOf(workspaceId: string, runModel: RunModel | null): Promise<RunModel> {
+    return runModel && runModel.id !== 'default' ? runModel : this.providers.defaultModel(workspaceId);
   }
 
   /**
-   * Where a person's image calls go now, best model first, or a refusal: `no_model` (no image model
-   * serves the workspace, or its key can't be read), `email_unverified` (included or cloud models),
-   * `plan_limit` and `unavailable` (Otterflo Cloud's allowance, or the cloud out of reach).
+   * Whether generate_image is listed now: an image model served the way `anchor` is (the run's model,
+   * else the workspace's default), as far as can be told without a call.
    */
-  async route(workspaceId: string, userId: string, effort: Effort): Promise<ImageRoute> {
+  async listed(workspaceId: string, runModel: RunModel | null = null): Promise<boolean> {
+    const anchor = await this.anchorOf(workspaceId, runModel);
+    const { serving, own } = await this.providers.servingOf(workspaceId, anchor);
+    if (serving === 'own') return own.includes('google');
+    if (serving === 'included') return (this.providers.included?.imageModels?.length ?? 0) > 0;
+    if (serving === 'cloud') return !!(await this.providers.cloudFor([]))?.list?.images?.length;
+    return false;
+  }
+
+  /**
+   * Where a person's image calls go now, best model first, served the way `runModel` is (else the
+   * workspace's default), or a refusal: `no_model` (no image model is served that way, or its key
+   * can't be read), `email_unverified` (included or cloud models), `plan_limit` and `unavailable`
+   * (Otterflo Cloud's allowance, or the cloud out of reach). Every candidate has a price.
+   */
+  async route(workspaceId: string, userId: string, effort: Effort, runModel: RunModel | null = null): Promise<ImageRoute> {
     const wanted = ranked(effort);
     const base = { allowPrivate: this.allowPrivate };
+    const anchor = await this.anchorOf(workspaceId, runModel);
+    const { serving } = await this.providers.servingOf(workspaceId, anchor);
 
-    if (await this.providers.hasOwnProviders(workspaceId)) {
+    if (serving === 'own') {
       const credentials = await this.providers.credentialsFor(workspaceId, wanted[0]!);
       if (credentials.providerId === null) throw noModel(NO_IMAGE_MODEL);
       if (credentials.keyUnreadable) throw noModel("The Google key saved for this workspace can't be read. An owner or admin can add it again in Settings › Models.");
@@ -96,10 +112,10 @@ export class ImageModelsService {
       };
     }
 
-    const included = this.providers.included;
-    if (included) {
+    if (serving === 'included') {
+      const included = this.providers.included!;
       const candidates = wanted
-        .filter((model) => model.provider === included.provider && included.imageModels.includes(model.id))
+        .filter((model) => model.provider === included.provider && (included.imageModels ?? []).includes(model.id))
         .map(tableCandidate)
         .filter((candidate): candidate is ImageCandidate => !!candidate);
       if (!candidates.length) throw noModel("This server's included AI doesn't make images. An owner or admin can add a Google key in Settings › Models.");
@@ -108,10 +124,10 @@ export class ImageModelsService {
       return { ...base, label: 'Google', candidates, included: true, throughCloud: false, open: async () => ({ baseUrl: GOOGLE_API_ROOT, apiKey, release: async () => undefined }) };
     }
 
-    const cloud = await this.providers.cloudFor([]);
-    if (cloud) {
-      if (!cloud.list) throw unavailable("Otterflo Cloud's models can't be reached right now. Try again in a few minutes.");
-      const served = cloud.list.images;
+    if (serving === 'cloud') {
+      const cloud = await this.providers.cloudFor([]);
+      if (!cloud?.list) throw unavailable("Otterflo Cloud's models can't be reached right now. Try again in a few minutes.");
+      const served = cloud.list.images ?? [];
       const candidates = wanted
         .map((model) => served.find((image) => image.provider === model.provider && image.id === model.id))
         .filter((image): image is CloudImageModel => !!image)
@@ -131,6 +147,7 @@ export class ImageModelsService {
         },
       };
     }
+    // The runner's development key serves runs in development; it never makes images.
     throw noModel('Making images needs a model provider. An owner or admin can add a Google key in Settings › Models.');
   }
 

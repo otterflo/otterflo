@@ -25,7 +25,7 @@ import { INCLUDED_PROVIDER_ID, type IncludedModels, includedModelsFrom, isInclud
 import { CLOUD_PROVIDER_ID, type CloudModelList, cloudDefault, cloudFastModel, cloudHas, cloudPrices } from '../lib/cloud-models.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
 import { isAutoModel } from '../lib/routing-catalog.js';
-import { servedAlike } from '../lib/serving.js';
+import { type Serving, servedAlike, servingOf } from '../lib/serving.js';
 import { CloudModelsService } from './cloud-models.service.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
@@ -133,14 +133,6 @@ export class ModelProvidersService {
     return cloud.list ? cloudHas(cloud.list, model) : true;
   }
 
-  /**
-   * Whether the workspace added a model provider of its own: then its own keys serve it, never the
-   * included models or Otterflo Cloud's (generate_image's route, contracts/model-routing.md, "Images").
-   */
-  async hasOwnProviders(workspaceId: string): Promise<boolean> {
-    return (await this.rows(workspaceId)).length > 0;
-  }
-
   /** A cloud run's fast model ("Fast model"): one the cloud serves, so the run's token names both. */
   async cloudFastModel(run: RunModel, settingsFast: RunModel | null): Promise<RunModel> {
     const list = await this.cloud.list();
@@ -245,6 +237,16 @@ export class ModelProvidersService {
   async servedAlike(workspaceId: string, model: RunModel, candidates: readonly RunModel[]): Promise<RunModel[]> {
     const rows = await this.rows(workspaceId);
     return servedAlike(model, candidates, { own: rows.map((row) => row.provider), included: this.included, cloud: await this.cloudFor(rows) });
+  }
+
+  /**
+   * How a model is served in the workspace now (`servingOf`): generate_image goes the way its run's
+   * model goes (contracts/model-routing.md, "Images"), and its own providers' kinds, for a Google key.
+   */
+  async servingOf(workspaceId: string, model: RunModel): Promise<{ serving: Serving; own: string[] }> {
+    const rows = await this.rows(workspaceId);
+    const own = rows.map((row) => row.provider);
+    return { serving: servingOf(model, { own, included: this.included, cloud: await this.cloudFor(rows) }), own };
   }
 
   /**

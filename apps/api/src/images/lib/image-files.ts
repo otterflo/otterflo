@@ -33,12 +33,13 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 /**
  * The name an image gets when the agent names no place for it, as a pasted image's is named
- * ("Generated image 2026-12-09 at 18.42.07.png"), in UTC: the API doesn't know the person's time zone.
+ * ("Image 2026-12-09 at 18.42.07.png"; the run's line says "Generated Image …"), in UTC: the API
+ * doesn't know the person's time zone.
  */
 export function generatedImageName(at: Date, kind: ImageKind = 'png'): string {
   const day = `${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-${pad(at.getUTCDate())}`;
   const time = `${pad(at.getUTCHours())}.${pad(at.getUTCMinutes())}.${pad(at.getUTCSeconds())}`;
-  return `Generated image ${day} at ${time}.${EXTENSIONS[kind]}`;
+  return `Image ${day} at ${time}.${EXTENSIONS[kind]}`;
 }
 
 /** "hero.png" → "hero 2.png": the first name of `name`, " 2", " 3"…, that `taken` doesn't have (compared without case). */

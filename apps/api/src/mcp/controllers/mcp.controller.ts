@@ -414,7 +414,7 @@ export class McpController {
     });
     // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
     // Read only for a request that lists or calls it, so another tool's call costs nothing more.
-    const imagesOn = usesTools(body) && listsOrCalls(body, IMAGE_TOOL_NAMES) ? await this.imageTools.listed(key.workspaceId).catch(() => false) : false;
+    const imagesOn = usesTools(body) && listsOrCalls(body, IMAGE_TOOL_NAMES) ? await this.imageTools.listed(key.workspaceId, run ? (await run()).model : null).catch(() => false) : false;
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
       () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),

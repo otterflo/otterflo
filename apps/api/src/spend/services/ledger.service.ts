@@ -137,6 +137,8 @@ export interface ImageOutcome {
   /** Text and thinking. */
   outputTokens: number;
   imageTokens: number;
+  /** The model the charge is for, when another than the one held for answered (the next model of the image class). */
+  model?: RunModel | null;
 }
 
 /** A budget too short for an image: "Marketing's budget for December has $0.20 left, less than this image could cost ($0.52)." */
@@ -1210,7 +1212,8 @@ export class LedgerService {
         }
       }
       await tx.query(
-        `UPDATE "image_generations" SET "status" = $2, "spent_cents" = $3, "held_cents" = 0, "cost_cents" = $4, "input_tokens" = $5, "output_tokens" = $6, "image_tokens" = $7, "settled_at" = now()
+        `UPDATE "image_generations" SET "status" = $2, "spent_cents" = $3, "held_cents" = 0, "cost_cents" = $4, "input_tokens" = $5, "output_tokens" = $6, "image_tokens" = $7,
+           "model" = COALESCE($8::jsonb, "model"), "settled_at" = now()
          WHERE "id" = $1`,
         [
           imageId,
@@ -1220,6 +1223,7 @@ export class LedgerService {
           Math.max(0, Math.round(outcome.inputTokens)),
           Math.max(0, Math.round(outcome.outputTokens)),
           Math.max(0, Math.round(outcome.imageTokens)),
+          outcome.model ? JSON.stringify({ provider: outcome.model.provider, id: outcome.model.id }) : null,
         ],
       );
       return { row, charge };

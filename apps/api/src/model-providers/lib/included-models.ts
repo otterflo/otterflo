@@ -21,7 +21,7 @@ export interface IncludedModels {
   /** Prices for the included models the runner's table doesn't have. */
   prices: CustomPrice[];
   /** Image models the included Google key makes images with (INCLUDED_IMAGE_MODELS); none unless the operator says. */
-  imageModels: string[];
+  imageModels?: string[];
   monthlyCents: number;
   dailyCents: number;
 }

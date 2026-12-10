@@ -16,6 +16,7 @@ import { RedisService } from '../../redis/services/redis.service.js';
 import type { ActionDone } from '../../runs/lib/action-notices.js';
 import { resolveEffort, type Effort } from '../../runs/lib/effort.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import type { RunModel } from '../../runs/lib/run-types.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
@@ -94,9 +95,9 @@ export class ImageToolsService {
     @InjectDataSource() private readonly db: DataSource,
   ) {}
 
-  /** Whether generate_image is listed for the workspace now. */
-  listed(workspaceId: string): Promise<boolean> {
-    return this.models.listed(workspaceId);
+  /** Whether generate_image is listed now, for a run on `runModel` or (null) a caller outside a run. */
+  listed(workspaceId: string, runModel: RunModel | null): Promise<boolean> {
+    return this.models.listed(workspaceId, runModel);
   }
 
   /** The tool for one caller. */
@@ -105,7 +106,8 @@ export class ImageToolsService {
     let effort: Promise<Effort> | null = null;
     const effortOf = () => (effort ??= run ? Promise.resolve(run.effort ?? 'medium') : this.personEffort(caller.workspaceId, caller.actor.userId));
     return createImageToolset({
-      route: async () => this.models.route(caller.workspaceId, caller.actor.userId, await effortOf()),
+      // Served the way the run's model is (else the workspace's default): the same key, checks and payer.
+      route: async () => this.models.route(caller.workspaceId, caller.actor.userId, await effortOf(), run?.model ?? null),
       effort: effortOf,
       places: {
         read: async (path, maxBytes) => {
@@ -140,6 +142,7 @@ export class ImageToolsService {
                 inputTokens: outcome.usage?.inputTokens ?? 0,
                 outputTokens: outcome.usage?.textTokens ?? 0,
                 imageTokens: outcome.usage?.imageTokens ?? 0,
+                model: outcome.model,
               });
             },
           };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanActionDone, createdTaskNotice, instructionsNotice, restoredNotice, updatedTaskNotice } from '../action-notices.js';
+import { cleanActionDone, createdTaskNotice, generatedImageNotice, instructionsNotice, restoredNotice, updatedTaskNotice } from '../action-notices.js';
 
 const NODE = '5f0c2a7e-1b3d-4c5e-8f9a-0b1c2d3e4f5a';
 const task = { id: 'DEV-12', title: 'Fix the login page', path: '/Development/tasks/DEV-12.md', nodeId: NODE };
@@ -50,5 +50,19 @@ describe('"Done · Undo": a run\'s change, with what takes it back (contracts/ag
     expect(cleanActionDone({ ...notice, undo: { kind: 'delete', nodeId: 'not-a-node' } })).toEqual({ ...notice, undo: null });
     expect(cleanActionDone({ ...notice, undo: { kind: 'restore', nodeId: NODE, version: 0 } })?.undo).toBeNull();
     expect(cleanActionDone({ ...notice, path: 'relative/path.md' })?.path).toBeNull();
+  });
+
+  it('says an image generate_image made, undone by deleting it or restoring the version it replaced, with what its preview reads', () => {
+    const image = { mediaType: 'image/png', size: 1234, width: 1024, height: 576 };
+    const made = generatedImageNotice({ path: '/Marketing/hero.png', nodeId: NODE, created: true, before: null, chatFiles: false, image });
+    expect(made).toEqual({ tool: 'generate_image', text: 'Generated hero.png', path: '/Marketing/hero.png', undo: { kind: 'delete', nodeId: NODE }, image: { nodeId: NODE, ...image } });
+    expect(generatedImageNotice({ path: '/Marketing/hero.png', nodeId: NODE, created: false, before: 3, chatFiles: false, image }).undo).toEqual({ kind: 'restore', nodeId: NODE, version: 3 });
+    // A chat's own files are a private root the workspace's file actions don't reach.
+    expect(generatedImageNotice({ path: `/Chat files ${NODE}/Image.png`, nodeId: NODE, created: true, before: null, chatFiles: true, image }).undo).toBeNull();
+    // Stored as sent; an image that isn't one is left out, and only generate_image's line has one.
+    expect(cleanActionDone({ ...made })).toEqual(made);
+    expect(cleanActionDone({ ...made, image: { ...made.image, mediaType: 'text/html' } })).toEqual({ ...made, image: undefined });
+    expect(cleanActionDone({ ...made, image: { ...made.image, nodeId: 'x' } })).not.toHaveProperty('image');
+    expect(cleanActionDone({ ...createdTaskNotice(task), image: made.image })).not.toHaveProperty('image');
   });
 });

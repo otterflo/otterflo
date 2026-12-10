@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { freeName, generatedImageName, imageKind, pngSize } from '../image-files.js';
-
-/** A 1×1 PNG. */
-export const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+import { TINY_PNG } from './fixtures.js';
 
 describe('the images generate_image reads and writes', () => {
   it('knows PNG, JPEG and WebP by their first bytes, and nothing else', () => {
@@ -21,8 +19,8 @@ describe('the images generate_image reads and writes', () => {
 
   it('names an image it saves as a pasted image is named, in UTC, and never takes a name in use', () => {
     const at = new Date('2026-12-09T18:42:07.500Z');
-    expect(generatedImageName(at)).toBe('Generated image 2026-12-09 at 18.42.07.png');
-    expect(generatedImageName(at, 'jpeg')).toBe('Generated image 2026-12-09 at 18.42.07.jpg');
+    expect(generatedImageName(at)).toBe('Image 2026-12-09 at 18.42.07.png');
+    expect(generatedImageName(at, 'jpeg')).toBe('Image 2026-12-09 at 18.42.07.jpg');
     expect(freeName('hero.png', [])).toBe('hero.png');
     expect(freeName('hero.png', ['HERO.png'])).toBe('hero 2.png');
     expect(freeName('hero.png', ['hero.png', 'hero 2.png'])).toBe('hero 3.png');

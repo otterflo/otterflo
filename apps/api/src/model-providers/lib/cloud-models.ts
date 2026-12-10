@@ -43,7 +43,7 @@ export interface CloudModelList {
   /** The default model's provider's fast model. */
   fastModel: string | null;
   /** The image models the cloud serves; none from a cloud before them. */
-  images: CloudImageModel[];
+  images?: CloudImageModel[];
 }
 
 /** `POST /v1/models/tokens`'s answer: the token is shown once. */
