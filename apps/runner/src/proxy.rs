@@ -90,6 +90,51 @@ pub struct ProxyRoute {
     /// Otterflo Cloud's model gateway (`base_url`, with the run's token as the key): its refusal
     /// of a used-up plan allowance stops the run as a spent budget does.
     pub cloud: bool,
+    /// A run on Auto: the other models its router may pick (contracts/model-routing.md, "Model
+    /// proxy"), each a route of its own with its `model`, its provider, key and prices, and no
+    /// fast model or routes of its own. A call that names one goes there and is priced at its own
+    /// price. Empty: a run on one model.
+    pub routed: Vec<ProxyRoute>,
+    /// Auto's classifier (contracts/model-routing.md, "Classifier"): server runners only.
+    pub classifier: Option<ClassifierRoute>,
+}
+
+impl ProxyRoute {
+    /// The route a call goes on: one of Auto's (`routed`), else the run's own.
+    fn at(&self, routed: Option<usize>) -> &ProxyRoute {
+        routed.and_then(|i| self.routed.get(i)).unwrap_or(self)
+    }
+
+    /// Whether the run is on Auto, so its calls announce the model they go to.
+    fn routes(&self) -> bool {
+        !self.routed.is_empty()
+    }
+}
+
+/// Where Auto's classifier calls go (contracts/model-routing.md, "Classifier"): `POST /systemone`
+/// with the run's token reaches `<base_url>/systemone` with the real key, and each call costs
+/// `cents_per_call`.
+#[derive(Clone)]
+pub struct ClassifierRoute {
+    pub provider: String,
+    pub model: String,
+    /// The classifier's API root, such as https://api.typesafe.ai/v1.
+    pub base_url: String,
+    /// The real key. It never leaves this process.
+    pub api_key: String,
+    pub cents_per_call: f64,
+}
+
+impl fmt::Debug for ClassifierRoute {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClassifierRoute")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[hidden]")
+            .field("cents_per_call", &self.cents_per_call)
+            .finish()
+    }
 }
 
 impl fmt::Debug for ProxyRoute {
@@ -103,8 +148,18 @@ impl fmt::Debug for ProxyRoute {
             .field("fast_model", &self.fast_model)
             .field("prices", &self.prices)
             .field("cloud", &self.cloud)
+            .field("routed", &self.routed)
+            .field("classifier", &self.classifier)
             .finish()
     }
+}
+
+/// A finished call as it is priced: the model that made it, and its route's provider and prices.
+#[derive(Clone, Copy, Debug)]
+pub struct Priced<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub prices: &'a [CustomPrice],
 }
 
 /// The run's side of the accounting: its spend so far and its budget.
@@ -113,8 +168,17 @@ pub trait Meter: Send + Sync {
     /// cost is unknown then, and only its time budget applies.
     fn spent_cents(&self) -> Option<f64>;
     fn budget_cents(&self) -> f64;
-    /// Counts a finished call, priced at the model that made it.
-    fn count(&self, usage: StepUsage, model: &str);
+    /// Counts a finished call, priced at the model that made it, with its route's provider and
+    /// prices (a routed call's own: contracts/model-routing.md, "Model proxy").
+    fn count(&self, usage: StepUsage, call: Priced<'_>);
+    /// Counts a call with a fixed price, in cents: Auto's classifier's (contracts/model-routing.md,
+    /// "Classifier").
+    fn count_cents(&self, cents: f64);
+    /// A run on Auto sent a model call on another model, or at another thinking level, than the
+    /// last one it announced (contracts/model-routing.md, "In the run view"): its `model.routed` event.
+    fn routed(&self, provider: &str, model: &str, thinking: Option<&str>) {
+        let _ = (provider, model, thinking);
+    }
     /// Why the run's calls are refused now (its budget is spent, or it stopped), or None.
     fn refusal(&self) -> Option<String>;
     /// The run's next call could go past its budget, with nothing else in flight: it stops.
@@ -230,6 +294,8 @@ struct Entry {
     activity: AtomicU64,
     settled: Notify,
     closed: CancellationToken,
+    /// A run on Auto: the provider, model and thinking level its last `model.routed` named.
+    announced: Mutex<Option<(String, String, Option<String>)>>,
 }
 
 struct Inner {
@@ -351,6 +417,7 @@ impl ModelProxy {
             activity: AtomicU64::new(0),
             settled: Notify::new(),
             closed: CancellationToken::new(),
+            announced: Mutex::new(None),
         };
         self.inner
             .runs
@@ -621,12 +688,32 @@ fn money(cents: f64) -> String {
     format!("${:.2}", (cents.max(0.0)) / 100.0)
 }
 
+/// How a call counts once it is done: at its model's price on its route (the run's own, or one of
+/// Auto's), or at a fixed price (Auto's classifier).
+#[derive(Clone, Debug)]
+enum Counted {
+    Model {
+        routed: Option<usize>,
+        model: String,
+    },
+    Fixed(f64),
+}
+
+impl Counted {
+    fn name(&self) -> &str {
+        match self {
+            Counted::Model { model, .. } => model,
+            Counted::Fixed(_) => "The classifier",
+        }
+    }
+}
+
 /// A call in flight: its place among the run's calls, and what it reserved.
 struct Ticket {
     entry: Arc<Entry>,
     reserved_cents: f64,
     worst: StepUsage,
-    model: String,
+    counted: Counted,
     /// The call went to the provider, so it may have cost something.
     sent: bool,
     done: bool,
@@ -642,7 +729,20 @@ impl Ticket {
         }
         self.done = true;
         if let Some(usage) = usage {
-            self.entry.run.meter.count(usage, &self.model);
+            match &self.counted {
+                Counted::Model { routed, model } => {
+                    let route = self.entry.run.route.at(*routed);
+                    self.entry.run.meter.count(
+                        usage,
+                        Priced {
+                            provider: &route.provider,
+                            model,
+                            prices: &route.prices,
+                        },
+                    );
+                }
+                Counted::Fixed(cents) => self.entry.run.meter.count_cents(*cents),
+            }
         }
         let idle = {
             let mut flight = self.entry.flight.lock().unwrap();
@@ -733,8 +833,9 @@ async fn admit(
     entry: &Arc<Entry>,
     price: Option<Price>,
     worst: StepUsage,
-    model: &str,
+    counted: Counted,
 ) -> Result<Admitted, ProxyError> {
+    let model = counted.name().to_string();
     // This call's own borrow got a grant: it may go with what that pays for.
     let mut granted = false;
     let mut retries = 0usize;
@@ -780,7 +881,7 @@ async fn admit(
                             entry: entry.clone(),
                             reserved_cents: cents,
                             worst,
-                            model: model.to_string(),
+                            counted: counted.clone(),
                             sent: false,
                             done: false,
                         },
@@ -861,7 +962,7 @@ async fn admit(
                                 entry: entry.clone(),
                                 reserved_cents: 0.0,
                                 worst,
-                                model: model.to_string(),
+                                counted: counted.clone(),
                                 sent: false,
                                 done: false,
                             },
@@ -1103,19 +1204,32 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
     // A token planted in another run's sandbox works only from its own (run_hosts.rs).
     crate::run_hosts::allowed(inner.host_check.get(), &entry.run.run_id, request.headers())
         .map_err(|message| ProxyError::new(StatusCode::FORBIDDEN, "permission_error", message))?;
-    let route_info = &entry.run.route;
+    let run_route = &entry.run.route;
     let path = routes::normalize_path(request.uri().path());
     let method = request.method().clone();
-    let Some(forwarded) = routes::route(route_info.api, method.as_str(), &path) else {
-        return Err(ProxyError::new(
+    // Auto's classifier (contracts/model-routing.md, "Classifier").
+    if path == CLASSIFIER_PATH
+        && let Some(classifier) = &run_route.classifier
+    {
+        return classify(inner, &entry, classifier, request).await;
+    }
+    // The path's API: the run's own, else that of one of Auto's models.
+    let not_forwarded = || {
+        ProxyError::new(
             StatusCode::NOT_FOUND,
             "not_found_error",
             format!("Otterflo's model proxy does not forward {method} {path}."),
-        ));
+        )
     };
-    let allowance = Allowance {
-        web: entry.run.web,
-        priced_search: web_search_dollars(&route_info.provider).is_some(),
+    let (api, forwarded) = match routes::route(run_route.api, method.as_str(), &path) {
+        Some(forwarded) => (run_route.api, forwarded),
+        None => run_route
+            .routed
+            .iter()
+            .map(|route| route.api)
+            .find(|api| *api != run_route.api)
+            .and_then(|api| routes::route(api, method.as_str(), &path).map(|f| (api, f)))
+            .ok_or_else(not_forwarded)?,
     };
     if let Some(reason) = entry.run.meter.refusal() {
         return Err(ProxyError::new(
@@ -1130,6 +1244,35 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
         .map(|q| format!("?{q}"))
         .unwrap_or_default();
     let headers = request.headers().clone();
+    let raw = match forwarded.shape {
+        Some(_) => Some(
+            axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES)
+                .await
+                .map_err(|_| {
+                    ProxyError::new(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "request_too_large",
+                        format!(
+                            "A model call may send at most {} MiB.",
+                            MAX_BODY_BYTES / 1024 / 1024
+                        ),
+                    )
+                })?,
+        ),
+        None => None,
+    };
+    // Which route the call goes on: one of Auto's models when it names one, else the run's own.
+    // Only a run on Auto reads the call twice.
+    let asked = match &raw {
+        Some(raw) if run_route.routes() => peek(raw),
+        _ => Asked::default(),
+    };
+    let routed = pick_route(run_route, api, asked.model.as_deref(), forwarded.model_call)?;
+    let route_info = run_route.at(routed);
+    let allowance = Allowance {
+        web: entry.run.web,
+        priced_search: web_search_dollars(&route_info.provider).is_some(),
+    };
 
     let mut call = Rewritten {
         body: Vec::new(),
@@ -1140,20 +1283,8 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
         web_input_tokens: 0,
         web_searches: 0,
     };
-    if let Some(shape) = forwarded.shape {
-        let raw = axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES)
-            .await
-            .map_err(|_| {
-                ProxyError::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "request_too_large",
-                    format!(
-                        "A model call may send at most {} MiB.",
-                        MAX_BODY_BYTES / 1024 / 1024
-                    ),
-                )
-            })?;
-        call = rewrite(&raw, route_info, &path, shape, allowance)?;
+    if let (Some(shape), Some(raw)) = (forwarded.shape, &raw) {
+        call = rewrite(raw, route_info, &path, shape, allowance)?;
     }
     let model = call.model.clone();
 
@@ -1189,7 +1320,16 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
             &call,
             call.max_output_tokens,
         );
-        let admitted = admit(&entry, price_of(route_info, &model, &call), worst, &model).await?;
+        let admitted = admit(
+            &entry,
+            price_of(route_info, &model, &call),
+            worst,
+            Counted::Model {
+                routed,
+                model: model.clone(),
+            },
+        )
+        .await?;
         let mut ticket = admitted.ticket;
         // Too dear for what is left: it goes with the output its reservation pays for, and
         // reserves what it costs at most as it is sent (contracts/spend.md, "Sizing holds").
@@ -1263,6 +1403,14 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
 
     if let Some(ticket) = ticket.as_mut() {
         ticket.sent = true;
+        if run_route.routes() {
+            announce(
+                &entry,
+                &route_info.provider,
+                &model,
+                asked.thinking.as_deref(),
+            );
+        }
     }
     let answer = match outgoing.send().await {
         Ok(answer) => answer,
@@ -1345,6 +1493,272 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
         )
     })
 }
+
+/// Auto's classifier's path (contracts/model-routing.md, "Classifier"), with or without `/v1`.
+const CLASSIFIER_PATH: &str = "/systemone";
+/// The most a classifier call may send.
+const MAX_CLASSIFIER_BYTES: usize = 1024 * 1024;
+
+/// What the proxy reads of a call before it picks its route: the model it names, and the thinking
+/// level it asks for (Anthropic's `output_config.effort`, Chat Completions' `reasoning_effort`, the
+/// Responses API's `reasoning.effort`), for `model.routed`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Asked {
+    model: Option<String>,
+    thinking: Option<String>,
+}
+
+/// Reads a call's model and thinking level without keeping the rest. A body it can't read names
+/// neither: the checks after it say what is wrong.
+fn peek(raw: &[u8]) -> Asked {
+    #[derive(serde::Deserialize)]
+    struct Peek {
+        #[serde(default)]
+        model: Option<serde_json::Value>,
+        #[serde(default)]
+        output_config: Option<serde_json::Value>,
+        #[serde(default)]
+        reasoning_effort: Option<serde_json::Value>,
+        #[serde(default)]
+        reasoning: Option<serde_json::Value>,
+    }
+    let Ok(peek) = serde_json::from_slice::<Peek>(raw) else {
+        return Asked::default();
+    };
+    let text = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(serde_json::Value::as_str)
+            .map(|text| text.chars().take(40).collect::<String>())
+    };
+    let effort =
+        |value: &Option<serde_json::Value>| text(value.as_ref().and_then(|v| v.get("effort")));
+    Asked {
+        model: text(peek.model.as_ref()),
+        thinking: effort(&peek.output_config)
+            .or_else(|| text(peek.reasoning_effort.as_ref()))
+            .or_else(|| effort(&peek.reasoning)),
+    }
+}
+
+/// The route a call on `api` goes on (contracts/model-routing.md, "Model proxy"): None for the
+/// run's own, Some for one of Auto's. On the run's own API, a call that names one of Auto's models
+/// goes there and any other is the run's, as before. On another API (one only Auto's models speak),
+/// a model call must name one of them; anything else goes to the first of them on that API.
+fn pick_route(
+    run: &ProxyRoute,
+    api: Api,
+    asked: Option<&str>,
+    model_call: bool,
+) -> Result<Option<usize>, ProxyError> {
+    let own = api == run.api
+        && asked
+            .is_some_and(|asked| asked == run.model || run.fast_model.as_deref() == Some(asked));
+    if own {
+        return Ok(None);
+    }
+    if let Some(asked) = asked
+        && let Some(index) = run
+            .routed
+            .iter()
+            .position(|route| route.api == api && route.model == asked)
+    {
+        return Ok(Some(index));
+    }
+    if api == run.api {
+        return Ok(None);
+    }
+    if model_call {
+        return Err(ProxyError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            format!(
+                "{} isn't one of the models this run may use.",
+                asked.unwrap_or("A call without a model")
+            ),
+        ));
+    }
+    Ok(run.routed.iter().position(|route| route.api == api))
+}
+
+/// Sends `model.routed` when a run on Auto's call goes to another model or thinking level than the
+/// last one it announced (contracts/model-routing.md, "In the run view").
+fn announce(entry: &Entry, provider: &str, model: &str, thinking: Option<&str>) {
+    let now = (
+        provider.to_string(),
+        model.to_string(),
+        thinking.map(str::to_string),
+    );
+    {
+        let mut announced = entry.announced.lock().unwrap();
+        if announced.as_ref() == Some(&now) {
+            return;
+        }
+        *announced = Some(now);
+    }
+    entry.run.meter.routed(provider, model, thinking);
+}
+
+/// Auto's classifier call (contracts/model-routing.md, "Classifier"): `POST /systemone` with the
+/// run's token goes to the deployment's classifier with its real key, as JSON of at most 1 MiB,
+/// with the classifier's model in it. It reserves and counts the classifier's fixed price per
+/// call, inside the run's budget and what it borrowed, as any model call. Its key is never logged.
+async fn classify(
+    inner: &Inner,
+    entry: &Arc<Entry>,
+    classifier: &ClassifierRoute,
+    request: Request,
+) -> Result<Response, ProxyError> {
+    if request.method() != axum::http::Method::POST {
+        return Err(ProxyError::new(
+            StatusCode::NOT_FOUND,
+            "not_found_error",
+            format!(
+                "Otterflo's model proxy does not forward {} {CLASSIFIER_PATH}.",
+                request.method()
+            ),
+        ));
+    }
+    if let Some(reason) = entry.run.meter.refusal() {
+        return Err(ProxyError::new(
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            reason,
+        ));
+    }
+    // TypeSafe takes images only with its opt-in header: the one header of the agent's that goes on.
+    let images = request
+        .headers()
+        .get(CLASSIFIER_IMAGES_HEADER)
+        .and_then(|v| v.to_str().ok())
+        == Some("true");
+    let raw = axum::body::to_bytes(request.into_body(), MAX_CLASSIFIER_BYTES)
+        .await
+        .map_err(|_| {
+            ProxyError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request_too_large",
+                "A classifier call may send at most 1 MiB.",
+            )
+        })?;
+    let mut body = match serde_json::from_slice::<serde_json::Value>(&raw) {
+        Ok(serde_json::Value::Object(body)) => body,
+        _ => {
+            return Err(ProxyError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                "A classifier call must send a JSON object.",
+            ));
+        }
+    };
+    body.insert(
+        "model".into(),
+        serde_json::Value::String(classifier.model.clone()),
+    );
+    let target = format!(
+        "{}{CLASSIFIER_PATH}",
+        classifier.base_url.trim_end_matches('/')
+    );
+    let url = reqwest::Url::parse(&target).map_err(|_| {
+        ProxyError::new(
+            StatusCode::BAD_GATEWAY,
+            "api_error",
+            "The classifier's address is not valid.",
+        )
+    })?;
+    let host = url.host_str().unwrap_or("").to_string();
+    if !inner.allow_private && is_private_literal(&host) == Some(true) {
+        return Err(ProxyError::private(
+            host.trim_start_matches('[').trim_end_matches(']'),
+        ));
+    }
+    let cents = classifier.cents_per_call;
+    let price = Price {
+        fixed_cents: cents,
+        per_output_cents: 0.0,
+        slack_cents: 0.0,
+        asked_output: 0,
+        floor_output: 0,
+    };
+    let worst = StepUsage::default();
+    let mut ticket = admit(entry, Some(price), worst, Counted::Fixed(cents))
+        .await?
+        .ticket;
+    let mut outgoing = inner
+        .client
+        .post(url.clone())
+        .header("accept-encoding", "identity")
+        .header("user-agent", "otterflo-runner")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", classifier.api_key));
+    if images {
+        outgoing = outgoing.header(CLASSIFIER_IMAGES_HEADER, "true");
+    }
+    ticket.sent = true;
+    let answer = match outgoing
+        .body(serde_json::Value::Object(body).to_string())
+        .send()
+        .await
+    {
+        Ok(answer) => answer,
+        Err(error) => {
+            // One that never connected costs nothing; one that broke off counts its price.
+            let usage =
+                (!error.is_connect() && !is_private_refusal(&error)).then(|| ticket.unanswered());
+            ticket.finish(usage);
+            if is_private_refusal(&error) {
+                return Err(ProxyError::private(&host));
+            }
+            tracing::warn!(
+                "Model proxy: run {}: the classifier: {}",
+                entry.run.run_id,
+                describe(&error)
+            );
+            return Err(ProxyError::new(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                format!(
+                    "The classifier at {} could not be reached: {}",
+                    authority(&url),
+                    describe(&error)
+                ),
+            ));
+        }
+    };
+    let status = StatusCode::from_u16(answer.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let content_type = answer
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
+    let bytes = answer.bytes().await;
+    // A refused call (its status says so) costs nothing; an answer counts the classifier's price.
+    ticket.finish(match (&bytes, status.is_success()) {
+        (Ok(_), true) | (Err(_), _) => Some(worst),
+        (Ok(_), false) => None,
+    });
+    let bytes = bytes.map_err(|error| {
+        ProxyError::new(
+            StatusCode::BAD_GATEWAY,
+            "api_error",
+            format!("The classifier's answer broke off: {}", describe(&error)),
+        )
+    })?;
+    Response::builder()
+        .status(status)
+        .header("content-type", content_type)
+        .body(Body::from(bytes))
+        .map_err(|_| {
+            ProxyError::new(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                "Otterflo's model proxy could not pass the answer on.",
+            )
+        })
+}
+
+/// TypeSafe's opt-in header for images in a classifier call.
+const CLASSIFIER_IMAGES_HEADER: &str = "typesafe-danger-zone-images";
 
 fn authority(url: &reqwest::Url) -> String {
     match (url.host_str(), url.port()) {
@@ -1444,7 +1858,7 @@ impl reqwest::dns::Resolve for PublicOnly {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prices::{Usage, add_step};
+    use crate::prices::{Usage, add_step_with};
     use axum::body::Bytes;
     use axum::extract::State as AxumState;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1572,6 +1986,8 @@ mod tests {
         stopping: bool,
         /// What happened, in order: "count" for a counted call, "stop: <summary>" for a spend stop.
         log: Vec<String>,
+        /// Each `model.routed`, as "provider/model · thinking".
+        routed: Vec<String>,
     }
 
     impl TestMeter {
@@ -1600,17 +2016,42 @@ mod tests {
         fn budget_cents(&self) -> f64 {
             self.budget
         }
-        fn count(&self, usage: StepUsage, model: &str) {
+        fn count(&self, usage: StepUsage, call: Priced<'_>) {
             let mut state = self.state.lock().unwrap();
             let total = Usage {
                 input_tokens: 0,
                 output_tokens: 0,
                 cost_cents: state.spent,
             };
-            state.spent =
-                add_step(total, &self.provider, model, usage, chrono::Utc::now()).cost_cents;
-            state.counted.push((usage, model.to_string()));
-            state.log.push("count".into());
+            state.spent = add_step_with(
+                call.prices,
+                total,
+                call.provider,
+                call.model,
+                usage,
+                chrono::Utc::now(),
+            )
+            .cost_cents;
+            state.counted.push((usage, call.model.to_string()));
+            // A call on another provider than the run's: one of Auto's models.
+            if call.provider != self.provider {
+                state
+                    .log
+                    .push(format!("count on {}/{}", call.provider, call.model));
+            } else {
+                state.log.push("count".into());
+            }
+        }
+        fn count_cents(&self, cents: f64) {
+            let mut state = self.state.lock().unwrap();
+            state.spent = state.spent.map(|spent| spent + cents);
+            state.log.push(format!("count {cents} cents"));
+        }
+        fn routed(&self, provider: &str, model: &str, thinking: Option<&str>) {
+            self.state.lock().unwrap().routed.push(format!(
+                "{provider}/{model}{}",
+                thinking.map(|t| format!(" · {t}")).unwrap_or_default()
+            ));
         }
         fn refusal(&self) -> Option<String> {
             let state = self.state.lock().unwrap();
@@ -1678,6 +2119,8 @@ mod tests {
             fast_model: None,
             prices: vec![],
             cloud: false,
+            routed: Vec::new(),
+            classifier: None,
         }
     }
 
@@ -1712,6 +2155,312 @@ mod tests {
     async fn error_of(response: reqwest::Response) -> (u16, serde_json::Value) {
         let status = response.status().as_u16();
         (status, response.json::<serde_json::Value>().await.unwrap())
+    }
+
+    /// A run on Claude Sonnet whose router may also pick Claude Haiku and GPT-6.2 Sol, each with
+    /// its own key (contracts/model-routing.md, "Model proxy").
+    fn auto_route(setup: &Setup) -> ProxyRoute {
+        let mut run = route_to(setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5");
+        let mut haiku = route_to(setup, Api::Anthropic, "anthropic", "claude-haiku-5-5");
+        haiku.api_key = Some("sk-haiku-key".into());
+        let mut sol = route_to(setup, Api::OpenAi, "openai", "gpt-6.2-sol");
+        sol.api_key = Some("sk-openai-key".into());
+        run.routed = vec![haiku, sol];
+        run
+    }
+
+    #[tokio::test]
+    async fn sends_a_call_for_one_of_autos_models_to_its_provider_at_its_own_price() {
+        let setup = setup().await;
+        setup.upstream.answer(|seen| {
+            if seen.path.ends_with("/messages") {
+                json_answer(200, serde_json::json!({ "usage": { "input_tokens": 100_000, "output_tokens": 0 } }))
+            } else {
+                json_answer(200, serde_json::json!({ "usage": { "prompt_tokens": 100_000, "completion_tokens": 0 } }))
+            }
+        });
+        let meter = TestMeter::new("anthropic", 500.0);
+        let opened = open(&setup, auto_route(&setup), meter.clone());
+        let messages = format!("{}/v1/messages", setup.proxy.local_url());
+        let chat = format!("{}/v1/chat/completions", setup.proxy.local_url());
+        let call =
+            |model: &str| serde_json::json!({ "model": model, "max_tokens": 100, "messages": [] });
+        // Haiku, on the run's own API, with its own key and at adaptive thinking's effort.
+        let mut haiku = call("claude-haiku-5-5");
+        haiku["thinking"] = serde_json::json!({ "type": "adaptive" });
+        haiku["output_config"] = serde_json::json!({ "effort": "high" });
+        assert_eq!(
+            post(messages.clone(), &opened.token, true, haiku.clone())
+                .await
+                .status(),
+            200
+        );
+        // Again: nothing new to announce.
+        assert_eq!(
+            post(messages.clone(), &opened.token, true, haiku)
+                .await
+                .status(),
+            200
+        );
+        // GPT-6.2 Sol, on an API only Auto's models speak.
+        let mut sol = call("gpt-6.2-sol");
+        sol["reasoning_effort"] = serde_json::json!("medium");
+        assert_eq!(
+            post(chat.clone(), &opened.token, false, sol).await.status(),
+            200
+        );
+        // A model the run may not use on that API is refused; on the run's own API, it gets the run's model.
+        let (status, error) =
+            error_of(post(chat, &opened.token, false, call("gpt-6-luna")).await).await;
+        assert_eq!(status, 400, "{error}");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("gpt-6-luna isn't one of the models")
+        );
+        assert_eq!(
+            post(messages, &opened.token, true, call("claude-anything"))
+                .await
+                .status(),
+            200
+        );
+
+        let seen = setup.upstream.seen();
+        let sent: Vec<(String, String, String)> = seen
+            .iter()
+            .map(|s| {
+                let key = s
+                    .headers
+                    .get("x-api-key")
+                    .or_else(|| s.headers.get("authorization"))
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                (
+                    s.path.clone(),
+                    s.body["model"].as_str().unwrap_or("").to_string(),
+                    key,
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                (
+                    "/v1/messages".into(),
+                    "claude-haiku-5-5".into(),
+                    "sk-haiku-key".into()
+                ),
+                (
+                    "/v1/messages".into(),
+                    "claude-haiku-5-5".into(),
+                    "sk-haiku-key".into()
+                ),
+                (
+                    "/v1/chat/completions".into(),
+                    "gpt-6.2-sol".into(),
+                    "Bearer sk-openai-key".into()
+                ),
+                (
+                    "/v1/messages".into(),
+                    "claude-sonnet-5-5".into(),
+                    "sk-real-key".into()
+                ),
+            ]
+        );
+        // Adaptive thinking and its effort reach the provider.
+        assert_eq!(
+            seen[0].body["output_config"],
+            serde_json::json!({ "effort": "high" })
+        );
+        // Each call counted at its own model's price, on its own provider.
+        let at = |provider: &str, model: &str| {
+            crate::prices::step_cost_cents(
+                provider,
+                model,
+                StepUsage::tokens(100_000, 0, 0),
+                chrono::Utc::now(),
+            )
+            .unwrap()
+        };
+        let expected = 2.0 * at("anthropic", "claude-haiku-5-5")
+            + at("openai", "gpt-6.2-sol")
+            + at("anthropic", "claude-sonnet-5-5");
+        assert!(
+            (meter.spent().unwrap() - expected).abs() < 1e-9,
+            "{:?} vs {expected}",
+            meter.spent()
+        );
+        let state = meter.state.lock().unwrap();
+        assert!(
+            state
+                .log
+                .contains(&"count on openai/gpt-6.2-sol".to_string()),
+            "{:?}",
+            state.log
+        );
+        // model.routed at each change of model or thinking level.
+        assert_eq!(
+            state.routed,
+            [
+                "anthropic/claude-haiku-5-5 · high",
+                "openai/gpt-6.2-sol · medium",
+                "anthropic/claude-sonnet-5-5"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn announces_nothing_for_a_run_on_one_model() {
+        let setup = setup().await;
+        let meter = TestMeter::new("openai", 500.0);
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::OpenAi, "openai", "gpt-6.2-sol"),
+            meter.clone(),
+        );
+        let body = serde_json::json!({ "model": "gpt-6.2-sol", "max_tokens": 10, "messages": [], "reasoning_effort": "high" });
+        assert_eq!(
+            post(
+                format!("{}/v1/chat/completions", setup.proxy.local_url()),
+                &opened.token,
+                false,
+                body
+            )
+            .await
+            .status(),
+            200
+        );
+        assert!(meter.state.lock().unwrap().routed.is_empty());
+        // And no classifier: its path isn't forwarded.
+        let (status, _) = error_of(
+            post(
+                format!("{}/systemone", setup.proxy.local_url()),
+                &opened.token,
+                false,
+                serde_json::json!({}),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, 404);
+    }
+
+    fn with_classifier(setup: &Setup, cents: f64) -> ProxyRoute {
+        let mut route = auto_route(setup);
+        route.classifier = Some(ClassifierRoute {
+            provider: "typesafe".into(),
+            model: "jev-latest".into(),
+            base_url: format!("{}/v1", setup.upstream_url),
+            api_key: "ts-real-key".into(),
+            cents_per_call: cents,
+        });
+        route
+    }
+
+    #[tokio::test]
+    async fn forwards_autos_classifier_calls_with_its_key_and_counts_its_price() {
+        let setup = setup().await;
+        setup.upstream.answer(|seen| {
+            if seen.body["state"]["fail"] == true {
+                json_answer(500, serde_json::json!({ "error": "busy" }))
+            } else {
+                json_answer(200, serde_json::json!({ "answers": { "class": { "type": "choice", "choice": "analysis" } } }))
+            }
+        });
+        let meter = TestMeter::new("anthropic", 500.0);
+        let opened = open(&setup, with_classifier(&setup, 0.25), meter.clone());
+        let url = format!("{}/v1/systemone", setup.proxy.local_url());
+        let ask = serde_json::json!({ "model": "anything", "state": { "prompt": "Compare Q3 and Q4" }, "questions": {} });
+        let answer = reqwest::Client::new()
+            .post(&url)
+            .bearer_auth(&opened.token)
+            .header("typesafe-danger-zone-images", "true")
+            .header("x-other", "no")
+            .body(ask.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+        let body: serde_json::Value = answer.json().await.unwrap();
+        assert_eq!(body["answers"]["class"]["choice"], "analysis");
+        let seen = setup.upstream.seen();
+        assert_eq!(seen[0].path, "/v1/systemone");
+        assert_eq!(seen[0].body["model"], "jev-latest");
+        assert_eq!(seen[0].body["state"]["prompt"], "Compare Q3 and Q4");
+        assert_eq!(seen[0].headers["authorization"], "Bearer ts-real-key");
+        assert_eq!(seen[0].headers["typesafe-danger-zone-images"], "true");
+        assert!(seen[0].headers.get("x-other").is_none());
+        // A refused call costs nothing; a body that isn't an object never goes.
+        let failed = serde_json::json!({ "state": { "fail": true }, "questions": {} });
+        assert_eq!(
+            post(url.clone(), &opened.token, false, failed)
+                .await
+                .status(),
+            500
+        );
+        let (status, _) =
+            error_of(post(url, &opened.token, false, serde_json::json!(["x"])).await).await;
+        assert_eq!(status, 400);
+        assert_eq!(setup.upstream.seen().len(), 2);
+        assert!((meter.spent().unwrap() - 0.25).abs() < 1e-9);
+        let state = meter.state.lock().unwrap();
+        assert_eq!(state.log, ["count 0.25 cents"]);
+        // Classifier calls are never announced as the run's model.
+        assert!(state.routed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn keeps_classifier_calls_inside_the_runs_budget() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 0.1);
+        let opened = open(&setup, with_classifier(&setup, 0.25), meter.clone());
+        let ask = serde_json::json!({ "state": {}, "questions": {} });
+        let (status, error) = error_of(
+            post(
+                format!("{}/v1/systemone", setup.proxy.local_url()),
+                &opened.token,
+                false,
+                ask,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, 403, "{error}");
+        assert!(setup.upstream.seen().is_empty());
+        assert_eq!(meter.state.lock().unwrap().stopped_ahead, 1);
+    }
+
+    #[test]
+    fn reads_the_model_and_thinking_level_a_call_asks_for() {
+        let asked = |body: serde_json::Value| peek(body.to_string().as_bytes());
+        assert_eq!(
+            asked(
+                serde_json::json!({ "model": "claude-opus-5-5", "output_config": { "effort": "max" } })
+            ),
+            Asked {
+                model: Some("claude-opus-5-5".into()),
+                thinking: Some("max".into())
+            }
+        );
+        assert_eq!(
+            asked(serde_json::json!({ "model": "gpt-6.2-sol", "reasoning_effort": "xhigh" }))
+                .thinking
+                .as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(
+            asked(serde_json::json!({ "model": "gpt-6.2-sol", "reasoning": { "effort": "low" } }))
+                .thinking
+                .as_deref(),
+            Some("low")
+        );
+        assert_eq!(
+            asked(serde_json::json!({ "model": 7, "reasoning": "x" })),
+            Asked::default()
+        );
+        assert_eq!(peek(b"not json"), Asked::default());
     }
 
     #[tokio::test]
@@ -2323,6 +3072,8 @@ mod tests {
             fast_model: None,
             prices: vec![],
             cloud: false,
+            routed: Vec::new(),
+            classifier: None,
         };
         let opened = open(&setup, route, meter.clone());
         assert!(opened.base_url.ends_with("/v1"));
@@ -2415,6 +3166,8 @@ mod tests {
                 fast_model: None,
                 prices: vec![],
                 cloud: false,
+                routed: Vec::new(),
+                classifier: None,
             };
             let opened = strict.open(ProxyRun {
                 run_id: "r".into(),
