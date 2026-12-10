@@ -28,11 +28,11 @@ describe("a lead waiting for its agents in the Running list", () => {
     );
     const [lead] = rows.filter((row) => row.id === "run-lead");
     expect(lead).toMatchObject({ status: "waiting_helpers", step: null, waiting: null, agents: { going: 2, total: 3 } });
-    expect(leadWaitLine(lead!)).toBe("Waiting for 2 of 3 agents");
+    expect(leadWaitLine(lead!)).toBe("Waiting for 2 of 3 subagents");
     const summary = runningSummary(rows);
     expect(summary).toEqual({ running: 1, waiting: 0, toReview: 0, leads: 1 });
     expect(runningBadge(summary)).toMatchObject({ count: 1, text: "1" });
-    expect(runningLabel(summary)).toBe("Running: 1 running, 1 waits for the agents it started");
+    expect(runningLabel(summary)).toBe("Running: 1 running, 1 waits for the subagents it started");
     // A lead alone still shows the item (its agents may be out of this person's sight).
     expect(runningItemKind(runningSummary(rows.filter((row) => row.id === "run-lead")))).toBe("running");
     expect(runningBadge(runningSummary(rows.filter((row) => row.id === "run-lead")))).toBeNull();
@@ -49,10 +49,10 @@ describe("a lead waiting for its agents in the Running list", () => {
     stream.emit("helper.started", { helper: NEEDS_YOU });
     stream.emit("run.waiting_helpers", { helpers: ["DEV-13", "DEV-14"], until: "all", turn: 1 });
     expect(rows()[0]).toMatchObject({ status: "waiting_helpers", step: null, agents: { going: 2, total: 2 } });
-    expect(leadWaitLine(rows()[0]!)).toBe("Waiting for 2 of 2 agents");
+    expect(leadWaitLine(rows()[0]!)).toBe("Waiting for 2 of 2 subagents");
 
     stream.emit("helper.ended", { helper: { ...WORKING, state: "finished", review: READY.review }, result: { status: "finished", summary: "Built it.", changedFiles: [], conflicts: [] } });
-    expect(leadWaitLine(rows()[0]!)).toBe("Waiting for 1 of 2 agents");
+    expect(leadWaitLine(rows()[0]!)).toBe("Waiting for 1 of 2 subagents");
 
     stream.emit("run.woken", { reason: "helpers", helpers: [{ ...NEEDS_YOU, state: "finished", review: READY.review }], turn: 2 });
     expect(rows()[0]).toMatchObject({ status: "queued", agents: { going: 0, total: 2 } });
@@ -68,6 +68,6 @@ describe("a lead waiting for its agents in the Running list", () => {
     expect(asked).toMatchObject({ status: "waiting_helpers", waiting: { kind: "approval", label: "Publish the page?" } });
     const [placed] = runningRows([leadEntry({ status: "waiting_helpers", waiting: { kind: "place", label: "Choose where it runs" } })], () => null, ALEX.userId);
     expect(placed!.waiting).toBeNull();
-    expect(leadWaitLine({ status: "waiting_helpers", agents: null })).toBe("Waiting for its agents");
+    expect(leadWaitLine({ status: "waiting_helpers", agents: null })).toBe("Waiting for its subagents");
   });
 });

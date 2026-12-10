@@ -25,22 +25,22 @@ describe('the estimate', () => {
   it("words it as the start card's line", () => {
     const four = buildEstimate(Array(4).fill({ slice, place: cloud }), 540);
     expect(estimateWords(four, 'Acme')).toBe(
-      "Up to 4 agents · up to $4.00 and 60 minutes · in Otterflo cloud on Acme's keys · up to 60 of the 540 included minutes left this month",
+      "Up to 4 subagents · up to $4.00 and 60 minutes · in Otterflo cloud on Acme's keys · up to 60 of the 540 included minutes left this month",
     );
     const mixed = buildEstimate([{ slice, place: cloud }, { slice, place: server }], null);
-    expect(estimateWords(mixed, 'Acme')).toBe("Up to 2 agents · up to $2.00 and 30 minutes · in Otterflo cloud (1) and on Build server (1) on Acme's keys");
+    expect(estimateWords(mixed, 'Acme')).toBe("Up to 2 subagents · up to $2.00 and 30 minutes · in Otterflo cloud (1) and on Build server (1) on Acme's keys");
     const over = buildEstimate(Array(2).fill({ slice, place: cloud }), 20);
     expect(estimateWords(over, 'Acme')).toBe(
-      "Up to 2 agents · up to $2.00 and 30 minutes · in Otterflo cloud on Acme's keys · up to 30 minutes of Otterflo cloud time, with 20 included minutes left this month",
+      "Up to 2 subagents · up to $2.00 and 30 minutes · in Otterflo cloud on Acme's keys · up to 30 minutes of Otterflo cloud time, with 20 included minutes left this month",
     );
   });
 
   it('asks the start card’s question from the pool', () => {
     const three = buildEstimate(Array(3).fill({ slice, place: cloud }), null);
     expect(startQuestion(three, { maxCostCents: 500, maxMinutes: 60 })).toBe(
-      "Start 3 agents? Up to $3.00 and 45 minutes of Otterflo cloud time, from this run's $5.00 and 60 minutes.",
+      "Start 3 subagents? Up to $3.00 and 45 minutes of Otterflo cloud time, from this run's $5.00 and 60 minutes.",
     );
     const one = buildEstimate([{ slice, place: server }], null);
-    expect(startQuestion(one, { maxCostCents: 2000, maxMinutes: 120 }, 'pool')).toBe("Start 1 agent? Up to $1.00 and 15 minutes, from your pool's $20.00 and 120 minutes.");
+    expect(startQuestion(one, { maxCostCents: 2000, maxMinutes: 120 }, 'pool')).toBe("Start 1 subagent? Up to $1.00 and 15 minutes, from your pool's $20.00 and 120 minutes.");
   });
 });

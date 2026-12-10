@@ -105,7 +105,10 @@ export function settledHelperUse(helper: Pick<PoolRow, 'pluginSpentCents' | 'plu
   return cents(helper.chargedCents + helper.pluginSpentCents + helper.pluginHeldCents + helpersUse(helper));
 }
 
-/** Why a lead's borrow was refused when its own pool is what is short. */
+/**
+ * Why a lead's borrow was refused when its own pool is what is short. `summary` is the run's line
+ * people read, so it says "subagents"; `message` answers the agent's model call.
+ */
 export function poolRefusal(row: Pick<PoolRow, 'limitCents' | 'reservedCents' | 'helpersSpentCents'>): { message: string; summary: string } {
   const limit = dollars(row.limitCents);
   const agents = helpersUse(row);
@@ -114,6 +117,6 @@ export function poolRefusal(row: Pick<PoolRow, 'limitCents' | 'reservedCents' | 
   }
   return {
     message: `This run's spending limit of ${limit} is used up: ${dollars(agents)} of it is for the agents it started.`,
-    summary: `The run reached its spending limit of ${limit}, with ${dollars(agents)} of it for the agents it started.`,
+    summary: `The run reached its spending limit of ${limit}, with ${dollars(agents)} of it for the subagents it started.`,
   };
 }

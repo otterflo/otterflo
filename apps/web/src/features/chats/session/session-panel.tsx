@@ -239,7 +239,7 @@ function statusWord(run: RunState): ReactNode {
     case "waiting_approval":
       return "Waiting";
     case "waiting_helpers":
-      return "Waiting for its agents";
+      return "Waiting for its subagents";
     case "finished":
       return "Finished";
     case "failed":

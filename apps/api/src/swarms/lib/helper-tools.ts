@@ -134,7 +134,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
   tools.start_helpers = server.registerTool(
     'start_helpers',
     {
-      title: 'Start agents',
+      title: 'Start subagents',
       description:
         'Splits work into helpers: each gets a task (in your team, or the team you name), its own sandbox and session, a part of your budget, ' +
         'and a scope it alone may change. All or nothing: every helper is checked before any starts. ' +
@@ -162,7 +162,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
   tools.list_helpers = server.registerTool(
     'list_helpers',
     {
-      title: 'List agents',
+      title: 'List subagents',
       description: "Your helpers, in the order they were started, with each one's state, progress, spend and what is left to review.",
       inputSchema: {
         state: z.array(z.enum(HELPER_STATES)).max(HELPER_STATES.length).optional().describe('Only these states.'),
@@ -176,7 +176,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
   tools.get_helper = server.registerTool(
     'get_helper',
     {
-      title: 'Get an agent',
+      title: 'Get a subagent',
       description: 'One helper as list_helpers shows it, plus its last 10 steps with their times.',
       inputSchema: { helper: helperId },
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -187,7 +187,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
   tools.get_helper_result = server.registerTool(
     'get_helper_result',
     {
-      title: "Get an agent's result",
+      title: "Get a subagent's result",
       description: 'What a helper that ended brought back: its summary or error, the files it changed, conflicts, branches, pull requests and usage.',
       inputSchema: { helper: helperId },
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -198,7 +198,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
   tools.wait_for_helpers = server.registerTool(
     'wait_for_helpers',
     {
-      title: 'Wait for agents',
+      title: 'Wait for subagents',
       description: local
         ? 'Waits for your helpers (all of them by default, or as soon as one fails; any: as soon as one ended), for a few minutes at most. ' +
           'Answers done, or waiting: call it again to keep waiting.'
@@ -217,7 +217,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
   tools.message_helper = server.registerTool(
     'message_helper',
     {
-      title: 'Message an agent',
+      title: 'Message a subagent',
       description:
         'Tells one of your helpers something: queue (default) gives it at the end of its turn; interrupt ends its turn now and gives it next. ' +
         'To a helper that ended, it starts a follow-up run on its task (a retry).',
@@ -234,7 +234,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
   tools.stop_helper = server.registerTool(
     'stop_helper',
     {
-      title: 'Stop an agent',
+      title: 'Stop a subagent',
       description: 'Stops one of your helpers as a person\'s stop does: it saves back what it changed. One waiting for a place never starts.',
       inputSchema: {
         helper: helperId,

@@ -99,7 +99,7 @@ describe("an agent's task", () => {
 
   it("says Started from the lead's task, or from a chat, then its agent and state, in the task's Properties panel", () => {
     const fromTask = textOf(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: "Alex Morgan", parent: { id: "DEV-12", title: "Rebuild the pricing page" } }, leadState: leadStateWord("waiting_helpers") })));
-    expect(fromTask).toBe("Started from DEV-12 Rebuild the pricing page Claude Code Waiting for its agents");
+    expect(fromTask).toBe("Started from DEV-12 Rebuild the pricing page Claude Code Waiting for its subagents");
     // A lead at work shows its sea between its name and its state.
     expect(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: "Alex Morgan", parent: null }, leadState: "Working" }))).toContain('data-state="working"');
     const fromChat = textOf(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: null, startedFor: "Alex Morgan", parent: null }, leadState: leadStateWord("finished") })));
@@ -115,7 +115,7 @@ describe("an agent's task", () => {
     expect(agentTaskState(task("DEV-16", { lastRun: { status: "failed", changedFiles: 0 } }))).toMatchObject({ label: "Failed" });
     expect(agentTaskState(task("DEV-17", { status: "done" }))).toMatchObject({ label: "Done" });
     const html = renderToStaticMarkup(createElement(AgentsItStartedView, { tasks: [task("DEV-13", { title: "Pricing table component", status: "in_review" }), task("DEV-19", { title: "Currency formatting", status: "done" })] }));
-    expect(textOf(html)).toBe("Agents it started 2 DEV-13 Pricing table component Ready for review DEV-19 Currency formatting Done");
+    expect(textOf(html)).toBe("Subagents it started 2 DEV-13 Pricing table component Ready for review DEV-19 Currency formatting Done");
     expect(renderToStaticMarkup(createElement(AgentsItStartedView, { tasks: [] }))).toBe("");
   });
 });

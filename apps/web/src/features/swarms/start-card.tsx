@@ -8,11 +8,11 @@ import type { StartCard, StartRow } from "./types";
 import { estimateLine, money, planWarning, privateContextLine, startSummary } from "./words";
 
 /*
- * The start card ("Start 3 agents?", contracts/agent-swarms.md, "Approvals"): the approval card's
- * body for `start_helpers`. The card is the plan's approval: each run as a compact row (title,
- * agent, team, scope, slice, place), the estimate, the plan warning and the private-context line
- * when they apply. Allow once and Deny are the approval card's own; Always allow is off while it
- * carries either line (./start-rules.ts).
+ * The start card ("Start 3 subagents?", contracts/agent-swarms.md, "Approvals"): the approval
+ * card's body for `start_helpers`. The card is the plan's approval: each run as a compact row
+ * (title, agent, team, scope, slice, place), the estimate, the plan warning and the
+ * private-context line when they apply. Allow once and Deny are the approval card's own; Always
+ * allow is off while it carries either line (./start-rules.ts).
  */
 
 type LogoFor = (agentId: string) => AgentLogoProps["agent"];
@@ -58,7 +58,7 @@ export function StartAgentsView({ card, workspaceName, logoFor, cut = null }: { 
   return (
     <div className="flex flex-col gap-2">
       {summary ? <p className="text-xs text-foreground">{summary}</p> : null}
-      <ul aria-label="Agents it would start" className="flex flex-col rounded-md border border-border bg-background">
+      <ul aria-label="Subagents it would start" className="flex flex-col rounded-md border border-border bg-background">
         {card.rows.map((row, index) => (
           <StartRowView key={`${row.title}-${index}`} row={row} logoFor={logoFor} />
         ))}
@@ -84,7 +84,7 @@ export function StartAgentsView({ card, workspaceName, logoFor, cut = null }: { 
       {cut ? (
         <p className="flex items-start gap-1.5 text-xs text-warning">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <span>{cut.mine ? `Part of this call was cut, so you can't allow it. Deny it and ask ${cut.agentName} to start fewer agents at once.` : "Part of this call was cut, so it can't be allowed."}</span>
+          <span>{cut.mine ? `Part of this call was cut, so you can't allow it. Deny it and ask ${cut.agentName} to start fewer subagents at once.` : "Part of this call was cut, so it can't be allowed."}</span>
         </p>
       ) : null}
     </div>

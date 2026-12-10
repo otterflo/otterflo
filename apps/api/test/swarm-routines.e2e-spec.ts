@@ -88,10 +88,10 @@ describe("the agents a routine's runs start (e2e)", () => {
 
     // The workspace's cap for a routine's tree: 4 by default, and what an owner sets it to.
     const above = await alex.agent.patch(`/v1/routines/${routine.id}`).send({ limits: { maxHelpers: 5 } }).expect(400);
-    expect(above.body.error).toMatchObject({ code: 'invalid', message: "This workspace lets a routine's runs start at most 4 agents." });
+    expect(above.body.error).toMatchObject({ code: 'invalid', message: "This workspace lets a routine's runs start at most 4 subagents." });
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: { routines: { maxPerLead: 1 } } }).expect(200);
     const lowered = await alex.agent.post(`/v1/workspaces/${ws}/routines`).send({ ...body, name: 'Two agents', limits: { maxHelpers: 2 } }).expect(400);
-    expect(lowered.body.error.message).toBe("This workspace lets a routine's runs start at most 1 agent.");
+    expect(lowered.body.error.message).toBe("This workspace lets a routine's runs start at most 1 subagent.");
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: { routines: null } }).expect(200);
     // Beyond what any workspace may set, the request itself is refused.
     await alex.agent.patch(`/v1/routines/${routine.id}`).send({ limits: { maxHelpers: 51 } }).expect(400);

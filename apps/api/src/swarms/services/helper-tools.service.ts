@@ -135,7 +135,7 @@ export class HelperToolsService {
     return {
       ...(forced ? { alwaysAsk: true } : {}),
       card: {
-        title: `Start ${count} agent${count === 1 ? '' : 's'}?`,
+        title: `Start ${count} subagent${count === 1 ? '' : 's'}?`,
         details: privateContext?.text ?? plan.words,
         card: { kind: 'start', start: start as unknown as Record<string, unknown>, forced },
       },
@@ -195,7 +195,7 @@ export class HelperToolsService {
     const used = [...new Set(check.teams.flatMap((team) => [...team.folders, ...team.dataSources, ...team.plugins]))];
     const team = check.teams[0]?.name ?? null;
     const words = what === 'message' ? messageShareWords(check.teams) : check.words;
-    const fallback = what === 'message' ? 'this message and what the agent does with it' : 'these tasks and what the agents do on them';
+    const fallback = what === 'message' ? 'this message and what the subagent does with it' : 'these tasks and what the subagents do on them';
     return { used, team, text: words ?? `Everyone on ${team ?? 'the team'} will see ${fallback}.` };
   }
 

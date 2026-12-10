@@ -627,7 +627,7 @@ export class RoutinesService implements OnModuleInit {
     const helpers = await this.settings.helpers(workspaceId);
     const cap = Math.min(helpers.routines.maxPerLead, helpers.maxPerLead);
     if (value > cap) {
-      throw invalid(`This workspace lets a routine's runs start at most ${cap} agent${cap === 1 ? '' : 's'}.`, { maxHelpers: cap });
+      throw invalid(`This workspace lets a routine's runs start at most ${cap} subagent${cap === 1 ? '' : 's'}.`, { maxHelpers: cap });
     }
     return value;
   }

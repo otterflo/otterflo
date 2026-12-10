@@ -237,7 +237,7 @@ export function runningLabel(summary: RunningSummary): string {
   if (runningItemKind(summary) === "review") return `Review: ${summary.toReview === 1 ? "1 change" : `${summary.toReview} changes`} to review`;
   const parts = [summary.running ? `${summary.running} running` : "Nothing running"];
   if (summary.waiting) parts.push(summary.waiting === 1 ? "1 waits for you" : `${summary.waiting} wait for you`);
-  if (summary.leads) parts.push(summary.leads === 1 ? "1 waits for the agents it started" : `${summary.leads} wait for the agents they started`);
+  if (summary.leads) parts.push(summary.leads === 1 ? "1 waits for the subagents it started" : `${summary.leads} wait for the subagents they started`);
   return `Running: ${parts.join(", ")}`;
 }
 
