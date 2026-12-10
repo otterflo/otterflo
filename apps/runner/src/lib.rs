@@ -25,7 +25,6 @@ pub mod images;
 pub mod inbox;
 pub mod host_reach;
 pub mod host_view;
-pub mod icon_line;
 pub mod machine_box;
 pub mod machine_network;
 pub mod machine_terminal;

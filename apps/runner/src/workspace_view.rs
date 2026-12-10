@@ -55,8 +55,6 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Exit code of the setup script when the template lacks what FUSE needs.
 const NO_FUSE_EXIT: i64 = 3;
-/// Names Claude Code's sandbox never gets from the workspace, nor saves.
-const CLAUDE_CODE_HIDDEN: [&str; 2] = [".claude", ".mcp.json"];
 
 /// Why a run fails when the daemon stops answering.
 pub const DIED: &str = "The workspace view stopped working, so the agent could no longer read or save files. What it changed since the last save is lost.";
@@ -641,6 +639,10 @@ struct SaveAnswer {
     conflicts: Vec<(String, String)>,
     #[serde(default)]
     skipped: Vec<(String, String)>,
+    /// What the run's summary says about the save, such as an icon line kept as people set it.
+    /// None from a daemon older than them.
+    #[serde(default)]
+    notes: Vec<String>,
     #[serde(default)]
     error: Option<String>,
 }
@@ -680,7 +682,7 @@ pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackErr
         deleted: parsed.deleted,
         conflicts: parsed.conflicts,
         skipped: parsed.skipped,
-        notes: Vec::new(),
+        notes: parsed.notes,
         refused,
     };
     match parsed.error.filter(|e| !e.trim().is_empty()) {
@@ -1005,11 +1007,11 @@ async fn prepare(
         storage_url: crate::run_hosts::relabel(&view.run_id, view.proxy.url()),
         uid,
         gid,
-        hide: if harness == "claude-code" {
-            CLAUDE_CODE_HIDDEN.iter().map(|n| n.to_string()).collect()
-        } else {
-            Vec::new()
-        },
+        // Never shown from storage, nor saved: what copy mode hides too.
+        hide: otterflo_save_rules::hidden_for(harness)
+            .iter()
+            .map(|name| name.to_string())
+            .collect(),
         holes,
         write_under: view.writes(),
     };
@@ -1791,12 +1793,23 @@ pub(crate) mod tests {
     #[test]
     fn reads_the_daemons_save_back_answer_and_keeps_what_it_did_before_an_error() {
         let ok = save_result(&json!({
-            "saved": ["/Marketing/plan.md"], "created": [], "deleted": ["/Marketing/old.md"],
-            "conflicts": [], "skipped": [["/plan.md", "Files go inside a team folder."]], "error": null
+            "saved": ["/Marketing/tasks/MKT-1 Launch.md"], "created": [], "deleted": ["/Marketing/old.md"],
+            "conflicts": [], "skipped": [["/plan.md", "Files go inside a team folder."]],
+            "notes": ["Icons are set by people in Otterflo, so the icon line was kept as it was in /Marketing/tasks/MKT-1 Launch.md."],
+            "error": null
         }))
         .unwrap();
         assert_eq!(ok.deleted, ["/Marketing/old.md"]);
         assert_eq!(ok.skipped[0].1, "Files go inside a team folder.");
+        assert_eq!(
+            ok.notes,
+            [
+                "Icons are set by people in Otterflo, so the icon line was kept as it was in /Marketing/tasks/MKT-1 Launch.md."
+            ]
+        );
+        // A daemon from before notes: none.
+        let older = save_result(&json!({ "saved": [], "skipped": [] })).unwrap();
+        assert!(older.notes.is_empty());
         let stopped = save_result(&json!({
             "saved": ["/Marketing/plan.md"], "created": [], "deleted": [], "conflicts": [], "skipped": [],
             "error": "the storage service can't be reached"

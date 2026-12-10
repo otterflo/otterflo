@@ -643,10 +643,16 @@ pub async fn run_in_sandbox(
             );
         } else if let Some(files) = &run.files {
             let client = StorageClient::new(&files.storage_url, files.tokens.clone());
+            // What the agent never gets from the workspace, nor saves: as the view hides it.
+            let hidden: Vec<String> = otterflo_save_rules::hidden_for(harness)
+                .iter()
+                .map(|name| name.to_string())
+                .collect();
             match lease.as_mut().and_then(|lease| lease.snapshot.take()) {
                 // A session's later run: the copy it has, brought up to date first.
                 Some(synced) => {
                     let synced = snapshot.insert(synced);
+                    synced.hidden = hidden.clone();
                     let refreshed = sessions::refresh(
                         &client,
                         sandbox.as_ref(),
@@ -664,12 +670,13 @@ pub async fn run_in_sandbox(
                 }
                 None => {
                     snapshot = Some(
-                        workspace::copy_in(
+                        workspace::copy_in_hiding(
                             &client,
                             sandbox.as_ref(),
                             &files.folder,
                             &run.workdir,
                             workspace::DEFAULT_LIMITS,
+                            otterflo_save_rules::hidden_for(harness),
                         )
                         .await?,
                     );

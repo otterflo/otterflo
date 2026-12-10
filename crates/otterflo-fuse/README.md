@@ -13,7 +13,7 @@ The runner mounts it in E2B sandboxes with `WORKSPACE_VIEW=fuse`, E2B's default 
 | File | What |
 |---|---|
 | `src/view.rs` | `View`: the tree of inodes, listings, the draft, repo folders, virtual files, and every operation by inode (no FUSE types) |
-| `src/save.rs` | `changes()`, `save_back()`, `discard()`: the draft to versions, with the runs' conflict rule |
+| `src/save.rs` | `changes()`, `save_back()`, `discard()`: the draft to versions, with the runs' conflict rule and what a run may save (`crates/otterflo-save-rules`, the same as the runner's copy mode) |
 | `src/reader.rs` | Reads by chunk: manifests and chunks in memory, the engine's cache on disk, one download per chunk at a time |
 | `src/access.rs` | Access checks every TTL, from a token minted for the check: revocation |
 | `src/config.rs` | `ViewConfig`, its limits, holes and virtual files |
@@ -46,7 +46,7 @@ otterflo-fuse save-back --control <socket>
 | `--uid <n>`, `--gid <n>` | this process's | The owner every entry shows: the agent's user |
 | `--folder-ttl <s>` | 30 | A folder is listed again after this long |
 | `--access-ttl <s>` | 30 | Access is checked again after this long: a revoked root's opens stop within it |
-| `--hide <name>` | | Never shown from storage, never saved (`.claude`, `.mcp.json` for Claude Code) |
+| `--hide <name>` | | Never shown from storage, never saved (`.claude`, `.mcp.json` for Claude Code: `otterflo_save_rules::hidden_for`, which copy mode hides too) |
 | `--hole <path>[=<dir>]` | | A repo folder: `<dir>` passed through, or an empty mount point |
 | `--virtual <name>=<file>` | | A read-only file at the root, read again when `<file>` changes (`AGENTS.md`, `CLAUDE.md`) |
 | `--write-under <path>` | anywhere the token writes | Changes only at or under this view path (repeatable): a task run's folder |
@@ -62,7 +62,7 @@ On mount it prints `{ "mounted": "<mountpoint>", "ms": … }` and unmounts on `S
 cargo test -p otterflo-fuse
 ```
 
-The unit tests (`src/view/tests.rs` and each module's) run a real engine against a fake storage service that counts every request: listing only what is looked at, reads fetching only the chunks they touch (and each once), the cache across mounts (and a damaged chunk), copy-up at the first write and truncation without a download, draft writes and save-back, conflicts (someone saved, a name taken, a file gone), deletes reported and kept, a folder removed and made again, renames (onto a file, in case, folders refused), revocation within the TTL, read-only team folders, the write scope, the share roots reported as touched, virtual files, repo folders, hidden and never-saved names, the limits, the draft's cap, discard, the token callbacks and the control socket. `make test` runs them.
+The unit tests (`src/view/tests.rs` and each module's) run a real engine against a fake storage service that counts every request: listing only what is looked at, reads fetching only the chunks they touch (and each once), the cache across mounts (and a damaged chunk), copy-up at the first write and truncation without a download, draft writes and save-back, conflicts (someone saved, a name taken, a file gone), deletes reported and kept, what a run may save (a team's AGENTS.md, memory files and icon lines kept as storage has them, and the cases `crates/otterflo-save-rules` shares with the runner's copy mode and the API), a folder removed and made again, renames (onto a file, in case, folders refused), revocation within the TTL, read-only team folders, the write scope, the share roots reported as touched, virtual files, repo folders, hidden and never-saved names, the limits, the draft's cap, discard, the token callbacks and the control socket. `make test` runs them.
 
 ### Mount tests
 

@@ -195,8 +195,11 @@ export function patchInstructions(body: string, patch: ReadonlyArray<{ find: str
 
 /** File names a skill's own files never take: files Otterflo or agents read as more than a skill's file. */
 const RESERVED_FILE_NAMES = new Set(['skill.md', 'memory.md', 'project.md', 'agents.md', 'claude.md', 'design.json', '.mcp.json']);
-/** Folders a skill's files are never in: agents' and Otterflo's own configuration, and git's. */
-const RESERVED_FOLDER_NAMES = new Set(['.claude', '.agents', '.opencode', '.codex', '.otterflo', '.git']);
+/**
+ * Folders a skill's files are never in: agents' own (the Mac app asks before an agent edits one, in
+ * crates/otterflo-save-rules, `AGENT_FOLDERS`), Otterflo's and git's.
+ */
+export const RESERVED_FOLDER_NAMES = new Set(['.claude', '.agents', '.opencode', '.codex', '.otterflo', '.git']);
 
 /**
  * Whether a path inside a skill's folder is one save_skill never writes (security review

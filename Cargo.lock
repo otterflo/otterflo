@@ -1958,6 +1958,8 @@ dependencies = [
  "futures",
  "libc",
  "otterflo-chunk",
+ "otterflo-names",
+ "otterflo-save-rules",
  "otterflo-sync",
  "reqwest",
  "serde",
@@ -2005,6 +2007,7 @@ dependencies = [
  "futures",
  "otterflo-model-proxy",
  "otterflo-names",
+ "otterflo-save-rules",
  "redis",
  "reqwest",
  "serde",
@@ -2018,6 +2021,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "otterflo-save-rules"
+version = "0.0.1"
+dependencies = [
+ "otterflo-names",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

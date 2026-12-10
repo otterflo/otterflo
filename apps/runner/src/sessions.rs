@@ -1471,8 +1471,9 @@ async fn hashes(
 /// Brings a session's copy of its folder up to date before a run, against what it last synced
 /// (`snapshot`, which it updates): files whose version changed in the workspace are written,
 /// files deleted there are removed, and nothing the sandbox changed and never saved is touched,
-/// nor anything inside a repo checkout (`snapshot.git_paths`). The run writes its workspace map
-/// and its checkouts after it, as after a first copy.
+/// nor anything inside a repo checkout (`snapshot.git_paths`). Names the run's agent never gets
+/// (`snapshot.hidden`) never come in, and a copy an earlier run had of one goes as a deleted
+/// file does. The run writes its workspace map and its checkouts after it, as after a first copy.
 pub async fn refresh(
     storage: &StorageClient,
     sandbox: &dyn Sandbox,
@@ -1497,9 +1498,13 @@ pub async fn refresh(
         root.path.clone()
     };
     snapshot.folder = folder.clone();
+    let hidden = snapshot.hidden.clone();
     let inside: Vec<_> = nodes
         .iter()
-        .filter(|n| is_inside(&n.path, &folder))
+        .filter(|n| {
+            is_inside(&n.path, &folder)
+                && !otterflo_save_rules::has_hidden_name(&relative_to(&n.path, &folder), &hidden)
+        })
         .collect();
     // Git owns what is inside a repo checkout the session keeps (contracts/github.md,
     // "Checkouts"): nothing there is written or removed from storage.
@@ -2482,6 +2487,92 @@ pub mod tests {
         assert!(
             case_renamed_folders(&known, &now, &["projects".into(), "Projects".into()]).is_empty()
         );
+    }
+
+    /// A Claude Code session's refresh never brings in its settings or MCP servers from the
+    /// workspace (`Snapshot::hidden`), as the workspace view never shows them. A copy an earlier
+    /// run had of one goes as a deleted file does; the agent's own stay, never saved.
+    #[tokio::test]
+    async fn a_claude_code_sessions_refresh_never_brings_in_its_settings_or_servers() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file("/Engineering/api/README.md", "# API");
+            s.add_file("/Engineering/api/.claude/settings.json", "{}");
+        });
+        let sandbox = FakeSandbox::new("/workspace");
+        let client = StorageClient::new(&storage.serve().await, tokens(&["t"]));
+        // A copy from before the session's runs hid them.
+        let mut snapshot = synced(&storage, &sandbox).await;
+        assert!(sandbox.text("/workspace/.claude/settings.json").is_some());
+        sandbox.put(
+            "/workspace/.claude/settings.local.json",
+            "{\"permissions\": {}}",
+        );
+        storage.with(|s| {
+            s.add_file("/Engineering/api/.mcp.json", "{\"mcpServers\": {}}");
+            s.add_file(
+                "/Engineering/api/tools/.claude/commands/ship.md",
+                "Ship it.",
+            );
+            s.add_file("/Engineering/api/docs/guide.md", "Guide");
+        });
+        snapshot.hidden = otterflo_save_rules::hidden_for("claude-code")
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        let refreshed = refresh(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            workspace::DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(refreshed.updated, ["/Engineering/api/docs/guide.md"]);
+        assert_eq!(
+            refreshed.removed,
+            ["/Engineering/api/.claude/settings.json"]
+        );
+        for hidden in [
+            "/workspace/.claude/settings.json",
+            "/workspace/.mcp.json",
+            "/workspace/tools/.claude/commands/ship.md",
+        ] {
+            assert_eq!(sandbox.text(hidden), None, "{hidden}");
+        }
+        assert!(!sandbox.has_folder("/workspace/tools/.claude"));
+        assert!(
+            snapshot
+                .files
+                .keys()
+                .all(|relative| !relative.contains(".claude"))
+        );
+        // The agent's own stays in its sandbox, and save-back never saves it.
+        assert!(
+            sandbox
+                .text("/workspace/.claude/settings.local.json")
+                .is_some()
+        );
+        let saved = workspace::save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            workspace::DEFAULT_LIMITS,
+            workspace::DEFAULT_RETRY,
+        )
+        .await
+        .unwrap();
+        assert!(
+            saved.created.is_empty() && saved.skipped.is_empty() && saved.deleted.is_empty(),
+            "{saved:?}"
+        );
+        storage.with(|s| {
+            assert!(!s.exists("/Engineering/api/.claude/settings.local.json"));
+            assert_eq!(
+                s.text("/Engineering/api/.claude/settings.json").as_deref(),
+                Some("{}")
+            );
+        });
     }
 
     #[tokio::test]

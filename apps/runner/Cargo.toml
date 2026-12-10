@@ -23,6 +23,9 @@ futures.workspace = true
 otterflo-model-proxy.workspace = true
 # Names compare as the workspace compares them (repo_scope.rs, git_proxy.rs).
 otterflo-names.workspace = true
+# What a run may save into the workspace, shared with the workspace view (crates/otterflo-fuse)
+# and the desktop app.
+otterflo-save-rules.workspace = true
 redis.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true
