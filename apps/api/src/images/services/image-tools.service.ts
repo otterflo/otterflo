@@ -165,6 +165,11 @@ export class ImageToolsService {
    * of the chat opens), written as the run's person.
    */
   private async ownPlace(caller: ImageCaller, run: Run): Promise<{ folder: string; writer: ImageWriter; chatFiles: boolean }> {
+    // A run kept to one folder (onboarding's) or one file (a fix) saves there only, through its own scoped files.
+    if (run.writeScope) {
+      if (run.writeScope.file) throw new ToolError(`This run changes ${run.writeScope.path} only, so it makes no images.`);
+      return { folder: run.writeScope.path.replace(/\/+$/, ''), writer: writerOf(await caller.files()), chatFiles: false };
+    }
     if (run.kind === 'task' && run.taskId) {
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
       if (!folder) throw new ToolError(`${run.taskId}'s file was not found, so this run has no folder to save in. Give saveTo.`);
