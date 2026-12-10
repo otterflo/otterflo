@@ -4,7 +4,8 @@
 // sessions (OAuth connections and API keys) follow their person's rules the same way: LocalToolGate.
 import type { CallToolResult, InputRequiredResult, RegisteredTool, ServerContext } from '@modelcontextprotocol/server';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { OWN_BRANCH_TOOLS, ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
+import { OWN_BRANCH_TOOLS, planLocks, ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
+import { PLAN_TOOL, planLockedText } from '../../plans/lib/plan-words.js';
 import type { HeldRun, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import type { CardText } from './approval-text.js';
 
@@ -49,13 +50,25 @@ export function offMessage(tool: string): string {
 
 export const offResult = (tool: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text: offMessage(tool) }] });
 
+/** A change tool's refusal while the run plans first (contracts/agent-runs.md, "Plan first"). */
+export const planLockedResult = (tool: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text: planLockedText(tool) }] });
+
 /** The gate for one request made with a run token. */
 export class RunToolGate implements ToolGate {
   constructor(
     private readonly options: {
       run: HeldRun;
-      /** The run's rules now, with its mode applied (RunsService.rulesFor). */
+      /**
+       * The run's rules now, with its mode applied (RunsService.rulesFor). For a run that plans first
+       * and is still planning, the rules it gets once its plan is approved: see `planning`.
+       */
       rules: Record<string, ToolRuleValue>;
+      /**
+       * The run plans first and its plan isn't approved yet (contracts/agent-runs.md, "Plan first"): every
+       * tool that changes something (planLocks) stays listed, as it will run once the plan is approved, but
+       * is refused, saying to propose the plan first.
+       */
+      planning?: boolean;
       approvals: McpApprovalsService;
       /** Aborts when the agent hangs up. */
       signal: AbortSignal;
@@ -72,10 +85,15 @@ export class RunToolGate implements ToolGate {
   ) {}
 
   isOff(tool: string): boolean {
+    // propose_plan is how a run that plans first goes on: never Off.
+    if (tool === PLAN_TOOL) return false;
     return offUnder(this.options.rules, tool);
   }
 
   async check(tool: string, readOnly: boolean, args: Record<string, unknown>, call?: ServerContext): Promise<CallToolResult | null> {
+    // Its plan card is the ask (contracts/agent-runs.md, "Plan first").
+    if (tool === PLAN_TOOL) return null;
+    if (this.options.planning && planLocks(tool, readOnly)) return planLockedResult(tool);
     const special = (await this.options.callRules?.(tool, args, this.options.rules)) ?? null;
     if (special?.refusal) return special.refusal;
     let rule = special?.rule ?? ruleForTool(ruleKeyOf(tool), this.options.rules, readOnly);

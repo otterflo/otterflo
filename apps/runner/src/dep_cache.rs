@@ -2808,8 +2808,9 @@ pub async fn open(
 impl DepCaches {
     /// A task run's repos as it starts: each repo's plan from its mirror, its cache chosen, all
     /// registered for the run's sandbox code. Sparse checkouts get nothing, and a run whose
-    /// `shell` rule is Off installs nothing. Never fails the run: a plan that can't be made is
-    /// logged and left out.
+    /// `shell` rule is Off installs nothing (a planning run's rule once its plan is approved: the
+    /// installs are the runner's own work, and the agent needs them then). Never fails the run: a
+    /// plan that can't be made is logged and left out.
     pub async fn open_for(
         self: &Arc<Self>,
         ctx: &RunContext,
@@ -2822,7 +2823,8 @@ impl DepCaches {
         if checkouts.is_empty() {
             return;
         }
-        let installs = rule_for(&ToolRef::sandbox("shell", "shell"), &ctx.rules) != Rule::Off;
+        let installs =
+            rule_for(&ToolRef::sandbox("shell", "shell"), ctx.rules_after_plan()) != Rule::Off;
         let mut plans = Vec::new();
         for checkout in checkouts.iter().filter(|checkout| !checkout.sparse) {
             let dir = folder_dir(sandbox.checkouts_in, &checkout.relative);
@@ -4302,7 +4304,7 @@ mod tests {
             .open_for(
                 &task_context(&off, serde_json::json!({ "shell": "off" })),
                 &[checkout("", false)],
-                Some(mirrors),
+                Some(mirrors.clone()),
                 sandbox,
                 Arc::new(Recorder::default()),
             )
@@ -4311,6 +4313,27 @@ mod tests {
         assert!(!deps.installs);
         assert_eq!(deps.repos[0].plan.dir, "/workspace");
         forget(&off);
+        // A planning run's shell is Off only until its plan is approved (contracts/agent-runs.md,
+        // "Plan first"): it installs, as the agent will need its dependencies then.
+        for (approved, installs) in [("allowed", true), ("off", false)] {
+            let planning = run_id();
+            let mut ctx = task_context(&planning, serde_json::json!({ "shell": "off" }));
+            ctx.plan = Some(crate::protocol::PlanContext {
+                status: "planning".into(),
+                rules: serde_json::from_value(serde_json::json!({ "shell": approved })).unwrap(),
+            });
+            caches
+                .open_for(
+                    &ctx,
+                    &[checkout("", false)],
+                    Some(mirrors.clone()),
+                    sandbox,
+                    Arc::new(Recorder::default()),
+                )
+                .await;
+            assert_eq!(of_run(&planning).expect("registered").installs, installs);
+            forget(&planning);
+        }
     }
 
     #[tokio::test]

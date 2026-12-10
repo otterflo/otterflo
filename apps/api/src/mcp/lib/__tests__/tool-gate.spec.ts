@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolRuleValue } from '../../../tool-rules/entities/tool-rule.entity.js';
-import { type CallRules, offUnder, RunToolGate } from '../tool-gate.js';
+import { type CallRules, offUnder, planLockedResult, RunToolGate } from '../tool-gate.js';
 
 const WAITING = { content: [{ type: 'text' as const, text: 'waiting' }] };
 
@@ -133,5 +133,62 @@ describe("a run's gate: calls whose rule isn't their tool's plain rule (contract
     expect(await gate.check('start_helpers', false, args)).toBeNull();
     expect(heard).toEqual([['start_helpers', args, { by: 'u-1', approvalId: 'a-1' }]]);
     expect(heard[0]![1]).toBe(args);
+  });
+});
+
+describe("a run's gate while it plans first (contracts/agent-runs.md, \"Plan first\")", () => {
+  function planning(rules: Record<string, ToolRuleValue>, isPlanning = true) {
+    const held: string[] = [];
+    const approvals = {
+      hold: async ({ tool }: { tool: string }) => {
+        held.push(tool);
+        return WAITING;
+      },
+    };
+    const gate = new RunToolGate({
+      run: { id: 'r-1', workspaceId: 'w-1', startedBy: 'u-1', agentName: 'Claude Code', harness: 'claude-code' },
+      rules,
+      approvals: approvals as never,
+      signal: new AbortController().signal,
+      planning: isPlanning,
+    });
+    return { gate, held };
+  }
+
+  it('lists the tools it gets once approved, and refuses the ones that change things, saying to propose a plan', async () => {
+    const { gate, held } = planning({ restore_version: 'off' });
+    expect(gate.isOff('write_file')).toBe(false);
+    expect(gate.isOff('restore_version')).toBe(true);
+    expect(await gate.check('write_file', false, { path: '/General/a.md' })).toEqual(planLockedResult('write_file'));
+    // A tool of another server that writes is held back too, without a card.
+    expect(await gate.check('linear_create_issue', false, {})).toEqual(planLockedResult('linear_create_issue'));
+    expect(held).toEqual([]);
+    expect(planLockedResult('write_file').content).toEqual([
+      { type: 'text', text: 'write_file changes things, so it waits until the person approves your plan. Research with tools that only read, then call propose_plan with your plan.' },
+    ]);
+  });
+
+  it('lets reads, posts, questions and propose_plan through while it plans', async () => {
+    const { gate, held } = planning({});
+    expect(await gate.check('read_file', true, { path: '/General/a.md' })).toBeNull();
+    expect(await gate.check('web_search', true, { query: 'pricing pages' })).toBeNull();
+    expect(await gate.check('post_message', false, { text: 'Reading the pricing files first.' })).toBeNull();
+    expect(await gate.check('propose_plan', false, { summary: 'x', steps: ['y'] })).toBeNull();
+    expect(held).toEqual([]);
+  });
+
+  it('never hides propose_plan nor makes a card for it, whatever the `*` rule says', async () => {
+    for (const rule of ['off', 'ask'] as const) {
+      const { gate, held } = planning({ '*': rule });
+      expect(gate.isOff('propose_plan')).toBe(false);
+      expect(await gate.check('propose_plan', false, {})).toBeNull();
+      expect(held).toEqual([]);
+    }
+  });
+
+  it('once the plan is approved, a change tool follows its rule again', async () => {
+    const { gate, held } = planning({ write_file: 'ask' }, false);
+    expect(await gate.check('write_file', false, {})).toEqual(WAITING);
+    expect(held).toEqual(['write_file']);
   });
 });

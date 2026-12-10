@@ -41,6 +41,8 @@ import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
 import type { ModelChoice } from "./picker";
+import type { PlanFirstChoice } from "./plan-first";
+import { PlanFirstToggle } from "./plan-first-toggle";
 import type { StopBlock } from "./run-state";
 import {
   admit,
@@ -101,6 +103,7 @@ export function Composer({
   draftKey,
   chatFor = null,
   myFiles = null,
+  planFirst = null,
   shared = false,
   restore,
   release,
@@ -152,6 +155,8 @@ export function Composer({
   chatFor?: (() => Promise<string>) | null;
   /** "Use My files" for this chat's runs (contracts/product-api.md, "Runs and My files"), in the agent menu. */
   myFiles?: { on: boolean; onChange: (on: boolean) => void } | null;
+  /** "Plan first" for this chat's runs (./plan-first.ts): beside the agent menu, hidden while sending is off. */
+  planFirst?: PlanFirstChoice | null;
   /** The chat is shared with others: what a run finds in My files is hidden from them, and the composer says so. */
   shared?: boolean;
   /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
@@ -559,6 +564,7 @@ export function Composer({
             <TooltipContent>The agent can read your own files. Click to stop.</TooltipContent>
           </Tooltip>
         ) : null}
+        {planFirst && !disabled ? <PlanFirstToggle choice={planFirst} /> : null}
         <AgentMenu
           agents={agents}
           agent={agent}

@@ -64,6 +64,9 @@ export const RUN_EVENT_TYPES = [
   'run.waiting_helpers',
   'run.woken',
   'run.follow_up',
+  // The API's own: a plan-first run's plan was approved, and its rules are its mode's from here on
+  // (`{ mode, by }`, contracts/agent-runs.md, "Plan first").
+  'run.plan_approved',
   // The runner's, when it parked a lead whose helpers still work: what the run used and saved so
   // far, all its turns together (contracts/agent-swarms.md, "Waiting and waking").
   'run.parked',

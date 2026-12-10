@@ -120,6 +120,56 @@ describe('placed starts (e2e)', () => {
     await sam.agent.post(`/v1/runs/${sent.runId}/stop`).expect(202);
   });
 
+  it("keeps a run that plans first off a person's own places: auto skips them, a named one is refused, and moves and reroutes go elsewhere", async () => {
+    // contracts/agent-runs.md, "Plan first": their agents apply the rules themselves and can't switch them at approval.
+    const elsewhere = "Plan first runs on Otterflo's runners and remote runners only, for now: not on a person's own Mac, server or cloud machine.";
+    const mac = (await sam.agent.post(`/v1/workspaces/${ws}/runners/mine`).send({ name: "Sam's Air" }).expect(201)).body as Json;
+    await macBeat(mac.token);
+    await sam.agent.put(`/v1/workspaces/${ws}/run-order/mine`).send({ order: [{ where: `mac:${mac.id}` }, { where: 'cloud' }], whenItCosts: 'allow' }).expect(200);
+
+    // auto: the Mac comes first in Sam's order, but a run that plans first goes on to the cloud.
+    const plain = (await startTask(sam, await newTask(sam, 'Auto, no plan'), { where: 'auto' }).expect(201)).body as Json;
+    expect(plain.sandbox.kind).toBe('mac');
+    await sam.agent.post(`/v1/runs/${plain.id}/stop`).expect(202);
+    const planned = (await startTask(sam, await newTask(sam, 'Auto, plan first'), { where: 'auto', planFirst: true }).expect(201)).body as Json;
+    expect(planned).toMatchObject({ planFirst: true, planStatus: 'planning', sandbox: { kind: 'docker' } });
+    expect((await sam.agent.get(`/v1/runs/${planned.id}`).expect(200)).body.location.kind).toBe('cloud');
+    await sam.agent.post(`/v1/runs/${planned.id}/stop`).expect(202);
+    // Named: refused before anything is looked up.
+    expect((await startTask(sam, await newTask(sam, 'On the Air, plan first'), { where: `mac:${mac.id}`, planFirst: true }).expect(400)).body.error.message).toBe(elsewhere);
+
+    // A team runner, open to members.
+    const box = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Plan box' }).expect(201)).body as Json;
+    const beat = { version: '0.4.0', agents: ['claude-code'], models: ['anthropic'], sandbox: true, sources: [], runs: [], health: { docker: 'ok', runtime: 'runc' } };
+    expect((await call(box.token, 'POST', '/v1/runner/heartbeat', beat)).status).toBe(200);
+    await alex.agent.patch(`/v1/runners/${box.id}`).send({ members: true }).expect(200);
+
+    // Moving a run that plans first: to a person's Mac is refused before the run stops; to the cloud it carries on, still planning.
+    const alexMac = (await alex.agent.post(`/v1/workspaces/${ws}/runners/mine`).send({ name: "Alex's Mini" }).expect(201)).body as Json;
+    await macBeat(alexMac.token);
+    const onBox = (await startTask(alex, await newTask(alex, 'On the box, plan first'), { where: `runner:${box.id}`, planFirst: true }).expect(201)).body as Json;
+    expect(onBox).toMatchObject({ planStatus: 'planning', sandbox: { kind: 'runner', runnerId: box.id } });
+    expect((await alex.agent.post(`/v1/runs/${onBox.id}/move`).send({ where: `mac:${alexMac.id}` }).expect(400)).body.error.message).toBe(elsewhere);
+    expect((await alex.agent.get(`/v1/runs/${onBox.id}`).expect(200)).body.status).toBe('queued');
+    const moved = (await alex.agent.post(`/v1/runs/${onBox.id}/move`).send({ where: 'cloud' }).expect(201)).body as Json;
+    expect(moved).toMatchObject({ planFirst: true, planStatus: 'planning' });
+    expect((await alex.agent.get(`/v1/runs/${moved.id}`).expect(200)).body.location.kind).toBe('cloud');
+    await alex.agent.post(`/v1/runs/${moved.id}/stop`).expect(202);
+
+    // Rerouting: Sam's run that plans first, placed on the box, which goes away before it claims the run. The
+    // Mac is next in Sam's order, but the run goes on to the cloud.
+    await sam.agent.put(`/v1/workspaces/${ws}/run-order/mine`).send({ order: [{ where: `runner:${box.id}` }, { where: `mac:${mac.id}` }, { where: 'cloud' }], whenItCosts: 'allow' }).expect(200);
+    const waits = (await startTask(sam, await newTask(sam, 'Auto on the box, plan first'), { where: 'auto', planFirst: true }).expect(201)).body as Json;
+    expect(waits.sandbox).toMatchObject({ kind: 'runner', runnerId: box.id });
+    await t.db.query(`UPDATE runners SET last_seen_at = now() - interval '10 minutes' WHERE id = $1`, [box.id]);
+    await t.db.query(`UPDATE run_placements SET placed_at = now() - interval '1 minute' WHERE run_id = $1`, [waits.id]);
+    const { RunReroutesService } = await import('../src/run-locations/moves/services/run-reroutes.service.js');
+    expect((await t.app.get(RunReroutesService).sweep()).rerouted).toContain(waits.id);
+    expect((await sam.agent.get(`/v1/runs/${waits.id}`).expect(200)).body).toMatchObject({ planStatus: 'planning', sandbox: { kind: 'docker' }, location: { kind: 'cloud' } });
+    await sam.agent.post(`/v1/runs/${waits.id}/stop`).expect(202);
+    await sam.agent.put(`/v1/workspaces/${ws}/run-order/mine`).send({ order: [{ where: 'cloud' }] }).expect(200);
+  });
+
   it("sends a person's own runs to their own server, on their own plan, and nothing else", async () => {
     const server = await newServer(sam, 'sam-server');
     const mine = ((await sam.agent.get(`/v1/workspaces/${ws}/runners/mine`).expect(200)).body as Json[]).find((runner) => runner.id === server.id)!;

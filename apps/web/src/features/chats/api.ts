@@ -146,17 +146,22 @@ export const chatsApi = {
     if (options.limit) params.set("limit", String(options.limit));
     return parseApprovals(await api.request<unknown>("GET", `${ws(workspaceId)}/approvals?${params}`));
   },
-  /** `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers"). */
+  /**
+   * `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers").
+   * `cancel`: a plan card's Cancel, with `deny`: it ends the run (./plan.ts).
+   */
   decideApproval: async (
     approvalId: string,
     decision: ApprovalDecision,
     message?: string,
     inputs?: Array<Record<string, unknown> | null>,
+    options: { cancel?: boolean } = {},
   ): Promise<Approval> => {
     const answer = await api.request<unknown>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, {
       decision,
       ...(message?.trim() ? { message: message.trim() } : {}),
       ...(inputs ? { inputs } : {}),
+      ...(options.cancel ? { cancel: true } : {}),
     });
     const parsed = parseApproval(answer);
     if (!parsed) throw new Error("The answer was saved, but it came back in a form this page can't read. Reload to see it.");

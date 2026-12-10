@@ -262,6 +262,8 @@ export class RoutinesService implements OnModuleInit {
     const agent = await this.agentFor(workspaceId, input.agent, settings, null, reach.role);
     // With no mode picked, the default, lowered to what the workspace allows.
     const mode = this.modeFor(input.mode ?? cappedMode(options.defaultMode ?? DEFAULT_RUN_MODE, settings.maxRunMode), settings);
+    // Plan first (contracts/agent-runs.md, "Plan first"): a routine's runs go to Otterflo's runners or a remote runner, where it works.
+    const planFirst = input.planFirst === true;
     const budget = this.budgetFor(input.budget, reach, settings, { maxCostCents: null, maxMinutes: null });
     // Lanes run as tasks: with lanes and no action, a task in each lane's folder (contracts/routines.md, "Lanes").
     const action = this.actionFor(input.action ?? (input.lanes?.length ? { ...LANE_TASK_ACTION } : undefined), null);
@@ -293,6 +295,7 @@ export class RoutinesService implements OnModuleInit {
           ownerId: actor.userId,
           agent,
           mode,
+          planFirst,
           budget,
           instruction: input.instruction,
           action,
@@ -343,6 +346,7 @@ export class RoutinesService implements OnModuleInit {
     // Only its owner changes it (requireOwner above), so the role is the owner's.
     if (input.agent) patch.agent = await this.agentFor(workspaceId, input.agent, settings, current.agent, view.reach.role);
     if (input.mode !== undefined) patch.mode = this.modeFor(input.mode, settings);
+    if (input.planFirst !== undefined) patch.planFirst = input.planFirst;
     if (input.budget !== undefined) patch.budget = this.budgetFor(input.budget, view.reach, settings, current.budget);
     if (input.instruction !== undefined) patch.instruction = input.instruction;
     if (input.action !== undefined) patch.action = this.actionFor(input.action, current.action);
@@ -732,6 +736,7 @@ export class RoutinesService implements OnModuleInit {
           where: row.agent.where ?? null,
         },
         mode: row.mode,
+        planFirst: row.planFirst === true,
         budget: { maxCostCents: row.budget?.maxCostCents ?? null, maxMinutes: row.budget?.maxMinutes ?? null },
         instruction: row.instruction,
         action: row.action.kind === 'chat' ? { kind: 'chat', chatId: row.chatId } : { kind: 'task', title: row.action.title, description: row.action.description, status: row.action.status },

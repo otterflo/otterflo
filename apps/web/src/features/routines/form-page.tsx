@@ -10,6 +10,7 @@ import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Switch } from "@otterflo/ui/components/switch";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import {
@@ -492,6 +493,10 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                     {serverError?.field === "mode" ? serverError.message : `This workspace allows up to ${runModeLabels[maxRunMode]}.`}
                   </p>
                 ) : null}
+                {/* Plan first (contracts/agent-runs.md): each run waits for its owner to approve a plan, then works in the mode above. */}
+                <LimitRow title="Plan first" note="Each run plans first and waits for your approval before it changes anything">
+                  <Switch aria-label="Plan first" checked={draft.planFirst ?? false} onCheckedChange={(on) => set({ planFirst: on === true })} />
+                </LimitRow>
                 <LimitRow title="Budget per run" note="Stops at the end of the step that hits it">
                   <InputGroup className="w-36" aria-invalid={Boolean(problemFor("budget")) || budgetOver}>
                     <InputGroupAddon>$</InputGroupAddon>

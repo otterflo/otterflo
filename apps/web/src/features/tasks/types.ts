@@ -198,6 +198,9 @@ export interface Run extends RunLocationFields {
   effort?: Effort;
   /** The run is on Auto: the built-in agent picked a model for each action. */
   auto?: boolean;
+  /** Plan first (features/chats/plan.ts): `planning` until its plan is approved, then `approved`; null otherwise. Older servers leave them out. */
+  planFirst?: boolean;
+  planStatus?: "planning" | "approved" | null;
 }
 
 export type ApprovalDecision = "allow_once" | "always_allow" | "deny";
@@ -220,6 +223,8 @@ export interface Approval {
   run?: { kind: "chat" | "task"; chatId: string | null; taskId: string | null; agent: RunAgent };
   /** A write to an app account (contracts/plugins.md, W125): what goes out. Null on other cards. */
   plugin?: PluginApproval | null;
+  /** A plan the agent proposes, as the API sends it (features/chats/plan.ts reads it). Null on other cards. */
+  plan?: unknown;
 }
 
 /** What `POST /v1/workspaces/:id/tasks/check` read from a task file's text (contracts/tasks-api.md). */
@@ -305,7 +310,10 @@ export interface StartRunInput {
   /** A sandbox kind, or a remote runner as `runner:<id>` (contracts/remote-runners.md, "Where a run goes"). */
   where?: SandboxKind | "auto" | "cloud" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}`;
   budget?: { maxCostCents?: number; maxMinutes?: number };
+  /** The mode it works in, once its plan is approved when it plans first. */
   mode?: RunMode;
   /** How hard the built-in agent thinks (contracts/model-routing.md); left out: the defaults. */
   effort?: Effort;
+  /** It plans first: no changes until the person approves its plan (contracts/agent-runs.md, "Plan first"). Sent only when on. */
+  planFirst?: boolean;
 }

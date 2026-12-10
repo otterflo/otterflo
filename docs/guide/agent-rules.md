@@ -15,6 +15,20 @@ Every chat, task run, routine and connected agent works in one mode. **Auto** is
 
 Pick a mode when you start a task ("Start with an agent"), in a routine's editor, or for a connected agent in Settings › API keys and agents. Owners and admins can set the highest mode anyone in the workspace may use; a run never goes above it.
 
+## Plan first
+
+Turn on **Plan first** to see what an agent means to do before it changes anything. The agent looks around first: it reads files and tasks, searches, and looks things up on the web, but every change waits. Then it shows you its plan in the chat (or the task's activity) and in your Inbox: a short summary, numbered steps, and more details folded away.
+
+- **Approve plan**: the agent carries out the plan, in the run's mode. Its steps become the run's checklist.
+- **Change plan**: say what to change, and the agent proposes a new plan.
+- **Cancel**: the run ends, with nothing changed.
+
+Only the person the run works for answers a plan. Everyone else, in a shared chat for instance, sees it and whom it waits for. A plan nobody answers within a few minutes stays the agent's answer, with nothing changed: reply in the chat to go on.
+
+A run keeps planning wherever it goes on before its plan is approved: when you answer a question it asked, when someone allows it past a budget, and when it moves to another place.
+
+Turn it on with **Plan first** next to the agent menu in the chat's message box, under Approvals in "Start with an agent" for a task, or in a routine's editor, under Mode. It works on Otterflo's own runners and on your team's runners, not yet for runs on your own computer, server or cloud machine.
+
 ## What runs in Auto, and what still asks
 
 Runs on its own, because you can undo it:

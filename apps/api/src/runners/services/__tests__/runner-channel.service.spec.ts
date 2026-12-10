@@ -41,6 +41,19 @@ describe("a remote runner's channel", () => {
     expect(parseControl({ runId: RUN, type: 'drop_message' })).toBeNull();
   });
 
+  it("passes a plan's new rules on as an object, and drops rules it can't read", () => {
+    // contracts/agent-runs.md, "Plan first": the rules once a plan is approved.
+    expect(parseControl({ runId: RUN, type: 'rules', rules: '{"shell":"allowed","edit":"ask","x":"maybe"}' })).toEqual({
+      runId: RUN,
+      type: 'rules',
+      rules: { shell: 'allowed', edit: 'ask' },
+    });
+    expect(parseControl({ runId: RUN, type: 'rules', rules: '{}' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'rules', rules: '["shell"]' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'rules', rules: 'not json' })).toBeNull();
+    expect(parseControl({ runId: RUN, type: 'rules' })).toBeNull();
+  });
+
   it("keeps a runner's reply to its two shapes", () => {
     expect(cleanReply({ ok: true, result: { rows: [[1]] }, extra: 1 })).toEqual({ ok: true, result: { rows: [[1]] } });
     expect(cleanReply({ ok: false, error: { code: 'rejected', message: 'Unknown column', sqlstate: '42703', detail: 'x' } })).toEqual({

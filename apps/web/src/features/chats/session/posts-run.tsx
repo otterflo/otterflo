@@ -85,9 +85,10 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
     previous.current = run;
   }, [run, chatId, queryClient]);
 
-  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
+  // `cancel`: a plan card's Cancel, which ends the run (../plan-card.tsx).
+  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) => {
     store
-      .decide(runId, approvalId, decision, { message, inputs, by: { userId: viewerId, name: "" } })
+      .decide(runId, approvalId, decision, { message, inputs, cancel: options?.cancel, by: { userId: viewerId, name: "" } })
       .then(() => onDenyingChange(null))
       .catch((error: unknown) => toast.error("Couldn't answer", { description: error instanceof Error ? error.message : "Try again." }));
   };
@@ -118,7 +119,8 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
           deciding: run.deciding[approval.id],
           denying: denyingId === approval.id,
           onDenyingChange: (denying: boolean) => onDenyingChange(denying ? approval.id : null),
-          onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => decide(approval.id, decision, message, inputs),
+          onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) =>
+            decide(approval.id, decision, message, inputs, options),
         };
         return approval.hidden ? <HiddenApprovalCard key={approval.id} {...props} /> : <ApprovalCard key={approval.id} {...props} agent={agent} viewerId={viewerId} />;
       }}

@@ -17,6 +17,8 @@ import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { Runner } from '../../runners/entities/runner.entity.js';
 import {
   type PersonRef,
+  PLAN_STATUSES,
+  type PlanStatus,
   RUN_KINDS,
   RUN_MODES,
   RUN_STATUSES,
@@ -76,6 +78,7 @@ export interface RunWriteScope {
 @Check(`"status" IN (${list(RUN_STATUSES)})`)
 @Check(`"mode" IN (${list(RUN_MODES)})`)
 @Check(`"effort" IN (${list(EFFORTS)})`)
+@Check(`"plan_status" IN (${list(PLAN_STATUSES)})`)
 export class Run {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -113,6 +116,14 @@ export class Run {
    */
   @Column({ type: 'jsonb', nullable: true })
   routing: RunRouting | null;
+
+  /**
+   * Plan first (contracts/agent-runs.md, "Plan first"): `planning` until a person approves the
+   * run's plan, then `approved`; null for a run that doesn't plan first. While planning, every
+   * change tool is Off; `mode` is the mode the run works in once its plan is approved.
+   */
+  @Column({ type: 'text', nullable: true })
+  planStatus: PlanStatus | null;
 
   // Written as Postgres prints it (keys sorted), so migration:generate sees no change.
   @Column({ type: 'jsonb', default: () => `'{"costCents": 0, "inputTokens": 0, "outputTokens": 0}'` })

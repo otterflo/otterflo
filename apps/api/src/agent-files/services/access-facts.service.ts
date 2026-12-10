@@ -37,7 +37,7 @@ export interface FactsRun {
   /** A task run's folder, as the task is now. */
   folder: { path: string; rootId: string } | null;
   narrowing: RunStorageNarrowing | null;
-  /** The run's rules, with its mode (RunsService.rulesFor). */
+  /** The run's rules, with its mode: for a run that plans first, the ones once its plan is approved (RunsService.rulesOnceApproved). */
   rules: Record<string, ToolRuleValue>;
   remote: boolean;
 }
@@ -144,6 +144,8 @@ export class AccessFactsService {
         secrets,
         budgets: { runCents: run.budget.maxCostCents, monthly },
         rules: input.rules,
+        // Plan first: the rules above are the ones once its plan is approved, and "Your access" says so.
+        planFirst: run.planStatus === 'planning',
         mode: cappedMode(run.mode ?? DEFAULT_RUN_MODE, settings.maxRunMode),
         cap: settings.maxRunMode,
         sandbox: run.agent.harness !== 'otterflo',

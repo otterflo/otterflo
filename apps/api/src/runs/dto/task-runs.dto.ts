@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { RunDto } from './runs.dto.js';
 import { EFFORTS, type Effort } from '../lib/effort.js';
@@ -99,6 +99,16 @@ export class StartTaskRunDto {
   effort?: Effort;
 
   @ApiPropertyOptional({
+    default: false,
+    description:
+      'Plan first (contracts/agent-runs.md, "Plan first"): the agent researches without changing anything, proposes a plan with propose_plan, and works in `mode` once you approve it. ' +
+      "Not on a person's own Mac, server or cloud machine (400).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
+
+  @ApiPropertyOptional({
     type: FixesCheckInputDto,
     description:
       'The run fixes a failed check on the task\'s pull request ("Fix the failing check"). The API checks the pull request is linked to ' +
@@ -133,6 +143,11 @@ export class StartTaskRunsDto {
   @IsOptional()
   @IsIn(RUN_MODES)
   mode?: RunMode;
+
+  @ApiPropertyOptional({ default: false, description: 'Each run plans first, as for one task (contracts/agent-runs.md, "Plan first").' })
+  @IsOptional()
+  @IsBoolean()
+  planFirst?: boolean;
 
   @ApiPropertyOptional({ type: String, example: 'auto', description: 'Where each run goes, as for one task: each is placed on its own.' })
   @IsOptional()

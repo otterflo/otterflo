@@ -63,7 +63,7 @@ import { RunStorageService } from './run-storage.service.js';
 import { RunSweeps } from './run-sweeps.js';
 import { RunEventListeners } from './run-event-listeners.js';
 import { RunStepHooks } from './run-step-hooks.js';
-import { isActiveStatus, isGoingStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
+import { isActiveStatus, isGoingStatus, type PersonRef, RUN_MODES, type RunMode, type RunStatus, type RunUsage } from '../lib/run-types.js';
 import { onMachine } from '../../machines/lib/anthropic-tokens.js';
 import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
 import { cleanActionDone } from '../lib/action-notices.js';
@@ -729,10 +729,19 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           ]);
           message = said.rows[0]?.message ?? cleanReason(data.message);
         }
+        // A plan card's answer (contracts/agent-runs.md, "Plan first"): approved, changed or canceled.
+        const planAnswer = !ended && (data.planAnswer === 'approved' || data.planAnswer === 'changed' || data.planAnswer === 'canceled') ? { planAnswer: data.planAnswer } : {};
         return {
           changes,
-          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message },
+          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message, ...planAnswer },
         };
+      }
+      case 'run.plan_approved': {
+        // The API's own (contracts/agent-runs.md, "Plan first"): the plan service set `plan_status` already, so the
+        // MCP server's next call sees it at once; the event says so in the run's order, with the mode it works in now.
+        const mode = (RUN_MODES as readonly string[]).includes(String(data.mode)) ? (data.mode as RunMode) : null;
+        if (!mode) return null;
+        return { data: { mode, by: cleanPerson(data.by) } };
       }
       // Placing's own events (contracts/run-locations.md, "Fields and events"): the API writes them as they are kept.
       case 'run.rerouted':

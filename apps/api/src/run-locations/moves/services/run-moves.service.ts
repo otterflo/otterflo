@@ -5,6 +5,7 @@ import type { DataSource } from 'typeorm';
 import { AgentSettingsService } from '../../../agent-settings/services/agent-settings.service.js';
 import type { Actor } from '../../../auth/lib/actor.js';
 import { AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../../common/lib/errors.js';
+import { PLAN_FIRST_NOT_HERE, planFirstGoesTo } from '../../../plans/lib/plan-words.js';
 import { cleanPushed, cleanUnpushed } from '../../../runs/lib/run-event-data.js';
 import { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
 import { isUuid } from '../../../common/lib/ids.js';
@@ -97,6 +98,9 @@ export class RunMovesService {
     this.carry.checkPlace(run, target.kind);
     // A person's cloud machine (contracts/agent-runs.md, "Which runs"): as a start, never a routine's run.
     if (target.kind === 'machine' && run.routineId) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
+    // A run that plans first, as a start would be (contracts/agent-runs.md, "Plan first"): refused before the old run stops.
+    const planFirst = run.planStatus === 'planning';
+    if (planFirst && !planFirstGoesTo(target.kind)) throw invalid(PLAN_FIRST_NOT_HERE);
     const from = await this.currentPlace(run);
     if (sameWhere(from.location.where, where)) throw invalid(`This run is on ${from.location.name} already.`);
     const asker = await this.orders.askerFor(actor, run.workspaceId);
@@ -128,7 +132,14 @@ export class RunMovesService {
       // Read again now the old run stopped: a helper's slice counts its whole spend, and its next slice is reserved.
       carried = await this.carry.afterStop(run, place.name);
       if (run.kind === 'task' && run.taskId) {
-        const input: StartTaskRunDto = { agent: run.agent.id, ...(model ? { model } : {}), mode: run.mode, budget: carried.budget, ...(startWhere ? { where: startWhere } : {}) };
+        const input: StartTaskRunDto = {
+          agent: run.agent.id,
+          ...(model ? { model } : {}),
+          mode: run.mode,
+          ...(planFirst ? { planFirst: true } : {}),
+          budget: carried.budget,
+          ...(startWhere ? { where: startWhere } : {}),
+        };
         created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, {
           extraInstruction: note,
           ...(carried.routine ? { routine: carried.routine } : {}),
@@ -146,6 +157,7 @@ export class RunMovesService {
           model,
           budget: carried.budget,
           mode: run.mode,
+          planFirst,
           chatId: run.chatId,
           messageId: run.messageId,
           where: startWhere ?? null,

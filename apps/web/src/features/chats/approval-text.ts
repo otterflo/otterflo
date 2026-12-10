@@ -1,6 +1,7 @@
 import type { Approval } from "./run-types";
 import { baseName } from "./format";
 import { hiddenNames } from "./hidden-text";
+import { planLabel, planOutcome } from "./plan";
 import { startAlwaysAsks } from "@/features/swarms/start-rules";
 
 /*
@@ -114,14 +115,15 @@ export function approvalPlace(approval: Pick<Approval, "tool" | "input">): strin
 }
 
 /**
- * What a list names an approval by: its question, or for a card hidden from the reader the folders
- * and data sources it used.
+ * What a list names an approval by: its question, a plan's first line ("Plan: …"), or for a card
+ * hidden from the reader the folders and data sources it used.
  */
-export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources" | "dataSources" | "plugins">): string {
+export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources" | "dataSources" | "plugins" | "plan">): string {
   if (approval.hidden) {
     const names = hiddenNames(approval.sources, approval.dataSources, approval.plugins);
     return `Hidden${names ? `: used ${names}` : ""}`;
   }
+  if (approval.plan) return planLabel(approval.plan);
   return approvalQuestion(approval.title);
 }
 
@@ -131,12 +133,13 @@ export function approvalQuestion(title: string): string {
   return /[?.!…]$/.test(trimmed) ? trimmed : `${trimmed}?`;
 }
 
-/** How an answered approval ended, from the viewer's side: "You allowed once", "Expired". */
+/** How an answered approval ended, from the viewer's side: "You allowed once", "Expired", "Plan approved". */
 export function approvalOutcome(
-  approval: Pick<Approval, "status" | "decision" | "message">,
+  approval: Pick<Approval, "status" | "decision" | "message" | "plan">,
   by: { userId: string; name: string } | null | undefined,
   viewerId: string,
 ): string {
+  if (approval.plan) return planOutcome({ ...approval, plan: approval.plan });
   const who = !by ? null : by.userId === viewerId ? "You" : by.name.split(/\s+/)[0];
   switch (approval.status) {
     case "allowed":

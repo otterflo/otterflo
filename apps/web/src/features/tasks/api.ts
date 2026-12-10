@@ -75,12 +75,16 @@ export const tasksApi = {
   getRun: (runId: string) => api.request<Run>("GET", `/v1/runs/${encodeURIComponent(runId)}`),
   stopRun: (runId: string) => api.request<void>("POST", `/v1/runs/${encodeURIComponent(runId)}/stop`),
   pendingApprovals: (workspaceId: string) => api.request<Approval[]>("GET", `${ws(workspaceId)}/approvals?status=pending`),
-  /** `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers"). */
-  answerApproval: (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) =>
+  /**
+   * `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers").
+   * `cancel`: a plan card's Cancel, with `deny`: it ends the run (features/chats/plan.ts).
+   */
+  answerApproval: (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options: { cancel?: boolean } = {}) =>
     api.request<unknown>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, {
       decision,
       ...(message ? { message } : {}),
       ...(inputs ? { inputs } : {}),
+      ...(options.cancel ? { cancel: true } : {}),
     }),
 };
 

@@ -20,6 +20,8 @@ export interface TaskRunsInput {
   taskIds: string[];
   agent?: string;
   mode?: RunMode;
+  /** Each run plans first (contracts/agent-runs.md, "Plan first"). */
+  planFirst?: boolean;
   where?: StartRunInput["where"];
 }
 
@@ -47,12 +49,13 @@ export function createBatchRunsApi(request: Requester) {
 
 export const batchRunsApi = createBatchRunsApi((method, path, body) => api.request(method, path, body));
 
-/** The batch's body from one picker's start: the agent, mode and place it would give one task. */
+/** The batch's body from one picker's start: the agent, mode, plan first and place it would give one task. */
 export function taskRunsInput(taskIds: readonly string[], start: StartRunInput): TaskRunsInput {
   return {
     taskIds: taskIds.slice(0, MAX_TASK_RUNS),
     agent: start.agent,
     ...(start.mode ? { mode: start.mode } : {}),
+    ...(start.planFirst ? { planFirst: true } : {}),
     ...(start.where ? { where: start.where } : {}),
   };
 }

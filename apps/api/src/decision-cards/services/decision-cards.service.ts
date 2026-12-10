@@ -451,10 +451,13 @@ export class DecisionCardsService implements OnModuleInit {
     const person = await this.person(claimed.requested_for, claimed.workspace_id);
     if (!person) return;
     const text = claimed.tool === 'ask_to_merge' ? mergeAnswer(claimed.status === 'allowed', claimed.card.key) : answerText(claimed.message ?? '', claimed.card.key);
+    // A run that asked while it planned, and ended before its plan was approved: the run the answer starts plans first too
+    // (contracts/agent-runs.md, "Plan first"), so the answer never opens changes nobody approved.
+    const planFirst = run.planStatus === 'planning';
     try {
       if (run.kind === 'chat' && run.chatId) {
         try {
-          await this.chats.postMessage(person, run.chatId, { content: text }, { cardAnswer: true });
+          await this.chats.postMessage(person, run.chatId, { content: text, ...(planFirst ? { agent: { id: run.agent.id, planFirst: true } } : {}) }, { cardAnswer: true });
         } catch (error) {
           // A run at work in the chat: the answer goes at its turn's end, or its end.
           if (error instanceof AppError && error.getStatus() === 409) return await wait();
@@ -473,7 +476,7 @@ export class DecisionCardsService implements OnModuleInit {
       if (isGoingStatus(run.status)) return await wait();
       if (run.kind === 'task' && run.taskId) {
         try {
-          await this.taskRuns.start(person, run.taskId, { agent: run.agent.id, mode: run.mode }, run.workspaceId, {
+          await this.taskRuns.start(person, run.taskId, { agent: run.agent.id, mode: run.mode, ...(planFirst ? { planFirst: true } : {}) }, run.workspaceId, {
             extraInstruction: `${displayName(person)} answered your card "${claimed.title}": ${text}`,
           });
         } catch (error) {

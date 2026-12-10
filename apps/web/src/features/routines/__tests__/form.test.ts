@@ -179,3 +179,19 @@ describe("the form", () => {
     for (const draft of [brief, watch, hook]) expect(draftProblems(draft)).toEqual([]);
   });
 });
+
+describe("plan first", () => {
+  it("is off by default, and a server from before it never sees it unless it is on", () => {
+    expect(createInput(filled())).not.toHaveProperty("planFirst");
+    expect(createInput(filled({ planFirst: true }))).toMatchObject({ mode: "auto", planFirst: true });
+  });
+
+  it("reads a saved routine's, and sends it only when it changed", () => {
+    expect(draftFromRoutine(routine).planFirst).toBe(false);
+    expect(updateInput({ ...draftFromRoutine(routine), planFirst: true }, routine)).toEqual({ planFirst: true });
+    const planning = { ...routine, planFirst: true };
+    expect(draftFromRoutine(planning).planFirst).toBe(true);
+    expect(updateInput(draftFromRoutine(planning), planning)).toEqual({});
+    expect(updateInput({ ...draftFromRoutine(planning), planFirst: false }, planning)).toEqual({ planFirst: false });
+  });
+});

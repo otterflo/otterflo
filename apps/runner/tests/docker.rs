@@ -946,6 +946,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
         },
         mcp_servers: vec![],
         rules: otterflo_runner::rules::Rules::new(),
+        live_rules: None,
         files: None,
         network: SandboxNetwork::None,
         labels: BTreeMap::new(),

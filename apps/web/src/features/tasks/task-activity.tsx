@@ -19,6 +19,9 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { agentDisplayName } from "@/lib/agents";
 import { Markdown } from "@/lib/markdown";
 import { KnowledgeNoteLine, useKnowledgeNotes, type KnowledgeNote } from "@/features/chats/knowledge-notes";
+import { PlanCard } from "@/features/chats/plan-card";
+import { readPlanCard, type PlanApproval } from "@/features/chats/plan-text";
+import type { ApprovalDecision } from "@/features/chats/run-types";
 import { useFollowEnd } from "./follow-end";
 import { firstName, formatDay, timeAgo } from "./format";
 import { activityQuery, taskKeys, useAddComment, useAnswerApproval } from "./queries";
@@ -414,9 +417,12 @@ function RunItem({
         at={timeAgo(item.at, now)}
       />
       <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} onStartAgain={onStartAgain} starting={starting} />
-      {asking.map((approval) =>
+      {asking.map((approval) => {
+        // A plan from a run started plan first: the chat's plan card, with Approve plan, Change plan and Cancel.
+        const plan = readPlanCard(approval);
+        if (plan) return <TaskPlanCard key={approval.id} approval={plan} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />;
         // A write to an app account (W125) shows what goes out: Send, Edit the draft, Not now.
-        approval.plugin ? (
+        return approval.plugin ? (
           <TaskPluginApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
         ) : // A push to GitHub (W115a) has its own card: the branch, its commits, Push and open.
         isGitPush(approval.tool) ? (
@@ -426,8 +432,8 @@ function RunItem({
           <TaskDecisionCard key={approval.id} approval={approval} agent={run.agent} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
         ) : (
           <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
-        ),
-      )}
+        );
+      })}
       {latest ? <TaskRunGithub workspaceId={workspaceId} taskId={taskId} run={run} live={live} now={now} /> : null}
     </>
   );
@@ -471,6 +477,28 @@ function CommentComposer({ workspaceId, taskId }: { workspaceId: string; taskId:
         ↵
       </Kbd>
     </div>
+  );
+}
+
+/** A plan card in a task's activity (features/chats/plan-card.tsx): the answer goes to `POST /v1/approvals/:id`; Cancel ends the run. */
+function TaskPlanCard({ approval, agentName, viewerId, workspaceId }: { approval: PlanApproval; agentName: string; viewerId: string; workspaceId: string }) {
+  const answer = useAnswerApproval(workspaceId);
+  const [sent, setSent] = useState<ApprovalDecision | undefined>(undefined);
+  const [changing, setChanging] = useState(false);
+  return (
+    <PlanCard
+      approval={approval}
+      agentName={agentName}
+      viewerId={viewerId}
+      deciding={sent}
+      changing={changing}
+      onChangingChange={setChanging}
+      onDecide={(decision, message, options) => {
+        setSent(decision);
+        answer.mutate({ approvalId: approval.id, decision, message, cancel: options?.cancel }, { onError: () => setSent(undefined) });
+      }}
+      className="w-full"
+    />
   );
 }
 

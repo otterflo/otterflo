@@ -8,6 +8,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
+import { RunsService } from '../../runs/services/runs.service.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { toApprovalDto } from '../lib/approval-mapper.js';
@@ -16,6 +17,7 @@ import { Approval, APPROVAL_STATUSES, type ApprovalStatus } from '../entities/ap
 import { PluginDecisions } from './plugin-decisions.service.js';
 import { DecisionHooks } from './decision-hooks.service.js';
 import { isDecisionCard, isForcedStartCard } from '../lib/decision-cards.js';
+import { isPlanCard, planAnswerOf, planDecisionRefusal } from '../lib/plan-cards.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { SAVE_SHARED_TOOL } from '../../sharing/lib/shared-writes.js';
 
@@ -49,6 +51,7 @@ export class ApprovalsService {
     private readonly redis: RedisService,
     private readonly pluginDecisions: PluginDecisions,
     private readonly decisionHooks: DecisionHooks,
+    private readonly runs: RunsService,
   ) {}
 
   /**
@@ -172,6 +175,16 @@ export class ApprovalsService {
     }
     // A start that asks whatever its rule says (a private chat's, a plan helper's) is allowed once at a time (contracts/agent-swarms.md, "Approvals").
     if (input.decision === 'always_allow' && isForcedStartCard(approval)) input = { ...input, decision: 'allow_once' };
+    // A plan card (contracts/agent-runs.md, "Plan first"): Approve plan is once (no rule is saved), Change plan
+    // needs what to change, and Cancel (deny with cancel) ends the run. Only a plan card takes cancel.
+    const planCard = isPlanCard(approval) ? approval.card : null;
+    if (input.cancel && !planCard) throw invalid('Only a plan card takes cancel.');
+    if (planCard) {
+      if (input.decision === 'always_allow') input = { ...input, decision: 'allow_once' };
+      const refusal = planDecisionRefusal(input);
+      if (refusal) throw invalid(refusal);
+    }
+    const planAnswer = planCard ? planAnswerOf(input.decision, input.cancel === true) : null;
 
     const message = input.message?.trim() || null;
     const status: ApprovalStatus = input.decision === 'deny' ? 'denied' : 'allowed';
@@ -195,6 +208,7 @@ export class ApprovalsService {
         decidedAt: () => 'now()',
         decidedBy: actor.userId,
         ...(plugin && input.inputs ? { plugin: { ...plugin, edited: input.inputs } } : {}),
+        ...(planCard && planAnswer ? { card: { ...planCard, answer: planAnswer } } : {}),
       })
       .where(`"id" = :id AND "status" = 'pending' AND ("expires_at" IS NULL OR "expires_at" > now())`, { id: approval.id })
       .execute();
@@ -215,7 +229,7 @@ export class ApprovalsService {
       // A local session's card has no run: the held call or check_approval reads the answer.
       if (approval.runId) {
         await this.streams
-          .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message })
+          .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message, ...(planAnswer ? { planAnswer } : {}) })
           .catch((error: unknown) => this.logger.warn(`Could not record the decision on approval ${approval.id}: ${String(error)}`));
       }
       if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
@@ -223,6 +237,10 @@ export class ApprovalsService {
         await this.pluginDecisions
           .decided({ approvalId: approval.id, status: status === 'denied' ? 'denied' : 'allowed', by, inputs: input.inputs ?? null })
           .catch((error: unknown) => this.logger.error(`Approval ${approval.id}: the plugin call after the decision failed: ${String(error)}`));
+      }
+      // A plan card's Cancel ends the run (contracts/agent-runs.md, "Plan first"), as its person's Stop does, whichever instance holds the call.
+      if (planAnswer === 'canceled' && approval.run) {
+        await this.runs.stopFor(approval.run, by).catch((error: unknown) => this.logger.error(`Approval ${approval.id}: could not stop run ${approval.runId} after its plan was canceled: ${String(error)}`));
       }
       return this.view(approval, by.name);
     }

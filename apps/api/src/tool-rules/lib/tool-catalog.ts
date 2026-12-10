@@ -518,6 +518,30 @@ export function writeSandboxRules(rules: Record<string, ToolRuleValue>, place: R
   return written;
 }
 
+/**
+ * Plan first (contracts/agent-runs.md, "Plan first"): the tools that change something but stay on
+ * while a run plans. `propose_plan` is how it ends planning; posting, asking and closing its own
+ * card talk to its person; `run_plugin_api` keeps its reads (its writes are refused while the run
+ * plans); `webfetch` is the sandbox's network, which reads the web under its own rule; `use_secret`
+ * asks before the run starts. Tools that only read (`readOnlyHint`, the web tools among them) are
+ * never kept from a planning run, so they need no place here.
+ */
+export const PLAN_KEEPS: ReadonlySet<string> = new Set(['propose_plan', 'post_message', 'ask_person', 'close_card', 'run_plugin_api', 'webfetch', 'use_secret']);
+
+/** Tools no run is offered (people's buttons and chat lists): a planning run's rules leave them as they are. */
+export function offeredToRuns(tool: string): boolean {
+  return !BUTTON_TOOLS.has(tool) && !CHAT_TOOLS.some((chat) => chat.tool === tool);
+}
+
+/**
+ * Whether a run that plans first is kept from a tool until its plan is approved: every tool that
+ * changes something (not `readOnlyHint`), whatever MCP server or sandbox it is on, but the ones it
+ * keeps (PLAN_KEEPS). The sandbox's `shell`, `edit`, `git_push` and `git_force_push` are among them.
+ */
+export function planLocks(tool: string, readOnly: boolean): boolean {
+  return !readOnly && !PLAN_KEEPS.has(ruleKeyOf(tool));
+}
+
 const STRICTNESS: Record<ToolRuleValue, number> = { allowed: 0, ask: 1, off: 2 };
 
 /** The stricter of two rules: Off over Ask over Allowed. */

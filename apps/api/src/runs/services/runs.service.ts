@@ -75,7 +75,8 @@ import { type ContextRouting, RunRoutingService } from './run-routing.service.js
 import { DEFAULT_EFFORT, type Effort, resolveEffort } from '../lib/effort.js';
 import { autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
-import { cappedMode, macRules, modeRank, runRules } from '../lib/run-modes.js';
+import { cappedMode, macRules, modeRank, planningRules, runRules } from '../lib/run-modes.js';
+import { PLAN_FIRST_NOTE, PLAN_FIRST_NOT_HERE, PLAN_TOOL, planFirstRefusedAt } from '../../plans/lib/plan-words.js';
 import type { ActionDone } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
 import {
@@ -88,6 +89,7 @@ import {
   RUN_STATUSES,
   type RunBudget,
   type RunKind,
+  type PlanStatus,
   type RunMode,
   type RunModel,
   type RunSandbox,
@@ -195,8 +197,14 @@ export interface StartRunInput {
   messageId?: string | null;
   /** The readable task ID (`MKT-12`). */
   taskId?: string | null;
-  /** Default: Ask before changes. */
+  /** Default: Auto, lowered to the workspace's `maxRunMode`. With `planFirst`, the mode once its plan is approved. */
   mode?: RunMode | null;
+  /**
+   * Plan first (contracts/agent-runs.md, "Plan first"): the run changes nothing until its person
+   * approves a plan it proposes with `propose_plan`, then works in `mode`. Not on a person's Mac,
+   * server or cloud machine, whose agents apply the rules themselves.
+   */
+  planFirst?: boolean;
   /**
    * Where the agent runs: a sandbox kind (default `docker`; the built-in agent takes none), or a
    * remote runner, `runner:<id>`, which every agent may take (contracts/remote-runners.md).
@@ -247,6 +255,7 @@ export type PreparedRun = Pick<
   | 'routing'
   | 'budget'
   | 'mode'
+  | 'planStatus'
   | 'sandbox'
   | 'instruction'
   | 'startedBy'
@@ -307,6 +316,12 @@ export interface RunContext {
    * is the rule for edits outside the drive and the conversation's worktree (macRules).
    */
   rules: Record<string, ToolRuleValue>;
+  /**
+   * A run that plans first and is still planning (contracts/agent-runs.md, "Plan first"): `rules`
+   * have every change tool Off, and `plan.rules` are the rules once a person approves its plan.
+   * Null otherwise. The API sends the new rules with a `rules` control when the plan is approved.
+   */
+  plan: { status: 'planning'; rules: Record<string, ToolRuleValue> } | null;
   /** A person's Mac only: the rule for edits inside the drive or the conversation's own worktree (macRules). */
   driveEdits?: ToolRuleValue;
   budget: RunBudget;
@@ -485,8 +500,11 @@ export class RunsService {
     await this.suspensions.refuse(start.workspaceId);
     const settings = await this.settings.resolved(start.workspaceId);
     const agentId = start.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
+    // Plan first, refused before anything is looked up where its agent would apply the rules itself; `auto` never
+    // places it there (contracts/agent-runs.md, "Plan first").
+    if (start.planFirst && planFirstRefusedAt(start.where)) throw invalid(PLAN_FIRST_NOT_HERE);
     // `auto` walks the person's run order (or the workspace's otterfloStarts); `cloud` is these runners (contracts/run-locations.md).
-    const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine });
+    const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine, planFirst: !!start.planFirst });
     const input: StartRunInput = { ...start, where: placed.where as RunWhere | null };
     // A run sent to a remote runner: only owners and admins may send one, and the runner must be
     // able to run it (contracts/remote-runners.md, "Where a run goes"). For a routine's firing, the
@@ -533,6 +551,9 @@ export class RunsService {
           'Pick a lower mode, or ask an owner or admin to allow it.',
       );
     }
+    // Plan first: the agents on a person's own Mac, server or cloud machine apply the rules there themselves, and
+    // can't switch them when the plan is approved (contracts/agent-runs.md, "Plan first").
+    if (input.planFirst && (macId || serverId || isMachineWhere(input.where))) throw invalid(PLAN_FIRST_NOT_HERE);
     const instruction = input.instruction.trim();
     if (!instruction) throw invalid('A run needs an instruction.');
     // Owners cap what one run of each role may spend (contracts/spend.md, "Role caps for one run").
@@ -622,6 +643,8 @@ export class RunsService {
       routing,
       budget,
       mode,
+      // A fix run is kept to one file and is the person's own ask: it never plans first.
+      planStatus: input.planFirst && input.kind !== 'fix' ? 'planning' : null,
       // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
       sandbox: mac
         ? { kind: 'mac', runnerId: mac.id, name: mac.name, plan: macPlanFor(agent.harness, macAccountsOf(mac.serves)) ?? undefined }
@@ -1189,6 +1212,8 @@ export class RunsService {
       const shared: unknown[] = await this.runs.query(`SELECT 1 FROM "person_shares" WHERE "workspace_id" = $1 AND "user_id" = $2 LIMIT 1`, [run.workspaceId, run.startedBy]);
       if (shared.length) parts.notes.push(SHARED_WITH_YOU_NOTE);
     }
+    // Plan first: every agent reads how it goes (contracts/agent-runs.md, "Plan first"); propose_plan's description says it too.
+    if (run.planStatus === 'planning') parts.notes.push(PLAN_FIRST_NOTE);
     const extras = await this.contextParts.for(run, { remote });
     // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
     const fullHistory = await this.contextParts.history(run, history);
@@ -1208,6 +1233,8 @@ export class RunsService {
       // a remote runner's sandbox reaches the public relay path through its runner.
       mcp: { url: remote ? this.remoteMcpUrl : this.sandboxMcpUrl, token, expiresAt },
       ...macRules(run, rules),
+      // Plan first: the rules it gets once its plan is approved, so the runner sets up the agent for both (contracts/agent-runs.md, "Plan first").
+      plan: run.planStatus === 'planning' ? { status: 'planning', rules: await this.modeRulesFor(run) } : null,
       budget: run.budget,
       spend: spend?.money ? { borrow: true, sliceCents: SLICE_CENTS } : null,
       person: { userId: user.id, name: personName },
@@ -1332,6 +1359,31 @@ export class RunsService {
    * server both use it, so they agree.
    */
   async rulesFor(
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & {
+      writeScope?: RunWriteScope | null;
+      runnerId?: string | null;
+      sandbox?: RunSandbox | null;
+      planStatus?: PlanStatus | null;
+    },
+  ): Promise<Record<string, ToolRuleValue>> {
+    const rules = await this.modeRulesFor(run);
+    // Plan first: every change tool is Off until a person approves the run's plan (contracts/agent-runs.md, "Plan first").
+    return run.planStatus === 'planning' ? planningRules(rules) : rules;
+  }
+
+  /**
+   * The rules a run works by once any plan of its is approved (contracts/agent-runs.md, "Plan
+   * first"): for a run still planning, the rules it gets on approval, as what it is told about its
+   * access describes them; for any other run, its rules now.
+   */
+  rulesOnceApproved(
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
+  ): Promise<Record<string, ToolRuleValue>> {
+    return this.modeRulesFor(run);
+  }
+
+  /** The rules a run follows once it isn't planning: its mode's, capped, kept to its scope. */
+  private async modeRulesFor(
     run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
   ): Promise<Record<string, ToolRuleValue>> {
     const [rules, cap, egress] = await Promise.all([
@@ -1389,10 +1441,11 @@ export class RunsService {
     return { status: 'expired', decision: null, message: null, expired: (await this.expiredCount(runId)) + (notStored ? 1 : 0) };
   }
 
+  /** The run's expired approvals; an unanswered plan isn't one of them (contracts/agent-runs.md, "Plan first"). */
   private async expiredCount(runId: string): Promise<number> {
     const rows: Array<{ count: number }> = await this.dataSource.query(
-      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired'`,
-      [runId],
+      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired' AND "tool" <> $2`,
+      [runId, PLAN_TOOL],
     );
     return rows[0]?.count ?? 0;
   }

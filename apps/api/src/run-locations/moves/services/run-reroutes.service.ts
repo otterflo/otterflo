@@ -15,6 +15,7 @@ import { SessionsService } from '../../../sessions/services/sessions.service.js'
 import { LedgerService } from '../../../spend/services/ledger.service.js';
 import { readRunLocationEnv } from '../../lib/run-location-env.js';
 import { type Place } from '../../lib/places.js';
+import { placesForPlan } from '../../../plans/lib/plan-words.js';
 import { awayReason, type FallbackReason, locationOf, type Placement, type RunFallback, type RunLocation, type RunWaiting, walk, whenAwayAction } from '../../lib/placement.js';
 import { awaySeconds, presence, repoRunsOf, RUNNER_PLACE_COLUMNS, runnerPlace, type RunnerPlaceRow } from '../../lib/runner-rows.js';
 import { type PlaceAsker, PlacesService } from '../../services/places.service.js';
@@ -38,6 +39,8 @@ interface SweptRow {
   kept_waiting_at: Date | null;
   agent: { id: string; name: string; harness: string };
   runner: RunnerPlaceRow;
+  /** `planning` for a run that plans first and whose plan isn't approved: it is never placed where plan first can't run. */
+  plan_status: string | null;
 }
 
 /** What one sweep did. */
@@ -170,6 +173,8 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
       messageId: run.messageId,
       taskId: run.taskId,
       mode: run.mode,
+      // Placed again as it started: a run that plans first is refused where plan first can't run.
+      planFirst: run.planStatus === 'planning',
       where,
       routine: run.routineId && run.firingId ? { routineId: run.routineId, firingId: run.firingId } : null,
       fixesCheck: run.fixesCheck,
@@ -292,13 +297,22 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     const asker: PlaceAsker = { workspaceId: row.workspace_id, workspaceName: workspace[0]?.name ?? '', userId: row.user_id, role, personal: row.personal };
     const agent = await this.availability.find(row.agent.id);
     if (!agent?.harness) return null;
+    // A run that plans first goes only where plan first runs (contracts/agent-runs.md, "Plan first").
+    const planFirst = row.plan_status === 'planning';
     if (!row.personal) {
       const { places, overage } = await this.places.fill({ ...asker, role: 'admin' }, settings, otterfloOrder(settings), agent.id);
-      return walk({ places, harness: agent.harness, whenItCosts: 'allow', keysFallback: 'within_budget', overage, from: { place: current, reason } });
+      return walk({ places: placesForPlan(places, planFirst), harness: agent.harness, whenItCosts: 'allow', keysFallback: 'within_budget', overage, from: { place: current, reason } });
     }
     const order = await this.orders.valueFor(row.workspace_id, row.user_id, settings);
     const { places, overage } = await this.places.fill(asker, settings, order.order, agent.id);
-    return walk({ places, harness: agent.harness, whenItCosts: whenItCosts ?? order.whenItCosts, keysFallback: settings.keysFallback, overage, from: { place: current, reason } });
+    return walk({
+      places: placesForPlan(places, planFirst),
+      harness: agent.harness,
+      whenItCosts: whenItCosts ?? order.whenItCosts,
+      keysFallback: settings.keysFallback,
+      overage,
+      from: { place: current, reason },
+    });
   }
 
   /** Records what the run waits for (and the card, when it asks), once: an unchanged wait writes nothing. */
@@ -333,7 +347,7 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     const offset = params.length;
     return this.dataSource
       .query(
-        `SELECT p."run_id", p."workspace_id", p."user_id", p."personal", p."reroutes", p."location", p."waiting", p."kept_waiting_at", r."agent", row_to_json(n) AS "runner"
+        `SELECT p."run_id", p."workspace_id", p."user_id", p."personal", p."reroutes", p."location", p."waiting", p."kept_waiting_at", r."agent", r."plan_status", row_to_json(n) AS "runner"
          FROM "run_placements" p
          JOIN "runs" r ON r."id" = p."run_id"
          JOIN LATERAL (SELECT ${RUNNER_PLACE_COLUMNS('x')} FROM "runners" x WHERE x."id" = r."runner_id") n ON true

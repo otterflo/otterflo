@@ -32,6 +32,8 @@ import { baseName, clockTime, firstName, timeLeft } from "./format";
 import { PlaceList, PlaceMark } from "./hidden-line";
 import { hiddenPlaces } from "./hidden-text";
 import { APPROVAL_SHORTCUTS, STOP_SHORTCUT } from "./keys";
+import { PlanCard, PlanOutcomeRow } from "./plan-card";
+import { isPlanCard } from "./plan-text";
 import type { Approval, ApprovalDecision, PersonRef } from "./run-types";
 import { useNow } from "./use-now";
 import { NameText } from "./work-line";
@@ -84,11 +86,25 @@ export function ApprovalCard({
   /** The reason field is open. */
   denying: boolean;
   onDenyingChange: (denying: boolean) => void;
-  /** `inputs`: a write card's edited calls (W125's Edit the draft). */
-  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
+  /** `inputs`: a write card's edited calls (W125's Edit the draft). `cancel`: a plan card's Cancel, which ends the run. */
+  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) => void;
 }) {
   // An agent asking with buttons, or to merge a pull request (features/swarms/decision-card.tsx).
   if (isReadableDecision(approval)) return <DecisionCard approval={approval} agent={agent} agentName={agentName} viewerId={viewerId} deciding={deciding} onDecide={onDecide} />;
+  // A plan from a run started plan first: Approve plan, Change plan or Cancel (./plan-card.tsx). Its field for changes opens as Deny's does.
+  if (isPlanCard(approval)) {
+    return (
+      <PlanCard
+        approval={approval}
+        agentName={agentName}
+        viewerId={viewerId}
+        deciding={deciding}
+        changing={denying}
+        onChangingChange={onDenyingChange}
+        onDecide={(decision, message, options) => onDecide(decision, message, undefined, options)}
+      />
+    );
+  }
   // A write to an app account shows what goes out, with Send, Edit and Not now (W125).
   if (approval.plugin) {
     return (
@@ -442,6 +458,7 @@ export function ApprovalOutcomeRow({
 }) {
   const status = expired && approval.status === "pending" ? "expired" : approval.status;
   if (isReadableDecision(approval)) return <DecisionOutcomeRow approval={{ ...approval, status }} by={by} viewerId={viewerId} />;
+  if (isPlanCard(approval)) return <PlanOutcomeRow approval={{ ...approval, status }} />;
   const icon =
     status === "allowed" ? Tick02Icon : status === "denied" ? UnavailableIcon : status === "expired" ? Clock01Icon : MinusSignCircleIcon;
   return (

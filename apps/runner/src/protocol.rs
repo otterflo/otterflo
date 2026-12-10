@@ -10,7 +10,8 @@ use std::fmt;
 
 /// API → runners: `runId`.
 pub const RUNS_STREAM: &str = "otterflo:runs";
-/// API → runners: `runId`, `type`, and for `resume` `approvalId`, `decision`, `message`, `by`.
+/// API → runners: `runId`, `type`, and for `resume` `approvalId`, `decision`, `message`, `by`;
+/// for `rules` `rules` (JSON text).
 pub const RUN_CONTROL_STREAM: &str = "otterflo:run-control";
 /// Runners → API: `runId`, `type`, `data` (JSON).
 pub const RUN_EVENTS_STREAM: &str = "otterflo:run-events";
@@ -278,6 +279,17 @@ pub struct AgentFile {
     pub content: String,
 }
 
+/// A plan-first run's plan while it plans (contracts/agent-runs.md, "Plan first").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct PlanContext {
+    /// `planning` until the person approves the plan.
+    #[serde(default)]
+    pub status: String,
+    /// The rules the run gets once its plan is approved, shaped as its `rules`.
+    #[serde(default)]
+    pub rules: Rules,
+}
+
 /// A field that is there, null or not: `Some(None)` for null, while a missing one stays `None`.
 fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -433,8 +445,14 @@ pub struct RunContext {
     pub attachments: Vec<crate::images::Attachment>,
     pub model: ContextModel,
     pub mcp: McpAccess,
+    /// The rules now: while the run plans first, every change tool is Off in them.
     #[serde(default)]
     pub rules: Rules,
+    /// `{ status: "planning", rules }` while the run plans first (contracts/agent-runs.md, "Plan
+    /// first"): `rules` are its rules once the plan is approved. None (missing or null): it
+    /// doesn't plan, or an API from before plans.
+    #[serde(default)]
+    pub plan: Option<PlanContext>,
     pub budget: Budget,
     /// Null: the run spends no money from the workspace's budgets (a person's own plan, or a run
     /// from before budgets), so the proxy borrows nothing.
@@ -564,6 +582,21 @@ impl RunContext {
     pub fn is_coding(&self) -> bool {
         self.run.agent.harness != BUILT_IN_HARNESS
     }
+
+    /// While the run plans first: the rules it gets once its plan is approved.
+    pub fn planning(&self) -> Option<&Rules> {
+        self.plan
+            .as_ref()
+            .filter(|plan| plan.status == "planning")
+            .map(|plan| &plan.rules)
+    }
+
+    /// The rules the run works by once any plan of its is approved. What the runner sets up for
+    /// the whole run at its start (dependency installs, the sandbox's network, what the agent is
+    /// told about pushes) goes by them.
+    pub fn rules_after_plan(&self) -> &Rules {
+        self.planning().unwrap_or(&self.rules)
+    }
 }
 
 /// `hold` and `release`: the MCP server holds one of the run's tool calls for an approval, or no
@@ -640,6 +673,26 @@ pub enum Control {
         #[serde(rename = "messageId")]
         message_id: String,
     },
+    /// A plan-first run's plan was approved (contracts/agent-runs.md, "Plan first"): its sandbox
+    /// tools and pushes follow `rules` from now on, and it no longer plans. JSON text in a control
+    /// stream entry, an object between runners and in a remote runner's work poll.
+    #[serde(rename = "rules")]
+    Rules {
+        #[serde(rename = "runId")]
+        run_id: String,
+        #[serde(deserialize_with = "some_rules")]
+        rules: Rules,
+    },
+}
+
+/// A `rules` control's rules: an object with a rule in it. Anything else drops the control, since
+/// no rules at all would run every tool by its default.
+fn some_rules<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Rules, D::Error> {
+    let rules = Rules::deserialize(deserializer)?;
+    if rules.is_empty() {
+        return Err(serde::de::Error::custom("the control has no rules"));
+    }
+    Ok(rules)
 }
 
 impl Control {
@@ -652,7 +705,8 @@ impl Control {
             | Control::Yield { run_id }
             | Control::Steer { run_id }
             | Control::Message { run_id, .. }
-            | Control::DropMessage { run_id, .. } => run_id,
+            | Control::DropMessage { run_id, .. }
+            | Control::Rules { run_id, .. } => run_id,
         }
     }
 
@@ -743,6 +797,13 @@ pub fn parse_control_entry(fields: &[(String, String)]) -> Option<Control> {
                 .filter(|id| is_uuid(id))?
                 .to_string(),
         }),
+        "rules" => {
+            let rules = serde_json::from_str::<Value>(field(fields, "rules")?).ok()?;
+            Some(Control::Rules {
+                run_id,
+                rules: some_rules(rules).ok()?,
+            })
+        }
         "resume" => {
             let approval_id = approval()?;
             let decision = Decision::parse(field(fields, "decision")?)?;
@@ -1317,5 +1378,98 @@ mod tests {
         )
         .unwrap();
         assert_eq!(context.messages, [message]);
+    }
+
+    /// contracts/agent-runs.md, "Plan first": a planning run's `plan`, and the `rules` control
+    /// that ends its planning: JSON text in a control stream entry, an object as JSON.
+    #[test]
+    fn reads_a_planning_runs_plan_and_the_rules_control() {
+        use crate::rules::Rule::{Allowed, Ask, Off};
+        use crate::rules::rules;
+        let mut body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
+            "instruction": "Fix the login page",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "rules": { "*": "ask", "shell": "off", "read": "allowed" },
+            "plan": { "status": "planning", "rules": { "*": "ask", "shell": "allowed", "read": "allowed" } },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+        });
+        let parse = |body: &Value| RunContext::parse(body.to_string().as_bytes()).unwrap();
+        let context = parse(&body);
+        // Read through `serde_json::Value`, as every context is: its keys come sorted.
+        let approved = rules(&[("*", Ask), ("read", Allowed), ("shell", Allowed)]);
+        assert_eq!(context.planning(), Some(&approved));
+        assert_eq!(context.rules_after_plan(), &approved);
+        assert_eq!(context.rules.get("shell"), Some(Off));
+        // The built-in agent's run file passes no plan on.
+        assert!(!context.shared.contains_key("plan"));
+        // Not planning: null, missing (an API from before plans), or another status.
+        for plan in [
+            Value::Null,
+            serde_json::json!({ "status": "approved", "rules": { "shell": "allowed" } }),
+        ] {
+            body["plan"] = plan;
+            let context = parse(&body);
+            assert_eq!(context.planning(), None);
+            assert_eq!(context.rules_after_plan(), &context.rules);
+        }
+        body.as_object_mut().unwrap().remove("plan");
+        assert_eq!(parse(&body).plan, None);
+
+        let control = parse_control_entry(&fields(&[
+            ("runId", RUN),
+            ("type", "rules"),
+            ("rules", r#"{"*":"ask","shell":"allowed"}"#),
+        ]))
+        .unwrap();
+        let expected = Control::Rules {
+            run_id: RUN.into(),
+            rules: rules(&[("*", Ask), ("shell", Allowed)]),
+        };
+        assert_eq!(control, expected);
+        assert_eq!(control.run_id(), RUN);
+        // Rules that can't be read drop the control: no rules at all would run every default.
+        for bad in [
+            "not json",
+            "null",
+            "[]",
+            r#""allowed""#,
+            "{}",
+            r#"{"shell":"yes"}"#,
+        ] {
+            assert_eq!(
+                parse_control_entry(&fields(&[
+                    ("runId", RUN),
+                    ("type", "rules"),
+                    ("rules", bad)
+                ])),
+                None,
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            parse_control_entry(&fields(&[("runId", RUN), ("type", "rules")])),
+            None
+        );
+        // Between runners and in a remote runner's work poll, `rules` is an object.
+        let text = serde_json::to_string(&expected).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"type":"rules","runId":"{RUN}","rules":{{"*":"ask","shell":"allowed"}}}}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), expected);
+        for bad in ["null", "{}", r#""{\"shell\":\"allowed\"}""#] {
+            assert!(
+                serde_json::from_str::<Control>(&format!(
+                    r#"{{"type":"rules","runId":"{RUN}","rules":{bad}}}"#
+                ))
+                .is_err(),
+                "{bad}"
+            );
+        }
     }
 }

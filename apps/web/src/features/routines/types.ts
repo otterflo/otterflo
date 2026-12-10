@@ -197,6 +197,11 @@ export interface Routine {
   owner: PersonRef;
   agent: RoutineAgent;
   mode: RunMode;
+  /**
+   * Its runs plan first (contracts/agent-runs.md, "Plan first"): each researches, proposes a plan
+   * and changes nothing until the owner approves it, then works in `mode`. Older servers leave it out.
+   */
+  planFirst?: boolean;
   budget: RoutineBudget;
   instruction: string;
   action: RoutineAction;
@@ -231,6 +236,8 @@ export interface CreateRoutineInput {
   folder: { teamId: string; projectId?: string | null };
   agent?: { id: string; model?: { provider: string; id: string }; where?: `runner:${string}` | "auto" | null; effort?: Effort | null };
   mode?: RunMode;
+  /** Default false. */
+  planFirst?: boolean;
   budget?: { maxCostCents?: number | null; maxMinutes?: number | null };
   instruction: string;
   action?: RoutineActionInput;

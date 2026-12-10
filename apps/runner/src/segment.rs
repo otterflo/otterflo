@@ -174,6 +174,8 @@ pub struct Segment {
     /// People's messages its agent doesn't have yet (`inbox.rs`): the context's, then the
     /// `message` controls'.
     inbox: Arc<crate::inbox::Inbox>,
+    /// The run's rules as they are now, which its plan's approval changes (`rules` control).
+    rules: crate::rules::LiveRules,
     me: Weak<Segment>,
 }
 
@@ -186,6 +188,7 @@ impl Segment {
         // A model with no price has no known cost; only the time budget applies to it.
         let cost =
             has_price_with(&ctx.model.prices, &ctx.model.provider, &ctx.model.id).then_some(0.0);
+        let rules = crate::rules::LiveRules::new(ctx.rules.clone(), ctx.planning().cloned());
         let segment = Arc::new_cyclic(|me| Segment {
             ctx,
             stop: CancellationToken::new(),
@@ -221,6 +224,7 @@ impl Segment {
             }),
             signals: crate::turns::TurnSignals::default(),
             inbox: Arc::new(crate::inbox::Inbox::default()),
+            rules,
             me: me.clone(),
         });
         // Messages sent before this runner held the run (contracts/agent-runs.md, "Messages while
@@ -424,6 +428,8 @@ impl Segment {
         }
         if !held {
             self.resume_clock(&key);
+            // Perhaps the plan card: its approval's rules may follow (contracts/agent-runs.md, "Plan first").
+            self.rules.answered();
             return;
         }
         self.pause_clock(&key);
@@ -465,6 +471,12 @@ impl Segment {
     /// People's messages for the run while its agent works (`message`, `drop_message`).
     pub fn inbox(&self) -> Arc<crate::inbox::Inbox> {
         self.inbox.clone()
+    }
+
+    /// The run's rules as they are now (contracts/agent-runs.md, "Plan first"): its agent's
+    /// permission requests and its pushes read them, and the `rules` control replaces them.
+    pub fn live_rules(&self) -> &crate::rules::LiveRules {
+        &self.rules
     }
 
     // --- what the runner uses ------------------------------------------------------------------

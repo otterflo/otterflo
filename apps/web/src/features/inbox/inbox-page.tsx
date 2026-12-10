@@ -29,6 +29,8 @@ import { ApprovalInput } from "@/features/chats/approval-input";
 import { approvalLabel, approvalOutcome, approvalPlace, canAllow, offersAlwaysAllow } from "@/features/chats/approval-text";
 import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/format";
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
+import { InboxPlanItem } from "@/features/chats/plan-card";
+import { isPlanCard } from "@/features/chats/plan-text";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
@@ -147,10 +149,11 @@ export function InboxPage() {
     else if (from?.chatId) opener.open({ kind: "chat", chat: { id: from.chatId } });
   };
 
-  const decide = async (approval: Approval, decision: ApprovalDecision, message?: string) => {
+  // `cancel`: a plan card's Cancel, which ends the run (features/chats/plan-card.tsx).
+  const decide = async (approval: Approval, decision: ApprovalDecision, message?: string, options?: { cancel?: boolean }) => {
     setDeciding((previous) => ({ ...previous, [approval.id]: decision }));
     try {
-      await chatsApi.decideApproval(approval.id, decision, message);
+      await chatsApi.decideApproval(approval.id, decision, message, undefined, options);
       // The next waiting item takes the selection.
       answered(`approval:${approval.id}`);
     } catch (error) {
@@ -228,6 +231,23 @@ export function InboxPage() {
     if (!isHandled && item.kind === "approval" && isSelected && isReadableDecision(item.approval)) {
       const answer = (decision: ApprovalDecision, message?: string) => void decide(item.approval, decision, message);
       return <InboxDecisionItem key={item.key} itemKey={item.key} approval={item.approval} agent={item.agent} agentName={item.agentName} viewerId={me.user.id} deciding={deciding[item.approval.id]} onDecide={answer} />;
+    }
+    // A plan from a run started plan first: the plan card itself, with Approve plan, Change plan and Cancel.
+    if (!isHandled && item.kind === "approval" && isSelected && isPlanCard(item.approval)) {
+      const approval = item.approval;
+      return (
+        <InboxPlanItem
+          key={item.key}
+          itemKey={item.key}
+          approval={approval}
+          agentName={item.agentName}
+          viewerId={me.user.id}
+          deciding={deciding[approval.id]}
+          changing={denying === approval.id}
+          onChangingChange={(value) => setDenying(value ? approval.id : null)}
+          onDecide={(decision, message, options) => void decide(approval, decision, message, options)}
+        />
+      );
     }
     if (!isHandled && item.kind === "approval" && isSelected) {
       return (

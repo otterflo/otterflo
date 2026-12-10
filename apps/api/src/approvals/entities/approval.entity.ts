@@ -14,6 +14,7 @@ import { Run } from '../../runs/entities/run.entity.js';
 import { AgentConnection } from '../../agent-connections/entities/agent-connection.entity.js';
 import { ApiKey } from '../../api-keys/entities/api-key.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import type { RunMode } from '../../runs/lib/run-types.js';
 
 export const APPROVAL_STATUSES = ['pending', 'allowed', 'denied', 'canceled', 'expired'] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
@@ -35,7 +36,8 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
  * What a card carries beside its input: `kind` says which. `start` (a start_helpers card): the plan
  * the API checked, as contracts/agent-swarms.md, "Approvals" shows it, and `forced` when it asks
  * whatever its rule says (no Always allow). `ask_person` and `ask_to_merge` (decision cards): their
- * key in the conversation, a merge card's pull request, and when the answer reached the run.
+ * key in the conversation, a merge card's pull request, and when the answer reached the run. `plan`:
+ * a plan-first run's plan (`propose_plan`).
  */
 export type ApprovalCard =
   | { kind: 'start'; start: Record<string, unknown>; forced?: 'private_context' | 'plan' | null }
@@ -50,6 +52,16 @@ export type ApprovalCard =
       mountId?: string | null;
       /** When the answer reached the run (a wake, a prompt, a message or a new run); null until then. */
       deliveredAt?: string | null;
+    }
+  | {
+      /**
+       * A plan-first run's plan (contracts/agent-runs.md, "Plan first"): what it proposed, the mode it
+       * works in once approved, and the person's answer once they gave one.
+       */
+      kind: 'plan';
+      plan: { summary: string; steps: string[]; details: string | null };
+      mode: RunMode;
+      answer?: 'approved' | 'changed' | 'canceled' | null;
     };
 
 /**

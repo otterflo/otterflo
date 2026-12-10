@@ -258,6 +258,8 @@ export interface PostMessageInput {
     myFiles?: boolean;
     /** How hard the built-in agent thinks; the chat keeps it for later messages (contracts/model-routing.md). */
     effort?: Effort;
+    /** The run plans first: no changes until the sender approves its plan (contracts/agent-runs.md, "Plan first"). Sent only when on. */
+    planFirst?: boolean;
   };
 }
 

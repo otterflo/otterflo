@@ -71,8 +71,8 @@ interface BudgetNow {
 
 /** What a request's run asks to do, before it is checked. */
 type Draft =
-  | { kind: 'task'; taskId: string; agent: string; model: RunModel | null; effort: Effort | null; budget: Partial<RunBudget> | null; mode: RunMode | null; where: RunWhere | null }
-  | { kind: 'chat'; chatId: string; content: string; attachments: Array<{ nodeId: string }>; agent: string | null; model: RunModel | null; effort: Effort | null };
+  | { kind: 'task'; taskId: string; agent: string; model: RunModel | null; effort: Effort | null; budget: Partial<RunBudget> | null; mode: RunMode | null; where: RunWhere | null; planFirst: boolean }
+  | { kind: 'chat'; chatId: string; content: string; attachments: Array<{ nodeId: string }>; agent: string | null; model: RunModel | null; effort: Effort | null; planFirst: boolean };
 
 const REQUEST_COLUMNS = `r."id", r."workspace_id", r."asked_by", COALESCE(NULLIF(au."name", ''), au."email") AS "asker_name", r."budget_id", r."budget_ids",
   r."month"::text AS "month", r."kind", r."task_id", r."chat_id", r."stopped_run_id", r."start", r."status", r."expires_at", r."decided_by",
@@ -187,29 +187,32 @@ export class SpendRequestsService {
       budget: RunBudget;
       mode: RunMode;
       sandbox: RunSandbox | null;
+      plan_status: string | null;
       refused: { budget?: BudgetRef } | null;
     }> = await this.dataSource.query(
       `SELECT r."id", r."kind", r."status", r."started_by", r."task_id", r."chat_id", r."agent", r."model", r."effort", r."routing" IS NOT NULL AS "auto",
-         r."budget", r."mode", r."sandbox", s."refused"
+         r."budget", r."mode", r."sandbox", r."plan_status", s."refused"
        FROM "runs" r LEFT JOIN "run_spend" s ON s."run_id" = r."id" WHERE r."id" = $1 AND r."workspace_id" = $2`,
       [runId, workspaceId],
     );
     const run = rows[0];
     if (!run || run.started_by !== actor.userId) throw missing;
     if (run.status !== 'stopped' || !run.refused?.budget?.id) throw invalid("A budget didn't stop this run, so there is nothing to ask for.");
+    // A run stopped while it planned carries on planning: its plan was never approved (contracts/agent-runs.md, "Plan first").
+    const planFirst = run.plan_status === 'planning';
     if (run.kind === 'task') {
       if (!run.task_id) throw invalid('This run has no task to carry on.');
       return {
         stoppedRunId: run.id,
         // On Auto again when it was, at its effort (contracts/model-routing.md).
-        draft: { kind: 'task', taskId: run.task_id, agent: run.agent.id, model: startModel(run), effort: run.effort, budget: run.budget, mode: run.mode, where: whereOf(run.sandbox) },
+        draft: { kind: 'task', taskId: run.task_id, agent: run.agent.id, model: startModel(run), effort: run.effort, budget: run.budget, mode: run.mode, where: whereOf(run.sandbox), planFirst },
       };
     }
     if (!run.chat_id) throw invalid('This run has no chat to carry on.');
     await this.replyable(actor, workspaceId, run.chat_id);
     return {
       stoppedRunId: run.id,
-      draft: { kind: 'chat', chatId: run.chat_id, content: CARRY_ON, attachments: [], agent: run.agent.id, model: startModel(run), effort: run.effort },
+      draft: { kind: 'chat', chatId: run.chat_id, content: CARRY_ON, attachments: [], agent: run.agent.id, model: startModel(run), effort: run.effort, planFirst },
     };
   }
 
@@ -223,6 +226,7 @@ export class SpendRequestsService {
       agent: input.agent?.id ?? null,
       model: input.agent?.model ?? null,
       effort: input.agent?.effort ?? null,
+      planFirst: input.agent?.planFirst === true,
     };
   }
 
@@ -252,6 +256,8 @@ export class SpendRequestsService {
           effort: draft.effort,
           budget: draft.budget,
           mode: draft.mode,
+          // Checked as the start will be: plan first isn't for a person's own Mac, server or cloud machine.
+          planFirst: draft.planFirst,
           where: draft.where,
           taskId: target.task.id,
         }),
@@ -270,6 +276,7 @@ export class SpendRequestsService {
           budget: prepared.budget,
           mode: prepared.mode,
           where: draft.where,
+          ...(draft.planFirst ? { planFirst: true } : {}),
         },
       };
     }
@@ -278,7 +285,7 @@ export class SpendRequestsService {
     if (!agentId) throw invalid('No agent answers in this chat, so no run needs a budget.');
     const { result: prepared, refusal } = await this.ledger.probeStart(() =>
       // The chat's last effort when the message names none, as sending it would (contracts/model-routing.md, "Effort").
-      this.runs.prepare({ workspaceId, kind: 'chat', startedBy: actor, instruction: draft.content, agent: agentId, model: draft.model, effort: draft.effort ?? chat.effort, chatId: chat.id }),
+      this.runs.prepare({ workspaceId, kind: 'chat', startedBy: actor, instruction: draft.content, agent: agentId, model: draft.model, effort: draft.effort ?? chat.effort, chatId: chat.id, planFirst: draft.planFirst }),
     );
     return {
       refusal,
@@ -293,6 +300,7 @@ export class SpendRequestsService {
         ...(prepared.routing ? { auto: true } : {}),
         effort: prepared.effort,
         budget: prepared.budget,
+        ...(draft.planFirst ? { planFirst: true } : {}),
       },
     };
   }
@@ -424,6 +432,7 @@ export class SpendRequestsService {
           ...(start.effort ? { effort: start.effort } : {}),
           budget: start.budget,
           mode: start.mode,
+          planFirst: start.planFirst === true,
           ...(start.where ? { where: start.where } : {}),
         },
         row.workspace_id,
@@ -433,7 +442,7 @@ export class SpendRequestsService {
     const message = await this.chats.postMessage(asker, start.chatId, {
       content: start.content,
       attachments: start.attachments,
-      agent: { id: start.agent.id, model: startModel(start), ...(start.effort ? { effort: start.effort } : {}) },
+      agent: { id: start.agent.id, model: startModel(start), ...(start.effort ? { effort: start.effort } : {}), ...(start.planFirst ? { planFirst: true } : {}) },
     });
     if (!message.runId) throw conflict('The message was sent, but no agent started on it.');
     return message.runId;
@@ -584,6 +593,7 @@ export class SpendRequestsService {
           maxCostCents: start.budget.maxCostCents,
           maxMinutes: start.budget.maxMinutes,
           stoppedRunId: row.stopped_run_id,
+          planFirst: start.planFirst === true,
           // The message it sends once allowed: the asker's own, like the chat it goes to.
           content: start.kind === 'chat' && asker ? start.content : null,
         },
@@ -678,5 +688,6 @@ function taskDraft(input: AskTaskRunDto): Draft {
     budget: input.budget ?? null,
     mode: input.mode ?? null,
     where: input.where ?? null,
+    planFirst: input.planFirst === true,
   };
 }
