@@ -1,6 +1,6 @@
 # Otterflo Cloud on a self-hosted server
 
-Otterflo Cloud is four optional services a self-hosted Otterflo server can use with one link: **plugins** (app accounts through Otterflo's own verified apps), **models** (Otterflo Cloud models with your plan's usage), **github** (Otterflo's GitHub App) and **storage** (file contents in Otterflo Cloud instead of your own bucket). Each one is optional, and your server works without any of them. The design is in [contracts/cloud-services.md](../../contracts/cloud-services.md).
+Otterflo Cloud is four optional services a self-hosted Otterflo server can use with one link: **plugins** (app accounts through Otterflo's own verified apps), **models** (Otterflo Cloud models with your plan's usage, and agents' web search and pages, [web-tools.md](web-tools.md)), **github** (Otterflo's GitHub App) and **storage** (file contents in Otterflo Cloud instead of your own bucket). Each one is optional, and your server works without any of them. The design is in [contracts/cloud-services.md](../../contracts/cloud-services.md).
 
 A server admin links the server in **Settings › Otterflo Cloud** and picks the services. This page covers linking, then each service's setup on the server as it ships.
 
@@ -35,7 +35,7 @@ Only what each service needs, and only for the services that are on:
 
 | Always | Plugins | Models | GitHub | Storage |
 |---|---|---|---|---|
-| The server's id, name, web and API addresses and release; each workspace's id, name and address (registered on first use) | Each app account's id, provider and owner tag (an opaque hash, never a name or email); each call's API and input | Prompts and answers, passed to the model provider and not stored | Git traffic and API calls for repositories through Otterflo's GitHub App, not stored | Encrypted file chunks (below) |
+| The server's id, name, web and API addresses and release; each workspace's id, name and address (registered on first use) | Each app account's id, provider and owner tag (an opaque hash, never a name or email); each call's API and input | Prompts and answers, passed to the model provider and not stored. Agents' web searches and the pages they read, passed through and kept only in a short cache for their workspace | Git traffic and API calls for repositories through Otterflo's GitHub App, not stored | Encrypted file chunks (below) |
 
 The names and emails of your server's people never go to Otterflo Cloud, except the Otterflo account that linked it. IMAP mailboxes stay on your server, linked or not: their passwords never leave it.
 

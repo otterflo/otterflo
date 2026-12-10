@@ -22,6 +22,7 @@ Runs on its own, because you can undo it:
 - Writing and converting files, and restoring an older version: every save is a new version, with **Keep** and **Rewind**.
 - Making and changing tasks.
 - Querying a database: it only reads, and masked columns stay masked.
+- Looking things up on the public web: searching it, and reading a public page as text. Every agent can, Claude Code included, without its sandbox going online. Pages on private or internal addresses are never read, and each search and page counts against your spend limits. To turn the web off, set **Search the web** and **Read a web page** to Off in Agent rules; turning **Sandbox internet access** Off turns them off too.
 - Commands and code edits in Otterflo's sandbox. The sandbox is thrown away after the run, and changed files come back as versions.
 - Starting subagents to help, within the run's own budget and your spend limits.
 - Making, changing and pausing routines (see below).
