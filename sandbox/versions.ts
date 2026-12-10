@@ -12,4 +12,4 @@ export const CODEX_VERSION = '2.9.0';
  * Otterflo's built-in agent (apps/agent), as its own ACP image (contracts/builtin-agent.md):
  * `make sandbox-image-agent`. Raise it when the agent changes.
  */
-export const OTTERFLO_AGENT_VERSION = '0.7.0';
+export const OTTERFLO_AGENT_VERSION = '0.7.1';
