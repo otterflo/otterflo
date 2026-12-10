@@ -3,7 +3,20 @@
 // their own query function.
 
 /** Steps that bring the outside world into a run, by tool name (lower case). */
-export const OUTSIDE_TOOLS = ['webfetch', 'websearch', 'web_fetch', 'web_search', 'fetch', 'run_plugin_api', 'get_plugin_result'];
+export const OUTSIDE_TOOLS = [
+  'webfetch',
+  'websearch',
+  'web_fetch',
+  'web_search',
+  // Otterflo's own web tools as agents name them (contracts/web-tools.md): with their MCP prefix, and OpenCode's.
+  'mcp__otterflo__web_fetch',
+  'mcp__otterflo__web_search',
+  'otterflo_web_fetch',
+  'otterflo_web_search',
+  'fetch',
+  'run_plugin_api',
+  'get_plugin_result',
+];
 
 type Query = (sql: string, params: unknown[]) => Promise<unknown>;
 

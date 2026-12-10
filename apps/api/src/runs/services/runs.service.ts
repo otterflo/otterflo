@@ -70,7 +70,7 @@ import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
 import { RunCascades, type StopKind } from './run-cascades.js';
 import { RunFields } from './run-fields.js';
-import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
+import { ruleForTool, webToolRules } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, macRules, modeRank, runRules } from '../lib/run-modes.js';
 import type { ActionDone } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
@@ -139,6 +139,8 @@ export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   create_routine: 'off',
   update_routine: 'off',
   webfetch: 'off',
+  web_search: 'off',
+  web_fetch: 'off',
 };
 
 /**
@@ -1170,7 +1172,8 @@ export class RunsService {
     ]);
     // The mode, webfetch settled (Allowed or Off, never Ask), and every sandbox tool's rule written
     // out for where the run works: a person's Mac asks before commands, a sandbox doesn't.
-    const settled = runRules(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules, run.sandbox?.kind === 'mac' ? 'mac' : 'sandbox');
+    // A stored webfetch rule of Off turns the web tools Off too (contracts/web-tools.md, "Rules"); egress doesn't.
+    const settled = { ...runRules(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules, run.sandbox?.kind === 'mac' ? 'mac' : 'sandbox'), ...webToolRules(rules) };
     const reach = egress ? settled : { ...settled, webfetch: 'off' as ToolRuleValue };
     // A run kept to one folder can't write anything else or reach the web, whatever its rules say;
     // a fix run, kept to one file, reaches nothing past it either.

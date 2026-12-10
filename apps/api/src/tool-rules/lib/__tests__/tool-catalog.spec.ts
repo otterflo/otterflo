@@ -19,6 +19,7 @@ import {
   TOOL_GROUPS,
   type ToolInfo,
   toolsByGroup,
+  webToolRules,
   writeSandboxRules,
 } from '../tool-catalog.js';
 
@@ -106,7 +107,9 @@ describe('tool groups for the agent rules page', () => {
       ['watch_pull_request', 'GitHub'],
       ['merge_pull_request', 'GitHub'],
       ['use_secret', 'Use secrets'],
-      ['webfetch', 'Fetch web pages'],
+      ['webfetch', 'Search and read the web'],
+      ['web_search', 'Search and read the web'],
+      ['web_fetch', 'Search and read the web'],
       ['post_message', 'Post to people'],
       ['ask_person', 'Post to people'],
       ['close_card', 'Post to people'],
@@ -139,7 +142,7 @@ describe('tool groups for the agent rules page', () => {
       'Edit code',
       'GitHub',
       'Use secrets',
-      'Fetch web pages',
+      'Search and read the web',
       'Post to people',
       'Start and manage subagents',
     ]);
@@ -147,6 +150,22 @@ describe('tool groups for the agent rules page', () => {
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
     expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
+  });
+
+  it('runs the web tools by default, and turns them Off with a stored webfetch rule of Off (contracts/web-tools.md, "Rules")', () => {
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.default, tool.takes.join('/'), tool.title]]));
+    expect(shown.web_search).toEqual(['allowed', 'allowed/ask/off', 'Search the web']);
+    expect(shown.web_fetch).toEqual(['allowed', 'allowed/ask/off', 'Read a web page']);
+    expect(shown.webfetch).toEqual(['off', 'allowed/off', 'Sandbox internet access']);
+    // webfetch with no rule is Off by default: that only keeps the sandbox off the internet.
+    expect(webToolRules({})).toEqual({});
+    expect(webToolRules({ webfetch: 'allowed' })).toEqual({});
+    expect(webToolRules({ webfetch: 'off', web_search: 'allowed' })).toEqual({ web_search: 'off', web_fetch: 'off' });
+    expect(ruleForTool('web_search', {}, true)).toBe('allowed');
+    expect(ruleForTool('web_fetch', { '*': 'off' }, true)).toBe('off');
+    expect(ruleForTool('web_fetch', { web_fetch: 'ask' }, true)).toBe('ask');
+    // Read-only: Ask before changes leaves them running.
+    expect(ruleForTool('web_search', rulesForMode('ask_before_changes', {}), true)).toBe('allowed');
   });
 
   it('takes only Allowed or Off for webfetch, and it is Off when nothing is set', () => {
