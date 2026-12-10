@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.23.2](https://github.com/otterflo/otterflo/compare/v0.23.1...v0.23.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* one source for private addresses, name folding and tool-rule tables ([#138](https://github.com/otterflo/otterflo/issues/138)) ([1dd640a](https://github.com/otterflo/otterflo/commit/1dd640a23db853ebdf0494d87f741c24caf17227))
+* **security:** one set of save-back rules, in the sandbox view too ([#137](https://github.com/otterflo/otterflo/issues/137)) ([e3c3b33](https://github.com/otterflo/otterflo/commit/e3c3b33dd2f7854a5c0dfc20b528fdeb5234becd))
+* **spend:** one price table for Rust and TypeScript, with cloud long-context prices ([#136](https://github.com/otterflo/otterflo/issues/136)) ([60122ca](https://github.com/otterflo/otterflo/commit/60122cab043f82f07cea18b3f8957360469dafdc))
+
 ## [0.23.1](https://github.com/otterflo/otterflo/compare/v0.23.0...v0.23.1) (2026-12-10)
 
 
