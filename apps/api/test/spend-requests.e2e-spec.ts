@@ -344,11 +344,11 @@ describe('asking to go over a budget (e2e)', () => {
 
   it('keeps plan first through a request to go over: carried on, asked, allowed, and refused at once where it cannot run', async () => {
     // contracts/agent-runs.md, "Plan first": a run started through a request plans first as it would have.
-    const research = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Research', color: 'violet' }).expect(201)).body as { id: string };
-    await setBudget({ scope: 'team', teamId: research.id, limitCents: 100 });
+    const strategy = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Strategy', color: 'violet' }).expect(201)).body as { id: string };
+    await setBudget({ scope: 'team', teamId: strategy.id, limitCents: 100 });
 
     // A run that plans first, stopped by the budget before its plan was approved.
-    const stopped = (await start(alex, await newTask('Survey the pricing pages', research.id), { planFirst: true }).expect(201)).body as Json;
+    const stopped = (await start(alex, await newTask('Survey the pricing pages', strategy.id), { planFirst: true }).expect(201)).body as Json;
     expect(stopped).toMatchObject({ planFirst: true, planStatus: 'planning' });
     expect((await borrow(stopped.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
     expect((await borrow(stopped.id, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
@@ -361,7 +361,7 @@ describe('asking to go over a budget (e2e)', () => {
     await finish(carried.startedRunId, 0);
 
     // A start the budget refused, asked with plan first: the run the answer starts plans first.
-    const taskId = await newTask('Rewrite the pricing FAQ', research.id);
+    const taskId = await newTask('Rewrite the pricing FAQ', strategy.id);
     expect((await start(alex, taskId, { planFirst: true }).expect(403)).body.error.code).toBe('budget_spent');
     const asked = (await ask(alex, { task: { taskId, agent: 'otterflo', planFirst: true } }).expect(201)).body as Json;
     expect(asked.run).toMatchObject({ taskId, planFirst: true });
@@ -369,12 +369,12 @@ describe('asking to go over a budget (e2e)', () => {
     expect((await alex.agent.get(`/v1/runs/${allowed.startedRunId}`).expect(200)).body).toMatchObject({ planFirst: true, planStatus: 'planning' });
     await finish(allowed.startedRunId, 0);
     // One without plan first stays without it.
-    const plainTask = await newTask('Rename the pricing tiers', research.id);
+    const plainTask = await newTask('Rename the pricing tiers', strategy.id);
     const plain = (await ask(alex, { task: { taskId: plainTask, agent: 'otterflo' } }).expect(201)).body as Json;
     expect(plain.run.planFirst).toBe(false);
 
     // Where plan first can't run, the request is refused as it is asked, not once it is allowed.
-    const elsewhere = await ask(alex, { task: { taskId: await newTask('Elsewhere', research.id), agent: 'otterflo', planFirst: true, where: 'machine' } }).expect(400);
+    const elsewhere = await ask(alex, { task: { taskId: await newTask('Elsewhere', strategy.id), agent: 'otterflo', planFirst: true, where: 'machine' } }).expect(400);
     expect(elsewhere.body.error.message).toBe("Plan first runs on Otterflo's runners and remote runners only, for now: not on a person's own Mac, server or cloud machine.");
   });
 });
