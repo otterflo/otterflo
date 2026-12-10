@@ -437,6 +437,7 @@ function ApprovalBlock({
   return (
     <ApprovalCard
       approval={approval}
+      run={run.run}
       agent={agent}
       agentName={agentName}
       viewerId={viewerId}

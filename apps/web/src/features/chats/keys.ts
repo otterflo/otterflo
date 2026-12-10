@@ -36,13 +36,15 @@ export interface ApprovalKeyContext {
   platform: ShortcutPlatform;
   /** False when the card's input was cut short (`canAllow`): only Deny answers it. */
   allowable?: boolean;
+  /** False when the card offers no Always allow (`offersAlwaysAllow`: a run in Ask, a card that asks every time). */
+  alwaysAllow?: boolean;
 }
 
 /** The answer a key gives the waiting approval from elsewhere in the chat panel, if any. */
 export function approvalKeyDecision(event: KeyEventLike, context: ApprovalKeyContext): ApprovalDecision | null {
   if (context.inApprovalCard || event.isComposing) return null;
   const allowable = context.allowable ?? true;
-  if (matchesShortcut(event, APPROVAL_SHORTCUTS.always_allow, context.platform)) return allowable ? "always_allow" : null;
+  if (matchesShortcut(event, APPROVAL_SHORTCUTS.always_allow, context.platform)) return allowable && context.alwaysAllow !== false ? "always_allow" : null;
   if (matchesShortcut(event, APPROVAL_SHORTCUTS.allow_once, context.platform)) return allowable ? "allow_once" : null;
   if (matchesShortcut(event, APPROVAL_SHORTCUTS.deny, context.platform)) {
     // ⌘⌫ deletes to the start of the line while typing; it denies only from an empty field.

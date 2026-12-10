@@ -56,7 +56,7 @@ In the box, under your message:
 - **+** adds files: **Upload files** (⌘U) picks them from your computer, as pasting or dropping them does, and **Add files from the workspace** opens the @ list.
 - **Tools** (the sliders): **Access** says who can see the chat, **Only you** or **Specific people**, and **Share with people…** opens the chat's sharing, as its header's share button does. **Use Private files** lets the agent read your own files in this chat. A dot on the button means one of them is on.
 - **The model picker** picks the agent and its model (below).
-- **Mode**, at the right, says how the run goes about changes. **Auto** (the default) works on its own and asks before anything destructive. **Ask** asks before each change. **Plan first** plans and waits for your approval before it changes anything. The chat keeps its mode on this device. Plan first runs on Otterflo's runners and your team's servers, not yet on your own computer, server or cloud machine: there the menu says so, and the message goes in Auto.
+- **Mode**, at the right, says how the run goes about changes. **Auto** (the default) works on its own and asks before anything destructive. **Ask** asks before each change: its cards offer **Allow once** and **Deny**, never **Always allow**, and the run's steps say **Ask** beside the model. **Plan first** plans and waits for your approval before it changes anything. The chat keeps its mode on this device. Plan first runs on Otterflo's runners and your team's servers, not yet on your own computer, server or cloud machine: there the menu says so, and the message goes in Auto.
 - **The mic** turns what you say into text, where your browser or workspace can.
 - **Send** (↵), and while an agent works, **Stop** and the queue button (below).
 

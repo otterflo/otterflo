@@ -46,7 +46,7 @@ import { toastIncludedSpent } from "@/features/spend/included";
 import { budgetNotes } from "@/features/spend/budget-notes";
 import { chatHistory, chatKeys, chatQuery, chatsApi, chatsListQuery, messagePagesQuery, updateNewestMessages } from "./api";
 import { ChatFileChip } from "./chat-file-chip";
-import { canAllow } from "./approval-text";
+import { canAllow, offersAlwaysAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
 import { RoutineMessage } from "@/features/routines/chat-message";
 import { isRoutineMessage } from "@/features/routines/messages";
@@ -540,6 +540,8 @@ export function ChatPanel({
       platform,
       // An input the API cut short can't be allowed: the person hasn't seen all of it.
       allowable: canAllow(myApproval),
+      // Nor always allowed where the card doesn't offer it: a run in Ask, a card that asks every time.
+      alwaysAllow: offersAlwaysAllow(myApproval, run.run),
     });
     if (!decision) return;
     event.preventDefault();

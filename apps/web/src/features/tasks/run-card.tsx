@@ -24,7 +24,7 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { ApprovalInput } from "@/features/chats/approval-input";
-import { canAllow } from "@/features/chats/approval-text";
+import { canAllow, isAskRun } from "@/features/chats/approval-text";
 import { agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useRunners } from "@/features/runners/api";
@@ -451,16 +451,19 @@ export function approvalRequest(approval: Pick<Approval, "tool" | "details" | "i
 /**
  * An approval card (W17): what the agent wants to do, for the person it works for, with the
  * request itself (the command, or the path and the content it would save). Deny ⌘⌫, Always allow
- * ⌥⌘↵, Allow once ⌘↵, while focus is in the card. When the API cut the input short, nobody can
- * check all of it, so Allow is off and only Deny works.
+ * ⌥⌘↵ (never in a run in Ask), Allow once ⌘↵, while focus is in the card. When the API cut the
+ * input short, nobody can check all of it, so Allow is off and only Deny works.
  */
 export function ApprovalCard({
   approval,
   agentName,
   workspaceId,
   now,
+  run = null,
 }: {
   approval: RunApproval;
+  /** The card's run, for its permission mode: a run in Ask offers Allow once and Deny only. */
+  run?: { permissionMode?: string | null } | null;
   /** The agent asking: "Ask Claude Code to split it up". */
   agentName: string;
   workspaceId: string;
@@ -501,15 +504,17 @@ export function ApprovalCard({
           Deny
         </Button>
         <span className="flex-1" />
-        <Button
-          variant="outline"
-          shortcut="alt+mod+enter"
-          loading={sent === "always_allow"}
-          disabled={!allowable || sent !== null}
-          onClick={() => decide("always_allow")}
-        >
-          Always allow
-        </Button>
+        {isAskRun(run) ? null : (
+          <Button
+            variant="outline"
+            shortcut="alt+mod+enter"
+            loading={sent === "always_allow"}
+            disabled={!allowable || sent !== null}
+            onClick={() => decide("always_allow")}
+          >
+            Always allow
+          </Button>
+        )}
         <Button shortcut="mod+enter" loading={sent === "allow_once"} disabled={!allowable || sent !== null} onClick={() => decide("allow_once")}>
           Allow once
         </Button>
