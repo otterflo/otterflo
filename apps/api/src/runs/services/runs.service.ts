@@ -9,6 +9,7 @@ import { SHARED_WITH_YOU_NOTE } from '../../person-shares/lib/person-shares.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { sentSignedIn } from '../../chats/lib/queued-messages.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -874,11 +875,19 @@ export class RunsService {
    * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once,
    * and so does a lead waiting for its helpers, which no runner holds. Stopping a lead stops the
    * agents it started too: `helpersStopping` says how many (contracts/agent-swarms.md, "Stopping").
+   * `handoff`: another run carries this one on (Finish in Otterflo cloud): its `run.stopped` says so,
+   * so the messages people sent it while it worked wait for that run (handOffMessages).
    */
-  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }, saveFirst?: { from: string }): Promise<{ helpersStopping: number }> {
+  async stop(
+    actor: Actor,
+    runId: string,
+    movedTo?: { where: string; name: string },
+    saveFirst?: { from: string },
+    options: { handoff?: boolean } = {},
+  ): Promise<{ helpersStopping: number }> {
     const { run } = await this.findForActor(actor, runId, 'stop');
     if (!isGoingStatus(run.status)) return { helpersStopping: 0 };
-    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
+    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst, undefined, options.handoff);
   }
 
   /**
@@ -970,6 +979,7 @@ export class RunsService {
     suspended?: string,
     saveFirst?: { from: string },
     cascade?: 'lead_stopped' | 'lead_ended',
+    handoff?: boolean,
   ): Promise<{ helpersStopping: number }> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
     // (it may be starting it now), the stop goes to the runner, which ends the run. A lead waiting
@@ -977,7 +987,7 @@ export class RunsService {
     const waiting = run.status === 'waiting_helpers';
     const stoppedHere = (run.status === 'queued' && (await this.stopQueued(run.id, by))) || (waiting && (await this.stopWaiting(run.id, by)));
     const reason = movedTo ? { reason: 'moved', movedTo } : suspended ? { reason: 'workspace_suspended' } : cascade ? { reason: cascade } : {};
-    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason });
+    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason, ...(handoff ? { handoff: true } : {}) });
     // The agents a lead started stop with it, pending ones included.
     const kind: StopKind = movedTo ? 'moved' : suspended ? 'suspended' : 'stopped';
     const helpersStopping = await this.cascades.stopped(run, by, kind);
@@ -1182,6 +1192,39 @@ export class RunsService {
       author: { userId: message.authorUserId, name: message.authorName },
     });
     await this.streams.message(run.id, control);
+  }
+
+  /**
+   * A move carried a run on in another (contracts/agent-runs.md, "Messages while a run works"): the
+   * messages its person sent it while it worked, signed in, that it didn't get, go to the run that
+   * carries it on, under the chat's lock, with the `message` control again. `to` null: the move
+   * failed after the stop, so they stay in the chat as plain messages, as a stop leaves them. Held
+   * messages keep their turn either way.
+   */
+  async handOffMessages(from: Pick<Run, 'id' | 'chatId' | 'startedBy'>, to: string | null): Promise<void> {
+    if (!from.chatId) return;
+    const chatId = from.chatId;
+    const handed = await this.dataSource.transaction(async (tx) => {
+      await tx.query(`SELECT 1 FROM "chats" WHERE "id" = $1 FOR UPDATE`, [chatId]);
+      const queued = await tx.find(ChatMessage, { where: { chatId, runId: from.id, deliveryState: 'queued' }, order: { createdAt: 'ASC', id: 'ASC' } });
+      if (!to) {
+        for (const [index, message] of queued.entries()) {
+          await tx.query(
+            `UPDATE "chat_messages" SET "delivery_state" = NULL, "delivery" = NULL, "created_at" = now() + make_interval(secs => $1::double precision / 1000000) WHERE "id" = $2`,
+            [index, message.id],
+          );
+        }
+        return [];
+      }
+      const mine = queued.filter((message) => message.authorUserId === from.startedBy && sentSignedIn(message));
+      if (mine.length) await tx.update(ChatMessage, { id: In(mine.map((message) => message.id)) }, { runId: to });
+      return mine.map((message) => Object.assign(message, { runId: to }));
+    });
+    const run = to && handed.length ? await this.runs.findOneBy({ id: to }) : null;
+    if (!run) return;
+    for (const message of handed) {
+      await this.deliverMessage(run, message).catch((error: unknown) => this.logger.warn(`Run ${run.id}: a handed-off message wasn't sent on: ${String(error)}`));
+    }
   }
 
   /** Its sender took a queued message back: `message.removed` on the run's events, and `drop_message` for its runner. */

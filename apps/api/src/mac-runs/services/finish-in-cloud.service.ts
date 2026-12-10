@@ -13,6 +13,7 @@ import { turnedOffMessage } from '../../runs/lib/agents-catalog.js';
 import { isActiveStatus, type RunModel } from '../../runs/lib/run-types.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
+import { type HandoffEvent, sentLine, summarize } from '../../run-locations/lib/handoff.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { macAgentOf } from '../../runners/lib/runner-types.js';
 import { type MoveCarry, MoveCarryService } from '../../swarms/services/move-carry.service.js';
@@ -64,9 +65,11 @@ export class FinishInCloudService {
     // can't carry (one on its person's plan, as a Mac's are) stops instead.
     const planned = await this.carry.of(run);
     if ('cannot' in planned) return this.carry.stopInstead(actor, run, 'Otterflo cloud', planned.cannot);
-    await this.runs.stop(actor, run.id);
+    // A handoff: the cloud run carries it on, and takes the messages people sent it (contracts/agent-runs.md, "Messages while a run works").
+    await this.runs.stop(actor, run.id, undefined, undefined, { handoff: true });
     await this.stopped(run.id);
-    const note = carryOnNote(macName, run.agent.name);
+    const sent = sentLine(summarize(await this.sentMessages(run.id)).messages);
+    const note = sent ? `${carryOnNote(macName, run.agent.name)} ${sent}` : carryOnNote(macName, run.agent.name);
     let created: RunDto;
     let carried: MoveCarry | null = null;
     try {
@@ -100,6 +103,8 @@ export class FinishInCloudService {
       }
     } catch (error) {
       await this.carry.failed(run, carried);
+      // Nothing carries it on: what its person sent it while it worked stays in the chat, as a stop leaves it.
+      await this.runs.handOffMessages(run, null).catch(() => undefined);
       throw error;
     }
     await this.carry.started(actor, run, created);
@@ -108,7 +113,13 @@ export class FinishInCloudService {
     if (run.messageId) {
       await this.dataSource.query(`UPDATE "chat_messages" SET "run_id" = $1 WHERE "id" = $2 AND "run_id" = $3`, [created.id, run.messageId, run.id]);
     }
+    await this.runs.handOffMessages(run, created.id);
     return created;
+  }
+
+  /** The messages people sent the run while it worked that it got (`message.delivered`), oldest first, for the note. */
+  private async sentMessages(runId: string): Promise<HandoffEvent[]> {
+    return this.dataSource.query(`SELECT "type", "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'message.delivered' ORDER BY "seq" LIMIT 200`, [runId]);
   }
 
   /** The model the cloud run would use: 400, saying what is missing, when its agent can't run there. */

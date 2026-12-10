@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codeLines, HANDOFF_MESSAGE_CHARS, handoffNote, summarize } from '../handoff.js';
+import { codeLines, HANDOFF_MESSAGE_CHARS, HANDOFF_SENT_MESSAGES, handoffNote, sentLine, summarize } from '../handoff.js';
 
 describe('the handoff note', () => {
   it('keeps the last message and the last 20 steps', () => {
@@ -13,6 +13,26 @@ describe('the handoff note', () => {
     expect(summary.lastMessage).toBe('Now fixing the tests');
     expect(summary.steps).toHaveLength(20);
     expect(summary.steps[0]).toBe('Step 6');
+  });
+
+  it("repeats people's messages the run got while it worked, which the run carrying it on wouldn't hear", () => {
+    const sent = (name: string, text: string) => ({ type: 'message.delivered', data: { messageId: 'm', delivery: 'steer', via: 'steer', text, author: { userId: 'u', name } } });
+    const summary = summarize([
+      { type: 'message.completed', data: { text: 'Drafted it.' } },
+      sent('Alex Morgan', 'Use the blue logo.'),
+      sent('Sam Taylor', ' Check the prices. '),
+      { type: 'message.delivered', data: { messageId: 'm', text: '' } },
+    ]);
+    expect(summary.messages).toEqual([
+      { name: 'Alex Morgan', text: 'Use the blue logo.' },
+      { name: 'Sam Taylor', text: 'Check the prices.' },
+    ]);
+    // The latest ones, when there are many.
+    expect(summarize(Array.from({ length: 15 }, (_, i) => sent('Alex Morgan', `Message ${i + 1}`))).messages).toHaveLength(HANDOFF_SENT_MESSAGES);
+    const note = handoffNote({ agentName: 'Claude Code', fromName: "Alex's MacBook Pro", reason: 'moved', summary });
+    expect(note).toContain('Messages people sent it there, which it had read: Alex Morgan: "Use the blue logo."; Sam Taylor: "Check the prices.".');
+    expect(sentLine([])).toBeNull();
+    expect(sentLine(undefined)).toBeNull();
   });
 
   it('cuts a long message', () => {

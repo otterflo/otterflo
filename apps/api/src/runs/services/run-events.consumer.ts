@@ -757,7 +757,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A helper its lead's stop or end stopped (contracts/agent-swarms.md, "Stopping").
         if (data.reason === 'lead_stopped' || data.reason === 'lead_ended') return { changes, data: { by, reason: data.reason } };
         // Its workspace was suspended (contracts/product-api.md, "Suspended workspaces").
-        return { changes, data: data.reason === 'workspace_suspended' ? { by, reason: 'workspace_suspended' } : { by } };
+        if (data.reason === 'workspace_suspended') return { changes, data: { by, reason: 'workspace_suspended' } };
+        // Another run carries it on (Finish in Otterflo cloud): the messages sent to it wait for that run.
+        return { changes, data: data.handoff === true ? { by, handoff: true } : { by } };
       }
       case 'run.finished': {
         await this.cancelApprovals(client, run.id);
