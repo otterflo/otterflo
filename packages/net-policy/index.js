@@ -106,9 +106,17 @@ export function isPrivateAddress(address) {
   return IPV6.some((entry) => inIpv6(groups, entry)) || !inIpv6(groups, IPV6_INTERNET);
 }
 
+/** A host name in lower case, without its final dots (`LOCALHOST.` is `localhost`). A loop, not a regular expression: one would take quadratic time on a name of many dots. */
+function bareName(host) {
+  const name = String(host).toLowerCase();
+  let end = name.length;
+  while (end > 0 && name[end - 1] === '.') end -= 1;
+  return name.slice(0, end);
+}
+
 /** Whether a host name is, or ends in, one of the endings only a private network's names have. */
 export function hasInternalEnding(name) {
-  const lower = String(name).toLowerCase().replace(/\.+$/, '');
+  const lower = bareName(name);
   return INTERNAL_NAME_ENDINGS.some((ending) => lower === ending || lower.endsWith(`.${ending}`));
 }
 
@@ -118,7 +126,7 @@ export function hasInternalEnding(name) {
  * dot. An IP address is no name: false.
  */
 export function isInternalName(host) {
-  const name = String(host).toLowerCase().replace(/\.+$/, '');
+  const name = bareName(host);
   if (!name || ipVersion(name) !== 0) return false;
   return !name.includes('.') || hasInternalEnding(name);
 }
