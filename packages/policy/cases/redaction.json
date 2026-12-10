@@ -1,0 +1,1137 @@
+{
+  "about": "A tool call's input as approval cards show and store it, and as the built-in agent sends its steps' input (packages/policy/README.md, \"Tool inputs\"). Every implementation reads these cases: packages/policy (__tests__/redaction.test.ts) for the API and the built-in agent, crates/otterflo-policy (src/redact.rs) for the runner and the Mac app, and the API's ingest of run events (apps/api/src/runs/lib/__tests__/run-event-data.spec.ts). Each output, redacted again, must come back unchanged. Change the rule in both languages, and these cases with it. `$` objects are generators (packages/policy/cases.js).",
+  "cases": [
+    {
+      "name": "a secret-named key's value is removed, at any depth, whatever it holds",
+      "input": {
+        "path": "/a.md",
+        "apiKey": "sk-1",
+        "nested": { "password": "p", "ok": 1 },
+        "headers": { "Authorization": "Bearer abc", "X-Api-Key": "k", "Cookie": ["a", "b"] },
+        "list": [{ "token": { "deep": true }, "name": "ok" }],
+        "client_secret": null
+      },
+      "output": {
+        "path": "/a.md",
+        "apiKey": "[removed]",
+        "nested": { "password": "[removed]", "ok": 1 },
+        "headers": { "Authorization": "[removed]", "X-Api-Key": "[removed]", "Cookie": "[removed]" },
+        "list": [{ "token": "[removed]", "name": "ok" }],
+        "client_secret": "[removed]"
+      }
+    },
+    {
+      "name": "a secret word anywhere in a key, in any case and any way of joining words",
+      "input": {
+        "PASSWORD": "v",
+        "passwd": "v",
+        "db_pass": "v",
+        "passphrase": "v",
+        "accessToken": "v",
+        "refresh_token": "v",
+        "x-api-key": "v",
+        "API_KEY": "v",
+        "apikey": "v",
+        "proxy-authorization": "v",
+        "set-cookie": "v",
+        "credentials": "v",
+        "privateKey": "v",
+        "private_key": "v",
+        "PRIVATE-KEY": "v",
+        "AWS_SECRET_ACCESS_KEY": "v",
+        "bearer": "v",
+        "Bearer_Token": "v",
+        "pass": "v",
+        "pass1": "v",
+        "PASS_2": "v",
+        "dbPass": "v",
+        "APIKey": "v",
+        "openaiApiKey": "v",
+        "OAuth2Token": "v",
+        "ID_TOKEN": "v",
+        "csrf-token": "v",
+        "clientSecrets": "v",
+        "pass_word": "v",
+        "Cookies": "v",
+        "user2Password": "v"
+      },
+      "output": {
+        "PASSWORD": "[removed]",
+        "passwd": "[removed]",
+        "db_pass": "[removed]",
+        "passphrase": "[removed]",
+        "accessToken": "[removed]",
+        "refresh_token": "[removed]",
+        "x-api-key": "[removed]",
+        "API_KEY": "[removed]",
+        "apikey": "[removed]",
+        "proxy-authorization": "[removed]",
+        "set-cookie": "[removed]",
+        "credentials": "[removed]",
+        "privateKey": "[removed]",
+        "private_key": "[removed]",
+        "PRIVATE-KEY": "[removed]",
+        "AWS_SECRET_ACCESS_KEY": "[removed]",
+        "bearer": "[removed]",
+        "Bearer_Token": "[removed]",
+        "pass": "[removed]",
+        "pass1": "[removed]",
+        "PASS_2": "[removed]",
+        "dbPass": "[removed]",
+        "APIKey": "[removed]",
+        "openaiApiKey": "[removed]",
+        "OAuth2Token": "[removed]",
+        "ID_TOKEN": "[removed]",
+        "csrf-token": "[removed]",
+        "clientSecrets": "[removed]",
+        "pass_word": "[removed]",
+        "Cookies": "[removed]",
+        "user2Password": "[removed]"
+      }
+    },
+    {
+      "name": "secret words joined to other words count",
+      "input": {
+        "accesstoken": "v",
+        "ACCESSTOKEN": "v",
+        "authtoken": "v",
+        "apitoken": "v",
+        "githubtoken": "v",
+        "dbpassword": "v",
+        "adminpassword": "v",
+        "newpassword": "v",
+        "mypassword123": "v",
+        "clientsecret": "v",
+        "secretkey": "v",
+        "appsecret": "v",
+        "setcookie": "v",
+        "userpass": "v"
+      },
+      "output": {
+        "accesstoken": "[removed]",
+        "ACCESSTOKEN": "[removed]",
+        "authtoken": "[removed]",
+        "apitoken": "[removed]",
+        "githubtoken": "[removed]",
+        "dbpassword": "[removed]",
+        "adminpassword": "[removed]",
+        "newpassword": "[removed]",
+        "mypassword123": "[removed]",
+        "clientsecret": "[removed]",
+        "secretkey": "[removed]",
+        "appsecret": "[removed]",
+        "setcookie": "[removed]",
+        "userpass": "[removed]"
+      }
+    },
+    {
+      "name": "plurals count",
+      "input": {
+        "tokens": "v",
+        "passwords": "v",
+        "apikeys": "v",
+        "api_keys": "v",
+        "apiKeys": "v",
+        "authTokens": "v",
+        "access_tokens": "v",
+        "privatekeys": "v"
+      },
+      "output": {
+        "tokens": "[removed]",
+        "passwords": "[removed]",
+        "apikeys": "[removed]",
+        "api_keys": "[removed]",
+        "apiKeys": "[removed]",
+        "authTokens": "[removed]",
+        "access_tokens": "[removed]",
+        "privatekeys": "[removed]"
+      }
+    },
+    {
+      "name": "ordinary words stay: pass inside a word, words ending in pass that name none, and words holding token or secret",
+      "input": {
+        "bypass": "x",
+        "compass": "x",
+        "encompass": "x",
+        "overpass": "x",
+        "underpass": "x",
+        "surpass": "x",
+        "trespass": "x",
+        "passage": "x",
+        "passenger": "x",
+        "passengers": "x",
+        "passive": "x",
+        "passport": "x",
+        "secretary": "x",
+        "secretariat": "x",
+        "tokenizer": "x",
+        "tokenize": "x",
+        "tokenized": "x",
+        "tokenization": "x",
+        "bypassPermissions": "x",
+        "bypassCache": "x",
+        "cookbook": "x",
+        "passed": "x",
+        "author": "x",
+        "monkey": "x",
+        "key": "x",
+        "api": "x",
+        "pas": "x",
+        "auth": "x",
+        "private": "x"
+      },
+      "output": {
+        "bypass": "x",
+        "compass": "x",
+        "encompass": "x",
+        "overpass": "x",
+        "underpass": "x",
+        "surpass": "x",
+        "trespass": "x",
+        "passage": "x",
+        "passenger": "x",
+        "passengers": "x",
+        "passive": "x",
+        "passport": "x",
+        "secretary": "x",
+        "secretariat": "x",
+        "tokenizer": "x",
+        "tokenize": "x",
+        "tokenized": "x",
+        "tokenization": "x",
+        "bypassPermissions": "x",
+        "bypassCache": "x",
+        "cookbook": "x",
+        "passed": "x",
+        "author": "x",
+        "monkey": "x",
+        "key": "x",
+        "api": "x",
+        "pas": "x",
+        "auth": "x",
+        "private": "x"
+      }
+    },
+    {
+      "name": "a key that reads as a number of tokens keeps a number or a boolean",
+      "input": {
+        "max_tokens": 4096,
+        "maxTokens": 4096,
+        "num_tokens": 3,
+        "token_count": 12,
+        "tokens_used": 9,
+        "tokenCount": 1,
+        "token_limit": 8,
+        "TOKEN_BUDGET": 2,
+        "stream_tokens": true,
+        "max_token": 4096,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "prompt_tokens": 6,
+        "completion_tokens": 7,
+        "cached_tokens": 1,
+        "reasoning_tokens": 2,
+        "tokens_remaining": 99,
+        "total_token_count": 20,
+        "tokens": true
+      },
+      "output": {
+        "max_tokens": 4096,
+        "maxTokens": 4096,
+        "num_tokens": 3,
+        "token_count": 12,
+        "tokens_used": 9,
+        "tokenCount": 1,
+        "token_limit": 8,
+        "TOKEN_BUDGET": 2,
+        "stream_tokens": true,
+        "max_token": 4096,
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "prompt_tokens": 6,
+        "completion_tokens": 7,
+        "cached_tokens": 1,
+        "reasoning_tokens": 2,
+        "tokens_remaining": 99,
+        "total_token_count": 20,
+        "tokens": true
+      }
+    },
+    {
+      "name": "a token key that counts nothing hides a number too: it may be a code",
+      "input": {
+        "verification_token": 482913,
+        "auth_token": 1,
+        "otp_token": 123456,
+        "token": 7,
+        "tokenId": 42,
+        "session_token": false
+      },
+      "output": {
+        "verification_token": "[removed]",
+        "auth_token": "[removed]",
+        "otp_token": "[removed]",
+        "token": "[removed]",
+        "tokenId": "[removed]",
+        "session_token": "[removed]"
+      }
+    },
+    {
+      "name": "the same keys holding text, or anything else, are hidden",
+      "input": {
+        "max_tokens": "4096",
+        "max_token": "sk-live-acme",
+        "usage_token": "acme-1",
+        "total_token": "acme-2",
+        "token_count": null,
+        "tokens_used": [
+          3
+        ]
+      },
+      "output": {
+        "max_tokens": "[removed]",
+        "max_token": "[removed]",
+        "usage_token": "[removed]",
+        "total_token": "[removed]",
+        "token_count": "[removed]",
+        "tokens_used": "[removed]"
+      }
+    },
+    {
+      "name": "a number under a key with another secret word is hidden",
+      "input": {
+        "password_length": 12,
+        "token_password": 3,
+        "secret_count": 1
+      },
+      "output": {
+        "password_length": "[removed]",
+        "token_password": "[removed]",
+        "secret_count": "[removed]"
+      }
+    },
+    {
+      "name": "keys fold first: fullwidth letters, a long s, accents and a dotted capital I are plain letters",
+      "input": {
+        "ＰＡＳＳＷＯＲＤ": "v",
+        "paſsword": "v",
+        "pásswörd": "v",
+        "CREDENTİAL": "v",
+        "TÓKEN": "v",
+        "ｂｅａｒｅｒ": "v"
+      },
+      "output": {
+        "ＰＡＳＳＷＯＲＤ": "[removed]",
+        "paſsword": "[removed]",
+        "pásswörd": "[removed]",
+        "CREDENTİAL": "[removed]",
+        "TÓKEN": "[removed]",
+        "ｂｅａｒｅｒ": "[removed]"
+      }
+    },
+    {
+      "name": "anything but letters and digits between the halves is no separation: dashes, colons, slashes, format characters",
+      "input": {
+        "api–key": "v",
+        "api:key": "v",
+        "api/key": "v",
+        "private‐key": "v",
+        "private:key": "v",
+        "api‎key": "v",
+        "api⁢key": "v",
+        "api‮key": "v",
+        "api⁦key": "v",
+        "pass‍word": "v",
+        "se·cret": "v",
+        "to|ken": "v",
+        "api key": "v"
+      },
+      "output": {
+        "api–key": "[removed]",
+        "api:key": "[removed]",
+        "api/key": "[removed]",
+        "private‐key": "[removed]",
+        "private:key": "[removed]",
+        "api‎key": "[removed]",
+        "api⁢key": "[removed]",
+        "api‮key": "[removed]",
+        "api⁦key": "[removed]",
+        "pass‍word": "[removed]",
+        "se·cret": "[removed]",
+        "to|ken": "[removed]",
+        "api key": "[removed]"
+      }
+    },
+    {
+      "name": "separators, soft hyphens and zero-width characters between letters are no separation",
+      "input": {
+        "pass­word": "v",
+        "to​ken": "v",
+        "se.cret": "v",
+        "api key": "v",
+        "cook⁠ie": "v",
+        "pa­ss": "v",
+        "p_a_s_s_w_o_r_d": "v"
+      },
+      "output": {
+        "pass­word": "[removed]",
+        "to​ken": "[removed]",
+        "se.cret": "[removed]",
+        "api key": "[removed]",
+        "cook⁠ie": "[removed]",
+        "pa­ss": "[removed]",
+        "p_a_s_s_w_o_r_d": "[removed]"
+      }
+    },
+    {
+      "name": "a key is read after its NUL is dropped",
+      "input": { "to\u0000ken": "abc", "pa\u0000th": "/a.md" },
+      "output": { "token": "[removed]", "path": "/a.md" }
+    },
+    {
+      "name": "keys are lowered with Unicode's rules: a Kelvin sign is a k, and a word read whole counts as one",
+      "input": { "api_\u212aey": "k", "to\u212aen": "t", "\u0422\u041e\u041a\u0415\u041d": "cyrillic" },
+      "output": { "api_\u212aey": "[removed]", "to\u212aen": "[removed]", "\u0422\u041e\u041a\u0415\u041d": "cyrillic" }
+    },
+    {
+      "name": "NUL is dropped from strings and keys, and lone surrogates become U+FFFD, without a flag",
+      "input": {
+        "k\u0000ey": "a\u0000b",
+        "wave": "👋",
+        "half": { "$utf16": [55357] },
+        "low": { "$utf16": [97, 56395] },
+        "joined": { "$utf16": [55357, 0, 56395] },
+        "keys": { "$entries": [[{ "$utf16": [107, 55296] }, 1]] }
+      },
+      "output": {
+        "key": "ab",
+        "wave": "👋",
+        "half": "\ufffd",
+        "low": "a\ufffd",
+        "joined": "\ufffd\ufffd",
+        "keys": { "k\ufffd": 1 }
+      }
+    },
+    {
+      "name": "two keys that become one keep the first in code point order, whatever order they came in, and the input is flagged",
+      "input": { "a\u0000": 2, "a": 1, "b\u0000c": 3, "\u0000bc": 4 },
+      "output": { "a": 1, "bc": 4, "inputTruncated": true }
+    },
+    {
+      "name": "numbers, booleans and null stay as they are",
+      "input": { "n": 1.5, "m": -0.25, "big": 4096, "neg": -7, "t": true, "f": false, "z": null, "list": [0, "", null] },
+      "output": { "n": 1.5, "m": -0.25, "big": 4096, "neg": -7, "t": true, "f": false, "z": null, "list": [0, "", null] }
+    },
+    {
+      "name": "input that isn't an object comes back as { value }",
+      "input": "just text",
+      "output": { "value": "just text" }
+    },
+    {
+      "name": "a list comes back as { value }",
+      "input": [1, { "password": "p" }],
+      "output": { "value": [1, { "password": "[removed]" }] }
+    },
+    {
+      "name": "a number comes back as { value }",
+      "input": 3,
+      "output": { "value": 3 }
+    },
+    {
+      "name": "no input is an empty object",
+      "input": null,
+      "output": {}
+    },
+    {
+      "name": "an input a harness cut keeps its flag",
+      "input": { "path": "/a.md", "inputTruncated": true },
+      "output": { "path": "/a.md", "inputTruncated": true }
+    },
+    {
+      "name": "any other inputTruncated is an ordinary key",
+      "input": { "a": 1, "inputTruncated": "yes" },
+      "output": { "a": 1, "inputTruncated": "yes" }
+    },
+    {
+      "name": "a false inputTruncated stays",
+      "input": { "a": 1, "inputTruncated": false },
+      "output": { "a": 1, "inputTruncated": false }
+    },
+    {
+      "name": "a list keeps 500 items",
+      "input": { "items": { "$range": 500 } },
+      "output": { "items": { "$range": 500 } }
+    },
+    {
+      "name": "a list of more keeps its first 500, flagged",
+      "input": { "items": { "$range": 600 } },
+      "output": { "items": { "$range": 500 }, "inputTruncated": true }
+    },
+    {
+      "name": "an object keeps 200 keys",
+      "input": { "$keys": ["a", 200, 1] },
+      "output": { "$keys": ["a", 200, 1] }
+    },
+    {
+      "name": "an object of more keeps the 200 first in code point order, flagged, whatever order they came in",
+      "input": { "$merge": [{ "zz": 2 }, { "$keys": ["a", 200, 1] }] },
+      "output": { "$merge": [{ "$keys": ["a", 200, 1] }, { "inputTruncated": true }] }
+    },
+    {
+      "name": "code point order puts U+E000 before an emoji, which UTF-16 order would not",
+      "input": { "$merge": [{ "😀": "emoji", "\ue000": "private use" }, { "$keys": ["a", 199, 1] }] },
+      "output": { "$merge": [{ "\ue000": "private use" }, { "$keys": ["a", 199, 1] }, { "inputTruncated": true }] }
+    },
+    {
+      "name": "objects 32 deep stay",
+      "input": { "$nest": [32, "a", "leaf"] },
+      "output": { "$nest": [32, "a", "leaf"] }
+    },
+    {
+      "name": "an object at depth 32 becomes …, flagged",
+      "input": { "$nest": [33, "a", "leaf"] },
+      "output": { "$merge": [{ "$nest": [32, "a", "…"] }, { "inputTruncated": true }] }
+    },
+    {
+      "name": "lists count as deep as objects",
+      "input": { "l": { "$nestList": [32, 1] } },
+      "output": { "l": { "$nestList": [31, "…"] }, "inputTruncated": true }
+    },
+    {
+      "name": "input that isn't an object counts its depth from its { value }",
+      "input": { "$nestList": [32, 1] },
+      "output": { "value": { "$nestList": [31, "…"] }, "inputTruncated": true }
+    },
+    {
+      "name": "a filter of nested and/or groups stays whole, so its card can be allowed",
+      "input": { "filter": { "and": [{ "or": [{ "and": [{ "or": [{ "and": [{ "state": { "name": { "eq": "Todo" } } }, { "assignee": { "isMe": { "eq": true } } }] }] }] }] }] } },
+      "output": { "filter": { "and": [{ "or": [{ "and": [{ "or": [{ "and": [{ "state": { "name": { "eq": "Todo" } } }, { "assignee": { "isMe": { "eq": true } } }] }] }] }] }] } }
+    },
+    {
+      "name": "up to 64 KiB of JSON is kept whole",
+      "input": { "content": { "$repeat": ["y", 65522] } },
+      "output": { "content": { "$repeat": ["y", 65522] } }
+    },
+    {
+      "name": "one byte more and the string is cut to the longest that fits with the flag",
+      "input": { "content": { "$repeat": ["y", 65523] } },
+      "output": { "content": { "$concat": [{ "$repeat": ["y", 65497] }, "…"] }, "inputTruncated": true }
+    },
+    {
+      "name": "every long string is cut to the same length, and short ones stay",
+      "input": { "a": { "$repeat": ["x", 40000] }, "b": { "$repeat": ["z", 40000] }, "short": "keep" },
+      "output": {
+        "a": { "$concat": [{ "$repeat": ["x", 32739] }, "…"] },
+        "b": { "$concat": [{ "$repeat": ["z", 32739] }, "…"] },
+        "short": "keep",
+        "inputTruncated": true
+      }
+    },
+    {
+      "name": "length is counted in characters and size in UTF-8 bytes: an emoji is one character of four bytes, never cut in half",
+      "input": { "content": { "$repeat": ["👋", 50000] } },
+      "output": { "content": { "$concat": [{ "$repeat": ["👋", 16374] }, "…"] }, "inputTruncated": true }
+    },
+    {
+      "name": "size counts JSON's escapes: a line break is two bytes",
+      "input": { "path": "/General/big.md", "content": { "$repeat": ["line of text\n", 20000] } },
+      "output": {
+        "path": "/General/big.md",
+        "content": { "$concat": [{ "$repeat": ["line of text\n", 4676] }, "line of …"] },
+        "inputTruncated": true
+      }
+    },
+    {
+      "name": "a harness's cut and this one's are one flag",
+      "input": { "inputTruncated": true, "content": { "$repeat": ["y", 70000] } },
+      "output": { "content": { "$concat": [{ "$repeat": ["y", 65497] }, "…"] }, "inputTruncated": true }
+    },
+    {
+      "name": "an input that can't fit even with every string at one character is a note",
+      "input": { "rows": { "$fill": [500, { "$keys": ["key", 200, 7] }] } },
+      "output": { "note": "The input was too large to show.", "inputTruncated": true }
+    },
+    {
+      "name": "the input's own file as base64, when it is text, shows as content",
+      "input": { "path": "/Marketing/notes.md", "contentBase64": { "$base64": "# Launch notes\n\nShip on Friday.\n" } },
+      "output": { "path": "/Marketing/notes.md", "content": "# Launch notes\n\nShip on Friday.\n" }
+    },
+    {
+      "name": "base64 may hold spaces and line breaks",
+      "input": { "contentBase64": "IyBO\nb3Rl cwo=" },
+      "output": { "content": "# Notes\n" }
+    },
+    {
+      "name": "an empty file is text",
+      "input": { "path": "/a.txt", "contentBase64": "" },
+      "output": { "path": "/a.txt", "content": "" }
+    },
+    {
+      "name": "text too long to show whole is cut as text is, flagged",
+      "input": { "path": "/Marketing/plan.md", "contentBase64": { "$base64": { "$repeat": ["Plan line.\n", 20000] } } },
+      "output": {
+        "path": "/Marketing/plan.md",
+        "content": { "$concat": [{ "$repeat": ["Plan line.\n", 5455] }, "Plan line…"] },
+        "inputTruncated": true
+      }
+    },
+    {
+      "name": "a file that isn't text shows by its name, size, type and a short hash",
+      "input": {
+        "path": "/General/reports/chart.png",
+        "contentBase64": { "$base64": { "$bytes": [["89504e470d0a1a0a", 1], ["01", 1572864]] } },
+        "baseVersion": 2
+      },
+      "output": {
+        "path": "/General/reports/chart.png",
+        "contentBase64": "[a binary file: chart.png, 1.5 MB, image/png, sha256 ee2ae776521b]",
+        "baseVersion": 2
+      }
+    },
+    {
+      "name": "a JPEG, by its first bytes",
+      "input": { "path": "photos/team.jpg", "contentBase64": { "$base64": { "$bytes": [["ffd8ffe0", 1], ["00", 2048]] } } },
+      "output": { "path": "photos/team.jpg", "contentBase64": "[a binary file: team.jpg, 2 KB, image/jpeg, sha256 331c48c8e732]" }
+    },
+    {
+      "name": "GIFs of both kinds",
+      "input": {
+        "files": "two",
+        "path": "/a/",
+        "contentBase64": { "$base64": { "$bytes": [["474946383761", 1], ["00", 10]] } }
+      },
+      "output": { "files": "two", "path": "/a/", "contentBase64": "[a binary file: a, 1 KB, image/gif, sha256 114a59591ce2]" }
+    },
+    {
+      "name": "a GIF89a",
+      "input": { "path": "b.gif", "contentBase64": { "$base64": { "$bytes": [["474946383961", 1], ["00", 10]] } } },
+      "output": { "path": "b.gif", "contentBase64": "[a binary file: b.gif, 1 KB, image/gif, sha256 866bb3b6ef3f]" }
+    },
+    {
+      "name": "a WebP is RIFF with WEBP at its eighth byte",
+      "input": { "path": "c.webp", "contentBase64": { "$base64": { "$bytes": [["52494646", 1], ["00000000", 1], ["5745425056503820", 1]] } } },
+      "output": { "path": "c.webp", "contentBase64": "[a binary file: c.webp, 1 KB, image/webp, sha256 4d4595a822e3]" }
+    },
+    {
+      "name": "RIFF of another kind is no image",
+      "input": { "path": "d.wav", "contentBase64": { "$base64": { "$bytes": [["52494646", 1], ["00000000", 1], ["57415645", 1]] } } },
+      "output": { "path": "d.wav", "contentBase64": "[a binary file: d.wav, 1 KB, application/octet-stream, sha256 56ddf20bae94]" }
+    },
+    {
+      "name": "a PDF and a zip, by their first bytes",
+      "input": {
+        "pdf": { "path": "e.pdf", "x": 1 },
+        "path": "f.zip",
+        "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } }
+      },
+      "output": {
+        "pdf": { "path": "e.pdf", "x": 1 },
+        "path": "f.zip",
+        "contentBase64": "[a binary file: f.zip, 1 KB, application/zip, sha256 2375edb45669]"
+      }
+    },
+    {
+      "name": "a PDF",
+      "input": { "path": "/g.pdf", "contentBase64": { "$base64": { "$bytes": [["255044462d312e370a", 1], ["ff", 100]] } } },
+      "output": { "path": "/g.pdf", "contentBase64": "[a binary file: g.pdf, 1 KB, application/pdf, sha256 05538485f269]" }
+    },
+    {
+      "name": "the start of a PNG signature alone is no PNG",
+      "input": { "contentBase64": { "$base64": { "$bytes": [["89504e47", 1]] } } },
+      "output": { "contentBase64": "[a binary file: 1 KB, application/octet-stream, sha256 0f4636c78f65]" }
+    },
+    {
+      "name": "without a path, or with one that names nothing, the summary has no name",
+      "input": { "path": 7, "contentBase64": { "$base64": { "$bytes": [["00ff", 1]] } } },
+      "output": { "path": 7, "contentBase64": "[a binary file: 1 KB, application/octet-stream, sha256 06eb7d6a69ee]" }
+    },
+    {
+      "name": "a path of / names nothing",
+      "input": { "path": "/", "contentBase64": { "$base64": { "$bytes": [["00ff", 1]] } } },
+      "output": { "path": "/", "contentBase64": "[a binary file: 1 KB, application/octet-stream, sha256 06eb7d6a69ee]" }
+    },
+    {
+      "name": "bytes that aren't UTF-8 aren't text",
+      "input": { "path": "h.bin", "contentBase64": { "$base64": { "$bytes": [["c328", 1]] } } },
+      "output": { "path": "h.bin", "contentBase64": "[a binary file: h.bin, 1 KB, application/octet-stream, sha256 eddf68639913]" }
+    },
+    {
+      "name": "UTF-8 with NUL isn't text",
+      "input": { "path": "i.txt", "contentBase64": { "$base64": { "$bytes": [["610062", 1]] } } },
+      "output": { "path": "i.txt", "contentBase64": "[a binary file: i.txt, 1 KB, application/octet-stream, sha256 59b271ae1bbc]" }
+    },
+    {
+      "name": "an input with content of its own keeps it, and its file shows as its letters, never in content's place",
+      "input": { "content": "visible", "contentBase64": "aGlkZGVuPw==" },
+      "output": { "content": "visible", "contentBase64": "aGlkZGVuPw==" }
+    },
+    {
+      "name": "a file that isn't standard base64 is text",
+      "input": { "contentBase64": "not base64!" },
+      "output": { "contentBase64": "not base64!" }
+    },
+    {
+      "name": "URL-safe letters aren't standard base64",
+      "input": { "contentBase64": "c2stYW50LWFwaTAzLT4_Pj8" },
+      "output": { "contentBase64": "c2stYW50LWFwaTAzLT4_Pj8" }
+    },
+    {
+      "name": "= only at the end, at most two",
+      "input": { "a": { "contentBase64": "AA=A" }, "b": { "contentBase64": "A===" }, "c": { "contentBase64": "AAA" } },
+      "output": { "a": { "contentBase64": "AA=A" }, "b": { "contentBase64": "A===" }, "c": { "contentBase64": "AAA" } }
+    },
+    {
+      "name": "a file deeper than the input's own shows by its size, text or not, and is never cut",
+      "input": {
+        "files": [
+          { "name": "a.png", "contentBase64": { "$base64": { "$bytes": [["00", 3145728]] } } },
+          { "name": "b.md", "contentBase64": { "$base64": "# B\n" } }
+        ]
+      },
+      "output": {
+        "files": [
+          { "name": "a.png", "contentBase64": "[a binary file of 3.0 MB]" },
+          { "name": "b.md", "contentBase64": "[a binary file of 1 KB]" }
+        ]
+      }
+    },
+    {
+      "name": "sizes: KB round half up, at least 1",
+      "input": {
+        "a": { "contentBase64": "" },
+        "b": { "contentBase64": { "$concat": [{ "$repeat": ["AAAA", 170] }, "AA=="] } },
+        "c": { "contentBase64": { "$repeat": ["AAAA", 171] } },
+        "d": { "contentBase64": { "$concat": [{ "$repeat": ["AAAA", 511] }, "AAA="] } },
+        "e": { "contentBase64": { "$repeat": ["AAAA", 512] } }
+      },
+      "output": {
+        "a": { "contentBase64": "[a binary file of 1 KB]" },
+        "b": { "contentBase64": "[a binary file of 1 KB]" },
+        "c": { "contentBase64": "[a binary file of 1 KB]" },
+        "d": { "contentBase64": "[a binary file of 1 KB]" },
+        "e": { "contentBase64": "[a binary file of 2 KB]" }
+      }
+    },
+    {
+      "name": "sizes: up to a MiB in KB, then MB with one decimal, halves up",
+      "input": {
+        "a": { "contentBase64": { "$repeat": ["AAAA", 349525] } },
+        "b": { "contentBase64": { "$concat": [{ "$repeat": ["AAAA", 349525] }, "AA=="] } },
+        "c": { "contentBase64": { "$concat": [{ "$repeat": ["AAAA", 367001] }, "AA=="] } },
+        "d": { "contentBase64": { "$concat": [{ "$repeat": ["AAAA", 367001] }, "AAA="] } }
+      },
+      "output": {
+        "a": { "contentBase64": "[a binary file of 1024 KB]" },
+        "b": { "contentBase64": "[a binary file of 1.0 MB]" },
+        "c": { "contentBase64": "[a binary file of 1.0 MB]" },
+        "d": { "contentBase64": "[a binary file of 1.1 MB]" }
+      }
+    },
+    {
+      "name": "sizes: from 10 MiB whole MB, a half going up where Rust's own rounding would go to even",
+      "input": {
+        "a": { "contentBase64": { "$concat": [{ "$repeat": ["AAAA", 3495253] }, "AA=="] } },
+        "b": { "contentBase64": { "$repeat": ["AAAA", 3670016] } }
+      },
+      "output": {
+        "a": { "contentBase64": "[a binary file of 10 MB]" },
+        "b": { "contentBase64": "[a binary file of 11 MB]" }
+      }
+    },
+    {
+      "name": "a secret-named key wins over a file",
+      "input": { "files": [{ "token": { "$base64": "x" }, "contentBase64": "not base64!" }] },
+      "output": { "files": [{ "token": "[removed]", "contentBase64": "not base64!" }] }
+    },
+    {
+      "name": "a zip named as a Word, Excel or PowerPoint file is that",
+      "input": {
+        "a": { "path": "/Finance/Q4.XLSX", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+        "path": "/Finance/update.docx",
+        "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } }
+      },
+      "output": {
+        "a": { "path": "/Finance/Q4.XLSX", "contentBase64": "[a binary file of 1 KB]" },
+        "path": "/Finance/update.docx",
+        "contentBase64": "[a binary file: update.docx, 1 KB, application/vnd.openxmlformats-officedocument.wordprocessingml.document, sha256 2375edb45669]"
+      }
+    },
+    {
+      "name": "a PowerPoint or Excel file by its name, and anything else zipped stays a zip",
+      "input": { "files": "deck", "path": "deck.pptx", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+      "output": { "files": "deck", "path": "deck.pptx", "contentBase64": "[a binary file: deck.pptx, 1 KB, application/vnd.openxmlformats-officedocument.presentationml.presentation, sha256 2375edb45669]" }
+    },
+    {
+      "name": "an Excel file by its name",
+      "input": { "path": "q4.xlsx", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+      "output": { "path": "q4.xlsx", "contentBase64": "[a binary file: q4.xlsx, 1 KB, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, sha256 2375edb45669]" }
+    },
+    {
+      "name": "a zip of another name stays a zip",
+      "input": { "path": "notes.docx.bak", "contentBase64": { "$base64": { "$bytes": [["504b0304", 1], ["00ff", 600]] } } },
+      "output": { "path": "notes.docx.bak", "contentBase64": "[a binary file: notes.docx.bak, 1 KB, application/zip, sha256 2375edb45669]" }
+    },
+    {
+      "name": "NUL in base64 is read as a space, so a file reads the same before and after NUL is dropped",
+      "input": { "contentBase64": "aGVs\u0000bG8=", "deeper": { "contentBase64": "aGVs\u0000bG8=" } },
+      "output": { "content": "hello", "deeper": { "contentBase64": "[a binary file of 1 KB]" } }
+    },
+    {
+      "name": "keys are made safe before the file is read: a content key with NUL is the input's own content",
+      "input": { "content\u0000": "mine", "contentBase64": "aGlkZGVuPw==" },
+      "output": { "content": "mine", "contentBase64": "aGlkZGVuPw==" }
+    },
+    {
+      "name": "a contentBase64 key with NUL is the input's own file, and a path with NUL names it",
+      "input": { "pa\u0000th": "/r/c.bin", "content\u0000Base64": { "$base64": { "$bytes": [["00ff", 1]] } } },
+      "output": { "path": "/r/c.bin", "contentBase64": "[a binary file: c.bin, 1 KB, application/octet-stream, sha256 06eb7d6a69ee]" }
+    },
+    {
+      "name": "an inputTruncated with NUL in its key is the flag",
+      "input": { "input\u0000Truncated": true, "a": 1 },
+      "output": { "a": 1, "inputTruncated": true }
+    },
+    {
+      "name": "numbers are measured as JavaScript writes them, which the API measures with",
+      "input": { "a": 1e20, "b": 100.0, "c": 1e21, "d": 1.5e-7, "e": 0.000001, "f": -2.5, "s": { "$repeat": ["z", 65500] } },
+      "output": { "a": 1e20, "b": 100.0, "c": 1e21, "d": 1.5e-7, "e": 0.000001, "f": -2.5, "s": { "$concat": [{ "$repeat": ["z", 65426] }, "\u2026"] }, "inputTruncated": true }
+    },
+    {
+      "name": "a key longer than 4,096 characters is hidden unread, whatever it holds",
+      "input": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "a",
+                4097
+              ]
+            },
+            1
+          ],
+          [
+            {
+              "$repeat": [
+                "b",
+                4096
+              ]
+            },
+            2
+          ]
+        ]
+      },
+      "output": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "a",
+                4097
+              ]
+            },
+            "[removed]"
+          ],
+          [
+            {
+              "$repeat": [
+                "b",
+                4096
+              ]
+            },
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "so is one that folds to more than 4,096: a ligature that comes apart",
+      "input": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                300
+              ]
+            },
+            1
+          ],
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                200
+              ]
+            },
+            2
+          ]
+        ]
+      },
+      "output": {
+        "$entries": [
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                300
+              ]
+            },
+            "[removed]"
+          ],
+          [
+            {
+              "$repeat": [
+                "ﷺ",
+                200
+              ]
+            },
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "pass is read across the whole key, as are secret words",
+      "input": {
+        "$entries": [
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_pass"
+              ]
+            },
+            "v"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_password"
+              ]
+            },
+            "v"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    3000
+                  ]
+                },
+                "Pass"
+              ]
+            },
+            "v"
+          ]
+        ]
+      },
+      "output": {
+        "$entries": [
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_pass"
+              ]
+            },
+            "[removed]"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    300
+                  ]
+                },
+                "_password"
+              ]
+            },
+            "[removed]"
+          ],
+          [
+            {
+              "$concat": [
+                {
+                  "$repeat": [
+                    "x",
+                    3000
+                  ]
+                },
+                "Pass"
+              ]
+            },
+            "[removed]"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "whole numbers past 2^53 are measured as JavaScript reads them",
+      "input": {
+        "a": 9999999999999999999,
+        "b": -9999999999999999999,
+        "c": 123456789012345680000,
+        "s": {
+          "$repeat": [
+            "z",
+            65500
+          ]
+        }
+      },
+      "output": {
+        "a": 9999999999999999999,
+        "b": -9999999999999999999,
+        "c": 123456789012345680000,
+        "s": {
+          "$concat": [
+            {
+              "$repeat": [
+                "z",
+                65426
+              ]
+            },
+            "…"
+          ]
+        },
+        "inputTruncated": true
+      }
+    },
+    {
+      "name": "a key named __proto__ is an ordinary key",
+      "input": { "__proto__": { "password": "p" }, "b": 2 },
+      "output": { "__proto__": { "password": "[removed]" }, "b": 2 }
+    }
+  ],
+  "budgets": [
+    {
+      "name": "a key read while the budget lasts is judged; the next, once it is spent, is hidden unread",
+      "budget": 10,
+      "keys": [
+        [
+          "abc",
+          "v"
+        ],
+        [
+          "defgh",
+          "v"
+        ],
+        [
+          "ij",
+          "v"
+        ],
+        [
+          "k",
+          "v"
+        ]
+      ],
+      "hidden": [
+        false,
+        false,
+        false,
+        true
+      ]
+    },
+    {
+      "name": "a key that runs the budget out midway is hidden unread",
+      "budget": 4,
+      "keys": [
+        [
+          "abc",
+          "v"
+        ],
+        [
+          "de",
+          "v"
+        ]
+      ],
+      "hidden": [
+        false,
+        true
+      ]
+    },
+    {
+      "name": "what folding makes is what counts: one ligature is 18 characters",
+      "budget": 40,
+      "keys": [
+        [
+          "ﷺ",
+          "v"
+        ],
+        [
+          "ﷺﷺ",
+          "v"
+        ]
+      ],
+      "hidden": [
+        false,
+        true
+      ]
+    },
+    {
+      "name": "a key named a secret spends the budget too",
+      "budget": 12,
+      "keys": [
+        [
+          "password",
+          "v"
+        ],
+        [
+          "name",
+          "v"
+        ],
+        [
+          "x",
+          "v"
+        ]
+      ],
+      "hidden": [
+        true,
+        false,
+        true
+      ]
+    },
+    {
+      "name": "a key longer than 4,096 characters spends nothing: it is hidden before it is read",
+      "budget": 3,
+      "keys": [
+        [
+          {
+            "$repeat": [
+              "a",
+              4097
+            ]
+          },
+          "v"
+        ],
+        [
+          "abc",
+          "v"
+        ]
+      ],
+      "hidden": [
+        true,
+        false
+      ]
+    }
+  ]
+}
