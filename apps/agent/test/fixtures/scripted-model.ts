@@ -97,15 +97,17 @@ export async function startScriptedModel(host = '127.0.0.1'): Promise<ScriptedMo
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, any>;
-    calls.push({ path: req.url ?? '', headers: req.headers, body });
+    // The path without its query (Anthropic's client asks for `?beta=true`), as the proxy routes it.
+    const path = (req.url ?? '').split('?')[0]!;
+    calls.push({ path, headers: req.headers, body });
     const token = req.headers['x-api-key'] ?? String(req.headers.authorization ?? '').replace(/^Bearer /, '');
-    const anthropic = req.url === '/v1/messages';
+    const anthropic = path === '/v1/messages';
     const error = (status: number, message: string) =>
       res
         .writeHead(status, { 'content-type': 'application/json' })
         .end(JSON.stringify(anthropic ? { type: 'error', error: { type: 'permission_error', message } } : { error: { type: 'invalid_request_error', message } }));
     if (token !== PROXY_TOKEN) return error(401, 'The token is not a run token.');
-    if (req.url !== '/v1/chat/completions' && !anthropic) return error(404, `No route for ${req.url}.`);
+    if (path !== '/v1/chat/completions' && !anthropic) return error(404, `No route for ${path}.`);
     const turn = turns.shift() ?? { text: 'Done.' };
     if ('status' in turn) return error(turn.status, turn.message);
     if ('hang' in turn) {

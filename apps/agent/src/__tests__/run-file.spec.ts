@@ -31,6 +31,10 @@ describe('the run file', () => {
       workspaceMap: null,
       // Neither a lead nor a helper.
       swarm: null,
+      // A run file from before effort, Auto and the sandbox: the old agent, MCP tools only.
+      effort: null,
+      routing: null,
+      sandbox: null,
     });
     expect(parseRunFile({ ...base, maxSteps: 7 }).maxSteps).toBe(7);
     expect(parseRunFile({ ...base, model: { ...base.model, images: true } }).model.images).toBe(true);
@@ -41,6 +45,18 @@ describe('the run file', () => {
     expect(parseRunFile({ ...base, guide: '  ' }).guide).toBeNull();
     expect(parseRunFile({ ...base, guide: { workspace: 'Cite sources.' } }).guide).toBeNull();
     expect(parseRunFile({ ...base, mcpToolTimeoutMs: undefined }).mcpToolTimeoutMs).toBe(360_000);
+  });
+
+  it('reads effort, routing and the sandbox, leaving out what it cannot use', () => {
+    expect(parseRunFile({ ...base, effort: 'xhigh' }).effort).toBe('xhigh');
+    expect(parseRunFile({ ...base, effort: 'ultra' }).effort).toBe('ultra');
+    expect(parseRunFile({ ...base, effort: 'turbo' }).effort).toBeNull();
+    expect(parseRunFile({ ...base, routing: { classes: ['quick'], table: {} } }).routing).toEqual({ classes: ['quick'], table: {} });
+    expect(parseRunFile({ ...base, routing: null }).routing).toBeNull();
+    expect(parseRunFile({ ...base, sandbox: { workspace: '/workspace/', scratch: '/home/agent/scratch' } }).sandbox).toEqual({ workspace: '/workspace', scratch: '/home/agent/scratch' });
+    for (const sandbox of [{ workspace: '/workspace' }, { workspace: 'workspace', scratch: '/tmp' }, { workspace: '/workspace/../etc', scratch: '/tmp' }, 'yes']) {
+      expect(parseRunFile({ ...base, sandbox }).sandbox).toBeNull();
+    }
   });
 
   it("reads a lead's and a helper's part (contracts/agent-swarms.md, \"Runner protocol\")", () => {

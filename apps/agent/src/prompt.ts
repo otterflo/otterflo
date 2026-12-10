@@ -1,6 +1,6 @@
 // The built-in agent's prompt: its system prompt, and the run's messages. The runner passes only
 // the data (the run file).
-import type { RunFile } from './run-file.js';
+import type { RunFile, RunSandbox } from './run-file.js';
 
 /** The MCP tool a run with posts talks to people with (contracts/agent-runs.md, "Posts and the session"). */
 export const POST_TOOL = 'post_message';
@@ -25,6 +25,8 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     ...swarmLines(file),
     ...(file.run.kind === 'fix' ? [] : [LINK_LINE]),
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
+    ...(file.run.kind === 'fix' ? [] : [CHECKLIST_LINE, toolSearchLine(!!file.sandbox)]),
+    ...(file.sandbox ? [sandboxSection(file.sandbox, file.model.images)] : []),
     `Today is ${now.toISOString().slice(0, 10)}.`,
     ...(file.guide ? [guideSection(file)] : []),
     ...(file.workspaceMap ? [mapSection(file.workspaceMap)] : []),
@@ -102,6 +104,35 @@ function swarmLines(file: RunFile): string[] {
   return lines;
 }
 
+/** The live checklist (contracts/builtin-agent.md, "Checklist"), and a plan someone approved. */
+export const CHECKLIST_LINE =
+  "For work with three or more steps, keep a checklist with update_checklist and update it as you go: an item in progress when you start it, done when it's done. When propose_plan's result says your plan was approved, make its steps your checklist.";
+
+/** Tools that aren't declared until the agent looks for them (contracts/builtin-agent.md, "Tool search"). */
+export function toolSearchLine(sandbox: boolean): string {
+  return `More workspace tools exist than the ones you see: designs, pull requests, routines, plugins, helpers, skills and memory. Find them with tool_search${sandbox ? ', or with searchTools() in a codemode script' : ''}.`;
+}
+
+/**
+ * How the agent works in its sandbox, as Claude Code does in a repository: scripts and data in
+ * scratch, finished files for people in the workspace, checked before it says it's done
+ * (contracts/builtin-agent.md, "The prompt").
+ */
+export function sandboxSection(sandbox: RunSandbox, seesImages: boolean): string {
+  return [
+    `You have a computer: a Linux sandbox with bash, read, edit, write, grep, find and ls. Your working folder is ${sandbox.workspace}: it holds this run's workspace files, and what you save there is saved to the workspace for people to see.`,
+    `Put throwaway scripts, downloads and intermediate data in ${sandbox.scratch}, never in the workspace. Only finished results meant for people go in ${sandbox.workspace}.`,
+    'Start a long-running command (a dev server, a long build) with bash and background: true, check on it with command_output, and stop it with stop_command. Background commands end with your run.',
+    'For data work, write and run code: Python 3 with pandas, numpy and matplotlib, or Node. Install anything else with pip, uv or npm if you need it.',
+    'Deliver finished files, not instructions: charts as PNG or SVG, spreadsheets as .xlsx (openpyxl or xlsxwriter), documents as .docx (python-docx) and decks as .pptx (python-pptx). Give them clear names.',
+    ...(seesImages
+      ? ['Before you say a chart or an image is done, open it with read and look at it: fix overlapping labels, cut-off text, empty plots and wrong numbers, then check again.']
+      : ['Before you say a file is done, check it with a script: open it again and test what it holds.']),
+    'Use codemode for bulk work with the workspace\'s tools and for big results: a script can call many tools at once, save what they return to a file in scratch, and return only a short summary.',
+    "To change an existing workspace document, use the workspace's tools (read_file, then write_file with baseVersion), so nobody's change is lost.",
+  ].join(' ');
+}
+
 /**
  * Linking what the agent mentions (the MCP server's instructions say the same): the tools give each
  * item a `url`, and the chat shows a link to one as a card. A fix run talks to nobody, so it has none.
@@ -138,41 +169,17 @@ function postsLine(file: RunFile, canPost: boolean): string {
   ].join(' ');
 }
 
-export type UserPart = { type: 'text'; text: string } | { type: 'image'; image: string; mediaType: string };
-export type ModelMessage = { role: 'user'; content: string | UserPart[] } | { role: 'assistant'; content: string };
-
 /**
- * The run's messages for the model: the chat so far (a woken lead's earlier turns included), the
- * session's own earlier turns, then the prompt (contracts/builtin-agent.md, "session/prompt").
+ * A person's message as the model reads it: another person's carries their name, so the agent can
+ * tell them apart from the person it works for (`history`, and messages sent while it works).
  */
-export function messagesFor(file: RunFile, text: string, images: readonly PromptImage[] = [], turns: readonly ModelMessage[] = []): ModelMessage[] {
-  const history = [
-    ...file.history.map((message): ModelMessage => {
-      if (message.role === 'assistant') return { role: 'assistant', content: message.content };
-      // Name other people, so the agent can tell them apart from the person it works for.
-      return { role: 'user', content: message.name && message.name !== file.person.name ? `${message.name}: ${message.content}` : message.content };
-    }),
-    ...turns,
-  ];
-  // The attached images go after the person's words, as image content (contracts/builtin-agent.md, "session/prompt").
-  if (!images.length) return [...history, { role: 'user', content: text }];
-  return [
-    ...history,
-    { role: 'user', content: [{ type: 'text', text }, ...images.map((image) => ({ type: 'image' as const, image: image.data, mediaType: image.mimeType }))] },
-  ];
+export function personText(file: RunFile, name: string | null | undefined, text: string): string {
+  return name && name !== file.person.name ? `${name}: ${text}` : text;
 }
 
-/** The most of one earlier turn a session keeps for its later prompts. */
-export const TURN_CHARS = 8_000;
-
-/**
- * One of the session's prompts, as its later prompts see it: the prompt as `user`, then what the
- * agent said, with the titles of its steps, as `assistant` (as a woken lead's history has them).
- */
-export function turnMessages(prompt: string, said: string, steps: readonly string[]): ModelMessage[] {
-  const cut = (value: string) => (value.length > TURN_CHARS ? `${value.slice(0, TURN_CHARS - 1)}…` : value);
-  const answer = [said.trim(), steps.length ? `Steps: ${steps.slice(-30).join(', ')}` : ''].filter(Boolean).join('\n\n');
-  return [{ role: 'user', content: cut(prompt) }, ...(answer ? [{ role: 'assistant' as const, content: cut(answer) }] : [])];
+/** The chat so far, from the run file, a woken lead's earlier turns included (contracts/builtin-agent.md, "Run file"). */
+export function historyOf(file: RunFile): Array<{ role: 'user' | 'assistant'; text: string }> {
+  return file.history.map((message) => ({ role: message.role, text: message.role === 'user' ? personText(file, message.name, message.content) : message.content }));
 }
 
 /** An ACP image block the agent passes on: base64 data and its type. */

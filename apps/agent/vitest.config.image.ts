@@ -7,6 +7,6 @@ export default defineConfig({
     include: ['test/**/*.test.ts'],
     testTimeout: 60_000,
     hookTimeout: 60_000,
-    env: { MASTRA_TELEMETRY_DISABLED: '1' },
+    env: { PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' },
   },
 });

@@ -73,6 +73,28 @@ export interface RunFile {
   workspaceMap: string | null;
   /** A lead's or a helper's part, or null: a run that neither leads nor helps. */
   swarm: SwarmPart | null;
+  /** How hard the model works, or null when the run file doesn't say (an API from before effort). */
+  effort: Effort | null;
+  /**
+   * Auto's routing table, as the API sent it, or null: the run uses `model` (contracts/builtin-agent.md,
+   * "Run file"). The router (./routing) reads it; this file only keeps it.
+   */
+  routing: Record<string, unknown> | null;
+  /** The run's sandbox, or null: a runner from before it, and the agent has only the workspace's tools. */
+  sandbox: RunSandbox | null;
+}
+
+/** How hard the run's model works (contracts/builtin-agent.md, "Run file"). */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+/**
+ * The run's sandbox, as the runner made it (contracts/builtin-agent.md, "Run file"): the workspace
+ * view the agent works in, and a scratch folder of its own for throwaway scripts and data.
+ */
+export interface RunSandbox {
+  workspace: string;
+  scratch: string;
 }
 
 /** A run file that can't be used; its message says why, plainly. */
@@ -81,6 +103,21 @@ export class RunFileError extends Error {}
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value : null);
+
+/** An absolute sandbox path without `..`, or null. */
+const sandboxPath = (value: unknown): string | null => {
+  const path = text(value);
+  if (!path || !path.startsWith('/') || /[\0\n\r]/.test(path) || path.split('/').includes('..')) return null;
+  return path.length > 1 ? path.replace(/\/+$/, '') : path;
+};
+
+/** The run file's `sandbox`, or null when it has none it can use. */
+function sandboxOf(value: unknown): RunSandbox | null {
+  const sandbox = object(value);
+  const workspace = sandboxPath(sandbox?.workspace);
+  const scratch = sandboxPath(sandbox?.scratch);
+  return workspace && scratch ? { workspace, scratch } : null;
+}
 
 const paths = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((path): path is string => typeof path === 'string' && path.startsWith('/')) : [];
@@ -170,5 +207,8 @@ export function parseRunFile(parsed: unknown): RunFile {
     guide: text(file.guide),
     workspaceMap: text(file.workspaceMap),
     swarm: swarmOf(file.swarm),
+    effort: EFFORTS.includes(file.effort as Effort) ? (file.effort as Effort) : null,
+    routing: object(file.routing),
+    sandbox: sandboxOf(file.sandbox),
   };
 }

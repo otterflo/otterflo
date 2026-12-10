@@ -91,6 +91,15 @@ export async function startFakeMcp(host = '127.0.0.1'): Promise<FakeMcp> {
         return json({ entries: [{ path: '/Marketing/launch-notes.md' }, { path: '/Marketing/plan.md' }] });
       },
     );
+    // A tool past the core ones: declared only once tool_search finds it (contracts/builtin-agent.md, "Tool search").
+    server.registerTool(
+      'design_get_info',
+      { title: 'Design info', description: 'Describes a design: its artboards and size.', inputSchema: { path: z.string() }, annotations: { readOnlyHint: true } },
+      async (args) => {
+        calls.push({ tool: 'design_get_info', args });
+        return json({ path: args.path, artboards: 2 });
+      },
+    );
     if (fake.posting) {
       server.registerTool(
         'post_message',

@@ -1,9 +1,19 @@
-// The run's MCP tools: the servers session/new names (the Otterflo MCP server, through the
-// gateway, with the run's token). The server applies the run's rules: Off tools are not listed,
-// and a call under Ask waits at the server until the person answers.
-import { randomUUID } from 'node:crypto';
-import { MCPClient } from '@mastra/mcp';
+// The run's MCP tools: the servers session/new names (the Otterflo MCP server, through the gateway,
+// with the run's token), connected by Pi's MCP extension with direct exposure. The server applies
+// the run's rules: Off tools are not listed, and a call under Ask waits at the server until the
+// person answers.
+//
+// Each server's connection goes through `RunMcp.createTransport`, which Pi's MCP extension calls:
+// - the headers are used as they are, never read as Pi config values (`$NAME`, `!command`);
+// - it sees `tools/list`, for each tool's title and read-only hint;
+// - it sees a call's answer whole, `_meta` included, which Pi drops from tool results: why a held
+//   call did not run (`_meta.otterflo.approval`, contracts/builtin-agent.md, "Approvals");
+// - it says when each server is reachable, so session/new fails plainly when one isn't;
+// - and it hangs up on every call at once on a cancel.
+import { createMcpToolName, type JsonRpcMessage, type McpTransport, StreamableHttpTransport } from '@earendil-works/pi-mcp';
+import type { McpServerEntry, McpTransportFactory } from '@earendil-works/pi-coding-agent';
 import { safeText } from './text.js';
+import { errorSummary } from './titles.js';
 
 /** An MCP server as session/new gives it (ACP's HTTP transport). */
 export interface HttpServer {
@@ -14,86 +24,267 @@ export interface HttpServer {
 }
 
 export interface ToolInfo {
+  /** The server's own name for the tool. */
+  name: string;
   server: string;
   title?: string;
   readOnly: boolean;
 }
 
-/** The toolsets go to Mastra as they are; a tool's type is generic over its schemas. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type Toolsets = Record<string, Record<string, any>>;
-
-export interface RunTools {
-  toolsets: Toolsets;
-  /** By tool name. */
-  info: Map<string, ToolInfo>;
-  close(): Promise<void>;
-}
-
-interface Annotations {
-  title?: string;
-  readOnlyHint?: boolean;
-}
-
 /**
- * Connects to the servers and lists their tools. A tool name two servers share is kept from the
- * first. `timeoutMs` is how long one call may take: longer than the MCP server holds a call for an
- * approval, so the agent hears the answer instead of giving up first.
+ * Otterflo's core tools, declared to the model in every run (contracts/builtin-agent.md, "Tool
+ * search"): files, search, documents, tasks, asking the person, skills, posts, the web, plans and
+ * the guide. The rest (designs, pull requests, routines, plugins, comments, chats, memory and
+ * skills admin, helpers) wait for tool_search or a codemode script's searchTools().
  */
-export async function connectTools(servers: HttpServer[], timeoutMs: number, log: (line: string) => void): Promise<RunTools> {
-  if (servers.length === 0) return { toolsets: {}, info: new Map(), close: async () => undefined };
-  const client = new MCPClient({
-    id: `otterflo-agent-${randomUUID()}`,
-    registerProcessHooks: false,
-    clientInfo: { name: 'otterflo-agent', version: process.env.OTTERFLO_AGENT_VERSION ?? 'dev' },
-    servers: Object.fromEntries(
-      servers.map((server) => [
-        server.name,
-        {
-          url: new URL(server.url),
-          requestInit: { headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])) },
-          // Otterflo's MCP server speaks the 2025 revision; skip the newer handshake's probe.
-          protocolVersion: 'legacy' as const,
-          enableServerLogs: false,
-          timeout: timeoutMs,
-          // A tool error comes back as the result, with its `_meta` (why a held call did not run).
-          onToolError: 'return' as const,
-        },
-      ]),
-    ),
-  });
-  try {
-    const { toolsets: listed, errors } = await client.listToolsetsWithErrors();
-    const failure = Object.values(errors)[0];
-    if (failure) throw new Error(failure);
-    const toolsets: Toolsets = {};
-    const info = new Map<string, ToolInfo>();
+export const CORE_TOOLS: readonly string[] = [
+  'list_files',
+  'read_file',
+  'write_file',
+  'search_files',
+  'grep_files',
+  'list_versions',
+  'restore_version',
+  'move_file',
+  'move',
+  'delete_file',
+  'delete',
+  'search',
+  'workspace_map',
+  'describe_folder',
+  'read_document',
+  'convert_document',
+  'list_tasks',
+  'get_task',
+  'create_task',
+  'update_task',
+  'next_task',
+  'ask_person',
+  'close_card',
+  'use_skill',
+  'list_skills',
+  'post_message',
+  'web_search',
+  'web_fetch',
+  'propose_plan',
+  'get_instructions',
+  'update_instructions',
+];
+
+/** A lead's helper tools: direct for a run that may start helpers, since its prompt says to use them. */
+const HELPER_TOOLS = '*helper*';
+
+/** What the MCP server says about a call it did not run (contracts/builtin-agent.md, "Approvals"). */
+const APPROVALS = new Set(['denied', 'expired', 'canceled']);
+
+/** How long session/new waits for the servers to list their tools. */
+const CONNECT_TIMEOUT_MS = 30_000;
+
+const object = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+
+/** One call's key: its tool and arguments, as sent. */
+const callKey = (tool: string, args: unknown) => `${tool}\u0000${JSON.stringify(args ?? {})}`;
+
+interface ServerState {
+  server: HttpServer;
+  ready: Promise<void>;
+  settle(error?: unknown): void;
+  settled: boolean;
+  transports: Set<McpTransport>;
+}
+
+export class RunMcp {
+  /** By Pi's tool name (`mcp__otterflo__read_file`). */
+  readonly info = new Map<string, ToolInfo>();
+  readonly #servers = new Map<string, ServerState>();
+  /** Calls answered with an approval outcome, by key, oldest first. */
+  readonly #approvals = new Map<string, string[]>();
+  #closed = false;
+
+  constructor(
+    readonly servers: readonly HttpServer[],
+    readonly timeoutMs: number,
+    private readonly log: (line: string) => void,
+    /** `lead`: the run may start helpers, whose tools stay direct. */
+    private readonly options: { lead: boolean } = { lead: false },
+  ) {
     for (const server of servers) {
-      const tools = (listed[server.name] ?? {}) as Record<string, unknown>;
-      const kept: Record<string, unknown> = {};
-      for (const [name, tool] of Object.entries(tools)) {
-        if (info.has(name)) {
-          log(`The tool ${safeText(name)} of ${safeText(server.name)} has the name of another server's tool; it is left out.`);
-          continue;
-        }
-        const annotations = (tool as { mcp?: { annotations?: Annotations } }).mcp?.annotations;
-        kept[name] = tool;
-        info.set(name, { server: server.name, title: (tool as { title?: string }).title ?? annotations?.title, readOnly: annotations?.readOnlyHint === true });
-      }
-      toolsets[server.name] = kept;
+      let settle: (error?: unknown) => void = () => {};
+      const ready = new Promise<void>((resolve, reject) => {
+        settle = (error) => {
+          const state = this.#servers.get(server.name);
+          if (!state || state.settled) return;
+          state.settled = true;
+          if (error === undefined) resolve();
+          else reject(error instanceof Error ? error : new Error(String(error)));
+        };
+      });
+      ready.catch(() => undefined);
+      this.#servers.set(server.name, { server, ready, settle: (error) => settle(error), settled: false, transports: new Set() });
     }
-    let closed = false;
-    return {
-      toolsets,
-      info,
-      close: async () => {
-        if (closed) return;
-        closed = true;
-        await client.disconnect().catch(() => undefined);
-      },
-    };
-  } catch (error) {
-    await client.disconnect().catch(() => undefined);
-    throw error;
   }
+
+  /**
+   * The servers as Pi's MCP extension reads them: the core tools direct and the rest deferred for
+   * tool_search, the long call timeout, and no headers (the transport has them).
+   */
+  entries(): McpServerEntry[] {
+    const direct = [...CORE_TOOLS, ...(this.options.lead ? [HELPER_TOOLS] : [])];
+    return this.servers.map((server) => ({
+      name: server.name,
+      source: 'otterflo',
+      scope: 'extension',
+      config: {
+        url: server.url,
+        exposure: 'deferred',
+        toolExposure: Object.fromEntries(direct.map((tool) => [tool, 'direct'])),
+        // Seconds. Longer than the MCP server holds a call for an approval, so the agent hears the answer.
+        timeout: Math.ceil(this.timeoutMs / 1000),
+        description: server.name === 'otterflo' ? "The Otterflo workspace's files, tasks, chats and the rest of its tools." : undefined,
+      },
+    })) as McpServerEntry[];
+  }
+
+  /** Waits until every server listed its tools. Throws the first one's error. */
+  async connected(): Promise<void> {
+    const waits = [...this.#servers.values()].map((state) => state.ready);
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('it did not answer within 30 seconds.')), CONNECT_TIMEOUT_MS);
+    });
+    try {
+      await Promise.race([Promise.all(waits), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Which server and tool a Pi tool name is, when it is an MCP tool of the run. */
+  toolOf(name: string): ToolInfo | null {
+    const known = this.info.get(name);
+    if (known) return known;
+    for (const server of this.servers) {
+      const prefix = createMcpToolName(server.name, '');
+      if (name.startsWith(prefix) && name.length > prefix.length) return { name: name.slice(prefix.length), server: server.name, readOnly: false };
+    }
+    return null;
+  }
+
+  /** Why a call did not run, when its MCP server said so: `denied`, `expired` or `canceled`. Taken once. */
+  takeApproval(name: string, args: unknown): string | null {
+    const tool = this.toolOf(name);
+    if (!tool) return null;
+    const key = callKey(tool.name, args);
+    const queue = this.#approvals.get(key);
+    const approval = queue?.shift() ?? null;
+    if (queue && !queue.length) this.#approvals.delete(key);
+    return approval;
+  }
+
+  /** Hangs up on every call: one the MCP server holds for an approval cancels its card. Pi reconnects on the next call. */
+  async hangUp(): Promise<void> {
+    const transports = [...this.#servers.values()].flatMap((state) => [...state.transports]);
+    await Promise.allSettled(transports.map((transport) => transport.close()));
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    await this.hangUp();
+  }
+
+  readonly createTransport: McpTransportFactory = (entry) => {
+    const state = this.#servers.get(entry.name);
+    if (!state || this.#closed) throw new Error(`The MCP server ${entry.name} is not one of the run's.`);
+    const inner = new StreamableHttpTransport({
+      url: state.server.url,
+      headers: Object.fromEntries(state.server.headers.map((header) => [header.name, header.value])),
+    });
+    return this.#watched(state, inner);
+  };
+
+  #watched(state: ServerState, inner: StreamableHttpTransport): McpTransport {
+    const calls = new Map<string | number, string>();
+    let listing: string | number | null = null;
+    const transport: McpTransport = {
+      start: async () => {
+        try {
+          await inner.start();
+        } catch (error) {
+          state.settle(error);
+          throw error;
+        }
+      },
+      send: async (message: JsonRpcMessage, options) => {
+        const request = message as { id?: string | number; method?: string; params?: { name?: unknown; arguments?: unknown } };
+        if (request.id !== undefined && request.method === 'tools/call' && typeof request.params?.name === 'string') {
+          calls.set(request.id, callKey(request.params.name, request.params.arguments));
+        }
+        if (request.id !== undefined && request.method === 'tools/list') listing = request.id;
+        try {
+          await inner.send(message, options);
+        } catch (error) {
+          state.settle(error);
+          throw error;
+        }
+      },
+      close: async () => {
+        state.transports.delete(transport);
+        await inner.close();
+      },
+      onMessage: (listener) =>
+        inner.onMessage((message) => {
+          this.#read(state, message, calls, listing);
+          listener(message);
+        }),
+      onError: (listener) =>
+        inner.onError((error) => {
+          state.settle(error);
+          listener(error);
+        }),
+      onClose: (listener) => inner.onClose(listener),
+      setProtocolVersion: (version) => inner.setProtocolVersion(version),
+    };
+    state.transports.add(transport);
+    return transport;
+  }
+
+  #read(state: ServerState, message: JsonRpcMessage, calls: Map<string | number, string>, listing: string | number | null) {
+    const response = message as { id?: string | number; result?: unknown; error?: { message?: unknown } };
+    if (response.id === undefined) return;
+    if (response.id === listing) {
+      if (response.error) state.settle(new Error(String(response.error.message ?? 'tools/list failed')));
+      else this.#listed(state.server.name, response.result);
+      state.settle();
+      return;
+    }
+    const key = calls.get(response.id);
+    if (!key) return;
+    calls.delete(response.id);
+    const meta = object(object(object(response.result)?._meta)?.otterflo);
+    const approval = meta?.approval;
+    if (typeof approval === 'string' && APPROVALS.has(approval)) this.#approvals.set(key, [...(this.#approvals.get(key) ?? []), approval]);
+  }
+
+  #listed(server: string, result: unknown) {
+    const tools = object(result)?.tools;
+    if (!Array.isArray(tools)) return;
+    for (const item of tools) {
+      const tool = object(item);
+      if (!tool || typeof tool.name !== 'string') continue;
+      const name = createMcpToolName(server, tool.name);
+      const annotations = object(tool.annotations);
+      const title = typeof tool.title === 'string' ? tool.title : typeof annotations?.title === 'string' ? annotations.title : undefined;
+      if (this.info.has(name) && this.info.get(name)!.server !== server) {
+        this.log(`The tool ${safeText(tool.name)} of ${safeText(server)} has the name of another server's tool; it is left out.`);
+        continue;
+      }
+      this.info.set(name, { name: tool.name, server, title, readOnly: annotations?.readOnlyHint === true });
+    }
+  }
+}
+
+/** A plain reason the servers can't be reached. */
+export function connectError(error: unknown): string {
+  return errorSummary(error);
 }

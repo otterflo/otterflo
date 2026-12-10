@@ -4,7 +4,9 @@
 import { serveAcp } from './acp.js';
 import { DEFAULT_RUN_FILE } from './run-file.js';
 
-process.env.MASTRA_TELEMETRY_DISABLED ??= '1';
+// Pi never reaches the network on its own: no model catalog refresh, no tool downloads, no version check.
+process.env.PI_OFFLINE ??= '1';
+process.env.PI_SKIP_VERSION_CHECK ??= '1';
 const toStderr = (...args: unknown[]) => console.error(...args);
 console.log = toStderr;
 console.info = toStderr;

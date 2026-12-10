@@ -3,13 +3,12 @@
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import type { MastraModelConfig } from '@mastra/core/llm';
-import { modelFor } from './model.js';
-import { IMAGE_TYPES, type ModelMessage, type PromptImage, turnMessages } from './prompt.js';
+import { IMAGE_TYPES, type PromptImage } from './prompt.js';
 import { type RunFile, readRunFile } from './run-file.js';
-import { ModelCallError, runPrompt } from './session.js';
+import type { LoadRouter } from './router-hook.js';
+import { ModelCallError, Session } from './session.js';
 import { errorSummary } from './titles.js';
-import { connectTools, type HttpServer, type RunTools } from './tools.js';
+import type { HttpServer } from './tools.js';
 
 export const PROTOCOL_VERSION = 1;
 /** How long a canceled prompt may take to answer `cancelled`. */
@@ -34,22 +33,19 @@ export interface AcpOptions {
   version: string;
   /** Lines for stderr. Never the token, the run file or tool inputs. */
   log(line: string): void;
-  /** For tests: the MCP connection and the model. */
-  connect?: typeof connectTools;
-  model?: (file: RunFile) => MastraModelConfig;
+  /** For tests: the router module (./routing). */
+  loadRouter?: LoadRouter;
 }
 
-interface Session {
+/** The notification that brings a message a person sent while the agent works (contracts/builtin-agent.md, "Steering"). */
+export const STEER_METHOD = '_otterflo/steer';
+
+interface AcpSession {
   id: string;
   file: RunFile;
-  tools: RunTools;
-  prompt: { controller: AbortController; done: Promise<unknown> } | null;
-  messages: number;
-  /**
-   * The session's earlier prompts and answers: a later prompt in the same session goes on from
-   * them (contracts/builtin-agent.md, "session/prompt"), as a lead's next turn does.
-   */
-  turns: ModelMessage[];
+  session: Session;
+  /** The prompt going now. */
+  prompt: Promise<unknown> | null;
 }
 
 const object = (value: unknown): Record<string, unknown> | null =>
@@ -58,15 +54,23 @@ const object = (value: unknown): Record<string, unknown> | null =>
 /** Serves ACP on `input` and `output` until `input` ends. */
 export async function serveAcp(options: AcpOptions): Promise<void> {
   const { output, log } = options;
-  const connect = options.connect ?? connectTools;
-  const makeModel = options.model ?? ((file: RunFile) => modelFor(file.model) as unknown as MastraModelConfig);
-  let session: Session | null = null;
+  let session: AcpSession | null = null;
   let starting = false;
 
   const write = (message: Record<string, unknown>) => {
     if (!output.writableEnded) output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   };
   const notify = (method: string, params: Record<string, unknown>) => write({ method, params });
+  // Requests to the runner (session/request_permission), by id, until it answers.
+  const asked = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  let nextId = 1;
+  const request = (method: string, params: Record<string, unknown>) =>
+    new Promise<unknown>((resolve, reject) => {
+      if (output.writableEnded) return reject(new Error('The connection to the runner is closed.'));
+      const id = nextId++;
+      asked.set(id, { resolve, reject });
+      write({ id, method, params });
+    });
 
   const handlers: Record<string, (params: Record<string, unknown>) => Promise<unknown>> = {
     async initialize() {
@@ -81,6 +85,8 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
           loadSession: false,
           promptCapabilities: { image: images, audio: false, embeddedContext: false },
           mcpCapabilities: { http: true, sse: false },
+          // Messages sent while it works go in as it works (`_otterflo/steer`).
+          _meta: { otterflo: { steer: true } },
         },
         authMethods: [],
         agentInfo: { name: 'otterflo-agent', title: 'Otterflo', version: options.version },
@@ -98,14 +104,22 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
         } catch (error) {
           throw new AcpError(ERRORS.internal, `The agent could not read its run file: ${error instanceof Error ? error.message : String(error)}`);
         }
-        let tools: RunTools;
+        const id = randomUUID();
+        let opened: Session;
         try {
-          tools = await connect(servers, file.mcpToolTimeoutMs, log);
+          opened = await Session.open({
+            file,
+            servers,
+            log,
+            loadRouter: options.loadRouter,
+            update: (update) => notify('session/update', { sessionId: id, update }),
+            requestPermission: (params) => request('session/request_permission', { sessionId: id, ...params }),
+          });
         } catch (error) {
           throw new AcpError(ERRORS.internal, `The agent could not reach the workspace's tools: ${errorSummary(error)}`);
         }
         // Nothing on stderr when all is well: the runner may show it with a run's error.
-        session = { id: randomUUID(), file, tools, prompt: null, messages: 0, turns: [] };
+        session = { id, file, session: opened, prompt: null };
         return { sessionId: session.id };
       } finally {
         starting = false;
@@ -135,24 +149,10 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
         );
       }
       const text = texts.join('\n\n');
-      const controller = new AbortController();
-      const run = runPrompt({
-        file: current.file,
-        model: makeModel(current.file),
-        tools: current.tools,
-        text,
-        images,
-        turns: current.turns,
-        signal: controller.signal,
-        update: (update) => notify('session/update', { sessionId: current.id, update }),
-        nextMessageId: () => `msg_${++current.messages}`,
-      });
-      current.prompt = { controller, done: run.catch(() => undefined) };
+      const run = current.session.prompt(text, images);
+      current.prompt = run.catch(() => undefined);
       try {
-        const { stopReason, said, steps } = await run;
-        // The next prompt in this session goes on from this one, a canceled one too.
-        current.turns.push(...turnMessages(text, said, steps));
-        return { stopReason };
+        return { stopReason: await run };
       } catch (error) {
         if (error instanceof ModelCallError) throw new AcpError(ERRORS.internal, error.message);
         throw error;
@@ -162,27 +162,48 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
     },
   };
 
-  function sessionFor(params: Record<string, unknown>): Session {
+  function sessionFor(params: Record<string, unknown>): AcpSession {
     if (!session) throw new AcpError(ERRORS.invalidRequest, 'There is no session yet: send session/new first.');
     if (params.sessionId !== session.id) throw new AcpError(ERRORS.invalidParams, `There is no session ${String(params.sessionId)}.`);
     return session;
   }
 
-  /** Aborts the prompt and its MCP calls; the prompt answers `cancelled`, within the grace time at the latest. */
+  /** Stops the prompt and its calls; the prompt answers `cancelled`, within the grace time at the latest. */
   function cancel(params: Record<string, unknown>) {
-    if (!session || params.sessionId !== session.id || !session.prompt) return;
-    session.prompt.controller.abort();
-    // The MCP calls end with the connection: one the MCP server holds for an approval cancels its card.
-    void session.tools.close();
+    if (!session || params.sessionId !== session.id) return;
+    session.session.cancel();
+  }
+
+  /** A message a person sent while the agent works. No answer: one that finds no prompt is the runner's next prompt. */
+  function steer(params: Record<string, unknown>) {
+    if (!session || params.sessionId !== session.id) return;
+    const text = typeof params.text === 'string' ? params.text : '';
+    if (!text.trim()) return;
+    session.session.steer({
+      messageId: typeof params.messageId === 'string' ? params.messageId : '',
+      text,
+      name: typeof params.name === 'string' && params.name.trim() ? params.name : null,
+      delivery: params.delivery === 'follow_up' ? 'follow_up' : 'steer',
+    });
   }
 
   async function handle(message: Record<string, unknown>) {
     const method = typeof message.method === 'string' ? message.method : null;
     const params = object(message.params) ?? {};
     const isRequest = message.id !== undefined && message.id !== null;
-    if (!method) return; // A response: the agent sends no requests.
+    if (!method) {
+      // The runner's answer to one of the agent's requests.
+      const waiting = typeof message.id === 'number' ? asked.get(message.id) : undefined;
+      if (!waiting) return;
+      asked.delete(message.id as number);
+      const error = object(message.error);
+      if (error) waiting.reject(new Error(typeof error.message === 'string' ? error.message : 'The runner refused the request.'));
+      else waiting.resolve(message.result);
+      return;
+    }
     if (!isRequest) {
       if (method === 'session/cancel') cancel(params);
+      if (method === STEER_METHOD) steer(params);
       return;
     }
     const handler = handlers[method];
@@ -215,10 +236,12 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
     pending.add(work);
   }
   // stdin closed: stop what is running, then let go of the MCP servers.
-  const ending = session as Session | null;
-  ending?.prompt?.controller.abort();
+  for (const waiting of asked.values()) waiting.reject(new Error('The runner hung up.'));
+  asked.clear();
+  const ending = session as AcpSession | null;
+  ending?.session.cancel();
   await Promise.race([Promise.allSettled([...pending]), new Promise((resolve) => setTimeout(resolve, CANCEL_GRACE_MS))]);
-  await ending?.tools.close();
+  await ending?.session.close();
 }
 
 /** session/new's MCP servers: HTTP only, as ACP gives them. */

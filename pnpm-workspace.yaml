@@ -12,6 +12,7 @@ allowBuilds:
   '@scarf/scarf': false
   '@swc/core': true
   esbuild: true
+  protobufjs: false
   sharp: false
   unrs-resolver: false
 
@@ -23,9 +24,6 @@ minimumReleaseAge: 10080
 # came in (2026-11-25), and any urgent security fix. Each entry covers that version only;
 # remove it once the version is 7 days old.
 minimumReleaseAgeExclude:
-  - '@ai-sdk/anthropic@4.0.107'
-  - '@ai-sdk/openai-compatible@3.0.94'
-  - '@ai-sdk/provider-utils@5.0.83'
   - '@babel/generator@7.29.15'
   - '@babel/helper-string-parser@7.29.15'
   - '@babel/helpers@7.29.15'
