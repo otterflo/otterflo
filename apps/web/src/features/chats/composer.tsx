@@ -541,10 +541,10 @@ export function Composer({
         : "Send";
 
   return (
-    <div className="@container/composer flex flex-col gap-1">
+    <div className="@container/composer flex min-w-0 flex-col gap-1.5">
       {/* The context row: the chat's focus and where its runs go. */}
       {(showsFocus || showsWhere) && !disabled ? (
-        <div className="flex min-w-0 items-center gap-0.5">
+        <div className="flex min-w-0 items-center gap-1 @min-[26rem]/composer:gap-2">
           {showsFocus && focus ? <FocusChip workspaceId={workspaceId} choice={focus} returnFocus={textarea} /> : null}
           <WhereChip where={where} open={whereMenuOpen} onOpenChange={onWhereMenuOpenChange} returnFocus={textarea} />
         </div>
@@ -552,14 +552,14 @@ export function Composer({
       <div
         {...dragProps}
         className={cn(
-          "relative flex flex-col rounded-xl border border-border bg-background focus-within:border-border-focus",
+          "relative flex min-w-0 flex-col rounded-2xl border border-border bg-background shadow-[0_2px_12px_rgb(11_27_63/0.05)] focus-within:border-border-focus",
           dragging && "border-primary bg-primary/5",
         )}
       >
         {dragging ? (
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-xl text-sm font-medium text-primary"
+            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-2xl text-sm font-medium text-primary"
           >
             <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.75} className="size-4" />
             Drop files to attach
@@ -580,7 +580,7 @@ export function Composer({
             }
           />
         ) : null}
-        {chips.length > 0 ? <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">{chips}</div> : null}
+        {chips.length > 0 ? <div className="flex flex-wrap gap-1.5 px-4 pt-3">{chips}</div> : null}
         {note ? (
           <p role="status" className="px-3 pt-1.5 text-xs text-muted-foreground">
             {note}
@@ -618,49 +618,52 @@ export function Composer({
           onFocus={() => setMentionClosedAt(null)}
           // The @ list is a combobox popup: focus stays here, the highlighted file is the active descendant.
           {...comboboxFieldProps(listId, Boolean(mention), mentionIndex, matches.length)}
-          className="max-h-[200px] min-h-10 resize-none bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          className="max-h-[200px] min-h-[72px] resize-none bg-transparent px-4 pt-3 pb-2 text-sm leading-[22px] text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
         <input ref={fileInput} type="file" multiple hidden tabIndex={-1} aria-hidden onChange={onPicked} />
-        <div className="flex min-w-0 items-center gap-0.5 px-1 pb-1">
-          <AddMenu
-            disabled={disabled}
-            onUpload={openUpload}
-            uploadOff={takesFiles ? null : "Files can't be added here"}
-            onAddFiles={startMention}
-            returnFocus={textarea}
-          />
-          <ToolsMenu access={access} myFiles={myFiles} disabled={disabled} returnFocus={textarea} />
-          <ModelPicker {...picker} disabled={disabled} returnFocus={textarea} />
-          <span className="min-w-1 flex-1" />
-          {mode && !disabled ? <ModeChip choice={mode} returnFocus={textarea} /> : null}
-          {/* The mic (stream C's DictationControl): its words go in at the caret. */}
-          <DictationControl onText={insertSpoken} disabled={disabled || sending} onStateChange={setDictation} />
-          {running ? (
-            <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
-          ) : null}
-          {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
-          {running && !heldForNext ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  aria-label={running && !heldForNext ? "Send now" : "Send"}
-                  aria-keyshortcuts="Enter"
-                  variant={running ? "outline" : "default"}
-                  disabled={!canSend}
-                  onClick={() => void send()}
-                  className="pl-2.25"
-                />
-              }
-            >
-              <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-              {/* ↵ belongs to the text field (it sends from there), so the chip is only a hint. */}
-              <Kbd aria-hidden variant={running ? "quiet" : "inverse"} size="sm">
-                ↵
-              </Kbd>
-            </TooltipTrigger>
-            <TooltipContent>{sendTip}</TooltipContent>
-          </Tooltip>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1 px-2 pb-2 @min-[26rem]/composer:gap-x-1 @min-[26rem]/composer:px-3 @min-[26rem]/composer:pb-3">
+          <div className="@container/model flex min-w-32 flex-1 items-center gap-0.5 @min-[26rem]/composer:gap-1">
+            <AddMenu
+              disabled={disabled}
+              onUpload={openUpload}
+              uploadOff={takesFiles ? null : "Files can't be added here"}
+              onAddFiles={startMention}
+              returnFocus={textarea}
+            />
+            <ToolsMenu access={access} myFiles={myFiles} disabled={disabled} returnFocus={textarea} />
+            <ModelPicker {...picker} disabled={disabled} returnFocus={textarea} />
+          </div>
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5 @min-[26rem]/composer:gap-1">
+            {mode && !disabled ? <ModeChip choice={mode} returnFocus={textarea} /> : null}
+            {/* The mic (stream C's DictationControl): its words go in at the caret. */}
+            <DictationControl onText={insertSpoken} disabled={disabled || sending} onStateChange={setDictation} />
+            {running ? (
+              <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
+            ) : null}
+            {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
+            {running && !heldForNext ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label={running && !heldForNext ? "Send now" : "Send"}
+                    aria-keyshortcuts="Enter"
+                    variant={running ? "outline" : "default"}
+                    disabled={!canSend}
+                    onClick={() => void send()}
+                    size="icon-lg"
+                    className="rounded-full"
+                  />
+                }
+              >
+                <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} aria-hidden />
+              </TooltipTrigger>
+              <TooltipContent className="flex items-center gap-1.5">
+                {sendTip}
+                <Kbd keys="enter" />
+              </TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </div>
     </div>

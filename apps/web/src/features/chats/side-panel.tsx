@@ -80,7 +80,7 @@ function ChatList({ chats, label, footer }: { chats: readonly Chat[]; label: str
   const sharer = (chat: Chat) => (chat.access && chat.access !== "owner" ? members.data?.find((member) => member.userId === chat.createdBy)?.name : undefined);
   return (
     <>
-      <ul aria-label={label} className="flex flex-col gap-px px-2">
+      <ul aria-label={label} className="flex flex-col px-2">
         {chats.map((chat) => {
           const by = sharer(chat);
           return (

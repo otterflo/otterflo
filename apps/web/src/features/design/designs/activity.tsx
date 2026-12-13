@@ -11,7 +11,7 @@ import { DesignSidePanel } from "./side-panel";
  */
 export const designActivity = defineActivity({
   id: "design",
-  label: "Design",
+  label: "Designs",
   icon: DesignActivityIcon,
   path: "/design",
   sidePanel: DesignSidePanel,

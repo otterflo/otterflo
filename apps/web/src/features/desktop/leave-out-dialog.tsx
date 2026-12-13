@@ -70,7 +70,7 @@ export function LeaveOutDialog({
             <div className="flex w-[150px] shrink-0 flex-col gap-1.5">
               <span className="flex items-center gap-1.5 pb-0.5">
                 <FinderFolder size={16} />
-                <span className="truncate font-mono text-[11px] leading-[14px]">{displayPath}</span>
+                <span className="truncate text-[11px] leading-[14px]">{displayPath}</span>
               </span>
               {neighbors.map(({ row: team, leaving }) => (
                 <Chip key={team.path} look={teamLook(team)} name={team.name} state={leaving ? "gone" : "plain"} />

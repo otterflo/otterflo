@@ -89,8 +89,8 @@ export interface SkillRow {
 export function whereOf(skill: Pick<SkillRow, 'scope' | 'teamName' | 'projectName'>, workspaceName: string): string {
   if (skill.scope === 'workspace') return workspaceName;
   if (skill.scope === 'personal') return 'Just for you';
-  if (skill.scope === 'project') return [skill.teamName ?? 'A teamspace', skill.projectName ?? 'a project'].join(' · ');
-  return skill.teamName ?? 'A teamspace';
+  if (skill.scope === 'project') return [skill.teamName ?? 'A team folder', skill.projectName ?? 'a project'].join(' · ');
+  return skill.teamName ?? 'A team folder';
 }
 
 /** The workspace path the workspace's own skills are shown at (contracts/skills.md, "The workspace's skills"). */

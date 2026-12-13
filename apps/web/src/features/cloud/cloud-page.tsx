@@ -272,7 +272,7 @@ function LinkedView({ link, onUnlink, onStorageOn }: { link: CloudLink; onUnlink
             <span className="text-xs text-muted-foreground">Key</span>
             {link.key ? (
               <>
-                <code className="font-mono text-xs text-foreground">{keyShown(link.key.last4)}</code>
+                <code className="text-xs text-foreground">{keyShown(link.key.last4)}</code>
                 <Pill>{KEY_SOURCE_LABEL[link.key.source]}</Pill>
               </>
             ) : null}

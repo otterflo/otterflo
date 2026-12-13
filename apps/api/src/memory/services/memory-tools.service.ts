@@ -189,7 +189,7 @@ export class MemoryToolsService {
         throw new ToolError(
           reach.kind === 'task'
             ? `A task run's work is ${reach.task!.teamName}'s: remember it for ${reach.task!.teamName}, or not at all.`
-            : 'Other people read this chat, so this run keeps nothing for your person alone. Remember it for a teamspace they all open, or not at all.',
+            : 'Other people read this chat, so this run keeps nothing for your person alone. Remember it for a team folder they all open, or not at all.',
           'scope_outside',
         );
       }
@@ -197,16 +197,16 @@ export class MemoryToolsService {
     }
     const teams = await this.teams(reach.workspaceId);
     let team: TeamRow | null = input.team ? this.named(teams, input.team) : null;
-    if (input.team && !team) throw new ToolError(`No teamspace "${input.team}" in this workspace. Use its name, such as ${teams[0]?.name ?? 'General'}.`);
+    if (input.team && !team) throw new ToolError(`No team folder "${input.team}" in this workspace. Use its name, such as ${teams[0]?.name ?? 'General'}.`);
     if (!team && reach.task) team = teams.find((candidate) => candidate.id === reach.task!.teamId) ?? null;
     if (input.scope === 'project') {
       const project = await this.projectOf(reach, team, input.project ?? null);
       if (!this.reaches(reach, project.rootId) || (reach.task && reach.task.projectId !== project.id)) throw tooFar(project.name, this.where(reach));
       const owner = teams.find((candidate) => candidate.root_id === project.rootId);
-      if (!owner) throw new ToolError(`${project.name} isn't in a teamspace.`);
+      if (!owner) throw new ToolError(`${project.name} isn't in a team folder.`);
       return { scope: 'project', teamId: owner.id, projectId: project.id, name: project.name };
     }
-    if (!team) throw new ToolError('Name the teamspace: team.');
+    if (!team) throw new ToolError('Name the team folder: team.');
     if (!this.reaches(reach, team.root_id)) throw tooFar(team.name, this.where(reach));
     return { scope: 'team', teamId: team.id, projectId: null, name: team.name };
   }
@@ -230,7 +230,7 @@ export class MemoryToolsService {
     );
     const found = rows.filter((row) => this.reaches(reach, row.root_id));
     if (!found.length) throw new ToolError(`No project "${given}" this run reaches.`);
-    if (found.length > 1 && !found.some((row) => row.id === value)) throw new ToolError(`More than one project is called "${given}": name its teamspace too, or use its folder's path.`);
+    if (found.length > 1 && !found.some((row) => row.id === value)) throw new ToolError(`More than one project is called "${given}": name its team folder too, or use its folder's path.`);
     const row = found.find((candidate) => candidate.id === value) ?? found[0]!;
     return { id: row.id, name: row.name, rootId: row.root_id };
   }
@@ -386,7 +386,7 @@ export class MemoryToolsService {
     let team: TeamRow | null = null;
     if (input.team) {
       team = this.named(await this.teams(reach.workspaceId), input.team);
-      if (!team) throw new ToolError(`No teamspace "${input.team}" in this workspace.`);
+      if (!team) throw new ToolError(`No team folder "${input.team}" in this workspace.`);
       if (!this.reaches(reach, team.root_id)) throw tooFar(team.name, this.where(reach));
     }
 
@@ -520,7 +520,7 @@ export class MemoryToolsService {
   }
 
   private async toolMemory(reach: Reach, row: MemoryFactRow, places: { teams: Map<string, string>; projects: Map<string, string> }): Promise<ToolMemory> {
-    const team = row.team_id ? (places.teams.get(row.team_id) ?? 'a teamspace') : null;
+    const team = row.team_id ? (places.teams.get(row.team_id) ?? 'a team folder') : null;
     const where =
       row.scope === 'workspace'
         ? reach.workspaceName

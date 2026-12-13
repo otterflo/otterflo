@@ -242,7 +242,7 @@ function ScheduleEditor({ draft, onChange }: { draft: ScheduleTriggerDraft; onCh
               placeholder="0 9 * * 1-5"
               onChange={(event) => set({ ...schedule, cron: event.target.value })}
               aria-invalid={!check.ok && schedule.cron.trim().length > 0}
-              className="w-44 font-mono text-xs"
+              className="w-44 text-xs"
             />
             <TimeZonePicker value={schedule.timeZone} onChange={(timeZone) => set({ ...schedule, timeZone })} />
             <span className="text-xs text-muted-foreground">minute, hour, day, month, weekday</span>
@@ -265,7 +265,7 @@ function ScheduleEditor({ draft, onChange }: { draft: ScheduleTriggerDraft; onCh
           <span className="text-xs text-destructive">{check.error}</span>
         )}
         <span className="flex-1" />
-        {check.ok && schedule.repeat !== "cron" ? <code className="font-mono text-2xs text-muted-foreground">{cron}</code> : null}
+        {check.ok && schedule.repeat !== "cron" ? <code className="text-xs text-muted-foreground">{cron}</code> : null}
       </div>
     </>
   );
@@ -456,11 +456,11 @@ function EventEditor({ draft, folderName, onChange }: { draft: EventTriggerDraft
           spellCheck={false}
           placeholder="anything"
           onChange={(event) => onChange({ ...draft, path: event.target.value })}
-          className="w-44 font-mono text-xs placeholder:font-sans"
+          className="w-44 text-xs"
         />
       </div>
       <p className="text-xs text-muted-foreground">
-        A path like <code className="font-mono">reports/**/*.csv</code>: <code className="font-mono">*</code> within a name, <code className="font-mono">**</code> any folders. Changes in the next minute
+        A path like <code>reports/**/*.csv</code>: <code>*</code> within a name, <code>**</code> any folders. Changes in the next minute
         are gathered into one run.
       </p>
     </div>
@@ -472,7 +472,7 @@ function WebhookEditor({ draft }: { draft: WebhookTriggerDraft }) {
     <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-muted-foreground">
       {draft.url ? (
         <>
-          <code className="min-w-0 truncate rounded-sm border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-foreground">{draft.url}</code>
+          <code className="min-w-0 truncate rounded-sm border border-border bg-muted/50 px-1.5 py-0.5 text-foreground">{draft.url}</code>
           <span className="shrink-0">keeps its URL and secret</span>
         </>
       ) : (

@@ -1,0 +1,47 @@
+import { createElement, type ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { GROUPS } from "../format";
+import { GLYPHS } from "../provider-glyphs";
+import { hasMark, ProviderTile } from "../provider-tile";
+
+function render(provider: string, options: Omit<ComponentProps<typeof ProviderTile>, "provider"> = {}) {
+  return renderToStaticMarkup(createElement(ProviderTile, { provider, ...options }));
+}
+
+describe("Plugin marks", () => {
+  it("keeps provider identity ahead of the group when a provider has its own mark", () => {
+    for (const provider of ["github", "postgres", "notion", "imap"]) {
+      const html = render(provider, { group: "more" });
+      expect(hasMark(provider)).toBe(true);
+      expect(html).toContain("<svg");
+      expect(html).not.toContain('data-kind="more"');
+    }
+    expect(render("github")).toContain(GLYPHS.github);
+    expect(render("postgres")).toContain(GLYPHS.postgres);
+    expect(render("imap")).toContain('data-kind="imap"');
+  });
+
+  it("draws the local artwork without an extra background at chip, row and header sizes", () => {
+    for (const provider of ["gmail", "shopify", "google-drive", "slack", "linear", "dropbox"]) {
+      for (const size of [14, 28, 44]) {
+        const html = render(provider, { size, group: "more", className: "opacity-45" });
+        expect(hasMark(provider)).toBe(true);
+        expect(html).toContain("<img");
+        expect(html).toContain('data-slot="provider-tile"');
+        expect(html).toContain(`data-provider="${provider}"`);
+        expect(html).toContain(`width:${size}px;height:${size}px`);
+        expect(html).toContain("opacity-45");
+        expect(html).not.toMatch(/background|bg-white|bg-muted/);
+      }
+    }
+  });
+
+  it("uses every Browse group as a fallback and the plugin symbol without a group", () => {
+    expect(hasMark("sample-app")).toBe(false);
+    for (const { id } of GROUPS) {
+      expect(render("sample-app", { group: id })).toContain(`data-kind="${id}"`);
+    }
+    expect(render("sample-app")).toContain('data-kind="plugin"');
+  });
+});

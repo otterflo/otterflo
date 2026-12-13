@@ -2,25 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@otterflo/ui/components/dropdown-menu";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import {
-  CheckmarkSquare02Icon,
-  HugeiconsIcon,
-  Link01Icon,
-  AgentSparkleIcon,
-  MoreHorizontalIcon,
-  StopIcon,
-} from "@otterflo/ui/lib/icons";
+import { CheckmarkSquare02Icon, HugeiconsIcon, AgentSparkleIcon, StopIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { isApiError } from "@/lib/http/errors";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -29,6 +14,7 @@ import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { useOpenItem } from "@/shell/use-open-item";
 import { FileIcon } from "@/features/files/file-icon";
 import { FilePage } from "@/features/files/editor/file-page";
+import type { FileMenuEntry } from "@/features/files/editor/file-menu";
 import type { TaskPageSlots } from "@/features/files/editor/task-file-body";
 import { AgentPicker } from "./agent-picker";
 import { errorMessage } from "./api";
@@ -38,9 +24,9 @@ import { startAgainInput } from "@/features/runners/run-wait";
 import { Breadcrumb, EmptyState, PageHeader, useTaskTeams } from "./task-bits";
 import { useActivityFeed } from "./task-activity";
 import { PROPERTIES_COLUMN, TASK_COLUMN } from "./task-layout";
-import type { AgentSession, SessionTarget } from "@/features/sessions/api";
+import type { SessionTarget } from "@/features/sessions/api";
 import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
-import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
+import { StartFreshDialog, StartFreshLabel } from "@/features/sessions/start-fresh";
 import type { Run, StartRunInput, Task, UpdateTaskInput } from "./types";
 import { runSwarmFields } from "@/features/swarms/parse";
 import { useTaskStopConfirm } from "@/features/swarms/stop-confirm";
@@ -49,7 +35,9 @@ import { keepFileInHome } from "@/features/home/home-keeps";
 /**
  * A task (W16), with an agent at work (W17) or its work in review (W18): its file's page, the
  * same one Home shows for the task (the title, the description and the activity under them in one
- * column, the properties at the right), with the agent's controls in the header.
+ * column, the properties at the right). The header is Tasks' place for it, then the file's bar
+ * slots (First Light, "File header (unified)"): who's here, Saved, Task | Markdown, the agent's
+ * Start or Stop as the one action, Ask about this file, and ··· with the task's own items first.
  */
 export function TaskPage() {
   const params = useParams({ strict: false }) as { taskId: string; title?: string };
@@ -92,6 +80,7 @@ function TaskView({ task }: { task: Task }) {
   const stop = useStopRun(workspace.id, task.id!);
   const startRun = useStartRun(workspace.id, task.id!);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [startingFresh, setStartingFresh] = useState(false);
 
   const team = task.teamId ? byId.get(task.teamId) : undefined;
   const project = task.projectId ? projects.data?.find((item) => item.id === task.projectId) : undefined;
@@ -129,40 +118,47 @@ function TaskView({ task }: { task: Task }) {
 
   const header = (controls: ReactNode) => (
     <>
-      <PageHeader
-        actions={
-          <>
-            {/* The file's own controls, as Home's bar has them: its icon, who's here, the save state, Markdown. */}
-            {controls}
-            <SessionMarkerView session={session} working={Boolean(runningId)} />
-            <TaskMenu task={task} session={session} sessionTarget={sessionTarget} onOpenFile={() => openFile(task.nodeId)} onMoveBack={moveBack} />
-            {task.running ? (
-              <Button variant="outline" shortcut="mod+." loading={stop.isPending} onClick={() => stopAgents.request(() => stop.mutate(task.running!.runId))}>
-                <HugeiconsIcon icon={StopIcon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
-                Stop
-              </Button>
-            ) : canStart ? (
-              <AgentPicker
-                task={task}
-                place={place}
-                open={pickerOpen}
-                onOpenChange={setPickerOpen}
-                trigger={
-                  <Button shortcut="mod+enter">
-                    <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-                    Start with an agent
-                  </Button>
-                }
-              />
-            ) : null}
-          </>
-        }
-      >
+      <PageHeader actions={controls}>
         <Breadcrumb team={team} crumbs={crumbs} />
       </PageHeader>
       {stopAgents.dialog}
+      <StartFreshDialog target={sessionTarget} open={startingFresh} onOpenChange={setStartingFresh} />
     </>
   );
+
+  // The one action: the person's own session marker (W118), then Stop while an agent works, or Start with an agent.
+  const action = (
+    <>
+      <SessionMarkerView session={session} working={Boolean(runningId)} />
+      {task.running ? (
+        <Button variant="outline" shortcut="mod+." loading={stop.isPending} onClick={() => stopAgents.request(() => stop.mutate(task.running!.runId))}>
+          <HugeiconsIcon icon={StopIcon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
+          Stop
+        </Button>
+      ) : canStart ? (
+        <AgentPicker
+          task={task}
+          place={place}
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          trigger={
+            <Button shortcut="mod+enter" title="Start with an agent">
+              <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+              <span className="@max-2xl/task-bar:sr-only">Start with an agent</span>
+            </Button>
+          }
+        />
+      ) : null}
+    </>
+  );
+
+  // The task's own items in the ···, above the file's; its Copy link copies the task's page.
+  const taskItems: FileMenuEntry[] = [
+    { id: "open-file", label: "Open the task file", mark: <FileIcon name="task.md" />, onSelect: () => openFile(task.nodeId) },
+    ...(moveBack ? [{ id: "move-back", label: "Move back to Todo", onSelect: moveBack }] : []),
+    ...(session ? [{ id: "start-fresh", label: "Start fresh", content: <StartFreshLabel kind="task" />, className: "h-auto py-1", onSelect: () => setStartingFresh(true) }] : []),
+  ];
+  const menu = { extra: [taskItems], linkOf: () => urlIn(workspace.slug, at.task({ id: task.id!, title: task.title })) };
 
   // The page is the task file's page, the same as in Home; Tasks gives it the run it follows
   // already (for the header), the activity's actions that open the agent picker, and the file's place.
@@ -194,6 +190,8 @@ function TaskView({ task }: { task: Task }) {
       <FilePage
         nodeId={task.nodeId}
         bar={header}
+        action={action}
+        menu={menu}
         scoped={false}
         taskPage={slots}
         missing={
@@ -205,65 +203,6 @@ function TaskView({ task }: { task: Task }) {
         }
       />
     </ShortcutScope>
-  );
-}
-
-function TaskMenu({
-  task,
-  session,
-  sessionTarget,
-  onOpenFile,
-  onMoveBack,
-}: {
-  task: Task;
-  session: AgentSession | null;
-  sessionTarget: SessionTarget;
-  onOpenFile: () => void;
-  onMoveBack?: () => void;
-}) {
-  const { workspace } = useActiveWorkspace();
-  const [startingFresh, setStartingFresh] = useState(false);
-  return (
-    <>
-      <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More" />} />}>
-            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-          </TooltipTrigger>
-          <TooltipContent>More</TooltipContent>
-        </Tooltip>
-        <DropdownMenuContent align="end" className={session ? "w-auto min-w-66" : "w-52"}>
-          <DropdownMenuItem
-            onClick={() => {
-              void navigator.clipboard
-                .writeText(urlIn(workspace.slug, at.task({ id: task.id!, title: task.title })))
-                .then(() => toast.success("Link copied"))
-                .catch(() => toast.error("Couldn't copy the link"));
-            }}
-          >
-            <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
-            Copy link
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={onOpenFile}>
-            <FileIcon name="task.md" />
-            Open the task file
-          </DropdownMenuItem>
-          {onMoveBack ? (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onMoveBack}>Move back to Todo</DropdownMenuItem>
-            </>
-          ) : null}
-          {session ? (
-            <>
-              <DropdownMenuSeparator />
-              <StartFreshMenuItem kind="task" onSelect={() => setStartingFresh(true)} />
-            </>
-          ) : null}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <StartFreshDialog target={sessionTarget} open={startingFresh} onOpenChange={setStartingFresh} />
-    </>
   );
 }
 

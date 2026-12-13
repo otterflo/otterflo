@@ -48,17 +48,17 @@ export function DesignsPage() {
         <EmptyState
           icon={<DesignIcon tone="plain" className="size-[18px]" />}
           title="No designs yet"
-          note="Designs you and your teamspaces make show up here."
+          note="Designs from your team folders and private files appear here."
           action={newDesign ? <Button size="sm" onClick={newDesign}>New design</Button> : undefined}
         />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-10">
+        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 pt-6 pb-10">
           <div className="relative w-full max-w-72">
             <HugeiconsIcon icon={Search01Icon} strokeWidth={1.5} aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a design" aria-label="Find a design" className="pl-8" />
           </div>
           {shown.length ? (
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-x-5 gap-y-6">
               {shown.map((design) => (
                 <li key={design.node.id}>
                   <DesignCard design={design} />
@@ -87,14 +87,14 @@ function DesignCard({ design }: { design: DesignEntry }) {
   return (
     <Link
       {...at.design(design.node)}
-      className="group flex flex-col overflow-hidden rounded-lg border border-border bg-card outline-none transition-colors hover:border-ring/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+      className="group flex min-w-0 flex-col gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
     >
       {/* Its first artboard, drawn as Home's cards and a task's Designs draw it; the palette while it loads or has none. */}
-      <span className="flex aspect-[16/10] overflow-hidden bg-tint/60 text-tint-foreground transition-colors group-hover:bg-tint">
+      <span className="flex aspect-[16/10] overflow-hidden rounded-xl border border-border bg-sidebar text-tint-foreground transition-colors group-hover:border-ring/40">
         {session ? <DesignCover storage={session.storage} workspaceId={workspace.id} state={state} folderId={design.node.id} fallback={placeholder} /> : placeholder}
       </span>
-      <span className="flex flex-col gap-0.5 px-3 py-2.5">
-        <span className="truncate text-sm font-medium text-foreground">{design.stem}</span>
+      <span className="flex min-w-0 flex-col gap-1 px-0.5">
+        <span className="truncate text-sm font-medium text-foreground group-hover:text-link">{design.stem}</span>
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span className="truncate">{design.folderPath}</span>
           <span aria-hidden>·</span>

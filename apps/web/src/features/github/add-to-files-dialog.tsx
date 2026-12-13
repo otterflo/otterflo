@@ -188,13 +188,13 @@ function AddToFilesForm({ repository, mounts, onAdded }: { repository: GithubRep
         <dt className="text-muted-foreground">Shows branch</dt>
         <dd>
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" size="sm" type="button" className="font-mono" />}>
+            <DropdownMenuTrigger render={<Button variant="outline" size="sm" type="button" />}>
               <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
               {repository.defaultBranch}
               <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" aria-hidden className="text-muted-foreground" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem className="font-mono">
+              <DropdownMenuItem>
                 {repository.defaultBranch}
                 <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-hidden className="ml-auto size-3.5" />
               </DropdownMenuItem>

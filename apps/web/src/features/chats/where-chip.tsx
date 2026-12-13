@@ -1,6 +1,7 @@
 import { useState, type RefObject } from "react";
+import { OtterAgentIcon } from "@otterflo/ui/components/agent-tile";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { ArrowDown01Icon, CloudIcon, HugeiconsIcon, LaptopIcon, ServerStack01Icon, SparklesIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { ArrowDown01Icon, CloudIcon, HugeiconsIcon, LaptopIcon, ServerStack01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Where } from "@/features/runners/types";
 import { RunsOnMenuGroup, showsRunsOn } from "@/features/runners/runs-on";
@@ -57,8 +58,7 @@ export function whereShown(where: WhereChoice | null | undefined): WhereShown | 
   return { menu: runsOn ? "runs-on" : "where", name: option.name, kind: option.kind, tone };
 }
 
-const KIND_ICONS: Record<PlaceKind | "auto", IconSvgElement> = {
-  auto: SparklesIcon,
+const KIND_ICONS: Record<PlaceKind, IconSvgElement> = {
   cloud: CloudIcon,
   machine: CloudIcon,
   mac: LaptopIcon,
@@ -102,7 +102,11 @@ export function WhereChip({
         aria-label={`Where: ${shown.name}${shown.tone ? `, ${TONE_WORDS[shown.tone]}` : ""}`}
         className={chipClass}
       >
-        <HugeiconsIcon icon={KIND_ICONS[shown.kind]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+        {shown.kind === "auto" ? (
+          <OtterAgentIcon />
+        ) : (
+          <HugeiconsIcon icon={KIND_ICONS[shown.kind]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+        )}
         <span className="truncate">{shown.name}</span>
         {shown.tone ? (
           <span
@@ -134,4 +138,4 @@ export function WhereChip({
 
 /** The context row's chips (Project, Where): quiet text buttons, the open one on the accent. */
 export const chipClass =
-  "flex h-7 max-w-64 min-w-0 shrink items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground";
+  "flex h-7 max-w-64 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground";

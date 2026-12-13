@@ -133,9 +133,9 @@ function TeamDialogContent({
       initialFocus={state.mode === "edit" && state.focus === "key" ? keyInput : undefined}
     >
       <DialogHeader>
-        <DialogTitle>{editing ? `Edit ${editing.name}` : "New teamspace"}</DialogTitle>
+        <DialogTitle>{editing ? `Edit ${editing.name}` : "New team folder"}</DialogTitle>
         <DialogDescription>
-          {editing ? "Renaming the teamspace renames its folder too." : "A teamspace gets its own folder, shared with its members."}
+          {editing ? "Renaming the team folder renames it in Files too." : "A team folder is shared with its members."}
         </DialogDescription>
       </DialogHeader>
       <form
@@ -224,7 +224,7 @@ function TeamDialogContent({
       <DialogFooter>
         <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
         <Button type="submit" form="team-form" shortcut="mod+enter" loading={busy}>
-          {editing ? "Save" : "Create teamspace"}
+          {editing ? "Save" : "Create team folder"}
         </Button>
       </DialogFooter>
     </DialogContent>

@@ -1,27 +1,19 @@
 import type { DesignOp } from "@otterflo/design";
-import { ChangeIconButton } from "@/features/icons";
 import { Button } from "@otterflo/ui/components/button";
-import { KeyTooltip } from "@otterflo/ui/components/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from "@otterflo/ui/components/dropdown-menu";
 import { KeepBar } from "@otterflo/ui/components/keep-bar";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Switch } from "@otterflo/ui/components/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
-import { DesignIcon } from "@/features/files/file-icon";
+import { Add01Icon, FitToScreenIcon, Redo02Icon, Undo02Icon } from "@otterflo/ui/lib/icons";
+import { AgentLogo } from "@/lib/agents";
 import { detectPlatform } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TreeNode } from "@/lib/tree/tree-state";
-import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
+import { Breadcrumb, FileBarControls, SaveStatus } from "@/features/files/editor/file-bar";
+import { AskAboutFileButton } from "@/features/files/editor/ask-about-file";
+import { FileMenu, type FileMenuEntry } from "@/features/files/editor/file-menu";
+import { ViewSwitch, viewSwitchSpec } from "@/features/files/editor/view-switch";
+import { OpenInDesignButton } from "./open-in-design-button";
 import { DesignTaskLinks } from "./links/design-task-links";
 import { AgentBanner } from "./activity/agent-banner";
 import { useDesignActivity } from "./activity/use-activity";
@@ -40,6 +32,7 @@ import { fitView, nextArtboardPlace, nextZoomStep, previousZoomStep, revealRect,
 import { normalizeSelection } from "./canvas/hit-test";
 import { fittedImage, imageHtml, insertOps } from "./canvas/insert";
 import { designKeyAction, isTypingTarget, type DesignKeyAction } from "./canvas/keys";
+import { SelectionToolbar } from "./canvas/selection-toolbar";
 import { DesignToolbar } from "./canvas/toolbar";
 import { setDesignFocus } from "./design-focus";
 import { designExtensions, type DesignApi, type DesignSelection, type DesignTool } from "./extensions";
@@ -65,6 +58,7 @@ import.meta.glob("./*/register.ts", { eager: true });
 
 const EMPTY: DesignSelection = { artboard: null, oids: [] };
 const NARROW = 820;
+const DESIGN_VIEWS = viewSwitchSpec("design");
 
 /**
  * Where each open design was left, for this page's life: the view and the selection come back
@@ -100,7 +94,8 @@ export function DesignView({
   const [htmlOpen, setHtmlOpen] = useState(false);
   const [editing, setEditing] = useState<TextEditing | null>(null);
   const [panning, setPanning] = useState(false);
-  const [narrow, setNarrow] = useState(false);
+  const [narrow, setNarrow] = useState<boolean | null>(null);
+  const [openPanel, setOpenPanel] = useState<"layers" | "inspector" | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const fitted = useRef(Boolean(memory));
@@ -119,7 +114,7 @@ export function DesignView({
     return () => live.agents.setDesign(source, node.id, []);
   }, [live, node.id, activity.runs]);
   const order = useMemo(() => state.artboards.map((artboard) => artboard.id), [state.artboards]);
-  const review = useDesignReview(files, order);
+  const review = useDesignReview(files, order, state.artboards);
 
   // Layers that went away (an agent's change, someone else's save) leave the selection.
   useEffect(() => {
@@ -146,11 +141,15 @@ export function DesignView({
   }, [node.id, selection, state.artboards]);
   useEffect(() => () => setDesignFocus(node.id, null), [node.id]);
 
-  // Narrow (the chat beside it in Files, a small window): the canvas keeps the room, the layers panel goes.
+  // Measure before the initial zoom. Beside a chat the canvas gets the full pane and
+  // Layers and Inspector open one at a time without changing the canvas transform.
   useLayoutEffect(() => {
     const element = rootRef.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setNarrow(element.clientWidth < NARROW));
+    if (!element) return;
+    const measure = () => setNarrow(element.clientWidth < NARROW);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -226,7 +225,7 @@ export function DesignView({
   // given it design.json yet, and fitting nothing then left it at 20% in the corner.
   const fitOnOpen = useRef(() => {});
   fitOnOpen.current = () => {
-    if (fitted.current || !state.loaded || state.artboards.length === 0) return;
+    if (narrow === null || fitted.current || !state.loaded || state.artboards.length === 0) return;
     const size = controller.viewportSize();
     if (size.width === 0) return;
     const all = rects();
@@ -312,6 +311,7 @@ export function DesignView({
     const rootSelected = artboard && oids.includes(artboard.tree.root.oid);
     switch (action.type) {
       case "tool":
+        if (readOnly && action.tool !== "comment" && action.tool !== "move") return false;
         if (action.tool === "image") imageInput.current?.click();
         else setTool(action.tool);
         return true;
@@ -425,6 +425,13 @@ export function DesignView({
       }
       return;
     }
+    // A focused button owns activation and a toolbar owns arrow navigation. Don't pan,
+    // start editing or nudge the selection when someone is using those controls.
+    if (
+      origin instanceof Element &&
+      origin.closest("button, [role='toolbar']") &&
+      (event.key === " " || event.key === "Enter" || event.key.startsWith("Arrow"))
+    ) return;
     if (event.key === " " && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       if (!event.repeat) setPanning(true);
@@ -494,7 +501,19 @@ export function DesignView({
   }
 
   const panel = rightPanel === "inspector" ? null : extensions.rightPanels.find((each) => each.id === rightPanel);
+  const compactPanel = panel ? null : openPanel;
+  function togglePanel(next: "layers" | "inspector") {
+    if (panel) setRightPanel("inspector");
+    setOpenPanel(compactPanel === next ? null : next);
+  }
   const currentArtboard = state.artboards.find((each) => each.id === selection.artboard) ?? state.artboards[0] ?? null;
+  // The design's own items, first in the bar's ···.
+  const designItems: FileMenuEntry[] = [
+    { id: "undo", label: "Undo", icon: Undo02Icon, shortcut: "mod+z", disabled: !state.canUndo || readOnly, onSelect: () => session.undo(selection.artboard) },
+    { id: "redo", label: "Redo", icon: Redo02Icon, shortcut: "shift+mod+z", disabled: !state.canRedo || readOnly, onSelect: () => session.redo(selection.artboard) },
+    { id: "new-artboard", label: "New artboard", icon: Add01Icon, disabled: readOnly, onSelect: () => void addArtboard() },
+    { id: "zoom-fit", label: "Zoom to fit", icon: FitToScreenIcon, shortcut: "shift+1", onSelect: () => zoom("fit") },
+  ];
 
   return (
     <div
@@ -507,64 +526,29 @@ export function DesignView({
       onBlur={() => setPanning(false)}
       className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
     >
+      {/* The bar every file has (First Light, "File header (unified)"): Design | HTML, Open in Design in Files, and the design's own items first in ···. */}
       <Breadcrumb
         node={node}
         leading={leading}
         onAncestor={onAncestor}
         className={cn("border-b border-border pr-2", leading ? "pl-2" : "pl-4")}
         trailing={
-          <>
-            {!readOnly ? <ChangeIconButton nodeId={node.id} /> : null}
-            {/* Who's here, and the follow chip (the live view). */}
-            <DocPresence nodeId={node.id} />
-            {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
-            <span aria-hidden className="h-4 w-px bg-border" />
-            <KeyTooltip keys="shift+mod+m">
-              <label className="flex h-6 cursor-default items-center gap-1.5 rounded-sm pr-1.5 pl-1.5 text-xs font-medium text-foreground hover:bg-accent">
-                <Switch checked={htmlOpen} onCheckedChange={(checked) => setHtmlOpen(checked)} aria-label="HTML" />
-                HTML
-              </label>
-            </KeyTooltip>
-            {onOpenInDesign ? (
-              <Button variant="ghost" size="sm" onClick={onOpenInDesign}>
-                <DesignIcon tone="plain" data-icon="inline-start" />
-                Open in Design
-              </Button>
-            ) : null}
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />} />}>
-                  <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-                </TooltipTrigger>
-                <TooltipContent>More</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuGroup>
-                  <DropdownMenuItem disabled={!state.canUndo || readOnly} onClick={() => session.undo(selection.artboard)}>
-                    Undo
-                    <DropdownMenuShortcut>⌘Z</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={!state.canRedo || readOnly} onClick={() => session.redo(selection.artboard)}>
-                    Redo
-                    <DropdownMenuShortcut>⇧⌘Z</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={readOnly} onClick={() => void addArtboard()}>
-                    New artboard
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => zoom("fit")}>
-                    Zoom to fit
-                    <DropdownMenuShortcut>⇧1</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
+          <FileBarControls
+            // Who's here, and the follow chip (the live view).
+            presence={<DocPresence nodeId={node.id} />}
+            saved={!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
+            // ⇧⌘M is the canvas's own key (onKeyDown, "html"), so the switch only shows it.
+            viewSwitch={<ViewSwitch spec={DESIGN_VIEWS} value={htmlOpen ? "source" : "rich"} onChange={(next) => setHtmlOpen(next === "source")} bindShortcut={false} />}
+            action={onOpenInDesign ? <OpenInDesignButton onClick={onOpenInDesign} /> : null}
+            ask={<AskAboutFileButton node={node} />}
+            more={<FileMenu node={node} extra={[designItems]} />}
+          />
         }
       />
       {/* Which tasks it is for (board 3RXY-0). */}
       <DesignTaskLinks node={node} readOnly={readOnly} />
       <DesignToolbar
-        compact={narrow}
+        panels={narrow ? { open: compactPanel, toggle: togglePanel } : undefined}
         tool={tool}
         readOnly={readOnly}
         onTool={(next) => (next === "image" ? imageInput.current?.click() : setTool(next))}
@@ -584,9 +568,10 @@ export function DesignView({
           event.target.value = "";
         }}
       />
-      <div className="flex min-h-0 flex-1">
-        {!narrow ? (
+      <div className="relative flex min-h-0 flex-1">
+        {!narrow || compactPanel === "layers" ? (
           <LayersPanel
+            floating={!!narrow}
             artboards={state.artboards}
             sizeOf={(id) => controller.size(id)}
             selection={selection}
@@ -602,7 +587,7 @@ export function DesignView({
             changed={review?.changed ?? new Set()}
           />
         ) : null}
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        <div className="@container/canvas relative flex min-w-0 flex-1 flex-col">
           {htmlOpen ? (
             <HtmlView artboard={currentArtboard} readOnly={readOnly} onChange={(id, html) => session.replaceHtml(id, html)} />
           ) : !state.loaded && state.artboards.length === 0 ? (
@@ -662,13 +647,17 @@ export function DesignView({
             </div>
           ) : null}
           <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex flex-col items-center gap-2">
-            {review ? (
+            {!htmlOpen && !editing && !panel && (!narrow || !compactPanel) ? <SelectionToolbar api={api} controller={controller} /> : null}
+            {/* The board's bar (First Light, "Design canvas"): only for the person the agent worked for. */}
+            {review?.reviewer ? (
               <KeepBar
-                className="pointer-events-auto"
-                count={review.review.items.length}
+                layout="card"
+                className="pointer-events-auto w-[calc(100%-2rem)]"
+                agent={review.review.agent ? <AgentLogo agent={{ id: review.review.agent.id, logo: review.review.agent.id }} size={24} builtInMark="sparkle" /> : undefined}
+                count={Math.max(review.artboards.length, 1)}
                 summary={review.summary}
                 onPrevious={review.artboards.length > 1 ? () => step(-1) : undefined}
-                onNext={review.artboards.length > 0 ? () => step(1) : undefined}
+                onNext={review.artboards.length > 1 ? () => step(1) : undefined}
                 onRewind={() => void review.rewind()}
                 onKeep={() => void review.keep()}
                 rewinding={review.rewinding}
@@ -686,9 +675,9 @@ export function DesignView({
           <aside aria-label={panel.title} className="flex w-68 shrink-0 flex-col overflow-hidden border-l border-border bg-background">
             <panel.Component api={api} />
           </aside>
-        ) : (
-          <Inspector api={api} sections={sections} agent={agentOnSelection} />
-        )}
+        ) : !narrow || compactPanel === "inspector" ? (
+          <Inspector api={api} sections={sections} agent={agentOnSelection} floating={!!narrow} />
+        ) : null}
       </div>
     </div>
   );

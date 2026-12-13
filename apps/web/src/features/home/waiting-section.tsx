@@ -108,7 +108,7 @@ export function WaitingSection({ cards, total, now }: { cards: readonly WaitingC
   return (
     <section aria-labelledby="home-waiting" className="flex flex-col gap-3.5">
       <div className="flex h-6 items-center gap-2">
-        <h2 id="home-waiting" className="text-[15px] leading-5 font-semibold text-foreground">
+        <h2 id="home-waiting" className="text-md font-semibold tracking-[-0.015em] text-foreground">
           Waiting on you
         </h2>
         <span className="rounded-full bg-tint px-1.5 text-xs leading-4 font-semibold text-primary tabular-nums">{total}</span>

@@ -1,13 +1,13 @@
 /*
- * The composer's field grows with its text, up to about ten lines. Text wraps differently at each
+ * The composer's field grows with its text, up to 200px. Text wraps differently at each
  * width, so the field measures again whenever its width changes, not only when its text does: the
  * chat column can mount squeezed (a split view sizes its panes after the panes have measured), come
  * back after being hidden, be resized or swapped to the other side, or show another chat's tab. An
- * empty field is one line: its placeholder wraps in a narrow column too, but never grows it.
+ * empty field uses its minimum height: its placeholder wraps in a narrow column too, but never grows it.
  * Plain functions, tested with stand-ins for the field and the browser's ResizeObserver.
  */
 
-/** About ten lines: past it the field scrolls. */
+/** Past this height the field scrolls. */
 export const MAX_FIELD_HEIGHT = 200;
 
 /** What fitting reads and writes: a textarea, or a stand-in in tests. */
@@ -18,7 +18,7 @@ export interface GrowingField {
 }
 
 /**
- * Sets the field's height for its text, up to `max`. Empty, it goes back to one line: the height
+ * Sets the field's height for its text, up to `max`. Empty, it goes back to the height
  * its own `rows={1}` and minimum height give it, whatever its placeholder would need.
  */
 export function fitField(field: GrowingField, max = MAX_FIELD_HEIGHT): void {

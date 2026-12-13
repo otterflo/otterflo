@@ -534,7 +534,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
       items: withRefs,
       until: new Date(Math.max(...kept.map((item) => item.at.getTime()))),
       place,
-      where: `task ${taskId} "${task.title}" · seen by: its teamspace · the work was in: ${describePlace(place)}`,
+      where: `task ${taskId} "${task.title}" · seen by: its team folder · the work was in: ${describePlace(place)}`,
       people: await this.peopleOf(workspaceId, withRefs),
     };
   }
@@ -762,7 +762,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     const role = roles[0] ? primaryRole(roles[0].role) : 'member';
     const input = extractInput({
       today: now.toISOString().slice(0, 10),
-      person: `${person.name} · ${role} · teamspaces: ${myTeams.map((team) => team.name).join(', ') || 'none'}`,
+      person: `${person.name} · ${role} · team folders: ${myTeams.map((team) => team.name).join(', ') || 'none'}`,
       where: slice.where,
       memories: [...files.values()],
       instructions,

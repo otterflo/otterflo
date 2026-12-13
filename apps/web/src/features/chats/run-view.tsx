@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
@@ -9,13 +10,14 @@ import {
   Alert02Icon,
   AlertCircleIcon,
   ArrowReloadHorizontalIcon,
+  ArrowRight01Icon,
   CancelCircleIcon,
   HugeiconsIcon,
   LockKeyIcon,
   Tick02Icon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
+import { AgentLogo, agentDisplayName, isBuiltInAgent, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
@@ -35,9 +37,12 @@ import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
 import { useMacRun } from "@/features/runners/use-mac-run";
 import { RunPlaceNoteView } from "@/features/run-locations/run-place-rows";
 import { runPlaceNote } from "@/features/run-locations/words";
+import { RunAnswerActions } from "./answer-actions";
 import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
 import { ChatLine, ForChip, LineHeader } from "./chat-lines";
+import { AgentReply } from "@otterflo/ui/components/first-light";
 import { ChatItemsProvider, ChatMarkdown } from "./chat-markdown";
+import { FileReviewCard, FileReviewCardView, useWaitingFiles, ViewChanges, type FileReviewCardProps } from "./file-review";
 import { HiddenAnswer, PlaceList } from "./hidden-line";
 import { hiddenEndLead, hiddenPlaces } from "./hidden-text";
 import { openHere } from "./item-cards/item-card";
@@ -49,7 +54,7 @@ import type { ApprovalDecision } from "./run-types";
 import { useNow } from "./use-now";
 import { useRun, useRunsStore } from "./use-runs";
 import { PlanLine, WorkLineView } from "./work-line";
-import { planText, runPieces, runStatusLine, type RunPiece } from "./work-lines";
+import { planText, runPieces, runStatusLine, workedLine, type RunPiece } from "./work-lines";
 import { SentInRun } from "./sent-while-working";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
@@ -66,6 +71,11 @@ import { startPieceIndex } from "@/features/swarms/reports";
  * waiting for an answer standing on their own, and, once it ends, the files it changed (each
  * opens in the editor with Keep and Rewind) and what it used. Files, folders and tasks named
  * anywhere in it open in the app.
+ *
+ * First Light: answers at the reading size, 16 apart. Once a run of the reader's own private
+ * chat finishes, its header and work lines fold into one quiet line ("Worked for 42 seconds ›",
+ * its cost and tokens in the tooltip) that opens them again, and the files still waiting for the
+ * reader's Keep or Rewind stand in a card under the answer (./file-review.tsx).
  */
 
 export interface RunViewProps {
@@ -120,6 +130,8 @@ export function RunView({
   const read = useRun(runId, { follow: live, enabled: !state });
   const run = state ?? read;
   const store = useRunsStore();
+  // A finished run's work, folded under its one line until the reader opens it.
+  const [workOpen, setWorkOpen] = useState(false);
   const agentId = run.run?.agent.id ?? replies[0]?.author.agent?.id ?? fallbackAgent?.id ?? null;
   const agentName = agentDisplayName({ id: agentId, name: run.run?.agent.name ?? replies[0]?.author.agent?.name ?? fallbackAgent?.name });
   // Logos go by the list's `logo`, not the id: the run names its agent, the list draws it.
@@ -193,6 +205,11 @@ export function RunView({
 
   if (run.hidden) return <HiddenRun run={run} agentName={agentName} personName={personName} />;
 
+  // A finished run in the reader's own chat folds into one line (First Light); shared chats and
+  // runs their runner ended keep their header.
+  const folds = !shared && !ending && !ticking && run.ended && Boolean(statusLine);
+  const showWork = !folds || workOpen;
+
   const loaded = run.lastSeq > 0;
   const stop = () => void store.stop(runId).catch((error: unknown) => toast.error("Couldn't stop the agent", { description: errorText(error) }));
   // Where it ran when that isn't where it was sent, and who pays now; or what it waits for (contracts/run-locations.md).
@@ -217,19 +234,19 @@ export function RunView({
       {run.run && !run.run.waiting ? placeNote(run.run) : null}
       {loaded ? (
         <>
-          {planAt === -1 ? plan : null}
+          {planAt === -1 && showWork ? plan : null}
           {pieces.map((piece, index) => {
             if (piece.kind === "work") {
-              const line = (
+              const line = showWork ? (
                 <WorkLineView key={piece.key} line={piece.line} run={run} viewerId={viewerId} accessNote={piece.key === firstWork ? accessNote : null} />
-              );
-              const shown = index === planAt && plan ? [plan, line] : [line];
-              return index === agentsAt ? [...shown, agents] : shown.length === 1 ? line : shown;
+              ) : null;
+              const shown = [index === planAt && showWork ? plan : null, line].filter(Boolean);
+              return index === agentsAt ? [...shown, agents] : shown.length === 1 ? shown[0] : shown;
             }
             if (piece.kind === "text") {
               const block = piece.block;
               if (block.hidden) return <HiddenAnswer key={piece.key} sources={block.hidden} dataSources={block.hiddenDataSources} plugins={block.hiddenPlugins} />;
-              return <ChatMarkdown key={piece.key} text={block.text} />;
+              return <ChatMarkdown key={piece.key} text={block.text} reading />;
             }
             // What it did on its own that can be undone: Undo is for the person it works for, as cards are.
             if (piece.kind === "done") return <DoneLine key={piece.key} action={piece.action} canUndo={forViewer} />;
@@ -264,7 +281,7 @@ export function RunView({
             ) : reply.hidden ? (
               <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} plugins={reply.plugins} />
             ) : (
-              <ChatMarkdown key={reply.id} text={reply.content} />
+              <ChatMarkdown key={reply.id} text={reply.content} reading />
             ),
           )
       )}
@@ -324,9 +341,12 @@ export function RunView({
         ending={ending}
         onStartAgain={forViewer && onStartAgain ? () => onStartAgain(runId) : undefined}
         onStartElsewhere={forViewer && onStartElsewhere ? () => onStartElsewhere(runId) : undefined}
-        // The header says how long it worked and what it cost; a card its runner ended has no such line.
-        showUsage={Boolean(ending) || !statusText}
+        // The header (or the folded line's tooltip) says how long it worked and what it cost; a card its runner ended has no such line.
+        showUsage={Boolean(ending) || (!statusText && !folds)}
+        review={forViewer}
       />
+      {/* Copy, the thumbs, ··· and what it used, under a finished answer (First Light, "Conversation"). */}
+      <RunAnswerActions run={run} replies={replies} openPath={openPath} />
     </>
   );
 
@@ -334,8 +354,8 @@ export function RunView({
     // W28: the agent's mark at the left, its name, whose access, and when, like a person's line.
     return (
       <ChatItemsProvider>
-        <article aria-label={`${agentName} for ${forViewer ? "you" : firstName(personName) || "its person"}`}>
-          <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="sparkle" />} className="[&>div]:gap-2">
+        <AgentReply aria-label={`${agentName} for ${forViewer ? "you" : firstName(personName) || "its person"}`}>
+          <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="sparkle" />} className="[&>div]:gap-4">
             <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
               {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
               {onMac.mac && !ending ? <MacChip name={onMac.mac.name} /> : null}
@@ -343,7 +363,7 @@ export function RunView({
             </LineHeader>
             {body}
           </ChatLine>
-        </article>
+        </AgentReply>
       </ChatItemsProvider>
     );
   }
@@ -362,24 +382,65 @@ export function RunView({
           <EndedBadge />
         </header>
         <ChatItemsProvider>
-          <div className="flex flex-col gap-2.5 p-3">{body}</div>
+          <div className="flex flex-col gap-4 p-3">{body}</div>
         </ChatItemsProvider>
       </ShortcutScope>
     );
   }
+  if (folds && run.run) {
+    // "Worked for 42 seconds ›": the header and the work lines, folded into one line that opens them.
+    const canOpen = pieces.some((piece) => piece.kind === "work") || Boolean(plan);
+    const worked = workedLine({ agentName: isBuiltInAgent(agent) ? null : agentName, startedAt: run.run.startedAt, finishedAt: run.run.finishedAt });
+    const details = [planText(run.run), usageLine(run.usage)].filter(Boolean).join(" · ") || undefined;
+    const line = (
+      <>
+        <span className="truncate">{worked}</span>
+        {canOpen ? (
+          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.6} aria-hidden className={cn("size-3.5 shrink-0 transition-transform", workOpen && "rotate-90")} />
+        ) : null}
+      </>
+    );
+    return (
+      <ChatItemsProvider>
+        <AgentReply aria-label={`${agentName} for ${firstName(personName) || "you"}`}>
+          <header className="flex h-6 min-w-0 items-center gap-2">
+            {canOpen ? (
+              <button
+                type="button"
+                aria-expanded={workOpen}
+                title={details}
+                onClick={() => setWorkOpen((open) => !open)}
+                className="flex min-w-0 items-center gap-1.5 rounded-sm text-xs tracking-[-0.01em] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+              >
+                {line}
+              </button>
+            ) : (
+              <span title={details} className="flex min-w-0 items-center gap-1.5 text-xs tracking-[-0.01em] text-muted-foreground">
+                {line}
+              </span>
+            )}
+            {onMac.mac ? <MacChip name={onMac.mac.name} /> : null}
+            {/* At the right, while something it changed waits for the reader's Keep or Rewind (First Light, "Agent activity"). */}
+            {forViewer && !run.endHidden ? <ViewChanges runId={runId} paths={run.changedFiles} openPath={openPath} /> : null}
+          </header>
+          {body}
+        </AgentReply>
+      </ChatItemsProvider>
+    );
+  }
   return (
     <ChatItemsProvider>
-      <article aria-label={`${agentName} for ${firstName(personName) || "you"}`} className="flex flex-col gap-2.5">
-        <header className="flex min-w-0 items-center gap-2">
+      <AgentReply aria-label={`${agentName} for ${firstName(personName) || "you"}`}>
+        <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           {/* The sea moves while the agent works and lies flat once it is done. */}
           <HalftoneSea state={ticking ? "working" : "done"} size="header" label={ticking ? "Working" : undefined} />
-          <span className="shrink-0 text-sm font-semibold text-foreground">{agentName}</span>
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">{agentName}</span>
           {personName ? <span className="shrink-0 text-xs text-muted-foreground">for {firstName(personName)}</span> : null}
           {onMac.mac ? <MacChip name={onMac.mac.name} /> : null}
           {statusText}
         </header>
         {body}
-      </article>
+      </AgentReply>
     </ChatItemsProvider>
   );
 }
@@ -459,6 +520,7 @@ function RunEnd({
   onStartAgain,
   onStartElsewhere,
   showUsage = true,
+  review = false,
 }: {
   run: RunState;
   viewerId: string;
@@ -470,6 +532,8 @@ function RunEnd({
   onStartElsewhere?: () => void;
   /** The tokens, cost and time line; off where the run's header says them. */
   showUsage?: boolean;
+  /** The run was for the reader: its files waiting for their Keep or Rewind show in a card. */
+  review?: boolean;
 }) {
   // A failed run shows what it got done the same way a finished one does (runEndParts).
   const end = runEndParts(run);
@@ -517,7 +581,9 @@ function RunEnd({
           </span>
         </p>
       ) : null}
-      {end.changedFiles.length > 0 ? <ChangedFiles paths={end.changedFiles} workspaceId={workspaceId} openPath={openPath} /> : null}
+      {end.changedFiles.length > 0 ? (
+        <ChangedFiles paths={end.changedFiles} workspaceId={workspaceId} openPath={openPath} runId={review ? run.runId : null} />
+      ) : null}
       {end.usage && showUsage ? <span className="text-xs text-muted-foreground">{end.usage}</span> : null}
     </div>
   );
@@ -587,7 +653,18 @@ function stoppedLine(run: RunState, viewerId: string): string {
  * changes: a real link, so ⌘ or Ctrl or the middle button opens it in a new tab. A file that is
  * gone stays words.
  */
-function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string[]; workspaceId: string; openPath: (path: string) => void }) {
+function ChangedFiles({
+  paths,
+  workspaceId,
+  openPath,
+  runId = null,
+}: {
+  paths: readonly string[];
+  workspaceId: string;
+  openPath: (path: string) => void;
+  /** The reader's own run: its files waiting for their Keep or Rewind show in the review card, the rest as chips. */
+  runId?: string | null;
+}) {
   // The tree a gallery gives (./item-cards), else the live one.
   const live = useTreeState();
   const items = useChatItems();
@@ -596,6 +673,46 @@ function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string
   const { workspace } = useActiveWorkspace();
   // Where each opens from the activity the tab shows (shell/open-item.ts): a design in Files stays in Files.
   const from = useCurrentActivity();
+  const waiting = useWaitingFiles(runId, paths);
+  const waitingPaths = new Set(waiting.map((file) => file.path));
+  const chips = paths.filter((path) => !waitingPaths.has(path));
+  const card: FileReviewCardProps = {
+    files: waiting,
+    tree,
+    hrefOf: (row) => openingHref(workspace.slug, openingOf(from, { kind: "node", node: row.node }, { tree, chat: items?.chatId })),
+    onOpen: (row) => openPath(row.path),
+  };
+  return (
+    <>
+      {waiting.length === 0 ? null : items?.review ? (
+        // A gallery's files: drawn, not kept or rewound.
+        <FileReviewCardView {...card} onKeep={() => {}} onRewind={() => {}} />
+      ) : (
+        <FileReviewCard {...card} />
+      )}
+      {chips.length > 0 ? <ChangedChips paths={chips} tree={tree} files={files} workspaceSlug={workspace.slug} from={from} chatId={items?.chatId} openPath={openPath} /> : null}
+    </>
+  );
+}
+
+/** The run's other changed files, as chips that open them. */
+function ChangedChips({
+  paths,
+  tree,
+  files,
+  workspaceSlug,
+  from,
+  chatId,
+  openPath,
+}: {
+  paths: readonly string[];
+  tree: ReturnType<typeof useTreeState>;
+  files: ReturnType<typeof useFilesState>;
+  workspaceSlug: string;
+  from: ReturnType<typeof useCurrentActivity>;
+  chatId: string | null | undefined;
+  openPath: (path: string) => void;
+}) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>
@@ -611,7 +728,7 @@ function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string
               render={
                 node ? (
                   <a
-                    href={openingHref(workspace.slug, openingOf(from, { kind: "node", node }, { tree, chat: items?.chatId }))}
+                    href={openingHref(workspaceSlug, openingOf(from, { kind: "node", node }, { tree, chat: chatId }))}
                     data-changed-file={path}
                     onClick={(event) => openHere(event, () => openPath(path))}
                     className={chip}

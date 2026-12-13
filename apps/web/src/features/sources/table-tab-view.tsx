@@ -8,7 +8,7 @@ import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { sourceQuery, sourcesQuery } from "./api";
-import { DatabaseTile } from "./source-bits";
+import { RelationIcon } from "./source-bits";
 import { parseTableTab, tableName } from "./table-tab";
 import { TablesTab } from "./tables-tab";
 
@@ -18,7 +18,7 @@ import { TablesTab } from "./tables-tab";
  * Read-only: nothing to save, so it never asks before closing.
  */
 
-/** The tab on the editor's bar: the database mark, the table's name and a lock. */
+/** The tab on the editor's bar: the table icon, name and read-only lock. */
 export function TableFileTab({
   id,
   active,
@@ -47,7 +47,7 @@ export function TableFileTab({
       active={active}
       preview={preview}
       onDoubleClick={onKeep}
-      icon={<DatabaseTile size={16} className="size-3.5 rounded-[4px]" />}
+      icon={<RelationIcon size={14} />}
       label={name}
       title={source ? `${source.folder.name} › ${source.name} › ${name}` : name}
       signal={<HugeiconsIcon icon={SquareLock02Icon} strokeWidth={1.75} aria-label="Read-only" className="size-3 text-muted-foreground" />}

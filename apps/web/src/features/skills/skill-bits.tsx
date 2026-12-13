@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { AgentLogo } from "@/lib/agents";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Badge } from "@otterflo/ui/components/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
@@ -21,7 +21,7 @@ import type { Skill, SkillAuthor, SkillSource } from "./types";
 
 /** A person's initials, or the agent's sparkle tile: who made a change. */
 export function AuthorMark({ by, size = "xs" }: { by: SkillAuthor | null | undefined; size?: "xs" | "sm" }) {
-  if (by?.agent) return <AgentTile size={size} label={by.agent.name} />;
+  if (by?.agent) return <AgentLogo agent={{ id: by.agent.id, logo: by.agent.id }} size={size === "xs" ? 16 : size === "sm" ? 20 : 24} />;
   return (
     <Avatar size={size === "xs" ? "2xs" : "xs"} aria-label={by?.name ?? "Someone"}>
       <AvatarFallback>{initials(by?.name ?? "?")}</AvatarFallback>

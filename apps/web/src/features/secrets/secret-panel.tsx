@@ -75,7 +75,7 @@ export function SecretPanel({
         className="fixed top-[38px] right-0 bottom-0 z-30 flex w-[440px] max-w-[calc(100%-3rem)] flex-col border-l border-border bg-background shadow-[-12px_0_32px_rgb(14_15_18/0.08)]"
       >
         <header className="flex h-13 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-5">
-          <h2 className="min-w-0 flex-1 truncate font-mono text-sm leading-5 font-medium text-foreground">{secret.name}</h2>
+          <h2 className="min-w-0 flex-1 truncate text-sm leading-5 font-medium text-foreground">{secret.name}</h2>
           {justSaved ? (
             <span role="status" className="flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] bg-success/12 px-[7px] text-xs font-medium text-success">
               <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} aria-hidden className="size-3" />
@@ -236,7 +236,7 @@ function ReplaceValueDialog({
         <div className="flex flex-col gap-1 px-5 pt-5 pr-12 pb-1">
           <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Replace the value</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            Runs that start after this get the new value of <span className="font-mono text-foreground">{secret.name}</span>.
+            Runs that start after this get the new value of <span className="text-foreground">{secret.name}</span>.
           </DialogDescription>
         </div>
         <form
@@ -302,7 +302,7 @@ function DeleteSecretDialog({
               <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
             </AlertDialogMedia>
             <AlertDialogTitle>
-              Delete <span className="font-mono">{current.name}</span>?
+              Delete {current.name}?
             </AlertDialogTitle>
           </div>
           <AlertDialogDescription>

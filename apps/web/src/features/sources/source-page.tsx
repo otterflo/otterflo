@@ -10,8 +10,9 @@ import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { TeamFolderSquare } from "@/features/files/file-icon";
+import { PageHeader } from "@/features/tasks/task-bits";
 import { sourceQuery, type Source } from "./api";
-import { isQueryable, statusLabel } from "./connect";
+import { isQueryable } from "./connect";
 import { AccessTab } from "./access-tab";
 import { MaskingActions, MaskingTab } from "./masking-tab";
 import { emptyDraft, type RulesDraft } from "./rules";
@@ -94,12 +95,17 @@ export function SourcePage() {
         tab={TAB_LABELS[tab]}
         actions={tab === "masking" ? <MaskingActions sourceId={data.id} draft={draft} setDraft={setDraft} /> : null}
       />
-      <header className="flex shrink-0 flex-col gap-3 border-b border-border px-6 pt-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <DatabaseTile size={28} />
-          <h1 className="min-w-0 truncate text-lg font-semibold tracking-[-0.01em]">{data.name}</h1>
-          {isQueryable(data.status) ? <ReadOnlyChip /> : <StatusDot status={data.status} withLabel />}
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{headerMeta(data)}</span>
+      <header className="@container flex shrink-0 flex-col gap-4 border-b border-border">
+        <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-wrap items-center gap-4 px-4 pt-5 @lg:px-8 @3xl:px-12">
+          <DatabaseTile size={36} />
+          <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 title={data.name} className="min-w-0 truncate text-lg font-semibold tracking-[-0.03em] @lg:text-[26px] @lg:leading-8">{data.name}</h1>
+              {isQueryable(data.status) ? <ReadOnlyChip /> : null}
+              <StatusDot status={data.status} withLabel />
+            </div>
+            <p className="text-xs wrap-anywhere text-muted-foreground">{headerMeta(data)}</p>
+          </div>
           {isQueryable(data.status) ? (
             <Button
               shortcut="mod+enter"
@@ -114,8 +120,8 @@ export function SourcePage() {
             </Button>
           ) : null}
         </div>
-        <Tabs value={tab} onValueChange={(value) => setTab(value as SourceTab)}>
-          <TabsList variant="line" className="gap-[18px] border-b-0 group-data-horizontal/tabs:border-b-0">
+        <Tabs value={tab} onValueChange={(value) => setTab(value as SourceTab)} className="mx-auto w-full max-w-6xl overflow-x-auto px-4 @lg:px-8 @3xl:px-12">
+          <TabsList variant="line" className="min-w-max gap-6 border-b-0 group-data-horizontal/tabs:border-b-0">
             {tabs.map((key) => (
               <TabsTrigger key={key} value={key} className="px-0">
                 {TAB_LABELS[key]}
@@ -150,30 +156,28 @@ function headerMeta(source: Source): string {
   if (source.tables > 0) parts.push(`${source.tables} ${source.tables === 1 ? "table" : "tables"}`);
   if (source.runner) parts.push(`through ${source.runner.name}`);
   parts.push(`${source.audience.name} view for you`);
-  if (!isQueryable(source.status)) parts.push(source.statusMessage ?? statusLabel(source.status));
+  if (!isQueryable(source.status) && source.statusMessage) parts.push(source.statusMessage);
   return parts.join(" · ");
 }
 
-/** The 38px bar: where the database is, and the open tab's actions at the right. */
+/** Where the database is, and the open tab's actions at the right. */
 function TopBar({ source, folder, tab, actions }: { source: Source; folder: ReactNode; tab: string; actions: ReactNode }) {
   return (
-    <div className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-border pr-2 pl-4">
+    <PageHeader actions={actions}>
       {folder}
-      <span className="truncate text-xs text-muted-foreground">{source.folder.name}</span>
+      <span className="truncate text-sm text-muted-foreground">{source.folder.name}</span>
       <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate text-xs text-muted-foreground">{source.name}</span>
+      <span className="truncate text-sm text-muted-foreground">{source.name}</span>
       <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate text-xs font-medium text-foreground">{tab}</span>
-      <span className="flex-1" />
-      {actions}
-    </div>
+      <span className="truncate text-sm font-medium text-foreground" aria-current="page">{tab}</span>
+    </PageHeader>
   );
 }
 
 function SourcePageSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading the database" className="flex flex-1 flex-col bg-background">
-      <div className="h-[38px] border-b border-border" />
+      <PageHeader><Skeleton className="h-3 w-36" /></PageHeader>
       <div className="flex flex-col gap-3 border-b border-border px-6 pt-4 pb-3">
         <div className="flex items-center gap-2.5">
           <Skeleton className="size-7 rounded-[7px]" />

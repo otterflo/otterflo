@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type FocusEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import {
   AlertDialog,
@@ -16,11 +16,13 @@ import { HugeiconsIcon, TaskDone01Icon, Undo02Icon } from "@otterflo/ui/lib/icon
 import { columnLetter } from "../../delimited";
 import type { SheetChanges } from "../../diff";
 import { moveCell, tableCommand, type Cell } from "../sheet-keys";
+import { changedCellsInView, stepChange } from "./changes";
 import { formatClipboard, parseClipboard } from "./clipboard";
 import { cellValue, columnCount, readSheet, writeSheet, type Delimiter, type SortDirection } from "./document";
 import { FormulaBar } from "./formula-bar";
 import { pageRows } from "./layout";
 import { cellName, isSingle, rangeOf, rangeSize, single } from "./selection";
+import { SheetFooter, type SheetReview } from "./sheet-footer";
 import { SheetGrid } from "./sheet-grid";
 import { ColumnMenuItems, RowMenuItems } from "./table-menus";
 import { fileRow, initialTable, rangeCells, rowCells, tableReducer, viewRow, type TableAction, type TableState } from "./table-state";
@@ -36,6 +38,9 @@ import { fileRow, initialTable, rangeCells, rowCells, tableReducer, viewRow, typ
  *
  * Every change reports the whole file's new text; only the rows that changed are rewritten
  * (./document). Opening a file and not changing it reports nothing.
+ *
+ * The footer under it says its size, and while an agent's changes wait, steps through them and
+ * holds Rewind and Keep (./sheet-footer).
  */
 
 interface Editing {
@@ -60,6 +65,7 @@ export function TableEditor({
   onChange,
   onSaveNow,
   changes,
+  review,
 }: {
   /** The file's name, for the "Sort the file…" question. */
   name: string;
@@ -68,6 +74,8 @@ export function TableEditor({
   onChange: (text: string) => void;
   onSaveNow: () => void;
   changes?: SheetChanges | null;
+  /** The agent's changes, for the footer: shown while `changes` are. */
+  review?: SheetReview | null;
 }) {
   const platform = useKbdPlatform();
   const [state, setState] = useState<TableState>(() => initialTable(readSheet(value, delimiter)));
@@ -127,6 +135,7 @@ export function TableEditor({
   const row = useCallback((index: number) => rowCells({ doc, order }, index), [doc, order]);
   const toFile = useCallback((index: number) => fileRow({ doc, order }, index), [doc, order]);
   const toView = useCallback((file: number) => viewRow({ order }, file), [order]);
+  const changedCells = useMemo(() => changedCellsInView(changes, toView), [changes, toView]);
 
   function sizeOf(table: TableState) {
     return { rows: table.doc.rows.length, columns: Math.max(1, columnCount(table.doc)) };
@@ -333,6 +342,14 @@ export function TableEditor({
     startEditing({ row: next.doc.rows.length - 1, column: 0 }, "edit");
   }
 
+  /** The footer's arrows: the next (or previous) changed cell after the selected one. */
+  function stepToChange(direction: 1 | -1) {
+    const to = stepChange(changedCells, stateRef.current.selection?.anchor ?? null, direction);
+    if (!to) return;
+    apply({ type: "select", selection: single(to) });
+    focusGrid();
+  }
+
   function sortFile(direction: SortDirection) {
     if (sortingFile === null) return;
     apply({ type: "sortFile", sort: { column: sortingFile, direction } });
@@ -366,6 +383,7 @@ export function TableEditor({
         fileRow={toFile}
         viewRow={toView}
         changes={changes}
+        agent={review?.agent}
         selection={state.selection}
         onSelect={(selection) => apply({ type: "select", selection })}
         gridRef={gridRef}
@@ -400,11 +418,18 @@ export function TableEditor({
           />
         )}
       />
+      <SheetFooter
+        rowCount={rowCount}
+        columnCount={columns}
+        review={changes ? review : null}
+        steps={changedCells.length}
+        onStep={stepToChange}
+      />
 
       {pasted ? (
         <div
           role="status"
-          className="absolute bottom-5 left-1/2 z-10 flex h-9 -translate-x-1/2 items-center gap-2 rounded-lg bg-popover pr-1 pl-2.5 shadow-toast"
+          className="absolute bottom-14 left-1/2 z-10 flex h-9 -translate-x-1/2 items-center gap-2 rounded-lg bg-popover pr-1 pl-2.5 shadow-toast"
         >
           <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-muted">
             <HugeiconsIcon icon={TaskDone01Icon} strokeWidth={1.75} aria-hidden className="size-3" />

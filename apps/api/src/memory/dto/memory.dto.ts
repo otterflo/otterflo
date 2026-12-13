@@ -32,7 +32,7 @@ export class MemoryScopeQueryDto {
 
 export class AddMemoryDto {
   @ApiProperty({ enum: MEMORY_SCOPES }) @IsIn(MEMORY_SCOPES) scope: MemoryScope;
-  @ApiPropertyOptional({ format: 'uuid', description: 'A teamspace memory: its teamspace.' }) @IsOptional() @IsUUID() teamId?: string;
+  @ApiPropertyOptional({ format: 'uuid', description: 'A team folder memory: its team folder.' }) @IsOptional() @IsUUID() teamId?: string;
   @ApiPropertyOptional({ format: 'uuid', description: 'A project memory: its project.' }) @IsOptional() @IsUUID() projectId?: string;
   @ApiProperty({ description: 'One plain sentence, 1 to 280 characters.' }) @IsString() @MaxLength(TEXT_MAX) text: string;
   @ApiPropertyOptional({ enum: FACT_KINDS }) @IsOptional() @IsIn(FACT_KINDS) kind?: FactKind;
@@ -95,7 +95,7 @@ export class PatchMemorySettingsDto {
   @ApiPropertyOptional({ description: 'Memory in the workspace (owners and admins).' }) @IsOptional() @IsBoolean() enabled?: boolean;
   @ApiPropertyOptional({ description: 'Learn from chats and tasks (owners and admins).' }) @IsOptional() @IsBoolean() learn?: boolean;
   @ApiPropertyOptional({ enum: ['auto', 'ask'], description: "The workspace's file: Save it or Ask first (owners and admins)." }) @IsOptional() @IsIn(['auto', 'ask']) workspaceMode?: 'auto' | 'ask';
-  @ApiPropertyOptional({ type: TeamModeDto, isArray: true, description: "Teamspaces' modes; their projects follow (owners and admins)." })
+  @ApiPropertyOptional({ type: TeamModeDto, isArray: true, description: "Team folders' modes; their projects follow (owners and admins)." })
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(500)

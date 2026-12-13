@@ -48,12 +48,15 @@ import {
 import type { DeleteChatFacts } from '../../mcp/lib/approval-text.js';
 import { canDeleteChat, PIN_LIMIT, PIN_LIMIT_MESSAGE } from '../lib/chat-marks.js';
 import { reportFor } from '../lib/message-reports.js';
+import { RATING_BY_RUN, ratingRefusal, type MessageRating } from '../lib/message-ratings.js';
+import type { MessageRatingDto } from '../dto/message-ratings.dto.js';
 import { batchInstruction, deliveryOf, movedStop, nextBatch, nextRunChoice, Offsets, refusedStart, sentSignedIn } from '../lib/queued-messages.js';
 import { ChatMark } from '../entities/chat-mark.entity.js';
 import { ChatMember } from '../entities/chat-member.entity.js';
 import { ChatMessage, type MessageAttachment, type MessageSentWith } from '../entities/chat-message.entity.js';
 import { Chat } from '../entities/chat.entity.js';
 import { ChatFilesService } from './chat-files.service.js';
+import { ChatRatingsService } from './chat-ratings.service.js';
 import { ChatFocusService } from '../../tasks/services/chat-focus.service.js';
 import { memoryActivity } from '../../memory/lib/memory-activity.js';
 
@@ -154,6 +157,8 @@ export class ChatsService {
     private readonly runEvents: RunEventListeners,
     // A chat's focus (contracts/product-api.md, "A chat's focus").
     private readonly focuses: ChatFocusService,
+    // Good answer and Bad answer (contracts/product-api.md, "Rating an answer").
+    private readonly ratings: ChatRatingsService,
   ) {
     // Messages still waiting when a run ends go to the chat's next run (contracts/agent-runs.md, "Messages while a run works").
     this.runs.onRunEnded((event) => this.settleQueued(event));
@@ -368,6 +373,7 @@ export class ChatsService {
       await tx.query(`UPDATE "chats" SET "deleted_at" = now(), "deleted_by" = $2 WHERE "id" = $1`, [chat.id, actor.userId]);
       await tx.query(`DELETE FROM "chat_members" WHERE "chat_id" = $1`, [chat.id]);
       await tx.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1`, [chat.id]);
+      await tx.query(`DELETE FROM "chat_message_ratings" WHERE "chat_id" = $1`, [chat.id]);
       await tx.query(`DELETE FROM "chat_access_requests" WHERE "chat_id" = $1`, [chat.id]);
       // Requests still waiting go with it; one being decided now finishes, and its start fails ("Chat not found.").
       await tx.query(`DELETE FROM "spend_requests" WHERE "chat_id" = $1 AND "status" = 'pending'`, [chat.id]);
@@ -464,7 +470,38 @@ export class ChatsService {
     }
     const rows = await page.getMany();
     const shown = rows.slice(0, limit).reverse();
-    return { messages: await this.shownTo(actor.userId, chat.workspaceId, shown), hasMore: rows.length > limit };
+    const messages = await this.shownTo(actor.userId, chat.workspaceId, shown);
+    // The caller's own rating of each agent's answer they see (contracts/product-api.md, "Rating an answer").
+    const mine = await this.ratings.mine(actor.userId, messages.filter((message) => !ratingRefusal(message)).map((message) => message.id));
+    return {
+      messages: messages.map((message) => (message.role === 'assistant' ? { ...message, myRating: mine.get(message.id) ?? null } : message)),
+      hasMore: rows.length > limit,
+    };
+  }
+
+  /**
+   * Rates an agent's answer for the caller (contracts/product-api.md, "Rating an answer"): `up`
+   * (Good answer) or `down` (Bad answer), replacing the one they gave before; null takes theirs
+   * back. One per person per message, and only theirs to see. Anyone who reads the chat may, view
+   * members too, never an agent run; only an agent's answer the caller sees (400 for a person's
+   * message, 403 for an answer hidden from them). Taking a rating back needs neither.
+   */
+  async rateMessage(actor: Actor, chatId: string, messageId: string, value: MessageRating | null): Promise<MessageRatingDto> {
+    if (actor.run) throw forbidden(RATING_BY_RUN);
+    const { chat } = await this.find(actor, chatId);
+    if (!isUuid(messageId)) throw notFound('Message not found.');
+    const found = await this.messages.findOne({ where: { id: messageId, chatId: chat.id } });
+    // A message its sender took back is no one's to read.
+    if (!found || found.deliveryState === 'removed') throw notFound('Message not found.');
+    if (value === null) {
+      await this.ratings.clear(actor.userId, found.id);
+      return { messageId: found.id, rating: null };
+    }
+    const [shown] = await this.shownTo(actor.userId, chat.workspaceId, [found]);
+    const refusal = ratingRefusal(shown ?? found);
+    if (refusal) throw found.role === 'assistant' ? forbidden(refusal) : invalid(refusal);
+    await this.ratings.set(chat, actor.userId, found.id, value);
+    return { messageId: found.id, rating: value };
   }
 
   /**

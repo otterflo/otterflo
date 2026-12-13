@@ -1,10 +1,14 @@
 import { parseArtboard, sanitizeArtboard } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
+import { KeepBar } from "@otterflo/ui/components/keep-bar";
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AgentLogo } from "@/lib/agents";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import { BoardPair, Specimen, Stage } from "@/routes/dev/gallery-kit";
 import type { DesignActivityEvent } from "./activity/activity-state";
 import { AgentBanner } from "./activity/agent-banner";
+import { changedLayers, reviewSentence } from "./activity/review-sentence";
 import { SETTLE_MS, type BuildPhase } from "./activity/build-state";
 import type { FrameLoaderPhase } from "./activity/frame-loaders";
 import { useBuildState } from "./activity/use-build";
@@ -20,6 +24,9 @@ import type { DesignApi } from "./extensions";
  * fading), and the real canvas playing the halftone build from made-up `design.activity` events:
  * the layers the agent writes show as a blue dot screen, then resolve through a growing dot
  * mask. Light and dark, for review and screenshots.
+ *
+ * Then the agent done: Keep and Rewind under the canvas (First Light, "Design canvas"), its
+ * sentence made from the layers that differ, as the design view makes it.
  *
  * For still screenshots of the build, the URL holds it in one phase:
  * `?build=writing` (the dot screen), `?build=settling&at=0.3` (the mask frozen 30% of the way).
@@ -311,6 +318,126 @@ function BuildBoard() {
   );
 }
 
+// Keep and Rewind under the canvas --------------------------------------------------------------------
+
+const OTTERFLO = { id: "otterflo", name: "Otterflo" };
+const POST = "lnchpost";
+const post = (headline: string, extra = "") =>
+  `<div data-artboard data-oid="${POST}" data-name="01 Launch post" data-x="0" data-y="0" style="width: 676px; height: 424px; background: #23392f; position: relative; ${FONT}">` +
+  '<p data-oid="brand1" data-name="Hearth &amp; Co." style="position: absolute; left: 42px; top: 34px; margin: 0; font-size: 18px; font-weight: 500; color: #fff7e7;">Hearth &amp; Co.</p>' +
+  `<h1 data-oid="head01" data-name="Headline" style="position: absolute; left: 42px; top: 140px; width: 330px; margin: 0; font-size: 52px; line-height: 1.02; letter-spacing: -0.03em; font-weight: 500; color: #fff7e7;">${headline}</h1>` +
+  '<p data-oid="foot01" data-name="Collection" style="position: absolute; left: 44px; bottom: 34px; margin: 0; font-size: 15px; color: #fff7e7;">The winter collection · December 15</p>' +
+  '<div data-oid="star01" data-name="Folded star" style="position: absolute; right: -70px; top: 52px; width: 320px; height: 320px; border-radius: 48px; transform: rotate(45deg); background: #e9875f;"></div>' +
+  extra +
+  "</div>";
+const POST_BEFORE = post("Gifts for everyone");
+const POST_AFTER = post("Home for the holidays");
+const POST_SEVERAL = post(
+  "Home for the holidays",
+  '<span data-oid="badge1" data-name="Badge" style="position: absolute; left: 42px; top: 80px; padding: 4px 10px; border-radius: 999px; background: #fff7e7; color: #23392f; font-size: 12px; font-weight: 600;">New in</span>',
+);
+
+const postTree = (html: string) => parseArtboard(sanitizeArtboard(html, { id: POST }).html, { id: POST });
+const postView = (html: string): CanvasArtboardView => {
+  const clean = sanitizeArtboard(html, { id: POST }).html;
+  return { id: POST, tree: parseArtboard(clean, { id: POST }), shown: clean };
+};
+
+function ReviewCanvas() {
+  const controller = useMemo(() => new CanvasController(), []);
+  const [viewport, setViewport] = useState<Viewport>({ x: 40, y: 44, zoom: 0.72 });
+  const [selection, setSelection] = useState({ artboard: POST as string | null, oids: ["head01"] });
+  const [waiting, setWaiting] = useState(true);
+  const frameLoaders = useFrameLoaders(NO_DESIGNING);
+  const shown = useMemo(() => postView(POST_AFTER), []);
+  const sentence = useMemo(
+    () => reviewSentence({ agent: OTTERFLO.name, created: [], layers: changedLayers(postTree(POST_BEFORE), postTree(POST_AFTER)) }),
+    [],
+  );
+  return (
+    <Stage height={500} className="bg-muted dark:bg-sidebar">
+      <ShortcutScope className="flex h-full">
+        <Canvas
+          controller={controller}
+          api={{} as DesignApi}
+          artboards={[shown]}
+          css=""
+          view={viewport}
+          setView={setViewport}
+          selection={selection}
+          select={(next) => setSelection({ artboard: next.artboard, oids: next.oids })}
+          tool="move"
+          setTool={() => {}}
+          readOnly
+          apply={() => null}
+          editing={null}
+          setEditing={() => {}}
+          panning={false}
+          canvasClicks={[]}
+          overlays={[]}
+          agents={[]}
+          badges={NO_BADGES}
+          frameLoaders={frameLoaders}
+          buildOf={() => NOTHING_BUILDS}
+          createArtboard={() => {}}
+          layoutKey={0}
+        />
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex flex-col items-center gap-2">
+          {waiting ? (
+            <KeepBar
+              layout="card"
+              className="pointer-events-auto w-[calc(100%-2rem)]"
+              agent={<AgentLogo agent={{ id: OTTERFLO.id, logo: OTTERFLO.id }} size={24} builtInMark="sparkle" />}
+              count={1}
+              summary={sentence}
+              onRewind={() => setWaiting(false)}
+              onKeep={() => setWaiting(false)}
+            />
+          ) : (
+            <Button variant="outline" size="sm" className="pointer-events-auto" onClick={() => setWaiting(true)}>
+              Show the change again
+            </Button>
+          )}
+        </div>
+      </ShortcutScope>
+    </Stage>
+  );
+}
+
+function ReviewBoard() {
+  const several = useMemo(
+    () => reviewSentence({ agent: "Claude Code", created: [], layers: changedLayers(postTree(POST_BEFORE), postTree(POST_SEVERAL)) }),
+    [],
+  );
+  const noop = () => {};
+  return (
+    <div className="flex flex-col gap-6">
+      <Specimen label="One layer changed: its name in the sentence, Rewind and Keep (⌘⌫, ⌘↵)">
+        <ReviewCanvas />
+      </Specimen>
+      <Specimen label="Another agent, several layers: its logo, a count, the arrows for more than one artboard">
+        <ShortcutScope className="flex">
+          <KeepBar
+            layout="card"
+            agent={<AgentLogo agent={{ id: "claude-code", logo: "claude-code" }} size={24} builtInMark="sparkle" />}
+            count={2}
+            summary={several}
+            onPrevious={noop}
+            onNext={noop}
+            onRewind={noop}
+            onKeep={noop}
+          />
+        </ShortcutScope>
+      </Specimen>
+      <Specimen label="Before the old version loads, or when it can't tell; Keep at work">
+        <div className="w-[480px]">
+          <KeepBar layout="card" count={1} summary={reviewSentence({ agent: OTTERFLO.name, created: [], layers: null })} onRewind={noop} onKeep={noop} keeping />
+        </div>
+      </Specimen>
+    </div>
+  );
+}
+
 export function DesignBuildGallery() {
   return (
     <ActiveWorkspaceContext value={ACTIVE}>
@@ -325,6 +452,9 @@ export function DesignBuildGallery() {
           </div>
           <div data-shot="build">
             <BoardPair id="build" number="03" title="The halftone build on the canvas" board={BuildBoard} />
+          </div>
+          <div data-shot="review">
+            <BoardPair id="review" number="04" title="Keep and Rewind under the canvas" board={ReviewBoard} />
           </div>
         </div>
       </div>

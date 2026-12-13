@@ -3,7 +3,7 @@
  * their logos by the list's `logo` name (./logos.ts) and the logo component (./agent-logo.tsx).
  */
 
-export { AgentLogo, type AgentLogoProps } from "./agent-logo";
+export { AgentFace, AgentLogo, type AgentLogoProps } from "./agent-logo";
 export {
   agentDisplayName,
   BUILT_IN_AGENT_ID,

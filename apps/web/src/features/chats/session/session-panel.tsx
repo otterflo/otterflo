@@ -172,13 +172,13 @@ export function SessionPanelBody({
         <span className="text-sm font-semibold text-foreground">Steps</span>
         <span className="flex-1 text-sm text-muted-foreground tabular-nums">{steps.length || ""}</span>
         <Tooltip>
-          <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Copy the steps" onClick={onCopy} disabled={!run.lastSeq} />}>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Copy the steps" onClick={onCopy} disabled={!run.lastSeq} />}>
             <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} />
           </TooltipTrigger>
           <TooltipContent>Copy log</TooltipContent>
         </Tooltip>
         <Tooltip>
-          <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={covering ? "Back to the chat" : "Close the steps"} onClick={onClose} />}>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label={covering ? "Back to the chat" : "Close the steps"} onClick={onClose} />}>
             <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} className="text-muted-foreground" />
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-2">

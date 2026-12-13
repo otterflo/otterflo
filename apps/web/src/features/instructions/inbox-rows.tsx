@@ -89,7 +89,7 @@ function InstructionsRowView({ item: row, selected, handled, onSelect, onOpen, o
         <span className={cn("truncate text-sm", handled ? "font-medium text-muted-foreground" : "font-semibold text-foreground")}>{requestTitle(item)}</span>
         <Crumbs item={item} />
       </div>
-      <span className="shrink-0 font-mono text-[11px] tabular-nums">
+      <span className="shrink-0 text-xs tabular-nums">
         <span className="text-success">+{counts.added}</span> <span className="text-destructive">−{counts.removed}</span>
       </span>
       <span className="flex w-28 shrink-0 justify-end">

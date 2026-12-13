@@ -33,11 +33,11 @@ export const NOT_A_FOCUS = "focusId must be a team you're in, or a project you c
 export function focusNote(focus: Pick<ChatFocus, 'kind' | 'name' | 'path'> & { teamName?: string | null }): string {
   if (focus.kind === 'team') {
     return (
-      `This chat is focused on the ${focus.name} teamspace: its folder is ${focus.path}. ` +
+      `This chat is focused on the ${focus.name} team folder, ${focus.path}. ` +
       'Work from that folder, and keep what you make there unless your person asks otherwise.'
     );
   }
-  const team = focus.teamName ? `, in the ${focus.teamName} teamspace` : '';
+  const team = focus.teamName ? `, in the ${focus.teamName} team folder` : '';
   return (
     `This chat is focused on the project ${focus.name}${team}: its folder is ${focus.path}, and its project.md there says what the project is. ` +
     'Read it first, work from that folder, and keep what you make for the project there unless your person asks otherwise.'

@@ -2,17 +2,19 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import type { Source } from "@/features/sources/api";
 import { ACTIVITY, ASKED, CATALOG, EMAIL_CARD, EMAIL_INPUT, HELLO_ACCOUNT, LATELY, ME, PLUGINS, POST_CARD, TEAMS } from "./fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
 let search: Record<string, unknown> = {};
+const databaseId = "d945f448-6f53-43f4-af5b-f8a05d0c4840";
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   Link: ({ className, children }: { className?: string; children: ReactNode }) => createElement("a", { href: "#", className }, children),
   useNavigate: () => () => undefined,
   useRouterState: () => ({}),
-  useParams: () => ({}),
+  useParams: () => ({ source: databaseId }),
   useSearch: () => search,
 }));
 vi.mock("@/lib/api/use-workspace", async (original) => ({
@@ -26,6 +28,8 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
 const { PluginsHomePage } = await import("../home-page");
 const { PluginsPage } = await import("../plugins-page");
 const { AccountView } = await import("../account-page");
+const { SourcePage } = await import("@/features/sources/source-page");
+const { sourceKeys } = await import("@/features/sources/api");
 const { cardImageSrc, PluginApprovalCard } = await import("../approval-card");
 const { pluginKeys } = await import("../api");
 const { queryKeys } = await import("@/lib/api/queries");
@@ -59,6 +63,15 @@ const notLinked = (canLink: boolean) => ({
 });
 
 describe("The Plugins home (W142)", () => {
+  it("identifies the connected database as a connection and keeps the Postgres logo in Browse", () => {
+    role = "owner";
+    search = {};
+    const marks = home().match(/data-provider="postgres"[^>]*>.*?<\/svg>/g);
+    expect(marks).toHaveLength(2);
+    expect(marks?.[0]).toContain('data-kind="connection"');
+    expect(marks?.[1]).not.toContain('data-kind="connection"');
+  });
+
   it("shows what is connected, with who added it, its week and its newest item", () => {
     role = "owner";
     search = {};
@@ -85,19 +98,38 @@ describe("The Plugins home (W142)", () => {
     expect(home(WITH_COUNTS, PLUGINS, [])).not.toContain("Agents asked for");
   });
 
-  it("shows the catalog by group, each card with what it reads, changes and starts, and Connect", () => {
+  it("shows the catalog by group, each row with what it reads, changes and starts, and Connect", () => {
     role = "owner";
     search = {};
     const html = home();
     expect(html).toContain(">Browse<");
-    // Each card names its group.
+    // Each row names its group.
     for (const title of ["Dev and chat", "Social", "Ads", "Commerce", "More"]) expect(html).toContain(`>${title}<`);
     expect(html).toContain('aria-label="5 reads, 3 changes, 0 triggers"');
-    expect(html).toContain(">Connect<");
+    expect(html).toContain('aria-label="Connect Postgres"');
+    expect(html).toContain('aria-label="Connect Notion"');
+    expect(html).toContain('aria-label="Open GitHub"');
+    expect(html).toContain(">prod database<");
+    expect(html).toContain("Postgres · Read-only · in Customer data");
     // GitHub is connected: its page.
     expect(html).toContain(">Open<");
     expect(html).toContain("Email · 2 connected");
     expect(html).not.toContain("PrimaryAPI");
+  });
+
+  it("uses the plugin list for search results and keeps the actions scoped to each result", () => {
+    role = "owner";
+    search = { category: "all", q: "Postgres" };
+    const matches = home();
+    expect(matches.match(/data-slot="plugin-item"/g)).toHaveLength(1);
+    expect(matches).toContain('aria-label="Connect Postgres"');
+    expect(matches).not.toContain('aria-label="Open GitHub"');
+    search = { category: "all", q: "no-match-here" };
+    const empty = home();
+    expect(empty).toContain("No matching plugins.");
+    expect(empty).toContain("Clear search");
+    expect(empty).not.toContain('data-slot="plugin-item"');
+    search = {};
   });
 
   it("gives a member Ask an admin for what they can't connect (Q5), and a server admin the link while the server isn't linked (W132)", () => {
@@ -106,6 +138,8 @@ describe("The Plugins home (W142)", () => {
     const member = home(notLinked(false), PLUGINS, []);
     expect(member).toContain("A server admin can link this server to Otterflo Cloud to connect Notion and more.");
     expect(member).toContain("Ask an admin");
+    expect(member).toContain('aria-label="Ask an admin for Postgres"');
+    expect(member).not.toContain('aria-label="Connect Postgres"');
     expect(member).not.toContain(">Link this server<");
     role = "owner";
     const admin = home(notLinked(true), PLUGINS, []);
@@ -125,6 +159,53 @@ describe("The Plugins home (W142)", () => {
     expect(html).not.toContain("Agents asked for");
     expect(html).not.toContain("Sample Chat");
     search = {};
+  });
+});
+
+describe("Database connections", () => {
+  const database = (status: Source["status"]) => {
+    const source: Source = {
+      id: databaseId,
+      name: "Store analytics",
+      workspaceId: "ws-1",
+      kind: "postgres",
+      teamId: TEAMS.support.id,
+      folder: { teamId: TEAMS.support.id, rootId: "root", name: "Support" },
+      tables: 5,
+      status,
+      statusMessage: null,
+      schemas: ["public"],
+      enforcement: "checker",
+      audience: { id: null, name: "Default" },
+      checkedAt: null,
+      createdBy: null,
+      createdAt: "2026-01-01T12:00:00Z",
+      updatedAt: "2026-01-01T12:00:00Z",
+    };
+    return render(createElement(SourcePage), (client) => client.setQueryData(sourceKeys.source(databaseId), source));
+  };
+
+  it("keeps the database warning separate from read-only access and hides admin tabs for members", () => {
+    role = "member";
+    search = {};
+    const html = database("warning");
+    expect(html).toContain('data-kind="connection"');
+    expect(html).toContain("Store analytics");
+    expect(html).toContain("Read-only");
+    expect(html).toContain("Ready, with a warning");
+    expect(html).toContain("Use in a chat");
+    expect(html).not.toContain(">Masking<");
+    expect(html).not.toContain(">Access<");
+  });
+
+  it("keeps management tabs available to owners without offering chat for a failed connection", () => {
+    role = "owner";
+    search = {};
+    const html = database("refused");
+    expect(html).toContain("Refused");
+    expect(html).toContain(">Masking<");
+    expect(html).toContain(">Access<");
+    expect(html).not.toContain("Use in a chat");
   });
 });
 

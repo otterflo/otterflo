@@ -62,7 +62,7 @@ export function skillWhere(skill: Pick<Skill, "scope" | "team" | "project">, wor
     case "project":
       return [skill.team?.name, skill.project?.name].filter(Boolean).join(" · ") || "A project";
     default:
-      return skill.team?.name ?? "A teamspace";
+      return skill.team?.name ?? "A team folder";
   }
 }
 
@@ -165,7 +165,7 @@ export function skillFolderPath(target: { scope: SkillScope; teamName?: string |
   if (target.scope === "personal") return `Private/Skills/${name}`;
   if (target.scope === "workspace") return `Skills/${name}`;
   if (target.scope === "project" && target.projectPath) return `${target.projectPath.replace(/^\/+/, "")}/Skills/${name}`;
-  return `${target.teamName ?? "Teamspace"}/Skills/${name}`;
+  return `${target.teamName ?? "Team folder"}/Skills/${name}`;
 }
 
 /** A part's place as a target, to make a skill there. */

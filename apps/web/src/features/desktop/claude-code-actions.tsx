@@ -89,8 +89,8 @@ export function useClaudeCodeActions() {
         </AlertDialogHeader>
         <ul className="flex flex-col gap-2 text-sm">
           <Fact icon={Plug01Icon}>
-            Adds <code className="font-mono text-xs">{serverName(asking?.workspace.slug ?? "")}</code> to Claude Code, in{" "}
-            <code className="font-mono text-xs">{asking?.displayPath}</code> only
+            Adds <code>{serverName(asking?.workspace.slug ?? "")}</code> to Claude Code, in{" "}
+            <code>{asking?.displayPath}</code> only
           </Fact>
           <Fact icon={Key01Icon}>Makes a key for this computer: Claude Code on {status.data?.device ?? "this computer"}</Fact>
         </ul>
@@ -103,7 +103,7 @@ export function useClaudeCodeActions() {
                 Label Claude Code’s edits in Otterflo
               </span>
               <span className="text-xs text-muted-foreground">
-                Adds a hook to <code className="font-mono">~/.claude/settings.json</code>, backed up first, so its changes show as Claude Code’s, with Keep and
+                Adds a hook to <code>~/.claude/settings.json</code>, backed up first, so its changes show as Claude Code’s, with Keep and
                 Rewind.
               </span>
             </span>

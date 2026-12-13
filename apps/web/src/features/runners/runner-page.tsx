@@ -148,9 +148,7 @@ function RunnerDetails({ runner, workspaceId }: { runner: Runner; workspaceId: s
         </Stat>
         <Stat label="Last seen">{runner.lastSeenAt ? agoText(runner.lastSeenAt, now) : "Never"}</Stat>
         <Stat label="Version">{runner.version ?? "None yet"}</Stat>
-        <Stat label="Token">
-          <span className="font-mono text-sm font-normal">{tokenPreview(runner.tokenStart)}</span>
-        </Stat>
+        <Stat label="Token">{tokenPreview(runner.tokenStart)}</Stat>
         <Stat label="Added">
           {runner.createdBy ? `${runner.createdBy.name.split(" ")[0]} · ` : ""}
           {dayLabel(runner.createdAt, now)}

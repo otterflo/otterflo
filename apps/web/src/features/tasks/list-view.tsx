@@ -3,8 +3,6 @@ import { ItemIcon } from "@/features/icons";
 import { Fragment, useCallback, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } from "@otterflo/ui/components/task-list";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { ProjectIcon } from "./work-icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { at } from "@/lib/links";
@@ -15,13 +13,12 @@ import { selectableIds, selectionKey, useTaskSelection } from "./selection";
 import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES, needsFixing, taskKey, unplacedTasks } from "./board";
 import { firstName, formatDay, todayIso } from "./format";
 import { NeedsFixingGroupHeader, ProblemListRow } from "./needs-fixing";
-import { useNow, useTaskTeams } from "./task-bits";
-import { teamIconFor } from "@/lib/teams/team-icons";
+import { TaskTeamSquare, useNow, useTaskTeams } from "./task-bits";
 import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runWaiting } from "./task-display";
 import type { Approval, Project, TaskSummary } from "./types";
 
 /**
- * The list view (W14): groups by status in order of attention, 34-high rows with fixed lanes.
+ * The list view (W14): groups by status in order of attention, responsive rows with aligned properties.
  * Done and Canceled start folded. Files that never read as a task come first, under "Needs
  * fixing" (W72b); a broken task keeps its row in its last good group, with the chip.
  */
@@ -37,7 +34,7 @@ export function ListView({
   projects: ReadonlyMap<string, Project>;
   loading?: boolean;
   onAdd?: (status: TaskStatus) => void;
-  /** The project lane: a folder icon on a team's list, the team's square across teams, empty in a project. */
+  /** Show the project's mark, the team's mark for unassigned tasks across teams, or neither inside the project. */
   lane?: "folder" | "team" | "none";
   /** Where agents started here work: the team's or project's name. The workspace's by default. */
   scopeName?: string;
@@ -89,7 +86,7 @@ export function ListView({
       }}
     >
       <RunGroupStrip workspaceId={workspace.id} workspaceName={workspace.name} className="px-4 pt-3 pb-3" />
-      <TaskList className="rounded-none border-0" aria-label="Tasks">
+      <TaskList aria-label="Tasks">
         {unplaced.length > 0 ? (
           <>
             <NeedsFixingGroupHeader count={unplaced.length} />
@@ -107,10 +104,8 @@ export function ListView({
                 status={status}
                 count={rows.length}
                 onAdd={onAdd ? () => onAdd(status) : undefined}
-                className="cursor-default pr-3 pl-4 last:border-b"
-                aria-expanded={!isFolded}
-                onClick={(event) => {
-                  if ((event.target as HTMLElement).closest("button")) return;
+                expanded={!isFolded}
+                onToggle={() => {
                   setFolded((current) => {
                     const next = new Set(current);
                     if (next.has(status)) next.delete(status);
@@ -176,14 +171,14 @@ export function ListRow({
   const team = task.teamId ? byId.get(task.teamId) : undefined;
 
   let place: TaskListRowProject | null = null;
-  if (lane === "folder" && project) {
+  if (lane !== "none" && project) {
     place = {
       name: project.name,
       teamColor: team?.color ?? "indigo",
-      icon: <ProjectIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />,
+      icon: <ProjectIcon project={project} size="xs" />,
     };
-  } else if (lane === "team" && (project || team)) {
-    place = { name: project?.name ?? team!.name, teamColor: team?.color ?? "indigo", teamIcon: team ? teamIconFor(team) : undefined };
+  } else if (lane === "team" && team) {
+    place = { name: team.name, teamColor: team.color, icon: <TaskTeamSquare team={team} size={14} /> };
   }
 
   const reviewer = reviewerOf(task);
@@ -210,7 +205,7 @@ export function ListRow({
   if (needsFixing(task) || !task.id || !task.status) {
     const lanePlace = place ? (
       <>
-        {place.icon ?? <TeamSquare color={place.teamColor} icon={place.teamIcon} size={12} />}
+        {place.icon}
         <span className="truncate text-xs text-muted-foreground">{place.name}</span>
       </>
     ) : null;
@@ -224,7 +219,6 @@ export function ListRow({
       selected={selected}
       onClick={onClick}
       onKeyDown={onKeyDown}
-      className="px-4 last:border-b"
       title={task.title}
       icon={task.icon ? <ItemIcon icon={task.icon} size="xs" fallback={null} /> : undefined}
       taskId={task.id!}

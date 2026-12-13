@@ -249,7 +249,7 @@ function SyncCard({
             {displayPath ? (
               <>
                 {" · "}
-                <span className="font-mono text-[11.5px]">{displayPath}</span>
+                <span>{displayPath}</span>
               </>
             ) : null}
           </span>
@@ -339,7 +339,7 @@ function FolderCard({
       <div className="flex items-center gap-3 py-3 pr-3 pl-4">
         <FinderFolder size={28} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate font-mono text-[13.5px] leading-5 font-medium">{drive.displayPath}</span>
+          <span className="truncate text-sm font-medium">{drive.displayPath}</span>
           <span className="flex items-center gap-1.5">
             <HugeiconsIcon
               icon={icon}

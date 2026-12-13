@@ -292,7 +292,7 @@ export class SkillsService {
   /** A place a person may write a new skill in: its scope, and for a project its teamspace. */
   async placeFor(reader: SkillReader, target: { scope: SkillScope; teamId?: string | null; projectId?: string | null }): Promise<{ scope: SkillScope; teamId: string | null; projectId: string | null; userId: string | null; rootId: string | null }> {
     if (target.scope === 'workspace') {
-      if (!(await this.reader.isAdmin(reader))) throw forbidden("Only owners and admins add the workspace's own skills. Suggest one in a teamspace, or make it your own.");
+      if (!(await this.reader.isAdmin(reader))) throw forbidden("Only owners and admins add the workspace's own skills. Suggest one in a team folder, or make it your own.");
       return { scope: 'workspace', teamId: null, projectId: null, userId: null, rootId: null };
     }
     if (target.scope === 'personal') return { scope: 'personal', teamId: null, projectId: null, userId: reader.userId, rootId: await this.storage.personRoot(reader.workspaceId, reader.userId) };
@@ -308,10 +308,10 @@ export class SkillsService {
       teamId = rows[0].team_id;
       projectId = target.projectId;
     }
-    if (!teamId) throw invalid('Say which teamspace.');
+    if (!teamId) throw invalid('Say which team folder.');
     const rows: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "teams" WHERE "workspace_id" = $1 AND "id" = $2`, [reader.workspaceId, teamId]);
-    if (!rows[0]) throw notFound("That teamspace isn't there.");
-    if (!(await this.reader.canEdit(reader, { scope: 'team', rootId: rows[0].root_id, userId: null }))) throw forbidden("You can't add skills to that teamspace.");
+    if (!rows[0]) throw notFound("That team folder isn't there.");
+    if (!(await this.reader.canEdit(reader, { scope: 'team', rootId: rows[0].root_id, userId: null }))) throw forbidden("You can't add skills to that team folder.");
     return { scope: projectId ? 'project' : 'team', teamId, projectId, userId: null, rootId: rows[0].root_id };
   }
 
@@ -462,7 +462,7 @@ export class SkillsService {
         runId: row.run_id,
         previousVersion: row.kind === 'improved' ? row.previous_version : null,
         shareTo: row.share_to
-          ? { scope: row.share_to.scope, team: row.share_to.teamId ? { id: row.share_to.teamId, name: teams.get(row.share_to.teamId) ?? 'A teamspace' } : null, project: null }
+          ? { scope: row.share_to.scope, team: row.share_to.teamId ? { id: row.share_to.teamId, name: teams.get(row.share_to.teamId) ?? 'A team folder' } : null, project: null }
           : null,
         undone: row.status === 'undone',
         canUndo: row.status !== 'undone' && skill.canEdit && (row.kind !== 'improved' || row.version === skill.version),

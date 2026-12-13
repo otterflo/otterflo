@@ -116,7 +116,7 @@ function usePaletteSearch({ query, setQuery, filters, setFilters, opening, close
   const kind = filterKind(filters);
   const team = filters.team;
   const filtered = kind !== null || team !== null;
-  const teamName = team ? (byId.get(team)?.name ?? "this teamspace") : null;
+  const teamName = team ? (byId.get(team)?.name ?? "this team folder") : null;
   const trimmed = query.trim();
 
   // What the API finds, once typing rests: files as items (a design as the design, ./result-items.ts).
@@ -365,7 +365,7 @@ function FilterBar({
             size="sm"
             aria-pressed={on}
             disabled={chatsOff}
-            title={chatsOff ? "Chats aren't in a teamspace" : undefined}
+            title={chatsOff ? "Chats aren't in a team folder" : undefined}
             // Clicking a chip leaves the cursor in the field.
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onChange(withKind(filters, each))}
@@ -427,13 +427,13 @@ function TeamChip({
         }
       >
         {current ? <TeamFolderSquare team={current} size={12} plain /> : <TeamStack teams={teams} />}
-        <span className="max-w-40 truncate">{current ? current.name : team ? "One teamspace" : "All teamspaces"}</span>
+        <span className="max-w-40 truncate">{current ? current.name : team ? "One team folder" : "All team folders"}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className="size-3 opacity-70" />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-56" finalFocus={finalFocus}>
         <DropdownMenuRadioGroup value={team ?? "all"} onValueChange={(value: string) => onChange(value === "all" ? null : value)}>
           <DropdownMenuRadioItem value="all" closeOnClick>
-            All your teamspaces
+            All your team folders
           </DropdownMenuRadioItem>
           {teams.map((each) => (
             <DropdownMenuRadioItem key={each.id} value={each.id} closeOnClick>

@@ -1,77 +1,160 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
 import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs";
+import { AgentReply, ChatThread, OtterAgentIcon, UserMessage } from "@otterflo/ui/components/first-light";
+import { FirstLightFileIcon } from "@otterflo/ui/components/first-light-file-icon";
 import { Input } from "@otterflo/ui/components/input";
+import { OtterMark } from "@otterflo/ui/components/otter-mark";
+import { SidebarContent } from "@otterflo/ui/components/sidebar";
 import { Switch } from "@otterflo/ui/components/switch";
-import { Tree, TreeAgentDot, TreeRow } from "@otterflo/ui/components/tree";
-import { Add01Icon, ArrowLeft01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { Textarea } from "@otterflo/ui/components/textarea";
+import { Tree, TreeRow } from "@otterflo/ui/components/tree";
+import { ArrowDown01Icon, ArrowLeft01Icon, ArrowUp02Icon, BookOpen01Icon, HugeiconsIcon, Message01Icon, SquareLock02Icon } from "@otterflo/ui/lib/icons";
+import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
-import { RunningItemView } from "@/features/runs/running-popover";
 import { Page as DocPage } from "@/features/files/editor/page/dev-gallery";
-import { BreadcrumbView } from "@/features/files/editor/file-bar";
+import { BreadcrumbView, FileBarControls, SaveStatus } from "@/features/files/editor/file-bar";
+import { AskButton } from "@/features/files/editor/ask-about-file";
+import { FileMenuView, fileMenuGroups } from "@/features/files/editor/file-menu";
+import type { BodyMode } from "@/features/files/editor/file-body";
+import { ViewSwitch, viewSwitchSpec } from "@/features/files/editor/view-switch";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "@/features/files/file-icon";
 import { Board as HomeBoard, HomeGalleryProviders } from "@/features/files/home/dev-gallery";
+import { RunningItemView } from "@/features/runs/running-popover";
 import { SETTINGS_NAV, SETTINGS_NAV_ROW } from "@/features/settings/settings-layout";
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "@/features/settings/settings-page";
-import { ActivityBar } from "@/shell/activity-bar";
-import { HelpMenu } from "@/shell/help-menu";
-import { activities } from "@/shell/registry";
+import { NewRow, PinnedRow, PinnedRows, SectionsMenuItems } from "@/features/side-panel/activity-side-panel";
+import { SectionFrame } from "@/features/side-panel/section-frame";
+import { DEFAULT_SECTION_ORDER, foldSection, moveBy } from "@/features/side-panel/sections";
 import type { TreeNode } from "@/lib/tree/tree-state";
+import { ActivityBar } from "@/shell/activity-bar";
+import { CommandPaletteContext } from "@/shell/command-palette-state";
+import type { PanelControl } from "@/shell/layout-store";
+import { activities } from "@/shell/registry";
+import { LeadingPanelToggle, SidePanelControlContext, SidePanelHeader } from "@/shell/side-panel-header";
+import { DevTrafficLights, PaneEdgesProvider, PaneSide, useLeadingInset, windowDragRegion } from "@/shell/window-chrome";
 
-/*
- * Development only (`/dev/shell?view=home|doc|split|settings&theme=light|dark`): the shell at
- * 1280×800 with the app's shared pieces (the activity bar, tree rows, file tabs, Home, a page,
- * Settings' rows), on fixtures, so the type scale can be checked at the window size people use
- * without a signed-in workspace. The real side panels and pages read a workspace; these use the
- * same components and classes.
- */
+/** /dev/shell?view=split&chrome=desktop&theme=light. Use fixture counts instead of live Inbox badges. */
+const sampleActivities = activities.map((activity) => ({ ...activity, useBadge: activity.id === "inbox" ? () => 3 : undefined }));
+// This route has no workspace slug. Link only to examples that exist in First Light.
+const examples: Record<string, string> = { chats: "chat", design: "design", tasks: "tasks", plugins: "plugins" };
+const team = { color: "magenta", icon: "megaphone" } as const;
+const brief = "Holiday drop brief.md";
+const chatIcon = <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4" />;
 
-type View = "home" | "doc" | "split" | "settings";
+type Row = { name: string; icon: ReactNode; depth?: number; expanded?: boolean; meta?: string };
+const sections: Record<string, { title: string; rows: Row[] }> = {
+  chats: {
+    title: "Chats",
+    rows: [
+      { name: "Holiday launch", icon: chatIcon, meta: "Now" },
+      { name: "Launch email draft", icon: chatIcon, meta: "12m" },
+      { name: "Weekly sales report", icon: chatIcon, meta: "1h" },
+      { name: "All chats", icon: <span aria-hidden /> },
+    ],
+  },
+  favorites: {
+    title: "Favorites",
+    rows: [
+      { name: "Launch checklist", icon: <FirstLightFileIcon kind="task" />, meta: "Marketing" },
+      { name: "Pipeline.csv", icon: <FileIcon name="Pipeline.csv" />, meta: "Sales" },
+      { name: "Website refresh", icon: <FirstLightFileIcon kind="design" />, meta: "Design" },
+    ],
+  },
+  teamspaces: {
+    title: "Team Folders",
+    rows: [
+      { name: "Sales", icon: <TeamFolderSquare team={{ color: "saffron", icon: "chart" }} />, expanded: false },
+      { name: "Marketing", icon: <TeamFolderSquare team={team} />, expanded: true },
+      { name: "Holiday drop", icon: <FirstLightFileIcon kind="project" />, depth: 1, expanded: true },
+      { name: brief, icon: <FileIcon name={brief} />, depth: 2 },
+      { name: "Rate card.csv", icon: <FileIcon name="Rate card.csv" />, depth: 2 },
+      { name: "Development", icon: <TeamFolderSquare team={{ color: "indigo", icon: "code" }} />, expanded: false },
+      { name: "Design", icon: <TeamFolderSquare team={{ color: "orange", icon: "design" }} />, expanded: false },
+      { name: "Support", icon: <TeamFolderSquare team={{ color: "violet", icon: "support" }} />, expanded: false },
+      { name: "Legal", icon: <TeamFolderSquare team={{ color: "red", icon: "legal" }} />, expanded: false },
+    ],
+  },
+  shared: {
+    title: "Shared with you",
+    rows: [{ name: "Q1 pitch notes", icon: <FileIcon name="Q1 pitch notes.md" /> }],
+  },
+  private: {
+    title: "Private",
+    rows: [
+      { name: "Ideas", icon: <FolderIcon />, expanded: false },
+      { name: "Notes to self", icon: <FileIcon name="Notes to self.md" /> },
+    ],
+  },
+};
 
-function param(name: string): string | null {
-  return new URLSearchParams(globalThis.location?.search ?? "").get(name);
-}
-
-const TREE: { depth: number; name: string; icon: ReactNode; expanded?: boolean; selected?: boolean; agent?: boolean; strong?: boolean }[] = [
-  { depth: 0, name: "General", icon: <TeamFolderSquare team={{ color: "saffron", icon: "home" }} size={16} />, expanded: true, strong: true },
-  { depth: 1, name: "Company", icon: <FolderIcon />, expanded: false },
-  { depth: 1, name: "Welcome.md", icon: <FileIcon name="Welcome.md" /> },
-  { depth: 0, name: "Hearth & Co.", icon: <TeamFolderSquare team={{ color: "magenta", icon: "design" }} size={16} />, expanded: true, strong: true },
-  { depth: 1, name: "Holiday drop", icon: <FolderIcon />, expanded: true },
-  { depth: 2, name: "Holiday drop brief.md", icon: <FileIcon name="Holiday drop brief.md" />, selected: true },
-  { depth: 2, name: "Carousel captions.md", icon: <FileIcon name="Carousel captions.md" />, agent: true },
-  { depth: 2, name: "Rate card.csv", icon: <FileIcon name="Rate card.csv" /> },
-  { depth: 2, name: "hero.png", icon: <FileIcon name="hero.png" /> },
-  { depth: 0, name: "Fernway", icon: <TeamFolderSquare team={{ color: "orange", icon: "megaphone" }} size={16} />, expanded: false, strong: true },
-  { depth: 0, name: "Studio", icon: <TeamFolderSquare team={{ color: "violet", icon: "people" }} size={16} />, expanded: false, strong: true },
-];
-
-function SidePanel() {
+function SidePanel({ control, view }: { control: PanelControl; view: string }) {
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [order, setOrder] = useState(DEFAULT_SECTION_ORDER);
+  const [search, setSearch] = useState<string | null>(null);
   return (
-    <aside className="flex w-[280px] shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground">
-      <div className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3 text-sm font-semibold">
-        Home
-        <Button variant="ghost" size="icon-sm" aria-label="New">
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-        </Button>
-      </div>
-      <div className="px-1.5 pt-1">
-        <Tree className="w-full">
-          {TREE.map((row) => (
-            <TreeRow
-              key={`${row.depth}-${row.name}`}
-              depth={row.depth}
-              expanded={row.expanded}
-              selected={row.selected}
-              strong={row.strong}
-              icon={row.icon}
-              trailing={row.agent ? <TreeAgentDot /> : undefined}
+    <aside aria-label="Home" className="flex w-[280px] shrink-0 flex-col bg-sidebar text-sidebar-foreground">
+      <CommandPaletteContext value={{ open: () => setSearch(""), close: () => setSearch(null) }}>
+        <SidePanelControlContext value={control}>
+          <SidePanelHeader menu={<SectionsMenuItems onSections={(open) => setCollapsed(open ? [] : [...order])} />}>Home</SidePanelHeader>
+        </SidePanelControlContext>
+      </CommandPaletteContext>
+      <SidebarContent className="pb-3">
+        {search !== null ? (
+          <Input
+            autoFocus aria-label="Filter sidebar" placeholder="Search the sidebar" className="mx-2 w-auto"
+            value={search} onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Escape") setSearch(null); }}
+            onBlur={() => setSearch(null)}
+          />
+        ) : (
+          <PinnedRows>
+            <NewRow label="New" selected={view === "home"} />
+            <PinnedRow label="Guide" icon={BookOpen01Icon} selected={false} />
+          </PinnedRows>
+        )}
+        {order.map((id, index) => {
+          const section = sections[id];
+          if (!section) return null;
+          const rows = section.rows.filter((row) => !search || row.name.toLowerCase().includes(search.toLowerCase()));
+          if (!rows.length) return null;
+          return (
+            <SectionFrame
+              key={id}
+              id={id}
+              label={section.title}
+              labelIcon={id === "private" ? <HugeiconsIcon icon={SquareLock02Icon} aria-hidden className="size-3" /> : null}
+              first={index === 0}
+              last={index === order.length - 1}
+              collapsed={collapsed.includes(id)}
+              dot={false}
+              dropLine={false}
+              newItem={null}
+              onToggle={() => setCollapsed(foldSection(collapsed, id, !collapsed.includes(id)))}
+              onMove={(delta) => setOrder(moveBy(order, order, id, delta))}
+              onDragStart={(event) => event.preventDefault()}
+              onDragEnd={() => undefined}
             >
-              <span className="truncate">{row.name}</span>
-            </TreeRow>
-          ))}
-        </Tree>
-      </div>
+              <Tree aria-label={section.title} className="px-2">
+                {rows.map((row) => (
+                  <TreeRow
+                    key={row.name}
+                    depth={row.depth}
+                    expanded={row.expanded}
+                    icon={row.icon}
+                    strong={id === "teamspaces" && !row.depth}
+                    selected={(view === "split" && row.name === "Holiday launch") || (view === "doc" && row.name === brief)}
+                    trailing={row.meta && <span className="text-xs text-muted-foreground">{row.meta}</span>}
+                  >
+                    <span className="truncate">{row.name}</span>
+                  </TreeRow>
+                ))}
+              </Tree>
+            </SectionFrame>
+          );
+        })}
+      </SidebarContent>
     </aside>
   );
 }
@@ -79,7 +162,7 @@ function SidePanel() {
 const folderNode = (id: string, name: string, parentId: string | null): TreeNode => ({
   id,
   parentId,
-  rootId: "r-fern",
+  rootId: "marketing",
   kind: "folder",
   name,
   path: "",
@@ -87,71 +170,103 @@ const folderNode = (id: string, name: string, parentId: string | null): TreeNode
   updatedBy: { userId: "u-alex", name: "Alex Morgan", agent: null, runId: null },
 });
 
-/** Fernway › Projects › Spring launch › docs › Launch plan.md: long enough to fold in a narrow pane. */
-const CHAIN: TreeNode[] = [
-  folderNode("r-fern", "Fernway", null),
-  folderNode("f-projects", "Projects", "r-fern"),
-  folderNode("f-spring", "Spring launch", "f-projects"),
-  folderNode("f-docs", "docs", "f-spring"),
-];
-
-function Breadcrumbs() {
-  return (
-    <BreadcrumbView
-      chain={CHAIN}
-      team={{ color: "orange", icon: "megaphone" }}
-      name="Launch plan.md"
-      className="pr-3 pl-4"
-      trailing={
-        <>
-          <span className="text-xs text-muted-foreground">Saved</span>
-          <Button size="sm" variant="outline">
-            Share
-          </Button>
-        </>
-      }
-    />
-  );
-}
-
-function Tabs() {
-  return (
-    <FileTabs>
-      <FileTab active icon={<FileIcon name="Holiday drop brief.md" />} label="Holiday drop brief" onClose={() => undefined} />
-      <FileTab icon={<FileIcon name="Carousel captions.md" />} label="Carousel captions" signal={<FileTabDot variant="agent" label="Changed by an agent" />} onClose={() => undefined} />
-      <FileTab icon={<FileIcon name="Rate card.csv" />} label="Rate card" onClose={() => undefined} />
-    </FileTabs>
-  );
-}
+const CHAIN: TreeNode[] = [folderNode("marketing", "Marketing", null), folderNode("holiday", "Holiday drop", "marketing")];
+const PAGE_VIEWS = viewSwitchSpec("page");
+const noop = () => {};
+const FILE_MENU = fileMenuGroups({ write: true, file: true, move: true }, { "change-icon": noop, "copy-link": noop, download: noop, history: noop, rename: noop, move: noop, delete: noop });
 
 function Doc() {
+  const inset = useLeadingInset();
+  const [mode, setMode] = useState<BodyMode>("rich");
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
-      <Tabs />
-      <Breadcrumbs />
-      <div className="min-h-0 flex-1 overflow-hidden">
+    <section aria-label="Document" className="flex min-w-0 flex-[5] flex-col">
+      <FileTabs leadingInset={inset} leading={<LeadingPanelToggle />} {...windowDragRegion()}>
+        <FileTab active icon={<FileIcon name={brief} />} label="Holiday drop brief" signal={<FileTabDot variant="agent" label="Changed by an agent" />} />
+        <FileTab icon={<FileIcon name="Rate card.csv" />} label="Rate card.csv" />
+      </FileTabs>
+      {/* The bar above the file (First Light, "File header (unified)"): narrow beside the chat. */}
+      <BreadcrumbView
+        chain={CHAIN} team={team} name={brief} className="pr-2 pl-4"
+        fileIcon={<FileIcon name={brief} className="size-3.5 shrink-0" />}
+        trailing={
+          <FileBarControls
+            saved={<SaveStatus status="saved" />}
+            viewSwitch={<ViewSwitch spec={PAGE_VIEWS} value={mode} onChange={setMode} bindShortcut={false} />}
+            ask={<AskButton />}
+            more={<FileMenuView groups={FILE_MENU} />}
+          />
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <DocPage framed={false} />
       </div>
-    </div>
+    </section>
   );
 }
 
-/** A chat in the middle and the file panel at 500 on the right, where breadcrumbs run out of room first. */
-function Split() {
+function Chat() {
+  const inset = useLeadingInset();
+  const [decision, setDecision] = useState("");
+  const [draft, setDraft] = useState("");
+  const [notes, setNotes] = useState<string[]>([]);
   return (
-    <div className="flex min-w-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col gap-4 border-r border-border p-6 text-sm">
-        <div className="ml-auto max-w-[420px] rounded-lg bg-muted px-3.5 py-2.5">Tighten the second paragraph of the brief and make it cozier. Under 40 words.</div>
-        <p className="max-w-[560px] leading-5">Done. I kept your opening line and leaned on the long-dinner idea. It's 32 words, waiting in the brief for you to keep or rewind.</p>
+    <section aria-label="Chat" className="flex min-w-0 flex-[6] flex-col border-r border-border">
+      <FileTabs leadingInset={inset} leading={<LeadingPanelToggle />} {...windowDragRegion()}>
+        <FileTab active icon={chatIcon} label="Holiday launch" />
+      </FileTabs>
+      <div className="min-h-0 flex-1 overflow-y-auto p-6">
+        <ChatThread>
+          <UserMessage>What’s left for the holiday launch? Update the brief with a warmer opening.</UserMessage>
+          <AgentReply
+            summary="Worked for 18 seconds"
+            steps={<p>Reviewed the launch timeline and updated the introduction in {brief}.</p>}
+            review={
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border p-3">
+                <FileIcon name={brief} className="size-5" />
+                <span className="mr-auto font-medium">{brief}</span>
+                {decision ? <span role="status" className="text-muted-foreground">{decision}</span> : (
+                  <>
+                    <Button size="sm" variant="ghost" onClick={() => setDecision("Rewound")}>Rewind</Button>
+                    <Button size="sm" onClick={() => setDecision("Kept")}>Keep</Button>
+                  </>
+                )}
+              </div>
+            }
+          >
+            <p><strong className="font-semibold">The captions are due Tuesday.</strong> Sam needs them before the carousel goes out on Thursday.</p>
+            <p>I opened the brief with a line about long dinners and kept the launch date and timeline in place.</p>
+          </AgentReply>
+          {notes.map((note, i) => <UserMessage key={i}>{note}</UserMessage>)}
+        </ChatThread>
       </div>
-      <div className="flex w-[500px] shrink-0 flex-col">
-        <Tabs />
-        <Breadcrumbs />
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <DocPage framed={false} />
+      <div className="mx-auto w-full max-w-[768px] px-6 pb-5">
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          Working in <FirstLightFileIcon kind="project" /> Holiday drop
+          <OtterAgentIcon className="ml-2" /> Automatic
         </div>
+        <form
+          className="flex flex-col gap-2 rounded-2xl border bg-background p-3 shadow-sm focus-within:border-border-focus"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!draft.trim()) return;
+            setNotes([...notes, draft.trim()]);
+            setDraft("");
+          }}
+        >
+          <Textarea
+            aria-label="Reply" placeholder="Reply or type @ to add a file" className="max-h-32 min-h-12 border-0 p-1 text-md"
+            value={draft} onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="flex items-center gap-2 pl-1">
+            <AgentTile size="sm" label="Otterflo" />
+            <span className="font-medium">Auto</span>
+            <span className="mr-auto text-xs text-muted-foreground">Medium</span>
+            <span className="rounded-md bg-tint px-2 py-1 text-xs font-medium text-tint-foreground">Ask</span>
+            <Button type="submit" size="icon-lg" aria-label="Send reply" disabled={!draft.trim()}><HugeiconsIcon icon={ArrowUp02Icon} /></Button>
+          </div>
+        </form>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -205,46 +320,65 @@ function Settings() {
 }
 
 export function ShellGallery() {
-  const view = (param("view") ?? "home") as View;
-  const theme = param("theme") === "dark" ? "dark" : "light";
+  const params = new URLSearchParams(globalThis.location?.search);
+  const view = params.get("view") ?? "home";
+  const theme = params.get("theme") === "dark" ? "dark" : "light";
+  // `?panel=closed` starts with the side panel hidden, for screenshots of its reopen button.
+  const [open, setOpen] = useState(params.get("panel") !== "closed");
+  useEffect(() => {
+    if (view === "settings") return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || !matchesShortcut(event, "mod+b")) return;
+      event.preventDefault();
+      setOpen((value) => !value);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view]);
+  const panel: PanelControl = { id: "side", label: "Side panel", place: "side", open, toggle: () => setOpen((value) => !value), shortcut: "mod+b" };
   return (
-    <HomeGalleryProviders>
-      <div data-shot="shell" className={cn(theme, "flex h-[800px] w-[1280px] flex-col overflow-hidden bg-background text-sm text-foreground")}>
-        <header className="flex h-[38px] shrink-0 items-center justify-center border-b border-border bg-sidebar">
-          <span className="flex h-7 w-[440px] items-center justify-center gap-2 rounded-md border border-border bg-background text-sm text-muted-foreground">
-            <HugeiconsIcon icon={Search01Icon} strokeWidth={1.5} className="size-4" />
-            Search files, chats and people
-          </span>
-        </header>
-        <div className="flex min-h-0 flex-1">
-          {view === "settings" ? null : (
-            <ActivityBar
-              activities={activities}
-              activeId="files"
-              onToggleSidePanel={() => undefined}
-              footer={
-                <>
-                  <RunningItemView summary={{ running: 1, waiting: 0, toReview: 2 }} />
-                  <HelpMenu />
-                  <span className="flex size-8 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">A</span>
-                </>
-              }
-            />
-          )}
-          {view === "settings" ? null : <SidePanel />}
-          {view === "home" ? (
-            <div className="flex min-w-0 flex-1 [&>div]:h-full! [&>div]:w-full! [&>div]:rounded-none! [&>div]:border-0!">
-              <HomeBoard height={762} />
+    <div data-shot="shell" className={cn(theme, "flex h-svh min-h-[600px] min-w-[960px] overflow-hidden bg-background text-sm text-foreground")}>
+      <DevTrafficLights />
+      {view === "settings" ? <Settings /> : (
+        <>
+          <div className={cn("flex shrink-0 flex-col bg-sidebar", open && "border-r border-border")}>
+            <div className="flex min-h-0 flex-1">
+              <ActivityBar
+                activities={sampleActivities}
+                targetFor={({ id }) => id === "files"
+                  ? { to: "/dev/shell", search: true }
+                  : { to: "/dev/first-light", hash: examples[id], disabled: !examples[id] }}
+                activeId="files"
+                onToggleSidePanel={panel.toggle}
+                footer={<RunningItemView summary={{ running: 0, waiting: 0, toReview: 1 }} />}
+              />
+              {open ? <SidePanel control={panel} view={view} /> : null}
             </div>
-          ) : view === "doc" ? (
-            <Doc />
-          ) : view === "split" ? (
-            <Split />
-          ) : (
-            <Settings />
-          )}
-        </div>
-      </div>
-    </HomeGalleryProviders>
+            <div className={cn("flex h-[41px] shrink-0 items-center gap-2 border-t border-border font-medium", open ? "px-3.5" : "justify-center")}>
+              <OtterMark size={24} />
+              {open && <>Otterflo <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden className="size-3.5" /></>}
+            </div>
+          </div>
+          <SidePanelControlContext value={panel}>
+          <PaneEdgesProvider left={!open} right>
+            {view === "split" ? (
+              <>
+                <PaneSide side="left"><Chat /></PaneSide>
+                <PaneSide side="right"><Doc /></PaneSide>
+              </>
+            ) : view === "doc" ? (
+              <Doc />
+            ) : (
+              <HomeGalleryProviders>
+                <div className="flex min-w-0 flex-1 [&>div]:w-full! [&>div]:rounded-none! [&>div]:border-0!">
+                  <HomeBoard height="100%" />
+                </div>
+              </HomeGalleryProviders>
+            )}
+          </PaneEdgesProvider>
+          </SidePanelControlContext>
+        </>
+      )}
+    </div>
   );
 }

@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { TreeState } from "@/lib/tree/tree-state";
+import type { ReviewFile } from "@/features/runs/to-review";
 import type { Opening } from "@/shell/open-item";
 import type { LinkPlace } from "./item-links";
 
@@ -21,6 +22,8 @@ export interface ChatItems {
   now?: Date;
   /** The workspace's tree, when a gallery or a test gives one; else the live tree. */
   tree?: TreeState;
+  /** What waits for the reader's Keep or Rewind, when a gallery gives it; else To review's (features/runs/use-review.ts). */
+  review?: readonly ReviewFile[];
 }
 
 export const ChatItemsContext = createContext<ChatItems | null>(null);

@@ -28,7 +28,7 @@ export function checkCreate(state: TreeState, parentId: string, name: string): T
 export function checkRename(state: TreeState, nodeId: string, name: string): TreeCheck {
   const node = getNode(state, nodeId);
   if (!node) return "That file is gone.";
-  if (node.parentId === null) return "Rename team folders in Settings, under Teams.";
+  if (node.parentId === null) return "Rename team folders in Settings, under Team Folders.";
   if (name === node.name) return "unchanged";
   const problem = nameProblem(name);
   if (problem) return problem;

@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import {
   CancelCircleIcon,
   CheckmarkCircle02Icon,
-  FolderGitIcon,
   GitBranchIcon,
   GithubIcon,
   GitPullRequestIcon,
@@ -11,11 +10,12 @@ import {
   ViewIcon,
   ViewOffSlashIcon,
 } from "@otterflo/ui/lib/icons";
+import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
 import { Switch } from "@otterflo/ui/components/switch";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { AgentLogo } from "@/lib/agents/agent-logo";
-import { FOLDER_MARK_COLOR, TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { madeByText, pathParts, summarizeChecks, watchFinished, watchStopText, type CheckSummary } from "./format";
 import type { Check, MadeBy, PullRequest, Watch } from "./types";
 
@@ -35,9 +35,9 @@ export function GithubTile({ size = 36, className, children }: { size?: 20 | 28 
   );
 }
 
-/** A repo folder's mark: the folder with code in it, as the tree and the map draw it, in the folder blue. */
+/** The repository mark is shared by the tree and the map. */
 export function RepoFolderIcon({ className }: { className?: string }) {
-  return <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className={cn(className, FOLDER_MARK_COLOR)} />;
+  return <WorkspaceIcon kind="repository" className={className} />;
 }
 
 /** `● acme/web` in a pill (W113d, W114a). */
@@ -50,10 +50,10 @@ export function RepoChip({ repo, className }: { repo: string; className?: string
   );
 }
 
-/** A branch name in mono, with the branch mark (W115a). */
+/** A branch name, with the branch mark (W115a). */
 export function BranchChip({ name, className }: { name: string; className?: string }) {
   return (
-    <span className={cn("inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground", className)}>
+    <span className={cn("inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground", className)}>
       <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="truncate">{name}</span>
     </span>

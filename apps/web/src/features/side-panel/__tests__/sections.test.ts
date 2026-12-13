@@ -5,7 +5,12 @@ import { DEFAULT_SECTION_ORDER, dropBefore, isSectionId, moveBefore, moveBy, res
 
 describe("side panel sections", () => {
   it("shows the default order until the person moves something", () => {
-    expect(resolveOrder([], DEFAULT_SECTION_ORDER)).toEqual(["favorites", "teamspaces", "shared", "private", "chats"]);
+    expect(resolveOrder([], DEFAULT_SECTION_ORDER)).toEqual(["chats", "favorites", "teamspaces", "shared", "private"]);
+  });
+
+  it("keeps Chats at the bottom when a person saved it there", () => {
+    const saved = ["favorites", "teamspaces", "shared", "private", "chats"];
+    expect(resolveOrder(saved, DEFAULT_SECTION_ORDER)).toEqual(saved);
   });
 
   it("keeps the person's order and skips ids this app doesn't know", () => {

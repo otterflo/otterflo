@@ -24,16 +24,16 @@ description: Use this when writing a launch email for Fernway: the announcement 
 - **name** is what agents call it (lowercase, with hyphens). Otterflo makes it from the title when you make a skill, and keeps it when you rename the folder.
 - Anything else in the folder (templates, checklists, examples, scripts) is part of the skill. Agents read those files when the steps say to.
 
-A `Skills` folder is where Otterflo puts new skills, but a folder with a `SKILL.md` counts anywhere in a teamspace or in your Private.
+A `Skills` folder is where Otterflo puts new skills, but a folder with a `SKILL.md` counts anywhere in a team folder or in your Private.
 
 ## Where a skill lives is who gets it
 
-- **In a teamspace:** agents working in that teamspace use it. Its people see it in the Guide.
+- **In a team folder:** agents working in that team folder use it. Its people see it in the Guide.
 - **In a project:** that project's work uses it first.
-- **In your Private:** only you and your agents. It is never used in a shared chat or a teamspace's task.
+- **In your Private:** only you and your agents. It is never used in a shared chat or a team folder's task.
 - **The workspace's own:** every agent in the workspace, clients included. Owners and admins add these in the Guide's How we work.
 
-An agent only gets a skill its person can open, and a shared chat's agent only gets skills everyone in the chat can open. When two skills have the same name, the one closer to the work wins: your own over your teamspace's, a project's over its teamspace's, a teamspace's over the workspace's.
+An agent only gets a skill its person can open, and a shared chat's agent only gets skills everyone in the chat can open. When two skills have the same name, the one closer to the work wins: your own over your team folder's, a project's over its team folder's, a team folder's over the workspace's.
 
 ## Making and changing skills
 
@@ -45,10 +45,10 @@ An agent only gets a skill its person can open, and a shared chat's agent only g
 Agents make and improve skills without asking, and every change shows with Undo. A few things always ask first:
 
 - Deleting a skill (it goes to Files' trash, where you can restore it).
-- Changing a shared skill after the agent read something from outside: a web page, an email or messages through a plugin. A skill is read by every agent of a teamspace, so nothing written by strangers changes it unseen.
-- Where an owner or admin chose **Ask first** for a teamspace (Settings › Skills): agents' changes there wait as suggestions for the people who can edit it, with **Add** and **Not now**.
+- Changing a shared skill after the agent read something from outside: a web page, an email or messages through a plugin. A skill is read by every agent of a team folder, so nothing written by strangers changes it unseen.
+- Where an owner or admin chose **Ask first** for a team folder (Settings › Skills): agents' changes there wait as suggestions for the people who can edit it, with **Add** and **Not now**.
 
-A skill an agent drafted from a private chat is saved in your Private, never in a teamspace, until you share it.
+A skill an agent drafted from a private chat is saved in your Private, never in a team folder, until you share it.
 
 ## Bringing skills in
 

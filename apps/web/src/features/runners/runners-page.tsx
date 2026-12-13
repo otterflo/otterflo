@@ -154,7 +154,7 @@ function RunnerRow({ runner, workspaceId, now }: { runner: Runner; workspaceId: 
           <span className={cn("truncate text-xs", presence === "online" ? "text-success" : "text-muted-foreground")}>{statusLine(runner, now)}</span>
           <RunnerHealthText runner={runner} />
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <span className="truncate font-mono text-2xs">{tokenPreview(runner.tokenStart)}</span>
+            <span className="truncate">{tokenPreview(runner.tokenStart)}</span>
             <span aria-hidden>·</span>
             <span className="shrink-0">{versionText(runner.version)}</span>
           </span>

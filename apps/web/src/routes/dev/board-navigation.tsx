@@ -49,7 +49,6 @@ import {
   HugeiconsIcon,
   Link01Icon,
   Logout01Icon,
-  AgentSparkleIcon,
   Megaphone01Icon,
   PencilEdit02Icon,
   Settings01Icon,
@@ -58,7 +57,8 @@ import {
   TaskDone01Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
-import { BoardBody, Caption, Group } from "./gallery-kit";
+import { OtterAgentIcon } from "@otterflo/ui/components/agent-tile";
+import { BoardBody, Caption, Group, PinnedExamplesContext } from "./gallery-kit";
 
 function TabsSpecimens() {
   return (
@@ -104,10 +104,11 @@ function TabsSpecimens() {
 }
 
 function UserMenu() {
+  const pinned = React.useContext(PinnedExamplesContext);
   const [theme, setTheme] = React.useState("light");
   return (
-    <div className="h-[230px] w-[248px]">
-      <DropdownMenu open modal={false}>
+    <div className={pinned ? "h-[230px] w-[248px]" : undefined}>
+      <DropdownMenu open={pinned || undefined} modal={false}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="sm" />}>
           Alex Morgan
           <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" />
@@ -163,9 +164,10 @@ function UserMenu() {
 }
 
 function ContextMenu() {
+  const pinned = React.useContext(PinnedExamplesContext);
   return (
-    <div className="h-[300px] w-[248px]">
-      <DropdownMenu open modal={false}>
+    <div className={pinned ? "h-[300px] w-[248px]" : undefined}>
+      <DropdownMenu open={pinned || undefined} modal={false}>
         <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>customer tracking.xlsx</DropdownMenuTrigger>
         <DropdownMenuContent className="w-[248px]">
           <DropdownMenuItem inset>
@@ -178,7 +180,7 @@ function ContextMenu() {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem>
-            <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.5} />
+            <OtterAgentIcon />
             Ask an agent
             <DropdownMenuShortcut>⌘J</DropdownMenuShortcut>
           </DropdownMenuItem>

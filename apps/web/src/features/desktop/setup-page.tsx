@@ -424,7 +424,7 @@ function FolderStep({
                   {plan?.isPending ? (
                     <Spinner className="size-3 text-muted-foreground" />
                   ) : (
-                    <span className="truncate font-mono text-xs">{plan?.data?.displayPath}</span>
+                    <span className="truncate text-xs">{plan?.data?.displayPath}</span>
                   )}
                 </span>
                 <Button variant="outline" size="sm" disabled={busy} onClick={() => void choose(workspace, plan?.data?.path ?? null)}>
@@ -442,7 +442,7 @@ function FolderStep({
                   onClick={() => pick(workspace, suggestion.path)}
                   className="ml-[34px] flex h-[26px] items-center gap-1.5 self-start rounded-sm bg-tint px-[9px] text-xs font-medium text-primary outline-none hover:bg-tint/70"
                 >
-                  Use <span className="font-mono text-[11.5px]">{suggestion.displayPath}</span> instead
+                  Use {suggestion.displayPath} instead
                 </button>
               ) : null}
             </div>
@@ -532,7 +532,7 @@ function Diagram({
         <div className="flex flex-col items-center gap-0.5">
           <span className="text-sm font-semibold">In Finder</span>
           <span className="max-w-[240px] truncate text-xs text-muted-foreground">
-            also at <span className="font-mono">~/Otterflo/{finderName(first)}</span>
+            also at ~/Otterflo/{finderName(first)}
           </span>
         </div>
         <div className="flex items-center gap-1.5 pt-1">

@@ -46,6 +46,8 @@
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
+  /* A person's message in a chat. */
+  --color-subtle: var(--subtle);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-hover: var(--secondary-hover);
@@ -66,7 +68,7 @@
   --color-tint-hover: var(--tint-hover);
   /* The halftone sea while an agent works: the primary, like every agent mark. */
   --color-sea: var(--sea);
-  /* Agent activity only: the sparkle, the dot and spinner, content an agent changed. Aliases of the primary. */
+  /* Agent activity only: the otter face, the dot and spinner, content an agent changed. Aliases of the primary. */
   --color-agent: var(--agent);
   --color-agent-tint: var(--agent-tint);
   --color-agent-foreground: var(--agent-foreground);
@@ -135,42 +137,47 @@
   --text-md--line-height: 22px;
   --text-lg: 20px;
   --text-lg--line-height: 28px;
+  /* Chat's reading size: the side panel's 14px with a little more line (the founder, 2026-12-13), 12px between paragraphs. */
+  --text-reading: 14px;
+  --text-reading--line-height: 22px;
 }
 
 :root,
 .light {
   color-scheme: light;
 
-  /* Inter for all UI text, Geist Mono for code. The word "Otterflo" is the outlined lockup. */
+  /* One font: Inter for every word in the app (docs/design.md, "Type"). The word "Otterflo" is the outlined lockup. */
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Only where characters must line up (code blocks, editors, the terminal): the system's own monospace, never a shipped font. */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   --radius: 0.625rem;
 
-  /* Navy ink on white; one blue for buttons, links, selection and agents (docs/design.md, "Color"). */
+  /* First Light ink on white; one blue for buttons, links, selection and agents (docs/design.md, "Color"). */
   --background: #ffffff;
-  --foreground: #0b1b3f;
+  --foreground: #0e0f12;
   --card: #ffffff;
-  --card-foreground: #0b1b3f;
+  --card-foreground: #0e0f12;
   --popover: #ffffff;
-  --popover-foreground: #0b1b3f;
+  --popover-foreground: #0e0f12;
   --primary: #1559e8;
   --primary-foreground: #ffffff;
   /* One shade darker: hover and keyboard focus. No rings or glows anywhere. */
   --primary-hover: #0f4bcb;
   --link: #1559e8;
-  --secondary: #ededf0;
-  --secondary-foreground: #0b1b3f;
-  --secondary-hover: #e2e3e8;
-  /* Mist: the one gray for muted surfaces, hover fills and code. */
-  --muted: #ededf0;
-  --muted-foreground: #5b6478;
+  --secondary: #f2f3f6;
+  --secondary-foreground: #0e0f12;
+  --secondary-hover: #e5e6eb;
+  /* Muted surfaces and code (Paper "Otterflo — First Light", Foundations); hover fills use the accent. */
+  --muted: #f5f5f7;
+  /* Slate. */
+  --muted-foreground: #555e6e;
   --accent: #ededf0;
-  --accent-foreground: #0b1b3f;
+  --accent-foreground: #0e0f12;
   --destructive: #c10007;
-  --border: #e2e3e8;
+  --border: #e5e6eb;
   --border-focus: #8a93a6;
-  --input: #e2e3e8;
+  --input: #e5e6eb;
   --field: #ffffff;
   /* Kept for the blue outline on selected sheet cells. Controls never draw a ring. */
   --ring: #1559e8;
@@ -178,23 +185,27 @@
   --chart-2: #ff2e8a;
   --chart-3: #ff4a2a;
   --chart-4: #ffd24d;
-  --sidebar: #f6f6f8;
-  --sidebar-foreground: #0b1b3f;
+  /* Mist. */
+  --sidebar: #f8f8fa;
+  --sidebar-foreground: #0e0f12;
   --sidebar-primary: #1559e8;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #ededf0;
-  --sidebar-accent-foreground: #0b1b3f;
-  --sidebar-border: #e2e3e8;
+  --sidebar-accent-foreground: #0e0f12;
+  --sidebar-border: #e5e6eb;
   --sidebar-ring: #1559e8;
   /* Electric blue: brand moments only (never a control). */
   --otterflo-blue: #1f6bff;
+
+  /* A person's message in a chat. */
+  --subtle: #f1f2f5;
 
   --tint: #eaf1fe;
   --tint-foreground: #1559e8;
   --selected-foreground: var(--tint-foreground);
   --tint-hover: #dce7fd;
   /*
-   * Agents are the primary blue (docs/design.md, "Agents"): the sparkle, the dot and spinner, the
+   * Agents are the primary blue (docs/design.md, "Agents"): the otter face, the dot and spinner, the
    * dotted underline on changes waiting for Keep or Rewind, and the halftone sea ("an agent is
    * working": its dots, and the dot screen on layers an agent writes on a design). They alias the
    * primary, so a color theme moves them with its accent. Agents' names stay in the text color.
@@ -205,8 +216,8 @@
   --sea: var(--primary);
   --sea-build: var(--primary);
   --success: #15803d;
-  /* Yellow, always with a warning-triangle icon. */
-  --warning: #a16207;
+  /* Caution: amber, always with a warning-triangle icon. */
+  --warning: #925508;
   /* The Important callout's violet. */
   --important: #6d28d9;
   /* Callout fills: a light tint of each callout's own color. */
@@ -218,8 +229,8 @@
   /* The Warning callout's label and icon: a darker amber, 4.5:1 or more on its fill. */
   --callout-warning-foreground: #854d0e;
   --kbd: #ededf0;
-  --kbd-foreground: #5b6478;
-  --scrim: rgb(11 27 63 / 10%);
+  --kbd-foreground: #555e6e;
+  --scrim: rgb(14 15 18 / 10%);
 
   --folder: #2f7fd8;
   --folder-fill: #d9e9fb;
@@ -231,12 +242,12 @@
   /* A skill's wand (contracts/skills.md, "In Files"): teal, in every theme. */
   --file-skill: #0f8b8d;
 
-  --popover-shadow: 0 8px 24px #0b1b3f14, 0 1px 2px #0b1b3f0f;
-  --floating-shadow: 0 12px 32px #0b1b3f1f, 0 0 0 1px #0b1b3f14;
-  --dialog-shadow: 0 24px 48px #0b1b3f24, 0 0 0 1px #0b1b3f14;
-  --toast-shadow: 0 8px 24px #0b1b3f1a, 0 0 0 1px #0b1b3f14;
-  --sheet-shadow: -16px 0 40px #0b1b3f1a;
-  --segment-shadow: 0 1px 2px #0b1b3f14, 0 0 0 1px #0b1b3f0a;
+  --popover-shadow: 0 8px 24px #0e0f1214, 0 1px 2px #0e0f120f;
+  --floating-shadow: 0 12px 32px #0e0f121f, 0 0 0 1px #0e0f1214;
+  --dialog-shadow: 0 24px 48px #0e0f1224, 0 0 0 1px #0e0f1214;
+  --toast-shadow: 0 8px 24px #0e0f121a, 0 0 0 1px #0e0f1214;
+  --sheet-shadow: -16px 0 40px #0e0f121a;
+  --segment-shadow: 0 1px 2px #0e0f1214, 0 0 0 1px #0e0f120a;
 
   /* Team folder squares: linear-gradient(in oklab 135deg, from, to). Saffron takes an ink icon. */
   --team-indigo: linear-gradient(in oklab 135deg, #4a12e0, #6a22ec);
@@ -263,50 +274,52 @@
 .dark {
   color-scheme: dark;
 
-  /* A navy ground; panels step up in lightness. */
-  --background: #0b1b3f;
-  --foreground: #f2f4f8;
-  --card: #10234b;
-  --card-foreground: #f2f4f8;
-  --popover: #132852;
-  --popover-foreground: #f2f4f8;
+  /* First Light uses a charcoal canvas and lighter panels. */
+  --background: #181818;
+  --foreground: #f5f5f5;
+  --card: #181818;
+  --card-foreground: #f5f5f5;
+  --popover: #232323;
+  --popover-foreground: #f5f5f5;
   /* Filled controls keep a saturated blue with white text; links and blue text use a lighter blue. */
-  --primary: #1f6bff;
+  --primary: #2462e2;
   --primary-foreground: #ffffff;
-  /* Keyboard focus and hover go one shade lighter in dark mode. */
-  --primary-hover: #3d80ff;
-  --link: #7fa6ff;
-  --secondary: #162c57;
-  --secondary-foreground: #f2f4f8;
-  --secondary-hover: #1a3260;
-  --muted: #162c57;
-  --muted-foreground: #9aa6c0;
-  --accent: #1a3260;
-  --accent-foreground: #f2f4f8;
+  /* Keyboard focus and hover deepen the blue to keep white labels readable. */
+  --primary-hover: #1e56cd;
+  --link: #95b6ff;
+  --secondary: #303030;
+  --secondary-foreground: #f5f5f5;
+  --secondary-hover: #404040;
+  --muted: #303030;
+  --muted-foreground: #b4b4b4;
+  --accent: #343434;
+  --accent-foreground: #f5f5f5;
   --destructive: #fa695c;
-  --border: rgb(255 255 255 / 10%);
+  --border: #383838;
   --border-focus: rgb(255 255 255 / 40%);
-  --input: rgb(255 255 255 / 15%);
-  --field: rgb(255 255 255 / 4%);
-  --ring: #1f6bff;
-  --chart-1: #1f6bff;
+  --input: #383838;
+  --field: #232323;
+  --ring: #2462e2;
+  --chart-1: #2462e2;
   --chart-2: #ff2e8a;
   --chart-3: #ff4a2a;
   --chart-4: #ffd24d;
-  --sidebar: #081531;
-  --sidebar-foreground: #f2f4f8;
-  --sidebar-primary: #1f6bff;
+  --sidebar: #232323;
+  --sidebar-foreground: #f5f5f5;
+  --sidebar-primary: #2462e2;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1a3260;
-  --sidebar-accent-foreground: #f2f4f8;
-  --sidebar-border: rgb(255 255 255 / 10%);
-  --sidebar-ring: #1f6bff;
+  --sidebar-accent: #343434;
+  --sidebar-accent-foreground: #f5f5f5;
+  --sidebar-border: #383838;
+  --sidebar-ring: #2462e2;
   --otterflo-blue: #1f6bff;
 
-  --tint: #15306a;
+  --subtle: var(--muted);
+
+  --tint: #223558;
   --tint-foreground: #a9c4ff;
   --selected-foreground: var(--foreground);
-  --tint-hover: #1b3a7d;
+  --tint-hover: #2a426d;
   --agent: var(--primary);
   --agent-tint: var(--tint);
   --agent-foreground: var(--link);
@@ -324,7 +337,7 @@
   --callout-caution: color-mix(in oklab, #c10007 30%, var(--background));
   --callout-warning-foreground: var(--warning);
   --kbd: rgb(255 255 255 / 12%);
-  --kbd-foreground: #c2cadb;
+  --kbd-foreground: #d0d0d0;
   --scrim: rgb(0 0 0 / 40%);
 
   --folder: #6aaef0;
@@ -362,6 +375,18 @@
   html {
     @apply font-sans;
   }
+  /*
+   * One font (docs/design.md, "Type"): inline code and keys are Inter, like the words around them,
+   * where the browser would draw them in monospace. A <pre> block keeps the system monospace, and
+   * code inside it follows; anything else that must line up says `font-mono`.
+   */
+  code,
+  kbd,
+  samp {
+    font-family: inherit;
+    font-feature-settings: inherit;
+    font-variation-settings: inherit;
+  }
   /* 14px body text (docs/design.md, "Sizes and density"). */
   body {
     @apply bg-background text-sm text-foreground antialiased;
@@ -387,4 +412,14 @@
   [class*="hover:text-foreground"]:focus-visible {
     color: var(--foreground);
   }
+}
+
+/*
+ * File tabs (../components/file-tabs.tsx): with nothing before the tabs (no Mac inset, no reopen
+ * button), they start at the pane's left edge with no padding (the founder, 2026-12-13), 1px further
+ * left still, so the first tab's left hairline lands on the pane's 1px divider instead of doubling it.
+ */
+[data-slot="file-tabs"]:not(:has(> [data-slot="file-tabs-inset"], > [data-slot="file-tabs-leading"]:not(:empty)))
+  > [role="tablist"] {
+  margin-left: -1px;
 }

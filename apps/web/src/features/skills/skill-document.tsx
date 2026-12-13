@@ -537,7 +537,7 @@ function ChecksValue({ skill }: { skill: SkillDetail }) {
               {finding.severity === "held" ? "Held" : finding.severity === "warned" ? "Warning" : "Note"}
             </span>
             <span className="text-[13px] leading-[18px]">{finding.message}</span>
-            {finding.path ? <span className="font-mono text-[11.5px] text-muted-foreground">{finding.path}{finding.line ? `:${finding.line}` : ""}</span> : null}
+            {finding.path ? <span className="text-xs text-muted-foreground">{finding.path}{finding.line ? `:${finding.line}` : ""}</span> : null}
           </div>
         ))}
         {dropped ? <p className="text-xs text-muted-foreground">{dropped}</p> : null}

@@ -12,7 +12,7 @@ import { formatDay } from "./format";
 import { projectsQuery } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
 import { tasksUi } from "./tasks-ui";
-import { ProjectIcon } from "./work-icons";
+import { ProjectIcon, ProjectsIcon } from "./work-icons";
 import type { Project, ProjectStatus } from "./types";
 
 export const statusLabels: Record<ProjectStatus, string> = {
@@ -62,7 +62,7 @@ export function TeamProjectsPage() {
         </div>
       ) : list.length === 0 ? (
         <EmptyState
-          icon={<ProjectIcon className="size-[18px]" />}
+          icon={<ProjectsIcon className="size-[18px]" />}
           title="No projects yet"
           note={`A project is a folder in ${team?.name ?? "the team"}'s folder, with its tasks inside.`}
           action={
@@ -82,7 +82,7 @@ export function TeamProjectsPage() {
 export function ProjectRows({ projects, showTeam = false }: { projects: readonly Project[]; showTeam?: boolean }) {
   const { byId } = useTaskTeams();
   return (
-    <div role="list" className="min-h-0 flex-1 overflow-y-auto">
+    <div role="list" aria-label="Projects" className="@container/projects min-h-0 flex-1 overflow-y-auto p-4">
       {projects.map((project) => {
         const pct = project.progress.total ? Math.round((project.progress.done / project.progress.total) * 100) : 0;
         return (
@@ -90,28 +90,33 @@ export function ProjectRows({ projects, showTeam = false }: { projects: readonly
             key={project.id}
             role="listitem"
             {...at.project(project)}
-            className="flex h-[38px] items-center gap-3 border-b border-border px-4 text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
+            className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-border px-2 py-2.5 text-sm outline-none last:border-b-0 hover:bg-sidebar focus-visible:bg-accent motion-safe:transition-colors @4xl/projects:grid-cols-[minmax(0,1fr)_auto_128px]"
           >
-            <ProjectIcon className="text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate font-medium text-foreground">{project.name}</span>
-            {showTeam ? <TeamLane teamId={project.teamId} byId={byId} /> : null}
-            <span className="w-24 shrink-0 text-xs text-muted-foreground">{project.status ? statusLabels[project.status] : ""}</span>
-            <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
-              {project.lead ? (
-                <>
-                  <PersonMark name={project.lead.name} />
-                  <span className="truncate">{project.lead.name}</span>
-                </>
-              ) : null}
+            <span className="flex min-w-0 items-center gap-2.5">
+              <ProjectIcon project={project} className="size-5" />
+              <span className="truncate font-medium text-foreground" title={project.name}>{project.name}</span>
             </span>
-            <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{formatDay(project.targetDate) ?? ""}</span>
-            <span className="flex w-28 shrink-0 items-center gap-2">
-              <span className="h-1.5 w-16 overflow-hidden rounded-[3px] bg-border" aria-hidden>
-                <span className="block h-full rounded-[3px] bg-success" style={{ width: `${pct}%` }} />
+            <span className="col-span-full row-start-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 pl-[30px] text-xs text-muted-foreground @4xl/projects:col-auto @4xl/projects:row-auto @4xl/projects:flex-nowrap @4xl/projects:pl-0">
+              {showTeam ? <TeamLane teamId={project.teamId} byId={byId} /> : null}
+              <span className="empty:hidden @4xl/projects:empty:block @4xl/projects:w-24">{project.status ? statusLabels[project.status] : ""}</span>
+              <span className="flex max-w-full items-center gap-1.5 empty:hidden @4xl/projects:w-32 @4xl/projects:empty:flex">
+                {project.lead ? (
+                  <>
+                    <PersonMark name={project.lead.name} />
+                    <span className="truncate" title={project.lead.name}>{project.lead.name}</span>
+                  </>
+                ) : null}
               </span>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {project.progress.done}/{project.progress.total}
+              <span className="tabular-nums empty:hidden @4xl/projects:w-24 @4xl/projects:text-right @4xl/projects:empty:block">
+                {formatDay(project.targetDate)}
               </span>
+            </span>
+            <span className="flex items-center justify-end gap-2 text-xs text-muted-foreground tabular-nums">
+              <span className="sr-only">{project.progress.done} of {project.progress.total} tasks done</span>
+              <span className="hidden h-1.5 w-16 overflow-hidden rounded-sm bg-border @sm/projects:block" aria-hidden>
+                <span className="block h-full rounded-sm bg-primary" style={{ width: `${pct}%` }} />
+              </span>
+              <span aria-hidden className="min-w-9 text-right">{project.progress.done}/{project.progress.total}</span>
             </span>
           </Link>
         );
@@ -124,7 +129,7 @@ export function ProjectRows({ projects, showTeam = false }: { projects: readonly
 function TeamLane({ teamId, byId }: { teamId: string | null | undefined; byId: ReadonlyMap<string, TaskTeam> }) {
   const team = teamId ? byId.get(teamId) : undefined;
   return (
-    <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+    <span className="flex max-w-full items-center gap-1.5 empty:hidden @4xl/projects:w-32 @4xl/projects:empty:flex">
       {team ? (
         <>
           <TaskTeamSquare team={team} size={14} />

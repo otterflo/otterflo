@@ -6,7 +6,6 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Spinner } from "@otterflo/ui/components/spinner";
-import { GridTableIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { recommendedDryRunQuery, useApplyRecommended, type RecommendedColumn, type RecommendedResult, type Source, type SourceRules } from "./api";
@@ -25,7 +24,7 @@ import {
 } from "./recommended";
 import { columnKey } from "./rules";
 import { AudienceSquares, CELL, DEFAULT_CELL, LevelControl, MaskMenu } from "./rule-controls";
-import { LEVEL_LABELS, LevelIcon } from "./source-bits";
+import { LEVEL_LABELS, LevelIcon, RelationIcon } from "./source-bits";
 
 /**
  * Use recommended rules (contracts/data-sources.md, "Recommended rules"): the API's name rules for
@@ -209,7 +208,7 @@ function ColumnList({
   setOverrides: (update: (previous: Overrides) => Overrides) => void;
   truncated: boolean;
 }) {
-  const groups = groupByTable(rows);
+  const groups = groupByTable(rows, rules.tables);
   return (
     <section aria-label="Masked and hidden columns" className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-center gap-2 pl-1">
@@ -239,7 +238,7 @@ function ColumnList({
           {groups.map((group) => (
             <div key={`${group.schema}.${group.table}`} role="rowgroup" className="flex flex-col">
               <div role="row" className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-muted/40 pl-3">
-                <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+                <RelationIcon kind={group.kind} size={14} />
                 <span role="rowheader" className="text-xs font-medium">
                   {tableLabel(group.schema, group.table)}
                 </span>

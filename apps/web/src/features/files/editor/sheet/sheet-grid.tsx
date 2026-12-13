@@ -14,11 +14,14 @@ import {
   type RefObject,
 } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { Add01Icon, ArrowDown01Icon, HugeiconsIcon, AgentSparkleIcon, SortingAZ01Icon, SortingZA01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowDown01Icon, HugeiconsIcon, SortingAZ01Icon, SortingZA01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AgentFace } from "@/lib/agents";
+import type { AgentRef } from "@/lib/storage/types";
 import { columnLetter } from "../../delimited";
 import type { SheetChanges } from "../../diff";
 import type { Cell } from "../sheet-keys";
+import { changedColumns as columnsChanged } from "./changes";
 import {
   ADD_COLUMN_WIDTH,
   columnLefts,
@@ -40,7 +43,8 @@ import type { ViewSort } from "./table-state";
  *
  * - One selected cell has a 2px blue outline; a range is tinted, with the outline round it.
  * - The cell being typed in floats a little, with a blue caret.
- * - Cells an agent changed have a dotted blue underline (no fill), and their column header carries the sparkle.
+ * - Cells an agent changed show their values in the agent blue, semibold, over a dotted underline
+ *   (no fill), and their column header carries the agent's face (First Light, "Chat + CSV").
  * - Editable tables add a menu on each header cell and row number, "+" after the last column and
  *   "+ New row" under the last row.
  */
@@ -66,6 +70,8 @@ export interface SheetGridProps {
   fileRow?: (index: number) => number;
   viewRow?: (file: number) => number;
   changes?: SheetChanges | null;
+  /** The agent the changes are from: its face on the changed columns' headers. */
+  agent?: AgentRef | null;
   selection: Selection | null;
   onSelect: (selection: Selection) => void;
   gridRef: RefObject<HTMLDivElement | null>;
@@ -97,6 +103,7 @@ export function SheetGrid({
   fileRow = identity,
   viewRow = identity,
   changes,
+  agent,
   selection,
   onSelect,
   gridRef,
@@ -116,11 +123,7 @@ export function SheetGrid({
   const gridId = useId();
   const cellId = (rowIndex: number, column: number) => `${gridId}-${rowIndex}-${column}`;
 
-  const changedColumns = useMemo(() => {
-    const set = new Set<number>();
-    for (const key of changes?.cells ?? []) set.add(Number(key.split(":")[1]));
-    return set;
-  }, [changes]);
+  const changedColumns = useMemo(() => columnsChanged(changes), [changes]);
   const widths = useMemo(
     () => Array.from({ length: columnCount }, (_, column) => columnWidth(row, rowCount, column, changedColumns.has(column))),
     [row, rowCount, columnCount, changedColumns],
@@ -213,7 +216,7 @@ export function SheetGrid({
     const active = anchor?.row === rowIndex && anchor.column === column;
     const editing = editor && editor.row === rowIndex && editor.column === column ? editor : null;
     const right = numeric.has(column);
-    const sparkle = header && changedColumns.has(column);
+    const face = header && changedColumns.has(column);
     const sorted = header && sort?.column === column;
     return (
       <div
@@ -228,7 +231,6 @@ export function SheetGrid({
           "group/cell relative flex h-full min-w-0 shrink-0 items-center gap-1 border-r border-border px-2.5",
           right && "justify-end",
           header && "font-semibold",
-          sparkle && "pr-1",
           selected && isRange && "bg-primary/6",
           active && !isRange && !editing && "outline-2 -outline-offset-2 outline-primary",
           header && "has-data-popup-open:bg-muted",
@@ -249,12 +251,15 @@ export function SheetGrid({
             className="absolute inset-0 z-[1] resize-none overflow-hidden bg-background px-2.5 py-[4px] text-sm leading-5 whitespace-pre text-foreground caret-tint-foreground shadow-[0_4px_12px_#0e0f121f] outline-2 -outline-offset-2 outline-primary dark:bg-card dark:shadow-[0_4px_12px_#00000080]"
           />
         ) : null}
+        {face ? (
+          <span role="img" aria-label={`Changed by ${agent?.name ?? "an agent"}`} className="flex shrink-0">
+            <AgentFace agent={agent} size={16} />
+          </span>
+        ) : null}
         <span
           className={cn(
             "truncate",
-            sparkle && "flex-1",
-            sparkle && right && "text-right",
-            changed && !header && "underline decoration-agent decoration-dotted decoration-[1.5px] underline-offset-4",
+            changed && "font-semibold text-agent-foreground underline decoration-current decoration-dotted decoration-[1.5px] underline-offset-4",
           )}
         >
           {text}
@@ -266,11 +271,6 @@ export function SheetGrid({
             aria-label={sort.direction === "asc" ? "Sorted A to Z" : "Sorted Z to A"}
             className="size-3.5 shrink-0 text-muted-foreground"
           />
-        ) : null}
-        {sparkle ? (
-          <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-agent text-primary-foreground">
-            <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2.25} aria-label="Changed by an agent" className="size-2.5" />
-          </span>
         ) : null}
         {header && columnMenu && !editing ? (
           <DropdownMenu>

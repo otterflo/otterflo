@@ -71,7 +71,7 @@ export function MyTasksPage() {
   } else {
     body = (
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <TaskList className="rounded-none border-0" aria-label="My tasks">
+        <TaskList aria-label="My tasks">
           {agents.length > 0 ? (
             <Section icon={<AgentTile size="xs" />} title="Agents you started" count={agents.length} />
           ) : null}
@@ -96,8 +96,8 @@ export function MyTasksPage() {
           </>
         }
       >
-        <h1 className="text-sm font-semibold text-foreground">My tasks</h1>
-        <span className="truncate text-xs text-muted-foreground">Every teamspace · yours and the agents you started</span>
+        <h1 className="truncate text-sm font-semibold text-foreground">My tasks</h1>
+        <span className="truncate text-xs text-muted-foreground @max-4xl/task-bar:hidden">Yours and the agents you started</span>
       </PageHeader>
       {body}
     </div>
@@ -107,10 +107,10 @@ export function MyTasksPage() {
 /** A section header of My tasks: the sidebar gray, an icon, the name and a count. */
 function Section({ icon, title, count }: { icon: ReactNode; title: string; count: number }) {
   return (
-    <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-sidebar pr-3 pl-4">
+    <div className="flex h-9 shrink-0 items-center gap-2 rounded-md bg-sidebar px-3 not-first:mt-5">
       <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
-      <span className="text-sm font-semibold text-foreground">{title}</span>
-      <span className="text-sm text-muted-foreground tabular-nums">{count}</span>
+      <span className="text-sm font-medium text-foreground">{title}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
     </div>
   );
 }

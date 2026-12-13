@@ -42,7 +42,7 @@ function Column({ path, text, loading, action }: { path: string; text: string | 
     <div className="flex min-w-0 flex-col">
       <div className="flex min-h-8 items-center gap-2 pt-1.5 pr-2 pl-3.5">
         <span className="text-xs text-muted-foreground">What Otterflo remembers</span>
-        <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/80">{path}</code>
+        <code className="min-w-0 flex-1 truncate text-xs text-muted-foreground/80">{path}</code>
         {action}
         {text ? (
           <Tooltip>

@@ -29,7 +29,7 @@ import {
   Tick02Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
-import { BoardBody, Caption, Group, Specimen } from "./gallery-kit";
+import { BoardBody, Caption, Group, PinnedExamplesContext, Specimen } from "./gallery-kit";
 
 const VARIANTS = [
   { variant: "default", name: "Default", label: "Share", icon: UserAdd01Icon, iconLabel: "Share" },
@@ -235,6 +235,7 @@ function IconButtons() {
 }
 
 function Inputs() {
+  const pinnedMenus = React.useContext(PinnedExamplesContext);
   return (
     <div className="flex flex-col gap-9">
       <div className="flex flex-wrap gap-4">
@@ -280,7 +281,7 @@ function Inputs() {
               <SelectItem value="edit">Can edit</SelectItem>
             </SelectContent>
           </Select>
-          <OpenSelect />
+          {pinnedMenus && <OpenSelect />}
         </Specimen>
       </div>
       <div className="flex flex-wrap items-start gap-14">

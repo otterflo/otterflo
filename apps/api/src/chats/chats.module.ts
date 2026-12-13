@@ -13,6 +13,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ChatsController } from './controllers/chats.controller.js';
 import { RunMessagesController } from './controllers/run-messages.controller.js';
 import { ChatFilesService } from './services/chat-files.service.js';
+import { ChatRatingsService } from './services/chat-ratings.service.js';
 import { ChatPostsService } from './services/chat-posts.service.js';
 import { ChatSweepService } from './services/chat-sweep.service.js';
 import { ChatToolsService } from './services/chat-tools.service.js';
@@ -20,6 +21,7 @@ import { ChatsService } from './services/chats.service.js';
 import { ChatLeads } from './services/chat-leads.js';
 import { ChatAnswers } from './services/chat-answers.js';
 import { ChatMark } from './entities/chat-mark.entity.js';
+import { ChatMessageRating } from './entities/chat-message-rating.entity.js';
 import { ChatMember } from './entities/chat-member.entity.js';
 import { ChatMessage } from './entities/chat-message.entity.js';
 import { Chat } from './entities/chat.entity.js';
@@ -27,7 +29,7 @@ import { Chat } from './entities/chat.entity.js';
 /** Chats, their messages and their sharing (contracts/chat-sharing.md). */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Chat, ChatMessage, ChatMember, ChatMark, User]),
+    TypeOrmModule.forFeature([Chat, ChatMessage, ChatMember, ChatMark, ChatMessageRating, User]),
     WorkspacesModule,
     RunsModule,
     AgentSettingsModule,
@@ -50,7 +52,8 @@ import { Chat } from './entities/chat.entity.js';
   // ChatToolsService: list_chats, read_chat, update_chat and delete_chat on the MCP server (contracts/product-api.md, "Pin, archive and delete").
   // ChatSweepService: finishes deletions (contracts/product-api.md, "Pin, archive and delete").
   // ChatLeads and ChatAnswers: the swarms and decision cards modules set them (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
-  providers: [ChatsService, ChatPostsService, ChatFilesService, ChatToolsService, ChatSweepService, ChatLeads, ChatAnswers],
+  // ChatRatingsService: people's Good answer and Bad answer (contracts/product-api.md, "Rating an answer").
+  providers: [ChatsService, ChatPostsService, ChatFilesService, ChatToolsService, ChatSweepService, ChatLeads, ChatAnswers, ChatRatingsService],
   // ChatsService: Allow this run sends the refused message (spend/spend-requests.module.ts).
   exports: [ChatPostsService, ChatsService, ChatFilesService, ChatToolsService, ChatLeads, ChatAnswers],
 })

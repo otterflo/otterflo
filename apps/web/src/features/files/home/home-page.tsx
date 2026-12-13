@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { AgentLogo } from "@/lib/agents";
 import { ItemIcon } from "@/features/icons";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
@@ -37,12 +37,12 @@ import { CommentChip, RowChips } from "./row-chips";
 import { startSeenTimer } from "./seen";
 import { useRunLeads } from "@/features/swarms/run-leads";
 import { projectsQuery } from "@/features/tasks/queries";
-import { AskHero, HERO_HEIGHT } from "@/features/home/hero";
+import { AskHero, DAWN_HERO_HEIGHT, GreetingTitle } from "@/features/home/hero";
 import { homeSuggestions } from "@/features/home/suggestions";
 import { teamProjects, teamspaceCards } from "@/features/home/teamspaces";
 import { TeamspacesSection } from "@/features/home/teamspaces-section";
 import { useWaiting, WaitingSection } from "@/features/home/waiting-section";
-import { greeting, greetingLine, itemTitle, kindLabel } from "@/features/home/words";
+import { greetingLine, greetingParts, itemTitle, kindLabel } from "@/features/home/words";
 import { fileTextQuery } from "../content";
 import { previewKind } from "./previews";
 import { WindowDragRow } from "@/shell/window-chrome";
@@ -52,7 +52,7 @@ import { WindowDragRow } from "@/shell/window-chrome";
  * the workspace opens to while no file is open. The greeting and the ask box, which starts a chat
  * in the whole workspace or one teamspace, with three suggestions from the person's recent work
  * and the ways to start something; Waiting on you, the Inbox's items that need them, answered in
- * place; Your teamspaces, each with its current project and a status line; Jump back in, the
+ * place; Your Team Folders, each with its current project and a status line; Jump back in, the
  * documents they most likely want next, by title, with a preview and its reason; then Since you
  * were here, what changed since their last visit, by people and by agents. No header. A browse
  * page: it fills the width. `?ask=1` focuses the ask box (the side panel's "+ New").
@@ -175,7 +175,7 @@ export function FilesHome() {
 /** The newest root at the top of the tree that is the person's Private folder (formerly My files). */
 const privateRootOf = (state: TreeState) => childrenOf(state, null).find((root) => isMyFilesRoot(root)) ?? null;
 
-/** Home's top half: the greeting, the ask box, Waiting on you and Your teamspaces. */
+/** Home's top half: the greeting, the ask box, Waiting on you and Your Team Folders. */
 function HomeTop({
   home,
   state,
@@ -244,10 +244,11 @@ function HomeTop({
   return (
     <>
       <AskHero
-        // Three quarters of the scroll area's height, its content centered, so the next section peeks
-        // into the bottom quarter (the founder, 2026-12-08); a short pane gets the content's height.
-        className={HERO_HEIGHT}
-        title={greeting(now, myName)}
+        // Three quarters of the scroll area's height, its content centered under the dawn, so the next
+        // section peeks into the bottom quarter (the founder, 2026-12-08); a short pane gets the content's height.
+        className={DAWN_HERO_HEIGHT}
+        dawn
+        title={<GreetingTitle {...greetingParts(now, myName)} />}
         line={waiting.loaded ? greetingLine({ waiting: waiting.total, finished }) : "\u00a0"}
         placeholder={(team) => (team ? `What should ${team.name} get done?` : "What do you want to get done?")}
         workspaceName={workspaceName}
@@ -274,7 +275,7 @@ function commonFolder(files: ReadonlyArray<{ path: string }>): string | null {
 }
 
 export interface FilesHomeViewProps {
-  /** Home's top half (the ask box, Waiting on you, Your teamspaces); the gallery leaves it out. */
+  /** Home's top half (the ask box, Waiting on you, Your Team Folders); the gallery leaves it out. */
   top?: ReactNode;
   workspaceName: string;
   /** The person reading. */
@@ -324,9 +325,9 @@ export function FilesHomeView(props: FilesHomeViewProps) {
   }
 
   return (
-    <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      {/* The window's top in the Otterflo app: it moves the window. */}
-      <WindowDragRow />
+    <section aria-label="Home" className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {/* The window's top in the Otterflo app: it moves the window. With the dawn it lies over the sky. */}
+      <WindowDragRow className={props.top ? "absolute inset-x-0 top-0 z-10 bg-transparent" : undefined} />
       <div className="@container flex min-h-0 flex-1 flex-col gap-11 overflow-y-auto px-8 pt-10 pb-6">
         {props.top}
         {props.loading ? (
@@ -335,8 +336,8 @@ export function FilesHomeView(props: FilesHomeViewProps) {
           <>
             <JumpBackIn suggestions={home?.suggestions ?? []} me={props.me} since={home?.since ?? null} now={now} source={source} onOpen={props.onSeen} />
             <section aria-labelledby="files-home-since" className="flex flex-col gap-2">
-              <div className="flex h-6 shrink-0 items-center gap-2">
-                <h2 id="files-home-since" className="text-sm font-semibold whitespace-nowrap">
+              <div className="flex min-h-6 shrink-0 flex-wrap items-center gap-2">
+                <h2 id="files-home-since" className="text-md font-semibold tracking-[-0.015em] whitespace-nowrap">
                   Since you were here
                 </h2>
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{home ? sinceText(home.since, now) : null}</span>
@@ -428,7 +429,7 @@ function JumpBackIn({
   return (
     <section aria-labelledby="files-home-jump" className="flex flex-col gap-3">
       <div className="flex h-6 shrink-0 items-center">
-        <h2 id="files-home-jump" className="text-sm font-semibold">
+        <h2 id="files-home-jump" className="text-md font-semibold tracking-[-0.015em]">
           Jump back in
         </h2>
       </div>
@@ -485,10 +486,10 @@ function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since:
   );
 }
 
-/** Who a card's reason is about: the agent's sparkle, or the person's initials. Nothing for the person's own edits. */
+/** Who a card's reason is about: the agent's mark, or the person's initials. Nothing for the person's own edits. */
 function ReasonMark({ card }: { card: HomeCard }) {
   if (card.reason === "edited" || !card.by) return null;
-  if (card.by.agent) return <AgentTile size="xs" label={card.by.agent.name} />;
+  if (card.by.agent) return <AgentLogo agent={{ id: card.by.agent.id, logo: card.by.agent.id }} size={16} />;
   return (
     <Avatar size="2xs" aria-label={card.by.name}>
       <AvatarFallback>{initials(card.by.name)}</AvatarFallback>
@@ -499,7 +500,7 @@ function ReasonMark({ card }: { card: HomeCard }) {
 // Since you were here -----------------------------------------------------------------------
 
 function ActorMark({ actor }: { actor: HomeActor }) {
-  if (actor.kind === "agent") return <AgentTile size="sm" label={actor.agent.name} />;
+  if (actor.kind === "agent") return <AgentLogo agent={{ id: actor.agent.id, logo: actor.agent.id }} size={20} />;
   return (
     <Avatar size="xs" aria-hidden>
       <AvatarFallback>{initials(actor.name)}</AvatarFallback>
@@ -566,7 +567,7 @@ function ChangeRow({
   return (
     <li
       onClick={onRowClick}
-      className={cn("flex h-9 shrink-0 cursor-default items-center gap-3 border-t border-border px-2 text-sm", !first.gone && "hover:bg-accent/60")}
+      className={cn("flex min-h-11 shrink-0 cursor-default items-center gap-3 border-t border-border px-2 text-sm", !first.gone && "hover:bg-accent/60")}
     >
       <span className="flex size-5 shrink-0 items-center justify-center">
         <ActorMark actor={row.actor} />
@@ -591,7 +592,7 @@ function ChangeRow({
         <span className="min-w-0 truncate text-xs text-muted-foreground">{where}</span>
       </span>
       <span className="w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{whenText(row.at, now)}</span>
-      <span className="flex w-[148px] shrink-0 items-center justify-end gap-1.5">
+      <span className="flex max-w-[33%] shrink-0 items-center justify-end gap-1.5 @xl:w-[148px]">
         {state?.kind === "working" ? (
           <>
             <HalftoneSea state="working" size="row" label="An agent is working" />
@@ -642,7 +643,7 @@ function HomeSkeleton() {
         <Skeleton className="h-2.5 w-32" />
         <div className="flex flex-col">
           {Array.from({ length: 6 }, (_, index) => (
-            <div key={index} className="flex h-9 items-center gap-3 border-t border-border px-2">
+            <div key={index} className="flex h-11 items-center gap-3 border-t border-border px-2">
               <Skeleton className="size-5" />
               <Skeleton className={cn("h-2.5", index % 2 ? "w-64" : "w-80")} />
               <span className="flex-1" />

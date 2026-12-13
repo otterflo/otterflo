@@ -9,8 +9,10 @@ import { moveRovingFocus } from "@otterflo/ui/lib/roving"
 
 /*
  * File tabs (Paper board 05, File tabs; W04 and W05; browser-style since 2026-12-08): a 40 bar on
- * the sidebar gray with a hairline at its bottom. Tabs, 34 high, sit 6px below its top and 8px in
- * from its left, 2px apart, with rounded tops (8) and square bottoms. The open tab is a card in the
+ * the sidebar gray with a hairline at its bottom. Tabs, 34 high, sit 6px below its top, side by side
+ * with no gap, with rounded tops (8) and square bottoms. With nothing before them, the first tab
+ * starts at the pane's left edge, its left hairline on the pane's divider (the founder, 2026-12-13;
+ * that rule is in globals.css). The open tab is a card in the
  * content's color with a hairline on its top and sides, and no line under it, so it runs into the
  * page below; the others are gray text with no fill, a muted fill on hover. Every tab has the same
  * box (border, padding, weight, room for ✕), so opening one moves nothing; only colors change. A
@@ -26,12 +28,15 @@ function FileTabs({
   children,
   actions,
   leadingInset = 0,
+  leading,
   ...props
 }: React.ComponentProps<"div"> & {
   /** Ghost icon buttons at the right end (history, swap, expand, close). */
   actions?: React.ReactNode
   /** Empty room before the first tab, over the hairline (the Mac app's traffic lights). */
   leadingInset?: number
+  /** Before the first tab, centered on the bar (the side panel's reopen button while it's closed). */
+  leading?: React.ReactNode
 }) {
   return (
     <div
@@ -43,12 +48,19 @@ function FileTabs({
       )}
       {...props}
     >
-      {leadingInset > 0 ? <div aria-hidden className="shrink-0" style={{ width: leadingInset }} /> : null}
+      {leadingInset > 0 ? <div aria-hidden data-slot="file-tabs-inset" className="shrink-0" style={{ width: leadingInset }} /> : null}
+      {/* Right after the inset on the Mac, 8px in elsewhere: where an open side panel has the same button.
+          Gone when it renders nothing (the reopen button while the panel is open). */}
+      {leading ? (
+        <div data-slot="file-tabs-leading" className={cn("flex shrink-0 items-center pr-1.5 empty:hidden", leadingInset > 0 ? "" : "pl-2")}>
+          {leading}
+        </div>
+      ) : null}
       {/* Tabs scroll sideways when they don't fit; the actions never shrink. */}
       <div
         role="tablist"
         aria-orientation="horizontal"
-        className="no-scrollbar flex min-w-0 items-end gap-0.5 overflow-x-auto pt-1.5 pl-2"
+        className="no-scrollbar flex min-w-0 items-end overflow-x-auto pt-1.5"
         onKeyDown={(event) => {
           const moved = moveRovingFocus(event.currentTarget, "[role=tab]", event.nativeEvent, {
             orientation: "horizontal",

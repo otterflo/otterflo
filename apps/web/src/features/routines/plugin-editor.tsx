@@ -446,7 +446,7 @@ function ConditionLine({
         <div className="flex h-7 min-w-0 flex-1 items-center gap-1 overflow-hidden rounded-md border border-border bg-background px-1 focus-within:border-border-focus">
           {condition.values.map((value) =>
             domain ? (
-              <span key={value} className="flex h-5 shrink-0 items-center gap-1 px-1 font-mono text-xs text-foreground">
+              <span key={value} className="flex h-5 shrink-0 items-center gap-1 px-1 text-xs text-foreground">
                 {value}
                 <button type="button" aria-label={`Remove ${value}`} onClick={() => onChange({ ...condition, values: condition.values.filter((item) => item !== value) })} className="text-muted-foreground hover:text-foreground">
                   <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-2.5" />
@@ -469,7 +469,7 @@ function ConditionLine({
             onBlur={commit}
             spellCheck={false}
             placeholder={condition.values.length ? "" : domain ? "acme.example" : spec.values === "people" ? "riley@acme.example" : "pricing, quote"}
-            className={cn("h-5 min-w-16 flex-1 bg-transparent px-1 text-xs text-foreground outline-none placeholder:text-muted-foreground/70", domain && "font-mono")}
+            className="h-5 min-w-16 flex-1 bg-transparent px-1 text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
           />
         </div>
       ) : (

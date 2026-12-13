@@ -37,7 +37,7 @@ describe("renaming", () => {
   });
 
   it("leaves team folders to Settings", () => {
-    expect(checkRename(loaded(), "m", "Growth")).toBe("Rename team folders in Settings, under Teams.");
+    expect(checkRename(loaded(), "m", "Growth")).toBe("Rename team folders in Settings, under Team Folders.");
   });
 });
 

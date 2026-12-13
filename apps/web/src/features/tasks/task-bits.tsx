@@ -11,11 +11,12 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { WindowControlsSlot, windowDragRegion, useLeadingPadding } from "@/shell/window-chrome";
+import { LeadingPanelToggle } from "@/shell/side-panel-header";
 
 /*
  * Small pieces the task screens share: the page header and its breadcrumb, people's marks, the
- * agents' sparkle, team squares, the board icon and the teams the person can work in. Agents' real
+ * agents' otter, team symbols, the board icon and the teams the person can work in. Agents' real
  * logos are lib/agents' AgentLogo.
  */
 
@@ -36,7 +37,7 @@ export function useTaskTeams(): { teams: TaskTeam[]; byId: ReadonlyMap<string, T
   }, [data, isPending, workspace.role]);
 }
 
-/** A team's square: its color as a gradient with the icon the team has (`icon`). */
+/** The same standalone mark as the team folder in Home. */
 export function TaskTeamSquare({
   team,
   size = 16,
@@ -51,8 +52,10 @@ export function TaskTeamSquare({
 
 /** The page header (W13–W20): 40 high, as every pane's top row, breadcrumb or title at the left, actions at the right. It moves the window in the Otterflo app. */
 export function PageHeader({ children, actions, className }: { children: ReactNode; actions?: ReactNode; className?: string }) {
+  const paddingLeft = useLeadingPadding(16);
   return (
-    <header {...windowDragRegion()} className={cn("flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4", className)}>
+    <header {...windowDragRegion()} className={cn("@container/task-bar flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3", className)} style={{ paddingLeft }}>
+      <LeadingPanelToggle />
       <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
       {actions}
       <WindowControlsSlot />
@@ -110,7 +113,7 @@ export function PersonMark({ name, size = 16, className }: { name: string; size?
   );
 }
 
-/** An agent's sparkle tile, as on cards and in activity (never a robot). */
+/** An agent's otter tile, as on cards and in activity. */
 export { AgentTile };
 
 /** The board view's icon (W13): two lanes, one fuller than the other. */

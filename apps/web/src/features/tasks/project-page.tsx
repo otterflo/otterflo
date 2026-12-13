@@ -18,7 +18,7 @@ import {
 import { Input } from "@otterflo/ui/components/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { ProjectProgress } from "@otterflo/ui/components/project-header";
-import { PropertyPill, TaskAssigneePill, TaskDuePill } from "@otterflo/ui/components/property-pill";
+import { PropertyPill } from "@otterflo/ui/components/property-pill";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
@@ -83,7 +83,7 @@ export function ProjectPage() {
       <EmptyState
         icon={<ProjectIcon className="size-[18px]" />}
         title="This project isn't here"
-        note={projects.isError ? errorMessage(projects.error) : "It may have moved to another teamspace, or you aren't in its teamspace."}
+        note={projects.isError ? errorMessage(projects.error) : "It may have moved to a different team folder, or you may have lost access."}
       />
     );
   }
@@ -138,9 +138,9 @@ function ProjectView({ project }: { project: Project }) {
 
   // Overview, Tasks and Files; on Overview, project.md's controls at the right (FilePage's bar).
   const tabsRow = (controls: ReactNode) => (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border pt-3 pr-3 pl-6">
-      <Tabs value={tab} onValueChange={(value) => setTab(value as ProjectTab)} className="min-w-0 flex-1">
-        <TabsList variant="line" className="h-9 border-b-0 group-data-horizontal/tabs:h-9 group-data-horizontal/tabs:border-b-0">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 pt-3 @lg/project:px-6">
+      <Tabs value={tab} onValueChange={(value) => setTab(value as ProjectTab)} className="min-w-0 flex-1 basis-60">
+        <TabsList variant="line" className="h-9 gap-4 border-b-0 group-data-horizontal/tabs:h-9 group-data-horizontal/tabs:border-b-0 @lg/project:gap-6">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="tasks">
             Tasks {tasks.data ? <span className="text-xs font-normal text-muted-foreground">{taskCount}</span> : null}
@@ -155,12 +155,12 @@ function ProjectView({ project }: { project: Project }) {
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container/project flex min-h-0 min-w-0 flex-1 flex-col">
       <PageHeader
         actions={
           <>
             {people.length > 0 ? (
-              <div className="flex items-center gap-1 pr-1" aria-label="People on this project">
+              <div className="flex items-center gap-1 pr-1 @max-md/task-bar:sr-only" aria-label="People on this project">
                 {people.slice(0, 3).map((name) => (
                   <Tooltip key={name}>
                     <TooltipTrigger render={<span />}>
@@ -227,21 +227,42 @@ function ProjectView({ project }: { project: Project }) {
         />
       </PageHeader>
 
-      <div className={cn("flex shrink-0 flex-col gap-3 px-6 pt-5", PAGE_HEADER_GROUP)}>
-        <div className="flex flex-col gap-1">
-          <PageHeaderIcon nodeId={project.nodeId} icon={project.icon} canEdit={canEdit} />
-          {/* The project's name is its folder's: a new name renames the folder. */}
-          <TitleInput
-            title={project.name}
-            label="Project name"
-            maxLength={100}
-            disabled={!canEdit || update.isPending}
-            onSave={(name) => update.mutate({ projectId: project.id, input: { name } })}
-            className="text-xl leading-7 font-semibold tracking-[-0.01em]"
-          />
-          {/* Overview edits project.md, its first paragraph too. */}
-          {blurb && tab !== "overview" ? <p className="text-sm text-muted-foreground">{blurb}</p> : null}
+      <div className={cn("flex shrink-0 flex-col gap-4 px-4 pt-5 @lg/project:px-6 @lg/project:pt-6", PAGE_HEADER_GROUP)}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
+            <PageHeaderIcon
+              folder
+              iconOnly
+              nodeId={project.nodeId ?? folder?.id}
+              icon={project.icon}
+              canEdit={canEdit}
+              fallback={<ProjectIcon className="size-7" />}
+            />
+            {/* The project's name is its folder's: a new name renames the folder. */}
+            <TitleInput
+              title={project.name}
+              label="Project name"
+              maxLength={100}
+              disabled={!canEdit || update.isPending}
+              onSave={(name) => update.mutate({ projectId: project.id, input: { name } })}
+              className="truncate text-[24px] leading-9 font-semibold tracking-[-0.035em] focus:text-clip @lg/project:text-[28px]"
+            />
+          </div>
+          {project.status ? (
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span
+                aria-hidden
+                className={cn(
+                  "size-1.5 rounded-full",
+                  project.status === "completed" ? "bg-success" : project.status === "in_progress" ? "bg-primary" : "bg-muted-foreground",
+                )}
+              />
+              {projectStatusLabels[project.status]}
+            </span>
+          ) : null}
         </div>
+        {/* Overview edits project.md, its first paragraph too. */}
+        {blurb && tab !== "overview" ? <p className="line-clamp-2 text-sm leading-6 text-muted-foreground">{blurb}</p> : null}
         {project.error ? (
           <ProjectProblemBanner
             project={project}
@@ -249,16 +270,11 @@ function ProjectView({ project }: { project: Project }) {
             onOpenFile={projectFile ? () => openInFiles(projectFile.id) : undefined}
           />
         ) : null}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <LeadMenu project={project} onPick={(lead) => update.mutate({ projectId: project.id, input: { lead } })} />
           <TargetMenu project={project} onPick={(targetDate) => update.mutate({ projectId: project.id, input: { targetDate } })} />
-          <ProjectProgress
-            className="pl-3 [&_[role=progressbar]]:w-[200px]"
-            done={project.progress.done}
-            total={project.progress.total}
-            inProgress={inProgress}
-          />
         </div>
+        <ProjectProgress done={project.progress.done} total={project.progress.total} inProgress={inProgress} />
       </div>
 
       {tab !== "overview" ? tabsRow(null) : null}
@@ -295,11 +311,10 @@ function ProjectView({ project }: { project: Project }) {
           )}
         </div>
       ) : (
-        // project.md in Home's editor: the tabs are its bar, with its save state and Markdown switch.
+        // project.md in Home's editor: the tabs are its bar, with the file bar's slots at the right (who's here, Saved, Page | Markdown, Ask, ···).
         <FilePage
           nodeId={projectFile?.id}
           bar={tabsRow}
-          iconButton={false}
           missing={<p className="px-6 pt-5 text-sm text-muted-foreground">There's no project.md in {project.path}.</p>}
         />
       )}
@@ -316,9 +331,16 @@ function LeadMenu({ project, onPick }: { project: Project; onPick: (lead: string
       <DropdownMenuTrigger
         render={
           project.lead ? (
-            <TaskAssigneePill assignee={{ type: "user", id: project.lead.id, name: project.lead.name }} aria-label={`Lead: ${project.lead.name}`} />
+            <PropertyPill
+              className="max-w-full border-transparent bg-transparent px-1 font-normal"
+              aria-label={`Lead: ${project.lead.name}`}
+            >
+              <span className="text-xs text-muted-foreground">Lead</span>
+              <PersonMark name={project.lead.name} size={20} />
+              <span className="truncate">{project.lead.name}</span>
+            </PropertyPill>
           ) : (
-            <PropertyPill tone="empty" icon={<HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden />}>
+            <PropertyPill className="border-transparent bg-transparent px-1" tone="empty" icon={<HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden />}>
               Lead
             </PropertyPill>
           )
@@ -350,9 +372,16 @@ function TargetMenu({ project, onPick }: { project: Project; onPick: (date: stri
       <PopoverTrigger
         render={
           project.targetDate ? (
-            <TaskDuePill due={formatDay(project.targetDate)} aria-label={`Target ${formatDay(project.targetDate)}`} />
+            <PropertyPill
+              className="border-transparent bg-transparent px-1 font-normal"
+              aria-label={`Target ${formatDay(project.targetDate)}`}
+            >
+              <span className="text-xs text-muted-foreground">Target</span>
+              <HugeiconsIcon icon={Calendar03Icon} strokeWidth={1.75} aria-hidden className="text-muted-foreground" />
+              {formatDay(project.targetDate)}
+            </PropertyPill>
           ) : (
-            <PropertyPill tone="empty" icon={<HugeiconsIcon icon={Calendar03Icon} strokeWidth={1.75} aria-hidden />}>
+            <PropertyPill className="border-transparent bg-transparent px-1" tone="empty" icon={<HugeiconsIcon icon={Calendar03Icon} strokeWidth={1.75} aria-hidden />}>
               Target date
             </PropertyPill>
           )

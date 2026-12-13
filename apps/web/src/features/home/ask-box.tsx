@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { Add01Icon, ArrowDown01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { FileIcon } from "@/features/files/file-icon";
 
 /*
  * The ask box (3QSS-0, 3SGX-0): 840 wide, what the person wants done, in a scope: the whole
- * workspace ("All of Acme Studio") or a teamspace (its square and name, and what its agents can
+ * workspace ("All of Acme Studio") or a team folder (its icon and name, and what its agents can
  * use). ↵ sends, ⇧↵ makes a new line; + attaches files. Sending starts a chat (./use-ask.ts).
  */
 
@@ -56,7 +56,6 @@ export function AskBox({
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     if (focusKey === null || focusKey === undefined) return;
@@ -67,28 +66,23 @@ export function AskBox({
   }, [focusKey]);
 
   const canSend = value.trim().length > 0 && !sending;
+  const canPick = scopes !== undefined && scopes.length > 0 && onScope !== undefined;
   const chip = (
-    <span className="flex h-7 items-center gap-1.5 rounded-md bg-muted px-2.5 text-[13px] leading-[18px] font-medium text-foreground">
+    <span className="flex h-7 min-w-0 items-center gap-1.5 rounded-md bg-muted px-2 text-xs font-medium text-foreground">
       {scope.mark}
       <span className="max-w-[240px] truncate">{scope.label}</span>
+      {canPick ? <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /> : null}
     </span>
   );
 
   return (
-    <div
-      className={cn(
-        "flex w-full max-w-[840px] flex-col gap-6 rounded-[20px] border bg-background pt-5 pr-4 pb-4 pl-6 shadow-[0_1px_2px_rgb(11_27_63/0.04),0_4px_16px_rgb(11_27_63/0.05)] transition-colors",
-        focused ? "border-border-focus" : "border-border",
-      )}
-    >
+    <div className="flex w-full max-w-[840px] flex-col gap-4 rounded-2xl border border-border bg-background p-3 transition-colors focus-within:border-border-focus">
       <Textarea
         ref={field}
         aria-label={placeholder}
         value={value}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
@@ -96,15 +90,16 @@ export function AskBox({
           }
         }}
         rows={2}
-        className="max-h-[240px] min-h-14 resize-none rounded-none border-none bg-transparent p-0 text-[18px] leading-7 shadow-none focus-visible:border-none dark:bg-transparent"
+        className="max-h-[240px] min-h-14 rounded-none border-0 bg-transparent p-1 text-md leading-[26px]"
       />
       {files && files.length > 0 ? (
-        <ul aria-label="Attached files" className="-mt-3 flex flex-wrap gap-1.5">
+        <ul aria-label="Attached files" className="flex flex-wrap gap-1.5">
           {files.map((file) => (
-            <li key={file.id} className="flex h-6 items-center gap-1 rounded-md border border-border pr-1 pl-2 text-xs text-foreground">
+            <li key={file.id} className="flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border pr-1 pl-2 text-xs text-foreground">
+              <FileIcon name={file.name} className="size-4 shrink-0" />
               <span className="max-w-[200px] truncate">{file.name}</span>
               {onRemoveFile ? (
-                <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(file.id)} className="flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground">
+                <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(file.id)} className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground">
                   <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
                 </button>
               ) : null}
@@ -116,7 +111,7 @@ export function AskBox({
         {onAttach ? (
           <>
             <Tooltip>
-              <TooltipTrigger render={<Button type="button" variant="outline" size="icon" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
+              <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-lg" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
                 <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />
               </TooltipTrigger>
               <TooltipContent>Attach files</TooltipContent>
@@ -134,9 +129,9 @@ export function AskBox({
             />
           </>
         ) : null}
-        {scopes && scopes.length > 0 && onScope ? (
+        {canPick ? (
           <DropdownMenu>
-            <DropdownMenuTrigger render={<button type="button" aria-label={`Ask in ${scope.label}`} className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>{chip}</DropdownMenuTrigger>
+            <DropdownMenuTrigger render={<button type="button" aria-label={`Ask in ${scope.label}`} className="min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring hover:[&>span]:bg-accent" />}>{chip}</DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-60">
               <DropdownMenuGroup>
                 <DropdownMenuLabel>Ask in</DropdownMenuLabel>
@@ -155,7 +150,7 @@ export function AskBox({
         )}
         {canUse ? <span className="min-w-0 truncate text-xs text-muted-foreground">{canUse}</span> : null}
         <span className="flex-1" />
-        <Button type="button" size="icon" aria-label="Send" disabled={!canSend} loading={sending} onClick={onSubmit} className="size-8 rounded-full">
+        <Button type="button" size="icon-lg" aria-label="Send" disabled={!canSend} loading={sending} onClick={onSubmit} className="rounded-full">
           <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} />
         </Button>
       </div>

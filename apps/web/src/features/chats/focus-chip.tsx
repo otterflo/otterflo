@@ -20,7 +20,7 @@ import { chipClass } from "./where-chip";
 /*
  * The composer's Focus chip, above the message box (contracts/product-api.md, "A chat's focus"):
  * the teamspace or project a chat works within, or the whole workspace, in the ask box's words
- * ("All of Acme Studio"). A teamspace shows its square, a project the project folder's glyph, as
+ * ("All of Acme Studio"). A team folder shows its icon, a project the project folder's glyph, as
  * the drive draws them. The menu searches; then the whole workspace, the teamspaces the person is
  * in, and the projects they can open (by teamspace when there are several); then "New project"
  * (the usual dialog) and "Manage projects" (the projects page). ./focus-api.ts has the calls.
@@ -46,7 +46,7 @@ export function focusGroups(options: FocusOptions, teams: readonly Pick<Team, "i
   const matches = (option: ChatFocus) => words.every((word) => `${option.name} ${option.path}`.toLowerCase().includes(word));
   const groups: FocusGroup[] = [];
   const shownTeams = options.teams.filter(matches);
-  if (shownTeams.length) groups.push({ key: "teams", heading: "Teamspaces", options: shownTeams });
+  if (shownTeams.length) groups.push({ key: "teams", heading: "Team Folders", options: shownTeams });
   const shownProjects = options.projects.filter(matches);
   const teamIds = [...new Set(shownProjects.map((option) => option.teamId ?? ""))];
   if (teamIds.length <= 1) {
@@ -77,7 +77,7 @@ export function useFocusOptions(workspaceId: string, enabled: boolean) {
   };
 }
 
-/** A focus's mark: the teamspace's square, or the project folder's glyph. */
+/** A focus's mark: the team folder's icon, or the project folder's glyph. */
 function FocusMark({ focus, teams }: { focus: ChatFocus; teams: readonly Team[] }) {
   if (focus.kind === "team") {
     return <TeamFolderSquare team={teams.find((each) => each.id === focus.teamId) ?? null} size={14} />;
@@ -130,14 +130,15 @@ export function FocusChip({
         setOpen(next);
       }}
     >
-      <PopoverTrigger disabled={disabled || !choice.canChange} aria-label={`Focus: ${current?.name ?? whole}`} className={chipClass}>
+      <PopoverTrigger disabled={disabled || !choice.canChange} aria-label={`Working in ${current?.name ?? whole}`} className={chipClass}>
+        {current && <span className="hidden shrink-0 @min-[400px]/composer:inline">Working in</span>}
         {current ? <FocusMark focus={current} teams={teams} /> : <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={16} className="size-3.5" />}
         <span className="truncate">{current?.name ?? whole}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
       </PopoverTrigger>
       <PopoverContent side="top" align="start" initialFocus={input} finalFocus={returnFocus} className="w-80 overflow-hidden p-0">
         <Command resetKey={query} className="max-h-[min(28rem,var(--available-height))]">
-          <CommandInput ref={input} aria-label="Search teamspaces and projects" placeholder="Search teamspaces and projects" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <CommandInput ref={input} aria-label="Search team folders and projects" placeholder="Search team folders and projects" value={query} onChange={(event) => setQuery(event.target.value)} />
           <CommandList aria-label="Focus">
             {/* The teamspaces and projects scroll on their own, so New project and Manage projects stay in view. */}
             <div className="max-h-72 overflow-y-auto">

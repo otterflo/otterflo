@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { ComponentProps, ReactNode } from "react";
 import { Badge } from "@otterflo/ui/components/badge";
 import { TaskAssigneeMark } from "@otterflo/ui/components/task-card";
+import { TaskListLanes, taskRowClassName } from "@otterflo/ui/components/task-list";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { Alert02Icon, File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -158,7 +159,7 @@ export function NeedsFixingColumn({ count, children }: { count: number; children
     >
       <div className="flex h-8 shrink-0 items-center gap-1.5 pl-1.5">
         <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5 text-warning" />
-        <span className="text-sm font-semibold whitespace-nowrap text-foreground">Needs fixing</span>
+        <span className="text-sm font-medium whitespace-nowrap text-foreground">Needs fixing</span>
         <span className="text-sm text-muted-foreground tabular-nums">{count}</span>
       </div>
       {children}
@@ -169,10 +170,10 @@ export function NeedsFixingColumn({ count, children }: { count: number; children
 /** W72b: the "Needs fixing" group header, first in the list. */
 export function NeedsFixingGroupHeader({ count }: { count: number }) {
   return (
-    <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-sidebar pr-3 pl-4">
+    <div className="flex h-9 shrink-0 items-center gap-2 rounded-md bg-sidebar px-3">
       <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5 text-warning" />
-      <span className="text-sm font-semibold whitespace-nowrap text-foreground">Needs fixing</span>
-      <span className="min-w-0 flex-1 text-sm text-muted-foreground tabular-nums">{count}</span>
+      <span className="text-sm font-medium whitespace-nowrap text-foreground">Needs fixing</span>
+      <span className="min-w-0 flex-1 text-xs text-muted-foreground tabular-nums">{count}</span>
     </div>
   );
 }
@@ -192,45 +193,34 @@ export function ProblemListRow({
   place?: ReactNode;
 }) {
   const unplaced = !task.id || !task.status;
-  const assignee = assigneeOf(task);
+  const title = unplaced ? unplacedTitle(task) : task.title;
   return (
-    <ProblemLink
-      task={task}
-      role="listitem"
-      className="group/task-row flex h-[34px] shrink-0 items-center gap-2.5 border-b border-border px-4 text-left transition-colors outline-none hover:bg-accent focus-visible:bg-accent"
-    >
-      <span className="flex w-4 shrink-0 justify-center">
-        {task.status && task.id ? (
-          <TaskStatusIcon status={task.status} label className="size-3.5" />
-        ) : (
-          <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} aria-hidden className="size-3.5 text-muted-foreground" />
-        )}
-      </span>
-      <span className="w-[52px] shrink-0 truncate text-xs text-muted-foreground">{task.id ?? "—"}</span>
-      <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="truncate text-sm font-medium text-foreground">{unplaced ? unplacedTitle(task) : task.title}</span>
+    <ProblemLink task={task} role="listitem" className={taskRowClassName}>
+      <TaskListLanes
+        status={
+          task.status && task.id ? (
+            <TaskStatusIcon status={task.status} label />
+          ) : (
+            <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
+          )
+        }
+        taskId={task.id ?? "—"}
+        place={place}
+        priority={task.priority ?? undefined}
+        due={unplaced ? timeAgo(task.updatedAt, now) : formatDay(task.due, now)}
+        assignee={assigneeOf(task)}
+      >
+        <span title={title} className="truncate text-sm font-medium text-foreground">{title}</span>
         <NeedsFixingChip className="self-center" />
-        {unplaced ? <span className="truncate text-xs text-muted-foreground">{missingLabel(task)}</span> : null}
+        {unplaced ? <span className="truncate">{missingLabel(task)}</span> : null}
         {!unplaced
           ? task.labels.map((label) => (
-              <Badge key={label} variant="outline" className="bg-background">
-                {label}
+              <Badge key={label} variant="outline" className="max-w-full bg-background">
+                <span className="truncate">{label}</span>
               </Badge>
             ))
           : null}
-      </span>
-      <span className="flex w-[132px] shrink-0 items-center gap-1.5">{place}</span>
-      <span className="flex size-3.5 shrink-0" />
-      <span className="flex w-16 shrink-0 items-center justify-end text-xs whitespace-nowrap text-muted-foreground">
-        {unplaced ? timeAgo(task.updatedAt, now) : formatDay(task.due, now)}
-      </span>
-      <span className="flex size-5 shrink-0 items-center justify-center">
-        {assignee ? (
-          <TaskAssigneeMark assignee={assignee} />
-        ) : (
-          <span aria-label="No assignee" className="size-5 rounded-full border border-dashed border-border-focus" />
-        )}
-      </span>
+      </TaskListLanes>
     </ProblemLink>
   );
 }

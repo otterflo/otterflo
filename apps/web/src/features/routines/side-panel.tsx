@@ -4,6 +4,9 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components
 import { Folder01Icon, FolderOpenIcon, HugeiconsIcon, PauseCircleIcon, RepeatIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
+import { useTreeState } from "@/lib/storage/workspace-storage";
+import { nodeAtPath } from "@/lib/tree/tree-state";
+import { ItemIcon } from "@/features/icons";
 import { useTaskTeams } from "@/features/tasks/task-bits";
 import { ProjectIcon } from "@/features/tasks/work-icons";
 import { ActivitySidePanel, MetaCount, NewRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
@@ -44,11 +47,11 @@ export function RoutinesSidePanel() {
         <>
           <DropdownMenuItem onClick={() => setOpen(expandableKeys(nodes))}>
             <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
-            Expand all teamspaces
+            Expand all team folders
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setOpen([])}>
             <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
-            Collapse all teamspaces
+            Collapse all team folders
           </DropdownMenuItem>
           {sectionItems}
           <DropdownMenuSeparator />
@@ -88,6 +91,7 @@ function routineRow(routine: Routine, location: RoutinesLocation, open: () => vo
 }
 
 function useTeamspaceNodes(): PanelNode[] {
+  const tree = useTreeState();
   const navigate = useNavigate();
   const location = useRoutinesLocation();
   const routines = useRoutines();
@@ -100,7 +104,7 @@ function useTeamspaceNodes(): PanelNode[] {
         project: ({ project, items }) => ({
           key: projectKey(project.id),
           label: project.name,
-          icon: <ProjectIcon />,
+          icon: <ItemIcon nodeId={nodeAtPath(tree, project.path)?.id} fallback={<ProjectIcon />} />,
           meta: <MetaCount value={items.length} />,
           children: items.map((routine) => routineRow(routine, location, () => void navigate(at.routine(routine)))),
         }),
@@ -108,7 +112,7 @@ function useTeamspaceNodes(): PanelNode[] {
         teamOpen: (team) => () => void navigate(at.teamRoutines(team)),
         teamSelected: (team) => location.view === "team" && location.teamId === team.id,
       }),
-    [groups, location, routines.isSuccess],
+    [groups, location, routines.isSuccess, tree],
   );
 }
 
@@ -118,7 +122,7 @@ function TeamspacesRows() {
   const nodes = useTeamspaceNodes();
   const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
   const [open, toggle] = usePanelOpen("routines", workspace.id, defaults);
-  return <PanelTree label="Teamspaces" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
+  return <PanelTree label="Team Folders" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
 }
 
 /** Your routines and Paused, each with how many: the lists the Routines page shows. */
@@ -176,7 +180,7 @@ const ROUTINES_SECTIONS: readonly SidePanelSection[] = [
   },
   {
     id: "teamspaces",
-    label: "Teamspaces",
+    label: "Team Folders",
     Body: TeamspacesRows,
     useLatest: () => (useRoutines().data ?? []).reduce<number | null>((latest, routine) => Math.max(latest ?? 0, Date.parse(routine.updatedAt) || 0), null),
   },

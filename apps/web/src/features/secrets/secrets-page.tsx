@@ -222,7 +222,7 @@ export function SecretRow({
       <span role="cell" className="flex min-w-0 flex-1 items-center gap-3">
         <SecretTile name={secret.name} />
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate font-mono text-sm font-medium text-foreground">{secret.name}</span>
+          <span className="truncate text-sm font-medium text-foreground">{secret.name}</span>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span aria-label="Value hidden" className="shrink-0 tracking-[0.1em]">
               ••••••••

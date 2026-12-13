@@ -31,7 +31,6 @@ import {
   InformationCircleIcon,
   MoreHorizontalIcon,
   ShieldCheckIcon,
-  GridTableIcon,
   Layers01Icon,
   Search01Icon,
   UserIcon,
@@ -74,7 +73,7 @@ import {
   withDraft,
   type RulesDraft,
 } from "./rules";
-import { Chip, CopyButton, LEVEL_LABELS, LevelIcon, MaskedIcon } from "./source-bits";
+import { Chip, CopyButton, LEVEL_LABELS, LevelIcon, MaskedIcon, RelationIcon } from "./source-bits";
 import type { MaskingSearch } from "./search";
 import { findTable } from "./table-query";
 import { queryErrorText } from "./errors";
@@ -319,7 +318,7 @@ function TableHeading({ table }: { table: RulesTable }) {
     .join(" · ");
   return (
     <div className="flex items-center gap-2">
-      <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} aria-hidden className="size-4 text-foreground" />
+      <RelationIcon kind={table.kind} />
       <h2 className="text-md font-semibold">{table.name}</h2>
       <span className="text-xs text-muted-foreground">{meta}</span>
       <span className="flex-1" />
@@ -425,7 +424,7 @@ function RulesGrid({
                     <DropdownMenuItem disabled={index === rules.audiences.length - 1} onClick={() => saveOrder(moveAudience(rules.audiences, audience.id, 1))}>
                       Move down: less open
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onEdit(audience)}>Edit name and teamspaces</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onEdit(audience)}>Edit name and team folders</DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem variant="destructive" onClick={() => setRemoving(audience)}>
                       Remove audience

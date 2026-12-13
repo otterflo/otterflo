@@ -29,8 +29,9 @@ import {
 import type { ChatAccess } from "./api";
 import { clockTime, isToday } from "./format";
 import { noAccessView } from "./no-access-view";
-import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { useLeadingInset, WindowControlsSlot, windowDragRegion, useLeadingPadding } from "@/shell/window-chrome";
 import { FileTabs } from "@otterflo/ui/components/file-tabs";
+import { LeadingPanelToggle } from "@/shell/side-panel-header";
 
 /*
  * A chat the person can't open (W35), and asking for access to it (W46): whose chat it is, a
@@ -42,16 +43,18 @@ import { FileTabs } from "@otterflo/ui/components/file-tabs";
 /** The header over a chat the person can't open. */
 export function NoAccessHeader({ notFound, tabs }: { notFound: boolean; tabs?: ReactNode }) {
   const inset = useLeadingInset();
+  const leadingPadding = useLeadingPadding(16);
   // Beside the files the open chats' tabs stay, so the others are a click away.
   if (tabs) {
     return (
-      <FileTabs {...windowDragRegion()} leadingInset={inset} actions={<WindowControlsSlot />}>
+      <FileTabs {...windowDragRegion()} leadingInset={inset} leading={<LeadingPanelToggle />} actions={<WindowControlsSlot />}>
         {tabs}
       </FileTabs>
     );
   }
   return (
-    <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
+    <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5" style={{ paddingLeft: leadingPadding }}>
+      <LeadingPanelToggle />
       <HugeiconsIcon icon={notFound ? MessageMultiple01Icon : LockKeyIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <h2 className="truncate text-sm font-medium text-muted-foreground">{notFound ? "A chat that isn't here" : "A chat you can't open"}</h2>
       <span className="flex-1" />

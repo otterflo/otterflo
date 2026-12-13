@@ -84,7 +84,7 @@ describe("a run's summary", () => {
 
   it("draws the inline Markdown it uses and keeps its lines and everything else as written", () => {
     expect(render("**Done.** Fixed *two* typos, ~~three~~, in `README.md`.")).toBe(
-      '<strong class="font-semibold">Done.</strong> Fixed <em>two</em> typos, <del>three</del>, in <code class="rounded-[4px] border border-border bg-muted px-1 py-px font-mono text-[0.92em]">README.md</code>.',
+      '<strong class="font-semibold">Done.</strong> Fixed <em>two</em> typos, <del>three</del>, in <code class="rounded-[4px] border border-border bg-muted px-1 py-px text-[0.92em]">README.md</code>.',
     );
     expect(render("Done:\n- Drafted the email\nNot saved: /Marketing/q4_plan.md (too large)")).toBe(
       "Done:\n- Drafted the email\nNot saved: /Marketing/q4_plan.md (too large)",

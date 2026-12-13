@@ -2,9 +2,10 @@ import { Extension, type Editor } from "@tiptap/core";
 import { isChangeOrigin } from "@tiptap/extension-collaboration";
 import type { Transaction } from "@tiptap/pm/state";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { HugeiconsIcon, PropertyViewIcon } from "@otterflo/ui/lib/icons";
+import { prefersReducedMotion } from "@otterflo/ui/lib/halftone-sea";
 import { cn } from "@otterflo/ui/lib/utils";
 import { childrenOf, listFiles, nodeAtPath, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -18,8 +19,7 @@ import { displayName, fileRole } from "../../display-name";
 import { fileKind } from "../../file-kinds";
 import { useFileActions } from "../../use-file-actions";
 import type { FileBodyProps } from "../file-body";
-import { AgentChangePill } from "./agent-change-pill";
-import { AgentReview, reviewDecorations, reviewKey, reviewMarks } from "./agent-review";
+import { AgentReview, clampPassage, reviewDecorations, reviewKey, reviewMarks, reviewPassages, stepPassage } from "./agent-review";
 import { BlockHandle } from "./block-handle";
 import { createPageKit, pageExtensions } from "./extensions";
 import { createPageMarked, PageSync } from "./markdown-model";
@@ -27,6 +27,7 @@ import { MentionMenu, MentionMenuList, mentionExtension } from "./mention-menu";
 import { CodeBlockView, ImageView, RawBlockView, RawInlineView } from "./node-views";
 import { PageContext, type PageContextValue } from "./page-context";
 import { resolvePath } from "./paths";
+import { ChangeRow, ReviewLayer } from "./review-layer";
 import { LinkRequest, prepareLink, SelectionToolbar } from "./selection-toolbar";
 import { SlashMenu, SlashMenuList, slashExtension } from "./slash-menu";
 import { ActiveCell, TableControls } from "./table-controls";
@@ -45,16 +46,17 @@ import "./page.css";
 let sharedKit: ReturnType<typeof createPageKit> | null = null;
 
 /**
- * The page's column: 720 of text with room for the block handle and the agent sparkle in the left
+ * The page's column: 720 of text with room for the block handle and the agent mark in the left
  * margin. A pane narrower than 720 (the 500 file panel beside a chat) keeps 32 at the left and 24
  * at the right, so the text has the room; the handle shows only its ⋮⋮ there (block-handle.tsx).
  * The scroll area is the container (`@container/page`).
  */
 export const PAGE_SURFACE = "relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-6 pl-8 @min-[720px]/page:pr-16 @min-[720px]/page:pl-18";
+
 const pageKit = () => (sharedKit ??= createPageKit());
 
 export interface PageEditorProps extends FileBodyProps {
-  /** Shows the raw Markdown (the "Markdown" switch). */
+  /** Shows the raw Markdown (Markdown in the bar's Page | Markdown switch). */
   onOpenSource: () => void;
   /** Something follows the page in its column (a task's activity): less room after its last block. */
   followed?: boolean;
@@ -102,8 +104,10 @@ function PageEditorView({
   const filePath = pathOf(tree, node.id) ?? node.path;
   const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText });
-  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText };
+  // The review's Keep, for ⌘↵ with the caret in the text.
+  const keepNow = review?.mine && reviewing && reviewControls && !reviewControls.keeping && !reviewControls.rewinding ? reviewControls.keep : null;
+  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText, keepNow });
+  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText, keepNow };
 
   const [sync] = useState(() => new PageSync(pageKit(), value));
   // The room this editor was made for (it never changes for one editor: see PageEditor).
@@ -175,6 +179,22 @@ function PageEditorView({
         slashExtension(menus.slash),
         mentionExtension(menus.mention),
         AgentReview,
+        // While an agent's changes wait, ⌘↵ keeps them, the caret in the text or not (⇧↵ still
+        // breaks the line). ⌘⌫ stays the text's: Rewind's key works outside it.
+        Extension.create({
+          name: "pageReviewKeys",
+          priority: 1000,
+          addKeyboardShortcuts() {
+            return {
+              "Mod-Enter": () => {
+                const keep = latest.current.keepNow;
+                if (!keep) return false;
+                keep();
+                return true;
+              },
+            };
+          },
+        }),
         ActiveCell,
         Extension.create({
           name: "pageKeys",
@@ -273,15 +293,51 @@ function PageEditorView({
     if (editor.isEditable !== next) editor.setEditable(next, false);
   }, [editor, editable, locked]);
 
-  // An agent's changes waiting for Keep / Rewind (W66a).
+  // An agent's changes waiting for Keep / Rewind (W66a; First Light, "File + chat"): each passage
+  // on the tint, the reviewer's row under the current one (the first until they step), and
+  // anyone else's "Suggested by" line under each (review-layer.tsx).
+  const [current, setCurrent] = useState(0);
+  const currentRef = useRef(0);
+  // How many passages the page marks; null until it has looked.
+  const [passageCount, setPassageCount] = useState<number | null>(null);
+  const scrollToCurrent = useRef(false);
+  const latestReview = review?.changes.latestVersion ?? null;
+  useEffect(() => {
+    currentRef.current = 0;
+    setCurrent(0);
+  }, [latestReview]);
+  const step = useCallback(
+    (direction: 1 | -1) => {
+      const next = stepPassage(currentRef.current, direction, passageCount ?? 0);
+      currentRef.current = next;
+      scrollToCurrent.current = true;
+      setCurrent(next);
+    },
+    [passageCount],
+  );
+
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const mark = () => {
       if (editor.isDestroyed) return;
-      const marks = reviewing && review ? reviewMarks(editor.state.doc, sync.source, review.hunks) : [];
+      const shown = reviewing && review ? review : null;
+      const marks = shown ? reviewMarks(editor.state.doc, sync.source, shown.hunks) : [];
+      const passages = reviewPassages(marks);
+      const at = clampPassage(currentRef.current, passages.length);
+      const rows = shown
+        ? shown.mine
+          ? { passages: passages.slice(at, at + 1), kind: "row" as const }
+          : { passages, kind: "note" as const }
+        : null;
       editor.view.dispatch(
-        editor.state.tr.setMeta(reviewKey, reviewDecorations(editor.state.doc, marks)).setMeta("addToHistory", false),
+        editor.state.tr.setMeta(reviewKey, reviewDecorations(editor.state.doc, marks, rows)).setMeta("addToHistory", false),
       );
+      setPassageCount(shown ? passages.length : null);
+      if (scrollToCurrent.current) {
+        scrollToCurrent.current = false;
+        const first = editor.view.dom.querySelector(`[data-hunk-index="${passages[at]?.hunk ?? -1}"]`);
+        first?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      }
     };
     mark();
     if (!room) return;
@@ -297,7 +353,7 @@ function PageEditorView({
       editor.off("transaction", again);
       cancelAnimationFrame(frame);
     };
-  }, [editor, sync, review, reviewing, value, room]);
+  }, [editor, sync, review, reviewing, value, room, current]);
 
   const context = useMemo<PageContextValue>(
     () => ({ node, filePath, editable: editable && !locked, openSource: () => latest.current.onOpenSource(), saveNow: () => latest.current.onSaveNow() }),
@@ -340,6 +396,10 @@ function PageEditorView({
               </Button>
             </div>
           ) : null}
+          {/* Changes the page can't show in place (only the front matter changed): the row on top. */}
+          {review?.mine && reviewing && reviewControls && passageCount === 0 ? (
+            <ChangeRow className="-mt-1 mb-3 -ml-1" review={review} controls={reviewControls} />
+          ) : null}
           <EditorContent editor={editor} />
           {editor && canEdit ? (
             <>
@@ -347,8 +407,17 @@ function PageEditorView({
               <TableControls editor={editor} page={surface} />
             </>
           ) : null}
-          {editor && review && reviewing && reviewControls ? (
-            <AgentChangePill editor={editor} surface={surface} review={review} controls={reviewControls} />
+          {editor && review && reviewing && passageCount ? (
+            <ReviewLayer
+              surface={surface}
+              editor={editor}
+              review={review}
+              controls={reviewControls}
+              current={clampPassage(current, passageCount)}
+              count={passageCount}
+              onStep={step}
+              editable={canEdit}
+            />
           ) : null}
           {editor && room ? <LivePageLayer editor={editor} room={room} nodeId={node.id} scroller={scroller} surface={surface} /> : null}
         </div>

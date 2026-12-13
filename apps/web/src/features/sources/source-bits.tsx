@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Spinner } from "@otterflo/ui/components/spinner";
+import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
 import {
   Alert02Icon,
   Cancel01Icon,
   Copy01Icon,
-  DatabaseIcon,
   HugeiconsIcon,
   SquareLock02Icon,
   Tick02Icon,
@@ -17,27 +17,22 @@ import { cn } from "@otterflo/ui/lib/utils";
 import type { Level, SourceStatus } from "./api";
 import type { CheckRow, CheckState } from "./connect";
 import { statusLabel, statusTone } from "./connect";
+import { relationIconKind } from "./relation-icon-kind";
 
 /*
  * Small pieces the source screens share (W37 to W40): the database tile, the masked mark, the
  * read-only chip, level icons, the connection checks and a copy button.
  */
 
-const TILE = {
-  16: { box: "size-4 rounded-[4px]", icon: "size-[11px]", stroke: 2 },
-  20: { box: "size-5 rounded-[5px]", icon: "size-[13px]", stroke: 2 },
-  28: { box: "size-7 rounded-[7px]", icon: "size-[17px]", stroke: 1.75 },
-  36: { box: "size-9 rounded-[9px]", icon: "size-[22px]", stroke: 1.6 },
-} as const;
+export function DatabaseTile({ size = 16, className }: { size?: 16 | 20 | 28 | 36; className?: string }) {
+  return <WorkspaceIcon kind="connection" size={size} className={className} />;
+}
 
-/** A Postgres source: Postgres' blue with a white database mark. */
-export function DatabaseTile({ size = 16, className }: { size?: keyof typeof TILE; className?: string }) {
-  const spec = TILE[size];
-  return (
-    <span aria-hidden className={cn("inline-flex shrink-0 items-center justify-center bg-[#4169E1] text-white", spec.box, className)}>
-      <HugeiconsIcon icon={DatabaseIcon} strokeWidth={spec.stroke} className={cn("shrink-0 text-current", spec.icon)} />
-    </span>
-  );
+const RELATION_LABELS = { table: "Table", view: "View", materialized: "Materialized view", foreign: "Foreign table" };
+
+export function RelationIcon({ kind, size = 16 }: { kind?: string | null; size?: number }) {
+  const icon = relationIconKind(kind);
+  return <WorkspaceIcon kind={icon} size={size} label={kind ? RELATION_LABELS[icon] : undefined} />;
 }
 
 /** The masked mark: a pill with three dots, as values read once masked. */

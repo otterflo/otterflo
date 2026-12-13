@@ -189,7 +189,7 @@ export function CreatedBy({
 
 function PropertyRow({ icon, label, children }: { icon: IconSvgElement; label: string; children: ReactNode }) {
   return (
-    <div className="flex h-[34px] shrink-0 items-center">
+    <div className="flex min-h-9 min-w-0 shrink-0 items-center [&>[data-slot=property-pill]]:min-w-0 [&>[data-slot=property-pill]]:shrink [&>[data-slot=property-pill]]:overflow-hidden">
       <span className="flex w-28 shrink-0 items-center gap-2 text-sm text-muted-foreground">
         <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
         {label}

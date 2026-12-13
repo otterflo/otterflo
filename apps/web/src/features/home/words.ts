@@ -6,12 +6,18 @@ import { markerTitle } from "@/features/files/item-titles";
  * document is called on a card, and the plain numbers. Plain functions, so every case is tested.
  */
 
-/** "Good morning", "Good afternoon" or "Good evening", by the reader's clock. */
-export function greeting(now: Date, name: string): string {
+/** "Good morning", "Good afternoon" or "Good evening", by the reader's clock, and their first name (null without one). */
+export function greetingParts(now: Date, name: string): { lead: string; name: string | null } {
   const hour = now.getHours();
   const part = hour < 5 ? "evening" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
   const first = firstName(name ?? "").trim();
-  return first ? `Good ${part}, ${first}` : `Good ${part}`;
+  return { lead: `Good ${part}`, name: first || null };
+}
+
+/** "Good morning, Alex", or "Good morning" without a name. */
+export function greeting(now: Date, name: string): string {
+  const parts = greetingParts(now, name);
+  return parts.name ? `${parts.lead}, ${parts.name}` : parts.lead;
 }
 
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];

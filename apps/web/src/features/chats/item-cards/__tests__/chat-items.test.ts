@@ -58,15 +58,23 @@ describe("cards and chips in a chat answer", () => {
     expect(cards(render(text))).toEqual(["task", "project", "design", "file", "folder", "chat", "routine", "plugin", "plugin", "table"]);
   });
 
-  it("says what each item is: a task's status, assignee, due date and priority; a project's team and progress", () => {
+  it("says what each item is: a task's status, assignee, due date and priority; a project's overview", () => {
     const html = render(`[MKT-1](${URLS.task})\n\n[Spring launch](${URLS.project})\n\n[Social posts](${URLS.design})`);
     expect(html).toContain("Find 10 social media videos for marketing inspiration");
     expect(html).toContain("In progress · Sam Taylor · Due Dec 4 · High");
-    expect(html).toContain("Marketing · 3/7 tasks");
+    expect(html).toContain("Project overview");
     expect(html).toContain("3 artboards");
     // A plain link that opens in this tab: no new tab, no referrer games.
     expect(html).toContain(`href="/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration"`);
     expect(html).not.toMatch(/data-item-card="task"[^>]*target=/);
+  });
+
+  it("gives a project's card View tasks, its Tasks tab, and its chip its team and progress", () => {
+    const card = render(`[Spring launch](${URLS.project})`, { from: "chats" });
+    expect(card).toMatch(new RegExp(`href="/w/acme/projects/spring-launch-${compactId(PROJECT.id)}\\?tab=tasks"[^>]*>View tasks</a>`));
+    const chip = render(`It's in [Spring launch](${URLS.project}).`);
+    expect(chip).toContain("Spring launch · Marketing · 3/7 tasks");
+    expect(chip).not.toContain("View tasks");
   });
 
   it("shows another workspace's link and another site's as plain links", () => {
@@ -176,10 +184,18 @@ describe("clicks", () => {
     } as unknown as MouseEvent<HTMLAnchorElement>;
     return { event, done };
   };
-  const anchorOf = (element: ReactElement): ReactElement<{ href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }> => {
-    const rendered = (element.type as (props: unknown) => ReactElement)(element.props);
-    if (!isValidElement(rendered) || rendered.type !== "a") throw new Error("Not a link.");
-    return rendered as ReactElement<{ href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }>;
+  type Anchor = ReactElement<{ href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }>;
+  /** The item's link: the chip itself, or the card's name, whose link covers the card. */
+  const linkIn = (node: unknown): Anchor | null => {
+    if (Array.isArray(node)) return node.map(linkIn).find(Boolean) ?? null;
+    if (!isValidElement(node)) return null;
+    if (node.type === "a") return node as Anchor;
+    return linkIn((node.props as { children?: unknown }).children);
+  };
+  const anchorOf = (element: ReactElement): Anchor => {
+    const anchor = linkIn((element.type as (props: unknown) => ReactElement)(element.props));
+    if (!anchor) throw new Error("Not a link.");
+    return anchor;
   };
 
   for (const shape of [ItemCard, ItemChip]) {

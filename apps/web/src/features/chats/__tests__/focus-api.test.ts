@@ -63,7 +63,7 @@ describe("the Focus chip's options", () => {
 
   it("groups the teamspaces, then the projects by teamspace when there are several, in the teams' order", () => {
     expect(focusGroups(options, teams).map((group) => [group.heading, group.options.map((option) => option.name)])).toEqual([
-      ["Teamspaces", ["General", "Marketing", "Design"]],
+      ["Team Folders", ["General", "Marketing", "Design"]],
       ["Marketing projects", ["Acme onboarding", "Spring launch"]],
       ["Design projects", ["Website refresh"]],
     ]);
@@ -72,7 +72,7 @@ describe("the Focus chip's options", () => {
   it("finds them by name or path, with one Projects group when they share a teamspace", () => {
     expect(focusGroups(options, teams, "spring").map((group) => [group.heading, group.options.map((option) => option.id)])).toEqual([["Projects", ["n1"]]]);
     expect(focusGroups(options, teams, "marketing").map((group) => [group.heading, group.options.map((option) => option.id)])).toEqual([
-      ["Teamspaces", ["root-marketing"]],
+      ["Team Folders", ["root-marketing"]],
       ["Projects", ["n3", "n1"]],
     ]);
     expect(focusGroups(options, teams, "nothing like it")).toEqual([]);

@@ -97,7 +97,7 @@ export function WebhookSection({
         </div>
         <div className="flex items-center gap-3 border-b border-border px-3.5 py-2.5">
           <span className="w-24 shrink-0 text-xs text-muted-foreground">URL</span>
-          <code className="flex h-7 min-w-0 flex-1 items-center truncate rounded-md border border-border bg-muted/50 px-2.5 font-mono text-xs text-foreground" title={trigger.url}>
+          <code className="flex h-7 min-w-0 flex-1 items-center truncate rounded-md border border-border bg-muted/50 px-2.5 text-xs text-foreground" title={trigger.url}>
             {trigger.url}
           </code>
           <Button variant="outline" shortcut="mod+shift+u" onClick={() => void copy(trigger.url, "URL")}>
@@ -115,7 +115,7 @@ export function WebhookSection({
                   Shown once
                 </span>
               </span>
-              <code className="flex h-7 min-w-0 flex-1 items-center truncate rounded-md border border-warning/30 bg-background px-2.5 font-mono text-xs text-foreground select-all">
+              <code className="flex h-7 min-w-0 flex-1 items-center truncate rounded-md border border-warning/30 bg-background px-2.5 text-xs text-foreground select-all">
                 {secret}
               </code>
               <Button onClick={() => void copy(secret, "secret")}>
@@ -240,7 +240,7 @@ function TryIt({ url }: { url: string }) {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Set <code className="font-mono">OTTERFLO_WEBHOOK_SECRET</code> to the secret first. Requests more than five minutes old, over 256 KB or sent twice are refused.
+        Set <code>OTTERFLO_WEBHOOK_SECRET</code> to the secret first. Requests more than five minutes old, over 256 KB or sent twice are refused.
       </p>
     </section>
   );

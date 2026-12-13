@@ -10,7 +10,7 @@ import { childrenOf, getNode, nodeAtPath, type TreeNode, type TreeState } from "
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { FilePage } from "@/features/files/editor/file-page";
-import { FolderIcon } from "@/features/files/file-icon";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { NodeIcon } from "@/features/files/node-icon";
 import { useFilesState } from "@/features/files/files-store";
 import { useOpenItem } from "@/shell/use-open-item";
@@ -100,8 +100,8 @@ export function ProjectFiles({
   const openInFiles = (node: TreeNode) => opener.openNode(node.id);
 
   return (
-    <div className="flex min-h-0 flex-1">
-      <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-2.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col @2xl/project:flex-row">
+      <div className="flex max-h-[40%] shrink-0 flex-col overflow-y-auto border-b border-border px-2 py-2.5 @2xl/project:max-h-none @2xl/project:w-64 @2xl/project:border-r @2xl/project:border-b-0 @5xl/project:w-80">
         <div className="flex h-6 shrink-0 items-center gap-1.5 pb-1 pl-1.5">
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{folderLabel(project.path)}</span>
           <button type="button" className="shrink-0 rounded-sm text-xs font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:underline" onClick={() => openInFiles(folder)}>
@@ -124,6 +124,7 @@ export function ProjectFiles({
               );
             }
             const node = row.node;
+            const role = fileRole(node, tree);
             const status = node.kind === "file" ? statusByPath.get(node.path) : undefined;
             const childCount = node.kind === "folder" ? childrenOf(tree, node.id).length : 0;
             return (
@@ -135,10 +136,12 @@ export function ProjectFiles({
                 icon={
                   status ? (
                     <TaskStatusIcon status={status} className="size-3.5" />
-                  ) : node.kind === "folder" ? (
-                    <FolderIcon />
                   ) : (
-                    <NodeIcon name={node.name} mediaType={node.mediaType} role={fileRole(node, tree)} />
+                    <ItemIcon
+                      nodeId={iconNodeId(node, role)}
+                      icon={role === "project" && node.parentId === folder.id ? project.icon : undefined}
+                      fallback={<NodeIcon name={node.name} mediaType={node.mediaType} role={role} />}
+                    />
                   )
                 }
                 trailing={
@@ -161,7 +164,7 @@ export function ProjectFiles({
           })}
         </Tree>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* The file in Home's editor, as Home shows it: edited in place, saved the same way. */}
         {selected && selected.kind === "file" ? (
           <FilePage nodeId={selected.id} />

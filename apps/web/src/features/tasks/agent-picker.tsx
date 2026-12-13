@@ -542,7 +542,7 @@ function PickerBody({
         </div>
       ) : selected?.kind === "mcp" ? (
         <p className="px-1.5 py-2 text-xs text-muted-foreground">
-          {selected.name} picks the task up with <code className="font-mono">next_task</code> the next time it checks in, with the access of
+          {selected.name} picks the task up with <code>next_task</code> the next time it checks in, with the access of
           the person who connected it.
         </p>
       ) : (

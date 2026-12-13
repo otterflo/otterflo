@@ -77,7 +77,7 @@ export function BranchMenu({ mount, current, onPick }: { mount: RepoMount; curre
   const rows = branchRows(branches.data, mount, current).filter((branch) => branch.name.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="outline" size="sm" className="max-w-72 font-mono" aria-label={`Branch: ${current}`} />}>
+      <PopoverTrigger render={<Button variant="outline" size="sm" className="max-w-72" aria-label={`Branch: ${current}`} />}>
         <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
         <span className="truncate">{current}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" aria-hidden className="text-muted-foreground" />
@@ -116,7 +116,7 @@ export function BranchMenu({ mount, current, onPick }: { mount: RepoMount; curre
             >
               <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate font-mono text-xs text-foreground">{branch.name}</span>
+                <span className="truncate text-xs text-foreground">{branch.name}</span>
                 <BranchNote branch={branch} />
               </span>
               {branch.default ? <span className="shrink-0 text-xs text-muted-foreground">Default</span> : null}
@@ -231,7 +231,7 @@ export function RepoFolderView({ node, mount }: { node: TreeNode; mount: RepoMou
                         <span className="shrink-0 text-muted-foreground">#{pull.number}</span>
                       </span>
                       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="truncate font-mono text-[11px]">{pull.branch}</span>
+                        <span className="truncate">{pull.branch}</span>
                         {pull.by ? (
                           <>
                             <span aria-hidden>·</span>
@@ -298,7 +298,7 @@ export function RepoFolderView({ node, mount }: { node: TreeNode; mount: RepoMou
                     onClick={() => setRef(branch.name)}
                     className="flex flex-col gap-2 rounded-xl border border-border px-3.5 py-3 text-left outline-none hover:bg-accent focus-visible:bg-accent"
                   >
-                    <span className="flex items-center gap-1.5 font-mono text-xs text-foreground">
+                    <span className="flex items-center gap-1.5 text-xs text-foreground">
                       <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="truncate">{branch.name}</span>
                     </span>

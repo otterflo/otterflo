@@ -8,7 +8,6 @@ import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, pathOf } from "@/lib/tree/tree-state";
 import { fileRole } from "@/features/files/display-name";
-import { ItemIcon } from "@/features/icons";
 import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import { FavoritesRows, type FavoritesFilter } from "@/features/side-panel/favorites-section";
 import { useFavorites, type Favorite } from "@/features/side-panel/favorites";
@@ -24,7 +23,7 @@ import { useTaskTeams } from "./task-bits";
 import { parseTasksPath, type TasksLocation } from "./task-paths";
 import { tasksUi, type ComposerDefaults } from "./tasks-ui";
 import type { Project } from "./types";
-import { ProjectIcon, TasksIcon } from "./work-icons";
+import { ProjectIcon, ProjectsIcon, TasksIcon } from "./work-icons";
 import { OPEN_STATUSES } from "./board";
 
 const OPEN = new Set<string>(OPEN_STATUSES);
@@ -52,11 +51,11 @@ export function TasksSidePanel() {
         <>
           <DropdownMenuItem onClick={() => setOpen(expandableKeys(nodes))}>
             <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
-            Expand all teamspaces
+            Expand all team folders
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setOpen([])}>
             <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
-            Collapse all teamspaces
+            Collapse all team folders
           </DropdownMenuItem>
           {sectionItems}
           <DropdownMenuSeparator />
@@ -157,7 +156,7 @@ function TasksPinnedRows({ location }: { location: TasksLocation }) {
       />
       <PinnedRow
         label="All projects"
-        icon={<ProjectIcon />}
+        icon={<ProjectsIcon />}
         selected={location.view === "all-projects"}
         trailing={projects.data ? <MetaCount value={activeProjects} /> : null}
         onOpen={() => void navigate(at.allProjects())}
@@ -170,7 +169,7 @@ function projectRow(project: Project, selection: PanelSelection, open: () => voi
   return {
     key: projectKey(project.id),
     label: project.name,
-    icon: <ItemIcon nodeId={project.nodeId} icon={project.icon} fallback={<ProjectIcon />} />,
+    icon: <ProjectIcon project={project} />,
     meta: project.progress.total > 0 ? <MetaCount value={`${project.progress.done}/${project.progress.total}`} /> : null,
     selected: selection.projectId === project.id,
     onOpen: open,
@@ -223,7 +222,7 @@ function TeamspacesRows() {
   useEffect(() => {
     if (viewedTeamId && !open.has(teamKey(viewedTeamId))) toggle(teamKey(viewedTeamId), true);
   }, [viewedTeamId]);
-  return <PanelTree label="Teamspaces" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
+  return <PanelTree label="Team Folders" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
 }
 
 function YourProjectsRows() {
@@ -313,7 +312,7 @@ const TASKS_SECTIONS: readonly SidePanelSection[] = [
   },
   {
     id: "teamspaces",
-    label: "Teamspaces",
+    label: "Team Folders",
     Body: TeamspacesRows,
     useLatest: () => {
       const { workspace } = useActiveWorkspace();

@@ -78,7 +78,7 @@ export function RemoveRunnerDialog({
             </Consequence>
           ))}
           <Consequence icon={<HugeiconsIcon icon={Key01Icon} strokeWidth={1.75} className="size-4 text-muted-foreground" />} title="Its token stops working at once">
-            <span className="font-mono">{tokenPreview(current.runner.tokenStart)}</span> · to bring the machine back, add it again
+            {tokenPreview(current.runner.tokenStart)} · to bring the machine back, add it again
           </Consequence>
         </ul>
         <AlertDialogFooter>

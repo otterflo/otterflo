@@ -1,7 +1,6 @@
-import { GridTableIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AnswerTable, SqlBlock } from "./query-result";
-import { Chip, MaskedIcon, ReadOnlyChip } from "./source-bits";
+import { Chip, MaskedIcon, ReadOnlyChip, RelationIcon } from "./source-bits";
 import { cutNote, type DescribeStepAnswer, type QueryStepAnswer, type StepAnswer } from "./step-answer";
 import { maskedSummary, rowsLabel } from "./table-query";
 
@@ -67,7 +66,7 @@ function DescribeStep({ answer, forWho, className }: { answer: DescribeStepAnswe
         {answer.tables.map((table) => (
           <li key={table.name} className="flex min-w-0 flex-col gap-1.5 border-b border-border px-2.5 py-2 last:border-b-0">
             <div className="flex min-w-0 items-center gap-1.5">
-              <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <RelationIcon size={14} />
               <span className="truncate text-xs font-medium text-foreground">{table.name}</span>
               {table.rows !== null ? <span className="shrink-0 text-xs text-muted-foreground">{rowsLabel(table.rows)}</span> : null}
             </div>

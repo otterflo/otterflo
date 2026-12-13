@@ -14,6 +14,18 @@ When you open a file, Otterflo shows it next to your chat, so you can ask an age
 - **A chat from a file** (a chat that used the file) opens beside the file, on the other side.
 - **A new chat about the file you're reading:** with no chat beside it, the chat button at the left of the file's buttons (the chat bubble with a +), or ⌘J, opens a New chat with the file already in your message. With chats open but hidden, the same button (or ⌘J) shows them again.
 
+## The bar above a file
+
+Every open file has the same bar above it: a document, a sheet, a design, a task, a code file or a picture.
+
+- **At the left, where it is:** its team folder, its folders and its name, with the star that adds it to Favorites. In a narrow pane the folders in the middle fold into **…** (click it to reach them), then the name shortens.
+- **Who's here:** the faces of the people and agents in the file.
+- **Saved**, **Saving…**, or **Not saved** with **Retry**. Beside a chat, Saved is just a check.
+- **Two views of the file**, side by side: **Page** and **Markdown** for a document, **Task** and **Markdown** for a task, **Table** and **CSV** for a CSV file, **Design** and **HTML** for a design. ⇧⌘M switches a document, a task or a design. A text or code file opens in **View**, read only; choose **Edit** to change it. Pictures and PDFs have no views to switch.
+- **Open in Design**, on a design open beside the tree: the design full width in Designs.
+- **Ask about this file** (the chat bubble): the file joins your message in the chat beside it, or starts a New chat about it.
+- **···** has the same items for every file: **Change icon**, **Copy link**, **Download**, **Version history**, **Rename**, **Move to…** (another folder in the same team folder) and **Delete**, which asks first. A design adds **Undo**, **Redo**, **New artboard** and **Zoom to fit** at the top, a document its **Doc keys** and a table its **Table keys**. What you can't change in a folder you can only read is grayed out.
+
 ## Home keeps what you open
 
 Home is where your work collects. A chat you open on the Chats page, a task you open in Tasks and a design you open in Design also open as tabs in Home, behind the scenes: you stay where you are, and when you come back to Home they're all there, the one you opened last in view in each pane. A file you open from search (⌘K) or the Inbox does the same. Looking around (a board, a list) opens nothing; only opening an item does. Closing a tab in Home doesn't close anything elsewhere, and the other way round. A task is the same page in Tasks as in its tab here, and so is a project's `project.md` on the project's Overview: edit the title, the description and the properties in either place, together with whoever else has it open.
@@ -22,7 +34,7 @@ Home keeps up to 20 files and 10 chats open. Past that, the one you used longest
 
 ## Preview tabs
 
-A single click on a file in the side panel (Teamspaces, Private, Shared with you, a repo's files, a database's tables) opens it in a **preview tab**, its name in *italic*. The next single click replaces it, so browsing doesn't pile up tabs. There's one preview tab at a time.
+A single click on a file in the side panel (Team Folders, Private, Shared with you, a repo's files, a database's tables) opens it in a **preview tab**, its name in *italic*. The next single click replaces it, so browsing doesn't pile up tabs. There's one preview tab at a time.
 
 The preview tab stays (its name goes upright) when you double-click the tab or the file, start editing it, or choose **Keep open** from the tab's right-click menu. A file opened any other way stays from the start: from search or ⌘K, Favorites, Home, a link in a document or a chat, a chip in a chat, **New**, an upload or Version history. A file already open in a tab that stays just comes forward.
 
@@ -48,19 +60,43 @@ The chat's buttons sit at the right of its tabs: **···** (open in Chats, rena
 
 Above the box:
 
-- **Focus** keeps the chat within one of your teamspaces or projects, or **All of** your workspace. The menu lists the teamspaces you're in and the projects you can open, by teamspace; search them by name. **New project** makes one, and **Manage projects** opens the projects page. A chat you start from a teamspace's ask box is focused on that teamspace. It shows once your server has chat focus.
+- **Focus** keeps the chat within one of your team folders or projects, or **All of** your workspace. The menu lists your team folders and the projects you can open in each one; search them by name. **New project** makes one, and **Manage projects** opens the projects page. A chat you start from a team folder's ask box is focused on that team folder. It shows once your server has chat focus.
 - **Where** says where the message's run goes, with a dot for its state: green when it's ready, amber while it waits (a Mac asleep), gray when it's away. **Automatic** follows your run order. It shows when you have somewhere besides Otterflo cloud: your team's servers, your own Mac or server.
 
 In the box, under your message:
 
 - **+** adds files: **Upload files** (⌘U) picks them from your computer, as pasting or dropping them does, and **Add files from the workspace** opens the @ list.
 - **Tools** (the sliders): **Access** says who can see the chat, **Only you** or **Specific people**, and **Share with people…** opens the chat's sharing, as its header's share button does. **Use Private files** lets the agent read your own files in this chat. A dot on the button means one of them is on.
-- **The model picker** picks the agent and its model (below).
+- **The model picker** shows the agent or model for your next message. The otter on a blue tile marks Otterflo’s own agent.
 - **Mode**, at the right, says how the run goes about changes. **Auto** (the default) works on its own and asks before anything destructive. **Ask** asks before each change: its cards offer **Allow once** and **Deny**, never **Always allow**, and the run's steps say **Ask** beside the model. **Plan first** plans and waits for your approval before it changes anything. The chat keeps its mode on this device. Plan first runs on Otterflo's runners and your team's servers, not yet on your own computer, server or cloud machine: there the menu says so, and the message goes in Auto.
 - **The mic** turns what you say into text, where your browser or workspace can.
-- **Send** (↵), and while an agent works, **Stop** and the queue button (below).
+- **Send** is the round up arrow. Click it or press Enter to send. Shift + Enter adds a line. While an agent works, **Stop** and the queue button sit beside Send.
 
 Every menu works from the keyboard, and the focus goes back to your message after a pick.
+
+## When an agent finishes
+
+In your own chat, once the agent is done, its steps fold into one quiet line over its answer: **Worked for 42 seconds** (or **Claude Code worked for 2 minutes** with another agent). Click it to see the steps again; point at it for the plan, tokens and cost. Shared chats keep the full header. While something it changed still waits for you, **View changes** sits at the right of that line: it opens the first of those things with its changes.
+
+What it changed that still waits for you sits in a card under the answer, with **Rewind** and **Keep** beside each. Under each name, a line says what changed:
+
+- **A page:** how many passages changed, and the heading above the first: **1 change · Shipping deadline**.
+- **A sheet:** how many cells changed, and their column, by its header when it has one: **3 changes · Reorder**, or **Columns D and E**. Changes across many columns name their rows instead.
+- **A design:** shows as the design, all its files in one row, with the layer that changed: **1 change · Headline**.
+- **A task it made:** shows as the task, with its status and its key: **New task · HC-32**.
+- **A file it made:** **New page**, **New sheet** or **New file**, and its folder.
+
+Until the line is read, and for files it can't read (an image, a PDF), it says who changed the file and where it is. Click a name to open it with its changes. The files you've already decided on show as chips.
+
+A project the answer is about shows as a card with its name and **View tasks**, which opens the project's Tasks tab.
+
+Under every finished answer is a row of small buttons:
+
+- **Copy** copies the answer as Markdown.
+- **Good answer** and **Bad answer** (the thumbs) tell how it did. Your pick turns blue, and only you see it. Click it again to take it back.
+- **···** has **Copy as plain text**, **Copy link to the chat**, **Open in Chats** when the chat sits beside your files, and, on hosted Otterflo, **Report a problem**, which opens the feedback form with the answer attached. You can take the answer off before you send it.
+
+At the right, **2 sources ›** with small logos says what the agent used: plugins, data sources, web pages and searches, and the files it read. Click it for the list; a page, a file or a data source opens from there. There's no sources button when it used none of these.
 
 ## Messages while an agent works
 
@@ -75,10 +111,10 @@ You can keep writing while an agent works in the chat. The agent keeps going, an
 
 ## A chat's focus
 
-A chat can work within one of your teamspaces or projects. Pick it with the focus chip above the message box; **All of** your workspace (such as **All of Acme**) takes it off.
+A chat can work within one of your team folders or projects. Pick it with the focus chip above the message box; **All of** your workspace (such as **All of Acme**) takes it off.
 
-- **The agent works there:** it's told the folder to work from, and gets that teamspace's Guide and memory. For a project it's also told to start from the project's project.md, and gets the project's memory and its teamspace's, as an agent working on one of the project's tasks does.
-- **What you can pick:** the teamspaces you're in, and the projects you can open. Only the person who started the chat changes its focus.
+- **The agent works there:** it's told the folder to work from, and gets that team folder's Guide and memory. For a project it's also told to start from the project's project.md, and gets the project's memory and its team folder's, as an agent working on one of the project's tasks does.
+- **What you can pick:** the team folders you're in, and the projects you can open. Only the person who started the chat changes its focus.
 - **The chat follows the folder:** rename or move the project and the chat goes with it. If it's deleted, or you lose access to it, the chat works in the whole workspace again.
 - **In a shared chat**, the agent gets the focus only when everyone who reads the chat can open it, and only when the person whose message it answers may have it.
 

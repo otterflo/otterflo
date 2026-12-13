@@ -24,19 +24,22 @@ function PopoverClose({ ...props }: PopoverPrimitive.Close.Props) {
   return <PopoverPrimitive.Close data-slot="popover-close" {...props} />
 }
 
+/** `anchor` places it against another element than its trigger (a card opened from a menu item, under the menu's button). */
 function PopoverContent({
   className,
   align = "end",
   alignOffset = 0,
   side = "bottom",
   sideOffset = 6,
+  anchor,
   ...props
 }: PopoverPrimitive.Popup.Props &
-  Pick<PopoverPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
+  Pick<PopoverPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset" | "anchor">) {
   const container = usePortalContainer()
   return (
     <PopoverPrimitive.Portal container={container}>
       <PopoverPrimitive.Positioner
+        anchor={anchor}
         align={align}
         alignOffset={alignOffset}
         side={side}

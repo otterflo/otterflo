@@ -15,7 +15,7 @@ import {
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 
 /*
- * File tree rows (Paper board 05, File tree rows; W04): 30 high, radius 6, 16px per level.
+ * First Light navigation rows: 26px on desktop, 44px on touch screens, 16px per level.
  * Fixed slots: chevron, icon, name, then the trailing signal or meta at the right edge (the same
  * edge on every row, with hover actions laid over it). Team folders are medium, files regular.
  * The selected row is the blue tint with blue text and icon in light, the foreground in dark
@@ -23,13 +23,15 @@ import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
  * "Type"); hover fills gray.
  */
 
-/** The tree: rows stacked 1px apart. */
+/** The pinned rows, tree, chat list and loading placeholders share a single pitch. */
+export const TREE_ROW_HEIGHT = "h-[26px] pointer-coarse:h-11"
+
 function Tree({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       role="tree"
       data-slot="tree"
-      className={cn("flex min-w-0 flex-col gap-px", className)}
+      className={cn("flex min-w-0 flex-col", className)}
       {...props}
     />
   )
@@ -48,7 +50,7 @@ type TreeRowProps = useRender.ComponentProps<"div"> & {
   dropTarget?: boolean
   /** Team folders and folders with something new read medium. */
   strong?: boolean
-  /** The 16px icon: a team square, a tool tile or a file icon. */
+  /** The 16px icon for a team folder, plugin or file. */
   icon?: React.ReactNode
   /**
    * What the row says at its right end: one signal (`TreeAgentDot`, `TreeAgentWorking`,
@@ -103,7 +105,8 @@ function TreeRow({
         "aria-expanded": expanded,
         "aria-selected": selected,
         className: cn(
-          "group/tree-row flex h-[30px] min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          TREE_ROW_HEIGHT,
+          "group/tree-row flex min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           strong && "font-medium",
           selected &&
             "bg-tint text-selected-foreground hover:bg-tint focus-visible:bg-tint-hover [--folder-fill:var(--tint-hover)] [&_[data-slot=tree-icon]>svg:not([class*='text-'])]:text-selected-foreground",
@@ -115,7 +118,7 @@ function TreeRow({
           <>
             <span
               data-slot="tree-chevron"
-              className="flex w-4 shrink-0 items-center justify-center"
+              className="flex h-full w-4 shrink-0 items-center justify-center"
               onClick={
                 onToggle
                   ? (event) => {

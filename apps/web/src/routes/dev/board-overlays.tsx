@@ -10,13 +10,14 @@ import {
   AlertDialogHeader,
   AlertDialogMedia,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@otterflo/ui/components/alert-dialog";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@otterflo/ui/components/dialog";
 import { Input } from "@otterflo/ui/components/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@otterflo/ui/components/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@otterflo/ui/components/sheet";
 import { Toaster, toast } from "@otterflo/ui/components/sonner";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Alert, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
@@ -28,16 +29,34 @@ import {
   Link01Icon,
   SquareLock02Icon,
 } from "@otterflo/ui/lib/icons";
-import { BoardBody, Group, Stage, useGalleryTheme } from "./gallery-kit";
+import { BoardBody, Group, PinnedExamplesContext, Stage, useGalleryTheme } from "./gallery-kit";
 
 /** Keeps a dialog open in the gallery without trapping focus or locking the page. */
 const galleryOverlay = { open: true, modal: false, disablePointerDismissal: true } as const;
 
+function useOverlayExample() {
+  const pinned = React.useContext(PinnedExamplesContext);
+  const [open, setOpen] = React.useState(false);
+  return {
+    pinned,
+    root: pinned ? galleryOverlay : { open, onOpenChange: setOpen },
+    content: pinned ? { initialFocus: false, finalFocus: false } as const : {},
+    close: () => setOpen(false),
+  };
+}
+
+function OverlayStage({ height, children }: { height: number; children: React.ReactNode }) {
+  const pinned = React.useContext(PinnedExamplesContext);
+  return pinned ? <Stage height={height}>{children}</Stage> : <div>{children}</div>;
+}
+
 function ShareDialog() {
+  const example = useOverlayExample();
   return (
-    <Stage height={300}>
-      <Dialog {...galleryOverlay}>
-        <DialogContent initialFocus={false} finalFocus={false}>
+    <OverlayStage height={300}>
+      <Dialog {...example.root}>
+        {!example.pinned && <DialogTrigger render={<Button variant="outline" />}>Share this chat</DialogTrigger>}
+        <DialogContent {...example.content}>
           <DialogHeader>
             <DialogTitle>Share this chat</DialogTitle>
             <DialogDescription>Accounts likely to churn</DialogDescription>
@@ -61,28 +80,30 @@ function ShareDialog() {
             </div>
           </div>
           <DialogFooter className="sm:justify-between">
-            <Button variant="link" className="-ml-2">
+            <Button variant="link" className="-ml-2" onClick={example.close}>
               <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} data-icon="inline-start" />
               Copy link
             </Button>
             <div className="flex gap-2">
-              <Button variant="outline" shortcut="escape">
+              <Button variant="outline" shortcut="escape" onClick={example.close}>
                 Cancel
               </Button>
-              <Button shortcut="mod+enter">Share</Button>
+              <Button shortcut="mod+enter" onClick={example.close}>Share</Button>
             </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Stage>
+    </OverlayStage>
   );
 }
 
 function RewindAlert() {
+  const example = useOverlayExample();
   return (
-    <Stage height={260}>
-      <AlertDialog {...galleryOverlay}>
-        <AlertDialogContent initialFocus={false} finalFocus={false}>
+    <OverlayStage height={260}>
+      <AlertDialog {...example.root}>
+        {!example.pinned && <AlertDialogTrigger render={<Button variant="outline" />}>Rewind changes</AlertDialogTrigger>}
+        <AlertDialogContent {...example.content}>
           <AlertDialogHeader>
             <AlertDialogMedia>
               <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={1.5} />
@@ -94,13 +115,13 @@ function RewindAlert() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" shortcut="mod+backspace">
+            <AlertDialogAction variant="destructive" shortcut="mod+backspace" onClick={example.close}>
               Rewind
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Stage>
+    </OverlayStage>
   );
 }
 
@@ -114,10 +135,12 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 }
 
 function FileSheet() {
+  const example = useOverlayExample();
   return (
-    <Stage height={460}>
-      <Sheet {...galleryOverlay}>
-        <SheetContent initialFocus={false} finalFocus={false}>
+    <OverlayStage height={460}>
+      <Sheet {...example.root}>
+        {!example.pinned && <SheetTrigger render={<Button variant="outline" />}>Show file details</SheetTrigger>}
+        <SheetContent {...example.content}>
           <SheetHeader>
             <SheetTitle>customer tracking.xlsx</SheetTitle>
             <SheetDescription>Details</SheetDescription>
@@ -140,12 +163,12 @@ function FileSheet() {
             <DetailRow label="Shared with">3 people, 1 channel</DetailRow>
           </SheetBody>
           <SheetFooter>
-            <Button variant="outline">Version history</Button>
-            <Button shortcut="mod+enter">Share</Button>
+            <Button variant="outline" onClick={example.close}>Version history</Button>
+            <Button shortcut="mod+enter" onClick={example.close}>Share</Button>
           </SheetFooter>
         </SheetContent>
       </Sheet>
-    </Stage>
+    </OverlayStage>
   );
 }
 
@@ -205,7 +228,7 @@ export function OverlaysBoard() {
       <Group title="Toast" note="Bottom right, 360 wide. One line when it can be, one action at most.">
         <Toasts />
       </Group>
-      <Group title="Alert" note="Not on the boards yet: built from docs/design.md (bordered gray box; warnings yellow with a triangle).">
+      <Group title="Alert" note="Use a neutral border for information and a yellow triangle for warnings.">
         <Alerts />
       </Group>
     </BoardBody>

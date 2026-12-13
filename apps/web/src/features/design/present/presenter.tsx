@@ -43,14 +43,14 @@ export function PresentAction({ api }: { api: DesignApi }) {
           render={
             <Button
               variant="ghost"
-              size="sm"
+              size="icon"
+              aria-label="Present"
               disabled={api.design.artboards.length === 0}
               onClick={() => startPresenting(api.design.nodeId, api.selection.artboard)}
             />
           }
         >
-          <HugeiconsIcon icon={PlayIcon} strokeWidth={1.5} data-icon="inline-start" />
-          Present
+          <HugeiconsIcon icon={PlayIcon} strokeWidth={1.5} aria-hidden />
         </TooltipTrigger>
         <TooltipContent>
           Present the artboards full screen

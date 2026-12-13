@@ -267,7 +267,10 @@ export function DataBoard() {
       <Group title="Badges" note="18 high, radius 6, 11px text. Status badges are for exceptions, not every row. Warnings carry a triangle.">
         <Badges />
       </Group>
-      <Group title="Avatars and presence" note="People are circles. Agents are sparkle tiles, so the two never get confused.">
+      <Group
+        title="Avatars and presence"
+        note="People use circles. Agents use rounded squares."
+      >
         <Avatars />
       </Group>
       <Group title="Cards" note="Radius 12, a 10% ink line, no shadow. Prefer plain surfaces; use a card only to group a thing you act on.">

@@ -26,6 +26,7 @@ export interface AgentLayerMark {
 }
 
 export function LayersPanel({
+  floating = false,
   artboards,
   sizeOf,
   selection,
@@ -40,6 +41,7 @@ export function LayersPanel({
   created,
   changed,
 }: {
+  floating?: boolean;
   artboards: readonly CanvasArtboard[];
   sizeOf: (id: string) => { width: number; height: number } | null;
   selection: DesignSelection;
@@ -56,7 +58,13 @@ export function LayersPanel({
 }) {
   const current = artboards.find((artboard) => artboard.id === selection.artboard) ?? artboards[0] ?? null;
   return (
-    <aside aria-label="Artboards and layers" className="flex w-54 shrink-0 flex-col gap-0.5 overflow-hidden border-r border-border bg-sidebar px-1.5 pt-1.5">
+    <aside
+      aria-label="Artboards and layers"
+      className={cn(
+        "flex w-54 max-w-full shrink-0 flex-col gap-0.5 overflow-hidden border-r border-border bg-sidebar px-1.5 pt-1.5",
+        floating && "absolute inset-y-0 left-0 z-20 shadow-popover",
+      )}
+    >
       <ArtboardsSection
         artboards={artboards}
         sizeOf={sizeOf}

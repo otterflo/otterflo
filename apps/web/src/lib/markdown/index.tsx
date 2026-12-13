@@ -17,7 +17,9 @@ export function Markdown(props: MarkdownProps) {
   return (
     <Suspense
       fallback={
-        <div className={cn("min-w-0 text-sm leading-5 break-words whitespace-pre-wrap text-foreground", props.className)}>{props.text}</div>
+        <div className={cn("min-w-0 break-words whitespace-pre-wrap text-foreground", props.reading ? "text-reading tracking-[-0.01em]" : "text-sm leading-5", props.className)}>
+          {props.text}
+        </div>
       }
     >
       <Renderer {...props} />

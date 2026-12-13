@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import type { LivePage } from "@/features/live/use-live-page";
 import type { AgentReview } from "./use-review";
@@ -11,7 +12,10 @@ import type { AgentReview } from "./use-review";
  * saves by itself and never talks to storage.
  */
 
-/** How a Markdown or sheet file shows: the rich view (page or table), or its raw text. */
+/**
+ * How a file shows, the two sides of the bar's view switch: the rich view (page, task, table, or a
+ * text file read only), or its raw text in the editor.
+ */
 export type BodyMode = "rich" | "source";
 
 export interface FileBodyProps {
@@ -32,7 +36,7 @@ export interface FileBodyProps {
   review: AgentReview | null;
   /** True while those changes are shown: there's a review and no unsaved draft. */
   reviewing: boolean;
-  /** Keep and Rewind for the review, so a page can offer them under a change (the pill). */
+  /** Keep and Rewind for the review, so a page can offer them under a change (page/review-layer.tsx). */
   reviewControls?: ReviewControls;
   /**
    * The page's live room once it is ready (contracts/live.md): the page binds its editor to the
@@ -47,11 +51,6 @@ export interface ReviewControls {
   rewind: () => void;
   keeping: boolean;
   rewinding: boolean;
-}
-
-export interface BodyTrailingProps {
-  node: TreeNode;
-  mode: BodyMode;
-  setMode: (mode: BodyMode) => void;
-  editable: boolean;
+  /** After them, past a hairline: "Keep all 4" when the same agent's changes wait in other files. */
+  extra?: ReactNode;
 }

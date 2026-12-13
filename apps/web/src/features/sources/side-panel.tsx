@@ -1,13 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import type { KeyboardEvent } from "react";
 import { TreeReadOnly, TreeRow } from "@otterflo/ui/components/tree";
-import { GridTableIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { rulesQuery, schemaQuery, type Source } from "./api";
 import { isQueryable } from "./connect";
 import { maskedCount } from "./rules";
-import { DatabaseTile, MaskedIcon, StatusDot } from "./source-bits";
+import { DatabaseTile, MaskedIcon, RelationIcon, StatusDot } from "./source-bits";
 import { UnreachableBadge } from "./runner-source-bits";
 import { tableId } from "./table-query";
 
@@ -22,7 +21,7 @@ export function useSourceTables(source: Source, enabled: boolean, manage: boolea
     return {
       loading: rules.isPending && rules.fetchStatus !== "idle",
       error: rules.error,
-      tables: (rules.data?.tables ?? []).map((table) => ({ schema: table.schema, name: table.name, masked: maskedCount(table) })),
+      tables: (rules.data?.tables ?? []).map((table) => ({ schema: table.schema, name: table.name, kind: table.kind, masked: maskedCount(table) })),
     };
   }
   return {
@@ -31,6 +30,7 @@ export function useSourceTables(source: Source, enabled: boolean, manage: boolea
     tables: (schema.data?.tables ?? []).map((table) => ({
       schema: table.schema,
       name: table.name,
+      kind: table.kind,
       masked: table.columns.filter((column) => column.access === "masked").length,
     })),
   };
@@ -141,7 +141,7 @@ export function SourceRows({
                 depth={depth + 1}
                 selected={isSelected}
                 tabIndex={-1}
-                icon={<HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} />}
+                icon={<RelationIcon kind={table.kind} />}
                 trailing={
                   table.masked > 0 ? (
                     <span

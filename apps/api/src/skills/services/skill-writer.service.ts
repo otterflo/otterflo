@@ -109,7 +109,7 @@ export class SkillWriterService {
     let parent: StorageNode | null = null;
     if (place.scope === 'team') {
       const rows: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "teams" WHERE "workspace_id" = $1 AND "id" = $2`, [workspaceId, place.teamId]);
-      if (!rows[0]) throw notFound("That teamspace isn't there.");
+      if (!rows[0]) throw notFound("That team folder isn't there.");
       parent = await files.node(rows[0].root_id);
     } else if (place.scope === 'project') {
       const rows: Array<{ folder_node_id: string | null; path: string; root_id: string }> = await this.db.query(

@@ -8,7 +8,7 @@ import { ArrowRight01Icon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { PropertyPill, TaskAssigneePill, TaskDuePill } from "@otterflo/ui/components/property-pill"
 import { TeamSquare } from "@otterflo/ui/components/team-square"
 
-/** Done (green), in progress (blue) and the rest (gray), in one 6px bar. */
+/** One segment per task on small projects, and a continuous track for longer lists. */
 function ProjectProgress({
   done,
   inProgress = 0,
@@ -16,29 +16,43 @@ function ProjectProgress({
   className,
   ...props
 }: React.ComponentProps<"div"> & { done: number; inProgress?: number; total: number }) {
-  const safeTotal = Math.max(total, 1)
-  const donePct = (Math.min(done, total) / safeTotal) * 100
-  const progressPct = (Math.min(inProgress, Math.max(total - done, 0)) / safeTotal) * 100
+  const complete = Math.max(0, Math.min(done, total))
+  const active = Math.max(0, Math.min(inProgress, total - complete))
+  const summary = total > 0 ? `${complete} of ${total} done${active ? ` · ${active} in progress` : ""}` : "No tasks yet"
   return (
-    <div data-slot="project-progress" className={cn("flex items-center gap-3", className)} {...props}>
-      <div
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={total}
-        aria-valuenow={done}
-        aria-label="Tasks done"
-        className="flex h-1.5 w-[280px] shrink-0 gap-0.5"
-      >
-        {donePct > 0 ? <div className="h-full shrink-0 rounded-[3px] bg-success" style={{ width: `${donePct}%` }} /> : null}
-        {progressPct > 0 ? <div className="h-full shrink-0 rounded-[3px] bg-primary" style={{ width: `${progressPct}%` }} /> : null}
-        <div className="h-full min-w-0 flex-1 rounded-[3px] bg-border" />
+    <div data-slot="project-progress" className={cn("flex min-w-0 flex-col gap-2", className)} {...props}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 text-xs">
+        <span className="font-medium text-foreground">Progress</span>
+        <span className="text-muted-foreground tabular-nums">{summary}</span>
       </div>
-      <span className="text-sm whitespace-nowrap text-muted-foreground">
-        <span className="font-medium text-foreground">
-          {done} of {total} done
-        </span>
-        {inProgress > 0 ? ` · ${inProgress} in progress` : null}
-      </span>
+      {total > 0 ? (
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={complete}
+          aria-valuetext={summary}
+          aria-label="Tasks done"
+          className="flex h-1.5 gap-1 overflow-hidden rounded-sm"
+        >
+          {total <= 24 ? (
+            Array.from({ length: total }, (_, index) => (
+              <span
+                key={index}
+                className={cn(
+                  "flex-1 rounded-[2px]",
+                  index < complete ? "bg-primary" : index < complete + active ? "bg-primary/35" : "bg-border"
+                )}
+              />
+            ))
+          ) : (
+            <span className="flex flex-1 bg-border">
+              <span className="bg-primary" style={{ width: `${(complete / total) * 100}%` }} />
+              <span className="bg-primary/35" style={{ width: `${(active / total) * 100}%` }} />
+            </span>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -64,8 +78,8 @@ type ProjectHeaderProps = Omit<React.ComponentProps<"header">, "title"> & {
 
 /*
  * Project header (Paper board 07): a project is a folder in its team folder. Breadcrumb, a
- * 20px title, one line of purpose, the lead and target as pills, then progress: done (green)
- * and in progress (blue). Put the line tabs (Overview, Tasks, Files) in `children`.
+ * 20px title, one line of purpose, the lead and target as pills, then progress in two shades
+ * of the workspace accent. Put the line tabs (Overview, Tasks, Files) in `children`.
  */
 function ProjectHeader({
   team,

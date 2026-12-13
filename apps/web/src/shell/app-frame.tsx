@@ -23,6 +23,7 @@ import { CommandPalette } from "./command-palette";
 import { CommandPaletteContext, paletteOpening, takePaletteRequest, usePaletteRequest, type CommandPaletteControls } from "./command-palette-state";
 import { HelpMenu } from "./help-menu";
 import { ShellFooter } from "./side-panel-footer";
+import { SidePanelControlContext } from "./side-panel-header";
 import { useRegisterSidePanel, type PanelControl } from "./layout-store";
 import { CurrentActivityContext } from "./open-item";
 import { activities, commandSources, paletteSearch, slots, statusItems } from "./registry";
@@ -181,7 +182,7 @@ export function ShellLayout() {
   const [storedWidth, setStoredWidth] = useStoredState("otterflo.shell.side-panel-width", SIDE_PANEL_WIDTH.default, isNumber);
   const sidePanelWidth = clampSidePanelWidth(storedWidth);
   const toggleSidePanel = useCallback(() => setSidePanelOpen((open) => !open), [setSidePanelOpen]);
-  // The side panel's button (W78), for activities with a side panel: at the top of the activity bar.
+  // The same control serves the activity bar, the Mac panel header and the layout menu.
   const sidePanelControl = useMemo<PanelControl | null>(
     () => (SidePanel ? { id: "side", label: "Side panel", place: "side", open: sidePanelOpen, toggle: toggleSidePanel, shortcut: "mod+b" } : null),
     [Boolean(SidePanel), sidePanelOpen, toggleSidePanel],
@@ -199,7 +200,6 @@ export function ShellLayout() {
               activities={activities}
               activeId={activeId}
               onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
-              sidePanel={sidePanelControl}
               footer={
                 <>
                   {/* Every agent at work and every change waiting for Keep (features/runs). */}
@@ -222,7 +222,9 @@ export function ShellLayout() {
                 className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
                 style={{ width: sidePanelWidth }}
               >
-                <SidePanel />
+                <SidePanelControlContext value={sidePanelControl}>
+                  <SidePanel />
+                </SidePanelControlContext>
               </aside>
             ) : null}
           </div>
@@ -240,9 +242,11 @@ export function ShellLayout() {
         ) : null}
         <main className="flex min-w-0 flex-1 flex-col">
           {/* With the side panel hidden, the page's top row is beside the activity bar (and the Mac's traffic lights). */}
-          <PaneEdgesProvider left={!sidePanelShown} right>
-            <Outlet />
-          </PaneEdgesProvider>
+          <SidePanelControlContext value={sidePanelControl}>
+            <PaneEdgesProvider left={!sidePanelShown} right>
+              <Outlet />
+            </PaneEdgesProvider>
+          </SidePanelControlContext>
         </main>
         {slots.asides?.map((Aside, index) => (
           <Aside key={index} />

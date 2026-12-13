@@ -1,20 +1,18 @@
-import { lazy, Suspense, useCallback, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, type RefObject } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Kbd } from "@otterflo/ui/components/kbd";
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
+import { Popover, PopoverClose, PopoverContent } from "@otterflo/ui/components/popover";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { Switch } from "@otterflo/ui/components/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { useShortcut } from "@otterflo/ui/hooks/use-shortcut";
-import { Cancel01Icon, HugeiconsIcon, KeyboardIcon } from "@otterflo/ui/lib/icons";
+import { Cancel01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { filesStore } from "../files-store";
-import type { BodyTrailingProps, FileBodyProps } from "./file-body";
+import type { FileBodyProps } from "./file-body";
 
 /*
  * A Markdown file's page (Paper "Web app · Editing in place", W64–W66, W69d, W70a): the file
- * edited in place (./page), and the file bar's "Markdown" switch (⇧⌘M) with the doc keys card.
- * The raw text ("source" mode) is the panel's plain text editor.
+ * edited in place (./page). The bar's view switch shows it as Page or Markdown (⇧⌘M, First
+ * Light, "File header (unified)"), and Doc keys in the bar's ··· opens the doc keys card. The raw
+ * text ("source" mode) is the panel's plain text editor.
  */
 
 // Loaded on first use: Tiptap stays out of the app's first bundle.
@@ -42,47 +40,12 @@ function PageLoading() {
   );
 }
 
-/** The file bar's controls for a Markdown file: the "Markdown" switch and the doc keys. */
-export function MarkdownTrailing({ mode, setMode, editable }: BodyTrailingProps) {
-  const toggle = useRef<HTMLLabelElement>(null);
-  const source = mode === "source";
-  const flip = useCallback(() => setMode(source ? "rich" : "source"), [setMode, source]);
-  useShortcut(toggle, "shift+mod+m", flip, { enabled: editable });
-  if (!editable) return null;
-  return (
-    <>
-      <div aria-hidden className="h-4 w-px shrink-0 bg-border" />
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <label
-              ref={toggle}
-              className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm pr-1.25 pl-1.5 text-xs font-medium text-foreground select-none hover:bg-accent has-focus-visible:bg-accent"
-            />
-          }
-        >
-          <Switch
-            checked={source}
-            onCheckedChange={(checked) => setMode(checked ? "source" : "rich")}
-            aria-label="Show the Markdown"
-            className="h-3 w-5.5 p-px focus-visible:bg-border-focus/60 [&_[data-slot=switch-thumb]]:size-2.5 data-checked:[&_[data-slot=switch-thumb]]:translate-x-2.5"
-          />
-          Markdown
-          <Kbd variant="quiet" size="xs" keys="shift+mod+m" aria-hidden />
-        </TooltipTrigger>
-        <TooltipContent>{source ? "Back to the page" : "Show the raw Markdown"}</TooltipContent>
-      </Tooltip>
-      <DocKeys />
-    </>
-  );
-}
-
 const KEYS: ReadonlyArray<readonly [string, string[]]> = [
   ["Blocks", ["/"]],
   ["Link a file", ["@"]],
   ["Bold / italic", ["mod+b", "mod+i"]],
   ["Link", ["mod+k"]],
-  ["Raw Markdown", ["shift+mod+m"]],
+  ["Page or Markdown", ["shift+mod+m"]],
 ];
 
 const LINE_STARTS: ReadonlyArray<readonly [string, string[]]> = [
@@ -111,20 +74,11 @@ function KeyRow({ label, keys, typed }: { label: string; keys: readonly string[]
   );
 }
 
-/** W69d: the doc's keys, from a keyboard button in the file bar. */
-function DocKeys() {
-  const [open, setOpen] = useState(false);
+/** W69d: the doc's keys, from Doc keys in the bar's ···, under that button. */
+export function DocKeysCard({ open, onOpenChange, anchor }: { open: boolean; onOpenChange: (open: boolean) => void; anchor: RefObject<HTMLElement | null> }) {
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip>
-        <TooltipTrigger
-          render={<PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Doc keys" aria-pressed={open} />} />}
-        >
-          <HugeiconsIcon icon={KeyboardIcon} strokeWidth={1.5} />
-        </TooltipTrigger>
-        <TooltipContent>Doc keys</TooltipContent>
-      </Tooltip>
-      <PopoverContent align="end" className="w-75 rounded-lg p-1 pt-1 pb-2">
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverContent anchor={anchor} align="end" className="w-75 rounded-lg p-1 pt-1 pb-2">
         <div className="flex h-8 shrink-0 items-center gap-2 pr-0.5 pl-2">
           <span className="flex-1 text-sm font-semibold text-foreground">Doc keys</span>
           <PopoverClose render={<Button variant="ghost" size="icon-sm" aria-label="Close" />}>

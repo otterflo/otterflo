@@ -105,7 +105,7 @@ export function holdToPlace(candidate: NamedScope, place: WorkPlace): HeldScope 
 
 /** How the prompt says where the work was. */
 export function describePlace(place: WorkPlace): string {
-  if (place.kind === 'none') return 'nowhere in a teamspace';
+  if (place.kind === 'none') return 'nowhere in a team folder';
   if (place.kind === 'mixed') return place.teams.length ? `mixed: ${place.teams.map((team) => team.name).join(', ')}` : 'mixed';
   return place.project ? `${place.team.name} · ${place.project.name}` : place.team.name;
 }

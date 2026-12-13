@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
+import { TREE_ROW_HEIGHT } from "@otterflo/ui/components/tree";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { IconBadge, PinBadgeGlyph } from "@otterflo/ui/components/icon-badge";
 import { HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
@@ -60,7 +61,8 @@ export function ChatRow({
         aria-current={selected ? "true" : undefined}
         title={title}
         className={cn(
-          "flex h-[30px] w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          TREE_ROW_HEIGHT,
+          "flex w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           // The pin badge's ring takes the row's color as it changes.
           "[--icon-badge-ring:var(--sidebar)] hover:[--icon-badge-ring:var(--sidebar-accent)] focus-visible:[--icon-badge-ring:var(--sidebar-accent)]",
           // Selected keeps its weight (docs/design.md, "Type"): the tint and color say it.
@@ -101,7 +103,7 @@ export function ChatRow({
           chat={chat}
           onAction={onAction}
           onOpenChange={setMenuOpen}
-          className="absolute top-[3px] right-1 opacity-0 group-hover/chat-row:opacity-100 group-focus-within/chat-row:opacity-100 aria-expanded:opacity-100"
+          className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/chat-row:opacity-100 group-focus-within/chat-row:opacity-100 aria-expanded:opacity-100"
         />
       ) : null}
     </>

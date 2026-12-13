@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { AgentReply, ChatThread, UserMessage as UserBubble } from "@otterflo/ui/components/first-light";
 import { ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Cancel01Icon, Clock01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
@@ -51,6 +52,7 @@ import { ChatHeader } from "./chat-header";
 import { RoutineMessage } from "@/features/routines/chat-message";
 import { isRoutineMessage } from "@/features/routines/messages";
 import { LoadEarlier, PersonMessage, QueuedPersonMessage, StartOfHistory } from "./chat-lines";
+import { MessageAnswerActions } from "./answer-actions";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatItemsChatContext } from "./item-cards/item-context";
 import { HiddenAnswer } from "./hidden-line";
@@ -91,6 +93,9 @@ import { ViewOnlyBar } from "./view-only-bar";
  * The chat (W04 to W07): the files workbench's chat column (the `chatPanel` slot) and the Chats
  * page's main view. The header, the history with each run as it happens, and the composer.
  */
+
+// The composer and reading column share their gutters when a file or a session changes the pane width.
+const GUTTERS = "px-[clamp(12px,5%,24px)]";
 
 const isString = (value: unknown): value is string => typeof value === "string";
 const isModelMemory = (value: unknown): value is Record<string, string> =>
@@ -616,7 +621,6 @@ export function ChatPanel({
         };
 
   const wide = where === "chats";
-  const column = wide ? "mx-auto w-full max-w-[760px]" : "";
   const readOnly = chat.data?.access === "view";
 
   const missing = refusal !== null;
@@ -650,7 +654,7 @@ export function ChatPanel({
       ) : (
         <>
           <MessageScroller chatId={chatId} version={`${history.length}:${run.lastSeq}:${queued ? 1 : 0}:${asks.length}`}>
-            <div className={cn("flex flex-col gap-5 px-6 pt-7 pb-6", column)}>
+            <ChatThread className="pt-8 pb-6">
               {chatId && messages.isLoading ? <p className="text-xs text-muted-foreground">Loading the chat</p> : null}
               {messages.hasNextPage ? (
                 <LoadEarlier loading={messages.isFetchingNextPage} onLoad={() => void messages.fetchNextPage()} />
@@ -664,7 +668,7 @@ export function ChatPanel({
                 // Lines in a row sit together, as one group under what they came from.
                 if (item.kind === "note")
                   return (
-                    <div key={item.key} className={cn(items[index - 1]?.kind === "note" && "-mt-4")}>
+                    <div key={item.key} className={cn(items[index - 1]?.kind === "note" && "-mt-7")}>
                       <KnowledgeNoteLine workspaceId={workspaceId} item={item.note as KnowledgeNote} />
                     </div>
                   );
@@ -680,14 +684,15 @@ export function ChatPanel({
                 }
                 if (item.kind === "agent") {
                   return (
-                    <article key={item.key} className="flex flex-col gap-2.5">
+                    <AgentReply key={item.key}>
                       <span className="text-sm font-semibold">{item.message.author.agent?.name ?? "Agent"}</span>
                       {item.message.hidden ? (
                         <HiddenAnswer sources={item.message.sources} dataSources={item.message.dataSources} plugins={item.message.plugins} />
                       ) : (
-                        <ChatMarkdown text={item.message.content} />
+                        <ChatMarkdown text={item.message.content} reading />
                       )}
-                    </article>
+                      <MessageAnswerActions message={item.message} />
+                    </AgentReply>
                   );
                 }
                 return (
@@ -749,11 +754,11 @@ export function ChatPanel({
                 />
               ) : null}
               {!readOnly ? <ChatAskedMessages workspaceId={workspaceId} asks={asks} onEdit={(text) => setRestore({ key: Date.now(), text })} /> : null}
-            </div>
+            </ChatThread>
           </MessageScroller>
 
-          <div className="shrink-0 pb-4">
-            <div className={cn("px-6", column)}>
+          <div className={cn("shrink-0 pb-5", GUTTERS)}>
+            <div className="mx-auto w-full max-w-[720px]">
               {readOnly ? null : (
                 <ChatBudgetNote
                   workspaceId={workspaceId}
@@ -894,7 +899,7 @@ function MessageScroller({ chatId, version, children }: { chatId: string | null;
     <div
       ref={scroller}
       // The panel keeps its own place (pinned to the newest), so the browser's scroll anchoring stays out of it.
-      className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+      className={cn("min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]", GUTTERS)}
       onWheel={() => (touched.current = Date.now())}
       onTouchMove={() => (touched.current = Date.now())}
       onPointerDown={() => (touched.current = Date.now())}
@@ -918,11 +923,9 @@ function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: s
   const attachments = message.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string; chatFile?: ChatFile }>;
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[440px] rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
-        {message.content}
-      </div>
+      <UserBubble>{message.content}</UserBubble>
       {attachments.length > 0 ? (
-        <div className="flex max-w-[440px] flex-wrap justify-end gap-1.5">
+        <div className="flex max-w-full flex-wrap justify-end gap-1.5">
           {attachments.map((attachment, index) => {
             if (attachment.hidden || !attachment.nodeId) {
               return (
@@ -974,9 +977,7 @@ function QueuedMessage({
 }) {
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-muted-foreground">
-        {content}
-      </div>
+      <UserBubble className="border border-dashed border-border-focus/60 bg-subtle/50 text-muted-foreground">{content}</UserBubble>
       <div className="flex items-center gap-1.5 text-xs">
         {error ? (
           <>

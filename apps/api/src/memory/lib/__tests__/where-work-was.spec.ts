@@ -63,7 +63,7 @@ describe('holdToPlace', () => {
 
   it('describes the place for the prompt', () => {
     expect(describePlace(one)).toBe('Fernway · Spring launch');
-    expect(describePlace({ kind: 'none' })).toBe('nowhere in a teamspace');
+    expect(describePlace({ kind: 'none' })).toBe('nowhere in a team folder');
     expect(describePlace({ kind: 'mixed', teams: [fernway, coppervale] })).toBe('mixed: Fernway, Coppervale');
   });
 });

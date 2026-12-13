@@ -232,7 +232,6 @@ function NameField({ value, error, onChange }: { value: string; error?: string; 
         value={value}
         aria-invalid={error ? true : undefined}
         onChange={(event) => onChange(normalizeName(event.target.value))}
-        className="font-mono"
       />
       <FieldError>{error}</FieldError>
     </div>

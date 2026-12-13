@@ -82,13 +82,13 @@ export function registerMemoryTools(server: McpServer, toolset: () => MemoryTool
       description:
         'Saves one lasting fact for later work: how your person likes work done, a decision, a date, who does what, a convention. ' +
         'One plain sentence that stands on its own in its place (names, not "he"; dates, not "next Friday"). ' +
-        'scope personal (your person only), project, team (a teamspace) or workspace (the whole company). It is saved at once with Undo for people, ' +
+        'scope personal (your person only), project, team (a team folder) or workspace (the whole company). It is saved at once with Undo for people, ' +
         'or waits for someone\'s Add where the place asks first, or stays your person\'s when not everyone there could read where you learned it. ' +
         'Pass replaces with a memory id when a fact changed. Never secrets. To forget something, link the memory for your person: only people forget.',
       inputSchema: {
         text: z.string().trim().min(1).max(FACT_MAX_CHARS).describe('The fact, one sentence'),
         scope,
-        team: team.optional().describe('For team or project: the teamspace, by name or id'),
+        team: team.optional().describe('For team or project: the team folder, by name or id'),
         project: z.string().trim().min(1).max(4096).optional().describe("For project: by name, id, or its folder's path"),
         kind: z.enum(FACT_KINDS).optional(),
         since: date.optional().describe('When it became true, YYYY-MM-DD (default today)'),
@@ -111,7 +111,7 @@ export function registerMemoryTools(server: McpServer, toolset: () => MemoryTool
         query: z.string().trim().min(1).max(RECALL_QUERY_CHARS),
         in: z.array(z.enum(RECALL_IN)).min(1).max(2).optional().describe('Default both'),
         scope: scope.optional().describe('Memories of one kind of place only'),
-        team: team.optional().describe('One teamspace only'),
+        team: team.optional().describe('One team folder only'),
         past: z.boolean().optional().describe('Also facts that stopped being true'),
         limit: z.number().int().min(1).max(RECALL_MAX_LIMIT).optional().describe(`Of each, default ${RECALL_DEFAULT_LIMIT}`),
       },

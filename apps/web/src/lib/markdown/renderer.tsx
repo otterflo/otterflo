@@ -11,7 +11,7 @@ import { decideImage, imageOrigins, markdownUrlTransform, type ImagePolicy } fro
 /*
  * Markdown that people and agents write, made safe to show: agent answers in chats, task
  * descriptions and comments. Reading text at 13px on a 20px line (docs/design.md), small
- * headings, gray bullets, Geist Mono for code, 28px table rows.
+ * headings, gray bullets, the system monospace for code blocks, 28px table rows.
  *
  * - Raw HTML is ignored, and links keep react-markdown's URL check (no `javascript:`); they open
  *   in a new tab with no referrer, except links to the workspace's items inside a workspace,
@@ -44,7 +44,15 @@ export interface MarkdownProps {
   components?: (parts: Components) => Components;
   /** Rehype plugins that run before the parts draw, such as marking item links. Keep the list stable. */
   rehypePlugins?: Options["rehypePlugins"];
+  /**
+   * Chat's reading size: 14px text on a 22px line, 12px between paragraphs, headings a step up.
+   * Without it, the compact 14/20 of lists, cards and previews.
+   */
+  reading?: boolean;
 }
+
+/** The body text of each size: the compact one, or chat's reading size. */
+export const markdownBody = (reading = false) => (reading ? "text-reading tracking-[-0.01em]" : "text-sm leading-5");
 
 type HastElement = NonNullable<ExtraProps["node"]>;
 type HastChild = HastElement["children"][number];
@@ -107,16 +115,18 @@ export interface ComponentOptions {
   policy: ImagePolicy;
   base: string;
   onToggleTask?: (line: number) => void;
+  reading?: boolean;
 }
 
 /** How each Markdown element draws. Exported for the tests. */
-export function markdownComponents({ policy, base, onToggleTask }: ComponentOptions): Components {
+export function markdownComponents({ policy, base, onToggleTask, reading = false }: ComponentOptions): Components {
+  const body = markdownBody(reading);
   return {
-    h1: ({ node: _node, className, ...props }) => <h3 className={cn("pt-1 text-md leading-5 font-semibold", className)} {...props} />,
-    h2: ({ node: _node, className, ...props }) => <h4 className={cn("pt-1 text-sm font-semibold", className)} {...props} />,
-    h3: ({ node: _node, className, ...props }) => <h5 className={cn("text-sm font-semibold", className)} {...props} />,
-    h4: ({ node: _node, className, ...props }) => <h6 className={cn("text-sm font-semibold", className)} {...props} />,
-    p: ({ node: _node, className, ...props }) => <p className={cn("text-sm leading-5", className)} {...props} />,
+    h1: ({ node: _node, className, ...props }) => <h3 className={cn(reading ? "pt-1 text-md leading-6 font-semibold" : "pt-1 text-md leading-5 font-semibold", className)} {...props} />,
+    h2: ({ node: _node, className, ...props }) => <h4 className={cn(reading ? "pt-1 text-[15px] leading-[22px] font-semibold" : "pt-1 text-sm font-semibold", className)} {...props} />,
+    h3: ({ node: _node, className, ...props }) => <h5 className={cn(reading ? "text-reading font-semibold" : "text-sm font-semibold", className)} {...props} />,
+    h4: ({ node: _node, className, ...props }) => <h6 className={cn(reading ? "text-reading font-semibold" : "text-sm font-semibold", className)} {...props} />,
+    p: ({ node: _node, className, ...props }) => <p className={cn(body, className)} {...props} />,
     strong: ({ node: _node, className, ...props }) => <strong className={cn("font-semibold", className)} {...props} />,
     a: ({ node: _node, ...props }) => <MarkdownLink {...props} />,
     img: ({ node: _node, src, alt, title }) => {
@@ -152,16 +162,16 @@ export function markdownComponents({ policy, base, onToggleTask }: ComponentOpti
       );
     },
     ul: ({ node: _node, className, ...props }) => (
-      <ul className={cn("flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground", className)} {...props} />
+      <ul className={cn("flex list-disc flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1.5" : "gap-1", className)} {...props} />
     ),
     ol: ({ node: _node, className, ...props }) => (
-      <ol className={cn("flex list-decimal flex-col gap-1 pl-5 marker:text-muted-foreground", className)} {...props} />
+      <ol className={cn("flex list-decimal flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1.5" : "gap-1", className)} {...props} />
     ),
     li: ({ node, className, children, ...props }) => {
       const checkbox = node ? taskCheckbox(node) : null;
       if (!node || !checkbox) {
         return (
-          <li className={cn("text-sm leading-5", className)} {...props}>
+          <li className={cn(body, className)} {...props}>
             {children}
           </li>
         );
@@ -171,13 +181,13 @@ export function markdownComponents({ policy, base, onToggleTask }: ComponentOpti
       const line = node.position?.start.line;
       const toggle = onToggleTask && line ? () => onToggleTask(line) : undefined;
       return (
-        <li className={cn("flex list-none items-start gap-1.5 text-sm leading-5", className)} {...props}>
+        <li className={cn("flex list-none items-start gap-1.5", body, className)} {...props}>
           <Checkbox
             checked={checkbox.properties.checked === true}
             disabled={!toggle}
             onCheckedChange={toggle}
             aria-label={itemText(node).replace(/\s+/g, " ").trim() || "Checklist item"}
-            className="mt-[3px] -ml-5 size-3.5 rounded-[4px]"
+            className={cn("-ml-5 size-3.5 rounded-[4px]", reading ? "mt-[4px]" : "mt-[3px]")}
           />
           <div className="min-w-0 flex-1">{children}</div>
         </li>
@@ -191,7 +201,8 @@ export function markdownComponents({ policy, base, onToggleTask }: ComponentOpti
     code: ({ node: _node, className, ...props }) => (
       <code
         className={cn(
-          "rounded-[4px] border border-border bg-muted px-1 py-px font-mono text-xs [pre_&]:border-0 [pre_&]:bg-transparent [pre_&]:p-0",
+          "rounded-[4px] border border-border bg-muted px-1 py-px [pre_&]:border-0 [pre_&]:font-mono [pre_&]:bg-transparent [pre_&]:p-0",
+          reading ? "text-[13px] [pre_&]:text-xs" : "text-xs",
           className,
         )}
         {...props}
@@ -235,6 +246,7 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
   onToggleTask,
   components,
   rehypePlugins,
+  reading = false,
 }: MarkdownProps) {
   const page = base ?? pageOrigin();
   // The newest handler, read when a box is ticked. The parts depend only on whether ticking is
@@ -249,11 +261,12 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
       policy: { origins: origins ?? imageOrigins([pageOrigin(), env.storageUrl]) },
       base: page,
       onToggleTask: tickable ? (line) => toggleTask.current?.(line) : undefined,
+      reading,
     });
     return components ? components(own) : own;
-  }, [origins, page, tickable, components]);
+  }, [origins, page, tickable, components, reading]);
   return (
-    <div className={cn("flex min-w-0 flex-col gap-2.5 text-sm leading-5 break-words text-foreground", className)}>
+    <div className={cn("flex min-w-0 flex-col break-words text-foreground", reading ? "gap-3" : "gap-2.5", markdownBody(reading), className)}>
       {markdownElement(text, parts, rehypePlugins)}
     </div>
   );

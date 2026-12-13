@@ -7,13 +7,15 @@ import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-stora
 import { getNode } from "@/lib/tree/tree-state";
 import { useFilesState } from "../files-store";
 import { FileEditor } from "./editor-panel";
+import { FileBarControls } from "./file-bar";
+import type { FileMenuExtra } from "./file-menu";
 import type { TaskPageSlots } from "./task-file-body";
 
 /*
  * A file's editor on a page outside Home's tabs: a task's page in Tasks, a project's project.md,
  * a file in a project's Files tab. It is Home's own editor (./editor-panel.tsx, FileEditor) with
  * Home's save path, so a file edits the same wherever it opens: the page editor, editing together,
- * autosave, a task file's save guard, the icon, and an agent's changes with Keep and Rewind.
+ * autosave, a task file's save guard, the bar's slots, and an agent's changes with Keep and Rewind.
  * Drafts are the workspace's (../files-store.ts): an edit waiting here shows in Home's tab too,
  * and leaving the page saves it.
  */
@@ -21,24 +23,26 @@ import type { TaskPageSlots } from "./task-file-body";
 export interface FilePageProps {
   /** The file to edit. While the tree loads, the page shows its bar and a skeleton; then `missing` if it has no such file. */
   nodeId: string | null | undefined;
-  /** The page's own header around the file's controls (icon, presence, save state, Markdown switch). Default: the file's breadcrumb. */
+  /** The page's own header around the file's controls (./file-bar.tsx, `FileBarControls`). Default: the file's breadcrumb. */
   bar?: (controls: ReactNode) => ReactNode;
-  /** The bar's icon button; off where the page's header changes the icon itself. */
-  iconButton?: boolean;
+  /** The page's one action, in the controls' action slot (a task's Start with an agent). */
+  action?: ReactNode;
+  /** The page's own ··· items, above the file's, and the link its Copy link copies. */
+  menu?: { extra?: FileMenuExtra; linkOf?: () => string };
   /** What a task's page in Tasks adds around the description. */
   taskPage?: TaskPageSlots;
   /** Shown when the tree has no such file. */
   missing?: ReactNode;
   /**
    * The page is a shortcut scope around the bar and the file, as Home's editor panel is (the
-   * Markdown switch's ⇧⌘M, Keep and Rewind). A page whose bar is its own header, inside its page
+   * view switch's ⇧⌘M, Keep and Rewind). A page whose bar is its own header, inside its page
    * scope, passes false: the header keeps the page's keys, and only the file's body is a scope.
    */
   scoped?: boolean;
   className?: string;
 }
 
-export function FilePage({ nodeId, bar, iconButton, taskPage, missing, scoped = true, className }: FilePageProps) {
+export function FilePage({ nodeId, bar, action, menu, taskPage, missing, scoped = true, className }: FilePageProps) {
   const { workspace } = useActiveWorkspace();
   const session = useWorkspaceStorage();
   const tree = useTreeState();
@@ -58,12 +62,14 @@ export function FilePage({ nodeId, bar, iconButton, taskPage, missing, scoped = 
           workspaceId={workspace.id}
           files={files}
           bar={bar}
-          iconButton={iconButton}
+          action={action}
+          menu={menu}
           taskPage={taskPage}
         />
       ) : (
         <>
-          {bar?.(null)}
+          {/* While the file loads, or when it is gone, the page's own action stays (a task's Start with an agent). */}
+          {bar?.(action ? <FileBarControls action={action} /> : null)}
           {session && tree.loaded ? (
             (missing ?? <p className="px-7 pt-6 text-sm text-muted-foreground">That file is gone.</p>)
           ) : (

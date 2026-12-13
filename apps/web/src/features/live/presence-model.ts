@@ -15,7 +15,7 @@ export const ACTIVITIES: Record<string, { label: string; path: string | null }> 
   search: { label: "Search", path: "/search" },
   inbox: { label: "Inbox", path: "/inbox" },
   chats: { label: "Chats", path: "/chats" },
-  design: { label: "Design", path: "/design" },
+  design: { label: "Designs", path: "/design" },
   tasks: { label: "Tasks", path: "/tasks" },
   routines: { label: "Routines", path: "/routines" },
   plugins: { label: "Plugins", path: "/plugins" },

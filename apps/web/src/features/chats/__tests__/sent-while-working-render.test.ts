@@ -35,6 +35,7 @@ describe("messages sent while an agent works", () => {
     const html = waiting({});
     expect(html).toContain("Sent while working");
     expect(html).toContain("Use the Q4 numbers.");
+    expect(html).toContain('data-slot="user-message"');
     expect(html).toContain('aria-label="Don&#x27;t send it"');
     const queued = waiting({ message: message({ delivery: { mode: "follow_up", state: "queued" } }), canRemove: false });
     expect(queued).toContain("Queued");
@@ -44,6 +45,7 @@ describe("messages sent while an agent works", () => {
   it("name their sender in a shared chat", () => {
     const html = waiting({ shared: true, message: message({ author: { userId: "u-sam", agent: null, name: "Sam Taylor" } }), canRemove: false });
     expect(html).toContain("Sam Taylor");
+    expect(html).not.toContain('data-slot="user-message"');
     expect(html).toContain("Sent while working");
   });
 
@@ -52,6 +54,7 @@ describe("messages sent while an agent works", () => {
       createElement(SentInRun, { block: { text: "Then a summary.", author: { userId: "u-alex", name: "Alex Morgan" } }, message: null, shared: false, onOpen: () => undefined }),
     );
     expect(html).toContain("Then a summary.");
+    expect(html).toContain('data-slot="user-message"');
     expect(html).not.toContain("Queued");
   });
 });

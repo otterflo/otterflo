@@ -152,7 +152,7 @@ function KeysTable({
           return (
             <TableRow key={key.id} className="hover:bg-transparent">
               <TableCell className="truncate pr-3 pl-2 font-medium">{key.name}</TableCell>
-              <TableCell className="truncate px-0 pr-3 font-mono">{keyPreview(key.start)}</TableCell>
+              <TableCell className="truncate px-0 pr-3">{keyPreview(key.start)}</TableCell>
               {showUsedBy ? (
                 <TableCell className="px-0 pr-3">
                   {key.lastUsedBy ? (
@@ -243,7 +243,7 @@ function CreateKeyDialog({
               <DialogDescription>Shown once. Scripts send it as Authorization: Bearer, to the API or to this workspace's MCP address.</DialogDescription>
             </DialogHeader>
             <div className="flex items-start gap-2 rounded-md border border-border bg-muted py-2 pr-2 pl-3">
-              <code className="min-w-0 flex-1 py-0.5 font-mono text-xs leading-[18px] break-all text-foreground">
+              <code className="min-w-0 flex-1 py-0.5 text-xs leading-[18px] break-all text-foreground">
                 {created.key}
               </code>
               <Button variant="outline" size="sm" onClick={() => copy(created.key, "Key")}>

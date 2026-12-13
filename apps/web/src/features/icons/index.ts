@@ -7,7 +7,7 @@
  * - `PageHeaderIcon`: the large icon of a page header, with "Change icon" on hover.
  * - `IconPicker`: the Emoji / Icons / Upload picker.
  * - `TeamspaceHeaderIcon`, `TeamIconPicker`: a teamspace's own icon (on the team, `customIcon`).
- * - Team squares everywhere: `TeamFolderSquare` (features/files/file-icon) draws `customIcon`.
+ * - `TeamFolderSquare` (features/files/file-icon) draws the team's custom mark or its default symbol.
  */
 export { ItemIcon, IconGlyph, type ItemIconSize } from "./item-icon";
 export { ChangeIconButton, PageHeaderIcon, PAGE_HEADER_GROUP } from "./page-header-icon";

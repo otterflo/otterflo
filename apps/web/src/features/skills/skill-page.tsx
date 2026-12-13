@@ -320,7 +320,7 @@ function RawSkillFile({ skill }: { skill: SkillDetail }) {
     <section aria-label="SKILL.md" className="flex min-w-0 flex-col overflow-clip rounded-xl border border-border">
       <header className="flex min-h-10 items-center gap-2 border-b border-border bg-sidebar py-1.5 pr-2 pl-3.5">
         <span className="text-sm font-semibold text-foreground">SKILL.md</span>
-        <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">{`${skill.path}/SKILL.md`}</code>
+        <code className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{`${skill.path}/SKILL.md`}</code>
         <Tooltip>
           <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Copy the SKILL.md" onClick={() => void copy()} />}>
             <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.5} />

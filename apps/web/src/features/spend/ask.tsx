@@ -249,7 +249,7 @@ export function ChatAskedMessages({ workspaceId, asks, onEdit }: { workspaceId: 
     <>
       {asks.map((ask) => (
         <div key={ask.requestId} className="flex flex-col items-end gap-1.5">
-          <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-muted-foreground">
+          <div className="max-w-[min(498px,85%)] rounded-[14px] border border-dashed border-border-focus/60 bg-subtle/50 px-3.5 py-[7px] text-reading tracking-[-0.01em] break-words whitespace-pre-wrap text-muted-foreground">
             {ask.content}
           </div>
           <div className="flex min-w-0 items-center gap-1.5 text-xs">

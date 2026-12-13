@@ -158,7 +158,6 @@ export function InlineTextField({
   validate,
   normalize = (draft) => draft.trim(),
   disabled = false,
-  mono = false,
   maxLength,
   autoComplete = "off",
   label,
@@ -169,7 +168,6 @@ export function InlineTextField({
   validate?: (next: string) => string | null;
   normalize?: (draft: string) => string;
   disabled?: boolean;
-  mono?: boolean;
   maxLength?: number;
   autoComplete?: string;
   /** Names the field for screen readers when no <label> points at it. */
@@ -218,7 +216,6 @@ export function InlineTextField({
         disabled={disabled}
         maxLength={maxLength}
         autoComplete={autoComplete}
-        spellCheck={mono ? false : undefined}
         aria-invalid={error ? true : undefined}
         aria-busy={saving || undefined}
         onChange={(event) => {
@@ -235,7 +232,6 @@ export function InlineTextField({
             setError(null);
           }
         }}
-        className={cn(mono && "font-mono text-xs")}
       />
       <FieldError>{error}</FieldError>
     </>

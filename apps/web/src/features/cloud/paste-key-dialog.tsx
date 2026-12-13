@@ -113,7 +113,7 @@ function PasteKeyContent({ onClose }: { onClose: () => void }) {
             setKey(event.key.length === 1 ? event.key : "");
             if (paste.isError) paste.reset();
           }}
-          className={cn("h-9 font-mono text-sm", problem?.tone === "warning" && "border-border")}
+          className={cn("h-9 text-sm", problem?.tone === "warning" && "border-border")}
         />
         {problem ? (
           <p id={hintId} className={cn("flex items-start gap-1.5 text-xs", problem.tone === "warning" ? "text-warning" : "text-destructive")}>

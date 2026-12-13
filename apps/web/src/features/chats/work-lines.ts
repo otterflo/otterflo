@@ -269,6 +269,31 @@ export function shortDuration(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** "42 seconds", "1 minute", "1 hour 5 minutes": how long a run worked, in words. */
+export function longDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return seconds === 1 ? "1 second" : `${seconds} seconds`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const lead = hours === 1 ? "1 hour" : `${hours} hours`;
+  if (!rest) return lead;
+  return `${lead} ${rest === 1 ? "1 minute" : `${rest} minutes`}`;
+}
+
+/**
+ * The one line a finished run folds into (First Light, "Finished work collapses into one line"):
+ * "Worked for 42 seconds", or with another agent's name first, "Claude Code worked for 2 minutes".
+ * "Worked" alone when its times aren't known.
+ */
+export function workedLine(facts: { agentName?: string | null; startedAt: string | null | undefined; finishedAt: string | null | undefined }): string {
+  const start = facts.startedAt ? Date.parse(facts.startedAt) : Number.NaN;
+  const end = facts.finishedAt ? Date.parse(facts.finishedAt) : Number.NaN;
+  const time = Number.isFinite(start) && Number.isFinite(end) ? ` for ${longDuration(end - start)}` : "";
+  return facts.agentName ? `${facts.agentName} worked${time}` : `Worked${time}`;
+}
+
 /** "Thinking" while it streams; "Thought for 4s" once done (from its events' times); "Thought" when they're too close to tell. */
 export function thoughtLabel(thought: Pick<ThoughtBlock, "done" | "startedAt" | "endedAt">): string {
   if (!thought.done) return "Thinking";

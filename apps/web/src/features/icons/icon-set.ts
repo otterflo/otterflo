@@ -105,3 +105,12 @@ export const ICON_COLOR_KEYS = Object.keys(ICON_COLORS) as IconColorKey[];
 export function iconColorCss(color: IconColorKey): string {
   return color === "navy" ? "var(--foreground)" : ICON_COLORS[color].hex;
 }
+
+// Keep the original swatches and stored keys. Adjust only the ink on the small marks.
+const LIGHT_INK: Partial<Record<IconColorKey, string>> = { orange: "#CC5816", amber: "#A87008", gray: "#707A8D" };
+
+export function teamIconColor(key: IconColorKey): string {
+  const color = iconColorCss(key);
+  if (LIGHT_INK[key]) return `light-dark(${LIGHT_INK[key]}, ${color})`;
+  return key === "blue" || key === "teal" ? `light-dark(${color}, color-mix(in srgb, ${color} 72%, white))` : color;
+}

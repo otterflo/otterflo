@@ -283,7 +283,7 @@ export function ImportDialog({
 
 function importToast(result: SkillImport, place: SkillPlace): string {
   const count = result.skills.length;
-  const where = place.target.scope === "personal" ? "your Private" : place.target.scope === "workspace" ? "How we work" : (place.team?.name ?? "the teamspace");
+  const where = place.target.scope === "personal" ? "your Private" : place.target.scope === "workspace" ? "How we work" : (place.team?.name ?? "the team folder");
   return `Added ${count} ${count === 1 ? "skill" : "skills"} to ${where}`;
 }
 

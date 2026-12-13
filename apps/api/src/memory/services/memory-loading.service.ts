@@ -101,12 +101,12 @@ export class MemoryLoadingService implements OnModuleInit {
     const wordMatched: string[] = [];
     for (const file of readable) {
       if (file.scope === 'workspace') places.push({ file, heading: names.workspace, order: [2, 0, ''] });
-      else if (file.scope === 'team' && file.team_id && teamOrder.has(file.team_id)) places.push({ file, heading: names.teams.get(file.team_id) ?? 'Teamspace', order: [0, teamOrder.get(file.team_id)! * 2, ''] });
+      else if (file.scope === 'team' && file.team_id && teamOrder.has(file.team_id)) places.push({ file, heading: names.teams.get(file.team_id) ?? 'Team folder', order: [0, teamOrder.get(file.team_id)! * 2, ''] });
       else if (file.scope === 'project' && file.team_id && teamOrder.has(file.team_id) && file.project_id) {
         // A task run: its task's project only. A chat run: projects it attaches, others only when their facts match its words.
         if (task && file.project_id !== taskProject) continue;
         const project = names.projects.get(file.project_id) ?? 'Project';
-        places.push({ file, heading: `${names.teams.get(file.team_id) ?? 'Teamspace'} · ${project}`, order: [0, teamOrder.get(file.team_id)! * 2 + 1, project.toLowerCase()] });
+        places.push({ file, heading: `${names.teams.get(file.team_id) ?? 'Team folder'} · ${project}`, order: [0, teamOrder.get(file.team_id)! * 2 + 1, project.toLowerCase()] });
         if (!task && !attached.has(file.project_id)) wordMatched.push(file.id);
       } else if (file.scope === 'personal' && personal && file.user_id === userId) places.push({ file, heading: JUST_FOR_YOU, order: [3, 0, ''] });
     }
@@ -197,7 +197,7 @@ export class MemoryLoadingService implements OnModuleInit {
     const places: Place[] = [];
     for (const file of readable) {
       if (file.scope === 'workspace') places.push({ file, heading: names.workspace, order: [2, 0, ''] });
-      else if (file.scope === 'team' && file.team_id && teamOrder.has(file.team_id)) places.push({ file, heading: names.teams.get(file.team_id) ?? 'Teamspace', order: [0, teamOrder.get(file.team_id)!, ''] });
+      else if (file.scope === 'team' && file.team_id && teamOrder.has(file.team_id)) places.push({ file, heading: names.teams.get(file.team_id) ?? 'Team folder', order: [0, teamOrder.get(file.team_id)!, ''] });
       else if (file.scope === 'personal' && file.user_id === userId) places.push({ file, heading: JUST_FOR_YOU, order: [3, 0, ''] });
     }
     const facts = await this.factsOf(places.map((place) => place.file.id), null, { hidden: true });

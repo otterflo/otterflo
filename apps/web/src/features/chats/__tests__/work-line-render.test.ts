@@ -90,6 +90,9 @@ describe("items named in a run", () => {
     expect(textOf(markup)).toContain("Read Launch plan.md");
     expect(links(markup)).toEqual([{ href: PLAN_HREF, text: "Launch plan.md" }]);
     expect(markup).toContain('data-work-line="done"');
+    expect(markup).toContain('aria-label="Show every step"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).not.toContain('aria-label="Steps"');
     expect(markup).toContain("1 step");
   });
 

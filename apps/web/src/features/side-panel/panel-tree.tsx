@@ -6,7 +6,7 @@ import { isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { personKey } from "@/lib/person-storage";
 
 /*
- * The rows of an activity's side panel section (2026-12-08): the same 30 rows, icons, meta slot and
+ * The rows of an activity's side panel section (2026-12-08): the same rows, icons, meta slot and
  * keys as Home's tree (features/files/explorer.tsx), for things that aren't files on their own:
  * Tasks' boards and projects, routines, the Inbox's teamspaces, plugins. A row with `children` opens
  * and closes like a folder.
@@ -263,7 +263,7 @@ export function TreeHeading({
       role="presentation"
       data-slot="tree-heading"
       className={cn(
-        "group/tree-heading relative flex h-6 shrink-0 items-center gap-2 rounded-sm pr-1.5 text-sm text-muted-foreground select-none",
+        "group/tree-heading relative flex h-6 shrink-0 items-center gap-2 rounded-sm pr-1.5 text-xs text-muted-foreground select-none",
         dropTarget && "bg-tint text-selected-foreground",
         className,
       )}

@@ -27,6 +27,7 @@ import {
   Cancel01Icon,
   HistoryIcon,
   HugeiconsIcon,
+  KeyboardIcon,
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
@@ -50,11 +51,11 @@ import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
 import { currentPath, displayName, fileRole, isDesignNode, isSkillNode, isTaskFilePath } from "../display-name";
 import { itemTitleOf } from "../item-titles";
-import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
+import { fileKind, isSheetKind, isTextKind, maxEditableBytes } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { tabHints } from "../tabs";
 import { NodeIcon } from "../node-icon";
-import { ChangeIconButton, ItemIcon, iconNodeId } from "@/features/icons";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { recordFileReviews, refreshReviews } from "../file-reviews";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
@@ -63,10 +64,11 @@ import { useCanWrite } from "../use-teams";
 import { HistoryDrawer } from "./history-drawer";
 import { FileTabsMenu } from "./tab-menu";
 import type { BodyMode, FileBodyProps } from "./file-body";
-import { MarkdownBody, MarkdownTrailing } from "./markdown-body";
+import { DocKeysCard, MarkdownBody } from "./markdown-body";
 import { MarkerFileBar } from "./marker-bar";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
-import { SheetBody, SheetTrailing } from "./sheet-body";
+import { SheetBody, sheetReview } from "./sheet-body";
+import { TableKeysCard } from "./sheet/table-keys";
 import { SheetView } from "./sheet-view";
 import { TaskFileBody, type TaskPageSlots } from "./task-file-body";
 import { CodeView, TextEditor } from "./text-views";
@@ -79,7 +81,10 @@ import { LiveConnectionNotice, LiveDraftBar, SourceReadOnlyNotice, useRoomPeople
 import { pageMode, useLivePage } from "@/features/live/use-live-page";
 import { useReviewActions, useToReview } from "@/features/runs/use-review";
 import { retryDelay } from "./autosave";
-import { Breadcrumb, SaveStatus } from "./file-bar";
+import { Breadcrumb, FileBarControls, SaveStatus } from "./file-bar";
+import { AskAboutFileButton, AskAboutFileContext } from "./ask-about-file";
+import { FileMenu, type FileMenuEntry, type FileMenuExtra } from "./file-menu";
+import { ViewSwitch, viewKindOf, viewSwitchSpec } from "./view-switch";
 import { ViewingVersion } from "./viewing-version";
 import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
 import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
@@ -88,6 +93,7 @@ import { cycleTab } from "../tabs";
 import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
+import { LeadingPanelToggle } from "@/shell/side-panel-header";
 
 /** A skill's page in its tab (features/skills), loaded when one opens. */
 const SkillTab = lazy(() => import("@/features/skills/skill-tab").then((module) => ({ default: module.SkillTab })));
@@ -95,17 +101,12 @@ const SkillTab = lazy(() => import("@/features/skills/skill-tab").then((module) 
 // Autosave's timing lives in ./autosave, which the design canvas shares.
 export { retryDelay } from "./autosave";
 
-/** How a file opens when nobody chose: documents and sheets as previews, other text in the editor. */
-function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
-  if (reviewing) return "preview";
-  return kind === "text" ? "edit" : "preview";
-}
-
 /**
  * The editor panel (W04, W05): file tabs on a 40px bar (the window's top, which moves the window
  * in the Otterflo app, with the panel's show and hide buttons), the file's place in its team folder,
  * then the file itself. History opens as a drawer at the right. While an agent's changes wait
- * for review, the Keep / Rewind bar floats over the bottom; its keys work anywhere in the panel.
+ * for review, the Keep / Rewind bar floats over the bottom (a page has them under its changes
+ * instead); its keys work anywhere in the panel.
  */
 export function EditorPanel({
   chatButton = null,
@@ -206,6 +207,7 @@ export function EditorPanel({
       <FileTabs
         {...windowDragRegion()}
         leadingInset={inset}
+        leading={<LeadingPanelToggle />}
         actions={
           <>
             {chatButton ? <ChatButton kind={chatButton.kind} onClick={chatButton.onClick} /> : null}
@@ -305,6 +307,8 @@ export function EditorPanel({
         </FileTabsMenu>
       </FileTabs>
 
+      {/* Ask about this file, in the bar above the file: the tab menu's Add to chat (./ask-about-file.tsx). */}
+      <AskAboutFileContext value={() => (chatButton ? chatButton.onClick() : maximized ? onToggleMaximize() : undefined)}>
       <ShortcutScope className="flex min-h-0 flex-1">
         <div className="relative flex min-w-0 flex-1 flex-col">
           {activeId && isTableTab(activeId) ? (
@@ -340,6 +344,7 @@ export function EditorPanel({
           <HistoryPanel node={node} storage={session.storage} workspaceId={workspace.id} files={files} />
         ) : null}
       </ShortcutScope>
+      </AskAboutFileContext>
 
       <UnsavedDialog
         ids={closing}
@@ -443,17 +448,20 @@ export function FileEditor({
   workspaceId,
   files,
   bar,
-  iconButton = true,
+  action,
+  menu,
   taskPage,
 }: {
   node: TreeNode;
   storage: StorageClient;
   workspaceId: string;
   files: FilesState;
-  /** Draws the bar above the file around its controls (icon, presence, save state, Markdown switch). Default: the file's breadcrumb. */
+  /** Draws the bar above the file around its controls (./file-bar.tsx, `FileBarControls`). Default: the file's breadcrumb. */
   bar?: (controls: ReactNode) => ReactNode;
-  /** The bar's icon button; off where the page's own header changes the icon. */
-  iconButton?: boolean;
+  /** The page's one action, in the bar's action slot (a task's Start with an agent). */
+  action?: ReactNode;
+  /** The page's own items for the ···, above the common ones, and the link Copy link copies. */
+  menu?: { extra?: FileMenuExtra; linkOf?: () => string };
   /** What a task's page adds around the description, where it shows (features/tasks/task-page.tsx). */
   taskPage?: TaskPageSlots;
 }) {
@@ -471,12 +479,16 @@ export function FileEditor({
   const size = viewing === null ? node.size : (versions.data?.find((item) => item.version === viewing)?.size ?? node.size);
   const kept = files.kept[node.id] ?? null;
   const draft = files.drafts[node.id];
-  const review = useAgentReview(storage, workspaceId, viewing === null ? node : undefined, kind, kept);
+  // Pages and sheets show an agent's changes to everyone for a day (use-review.ts); Keep and Rewind stay
+  // its person's: under the passage in a page, in the footer of a sheet.
+  const review = useAgentReview(storage, workspaceId, viewing === null ? node : undefined, kind, kept, { others: kind === "markdown" || isSheetKind(kind) });
   const reviewing = Boolean(review) && !draft;
   const tooLarge = (node.size ?? 0) > maxEditableBytes(kind);
   const canWrite = useCanWrite();
   const editable = isTextKind(kind) && viewing === null && !tooLarge && canWrite(node.rootId, node.id);
-  const mode = editable ? (files.modes[node.id] ?? defaultMode(kind, Boolean(review))) : "preview";
+  // A file opens as its page, task or table, and a text or code file in View, read only, until
+  // Edit turns the editor on (First Light, "File header (unified)").
+  const mode = editable ? (files.modes[node.id] ?? "preview") : "preview";
   const editing = mode === "edit";
   const bodyMode: BodyMode = editing ? "source" : "rich";
   const setBodyMode = (next: BodyMode) => store.setMode(node.id, next === "source" ? "edit" : "preview");
@@ -624,7 +636,7 @@ export function FileEditor({
   }
 
   async function keep() {
-    if (!review) return;
+    if (!review?.mine) return;
     setKeeping(true);
     store.keep(node.id, review.changes.latestVersion);
     setKeeping(false);
@@ -635,7 +647,7 @@ export function FileEditor({
   }
 
   async function rewind() {
-    if (!review) return;
+    if (!review?.mine) return;
     const { baseVersion, latestVersion, agent } = review.changes;
     if (baseVersion === null) {
       setConfirmDiscardNew(true);
@@ -683,7 +695,7 @@ export function FileEditor({
     editable: editable && !(livePage?.snapshot.readOnly ?? false),
     review,
     reviewing,
-    reviewControls: { keep: () => void keep(), rewind: () => void rewind(), keeping, rewinding },
+    reviewControls: { keep: () => void keep(), rewind: () => void rewind(), keeping, rewinding, extra: keepAllExtra },
     live: livePage,
   };
 
@@ -748,7 +760,7 @@ export function FileEditor({
           onDownload={() => void actions.download(node.id, viewing ?? undefined)}
         />
       );
-    else body = <SheetView rows={rows.data} changes={reviewing ? review?.sheet : null} />;
+    else body = <SheetView rows={rows.data} changes={reviewing ? review?.sheet : null} review={sheetReview(review, bodyProps.reviewControls)} />;
   } else if (kind === "image" || kind === "pdf") {
     if (blob.isError) body = <LoadError onRetry={() => void blob.refetch()} />;
     else if (!preview) body = <ContentSkeleton />;
@@ -790,35 +802,47 @@ export function FileEditor({
     );
   }
 
-  const roomy = kind === "markdown" && !editing;
+  // One inset for every kind, 16px (the founder's "unify them", 2026-12-13); a page no longer gets 28.
+  // The bar's slots (First Light, "File header (unified)"): who's here, the save state, the view
+  // switch for the kind, the page's action, Ask about this file, and ···.
+  const viewKind = viewKindOf(kind, { task: Boolean(taskPath) });
+  const spec = viewKind ? viewSwitchSpec(viewKind, kind) : null;
+  // A text file says "Saved" only while it is edited, or while a save waits or failed.
+  const showSaved = editable && (viewKind !== "text" || editing || saveState !== "saved");
+  // A page's and a table's keys are in the ··· (they had a keyboard button of their own).
+  const more = useRef<HTMLButtonElement>(null);
+  const [keys, setKeys] = useState<"doc" | "table" | null>(null);
+  const keyItems: FileMenuEntry[] =
+    !editable ? [] : viewKind === "page" || viewKind === "task" ? [{ id: "doc-keys", label: "Doc keys", icon: KeyboardIcon, onSelect: () => setKeys("doc") }]
+    : viewKind === "sheet" && !editing ? [{ id: "table-keys", label: "Table keys", icon: KeyboardIcon, onSelect: () => setKeys("table") }]
+    : [];
   const controls = (
-    <>
-      {/* A project.md's icon is its project's, on the project's folder (as the tree and the breadcrumb show it). */}
-      {editable && iconButton ? <ChangeIconButton nodeId={iconNodeId(node, fileRole(node, tree))} /> : null}
-      {/* Who's here, and the follow chip (the live view). */}
-      <DocPresence nodeId={node.id} room={live?.room ?? null} />
-      {editable ? <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} /> : null}
-      {kind === "markdown" ? (
-        <MarkdownTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
-      ) : kind === "csv" || kind === "tsv" ? (
-        <SheetTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
-      ) : null}
-    </>
+    <FileBarControls
+      // Who's here, and the follow chip (the live view).
+      presence={<DocPresence nodeId={node.id} room={live?.room ?? null} />}
+      saved={showSaved ? <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} /> : null}
+      viewSwitch={editable && spec ? <ViewSwitch spec={spec} value={bodyMode} onChange={setBodyMode} /> : null}
+      action={action}
+      ask={<AskAboutFileButton node={node} />}
+      more={<FileMenu node={node} extra={[...(keyItems.length ? [keyItems] : []), ...(menu?.extra ?? [])]} linkOf={menu?.linkOf} triggerRef={more} />}
+    />
   );
   return (
     <>
-      {bar ? bar(controls) : <Breadcrumb node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} trailing={controls} />}
+      {bar ? bar(controls) : <Breadcrumb node={node} className="pr-2 pl-4" trailing={controls} />}
+      <DocKeysCard open={keys === "doc"} onOpenChange={(open) => setKeys(open ? "doc" : null)} anchor={more} />
+      <TableKeysCard open={keys === "table"} onOpenChange={(open) => setKeys(open ? "table" : null)} anchor={more} />
       {/* Under a page's own bar, the file is a shortcut scope of its own (Keep and Rewind's keys), apart from the page's header. */}
       <BodyScope scoped={Boolean(bar)}>
         {/* A memory file's or a skill's SKILL.md bar (./marker-bar.tsx). */}
-        <MarkerFileBar node={node} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} />
+        <MarkerFileBar node={node} className="pr-3 pl-4" />
         {viewing !== null ? (
           <ViewingVersion
             node={node}
             storage={storage}
             workspaceId={workspaceId}
             version={viewing}
-            className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
+            className="pr-3 pl-4"
             onBack={() => store.view(node.id, null)}
             onRewind={async () => {
               const ok = await actions.restore(node.id, viewing);
@@ -849,12 +873,13 @@ export function FileEditor({
             </Alert>
           </div>
         ) : null}
-        {livePage ? <LiveConnectionNotice snapshot={livePage.snapshot} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} /> : null}
+        {livePage ? <LiveConnectionNotice snapshot={livePage.snapshot} className="pr-3 pl-4" /> : null}
         {livePage?.snapshot.draft ? <LiveDraftBar room={livePage.room} className="px-4 pb-2" /> : null}
         <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
           {body}
         </div>
-        {review && reviewing && !editing ? (
+        {/* A page keeps and rewinds under its changes (page/review-layer.tsx), a sheet in its footer (./sheet/sheet-footer.tsx). */}
+        {review && reviewing && !editing && kind !== "markdown" && !isSheetKind(kind) ? (
           <KeepBar
             className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2"
             count={review.count}

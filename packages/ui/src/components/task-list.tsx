@@ -5,7 +5,7 @@ import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
 import { cn } from "cn"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
-import { Alert02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 
 import { Badge } from "@otterflo/ui/components/badge"
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
@@ -15,51 +15,71 @@ import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-i
 import { TeamSquare } from "@otterflo/ui/components/team-square"
 import { taskStatusLabels, type TaskAssignee, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks"
 
-/*
- * List view (Paper board 07): 34-high rows with hairlines between, grouped under 32-high
- * headers. Fixed lanes so columns line up: status, ID, title, then project, urgent flag, date
- * and assignee on the right.
- */
-
-/** The list's frame: radius 12 with a 1px line. Put group headers and rows inside. */
+/** Rows respond to the width of the list, including when chat shares the window. */
 function TaskList({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       role="list"
       data-slot="task-list"
-      className={cn("flex flex-col overflow-hidden rounded-xl border border-border", className)}
+      className={cn("@container/tasks flex min-w-0 flex-col p-4", className)}
       {...props}
     />
   )
 }
 
-/** A group header: the sidebar gray with status, name, count and "+". */
+/** Keep disclosure and quick create independent, including for keyboard users. */
 function TaskListGroupHeader({
   status,
   title,
   count,
   onAdd,
+  expanded,
+  onToggle,
   className,
   ...props
-}: Omit<React.ComponentProps<"div">, "title"> & {
+}: Omit<React.ComponentProps<"div">, "title" | "onToggle"> & {
   status: TaskStatus
   title?: React.ReactNode
   count?: number
   onAdd?: () => void
+  expanded?: boolean
+  onToggle?: () => void
 }) {
   const name = title ?? taskStatusLabels[status]
+  const heading = (
+    <>
+      {onToggle ? (
+        <HugeiconsIcon
+          icon={ArrowRight01Icon}
+          strokeWidth={1.75}
+          aria-hidden
+          className={cn("size-3.5 motion-safe:transition-transform", expanded && "rotate-90")}
+        />
+      ) : (
+        <TaskStatusIcon status={status} />
+      )}
+      <span className="truncate text-sm font-medium text-foreground">{name}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+    </>
+  )
   return (
     <div
       data-slot="task-list-group-header"
-      className={cn(
-        "flex h-8 shrink-0 items-center gap-2 border-b border-border bg-sidebar pr-2 pl-3 last:border-b-0",
-        className
-      )}
+      className={cn("flex h-9 shrink-0 items-center rounded-md bg-sidebar pr-2 not-first:mt-5", className)}
       {...props}
     >
-      <TaskStatusIcon status={status} className="size-3.5" />
-      <span className="text-sm font-semibold whitespace-nowrap text-foreground">{name}</span>
-      <span className="min-w-0 flex-1 text-sm text-muted-foreground tabular-nums">{count}</span>
+      {onToggle ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-3 outline-none hover:bg-accent focus-visible:bg-accent"
+        >
+          {heading}
+        </button>
+      ) : (
+        <span className="flex min-w-0 flex-1 items-center gap-2 px-3">{heading}</span>
+      )}
       {onAdd ? (
         <TaskAddButton
           label={`New task in ${typeof name === "string" ? name : taskStatusLabels[status]}`}
@@ -95,7 +115,6 @@ type TaskListRowProps = useRender.ComponentProps<"div"> & {
   status: TaskStatus
   /** The task's own icon, after the status (the status stays first): contracts/icons-and-design-links.md. */
   icon?: React.ReactNode
-  /** Lists show only urgent. */
   priority?: TaskPriority
   /** Already formatted, such as `Dec 4`. */
   due?: string | null
@@ -111,6 +130,60 @@ type TaskListRowProps = useRender.ComponentProps<"div"> & {
   review?: { label: string } | null
   selected?: boolean
 }
+
+/** Rows that need repair use the same columns even when status or ID is unavailable. */
+function TaskListLanes({
+  status,
+  taskId,
+  children,
+  place,
+  priority,
+  due,
+  assignee,
+  avatarUrl,
+}: Pick<TaskListRowProps, "taskId" | "priority" | "assignee" | "avatarUrl"> & {
+  status: React.ReactNode
+  children: React.ReactNode
+  place?: React.ReactNode
+  due?: React.ReactNode
+}) {
+  return (
+    <span
+      className={cn(
+        "grid min-h-12 w-full grid-cols-[28px_64px_minmax(0,1fr)_132px_28px_104px_28px] items-center gap-x-2 gap-y-1 px-2 py-2 text-xs text-muted-foreground",
+        "@max-2xl/tasks:grid-cols-[28px_64px_minmax(0,1fr)_28px_104px_28px]",
+        "@max-sm/tasks:grid-cols-[20px_minmax(0,1fr)_20px_92px_24px] @max-sm/tasks:gap-x-1.5 @max-sm/tasks:px-1"
+      )}
+    >
+      <span className="flex justify-center @max-2xl/tasks:col-start-1 @max-2xl/tasks:row-span-2 @max-2xl/tasks:row-start-1">
+        {status}
+      </span>
+      <span className="truncate tabular-nums @max-2xl/tasks:col-start-2 @max-2xl/tasks:row-start-2" title={taskId}>
+        {taskId}
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @max-2xl/tasks:col-start-2 @max-2xl/tasks:-col-end-1 @max-2xl/tasks:row-start-1">
+        {children}
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5 @max-sm/tasks:col-start-2 @max-sm/tasks:-col-end-1 @max-sm/tasks:row-start-3 @max-sm/tasks:empty:hidden">
+        {place}
+      </span>
+      <span className="flex justify-center">
+        {priority && priority !== "none" ? <TaskPriorityIcon priority={priority} label /> : null}
+      </span>
+      <span className="flex min-w-0 items-center justify-end gap-1 text-right tabular-nums">{due}</span>
+      <span className="flex justify-center">
+        {assignee ? (
+          <TaskAssigneeMark assignee={assignee} avatarUrl={avatarUrl} className="size-6" />
+        ) : (
+          <span role="img" aria-label="No assignee" className="size-5 rounded-full border border-dashed border-border-focus" />
+        )}
+      </span>
+    </span>
+  )
+}
+
+const taskRowClassName =
+  "group/task-row block min-w-0 shrink-0 border-b border-border text-left outline-none last:border-b-0 hover:bg-sidebar focus-visible:bg-accent motion-safe:transition-colors data-selected:bg-tint data-selected:focus-visible:bg-tint-hover"
 
 function TaskListRow({
   className,
@@ -136,19 +209,31 @@ function TaskListRow({
     props: mergeProps<"div">(
       {
         role: "listitem",
-        className: cn(
-          "group/task-row flex h-[34px] shrink-0 items-center gap-2.5 border-b border-border px-3 text-left transition-colors outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent data-selected:bg-tint data-selected:focus-visible:bg-tint-hover",
-          className
-        ),
+        className: cn(taskRowClassName, className),
         children: (
-          <>
-            <span className="flex w-4 shrink-0 justify-center">
-              <TaskStatusIcon status={status} label className="size-3.5" />
-            </span>
-            {icon ? <span className="-ml-1 flex w-4 shrink-0 justify-center">{icon}</span> : null}
-            <span className="w-[52px] shrink-0 truncate text-xs text-muted-foreground">{taskId}</span>
-            <span className="flex min-w-0 flex-1 items-center gap-2">
+          <TaskListLanes
+            taskId={taskId}
+            status={<TaskStatusIcon status={status} label />}
+            assignee={assignee}
+            avatarUrl={avatarUrl}
+            priority={priority}
+            place={project ? (
+              <>
+                {project.icon ?? <TeamSquare color={project.teamColor} icon={project.teamIcon} size={12} />}
+                <span className="truncate" title={project.name}>{project.name}</span>
+              </>
+            ) : null}
+            due={due && overdue ? (
+              <span className="flex items-center gap-1 font-medium text-warning">
+                <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} className="size-3 shrink-0" aria-label="Overdue" />
+                {due}
+              </span>
+            ) : due}
+          >
+            <span className="flex min-w-0 max-w-full items-center gap-2">
+              {icon}
               <span
+                title={title}
                 className={cn(
                   "truncate text-sm font-medium",
                   status === "done" || status === "canceled" ? "text-muted-foreground" : "text-foreground"
@@ -156,60 +241,28 @@ function TaskListRow({
               >
                 {title}
               </span>
-              {running ? (
-                <span
-                  data-slot="task-row-run"
-                  data-waiting={running.waiting ? "" : undefined}
-                  className={cn(
-                    "flex h-[18px] shrink-0 items-center gap-[5px] rounded-sm pr-1.5 pl-1 text-2xs font-medium whitespace-nowrap",
-                    running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-foreground"
-                  )}
-                >
-                  {/* Waiting for a person keeps the sea; the words turn amber. */}
-                  <HalftoneSea state="working" size="glyph" />
-                  {running.label ?? `${running.agentName} for ${running.startedFor}`}
-                </span>
-              ) : review ? (
-                <span className="flex h-[18px] shrink-0 items-center rounded-sm bg-tint px-1.5 text-2xs font-medium whitespace-nowrap text-tint-foreground">
-                  {review.label}
-                </span>
-              ) : null}
-              {labels.map((label) => (
-                <Badge key={label} variant="outline" className="bg-background">
-                  {label}
-                </Badge>
-              ))}
             </span>
-            <span className="flex w-[132px] shrink-0 items-center gap-1.5">
-              {project ? (
-                <>
-                  {project.icon ?? <TeamSquare color={project.teamColor} icon={project.teamIcon} size={12} />}
-                  <span className="truncate text-xs text-muted-foreground">{project.name}</span>
-                </>
-              ) : null}
-            </span>
-            <span className="flex size-3.5 shrink-0 items-center justify-center">
-              {priority === "urgent" ? <TaskPriorityIcon priority="urgent" label className="size-3.5" /> : null}
-            </span>
-            <span
-              className={cn(
-                "flex w-16 shrink-0 items-center justify-end gap-1 text-xs whitespace-nowrap",
-                overdue ? "font-medium text-warning" : "text-muted-foreground"
-              )}
-            >
-              {due && overdue ? (
-                <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} className="size-3 shrink-0" aria-label="Overdue" />
-              ) : null}
-              {due}
-            </span>
-            <span className="flex size-5 shrink-0 items-center justify-center">
-              {assignee ? (
-                <TaskAssigneeMark assignee={assignee} avatarUrl={avatarUrl} />
-              ) : (
-                <span aria-label="No assignee" className="size-5 rounded-full border border-dashed border-border-focus" />
-              )}
-            </span>
-          </>
+            {running ? (
+              <span
+                data-slot="task-row-run"
+                data-waiting={running.waiting ? "" : undefined}
+                className={cn(
+                  "flex max-w-full items-center gap-1 rounded-sm pr-1.5 pl-1 text-2xs font-medium",
+                  running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-foreground"
+                )}
+              >
+                <HalftoneSea state="working" size="glyph" />
+                <span className="truncate">{running.label ?? `${running.agentName} for ${running.startedFor}`}</span>
+              </span>
+            ) : review ? (
+              <span className="max-w-full truncate rounded-sm bg-tint px-1.5 py-0.5 text-2xs font-medium text-tint-foreground">{review.label}</span>
+            ) : null}
+            {labels.map((label) => (
+              <Badge key={label} variant="outline" className="max-w-full bg-background">
+                <span className="truncate">{label}</span>
+              </Badge>
+            ))}
+          </TaskListLanes>
         ),
       },
       props
@@ -223,5 +276,5 @@ function TaskListRow({
   })
 }
 
-export { TaskList, TaskListGroupHeader, TaskListRow }
+export { TaskList, TaskListGroupHeader, TaskListLanes, TaskListRow, taskRowClassName }
 export type { TaskListRowProject, TaskListRowProps, TaskListRowRun }

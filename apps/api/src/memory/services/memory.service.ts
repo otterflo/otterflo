@@ -149,11 +149,11 @@ export class MemoryService {
   /** A body's scope, as a target the caller can at least open. A person's own Private is made by their first add. */
   private async targetFor(ctx: ReaderContext, input: ScopeInput, person?: { userId: string; name: string }): Promise<MemoryTarget> {
     const ref: ScopeRef = { scope: input.scope, teamId: input.teamId ?? null, projectId: input.projectId ?? null, userId: input.scope === 'personal' ? ctx.userId : null };
-    if (ref.scope === 'team' && !ref.teamId) throw invalid('A teamspace memory names its teamId.');
+    if (ref.scope === 'team' && !ref.teamId) throw invalid('A team folder memory names its teamId.');
     if (ref.scope === 'project' && !ref.projectId) throw invalid('A project memory names its projectId.');
-    if ((ref.scope === 'team' && !isUuid(ref.teamId!)) || (ref.scope === 'project' && !isUuid(ref.projectId!))) throw notFound(ref.scope === 'team' ? 'That teamspace was not found.' : 'That project was not found.');
+    if ((ref.scope === 'team' && !isUuid(ref.teamId!)) || (ref.scope === 'project' && !isUuid(ref.projectId!))) throw notFound(ref.scope === 'team' ? 'That team folder was not found.' : 'That project was not found.');
     const target = await this.files.target(ctx.workspaceId, ref, ref.scope === 'personal' ? (person ?? { userId: ctx.userId, name: 'Someone' }) : undefined);
-    if (!this.views.canOpenScope(ctx, target.scope, target.teamId, target.userId)) throw notFound(target.scope === 'project' ? 'That project was not found.' : 'That teamspace was not found.');
+    if (!this.views.canOpenScope(ctx, target.scope, target.teamId, target.userId)) throw notFound(target.scope === 'project' ? 'That project was not found.' : 'That team folder was not found.');
     return target;
   }
 
@@ -661,7 +661,7 @@ export class MemoryService {
     const row = await this.factFor(ctx, memoryId);
     if (row.scope !== 'personal' || row.user_id !== ctx.userId) throw forbidden('Only your own memories are shared, by you.');
     if (row.section !== 'current') throw conflict('Only a current memory is shared.');
-    if (row.hidden) throw invalid('This came from something only you can see, so it stays yours. Add it to the teamspace in your own words if you want to.');
+    if (row.hidden) throw invalid('This came from something only you can see, so it stays yours. Add it to the team folder in your own words if you want to.');
     // A personal file is its person's to type in by hand: its words go through the same checks as an
     // add before they reach a shared file (the never-store list, the length; security review 2026-12-08).
     const text = await this.checkText(ctx.workspaceId, row.text);
@@ -675,7 +675,7 @@ export class MemoryService {
       if (share.scope === 'team') teamId = share.id;
       if (share.scope === 'project') projectId = share.id;
     }
-    if (scope === 'personal') throw invalid('It is yours already: share it with the workspace, a teamspace or a project.');
+    if (scope === 'personal') throw invalid('It is yours already: share it with the workspace, a team folder or a project.');
     const target = await this.targetFor(ctx, { scope, teamId: teamId ?? undefined, projectId: projectId ?? undefined });
     const personalTarget = await this.targetOfRow(ctx.workspaceId, row);
     const source = row.source ? sourceText({ type: row.source.type, id: row.source.id, sub: row.source.sub ?? null }) : `person:${ctx.userId}`;
@@ -766,7 +766,7 @@ export class MemoryService {
     const ctx = await this.contextOf(actor, workspaceId);
     const shared = patch.enabled !== undefined || patch.learn !== undefined || patch.workspaceMode !== undefined || (patch.teams?.length ?? 0) > 0;
     if (shared && ctx.role === 'member') throw forbidden("Only owners and admins change the workspace's memory settings. Learn about me is yours to change.");
-    for (const team of patch.teams ?? []) if (!ctx.teams.has(team.teamId)) throw notFound('That teamspace was not found.');
+    for (const team of patch.teams ?? []) if (!ctx.teams.has(team.teamId)) throw notFound('That team folder was not found.');
     await this.settings.apply(ctx.workspaceId, ctx.userId, patch);
     return this.getSettings(actor, workspaceId);
   }

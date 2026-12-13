@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { AgentLogo } from "@/lib/agents";
 import { useState } from "react";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
@@ -67,7 +67,7 @@ export function MemorySuggestionCard({ workspaceId, item }: { workspaceId: strin
           <AvatarFallback>{initials(item.asker.person.name)}</AvatarFallback>
         </Avatar>
       ) : (
-        <AgentTile label={item.asker.agent?.name ?? "Otterflo"} />
+        <AgentLogo agent={item.asker.agent ? { id: item.asker.agent.id, logo: item.asker.agent.id } : null} size={24} />
       )}
       <div className="flex min-w-0 grow flex-col gap-0.5">
         <span className="text-sm font-semibold text-foreground">{suggestionHeading(item)}</span>

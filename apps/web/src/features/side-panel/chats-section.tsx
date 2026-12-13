@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
+import { TREE_ROW_HEIGHT } from "@otterflo/ui/components/tree";
+import { cn } from "@otterflo/ui/lib/utils";
 import { ArrowDown01Icon, ArrowUp01Icon, HugeiconsIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { isNumber, useStoredState } from "@/lib/local-storage";
 import { personKey } from "@/lib/person-storage";
@@ -20,7 +22,7 @@ import { useCurrentActivity } from "@/shell/open-item";
  * The Chats section (contracts/side-panel.md): every pinned chat first, in pin order (as the API
  * lists them), each with a pin before its time, then the latest unpinned ones by recency. "Show
  * more" adds 10 more at a time, inline, until there are none; "Show less" goes back. How many show
- * is kept for the person on this device. The Chats page is the section's ··· › Open Chats page.
+ * is kept for the person on this device. All chats opens the Chats page.
  * A chat opens beside what's open, as before; each row keeps the chat's menu (Pin, Archive, Delete).
  */
 
@@ -87,7 +89,7 @@ export function MoreRow({ label, icon, onClick }: { label: string; icon: IconSvg
       <button
         type="button"
         onClick={onClick}
-        className="flex h-[30px] w-full items-center gap-1.5 rounded-sm pl-[26px] text-left text-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent"
+        className={cn(TREE_ROW_HEIGHT, "flex w-full items-center gap-1.5 rounded-sm pl-[26px] text-left text-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent")}
       >
         <HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
         {label}
@@ -122,14 +124,30 @@ export function ChatsSectionRows() {
   const { shown, more } = sectionChats(chats.data ?? [], extra);
   return (
     <>
-    <ul aria-label="Latest chats" className="flex flex-col gap-px px-2">
-      {shown.map((chat) => (
-        <ChatRow key={chat.id} chat={chat} selected={search.chat === chat.id} onOpen={() => openPreview(chat.id)} onOpenBehind={() => openBehind(chat.id)} onKeep={() => keep(chat.id)} onAction={actions.run} />
-      ))}
-      {!chats.isPending && more ? <MoreRow label="Show more" icon={ArrowDown01Icon} onClick={() => setExtra(showMore)} /> : null}
-      {!chats.isPending && extra > 0 ? <MoreRow label="Show less" icon={ArrowUp01Icon} onClick={() => setExtra(showLess)} /> : null}
-    </ul>
-    {actions.dialog}
+      <ul aria-label="Latest chats" className="flex flex-col px-2">
+        {shown.map((chat) => (
+          <ChatRow
+            key={chat.id}
+            chat={chat}
+            selected={search.chat === chat.id}
+            onOpen={() => openPreview(chat.id)}
+            onOpenBehind={() => openBehind(chat.id)}
+            onKeep={() => keep(chat.id)}
+            onAction={actions.run}
+          />
+        ))}
+        {!chats.isPending && more ? <MoreRow label="Show more" icon={ArrowDown01Icon} onClick={() => setExtra(showMore)} /> : null}
+        {!chats.isPending && extra > 0 ? <MoreRow label="Show less" icon={ArrowUp01Icon} onClick={() => setExtra(showLess)} /> : null}
+        <li>
+          <Link
+            {...at.chats()}
+            className={cn(TREE_ROW_HEIGHT, "flex items-center rounded-sm pl-12 text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent")}
+          >
+            All chats
+          </Link>
+        </li>
+      </ul>
+      {actions.dialog}
     </>
   );
 }

@@ -71,7 +71,7 @@ function ByHand({ apiUrl, workspaceId, workspaceSlug, bordered }: { apiUrl: stri
       <div className="flex items-center gap-3 border-b border-border px-3.5 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-xs text-muted-foreground">This workspace's MCP address</span>
-          <code className="truncate font-mono text-[12.5px] text-foreground">{url}</code>
+          <code className="truncate text-xs text-foreground">{url}</code>
         </div>
         <Button variant="outline" size="sm" onClick={() => void copy(url, "address")}>
           <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
@@ -99,7 +99,7 @@ function ByHand({ apiUrl, workspaceId, workspaceSlug, bordered }: { apiUrl: stri
       <div role="tabpanel" aria-label={line.name} className="flex flex-col gap-2 px-3.5 py-3">
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {line.kind === "command" ? "Run in a terminal" : <>Add to <code className="font-mono text-[11.5px] text-foreground">{line.file}</code></>}
+            {line.kind === "command" ? "Run in a terminal" : <>Add to <code className="text-foreground">{line.file}</code></>}
           </span>
           <Button variant="outline" size="sm" onClick={() => void copy(line.text, line.kind === "command" ? "command" : "entry")}>
             <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />

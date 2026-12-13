@@ -29,7 +29,7 @@ export function suggestionAdds(diff: string): boolean {
 /** "Otterflo suggests adding to Fernway", "Sam Taylor suggests a change to How we work". */
 export function suggestionTitle(item: Pick<InstructionsRequest, "asker" | "scope" | "team" | "diff">): string {
   const who = item.asker.agent?.name ?? item.asker.person.name;
-  const where = item.scope === "team" ? (item.team?.name ?? "a teamspace") : "How we work";
+  const where = item.scope === "team" ? (item.team?.name ?? "a team folder") : "How we work";
   return suggestionAdds(item.diff) ? `${who} suggests adding to ${where}` : `${who} suggests a change to ${where}`;
 }
 

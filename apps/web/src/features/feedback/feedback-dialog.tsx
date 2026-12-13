@@ -6,9 +6,9 @@ import { FieldError } from "@otterflo/ui/components/field";
 import { Label } from "@otterflo/ui/components/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Textarea } from "@otterflo/ui/components/textarea";
-import { Cancel01Icon, CheckmarkCircle02Icon, HugeiconsIcon, Image01Icon, ImageAdd01Icon } from "@otterflo/ui/lib/icons";
+import { Cancel01Icon, CheckmarkCircle02Icon, HugeiconsIcon, Image01Icon, ImageAdd01Icon, TextIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
-import { feedbackInput, feedbackVersion, useSendFeedback, type FeedbackKind } from "./api";
+import { feedbackInput, feedbackVersion, useSendFeedback, withAttachment, type FeedbackAttachment, type FeedbackKind } from "./api";
 import { recentErrors } from "./console-note";
 import { prepareScreenshot, type Screenshot } from "./screenshot";
 
@@ -24,22 +24,34 @@ const kilobytes = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.
 
 /**
  * The Help menu's form on hosted Otterflo (contracts/product-api.md, "Feedback (hosted)"): a message, and a screenshot
- * and the tab's recent errors only when the person adds them. It goes privately to the Otterflo team.
+ * and the tab's recent errors only when the person adds them. It goes privately to the Otterflo team. `attachment`:
+ * something the person reports from where they are (a chat answer's Report a problem), shown as a chip they can take off.
  */
-export function FeedbackDialog({ open, kind, onOpenChange }: { open: boolean; kind: FeedbackKind; onOpenChange: (open: boolean) => void }) {
+export function FeedbackDialog({
+  open,
+  kind,
+  onOpenChange,
+  attachment = null,
+}: {
+  open: boolean;
+  kind: FeedbackKind;
+  onOpenChange: (open: boolean) => void;
+  attachment?: FeedbackAttachment | null;
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[520px]">{open ? <FeedbackForm initialKind={kind} /> : null}</DialogContent>
+      <DialogContent className="sm:max-w-[520px]">{open ? <FeedbackForm initialKind={kind} initialAttachment={attachment} /> : null}</DialogContent>
     </Dialog>
   );
 }
 
-function FeedbackForm({ initialKind }: { initialKind: FeedbackKind }) {
+function FeedbackForm({ initialKind, initialAttachment }: { initialKind: FeedbackKind; initialAttachment: FeedbackAttachment | null }) {
   const active = useContext(ActiveWorkspaceContext);
   const send = useSendFeedback();
   const [kind, setKind] = useState<FeedbackKind>(initialKind);
   const [message, setMessage] = useState("");
   const [screenshot, setScreenshot] = useState<Screenshot | null>(null);
+  const [attached, setAttached] = useState(initialAttachment);
   const [attaching, setAttaching] = useState(false);
   const [withErrors, setWithErrors] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +82,7 @@ function FeedbackForm({ initialKind }: { initialKind: FeedbackKind }) {
       await send.mutateAsync(
         feedbackInput({
           kind,
-          message,
+          message: withAttachment(message, attached),
           workspaceId: active?.workspace.id ?? null,
           pathname: window.location.pathname,
           version: feedbackVersion(typeof __OTTERFLO_VERSION__ === "string" ? __OTTERFLO_VERSION__ : undefined, import.meta.env.DEV),
@@ -151,6 +163,22 @@ function FeedbackForm({ initialKind }: { initialKind: FeedbackKind }) {
           />
         </div>
         <div className="flex flex-col gap-2">
+          {attached ? (
+            <span className="flex h-7 w-fit max-w-full items-center gap-1.5 rounded-md border border-border bg-muted pr-1 pl-2 text-xs">
+              <HugeiconsIcon icon={TextIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">
+                {attached.label} · {kilobytes(new Blob([attached.text]).size)}
+              </span>
+              <button
+                type="button"
+                aria-label={`Remove ${attached.label.toLowerCase()}`}
+                onClick={() => setAttached(null)}
+                className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+              >
+                <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+              </button>
+            </span>
+          ) : null}
           {screenshot ? (
             <span className="flex h-7 w-fit items-center gap-1.5 rounded-md border border-border bg-muted pr-1 pl-2 text-xs">
               <HugeiconsIcon icon={Image01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />

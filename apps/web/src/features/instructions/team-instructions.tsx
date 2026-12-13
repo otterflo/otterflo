@@ -55,7 +55,7 @@ export function TeamInstructionsSection({ workspaceId }: { workspaceId: string }
       {mine.map((team) => (
         <TeamRow key={team.id} workspaceId={workspaceId} team={team} onSuggest={setSuggesting} />
       ))}
-      {mine.length === 0 ? <p className="px-3.5 py-3 text-sm text-muted-foreground">You aren't in a teamspace yet.</p> : null}
+      {mine.length === 0 ? <p className="px-3.5 py-3 text-sm text-muted-foreground">You aren't in a team folder yet.</p> : null}
       <SuggestDialog workspaceId={workspaceId} target={suggesting} onClose={() => setSuggesting(null)} />
     </div>
   );
@@ -93,7 +93,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex items-center gap-2 text-sm font-medium">
             {team.name}
-            <code className="truncate font-mono text-[11.5px] font-normal text-muted-foreground">{path}</code>
+            <code className="truncate text-xs font-normal text-muted-foreground">{path}</code>
             {!canWrite ? (
               <span className="flex h-[18px] shrink-0 items-center gap-1 rounded-[4px] bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
                 <HugeiconsIcon icon={LockIcon} strokeWidth={2} aria-hidden className="size-[11px]" />
@@ -104,7 +104,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
           <span className="truncate text-xs text-muted-foreground">
             {file
               ? `Version ${file.version ?? 1}${file.updatedBy ? ` · ${authorLine({ name: file.updatedBy.name, agent: file.updatedBy.agent ?? null, device: file.updatedBy.device ?? null })}` : ""} · ${within(timeAgo(file.updatedAt))}`
-              : "No AGENTS.md yet: agents in this teamspace read only the workspace's instructions and their own"}
+              : "No AGENTS.md yet: agents in this team folder read only the workspace's instructions and their own"}
           </span>
         </div>
         {file ? (
@@ -159,7 +159,7 @@ export function TeamInstructionsLine({ workspaceId, team }: { workspaceId: strin
     <div className="flex items-center gap-2 rounded-lg border border-border bg-sidebar px-3 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="text-sm font-medium">Team instructions</span>
-        <code className="truncate font-mono text-[11.5px] text-muted-foreground">{file ? teamFilePath(team.name) : `No ${teamFilePath(team.name)} yet`}</code>
+        <code className="truncate text-xs text-muted-foreground">{file ? teamFilePath(team.name) : `No ${teamFilePath(team.name)} yet`}</code>
       </div>
       {file ? (
         <>

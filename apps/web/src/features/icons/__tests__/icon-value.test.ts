@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatIcon, isEmoji, parseIcon } from "../icon-value";
+import { searchFolderIcons } from "../folder-catalog";
+import { formatFolderIcon, formatIcon, isEmoji, parseIcon } from "../icon-value";
 
 describe("parseIcon", () => {
   it("reads an emoji as itself", () => {
@@ -11,6 +12,19 @@ describe("parseIcon", () => {
   it("reads a curated icon in one of the eight colors", () => {
     expect(parseIcon("icon:star:red")).toEqual({ kind: "icon", name: "star", color: "red" });
     expect(parseIcon(" icon:rocket:navy ")).toEqual({ kind: "icon", name: "rocket", color: "navy" });
+  });
+
+  it("accepts every catalog drawing with its of- prefix and preserves legacy names", () => {
+    const keys = searchFolderIcons("").flatMap((group) => group.icons.map(([name]) => name));
+    expect(new Set(keys).size).toBe(136);
+    for (const name of keys) {
+      const value = formatFolderIcon(name, "blue");
+      expect(value).toBe(`icon:of-${name}:blue`);
+      const parsed = parseIcon(value);
+      expect(parsed).toEqual({ kind: "icon", name: `of-${name}`, color: "blue" });
+      expect(formatIcon(parsed!)).toBe(value);
+    }
+    expect(formatIcon(parseIcon("icon:rocket:blue")!)).toBe("icon:rocket:blue");
   });
 
   it("reads an upload by its id", () => {
@@ -26,6 +40,10 @@ describe("parseIcon", () => {
       "icon:star",
       "icon:star:purple",
       "icon:unicorn-ship:red",
+      "icon:frontend:teal",
+      "icon:of-unknown-ship:teal",
+      "icon:of-of-rocket:teal",
+      "icon:of-rocket:purple",
       "icon:Star:red",
       "icon:star:red:extra",
       "upload:not-a-uuid",

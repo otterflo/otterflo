@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AgentLogo } from "@/lib/agents";
 import { useState, type ReactNode } from "react";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
@@ -97,14 +97,14 @@ export function GuidePage() {
               <Suggestions workspaceId={workspace.id} />
               <RecentlyRemembered workspaceId={workspace.id} />
               <HowWeWork workspaceId={workspace.id} workspaceName={workspace.name} layer={layers.data?.workspace} canEdit={canManageWorkspace(workspace.role)} />
-              <Section title="Teamspaces" aside="Each teamspace's own notes, memories and skills. You see the ones you're in.">
+              <Section title="Team Folders" aside="Each team folder's own notes, memories and skills. You see the ones you're in.">
                 {teams.isPending ? (
                   <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
                     <Skeleton className="h-[148px] rounded-xl" />
                     <Skeleton className="h-[148px] rounded-xl" />
                   </div>
                 ) : mine.length === 0 ? (
-                  <p className={EMPTY}>You aren't in a teamspace yet.</p>
+                  <p className={EMPTY}>You aren't in a team folder yet.</p>
                 ) : (
                   <div className="grid grid-cols-1 gap-4 @[720px]:grid-cols-2">
                     {mine.map((team) => (
@@ -195,7 +195,7 @@ function PartKnowledge({
 function SuggestionBanner({ workspaceId, item }: { workspaceId: string; item: InstructionsRequest }) {
   const queryClient = useQueryClient();
   const settle = () => void queryClient.invalidateQueries({ queryKey: instructionKeys.all(workspaceId) });
-  const where = item.scope === "team" ? (item.team?.name ?? "the teamspace") : "How we work";
+  const where = item.scope === "team" ? (item.team?.name ?? "the team folder") : "How we work";
   const add = useMutation({
     mutationFn: () => instructionsApi.approve(workspaceId, item.id),
     onSuccess: () => toast.success(`Added to ${where}`, { description: "Agents read it from their next start." }),
@@ -211,7 +211,7 @@ function SuggestionBanner({ workspaceId, item }: { workspaceId: string; item: In
   return (
     <div className="flex items-center gap-3.5 rounded-xl bg-tint py-3.5 pr-3.5 pl-4">
       {item.asker.agent ? (
-        <AgentTile label={item.asker.agent.name} />
+        <AgentLogo agent={{ id: item.asker.agent.id, logo: item.asker.agent.id }} size={24} />
       ) : (
         <Avatar size="sm" aria-label={item.asker.person.name}>
           <AvatarFallback>{initials(item.asker.person.name)}</AvatarFallback>
@@ -539,7 +539,7 @@ function RawPart({
     <section aria-label={title} className="flex min-w-0 flex-col overflow-clip rounded-xl border border-border">
       <header className="flex min-h-10 items-center gap-2 border-b border-border bg-sidebar py-1.5 pr-2 pl-3.5">
         <span className="text-sm font-semibold text-foreground">{title}</span>
-        <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">{source}</code>
+        <code className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{source}</code>
         {action}
       </header>
       {memory ? (
@@ -593,7 +593,7 @@ function WhatAgentsRead({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        The text itself, as every agent gets it before it starts, Otterflo's own and coding agents alike: the notes people wrote, and next to them what Otterflo remembers. A teamspace's notes reach agents working in that teamspace, at most their first 4,000 characters, and nobody else's agents read what's just for you. Past facts stay out unless an agent asks.
+        The text itself, as every agent gets it before it starts, Otterflo's own and coding agents alike: the notes people wrote, and next to them what Otterflo remembers. A team folder's notes reach agents working in that team folder, at most their first 4,000 characters, and nobody else's agents read what's just for you. Past facts stay out unless an agent asks.
       </p>
       <RawPart
         title="How we work"

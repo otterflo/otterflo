@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Download04Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useObjectUrl } from "../content";
-import { fileIcon } from "../file-icon";
+import { FileIcon } from "../file-icon";
 import { PDF_MEDIA_TYPE, type PdfBlob } from "../preview";
 
 /**
@@ -63,7 +63,7 @@ export function FileCard({
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 pb-16 text-center">
       <span className="flex size-8 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
-        <HugeiconsIcon icon={fileIcon(name, mediaType)} strokeWidth={1.5} aria-hidden className="size-[18px]" />
+        <FileIcon name={name} mediaType={mediaType} className="size-[18px]" />
       </span>
       <div className="flex flex-col items-center gap-1">
         <span className="max-w-80 truncate text-md font-semibold">{name}</span>

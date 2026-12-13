@@ -30,6 +30,7 @@ import { displayName, displayNameOfPath, fileRole, fileRoleAt } from "@/features
 import { NodeIcon } from "@/features/files/node-icon";
 import { ApprovalCard, HiddenApprovalCard } from "../approval-card";
 import { ChatFileChip } from "../chat-file-chip";
+import { AgentReply } from "@otterflo/ui/components/first-light";
 import { ChatMarkdown } from "../chat-markdown";
 import { baseName, clockTime, firstName } from "../format";
 import { HiddenLine } from "../hidden-line";
@@ -223,10 +224,10 @@ export function PostsRunBody({
     ) : null;
 
   return (
-    <article aria-label={`${agentName} for ${person ? firstName(person.name) : "you"}`} className="flex flex-col gap-2.5">
-      <header className="flex h-5 min-w-0 items-center gap-2">
+    <AgentReply aria-label={`${agentName} for ${person ? firstName(person.name) : "you"}`}>
+      <header className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <AgentLogo agent={agent} size={20} builtInMark="sparkle" />
-        <span className="truncate text-sm font-semibold text-foreground">{agentName}</span>
+        <span className="truncate text-sm font-medium text-foreground">{agentName}</span>
         {person ? <ForChip name={person.name} mine={person.userId === viewerId} /> : null}
         {firstAt ? <span className="shrink-0 text-xs text-muted-foreground">{clockTime(firstAt)}</span> : null}
         {posts[0]?.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
@@ -281,7 +282,7 @@ export function PostsRunBody({
         </p>
       ) : null}
       {run.ended && run.changedFiles.length > 0 ? <ChangedFiles paths={run.changedFiles} openPath={openPath} /> : null}
-    </article>
+    </AgentReply>
   );
 }
 
@@ -372,12 +373,12 @@ function StepsBar({
       aria-expanded={open}
       onClick={onToggle}
       className={cn(
-        "flex h-[30px] w-full min-w-0 items-center gap-2.5 rounded-md border border-border pr-2.5 pl-2 text-left outline-none hover:bg-accent focus-visible:border-border-focus",
-        open ? "bg-accent" : "bg-sidebar",
+        "flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground",
+        open && "bg-accent text-foreground",
       )}
     >
-      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3.5 shrink-0 text-foreground transition-transform", open && "rotate-180")} />
-      <span className="shrink-0 text-xs font-medium text-foreground">
+      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3.5 shrink-0 motion-safe:transition-transform", open && "rotate-180")} />
+      <span className="shrink-0 text-xs font-medium">
         {open ? "Hide steps" : "Show steps"} <span className="font-normal text-muted-foreground">({count})</span>
       </span>
       {/* Counts that don't fit wrap onto a line of their own, which stays out of sight. */}

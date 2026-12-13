@@ -59,7 +59,7 @@ export class MemoryController {
   @Get('memory')
   @ApiOperation({
     summary: 'The memory files the caller can open',
-    description: "The workspace's first, then teamspaces (General first, then by name) each followed by its projects, then the caller's own. `q` narrows facts; `past` fills `past`.",
+    description: "The workspace's first, then team folders (General first, then by name) each followed by its projects, then the caller's own. `q` narrows facts; `past` fills `past`.",
   })
   @ApiOkResponse({ schema: { type: 'object', properties: { parts: { type: 'array', items: { type: 'object' } } } } })
   @ApiNotFoundResponse({ type: ErrorResponse })
@@ -83,7 +83,7 @@ export class MemoryController {
 
   @Post('memory/forget-all')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Forget everything', description: 'Owners and admins for the workspace, a teamspace or a project; each person their own. `count` must match.' })
+  @ApiOperation({ summary: 'Forget everything', description: 'Owners and admins for the workspace, a team folder or a project; each person their own. `count` must match.' })
   @ApiOkResponse({ schema: { type: 'object', properties: { forgotten: { type: 'number' } } } })
   @ApiForbiddenResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse, description: 'Something changed since the confirmation.' })
@@ -135,7 +135,7 @@ export class MemoryController {
   }
 
   @Patch('memory/settings')
-  @ApiOperation({ summary: 'Change memory settings', description: "Owners and admins change the workspace's and teamspaces'; each person their own Learn about me." })
+  @ApiOperation({ summary: 'Change memory settings', description: "Owners and admins change the workspace's and team folders'; each person their own Learn about me." })
   @ApiForbiddenResponse({ type: ErrorResponse })
   patchSettings(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: PatchMemorySettingsDto): Promise<MemorySettingsView> {
     return this.memory.patchSettings(actor, id, body);

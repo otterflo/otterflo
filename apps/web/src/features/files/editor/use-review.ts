@@ -7,7 +7,7 @@ import { fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
 import { fileReviewsQuery, reviewedVersion } from "../file-reviews";
 import { diffSheet, diffTextHunks, type SheetChanges, type TextHunk } from "../diff";
 import { isSheetKind, type FileKind } from "../file-kinds";
-import { pendingAgentChanges, showsAgentEdit, type AgentChanges } from "../review";
+import { othersSeeChanges, pendingAgentChanges, recentForOthers, showsAgentEdit, type AgentChanges } from "../review";
 
 export interface AgentReview {
   changes: AgentChanges;
@@ -17,6 +17,11 @@ export interface AgentReview {
   sheet: SheetChanges | null;
   /** The number on the Keep bar. */
   count: number;
+  /**
+   * The viewer is the person the agent worked for: Keep and Rewind are theirs. False only with
+   * `{ others: true }`, for anyone else, who sees the marks (a page's as suggestions) but no Keep or Rewind.
+   */
+  mine: boolean;
 }
 
 /**
@@ -24,6 +29,10 @@ export interface AgentReview {
  * version before them. Null when there is nothing to review: for anyone but the person the agent
  * worked for (the run's person: others see who changed it, never Keep or Rewind), and for changes
  * they already kept or rewound, on this device (`keptVersion`) or any other (their file reviews).
+ *
+ * With `{ others: true }` (pages and sheets), anyone else gets the review too, with `mine` false: they
+ * see the marks, never Keep or Rewind, for a day after the agent's newest change (`othersSeeChanges`:
+ * file reviews are each person's own, so they can't see a Keep).
  */
 export function useAgentReview(
   storage: StorageClient | null,
@@ -31,12 +40,18 @@ export function useAgentReview(
   node: TreeNode | undefined,
   kind: FileKind,
   keptVersion: number | null,
+  options: { others?: boolean } = {},
 ): AgentReview | null {
   const { me } = useActiveWorkspace();
   const viewerId = me.user.id;
+  // Whose changes count: only the viewer's agents', or anyone's (`others`).
+  const forViewer = options.others ? undefined : viewerId;
   const nodeId = node?.id ?? "";
   const latest = node?.version ?? null;
-  const pending = Boolean(storage && node && showsAgentEdit(node, keptVersion, viewerId));
+  // Someone else's agent changes: only a recent one is worth loading the history for.
+  const pending = Boolean(
+    storage && node && showsAgentEdit(node, keptVersion, forViewer) && (node.updatedBy.userId === viewerId || recentForOthers(node.updatedAt, Date.now())),
+  );
 
   // A Keep or Rewind on another device counts too: the server's record of this file.
   const records = useQuery({ ...fileReviewsQuery(workspaceId, nodeId ? [nodeId] : []), enabled: pending });
@@ -47,10 +62,11 @@ export function useAgentReview(
     ...versionsQuery(storage as StorageClient, workspaceId, nodeId, latest),
     enabled: pending,
   });
-  const changes = useMemo(
-    () => (pending && recordsIn && versions.data ? pendingAgentChanges(versions.data, reviewed, viewerId) : null),
-    [pending, recordsIn, versions.data, reviewed, viewerId],
-  );
+  const changes = useMemo(() => {
+    const found = pending && recordsIn && versions.data ? pendingAgentChanges(versions.data, reviewed, forViewer) : null;
+    // Someone else's agent changes: marked for a day, then not.
+    return found && (found.userId === viewerId || othersSeeChanges(found, Date.now())) ? found : null;
+  }, [pending, recordsIn, versions.data, reviewed, forViewer, viewerId]);
 
   const textKind = kind === "markdown" || kind === "text";
   const sheetKind = isSheetKind(kind);
@@ -76,20 +92,21 @@ export function useAgentReview(
 
   return useMemo(() => {
     if (!changes) return null;
+    const mine = changes.userId === viewerId;
     if (textKind) {
       const before = base === null ? "" : baseText.data?.text;
       const after = newestText.data?.text;
       if (before === undefined || after === undefined) return null;
       const hunks = diffTextHunks(before, after);
-      return { changes, hunks, sheet: null, count: Math.max(hunks.length, 1) };
+      return { changes, hunks, sheet: null, count: Math.max(hunks.length, 1), mine };
     }
     if (sheetKind) {
       const before = base === null ? [] : baseRows.data;
       const after = newestRows.data;
       if (!before || !after) return null;
       const sheet = diffSheet(before, after);
-      return { changes, hunks: [], sheet, count: Math.max(sheet.count, 1) };
+      return { changes, hunks: [], sheet, count: Math.max(sheet.count, 1), mine };
     }
-    return { changes, hunks: [], sheet: null, count: 1 };
-  }, [changes, textKind, sheetKind, base, baseText.data, newestText.data, baseRows.data, newestRows.data]);
+    return { changes, hunks: [], sheet: null, count: 1, mine };
+  }, [changes, viewerId, textKind, sheetKind, base, baseText.data, newestText.data, baseRows.data, newestRows.data]);
 }

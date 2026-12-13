@@ -134,7 +134,7 @@ export function PersonMessage({ message, onOpen }: { message: Message; onOpen: (
   return (
     <ChatLine mark={<PersonMark name={message.author.name} />}>
       <LineHeader name={message.author.name} at={message.createdAt} />
-      <p className="text-sm break-words whitespace-pre-wrap text-foreground">{message.content}</p>
+      <p className="text-sm leading-[22px] wrap-anywhere whitespace-pre-wrap text-foreground">{message.content}</p>
       <LineAttachments chatId={message.chatId} attachments={message.attachments as AttachmentLike[]} onOpen={onOpen} />
     </ChatLine>
   );
@@ -171,7 +171,7 @@ export function QueuedPersonMessage({
           </span>
         )}
       </div>
-      <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">{content}</p>
+      <p className="text-sm leading-[22px] wrap-anywhere whitespace-pre-wrap text-muted-foreground">{content}</p>
       <div className="flex h-4 items-center gap-3 text-xs font-medium">
         {error ? (
           <button type="button" onClick={onRetry} className="text-link outline-none hover:underline focus-visible:underline">

@@ -102,11 +102,11 @@ export function ModelPicker({
       <PopoverTrigger
         disabled={disabled}
         aria-label={label.aria}
-        className="flex h-7 max-w-64 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent"
+        className="flex h-7 max-w-64 min-w-14 shrink items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent"
       >
-        {trigger ? <RowLogo row={trigger} /> : null}
+        {trigger ? <RowLogo row={trigger} size={18} /> : null}
         <span className="truncate">{label.name}</span>
-        {label.detail ? <span className="shrink-0 text-muted-foreground @max-[26rem]/composer:hidden">{label.detail}</span> : null}
+        {label.detail ? <span className="shrink-0 font-normal text-muted-foreground @max-[14rem]/model:hidden">{label.detail}</span> : null}
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent
@@ -222,7 +222,7 @@ function Group({
 /** A row's mark: the built-in agent's otter for Auto and agents, the provider's logo for a model. */
 export function RowLogo({ row, size = 16 }: { row: PickerRow; size?: 16 | 18 | 20 }) {
   if (row.provider) return <ProviderLogo provider={row.provider} size={size} />;
-  return <AgentLogo agent={row.agent} size={size} />;
+  return <AgentLogo agent={row.agent} size={size} builtInMark="sparkle" />;
 }
 
 function Details({ row, effort, favorite, onToggleFavorite }: { row: PickerRow; effort: EffortChoice | null; favorite: boolean; onToggleFavorite: () => void }) {

@@ -9,7 +9,7 @@ import { projectsQuery } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader } from "./task-bits";
 import { tasksUi } from "./tasks-ui";
 import { ProjectRows } from "./team-projects-page";
-import { ProjectIcon } from "./work-icons";
+import { ProjectsIcon } from "./work-icons";
 
 const finished = (status: string | null | undefined) => status === "completed" || status === "canceled";
 
@@ -43,9 +43,9 @@ export function AllProjectsPage() {
         </div>
       ) : list.length === 0 ? (
         <EmptyState
-          icon={<ProjectIcon className="size-[18px]" />}
+          icon={<ProjectsIcon className="size-[18px]" />}
           title="No projects yet"
-          note="A project is a folder in a teamspace's Projects folder, with its tasks inside."
+          note="Each project keeps its tasks and files together in a team folder."
           action={
             <Button size="sm" variant="outline" onClick={() => tasksUi.openCreateProject()}>
               New project

@@ -55,9 +55,9 @@ export function TaskFilterMenu({
   const count = filterCount(filter);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" aria-label={count ? `Filter, ${count} on` : "Filter"} />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" title="Filter" aria-label={count ? `Filter, ${count} on` : "Filter"} />}>
         <HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-        Filter
+        <span className="@max-xl/task-bar:sr-only">Filter</span>
         {count ? <span className="rounded-sm bg-tint px-1 text-2xs font-medium text-tint-foreground">{count}</span> : null}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">

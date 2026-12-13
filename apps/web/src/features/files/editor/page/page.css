@@ -1,8 +1,8 @@
 /*
  * The page's blocks (Paper "Document components · spec", the tightened column; docs/design.md,
  * "Documents"). Every color is an app token (packages/ui/src/styles/globals.css), so dark mode and
- * the color themes follow. Notion's proportions on a 4px grid: title 32/40 bold, H2 24/32, H3
- * 20/28, H4–H6 16/24, body 16/24, small 14/20 (tables, captions), code 14px. One gray (muted) for
+ * the color themes follow. Type at the side panel's scale (the founder, 2026-12-13): title 28/34
+ * semibold, H2 20/28, H3 16/24, H4–H6 14/22, body 14/22, tables 14/20, captions 13/18, code 13px. One gray (muted) for
  * inline and block code. The text column is at most 720px (page-editor.tsx).
  * Mono only for code and raw source. No focus rings.
  */
@@ -12,8 +12,8 @@
   z-index: 1;
   outline: none;
   color: var(--foreground);
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 14px;
+  line-height: 22px;
   white-space: pre-wrap;
   word-wrap: break-word;
   caret-color: var(--foreground);
@@ -44,10 +44,10 @@
 }
 
 .otterflo-page .page-prose h1 {
-  font-size: 32px;
-  line-height: 40px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
   padding: 32px 0 8px;
 }
 
@@ -56,16 +56,16 @@
 }
 
 .otterflo-page .page-prose h2 {
-  font-size: 24px;
-  line-height: 32px;
+  font-size: 20px;
+  line-height: 28px;
   font-weight: 600;
   letter-spacing: -0.015em;
   padding: 28px 0 8px;
 }
 
 .otterflo-page .page-prose h3 {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
   letter-spacing: -0.01em;
   padding: 24px 0 4px;
@@ -74,8 +74,8 @@
 .otterflo-page .page-prose h4,
 .otterflo-page .page-prose h5,
 .otterflo-page .page-prose h6 {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 600;
   padding: 24px 0 4px;
 }
@@ -100,9 +100,9 @@
   cursor: pointer;
 }
 
+/* Inline code is Inter on the gray chip (one font); code blocks below keep the system monospace. */
 .otterflo-page .page-prose code {
-  font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 13px;
   border-radius: 4px;
   background: var(--muted);
   padding: 1px 4px;
@@ -125,7 +125,7 @@
   content: "";
   position: absolute;
   left: 8.5px;
-  top: 11.5px;
+  top: 12.5px;
   width: 5px;
   height: 5px;
   border-radius: 3px;
@@ -179,7 +179,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  height: 24px;
+  height: 26px;
   user-select: none;
 }
 
@@ -542,8 +542,8 @@
 .otterflo-page .page-image-caption {
   display: block;
   margin-top: 8px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
   color: var(--muted-foreground);
   white-space: normal;
   user-select: none;
@@ -600,71 +600,27 @@
 }
 
 /*
- * An agent's changes waiting for Keep or Rewind (Paper "File + chat · default"; docs/design.md,
- * "Agents"): no fill, since a blue fill would read as selected text. The text takes a dotted
- * underline in the agent blue, 4px under it, and the sparkle sits in the left margin, white on a
- * blue 20px tile (a callout keeps its own icon there). Hovering a change, or putting the caret in
- * it, shows the Keep / Rewind pill (agent-change-pill.tsx). A table row underlines its cells and
- * shows a 16px tile at the end of the row (the table scrolls, so its margin would be clipped).
+ * An agent's changes waiting for Keep or Rewind (First Light, "File + chat"; docs/design.md,
+ * "Agents"): each passage sits on the tint with the agent's face in the margin, both drawn behind
+ * the text by review-layer.tsx, so the text never moves. Here: a passage's header cells let the
+ * tint through, and the node the reviewer's row goes under (`data-review-row`: 8px gap, the 34px
+ * row, room after) or anyone else's "Suggested by" line (`data-review-note`, inside the tint)
+ * makes room for it.
  */
 .otterflo-page .page-agent-change {
-  --agent-sparkle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='round'%3E%3Cpath d='M12 2.9l2.34 6.76L21.1 12l-6.76 2.34L12 21.1l-2.34-6.76L2.9 12l6.76-2.34z'/%3E%3C/svg%3E");
-  position: relative;
-  /* 1.5px dots: at 1px a dotted line blends into the page and reads gray, not blue. */
-  text-decoration: underline dotted 1.5px var(--agent);
-  text-underline-offset: 4px;
   scroll-margin: 48px 0;
 }
 
-.otterflo-page tr.page-agent-change > td,
-.otterflo-page tr.page-agent-change > th {
-  text-decoration: underline dotted 1.5px var(--agent);
-  text-underline-offset: 4px;
+.otterflo-page .page-prose tr.page-agent-change > th {
+  background: transparent;
 }
 
-.otterflo-page .page-agent-change:not(.page-callout, tr)::after,
-.otterflo-page tr.page-agent-change > :last-child::after {
-  content: "";
-  position: absolute;
-  left: -30px;
-  top: 6px;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: var(--agent);
-  /* The star is cut out of the tile: white on the page, the ground's own color in dark. */
-  mask-image: var(--agent-sparkle), linear-gradient(#000, #000);
-  mask-size: 12px 12px, 100% 100%;
-  mask-position: center;
-  mask-repeat: no-repeat;
-  mask-composite: exclude;
-  pointer-events: none;
+.otterflo-page .page-prose [data-review-row] {
+  margin-bottom: 44px;
 }
 
-/* The tile sits by the line, whatever the block's own top padding. */
-.otterflo-page .page-prose h1.page-agent-change::after { top: 42px; }
-.otterflo-page .page-prose h2.page-agent-change::after { top: 34px; }
-.otterflo-page .page-prose h3.page-agent-change::after { top: 28px; }
-.otterflo-page .page-prose :is(h4, h5, h6).page-agent-change::after { top: 26px; }
-.otterflo-page .page-prose li.page-agent-change::after { top: 4px; }
-.otterflo-page .page-prose ol > li.page-agent-change::after { left: -52px; }
-.otterflo-page .page-prose .page-code.page-agent-change::after { top: 8px; }
-.otterflo-page .page-prose > h1.page-agent-change:first-child::after { top: 10px; }
-.otterflo-page .page-prose > h2.page-agent-change:first-child::after { top: 6px; }
-
-.otterflo-page tr.page-agent-change > :last-child::after {
-  left: auto;
-  right: 4px;
-  top: 8px;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  mask-size: 10px 10px, 100% 100%;
-}
-
-/* While the block handle shows over the margin, the tile steps aside for it. */
-.otterflo-page .page-prose[contenteditable="true"] .page-agent-change:not(tr):hover::after {
-  visibility: hidden;
+.otterflo-page .page-prose [data-review-note] {
+  margin-bottom: 32px;
 }
 
 /*

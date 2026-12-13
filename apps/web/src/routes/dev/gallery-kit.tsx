@@ -5,7 +5,9 @@ import { themeAttribute, useColorTheme } from "@/lib/theme/color-theme";
 
 export type GalleryTheme = "light" | "dark";
 
-const GalleryThemeContext = React.createContext<GalleryTheme>("light");
+export const GalleryThemeContext = React.createContext<GalleryTheme>("light");
+/** The comparison boards pin menus and dialogs open. In an interactive gallery they open on demand. */
+export const PinnedExamplesContext = React.createContext(true);
 
 /** The theme of the panel a specimen sits in. */
 export function useGalleryTheme(): GalleryTheme {

@@ -34,7 +34,7 @@ export function HtmlView({ artboard, readOnly, onChange }: { artboard: CanvasArt
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border px-7 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">{artboard.tree.name ?? "Artboard"}</span>
-        <span className="font-mono">artboards/{artboard.id}.html</span>
+        <span>artboards/{artboard.id}.html</span>
       </div>
       <TextEditor
         label={`HTML of ${artboard.tree.name ?? "the artboard"}`}

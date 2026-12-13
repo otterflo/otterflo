@@ -5,3 +5,20 @@
   background-color: var(--tint);
   color: var(--tint-foreground);
 }
+
+/* Home's first light (features/home/dawn.tsx): the sky, from the horizon up, and the sun's glow. */
+.dawn-sky {
+  background-image: linear-gradient(in oklab 180deg, #b4cef7 0%, #e1ebfd calc(100% - 107px), #ffe3d2 calc(100% - 70px), #fcf6f0 calc(100% - 58px), var(--background) calc(100% - 7px));
+
+  @variant dark {
+    background-image: linear-gradient(in oklab 180deg, #0f2150 0%, #1a2f66 calc(100% - 107px), #3a2d5c calc(100% - 70px), #2a2550 calc(100% - 58px), var(--background) calc(100% - 7px));
+  }
+}
+
+.dawn-glow {
+  background-image: radial-gradient(ellipse 34% 75% at 50% 53% in oklab, #ffe1b9 0%, #ffece13e 72%, #ffeeee00 100%);
+
+  @variant dark {
+    background-image: radial-gradient(ellipse 34% 75% at 50% 53% in oklab, #ff9e6a55 0%, #ff9e6a14 72%, #ff9e6a00 100%);
+  }
+}

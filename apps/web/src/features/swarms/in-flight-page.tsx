@@ -29,7 +29,8 @@ import { inFlightSections, runsByPlace, type InFlightSections, type PlaceGroup }
 import { leadsProgress, liveLeads, liveRuns } from "./in-flight-live";
 import { isHiddenHelper, type Helper, type InFlightLead, type InFlightPullRequest } from "./types";
 import { goingCount, needsYouCount, needsYouText, placesLine, poolLine, waitingLine } from "./words";
-import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { WindowControlsSlot, windowDragRegion, useLeadingPadding } from "@/shell/window-chrome";
+import { LeadingPanelToggle } from "@/shell/side-panel-header";
 
 /*
  * In flight ("In flight"): one page per person, beside the Inbox, with everything their agents
@@ -284,6 +285,7 @@ function useLiveInFlight(read: InFlightSections, listedAt: number, viewerId: str
 
 /** `/in-flight`, in the Inbox's activity. */
 export function InFlightPage() {
+  const leadingPadding = useLeadingPadding(16);
   const { me, workspace } = useActiveWorkspace();
   const opener = useOpenItem();
   const inFlight = useQuery(inFlightQuery(workspace.id));
@@ -302,7 +304,8 @@ export function InFlightPage() {
   };
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3" style={{ paddingLeft: leadingPadding }}>
+        <LeadingPanelToggle />
         <HugeiconsIcon icon={AirplaneTakeOff01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-muted-foreground" />
         <h1 className="text-sm font-semibold">In flight</h1>
         <span className="flex-1 truncate text-xs text-muted-foreground">Everything your agents are carrying, across chats, tasks and places</span>
