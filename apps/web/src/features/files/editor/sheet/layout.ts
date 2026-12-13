@@ -90,7 +90,7 @@ export function numericColumns(row: (index: number) => readonly string[] | undef
   return numeric;
 }
 
-/** Wide enough for the longest of the first 200 cells: about 7.6px a character at 13px, 8.2px in the bold header row, plus padding. */
+/** Wide enough for the longest of the first 200 cells: about 8.6px a character at 14px (capitals and digits run wide), 9.2px in the bold header row, plus padding. */
 export function columnWidth(
   row: (index: number) => readonly string[] | undefined,
   rowCount: number,
@@ -103,8 +103,8 @@ export function columnWidth(
     // A cell shows its first line.
     const newline = text.search(/[\r\n]/);
     const length = newline === -1 ? text.length : newline;
-    width = Math.max(width, length * (index === 0 ? 8.2 : 7.6));
+    width = Math.max(width, length * (index === 0 ? 9.2 : 8.6));
   }
-  // The changed column's header also holds the 16px sparkle.
-  return Math.round(Math.min(280, Math.max(60, width + 24 + (marked ? 22 : 0))));
+  // The changed column's header also holds the agent's 16px face.
+  return Math.round(Math.min(280, Math.max(60, width + 28 + (marked ? 22 : 0))));
 }

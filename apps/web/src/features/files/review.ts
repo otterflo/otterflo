@@ -56,6 +56,24 @@ export function pendingAgentChanges(versions: readonly Version[], keptVersion: n
   };
 }
 
+/** How long others see an agent's changes made for someone else marked: a day. */
+export const OTHERS_SEE_CHANGES_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether someone other than the agent's person sees its changes marked (in a sheet or a design:
+ * the marks only, never Keep or Rewind). File reviews are each person's own, so nobody else can
+ * tell when the person kept them: for anyone else the marks last a day after the newest change.
+ */
+export function othersSeeChanges(changes: Pick<AgentChanges, "versions">, now: number): boolean {
+  return recentForOthers(changes.versions[0]?.createdAt, now);
+}
+
+/** Whether a change made at `at` is new enough for others to see it marked; before loading a file's history, its node's `updatedAt`. */
+export function recentForOthers(at: string | null | undefined, now: number): boolean {
+  const time = at ? Date.parse(at) : Number.NaN;
+  return Number.isFinite(time) && now - time < OTHERS_SEE_CHANGES_MS;
+}
+
 /**
  * Whether a file shows the "agent edited" dot without loading its history: its newest change
  * came from an agent, and that version wasn't kept. With `viewerId`, only when the agent worked

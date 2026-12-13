@@ -137,7 +137,7 @@ export function AddPluginMenu({
             <DropdownMenuLabel>{group.title}</DropdownMenuLabel>
             {group.entries.map((entry) => (
               <DropdownMenuItem key={entry.provider} onClick={() => onConnect(entry)}>
-                <ProviderTile provider={entry.provider} name={entry.name} size={16} />
+                <ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={16} />
                 {entry.name}
               </DropdownMenuItem>
             ))}

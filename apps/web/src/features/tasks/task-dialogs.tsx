@@ -21,7 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "@otterflo/ui/components/sonner";
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { ProjectIcon, TasksIcon } from "./work-icons";
+import { ProjectIcon, ProjectsIcon, TasksIcon } from "./work-icons";
 import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery } from "@/lib/api/queries";
@@ -258,7 +258,7 @@ function QuickCreateDialog({
       <DialogContent className="gap-3.5 sm:max-w-[560px]">
         <DialogHeader>
           <DialogTitle>New task</DialogTitle>
-          <DialogDescription>A file in the teamspace's Tasks folder, or the project's</DialogDescription>
+          <DialogDescription>Save the task in a team folder or a project.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-1.5">
           <TeamSelect
@@ -272,18 +272,22 @@ function QuickCreateDialog({
           <Select value={projectId} onValueChange={(next) => setProjectId(String(next ?? "none"))}>
             <SelectTrigger size="sm" aria-label="Project">
               <SelectValue>
-                {(value: string) => (
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <ProjectIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
-                    <span className="truncate">{value === "none" ? "No project" : (teamProjects.find((project) => project.id === value)?.name ?? "Project")}</span>
-                  </span>
-                )}
+                {(value: string) => {
+                  const project = teamProjects.find((item) => item.id === value);
+                  return (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {project ? <ProjectIcon project={project} size="xs" /> : <ProjectsIcon className="size-3.5 text-muted-foreground" />}
+                      <span className="truncate">{value === "none" ? "No project" : (project?.name ?? "Project")}</span>
+                    </span>
+                  );
+                }}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="none">No project</SelectItem>
               {teamProjects.map((project) => (
                 <SelectItem key={project.id} value={project.id}>
+                  <ProjectIcon project={project} size="xs" />
                   {project.name}
                 </SelectItem>
               ))}
@@ -308,7 +312,7 @@ function QuickCreateDialog({
             onChange={(event) => setDescription(event.target.value)}
             placeholder="What should be done? Markdown works: - [ ] makes a checklist."
             aria-label="Description"
-            className="field-sizing-content min-h-[88px] w-full resize-none rounded-lg border border-input bg-field px-2.5 py-2 font-mono text-sm leading-5 text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground focus-visible:border-border-focus"
+            className="field-sizing-content min-h-[88px] w-full resize-none rounded-lg border border-input bg-field px-2.5 py-2 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-border-focus"
           />
         ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -449,7 +453,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
       <DialogContent className="gap-3.5 sm:max-w-[520px]">
         <DialogHeader>
           <DialogTitle>New project</DialogTitle>
-          <DialogDescription>A project is a folder in its teamspace's Projects folder</DialogDescription>
+          <DialogDescription>Keep tasks and files together in a team folder.</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-1.5">
@@ -461,7 +465,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
 
         <div className="flex gap-2.5">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">Teamspace</span>
+            <span className="text-xs font-medium text-foreground">Team folder</span>
             <TeamSelect teams={teams} value={team?.id ?? null} onChange={setTeamId} size="lg" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -505,7 +509,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
           <span className="text-xs font-medium text-foreground">Creates</span>
           <div className="flex flex-col gap-px rounded-lg border border-border bg-sidebar p-1.5">
             <div className="flex h-[26px] items-center gap-1.5 pr-1.5 pl-1">
-              <ProjectIcon className="text-primary" />
+              <ProjectIcon />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                 <span className="font-normal text-muted-foreground">{team?.name ?? "Team"} / Projects / </span>
                 {folderName}
@@ -513,7 +517,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
               <span className="flex h-[18px] items-center rounded-sm bg-tint px-1.5 text-2xs font-medium text-tint-foreground">New folder</span>
             </div>
             <div className="flex h-[26px] items-center gap-1.5 pr-1.5 pl-6">
-              <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
+              <ProjectIcon />
               <span className="flex-1 text-sm text-foreground">project.md</span>
               <span className="text-xs text-muted-foreground">name, lead, target</span>
             </div>

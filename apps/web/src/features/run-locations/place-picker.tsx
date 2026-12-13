@@ -1,7 +1,8 @@
 import { useNavigate } from "@tanstack/react-router";
+import { OtterAgentIcon } from "@otterflo/ui/components/agent-tile";
 import { DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@otterflo/ui/components/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { CloudIcon, HugeiconsIcon, LaptopIcon, ServerStack01Icon, SparklesIcon, Tick02Icon, UnavailableIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { CloudIcon, HugeiconsIcon, LaptopIcon, ServerStack01Icon, Tick02Icon, UnavailableIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { AUTO_WHERE, pickable, type PlaceWhere } from "./choices";
@@ -56,11 +57,7 @@ export function PlaceMark({ place, size = "sm" }: { place: Pick<Place, "kind" | 
 }
 
 function AutomaticMark() {
-  return (
-    <span aria-hidden className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-tint text-primary">
-      <HugeiconsIcon icon={SparklesIcon} strokeWidth={1.75} className="size-3.5" />
-    </span>
-  );
+  return <OtterAgentIcon size={18} className="size-4.5 text-primary" />;
 }
 
 /** A short reason beside the name for a place that can't take the run; the API's sentence is the whole one. */

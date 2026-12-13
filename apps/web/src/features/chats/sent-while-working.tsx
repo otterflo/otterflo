@@ -1,4 +1,5 @@
 import { Button } from "@otterflo/ui/components/button";
+import { UserMessage } from "@otterflo/ui/components/first-light";
 import { ArrowTurnDownIcon, Cancel01Icon, Clock01Icon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import type { Message } from "@/lib/api/types";
 import { Markdown } from "@/lib/markdown";
@@ -56,16 +57,14 @@ export function WaitingMessage({
           <DeliveryChip message={message} />
           {remove}
         </div>
-        <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">{message.content}</p>
+        <p className="text-sm leading-[22px] wrap-anywhere whitespace-pre-wrap text-muted-foreground">{message.content}</p>
         {message.attachments.length > 0 ? <LineAttachments chatId={message.chatId} attachments={message.attachments as AttachmentLike[]} onOpen={onOpen} /> : null}
       </ChatLine>
     );
   }
   return (
     <div className="flex flex-col items-end gap-1.5" data-waiting-message={message.id}>
-      <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-muted-foreground">
-        {message.content}
-      </div>
+      <UserMessage className="border border-dashed border-border-focus/60 bg-subtle/50 text-muted-foreground">{message.content}</UserMessage>
       <div className="flex items-center gap-1.5">
         <DeliveryChip message={message} />
         {remove}
@@ -97,16 +96,16 @@ export function SentInRun({
     return (
       <ChatLine mark={<PersonMark name={name} />}>
         <LineHeader name={name} at={message?.createdAt ?? null} />
-        <p className="text-sm break-words whitespace-pre-wrap text-foreground">{text}</p>
+        <p className="text-sm leading-[22px] wrap-anywhere whitespace-pre-wrap text-foreground">{text}</p>
         {message && attachments.length > 0 ? <LineAttachments chatId={message.chatId} attachments={attachments} onOpen={onOpen} /> : null}
       </ChatLine>
     );
   }
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[440px] rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">{text}</div>
+      <UserMessage>{text}</UserMessage>
       {message && attachments.length > 0 ? (
-        <div className="flex max-w-[440px] justify-end">
+        <div className="flex max-w-full justify-end">
           <LineAttachments chatId={message.chatId} attachments={attachments} onOpen={onOpen} />
         </div>
       ) : null}

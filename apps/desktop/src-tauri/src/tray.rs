@@ -68,9 +68,8 @@ pub fn create(app: &App) -> tauri::Result<()> {
     }
     items.extend([&separator as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &quit]);
     let menu = Menu::with_items(app, &items)?;
-    // A template image (L-IO-10's menu bar template): black, the shape in alpha, so macOS tints it
-    // for light, dark and highlighted menu bars. The mark is 16 pt tall with 1 pt above and below,
-    // since the menu bar draws the image 18 pt tall; the @2x file, which macOS scales for 1x screens.
+    // macOS tints the black template and scales its canvas to 18 pt tall. Keep the visible face
+    // about 19 × 12 pt with 3 pt of transparent space above and below, including on 1x screens.
     // Windows' and Linux's trays show the app's own icon, in color: a template would be black on a
     // dark taskbar.
     let icon = if cfg!(target_os = "macos") { Image::from_bytes(include_bytes!("../icons/tray@2x.png"))? } else { Image::from_bytes(include_bytes!("../icons/32x32.png"))? };
@@ -182,6 +181,23 @@ pub fn keep_status(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_bar_templates_keep_the_face_centered_and_the_mouth_visible() {
+        for (bytes, scale) in [(include_bytes!("../icons/tray.png").as_slice(), 1), (include_bytes!("../icons/tray@2x.png").as_slice(), 2)] {
+            let icon = Image::from_bytes(bytes).unwrap();
+            assert_eq!((icon.width(), icon.height()), (20 * scale, 18 * scale));
+            let mut rows = icon.rgba().chunks_exact(4 * icon.width() as usize).map(|row| row.chunks_exact(4).any(|pixel| pixel[3] > 0));
+            assert_eq!(rows.position(|visible| visible), Some(3 * scale as usize));
+            assert_eq!(rows.rev().position(|visible| visible), Some(3 * scale as usize));
+
+            // The mouth is a transparent cutout with solid face above and below.
+            let center_alpha = |y: u32| icon.rgba()[((y * scale * icon.width() + icon.width() / 2) * 4 + 3) as usize];
+            assert_eq!(center_alpha(12), 255);
+            assert_eq!(center_alpha(13), 0, "missing mouth at {scale}x");
+            assert_eq!(center_alpha(14), 255);
+        }
+    }
 
     #[test]
     fn the_tooltip_says_what_sync_is_doing() {

@@ -9,6 +9,13 @@
  * Success, warning, destructive, the callouts and team colors stay the same in every theme.
  */
 
+/* A person's message in a chat takes each theme's own muted surface. */
+:root[data-theme],
+.light[data-theme],
+.dark[data-theme] {
+  --subtle: var(--muted);
+}
+
 /* Kelp: Sea green, like a kelp forest. */
 :root[data-theme="kelp"],
 .light[data-theme="kelp"] {

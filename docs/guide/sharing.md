@@ -29,7 +29,7 @@ If two people share items with the same name with you, the later one shows with 
 
 - You stop sharing it, or take someone off.
 - They remove it from their Shared with you.
-- You move it into a teamspace: from then on it follows that teamspace's access, like everything there.
+- You move it into a team folder: from then on it follows that team folder's access, like everything there.
 - You delete it.
 - You or they leave the workspace, or are removed.
 

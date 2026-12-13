@@ -72,7 +72,7 @@ export function SkillSettingsPage() {
             </SettingsCard>
           </SettingsSection>
 
-          <SettingsSection title="When agents change skills" aside="Owners and admins choose, per teamspace">
+          <SettingsSection title="When agents change skills" aside="Owners and admins choose, per team folder">
             <SettingsCard>
               <SettingsRow label={workspace.name} description="Skills for everyone, in How we work" controlWidth="auto">
                 <Segmented label={`When agents change ${workspace.name}'s skills`} value={data.workspaceMode} options={MODES} disabled={busy} onChange={(workspaceMode) => change.mutate({ workspaceMode })} />

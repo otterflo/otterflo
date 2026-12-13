@@ -69,8 +69,8 @@ export function registerSkillTools(server: McpServer, toolset: () => SkillToolse
         'When a task matches one, load it with use_skill before you start, and say which you used.',
       inputSchema: {
         query: z.string().trim().max(300).optional().describe('Words of the job, to find the skills that match'),
-        scope: z.enum(SKILL_SCOPES).optional().describe("One place's: the workspace's, a teamspace's, a project's or your person's own"),
-        team: z.string().trim().min(1).max(100).optional().describe('One teamspace, by name or key'),
+        scope: z.enum(SKILL_SCOPES).optional().describe("One place's: the workspace's, a team folder's, a project's or your person's own"),
+        team: z.string().trim().min(1).max(100).optional().describe('One team folder, by name or key'),
         limit: z.number().int().min(1).max(50).optional().describe('At most this many, best first. Default 20.'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -117,7 +117,7 @@ export function registerSkillTools(server: McpServer, toolset: () => SkillToolse
           .optional()
           .describe("Files to add or replace in the skill's folder (templates, checklists), each at most 256 KiB of text"),
         scope: z.enum(SKILL_SCOPES).optional().describe('Where a new skill lives: team (with team), project (with project), personal, or workspace'),
-        team: z.string().trim().min(1).max(100).optional().describe('The teamspace, by name or key'),
+        team: z.string().trim().min(1).max(100).optional().describe('The team folder, by name or key'),
         project: z.string().trim().min(1).max(200).optional().describe('The project, by name'),
         baseVersion: z.number().int().min(1).optional().describe("The version you read: a newer one refuses the change"),
         reason: z.string().trim().min(1).max(300).describe('One line: what this adds or changes, and why'),

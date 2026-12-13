@@ -53,7 +53,7 @@ function draw(part: InlinePart, go?: (path: string) => void): ReactNode {
     case "text":
       return part.text;
     case "code":
-      return <code className="rounded-[4px] border border-border bg-muted px-1 py-px font-mono text-[0.92em]">{part.text}</code>;
+      return <code className="rounded-[4px] border border-border bg-muted px-1 py-px text-[0.92em]">{part.text}</code>;
     case "strong":
       return (
         <strong className="font-semibold">

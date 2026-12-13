@@ -3,7 +3,7 @@
  * "Bulk rules"): the dry run's summary in words, its columns by table, the admin's changes to it
  * before Apply, and a bulk change's body. The server's name rules decide; nothing here guesses.
  */
-import type { BulkInput, BulkResult, Level, LevelCounts, Mask, RecommendedColumn, RulesPatchColumn } from "./api";
+import type { BulkInput, BulkResult, Level, LevelCounts, Mask, RecommendedColumn, RulesPatchColumn, RulesTable } from "./api";
 import { columnKey, toPatch, type ColumnDraft, type RulesDraft } from "./rules";
 
 const number = (n: number) => n.toLocaleString("en-US");
@@ -13,15 +13,21 @@ export function countsText(counts: Pick<LevelCounts, "visible" | "masked" | "hid
   return `${number(counts.visible)} visible · ${number(counts.masked)} masked · ${number(counts.hidden)} hidden`;
 }
 
+type ColumnGroup<T> = { schema: string; table: string; kind?: string; columns: T[] };
+
 /** Columns in their tables, in the order they came: one group per `schema.table`. */
-export function groupByTable<T extends { schema: string; table: string }>(columns: readonly T[]): Array<{ schema: string; table: string; columns: T[] }> {
-  const groups: Array<{ schema: string; table: string; columns: T[] }> = [];
-  const byKey = new Map<string, { schema: string; table: string; columns: T[] }>();
+export function groupByTable<T extends { schema: string; table: string }>(
+  columns: readonly T[],
+  tables: readonly Pick<RulesTable, "schema" | "name" | "kind">[] = [],
+): ColumnGroup<T>[] {
+  const kinds = new Map(tables.map((table) => [JSON.stringify([table.schema, table.name]), table.kind]));
+  const groups: ColumnGroup<T>[] = [];
+  const byKey = new Map<string, ColumnGroup<T>>();
   for (const column of columns) {
     const key = JSON.stringify([column.schema, column.table]);
     let group = byKey.get(key);
     if (!group) {
-      group = { schema: column.schema, table: column.table, columns: [] };
+      group = { schema: column.schema, table: column.table, kind: kinds.get(key), columns: [] };
       byKey.set(key, group);
       groups.push(group);
     }

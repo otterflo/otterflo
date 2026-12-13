@@ -274,10 +274,10 @@ export function FilesHomeGallery() {
                 </div>
               </div>
               <div data-shot="home">
-                <BoardPair id="home" number="00" title="Home: the ask box, Waiting on you, Your teamspaces" board={WithTop} />
+                <BoardPair id="home" number="00" title="Home: the ask box, Waiting on you, Your Team Folders" board={WithTop} />
               </div>
               <div data-shot="teamspace-plugins">
-                <BoardPair id="teamspace-plugins" number="00b" title="A teamspace's plugins" board={TeamspacePluginsSample} />
+                <BoardPair id="teamspace-plugins" number="00b" title="A team folder's plugins" board={TeamspacePluginsSample} />
               </div>
               <div data-shot="loaded">
                 <BoardPair id="loaded" number="01" title="Jump back in and Since you were here" board={Loaded} />

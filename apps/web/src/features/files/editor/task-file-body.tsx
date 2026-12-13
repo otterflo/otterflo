@@ -45,8 +45,8 @@ import { MarkdownBody } from "./markdown-body";
  *   activity with the comment box at its end. The properties are a panel at the right (rows
  *   under the title in a narrow pane). No YAML anywhere. Properties change through the tasks
  *   API; the description is the file's text after its front matter, saved by the panel.
- * - The Markdown switch (W71b): the properties stay above in one line, and the front matter in
- *   the raw text is grayed under "Properties are edited above".
+ * - Markdown in the bar's Task | Markdown switch (W71b): the properties stay above in one line,
+ *   and the front matter in the raw text is grayed under "Properties are edited above".
  * - A raw-text edit that would break the task (W71c) is held by the panel's save guard; the
  *   problem shows in the front matter with its fix.
  *
@@ -378,7 +378,7 @@ function TaskPage({
           </div>
         ) : null}
         {/* A design request's Approve and Request changes, for its reviewer (W109). ⌘↵ stays with Start, Mark done or Keep when one shows. */}
-        {facts ? <DesignReviewFooter task={facts} shortcuts={!reviewRun && !reviewing && !slots?.enterKeyTaken} className={TASK_FILE_COLUMN} /> : null}
+        {facts ? <DesignReviewFooter task={facts} shortcuts={!reviewRun && !(reviewing && review?.mine) && !slots?.enterKeyTaken} className={TASK_FILE_COLUMN} /> : null}
       </div>
       <div className="hidden w-[240px] shrink-0 overflow-y-auto border-l border-border pt-6 @3xl:block">
         {task ? (

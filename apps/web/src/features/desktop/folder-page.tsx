@@ -170,7 +170,7 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
           <Done className="size-[18px]" />
           <div className="flex min-w-0 grow flex-col">
             <span className="text-sm font-medium">{drive.workspace.name} is a drive now</span>
-            {drive.displayPath ? <span className="truncate font-mono text-[11.5px] leading-4 text-muted-foreground">{drive.displayPath}</span> : null}
+            {drive.displayPath ? <span className="truncate text-xs text-muted-foreground">{drive.displayPath}</span> : null}
           </div>
           <Button size="lg" className="rounded-sm px-3 text-sm font-medium" onClick={back}>
             Keep the drive
@@ -193,7 +193,7 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
                     {plan.isPending ? (
                       <Skeleton className="h-3.5 w-32" />
                     ) : (
-                      <span className="truncate font-mono text-sm">{plan.data?.displayPath}</span>
+                      <span className="truncate text-sm">{plan.data?.displayPath}</span>
                     )}
                   </div>
                   <Button variant="outline" size="lg" className="rounded-sm px-3 text-sm font-medium" disabled={busy} onClick={choose}>
@@ -219,7 +219,7 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
                     >
                       <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={2.25} aria-hidden className="size-3" />
                       <span>
-                        Use <span className="font-mono text-[11.5px]">{suggestion.displayPath}</span> instead
+                        Use {suggestion.displayPath} instead
                       </span>
                     </button>
                   </div>
@@ -601,7 +601,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
       <div className="flex items-center gap-3 rounded-xl border border-border bg-background px-4 py-3.5">
         <FinderFolder size={30} />
         <div className="flex min-w-0 grow flex-col gap-0.5">
-          <span className="truncate font-mono text-sm leading-5 font-medium">{data?.displayPath ?? drive.displayPath}</span>
+          <span className="truncate text-sm leading-5 font-medium">{data?.displayPath ?? drive.displayPath}</span>
           {summary ? (
             <span className="flex items-center gap-1.5">
               {summary.tone === "ok" ? (

@@ -4,7 +4,7 @@ import { ViewIcon } from "@otterflo/ui/lib/icons";
 import { toolRulesQuery, useSetToolRules } from "@/features/settings/api";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { DATABASE_READ_TOOLS, groupOf, toolItems } from "@/features/plugins/abilities";
-import { AbilityColumns, LatelyList, type AbilityColumn } from "@/features/plugins/plugin-page";
+import { AbilityColumns, LatelyList, PluginBody, type AbilityColumn } from "@/features/plugins/plugin-page";
 import type { Source } from "./api";
 
 /**
@@ -29,22 +29,20 @@ export function DatabaseOverview({ source, manage }: { source: Source; manage: b
     { kind: "triggers", group: null, rows: [], empty: "Nothing here starts routines." },
   ];
   return (
-    <div className="@container min-h-0 flex-1 overflow-y-auto">
-      <div className="flex min-w-0 flex-col gap-5 px-6 pt-5 pb-16">
-        <AbilityColumns
-          columns={columns}
-          canManage={manage}
-          busy={setRules.isPending}
-          onChange={(changes) => {
-            if (!changes.length) return;
-            setRules.mutate(
-              changes.map((change) => ({ tool: change.id, rule: change.rule })),
-              { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
-            );
-          }}
-        />
-        <LatelyList workspaceId={workspace.id} pluginId={source.id} viewerId={me.user.id} empty="No agent has read it yet." />
-      </div>
-    </div>
+    <PluginBody>
+      <AbilityColumns
+        columns={columns}
+        canManage={manage}
+        busy={setRules.isPending}
+        onChange={(changes) => {
+          if (!changes.length) return;
+          setRules.mutate(
+            changes.map((change) => ({ tool: change.id, rule: change.rule })),
+            { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
+          );
+        }}
+      />
+      <LatelyList workspaceId={workspace.id} pluginId={source.id} viewerId={me.user.id} empty="No agent has read it yet." />
+    </PluginBody>
   );
 }

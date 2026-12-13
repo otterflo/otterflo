@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
+import { FirstLightTeamIcon } from "@otterflo/ui/components/first-light-team-icon";
 import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
 import { useApiImage } from "@/features/desktop/api-image";
 import { uploadUrl } from "./api";
-import { ICONS, iconColorCss } from "./icon-set";
-import { parseIcon, type ItemIconValue } from "./icon-value";
+import { ICONS, iconColorCss, teamIconColor } from "./icon-set";
+import { folderIconName, isFolderIcon, parseIcon, type ItemIconValue } from "./icon-value";
 import { useIconWorkspaceId, useNodeIcon } from "./queries";
 
 /*
@@ -30,7 +31,7 @@ export function IconGlyph({
   value,
   size = "sm",
   className,
-  /** Draw a curated icon in this color instead of its own (white on a team square). */
+  /** Draw a curated icon in this color instead of its own. */
   tint,
 }: {
   value: ItemIconValue;
@@ -47,6 +48,16 @@ export function IconGlyph({
     );
   }
   if (value.kind === "icon") {
+    if (isFolderIcon(value.name)) {
+      return (
+        <FirstLightTeamIcon
+          name={folderIconName(value.name)}
+          className={cn(spec.box, className)}
+          style={{ color: tint ?? teamIconColor(value.color) }}
+          aria-hidden
+        />
+      );
+    }
     return (
       <HugeiconsIcon
         icon={ICONS[value.name]}

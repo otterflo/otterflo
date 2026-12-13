@@ -1,7 +1,6 @@
-// Self-hosted fonts (docs/design.md): Inter for the UI, Geist Mono for code. The word "Otterflo"
-// is the outlined lockup (OtterLockup), not a font.
+// One font (docs/design.md, "Type"): Inter, self-hosted. Code uses the system's own monospace, so
+// no second font ships. The word "Otterflo" is the outlined lockup (OtterLockup), not a font.
 import "@fontsource-variable/inter";
-import "@fontsource-variable/geist-mono";
 import "./styles.css";
 
 import { StrictMode } from "react";

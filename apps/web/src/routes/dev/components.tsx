@@ -13,7 +13,7 @@ import { TasksBoard } from "./board-tasks";
 import { BoardPair } from "./gallery-kit";
 import "./gallery.css";
 
-const BOARDS = [
+export const BOARDS = [
   { id: "foundations", number: "00", title: "Foundations", board: FoundationsBoard },
   { id: "actions", number: "01", title: "Actions and forms", board: ActionsBoard },
   { id: "data", number: "02", title: "Data display", board: DataBoard },

@@ -67,16 +67,16 @@ export function TeamspacePlugins({ teamId, teamName }: { teamId: string; teamNam
       {nudges.length ? (
         <div className="flex flex-col gap-3">
           {nudges.map((nudge) => (
-            <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => connectOwn(nudge.provider)} />
+            <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} group={entryOf(nudge.provider)?.group} onConnect={() => connectOwn(nudge.provider)} />
           ))}
         </div>
       ) : null}
       <section id="plugins" aria-labelledby="teamspace-plugins" className="flex min-w-0 scroll-mt-6 flex-col gap-3.5">
-        <header className="flex min-h-6 items-center gap-2.5">
-          <h2 id="teamspace-plugins" className="text-[17px] leading-6 font-semibold text-foreground">
+        <header className="flex min-h-6 flex-wrap items-center gap-2.5">
+          <h2 id="teamspace-plugins" className="text-md font-semibold tracking-[-0.015em] text-foreground">
             Plugins
           </h2>
-          <p className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">Only {teamName} can use these. Agents in other teamspaces can't.</p>
+          <p className="min-w-0 flex-1 basis-44 text-sm text-muted-foreground">Only {teamName} can use these. Agents in other team folders can’t.</p>
           {data?.canManage ? (
             <Button variant="link" size="sm" className="h-auto p-0 text-[13px]" onClick={() => setAdding(true)}>
               Add a plugin
@@ -90,7 +90,7 @@ export function TeamspacePlugins({ teamId, teamName }: { teamId: string; teamNam
             {data?.canManage ? `No plugins in ${teamName} yet. Add one so its agents can use it.` : `No plugins in ${teamName} yet. An owner or admin adds them.`}
           </p>
         ) : (
-          <ul className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-x-12 @3xl:grid-cols-2">
             {plugins.map((plugin) => (
               <TeamPluginCard
                 key={plugin.provider}
@@ -127,16 +127,16 @@ export function TeamspacePlugins({ teamId, teamName }: { teamId: string; teamNam
 }
 
 /** "Sales uses Gmail. Connect yours?" with Connect and Not now (7 days on this device). */
-export function PluginNudge({ nudge, onConnect }: { nudge: TeamPluginNudge; onConnect: () => void }) {
+export function PluginNudge({ nudge, group, onConnect }: { nudge: TeamPluginNudge; group?: CatalogEntry["group"]; onConnect: () => void }) {
   const { workspace } = useActiveWorkspace();
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
   const words = nudgeWords(nudge);
   return (
-    <div role="status" className="flex items-center gap-3.5 rounded-xl border border-border bg-sidebar px-4 py-3">
-      <ProviderTile provider={nudge.provider} name={nudge.providerName} size={32} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="truncate text-sm font-semibold text-foreground">{words.title}</p>
+    <div role="status" className="flex flex-wrap items-center gap-3.5 rounded-xl bg-sidebar px-4 py-3">
+      <ProviderTile provider={nudge.provider} name={nudge.providerName} group={group} size={32} />
+      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
+        <p className="text-sm font-semibold wrap-anywhere text-foreground">{words.title}</p>
         <p className="text-[13px] leading-[19px] text-muted-foreground">{words.body}</p>
       </div>
       <Button onClick={onConnect}>Connect {nudge.providerName}</Button>
@@ -172,10 +172,10 @@ function TeamPluginCard({
   const you = plugin.yourStatus;
   const shared = plugin.accounts[0] ?? null;
   return (
-    <li className={cn("flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-background p-4", !plugin.available && "opacity-60")}>
+    <li className={cn("flex min-w-0 flex-col gap-2.5 border-t border-border py-4", !plugin.available && "opacity-60")}>
       <div className="flex items-center gap-2.5">
-        <ProviderTile provider={plugin.provider} name={plugin.providerName} size={28} />
-        <h3 className="min-w-0 flex-1 truncate text-[15px] leading-5 font-semibold text-foreground">{plugin.providerName}</h3>
+        <ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} size={28} />
+        <h3 title={plugin.providerName} className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{plugin.providerName}</h3>
         <Badge variant={each ? "secondary" : "tint"}>{MODE_LABEL[plugin.mode]}</Badge>
         {canManage ? (
           <DropdownMenu>
@@ -234,7 +234,6 @@ function TeamPluginCard({
           ) : null}
         </p>
       )}
-      <div className="border-t border-border" />
       {each ? (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <AvatarGroup>
@@ -283,7 +282,7 @@ function AddPluginDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add a plugin to {teamName}</DialogTitle>
-          <DialogDescription>Agents working in {teamName} can use it. Agents in other teamspaces can't.</DialogDescription>
+          <DialogDescription>Agents working in {teamName} can use it. Agents in other team folders can’t.</DialogDescription>
         </DialogHeader>
         {entries.length ? (
           <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
@@ -295,7 +294,7 @@ function AddPluginDialog({
                 aria-pressed={chosen === entry.provider}
                 className={cn("flex h-8 items-center gap-2 rounded-md px-2 text-left text-sm text-foreground hover:bg-accent", chosen === entry.provider && "bg-tint")}
               >
-                <ProviderTile provider={entry.provider} name={entry.name} size={18} />
+                <ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={18} />
                 <span className="min-w-0 flex-1 truncate">{entry.name}</span>
               </button>
             ))}

@@ -43,7 +43,7 @@ describe("each activity's section ids in UI settings", () => {
     expect(savedOrder([...moved, ...saved], design, design)).toEqual(saved);
     // Each activity reads only its own.
     expect(resolveOrder([...moved, ...saved], design)).toEqual(moved);
-    expect(resolveOrder([...moved, ...saved], DEFAULT_SECTION_ORDER)).toEqual(["favorites", "chats", "teamspaces", "shared", "private"]);
+    expect(resolveOrder([...moved, ...saved], DEFAULT_SECTION_ORDER)).toEqual(["chats", "favorites", "teamspaces", "shared", "private"]);
   });
 
   it("collapses and opens one activity's sections without touching another's", () => {

@@ -39,7 +39,8 @@ import { FileTabs } from "@otterflo/ui/components/file-tabs";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { useChatRenameRequests } from "./chat-tab-strip";
 import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
-import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { useLeadingInset, WindowControlsSlot, windowDragRegion, useLeadingPadding } from "@/shell/window-chrome";
+import { LeadingPanelToggle } from "@/shell/side-panel-header";
 
 /*
  * The chat header (W04 to W07, W28 to W36): the chat's title with its menu (Rename, for its
@@ -119,10 +120,12 @@ export function ChatHeader({
   const sessionPanel = usePanelControl("session:");
   const panelToggle = where === "files" ? (filePanel && !filePanel.open ? filePanel : null) : sessionPanel;
   const inset = useLeadingInset();
+  const leadingPadding = useLeadingPadding(10);
   const drag = windowDragRegion();
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
-      <header {...drag} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5" style={inset ? { paddingLeft: inset } : undefined}>
+      <header {...drag} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5" style={{ paddingLeft: leadingPadding }}>
+        <LeadingPanelToggle />
         <RenameField
           initial={rename.saving ?? storedTitle ?? ""}
           saving={rename.saving !== null}
@@ -207,6 +210,7 @@ export function ChatHeader({
       <FileTabs
         {...drag}
         leadingInset={inset}
+        leading={<LeadingPanelToggle />}
         actions={
           <>
             {chatId && sharedBy ? (

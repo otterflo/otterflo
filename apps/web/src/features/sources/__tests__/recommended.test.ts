@@ -61,6 +61,21 @@ describe("the dry run's summary", () => {
     ]);
   });
 
+  it("uses exact schema and table names for icons, independent of a column's sensitivity", () => {
+    const groups = groupByTable(
+      [
+        recommended("contacts", "email", { schema: "sales.us" }),
+        recommended("us.contacts", "email", { schema: "sales" }),
+        email,
+      ],
+      [
+        { schema: "sales", name: "us.contacts", kind: "foreign_table" },
+        { schema: "sales.us", name: "contacts", kind: "view" },
+      ],
+    );
+    expect(groups.map((group) => group.kind)).toEqual(["view", "foreign_table", undefined]);
+  });
+
   it("names a table without its schema when it is public", () => {
     expect(tableLabel("public", "contacts")).toBe("contacts");
     expect(tableLabel("billing", "invoices")).toBe("billing.invoices");

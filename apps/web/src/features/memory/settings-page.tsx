@@ -97,7 +97,7 @@ export function MemorySettingsPage() {
             </SettingsCard>
           </SettingsSection>
 
-          <SettingsSection title="When Otterflo learns something" aside={admin ? "Owners and admins choose, per teamspace" : "Owners and admins choose"}>
+          <SettingsSection title="When Otterflo learns something" aside={admin ? "Owners and admins choose, per team folder" : "Owners and admins choose"}>
             <SettingsCard>
               <ModeRow
                 mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={20} />}
@@ -124,7 +124,7 @@ export function MemorySettingsPage() {
             </SettingsCard>
             <p className="px-1 text-xs text-muted-foreground">
               New facts save right away and show in the Guide's Recently remembered, where anyone who can edit them can undo or edit them. Ask first holds them in the Guide and the
-              Inbox for an Add or Not now. A teamspace's projects follow it, and what Otterflo learns about each person always saves.
+              Inbox for an Add or Not now. A team folder's projects follow it, and what Otterflo learns about each person always saves.
             </p>
           </SettingsSection>
 
@@ -185,10 +185,10 @@ function ForgetEverything({ workspaceName, admin, parts, teams }: { workspaceNam
     <SettingsSection title="Forget everything">
       <SettingsCard>
         {admin && choices.length > 0 ? (
-          <SettingsRow label="Forget everything in a teamspace" description="Clears its MEMORY.md, Past included. Its notes in AGENTS.md stay." controlWidth="auto">
+          <SettingsRow label="Forget everything in a team folder" description="Clears its MEMORY.md, Past included. Its notes in AGENTS.md stay." controlWidth="auto">
             <div className="flex items-center gap-2">
               <Select value={chosen?.key ?? null} onValueChange={(key) => setPicked(String(key))} items={Object.fromEntries(choices.map((choice) => [choice.key, choice.where]))}>
-                <SelectTrigger aria-label="Which teamspace or project" className="w-52">
+                <SelectTrigger aria-label="Which team folder or project" className="w-52">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -211,7 +211,7 @@ function ForgetEverything({ workspaceName, admin, parts, teams }: { workspaceNam
           </Button>
         </SettingsRow>
         {admin ? (
-          <SettingsRow label={`Forget everything in ${workspaceName}`} description="Clears /MEMORY.md, what Otterflo remembers for everyone. Teamspaces' memories and people's own stay." controlWidth="auto">
+          <SettingsRow label={`Forget everything in ${workspaceName}`} description="Clears /MEMORY.md, what Otterflo remembers for everyone. Team folders' memories and people's own stay." controlWidth="auto">
             <Button variant="destructive" disabled={!has(everyone)} onClick={() => setAsking({ key: "workspace", where: workspaceName, part: everyone, target: { scope: "workspace" } })}>
               Forget…
             </Button>

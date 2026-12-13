@@ -48,7 +48,7 @@ function observers() {
 }
 
 describe("the composer's field", () => {
-  it("is one line while empty, however its placeholder wraps", () => {
+  it("is at its minimum height while empty, however its placeholder wraps", () => {
     const squeezed = field("");
     squeezed.width = 24;
     expect(squeezed.scrollHeight).toBeGreaterThan(MAX_FIELD_HEIGHT);
@@ -56,7 +56,7 @@ describe("the composer's field", () => {
     expect(squeezed.style.height).toBe("");
   });
 
-  it("grows with its text, up to about ten lines", () => {
+  it("grows with its text, up to the height limit", () => {
     const one = field("Draft the launch email");
     fitField(one);
     expect(one.style.height).toBe("36px");
@@ -65,7 +65,7 @@ describe("the composer's field", () => {
     expect(long.style.height).toBe(`${MAX_FIELD_HEIGHT}px`);
   });
 
-  it("is one line again after its column widens, when it measured squeezed (a reload, Home → a tab)", () => {
+  it("returns to its minimum height after its column widens, when it measured squeezed (a reload, Home → a tab)", () => {
     const { Observer, resize } = observers();
     const element = field("");
     // The old measure, in a column a few pixels wide: stuck at the full height.

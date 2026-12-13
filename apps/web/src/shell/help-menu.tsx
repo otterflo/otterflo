@@ -215,12 +215,12 @@ const SECTIONS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [str
     title: "Files",
     keys: [
       ["Save now", "mod+s"],
-      ["Raw Markdown", "shift+mod+m"],
+      ["Page or Markdown", "shift+mod+m"],
     ],
   },
 ];
 
-/** Every screen's own keys are on its keyboard button (the doc and table keys cards). */
+/** Every screen's own keys are in its ··· (the doc and table keys cards). */
 function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const platform = useKbdPlatform();
   return (

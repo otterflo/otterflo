@@ -88,7 +88,7 @@ export function inboxCard(item: InboxItem): WaitingCard | null {
 
 /** A request to change the instructions, for owners and admins: Add (approve) or Not now (decline). */
 export function instructionsCard(request: InstructionsRequest): WaitingCard {
-  const where = request.scope === "team" ? (request.team?.name ?? "a teamspace") : "the workspace";
+  const where = request.scope === "team" ? (request.team?.name ?? "a team folder") : "the workspace";
   const asker = request.asker.agent?.name ?? request.asker.person.name;
   return {
     key: `instructions:${request.id}`,

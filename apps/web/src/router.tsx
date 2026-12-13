@@ -282,6 +282,11 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/components",
         component: lazyRouteComponent(() => import("./routes/dev/components"), "ComponentsGallery"),
       }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/first-light",
+        component: lazyRouteComponent(() => import("./shell/first-light-gallery"), "FirstLightGallery"),
+      }),
       // Run locations' screens in every state, for review (features/run-locations/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
@@ -299,6 +304,18 @@ const devRoutes = import.meta.env.DEV
         getParentRoute: () => rootRoute,
         path: "/dev/documents",
         component: lazyRouteComponent(() => import("@/features/files/editor/page/dev-gallery"), "DocumentsGallery"),
+      }),
+      // The bar above every open file, each kind side by side, beside a chat, and its ··· (features/files/editor/bar-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/file-bar",
+        component: lazyRouteComponent(() => import("@/features/files/editor/bar-gallery"), "FileBarGallery"),
+      }),
+      // A sheet with an agent's changes: the marks, the footer's Rewind and Keep, what others see (features/files/editor/sheet/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/sheets",
+        component: lazyRouteComponent(() => import("@/features/files/editor/sheet/dev-gallery"), "SheetsGallery"),
       }),
       // The activity bar with each kind of item open, for review (shell/dev-gallery.tsx).
       createRoute({

@@ -61,9 +61,10 @@ export type Opening =
   /**
    * Go to the item's page. `file`: the node Files opens in a tab there (a file, a design, a task's
    * file); `chat`: the chat Files shows beside it (`?chat=`); `reveal`: a folder Files shows in its
-   * tree on arrival; `link`: what a link to it points at, when not `to`.
+   * tree on arrival; `link`: what a link to it points at, when not `to`; `search`: the page's own
+   * query (a project's Tasks tab, `?tab=tasks`).
    */
-  | { how: "go"; activity: OpenActivity; to: Target; file?: string; chat?: string; reveal?: string; link?: Target }
+  | { how: "go"; activity: OpenActivity; to: Target; file?: string; chat?: string; reveal?: string; link?: Target; search?: Record<string, string> }
   /** Files shows the chat in its chat column, beside whatever it shows: the page stays. */
   | { how: "beside"; activity: "files"; chat: string }
   /** Files shows the folder in its tree, its folders opened and it selected: the page stays. */
@@ -138,6 +139,11 @@ function inFiles(item: OpenItem, context: OpenContext): Opening | null {
   }
 }
 
+/** A project's Tasks tab, in Tasks, wherever the person is (First Light, a project's card in a chat: View tasks). */
+export function projectTasksOpening(project: NamedRef): Extract<Opening, { how: "go" }> {
+  return { how: "go", activity: "tasks", to: at.project(project), search: { tab: "tasks" } };
+}
+
 /** Tasks: tasks and projects. */
 function inTasks(item: OpenItem): Opening | null {
   if (item.kind === "task") return { how: "go", activity: "tasks", to: at.task({ id: item.id, title: item.title }) };
@@ -178,9 +184,10 @@ export function needsLookup(from: ActivityId, item: OpenItem): boolean {
   return (item.kind === "task" && item.file === undefined) || (item.kind === "project" && item.folder === undefined);
 }
 
-/** `?chat=` on a path. */
-function pathWithChat(path: string, chat: string | undefined): string {
-  return chat ? `${path}?chat=${encodeURIComponent(chat)}` : path;
+/** `?chat=` on a path, after the page's own query when it has one. */
+function pathWithChat(path: string, chat: string | undefined, search: Record<string, string> = {}): string {
+  const query = new URLSearchParams({ ...search, ...(chat ? { chat } : {}) }).toString();
+  return query ? `${path}?${query}` : path;
 }
 
 /**
@@ -194,7 +201,7 @@ export function openingHref(workspaceSlug: string, opening: Opening): string {
     case "reveal":
       return pathIn(workspaceSlug, opening.link);
     case "go":
-      return pathWithChat(pathIn(workspaceSlug, opening.link ?? opening.to), opening.chat);
+      return pathWithChat(pathIn(workspaceSlug, opening.link ?? opening.to), opening.chat, opening.link ? {} : opening.search);
   }
 }
 

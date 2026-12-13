@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ActivityIcon } from "../../components/activity-icon"
 import { ACTIVITY_ICONS, type ActivityIconName } from "../activity-icons"
-import { AGENT_SPARKLE_PATH, AgentSparkleIcon } from "../agent-sparkle"
+import { OTTER_AGENT_PATH, AgentSparkleIcon } from "../agent-sparkle"
 
 const draw = (props: Parameters<typeof ActivityIcon>[0]) => renderToStaticMarkup(createElement(ActivityIcon, props))
 const NAMES: ActivityIconName[] = ["home", "search", "inbox", "chats", "design", "tasks", "routines", "plugins", "apps"]
@@ -53,13 +53,12 @@ describe("our left-bar icons", () => {
   })
 })
 
-describe("the agent sparkle", () => {
-  it("is one four-point star, centered on the 24 grid", () => {
-    expect(AgentSparkleIcon).toHaveLength(1)
-    const points = AGENT_SPARKLE_PATH.match(/-?\d+(\.\d+)?/g)!.map(Number)
-    expect(points.slice(0, 2)).toEqual([12, 2.9])
-    expect(AGENT_SPARKLE_PATH).toContain("L21.1 12")
-    expect(AGENT_SPARKLE_PATH).toContain("L12 21.1")
-    expect(AGENT_SPARKLE_PATH).toContain("L2.9 12")
+describe("the agent mark", () => {
+  it("keeps the face cutouts when used as a Hugeicons icon", () => {
+    const html = renderToStaticMarkup(createElement(HugeiconsIcon, { icon: AgentSparkleIcon, strokeWidth: 2 }))
+    expect(html).toContain(OTTER_AGENT_PATH)
+    expect(html).toContain('fill-rule="evenodd"')
+    expect(html).toContain('stroke-opacity="0"')
+    expect(OTTER_AGENT_PATH).toContain("M10.6 16H13.4")
   })
 })

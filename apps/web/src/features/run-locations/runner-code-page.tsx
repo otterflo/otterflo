@@ -101,7 +101,7 @@ function EnterCode({ step, onChange }: { step: Extract<Step, { kind: "enter" }>;
             value={step.typed}
             onChange={(event) => onChange({ kind: "enter", typed: typedCode(event.target.value), problem: null })}
             aria-invalid={step.problem ? true : undefined}
-            className="h-11 text-center font-mono text-lg tracking-[0.2em] uppercase"
+            className="h-11 text-center text-lg tracking-[0.2em] uppercase"
           />
           {step.problem ? <FieldError>{step.problem}</FieldError> : null}
         </div>
@@ -196,12 +196,12 @@ function Approve({
   return (
     <ConsentFrame note={<Footnote icon={Shield01Icon}>Only approve a code shown on a server you set up yourself just now.</Footnote>}>
       <section className={cn(CARD, "gap-5 px-6 py-6")}>
-        <Header title={`Connect ${request.name}?`} subtitle={<span className="font-mono tracking-[0.12em]">{formatCode(code)}</span>} />
+        <Header title={`Connect ${request.name}?`} subtitle={<span className="tracking-[0.12em]">{formatCode(code)}</span>} />
         <dl aria-label="What asked" className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-border bg-background px-3.5 py-3 text-sm">
           <dt className="text-muted-foreground">System</dt>
           <dd className="truncate">{systemLine(request)}</dd>
           <dt className="text-muted-foreground">From</dt>
-          <dd className="truncate font-mono text-xs leading-5">{request.askedFrom ?? "Unknown address"}</dd>
+          <dd className="truncate">{request.askedFrom ?? "Unknown address"}</dd>
           <dt className="text-muted-foreground">Asked</dt>
           <dd className="truncate">{new Date(request.askedAt).toLocaleString(undefined, { hour: "numeric", minute: "2-digit", month: "short", day: "numeric" })}</dd>
         </dl>

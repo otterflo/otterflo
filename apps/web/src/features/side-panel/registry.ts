@@ -16,6 +16,10 @@ export interface SectionMenuItem {
   icon?: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
+  /** A setting that is on or off (Show hidden files): the menu shows it with a check while on, last. */
+  checked?: boolean;
+  /** Its group in the section's ··· menu: `new` (New file, New team folder…) or `view` (Collapse all folders); others after them. */
+  group?: "new" | "view";
 }
 
 export interface SidePanelSection {
@@ -34,6 +38,11 @@ export interface SidePanelSection {
   useNewItem?: () => SectionMenuItem | null;
   /** More items for the section's ··· menu, after its own (Chats: Open Chats page). A hook. */
   useMenuItems?: () => readonly SectionMenuItem[];
+  /**
+   * Icon buttons on the header, before its new item, also listed in its ··· menu (Team Folders:
+   * Collapse all folders). Each needs an icon. A hook.
+   */
+  useHeaderActions?: () => readonly SectionMenuItem[];
   /** Folded until the person opens it (Chats' Archived). Its id in the collapsed list then means "opened". */
   defaultCollapsed?: boolean;
 }

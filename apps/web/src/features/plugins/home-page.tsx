@@ -13,12 +13,14 @@ import {
 } from "@otterflo/ui/components/alert-dialog";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { PluginItem } from "@otterflo/ui/components/first-light";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
+  Add01Icon,
   Alert02Icon,
   ArrowRight01Icon,
   Clock01Icon,
@@ -49,10 +51,13 @@ import { useAskAdmin, useConnecting } from "./connecting";
 import { canOpen, connectAction, groupTitle, rowSubtitle, rowTitle, serverNotLinked, statusNote, type Role } from "./format";
 import { askedCount, askedPlace, catalogEntries, entryOffer, pluginMatches, pluginTarget, type EntryOffer } from "./home";
 import { latelyLine } from "./lately";
-import { WeekBars } from "./plugin-page";
+import { PluginBody, WeekBars } from "./plugin-page";
 import { ProviderTile } from "./provider-tile";
 import type { AbilityCounts, AskedProvider, CatalogEntry, Plugin, PluginLately } from "./types";
-import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { WindowDragRow } from "@/shell/window-chrome";
+
+const catalogGrid = "grid min-w-0 grid-cols-1 gap-x-14 @3xl:grid-cols-2";
+const sectionTitle = "text-md font-semibold tracking-[-0.015em] text-foreground";
 
 /*
  * The Plugins home (W142; contracts/plugins.md, "The home"): what is connected, with its health,
@@ -102,81 +107,98 @@ export function PluginsHomePage() {
 
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <div {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-3 border-b border-border pr-3 pl-6">
-        <h1 className="shrink-0 text-sm font-semibold text-foreground">{title}</h1>
-        <InputGroup className="ml-2 h-7 w-85 max-w-full">
-          <InputGroupAddon>
-            <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-          </InputGroupAddon>
-          <InputGroupInput aria-label="Search plugins" placeholder="Search plugins, reads and triggers" value={query} onChange={(event) => setQuery(event.target.value)} />
-        </InputGroup>
-        <span className="flex-1" />
-        <Link {...at.settings("agent-rules")} className={cn(buttonVariants({ variant: "ghost" }), "shrink-0 text-muted-foreground")}>
-          <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.75} data-icon="inline-start" />
-          Agent rules
-        </Link>
-        <WindowControlsSlot />
-      </div>
-      <div className="@container min-h-0 flex-1 overflow-y-auto">
-        <div className="flex min-w-0 flex-col gap-8 px-6 pt-5 pb-16">
-          <CloudBanners place="plugins" />
-          {category
-            ? null
-            : (nudges.data ?? [])
-                .filter((nudge) => !isSnoozed(workspace.id, nudge))
-                .map((nudge) => {
-                  const entry = entries.find((candidate) => candidate.provider === nudge.provider);
-                  return entry ? <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => start(entry, { owner: "me", only: "me" })} /> : null;
-                })}
-          {category ? null : (
-            <ConnectedSection
-              plugins={connected}
-              loading={plugins.isPending}
-              error={plugins.isError}
-              lately={lately}
-              viewerId={me.user.id}
-              workspace={workspace}
-              searching={query.trim().length > 0}
-              onRetry={() => void plugins.refetch()}
-            />
-          )}
-          {category || askedRows.length === 0 ? null : (
-            <AskedShelf rows={askedRows} entries={entries} viewerId={me.user.id} offerFor={offerFor} onAct={act} asked={askAdmin.asked} pending={askAdmin.pending} />
-          )}
-          <section aria-label="Browse" className="flex min-w-0 flex-col gap-4">
-            <div className="flex h-5 items-center gap-2 pl-px">
-              <h2 className="text-sm font-semibold text-foreground">{category ? title : "Browse"}</h2>
-              <span className="text-xs text-muted-foreground tabular-nums">{shown.length}</span>
-              <span className="flex-1" />
-              <CountsLegend />
-            </div>
-            {serverNotLinked(catalog.data) ? <LinkLine canLink={!!catalog.data?.cloud.canLink} /> : null}
-            {catalog.isPending ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3" aria-busy="true">
-                {Array.from({ length: 4 }, (_, index) => (
-                  <Skeleton key={index} className="h-24 rounded-[10px]" />
-                ))}
-              </div>
-            ) : shown.length === 0 ? (
-              <p className="rounded-[10px] border border-dashed border-border-focus/60 px-4 py-6 text-center text-xs text-muted-foreground">
-                {query ? "No plugin by that name." : "Nothing to connect here yet."}
-              </p>
-            ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3">
-                {shown.map((entry) => (
-                  <CatalogCard key={entry.provider} entry={entry} offer={offerFor(entry)} asked={askAdmin.asked.has(entry.provider)} busy={askAdmin.pending === entry.provider} onAct={() => act(entry)} />
-                ))}
-              </div>
-            )}
-          </section>
+      <WindowDragRow className="border-b border-border" />
+      <PluginBody>
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[28px] leading-[38px] font-semibold tracking-[-0.035em] @lg:text-[32px]">{title}</h1>
+          <Link {...at.settings("agent-rules")} className={cn(buttonVariants({ variant: "ghost" }), "text-muted-foreground")}>
+            <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.75} data-icon="inline-start" />
+            Agent rules
+          </Link>
+        </header>
+        <div className="sticky top-0 z-10 -my-2 bg-background py-2">
+          <InputGroup className="h-10 gap-2 rounded-lg px-3">
+            <InputGroupAddon>
+              <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} aria-hidden className="size-[17px]" />
+            </InputGroupAddon>
+            <InputGroupInput type="search" aria-label="Search plugins" placeholder="Search plugins, reads and triggers" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </InputGroup>
         </div>
-      </div>
+        <CloudBanners place="plugins" />
+        {category
+          ? null
+          : (nudges.data ?? [])
+              .filter((nudge) => !isSnoozed(workspace.id, nudge))
+              .map((nudge) => {
+                const entry = entries.find((candidate) => candidate.provider === nudge.provider);
+                return entry ? <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} group={entry.group} onConnect={() => start(entry, { owner: "me", only: "me" })} /> : null;
+              })}
+        {category ? null : (
+          <ConnectedSection
+            plugins={connected}
+            loading={plugins.isPending}
+            error={plugins.isError}
+            lately={lately}
+            viewerId={me.user.id}
+            workspace={workspace}
+            searching={query.trim().length > 0}
+            onRetry={() => void plugins.refetch()}
+          />
+        )}
+        {category || askedRows.length === 0 ? null : (
+          <AskedShelf rows={askedRows} entries={entries} viewerId={me.user.id} offerFor={offerFor} onAct={act} asked={askAdmin.asked} pending={askAdmin.pending} />
+        )}
+        <section aria-label="Browse" className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className={sectionTitle}>Browse</h2>
+            <span className="text-xs text-muted-foreground tabular-nums">{shown.length}</span>
+            <span className="flex-1" />
+            <CountsLegend />
+          </div>
+          {serverNotLinked(catalog.data) ? <LinkLine canLink={!!catalog.data?.cloud.canLink} /> : null}
+          {catalog.isPending ? (
+            <div className={catalogGrid} aria-busy="true">
+              {Array.from({ length: 4 }, (_, index) => (
+                <PluginSkeleton key={index} />
+              ))}
+            </div>
+          ) : catalog.isError ? (
+            <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              Can’t load the catalog.
+              <Button size="sm" variant="outline" onClick={() => void catalog.refetch()}>Try again</Button>
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <p role="status">{query.trim() ? "No matching plugins." : "Nothing to connect here yet."}</p>
+              {query.trim() ? <Button variant="link" onClick={() => setQuery("")}>Clear search</Button> : null}
+            </div>
+          ) : (
+            <div className={catalogGrid}>
+              {shown.map((entry) => (
+                <CatalogRow key={entry.provider} entry={entry} offer={offerFor(entry)} asked={askAdmin.asked.has(entry.provider)} busy={askAdmin.pending === entry.provider} onAct={() => act(entry)} />
+              ))}
+            </div>
+          )}
+        </section>
+      </PluginBody>
       {dialogs}
     </ShortcutScope>
   );
 }
 
 // Connected -----------------------------------------------------------------------------------------
+
+function PluginSkeleton() {
+  return (
+    <div className="flex items-center gap-4 py-4">
+      <Skeleton className="ml-1 size-7 rounded-lg" />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <Skeleton className="h-3 w-1/3" />
+        <Skeleton className="h-3 w-2/3" />
+      </div>
+    </div>
+  );
+}
 
 function ConnectedSection({
   plugins,
@@ -198,37 +220,34 @@ function ConnectedSection({
   onRetry: () => void;
 }) {
   return (
-    <section aria-label="Connected" className="flex min-w-0 flex-col gap-2">
-      <div className="flex h-5 items-center gap-3 pr-3.5 pl-px">
-        <h2 className="text-sm font-semibold text-foreground">Connected</h2>
+    <section aria-label="Connected" className="flex min-w-0 flex-col gap-3">
+      <div className="flex items-center gap-3">
+        <h2 className={sectionTitle}>Connected</h2>
         <span className="text-xs text-muted-foreground tabular-nums">{loading ? "" : plugins.length}</span>
         <span className="flex-1" />
         <span className="hidden w-[150px] shrink-0 text-xs text-muted-foreground @2xl:block">This week</span>
         <span className="hidden w-[330px] shrink-0 text-xs text-muted-foreground @4xl:block">Lately</span>
-        <span className="w-3.5 shrink-0" />
+        <span className="w-8 shrink-0" />
       </div>
       {loading ? (
-        <div className="flex flex-col overflow-hidden rounded-[10px] border border-border" aria-busy="true">
+        <div aria-busy="true">
           {Array.from({ length: 3 }, (_, index) => (
-            <div key={index} className="flex h-11 items-center gap-3 border-b border-border px-3 last:border-b-0">
-              <Skeleton className="size-7 rounded-[7px]" />
-              <Skeleton className="h-3 w-48" />
-            </div>
+            <PluginSkeleton key={index} />
           ))}
         </div>
       ) : error ? (
-        <div className="flex items-center gap-3 rounded-[10px] border border-border px-3 py-3 text-xs text-muted-foreground">
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           Can’t load the plugins.
           <Button size="sm" variant="outline" onClick={onRetry}>
             Try again
           </Button>
         </div>
       ) : plugins.length === 0 ? (
-        <p className="rounded-[10px] border border-dashed border-border-focus/60 px-4 py-5 text-center text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {searching ? "Nothing connected by that name." : "Nothing is connected yet. Connect one from the catalog below, and agents can use it under your rules."}
         </p>
       ) : (
-        <ul className="flex flex-col overflow-hidden rounded-[10px] border border-border">
+        <ul className="flex min-w-0 flex-col divide-y divide-border">
           {plugins.map((plugin) => (
             <ConnectedRow key={plugin.id} plugin={plugin} lately={lately.get(plugin.id)} viewerId={viewerId} workspace={workspace} />
           ))}
@@ -238,18 +257,23 @@ function ConnectedSection({
   );
 }
 
-/** A 44 row: the tile, its name and line (who added it), this week, its newest item, a chevron. */
+/** Keep the identity and health visible even when the activity columns no longer fit. */
 function ConnectedRow({ plugin, lately, viewerId, workspace }: { plugin: Plugin; lately: PluginLately | undefined; viewerId: string; workspace: WorkspaceSummary }) {
   const openable = canOpen(plugin, viewerId);
   const note = statusNote(plugin);
   const line = latelyLine(lately, viewerId);
   const added = plugin.createdBy ? `Added by ${plugin.createdBy.userId === viewerId ? "you" : plugin.createdBy.name}` : null;
+  const description = [rowSubtitle(plugin), added].filter(Boolean).join(" · ");
+  const row = "flex min-w-0 items-center gap-3 py-4";
   const body = (
     <>
-      <ProviderTile provider={plugin.provider} name={plugin.providerName} size={28} />
-      <span className="flex min-w-0 flex-1 basis-0 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">{rowTitle(plugin)}</span>
-        <span className="truncate text-xs text-muted-foreground">{[rowSubtitle(plugin), added].filter(Boolean).join(" · ")}</span>
+      <span className="flex size-9 shrink-0 items-center justify-center">
+        <ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} connectedDatabase={plugin.kind === "database"} size={28} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span title={rowTitle(plugin)} className="truncate text-sm font-medium text-foreground">{rowTitle(plugin)}</span>
+        <span title={description} className="truncate text-xs text-muted-foreground">{description}</span>
+        {note ? <span className={cn("text-xs @4xl:hidden", note.tone === "warning" ? "text-warning" : "text-muted-foreground")}>{note.text}</span> : null}
       </span>
       <span className="hidden w-[150px] shrink-0 @2xl:flex">{openable && lately ? <WeekBars days={lately.days} /> : null}</span>
       <span className="hidden w-[330px] min-w-0 shrink-0 items-center gap-2 @4xl:flex">
@@ -268,17 +292,19 @@ function ConnectedRow({ plugin, lately, viewerId, workspace }: { plugin: Plugin;
   );
   if (!openable) {
     return (
-      <li className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-3 last:border-b-0">
+      <li className={row}>
         {body}
-        <OthersAccountMenu plugin={plugin} workspaceId={workspace.id} />
+        <span className="flex w-8 shrink-0 justify-center"><OthersAccountMenu plugin={plugin} workspaceId={workspace.id} /></span>
       </li>
     );
   }
   return (
-    <li className="border-b border-border last:border-b-0">
-      <Link {...pluginTarget(plugin)} search={{}} className="flex h-11 shrink-0 items-center gap-3 px-3 outline-none hover:bg-accent focus-visible:bg-accent">
+    <li>
+      <Link {...pluginTarget(plugin)} search={{}} className={cn(row, "-mx-2 rounded-lg px-2 outline-none hover:bg-sidebar focus-visible:bg-accent")}>
         {body}
-        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="flex w-8 shrink-0 justify-center">
+          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-muted-foreground" />
+        </span>
       </Link>
     </li>
   );
@@ -314,11 +340,11 @@ function OthersAccountMenu({ plugin, workspaceId }: { plugin: Plugin; workspaceI
   const { workspace } = useActiveWorkspace();
   const disconnect = useDisconnectAccount(workspaceId);
   const [confirming, setConfirming] = useState(false);
-  if (workspace.role === "member" || plugin.kind !== "account") return <span className="w-3.5 shrink-0" />;
+  if (workspace.role === "member" || plugin.kind !== "account") return null;
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${plugin.name}`} className="-mr-1" />}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-lg" aria-label={`More for ${plugin.name}`} />}>
           <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
@@ -374,44 +400,42 @@ function AskedShelf({
   pending: string | null;
 }) {
   return (
-    <section aria-label="Agents asked for" className="flex min-w-0 flex-col gap-2">
-      <div className="flex h-5 items-center gap-1.5 pl-px">
-        <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
-        <h2 className="text-sm font-semibold text-foreground">Agents asked for</h2>
+    <section aria-label="Agents asked for" className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-4 text-agent" />
+        <h2 className={sectionTitle}>Agents asked for</h2>
         <span className="text-xs text-muted-foreground">in the last 30 days</span>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(296px,1fr))] gap-3">
+      <div className={catalogGrid}>
         {rows.map((row) => {
           const entry = entries.find((candidate) => candidate.provider === row.provider) ?? null;
-          const place = askedPlace(row, viewerId);
+          const place = askedPlace(row, viewerId) ?? "In runs you can’t open";
           const PlaceIcon = row.latest?.where?.kind === "task" ? Task01Icon : row.latest?.where?.kind === "routine" ? RepeatIcon : Message01Icon;
           return (
-            <article key={row.provider} aria-label={row.providerName} className="flex min-w-0 flex-col gap-3 rounded-[10px] border border-border bg-muted/50 p-3.5">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <ProviderTile provider={row.provider} name={row.providerName} size={32} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm font-medium text-foreground">{entry?.name ?? row.providerName}</span>
-                  <span className="truncate text-xs text-muted-foreground">{groupTitle(entry?.group ?? row.group)}</span>
-                </span>
-                <span className="flex h-5 shrink-0 items-center gap-1 rounded-[6px] bg-agent-tint px-1.75 text-xs font-semibold text-agent-foreground">
-                  <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-2.75" />
-                  {askedCount(row.runs)}
-                </span>
-              </div>
-              <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <HugeiconsIcon icon={PlaceIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-                <span className="truncate">{place ?? "In runs you can’t open"}</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <Counts counts={entry?.counts ?? null} />
-                <span className="flex-1" />
-                {entry ? (
-                  <OfferButton offer={offerFor(entry)} asked={asked.has(entry.provider)} busy={pending === entry.provider} onClick={() => onAct(entry)} />
+            <PluginItem
+              key={row.provider}
+              role="article"
+              aria-label={row.providerName}
+              name={entry?.name ?? row.providerName}
+              logo={<ProviderTile provider={row.provider} name={row.providerName} group={entry?.group ?? row.group} size={28} />}
+              description={`${askedCount(row.runs)} · ${groupTitle(entry?.group ?? row.group)}`}
+              metadata={
+                <div className="flex flex-col gap-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <HugeiconsIcon icon={PlaceIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+                    <span title={place} className="truncate">{place}</span>
+                  </span>
+                  {entry?.counts ? <Counts counts={entry.counts} /> : null}
+                </div>
+              }
+              action={
+                entry ? (
+                  <OfferButton name={entry.name} offer={offerFor(entry)} asked={asked.has(entry.provider)} busy={pending === entry.provider} onClick={() => onAct(entry)} />
                 ) : (
                   <span className="text-xs text-muted-foreground">Not available here</span>
-                )}
-              </div>
-            </article>
+                )
+              }
+            />
           );
         })}
       </div>
@@ -421,34 +445,32 @@ function AskedShelf({
 
 // The catalog ---------------------------------------------------------------------------------------------
 
-function CatalogCard({ entry, offer, asked, busy, onAct }: { entry: CatalogEntry; offer: EntryOffer; asked: boolean; busy: boolean; onAct: () => void }) {
+function CatalogRow({ entry, offer, asked, busy, onAct }: { entry: CatalogEntry; offer: EntryOffer; asked: boolean; busy: boolean; onAct: () => void }) {
   return (
-    <article aria-label={entry.name} className="flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-border bg-muted/50 p-3">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <ProviderTile provider={entry.provider} name={entry.name} size={28} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium text-foreground">{entry.name}</span>
-          <span className="truncate text-xs text-muted-foreground">{entry.connected > 0 ? `${groupTitle(entry.group)} · ${entry.connected} connected` : groupTitle(entry.group)}</span>
-        </span>
-        <OfferButton offer={offer} asked={asked} busy={busy} onClick={onAct} />
-      </div>
-      <Counts counts={entry.counts ?? null} />
-    </article>
+    <PluginItem
+      role="article"
+      aria-label={entry.name}
+      name={entry.name}
+      logo={<ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={28} />}
+      description={entry.connected > 0 ? `${groupTitle(entry.group)} · ${entry.connected} connected` : groupTitle(entry.group)}
+      metadata={entry.counts ? <Counts counts={entry.counts} /> : null}
+      onOpen={offer.kind === "connect" || offer.kind === "open" ? onAct : undefined}
+      action={<OfferButton name={entry.name} offer={offer} asked={asked} busy={busy} onClick={onAct} compact />}
+    />
   );
 }
 
 /** Reads, changes and triggers in numbers, with their icons (W142's legend). */
-function Counts({ counts }: { counts: AbilityCounts | null }) {
-  if (!counts) return <span className="h-4" />;
+function Counts({ counts }: { counts: AbilityCounts }) {
   const parts = [
     { key: "reads", icon: ViewIcon, value: counts.reads, label: "reads" },
     { key: "changes", icon: PencilEdit02Icon, value: counts.changes, label: "changes" },
     { key: "triggers", icon: FlashIcon, value: counts.triggers, label: "triggers" },
   ];
   return (
-    <span className="flex items-center gap-3" aria-label={parts.map((part) => `${part.value} ${part.label}`).join(", ")}>
+    <span role="img" className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label={parts.map((part) => `${part.value} ${part.label}`).join(", ")}>
       {parts.map((part) => (
-        <span key={part.key} aria-hidden className={cn("flex items-center gap-1 text-xs tabular-nums", part.value ? "text-muted-foreground" : "text-muted-foreground/50")}>
+        <span key={part.key} aria-hidden title={part.label} className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
           <HugeiconsIcon icon={part.icon} strokeWidth={1.75} className="size-3.5" />
           {part.value}
         </span>
@@ -459,7 +481,7 @@ function Counts({ counts }: { counts: AbilityCounts | null }) {
 
 function CountsLegend() {
   return (
-    <span className="hidden items-center gap-3 text-xs text-muted-foreground sm:flex">
+    <span className="hidden items-center gap-3 text-xs text-muted-foreground @md:flex">
       <span className="flex items-center gap-1">
         <HugeiconsIcon icon={ViewIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
         Reads
@@ -476,12 +498,12 @@ function CountsLegend() {
   );
 }
 
-/** A card's one button: Connect, Open, Link this server or Ask an admin; or why it can't connect. */
-function OfferButton({ offer, asked, busy, onClick }: { offer: EntryOffer; asked: boolean; busy: boolean; onClick: () => void }) {
-  if (offer.kind === "none") return <span className="shrink-0 text-xs text-muted-foreground">{offer.why}</span>;
+/** The catalog uses a plus for Connect. Requests and admin actions keep explicit labels. */
+function OfferButton({ name, offer, asked, busy, onClick, compact }: { name: string; offer: EntryOffer; asked: boolean; busy: boolean; onClick: () => void; compact?: boolean }) {
+  if (offer.kind === "none") return <span className="max-w-28 text-right text-xs text-muted-foreground">{offer.why}</span>;
   if (offer.kind === "ask") {
     return (
-      <Button size="sm" variant="outline" className="shrink-0" disabled={asked} loading={busy} onClick={onClick}>
+      <Button size="sm" variant="outline" aria-label={asked ? `Asked for ${name}` : `Ask an admin for ${name}`} disabled={asked} loading={busy} onClick={onClick}>
         {asked ? "Asked" : "Ask an admin"}
       </Button>
     );
@@ -494,8 +516,15 @@ function OfferButton({ offer, asked, busy, onClick }: { offer: EntryOffer; asked
       </Button>
     );
   }
+  if (compact && offer.kind === "connect") {
+    return (
+      <Button variant="ghost" size="icon-lg" aria-label={`Connect ${name}`} title={`Connect ${name}`} onClick={onClick}>
+        <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} aria-hidden className="size-5" />
+      </Button>
+    );
+  }
   return (
-    <Button size="sm" variant={offer.kind === "open" ? "outline" : "default"} className="shrink-0" onClick={onClick}>
+    <Button size="sm" variant={offer.kind === "open" ? "ghost" : "outline"} aria-label={`${offer.kind === "open" ? "Open" : "Connect"} ${name}`} onClick={onClick}>
       {offer.kind === "open" ? "Open" : "Connect"}
     </Button>
   );

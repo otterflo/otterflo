@@ -60,7 +60,7 @@ function Swatch({
       </div>
       <div className="flex flex-col">
         <span className="text-xs font-medium text-foreground">{name}</span>
-        <span className="font-mono text-2xs text-muted-foreground">{value || token}</span>
+        <span className="text-2xs text-muted-foreground">{value || token}</span>
         <span className="text-2xs text-muted-foreground">{use}</span>
       </div>
     </div>
@@ -123,7 +123,7 @@ export function FoundationsBoard() {
         </div>
       </Group>
 
-      <Group title="Type" note="Inter for all UI text, dense like a code editor: 13 is the body size. Geist Mono only for code. The word Otterflo is never typed: it is the outlined lockup.">
+      <Group title="Type" note="Inter for all UI text, dense like a code editor: 13 is the body size. The system's own monospace only where characters line up: code blocks, editors, the terminal. The word Otterflo is never typed: it is the outlined lockup.">
         <div className="flex flex-col">
           <TypeRow name="Lockup" spec="Outlined, L-IO-10 · cap height 24">
             <OtterLockup capHeight={24} />
@@ -151,7 +151,7 @@ export function FoundationsBoard() {
           <TypeRow name="Tiny" spec="11/14 · 500 · text-2xs">
             <span className="text-2xs font-medium text-muted-foreground">Read-only · ⌘↵ · 3 new</span>
           </TypeRow>
-          <TypeRow name="Code" spec="Geist Mono 13/20">
+          <TypeRow name="Code" spec="System monospace 13/20">
             <span className="font-mono text-sm/5">=IF(C5&lt;30%, "At risk", "Healthy")</span>
           </TypeRow>
         </div>

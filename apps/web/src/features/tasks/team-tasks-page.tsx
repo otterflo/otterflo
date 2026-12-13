@@ -21,10 +21,10 @@ import type { TaskStatus } from "./types";
 /** "New task" with its C chip (W13–W20). The C key itself is bound once, by the shell's task overlay. */
 export function NewTaskButton({ defaults }: { defaults: ComposerDefaults }) {
   return (
-    <Button onClick={() => tasksUi.openQuickCreate(defaults)}>
+    <Button size="lg" title="New task" onClick={() => tasksUi.openQuickCreate(defaults)}>
       <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
-      New task
-      <Kbd aria-hidden variant="inverse" size="sm">
+      <span className="@max-sm/task-bar:sr-only">New task</span>
+      <Kbd aria-hidden variant="inverse" size="sm" className="@max-xl/task-bar:hidden">
         C
       </Kbd>
     </Button>
@@ -36,13 +36,13 @@ export function ViewSwitch({ view, onChange }: { view: TaskView; onChange: (view
   return (
     <Tabs value={view} onValueChange={(value) => onChange(value as TaskView)}>
       <TabsList aria-label="View">
-        <TabsTrigger value="board" className="gap-1.5 pr-2.5 pl-2">
+        <TabsTrigger title="Board" value="board" className="gap-1.5 pr-2.5 pl-2">
           <BoardViewIcon strokeWidth={1.75} className="size-3.5" />
-          Board
+          <span className="@max-xl/task-bar:sr-only">Board</span>
         </TabsTrigger>
-        <TabsTrigger value="list" className="gap-1.5 pr-2.5 pl-2">
+        <TabsTrigger title="List" value="list" className="gap-1.5 pr-2.5 pl-2">
           <HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={1.75} className="size-3.5" />
-          List
+          <span className="@max-xl/task-bar:sr-only">List</span>
         </TabsTrigger>
       </TabsList>
     </Tabs>
@@ -73,7 +73,7 @@ export function TeamTasksPage() {
     return (
       <EmptyState
         icon={<HugeiconsIcon icon={UserGroupIcon} strokeWidth={1.5} className="size-[18px]" />}
-        title="This teamspace isn't here"
+        title="This team folder isn't here"
         note="It may have been removed, or you aren't in it."
       />
     );

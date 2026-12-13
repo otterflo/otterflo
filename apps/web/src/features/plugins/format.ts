@@ -152,18 +152,15 @@ export function pathLabel(path: string): string {
   return path.split("/").filter(Boolean).join(" › ");
 }
 
-/**
- * The row's title. Databases show the provider ("Postgres", with the database's name under it),
- * as W120 does; accounts and GitHub show their handle.
- */
-export function rowTitle(plugin: Pick<Plugin, "kind" | "name" | "providerName">): string {
-  return plugin.kind === "database" ? plugin.providerName : plugin.name;
+/** Two connections can share a provider. Lead with the same name as the folder tree. */
+export function rowTitle(plugin: Pick<Plugin, "name" | "providerName">): string {
+  return plugin.name || plugin.providerName;
 }
 
 /**
  * The row's gray line: "Email (IMAP) · only runs for Alex", "Notion workspace · Marketing can use it",
  * "GitHub · 4 repos, 3 in Files" ("GitHub · 3 repos in Files" in the list, which doesn't ask GitHub),
- * "prod database · in Customer data · through Alex's Mac".
+ * "Postgres · Read-only · in Customer data · through Alex's Mac".
  */
 export function rowSubtitle(plugin: Plugin): string {
   if (plugin.kind === "github") {
@@ -176,7 +173,7 @@ export function rowSubtitle(plugin: Plugin): string {
   if (plugin.kind === "database") {
     const detail = plugin.detail as DatabaseDetail | null;
     const place = plugin.usedBy?.[0] ? `in ${plugin.usedBy[0].folder ? pathLabel(plugin.usedBy[0].folder) : plugin.usedBy[0].name}` : null;
-    return [plugin.name, place, detail?.runner ? `through ${detail.runner.name}` : null].filter(Boolean).join(" · ");
+    return [plugin.providerName, ruleSummary(plugin.rules), place, detail?.runner ? `through ${detail.runner.name}` : null].filter(Boolean).join(" · ");
   }
   const kind = (plugin.detail as { accountKind?: AccountKind | null } | null)?.accountKind ?? null;
   const lead = providerLine(plugin.providerName, kind);
@@ -213,6 +210,8 @@ export function statusNote(plugin: Pick<Plugin, "kind" | "status">): { text: str
       return { text: "Suspended on GitHub", tone: "warning" };
     case "untested":
       return { text: "Not tested yet", tone: "muted" };
+    case "warning":
+      return { text: "Ready, with a warning", tone: "warning" };
     case "refused":
       return { text: "Test failed", tone: "warning" };
     case "unreachable":

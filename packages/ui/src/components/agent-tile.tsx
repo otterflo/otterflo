@@ -1,12 +1,33 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { AgentSparkleIcon } from "@otterflo/ui/lib/agent-sparkle"
+import { OTTER_AGENT_PATH } from "@otterflo/ui/lib/agent-sparkle"
+
+/** Larger cutouts keep the otter's mouth visible at small composer sizes. */
+function OtterAgentIcon({ size = 16, className, ...props }: Omit<React.ComponentProps<"svg">, "children"> & { size?: number }) {
+  return (
+    <svg
+      data-slot="otter-agent-icon"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      aria-hidden="true"
+      className={cn("shrink-0", className)}
+      {...props}
+    >
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        stroke="none"
+        d={OTTER_AGENT_PATH}
+      />
+    </svg>
+  )
+}
 
 /*
  * An agent's avatar (Paper "Agent color", option D): a rounded square in the primary with the white
- * sparkle, never a robot. `muted` for a stopped or past run. Sizes follow the radius rule:
+ * otter face. `muted` for a stopped or past run. Sizes follow the radius rule:
  * 16 → 4, 20 → 5, 24 → 6, 32 → 8.
  */
 const agentTileVariants = cva(
@@ -31,10 +52,6 @@ const agentTileVariants = cva(
   }
 )
 
-const strokeBySize = { xs: 2.25, sm: 2.25, default: 2, lg: 2 } as const
-/** Explicit classes, so rows and menus that style their own icons leave the sparkle alone. */
-const iconBySize = { xs: "size-2.5", sm: "size-3", default: "size-3.5", lg: "size-4" } as const
-
 function AgentTile({
   className,
   variant = "default",
@@ -57,11 +74,8 @@ function AgentTile({
       className={cn(agentTileVariants({ variant, size }), className)}
       {...props}
     >
-      <HugeiconsIcon
-        icon={AgentSparkleIcon}
-        strokeWidth={strokeBySize[size ?? "default"]}
-        className={cn("shrink-0 text-current", iconBySize[size ?? "default"])}
-      />
+      {/* The visible otter spans about 70% of the tile, independent of surrounding menu styles. */}
+      <OtterAgentIcon style={{ width: "76%", height: "76%" }} />
       {children}
     </span>
   )
@@ -81,4 +95,4 @@ function AgentTileBadge({ className, ...props }: React.ComponentProps<"span">) {
   )
 }
 
-export { AgentTile, AgentTileBadge, agentTileVariants }
+export { OtterAgentIcon, AgentTile, AgentTileBadge, agentTileVariants }

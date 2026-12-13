@@ -77,6 +77,16 @@ const textOf = (html: string) =>
     .trim();
 
 describe("a task's Properties panel", () => {
+  it("keeps the small project mark's own colors and respects a chosen icon", () => {
+    const html = panel(TASK, SPRING);
+    const mark = html.match(/<svg[^>]*data-kind="project"[^>]*>/)?.[0];
+    expect(mark).toContain("size-3.5");
+    expect(mark).not.toContain("fill-folder");
+    const custom = panel(TASK, { ...SPRING, icon: "icon:of-seo:teal" });
+    expect(custom).toContain('data-name="seo"');
+    expect(custom).not.toContain('data-kind="project"');
+  });
+
   it("lists a row per property, then where an agent's task was started from and who created it", () => {
     const html = panel(TASK, SPRING);
     expect(html).toMatch(/^<section aria-label="Properties"/);

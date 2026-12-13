@@ -227,7 +227,15 @@ export interface Message {
    * `queued` until the agent has it. Null (or missing, on an older server) for every other message.
    */
   delivery?: MessageDelivery | null;
+  /**
+   * On an agent's message in a page of the chat: the reader's own Good answer (`up`) or Bad answer
+   * (`down`), null for none (contracts/product-api.md, "Rating an answer"). Older servers leave it out.
+   */
+  myRating?: MessageRating | null;
 }
+
+/** Good answer or Bad answer, each person's own. */
+export type MessageRating = "up" | "down";
 
 /** How a message sent while an agent worked reaches it, and whether it has. */
 export interface MessageDelivery {

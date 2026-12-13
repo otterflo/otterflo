@@ -41,7 +41,7 @@ export function PageFileTab({
   const team = teamId ? (teams.data?.find((each) => each.id === teamId) ?? null) : null;
   const guide = isGuideTab(id);
   if (!guide && !teamId) return null;
-  const label = guide ? "Guide" : (team?.name ?? "Teamspace");
+  const label = guide ? "Guide" : (team?.name ?? "Team folder");
   return (
     <FileTab
       active={active}
@@ -55,7 +55,7 @@ export function PageFileTab({
         )
       }
       label={label}
-      title={guide ? "Guide" : team ? `${team.name} teamspace` : undefined}
+      title={guide ? "Guide" : team ? `${team.name} team folder` : undefined}
       onSelect={onSelect}
       onClose={onClose}
       closeLabel={`Close ${label}`}

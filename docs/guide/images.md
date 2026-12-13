@@ -11,7 +11,7 @@ Images are for pictures. Charts, diagrams and layouts with text are better built
 ## Where it goes
 
 - **In a chat**, the image goes into the chat's own files, which everyone in the chat can open. Later you find it in your Private, under **From chats**.
-- **In a task**, it goes into the task's project folder, or its teamspace's folder.
+- **In a task**, it goes into the task's project folder, or its team folder.
 - **Somewhere you name**: "save it as Marketing/Spring launch/hero.png". A file already there gets a new version, so the agent then follows your rule for saving files too: if saving files asks first, so does that image. If the model makes a JPEG instead of a PNG, it goes beside the name you gave, never over another file. A place the agent can't write is refused before anything is spent.
 - **In a design**, the agent can also add the image to the design's assets, so it can place it on an artboard. It follows your rule for adding images to designs.
 

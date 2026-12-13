@@ -116,7 +116,7 @@ function TeamspacesRows() {
   );
   const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
   const [openKeys, toggle] = usePanelOpen("design", workspace.id, defaults);
-  return <PanelTree label="Teamspaces" nodes={nodes} open={openKeys} onToggle={toggle} loading={loading} />;
+  return <PanelTree label="Team Folders" nodes={nodes} open={openKeys} onToggle={toggle} loading={loading} />;
 }
 
 function FlatRows({ which }: { which: "private" | "shared" }) {
@@ -163,7 +163,7 @@ const DESIGN_SECTIONS: readonly SidePanelSection[] = [
   },
   {
     id: "teamspaces",
-    label: "Teamspaces",
+    label: "Team Folders",
     Body: TeamspacesRows,
     useLatest: () => newest(useGroups().teams.flatMap((group) => [...group.items, ...group.projects.flatMap((project) => project.items)])),
   },

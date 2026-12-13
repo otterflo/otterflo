@@ -185,7 +185,7 @@ export function SourcesSnippet({
       <div className="flex flex-col overflow-hidden rounded-xl border border-border">
         <div className="flex h-10 items-center gap-2 border-b border-border bg-background pr-1.5 pl-3">
           <HugeiconsIcon icon={File01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{path}</code>
+          <code className="min-w-0 flex-1 truncate text-xs text-foreground">{path}</code>
           {sourceId ? (
             <Button variant="outline" size="sm" shortcut="shift+mod+c" onClick={() => copy(text, "Settings")}>
               <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
@@ -219,10 +219,10 @@ export function SourcesSnippet({
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
           <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-          Password in <code className="font-mono text-2xs text-foreground">{settings.passwordEnv}</code>
+          Password in <code className="text-foreground">{settings.passwordEnv}</code>
           {installed ? (
             <>
-              in <code className="font-mono text-2xs text-foreground">{INSTALLED_RUNNER.envFile}</code>
+              in <code className="text-foreground">{INSTALLED_RUNNER.envFile}</code>
             </>
           ) : (
             "on that machine"
@@ -236,7 +236,7 @@ export function SourcesSnippet({
         ) : null}
         <span className="flex items-center gap-1.5">
           <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-          Login <code className="font-mono text-2xs text-foreground">{settings.user || RUNNER_LOGIN}</code>
+          Login <code className="text-foreground">{settings.user || RUNNER_LOGIN}</code>
         </span>
         {sourceId ? <SetupScriptLink sourceId={sourceId} /> : null}
       </p>
@@ -393,7 +393,7 @@ export function RunnerFixCard({ source, className }: { source: Source; className
           )}
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <HugeiconsIcon icon={File01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
-            Add its settings to that runner’s <code className="font-mono text-2xs text-foreground">sources.json</code>
+            Add its settings to that runner’s <code className="text-foreground">sources.json</code>
           </p>
           {problem ? <FieldError>{problem}</FieldError> : null}
           <div className="flex items-center gap-2">

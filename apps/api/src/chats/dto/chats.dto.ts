@@ -26,6 +26,7 @@ import { FOCUS_KINDS, type FocusKind } from '../../tasks/lib/chat-focus.js';
 import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
 import { MESSAGE_DELIVERIES, MESSAGE_ROLES, type MessageDelivery, type MessageRole } from '../entities/chat-message.entity.js';
+import { MESSAGE_RATINGS, type MessageRating } from '../lib/message-ratings.js';
 
 /** The most messages one page holds, and the page's size when `limit` is left out. */
 export const MESSAGES_PAGE = 200;
@@ -586,6 +587,16 @@ export class MessageDto {
       '(contracts/agent-runs.md, "Messages while a run works"). Null on every other message.',
   })
   delivery: MessageDeliveryDto | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    enum: MESSAGE_RATINGS,
+    nullable: true,
+    description:
+      "On an agent's message in a page of the chat's messages: the caller's own rating of it, `up` (Good answer) or `down` (Bad answer), " +
+      'null when they gave none or it is hidden from them (contracts/product-api.md, "Rating an answer"). Left out of every other message.',
+  })
+  myRating?: MessageRating | null;
 
   @ApiProperty({
     type: String,

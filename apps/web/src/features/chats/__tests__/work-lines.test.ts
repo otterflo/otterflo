@@ -5,11 +5,13 @@ import { parseRunEvent, type Run, type RunEvent } from "../run-types";
 import {
   liveLabel,
   lineSummary,
+  longDuration,
   planSummary,
   planText,
   runPieces,
   runStatusLine,
   thoughtLabel,
+  workedLine,
   type RunPiece,
   type WorkLine,
 } from "../work-lines";
@@ -483,5 +485,24 @@ describe("a script's calls (the built-in agent's code mode)", () => {
     const [line] = lines(runPieces(state));
     expect(line!.items.map((item) => item.kind)).toEqual(["step"]);
     expect(summaryOf(line!)).toBe("Read q4.md");
+  });
+});
+
+describe("a finished run's folded line (First Light)", () => {
+  it("says how long it worked in words", () => {
+    expect(longDuration(1_000)).toBe("1 second");
+    expect(longDuration(42_000)).toBe("42 seconds");
+    expect(longDuration(60_000)).toBe("1 minute");
+    expect(longDuration(150_000)).toBe("3 minutes");
+    expect(longDuration(3_600_000)).toBe("1 hour");
+    expect(longDuration(3_900_000)).toBe("1 hour 5 minutes");
+    expect(longDuration(7_260_000)).toBe("2 hours 1 minute");
+  });
+
+  it("is 'Worked for …', with another agent's name first, and 'Worked' when the times aren't known", () => {
+    const times = { startedAt: "2026-12-12T10:00:00Z", finishedAt: "2026-12-12T10:00:42Z" };
+    expect(workedLine(times)).toBe("Worked for 42 seconds");
+    expect(workedLine({ ...times, agentName: "Claude Code" })).toBe("Claude Code worked for 42 seconds");
+    expect(workedLine({ startedAt: null, finishedAt: times.finishedAt })).toBe("Worked");
   });
 });

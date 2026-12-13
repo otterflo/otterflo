@@ -303,7 +303,7 @@ function Choose({
   return (
     <DialogContent className="gap-0 p-0 sm:max-w-[600px]">
       <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
-        <ProviderTile provider={entry.provider} name={entry.name} size={32} />
+        <ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={32} />
         <div className="flex min-w-0 flex-col gap-1">
           <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Connect {entry.name}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
@@ -354,7 +354,7 @@ function Choose({
             ]}
             sample={
               <>
-                <ProviderTile provider={entry.provider} name={entry.name} size={22} />
+                <ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={22} />
                 <span className="text-xs font-medium text-foreground">{workspace.name}</span>
                 <span className="text-xs text-muted-foreground">{copy.sharedKind}</span>
               </>
@@ -377,7 +377,7 @@ function Choose({
               setMissing(false);
             }}
           />
-          {missing && usedBy.length === 0 ? <FieldError>Pick at least one teamspace or folder.</FieldError> : null}
+          {missing && usedBy.length === 0 ? <FieldError>Pick at least one team folder or subfolder.</FieldError> : null}
         </div>
       ) : null}
       {keyed ? (
@@ -393,7 +393,7 @@ function Choose({
         />
       ) : (
         <div className="mx-5 mt-5 flex items-center gap-2.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
-          <Step mark={<ProviderTile provider={entry.provider} name={entry.name} size={28} />} text={`Sign in at ${entry.name}`} />
+          <Step mark={<ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={28} />} text={`Sign in at ${entry.name}`} />
           <StepArrow />
           <Step
             mark={
@@ -466,7 +466,7 @@ function KeyFields({
       className="flex min-w-0 flex-col"
     >
       <div className="mx-5 mt-5 flex items-center gap-2.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
-        <Step mark={<ProviderTile provider={entry.provider} name={entry.name} size={28} />} text={copy.steps[0]} />
+        <Step mark={<ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={28} />} text={copy.steps[0]} />
         <StepArrow />
         <Step
           mark={
@@ -498,7 +498,6 @@ function KeyFields({
             autoComplete="new-password"
             spellCheck={false}
             placeholder={copy.placeholder}
-            className="font-mono"
             value={value}
             aria-invalid={error ? true : undefined}
             onChange={(event) => onChange(event.target.value)}
@@ -616,7 +615,7 @@ function WaitingCard({
   below,
   children,
 }: {
-  provider: { provider: string; name: string };
+  provider: Pick<CatalogEntry, "provider" | "name" | "group">;
   title: string;
   line: string;
   spinning: boolean;
@@ -629,7 +628,7 @@ function WaitingCard({
   return (
     <div className="flex min-w-0 flex-col items-center gap-3.5 px-5 pt-6 pb-5">
       <span className="relative flex size-14 items-center justify-center">
-        <ProviderTile provider={provider.provider} name={provider.name} size={36} />
+        <ProviderTile provider={provider.provider} name={provider.name} group={provider.group} size={36} />
         <svg aria-hidden width="56" height="56" viewBox="0 0 56 56" className="absolute inset-0" fill="none" strokeWidth="2.5">
           <circle cx="28" cy="28" r="26" stroke="var(--color-border)" />
           {spinning ? <path d="M28 2A26 26 0 0 1 54 28" stroke="var(--color-primary)" strokeLinecap="round" className="origin-center animate-spin [animation-duration:1.4s]" /> : null}
@@ -654,7 +653,7 @@ function Waiting({
   onCancel,
   onFinished,
 }: {
-  provider: { provider: string; name: string };
+  provider: Pick<CatalogEntry, "provider" | "name" | "group">;
   flow: ConnectFlow;
   startedAt: number;
   onOpenAgain: () => void;
@@ -717,7 +716,7 @@ function Ended({
   onSeeAccount,
   onClose,
 }: {
-  provider: { provider: string; name: string };
+  provider: Pick<CatalogEntry, "provider" | "name" | "group">;
   flow: ConnectFlow;
   viewerId: string;
   workspaceName: string;
@@ -867,7 +866,7 @@ export function ConnectedView({
   return (
     <DialogContent className="gap-0 p-0 sm:max-w-[600px]">
       <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
-        <ConnectedTile provider={account.provider} name={account.providerName} />
+        <ConnectedTile provider={account.provider} name={account.providerName} group={account.group} />
         <div className="flex min-w-0 flex-col gap-1">
           <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">{account.handle} is connected</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">

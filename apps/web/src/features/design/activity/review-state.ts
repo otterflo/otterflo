@@ -34,9 +34,10 @@ export interface ReviewInput {
 
 /**
  * The design's review for `viewerId`: only changes an agent made for them, not kept or rewound.
- * Someone else's agent changes aren't theirs to keep, so they get no items (and no bar).
+ * Someone else's agent changes aren't theirs to keep, so they get no items (and no bar). With no
+ * `viewerId`, everyone's: the marks anyone sees.
  */
-export function designReview(files: readonly ReviewInput[], viewerId: string): DesignReview {
+export function designReview(files: readonly ReviewInput[], viewerId?: string): DesignReview {
   const items: ReviewItem[] = [];
   for (const file of files) {
     const changes = pendingAgentChanges(file.versions, file.reviewed, viewerId);

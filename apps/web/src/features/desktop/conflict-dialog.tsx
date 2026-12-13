@@ -170,7 +170,7 @@ function Resolve({ conflict, driveName }: { conflict: SyncConflict; driveName: s
             badge="Safest"
             text={
               <>
-                This computer’s version is saved as <code className="font-mono text-[11px]">{copyName}</code>
+                This computer’s version is saved as <code>{copyName}</code>
               </>
             }
           />

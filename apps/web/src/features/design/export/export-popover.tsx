@@ -85,7 +85,7 @@ export function ExportAction({ api }: { api: DesignApi }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button variant="outline" size="sm" shortcut={EXPORT_SHORTCUT} disabled={api.design.artboards.length === 0} />
+          <Button shortcut={EXPORT_SHORTCUT} disabled={api.design.artboards.length === 0} />
         }
       >
         <HugeiconsIcon icon={Upload04Icon} strokeWidth={1.5} data-icon="inline-start" />

@@ -43,7 +43,7 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
           <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
             <div className="flex flex-col items-center gap-1.5">
               <FinderFolder size={40} />
-              <span className="font-mono text-[11px] leading-[14px]">{drive?.displayPath}</span>
+              <span className="text-[11px] leading-[14px]">{drive?.displayPath}</span>
               <span className="text-[11px] leading-[14px] font-medium text-success">stays here</span>
             </div>
             <div className="flex items-center gap-1 pb-7">

@@ -8,7 +8,7 @@
 export type SectionId = string;
 
 /** The sections the web app has, in their default order. Another stream adds its own by id (./registry.tsx). */
-export const DEFAULT_SECTION_ORDER: readonly SectionId[] = ["favorites", "teamspaces", "shared", "private", "chats"];
+export const DEFAULT_SECTION_ORDER: readonly SectionId[] = ["chats", "favorites", "teamspaces", "shared", "private"];
 
 /** At most this many ids in `order` and in `collapsed` (the API refuses more). */
 export const MAX_SECTION_IDS = 64;

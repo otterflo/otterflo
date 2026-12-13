@@ -1,82 +1,44 @@
 import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
+import { FirstLightTeamIcon, type TeamIconName } from "@otterflo/ui/components/first-light-team-icon";
 import { TeamSquare, type TeamSquareSize } from "@otterflo/ui/components/team-square";
 import { DesignActivityIcon } from "@otterflo/ui/lib/activity-icons";
-import {
-  File02Icon,
-  FileCodeIcon,
-  FileEmpty02Icon,
-  FileVideoIcon,
-  FileZipIcon,
-  Folder01Icon,
-  GridTableIcon,
-  HugeiconsIcon,
-  Image01Icon,
-  MusicNote01Icon,
-  Pdf01Icon,
-  type IconSvgElement,
-} from "@otterflo/ui/lib/icons";
+import { Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { FirstLightFileIcon, type FirstLightFileKind } from "@otterflo/ui/components/first-light-file-icon";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
-import { extensionOf } from "@/lib/files/media-types";
-import { teamIconFor } from "@/lib/teams/team-icons";
-import { fileKind } from "./file-kinds";
-import { ICONS } from "@/features/icons/icon-set";
-import { parseIcon } from "@/features/icons/icon-value";
+import { fileIconKind } from "./file-icon-kind";
+import { teamIconColor } from "@/features/icons/icon-set";
+import { folderIconName, parseIcon } from "@/features/icons/icon-value";
 import { IconGlyph } from "@/features/icons/item-icon";
 
-const CODE = new Set([
-  "js", "mjs", "cjs", "jsx", "ts", "tsx", "py", "rb", "go", "rs", "java", "kt", "swift", "c", "h", "cpp", "cs", "php",
-  "sh", "sql", "json", "yaml", "yml", "toml", "xml", "html", "css", "scss",
-]);
-const AUDIO = new Set(["mp3", "wav", "m4a", "ogg", "flac"]);
-const VIDEO = new Set(["mp4", "mov", "webm", "mkv"]);
-const ARCHIVE = new Set(["zip", "gz", "tar", "tgz", "7z", "rar"]);
+// The small, two-tone marks use the theme's file colors as accents. Keep their
+// main silhouettes distinct in themes that give several types the same accent.
+const accents: Partial<Record<FirstLightFileKind, string>> = {
+  csv: "text-file-sheet",
+  spreadsheet: "text-file-sheet",
+  pdf: "text-file-pdf",
+  audio: "text-file-media",
+  video: "text-file-media",
+  image: "text-file-media",
+  design: "text-file-design",
+  json: "text-file-code",
+  xml: "text-file-code",
+  code: "text-file-code",
+  javascript: "text-file-code",
+  typescript: "text-file-code",
+  python: "text-file-code",
+  css: "text-file-code",
+  html: "text-file-code",
+  terminal: "text-file-code",
+};
 
-/** The icon for a file (W04 tree): documents, sheets, images, PDFs, code. */
-export function fileIcon(name: string, mediaType?: string | null): IconSvgElement {
-  const extension = extensionOf(name);
-  if (CODE.has(extension)) return FileCodeIcon;
-  if (AUDIO.has(extension)) return MusicNote01Icon;
-  if (VIDEO.has(extension)) return FileVideoIcon;
-  if (ARCHIVE.has(extension)) return FileZipIcon;
-  switch (fileKind(name, mediaType)) {
-    case "markdown":
-    case "text":
-      return File02Icon;
-    case "csv":
-    case "tsv":
-    case "xlsx":
-      return GridTableIcon;
-    case "image":
-      return Image01Icon;
-    case "pdf":
-      return Pdf01Icon;
-    default:
-      return FileEmpty02Icon;
-  }
+function accent(kind: FirstLightFileKind, name: string) {
+  // Extensionless build commands keep the neutral accent.
+  return kind === "code" && !name.includes(".") ? null : accents[kind] ?? null;
 }
 
-/**
- * A file kind's color (docs/design.md, "File icons"): sheets green, PDFs red, images, video and
- * audio pink, code teal. Pages, text and other files have none, and stay the color around them.
- */
 export function fileIconColor(name: string, mediaType?: string | null): string | null {
-  const extension = extensionOf(name);
-  if (CODE.has(extension)) return "text-file-code";
-  if (AUDIO.has(extension) || VIDEO.has(extension)) return "text-file-media";
-  if (ARCHIVE.has(extension)) return null;
-  switch (fileKind(name, mediaType)) {
-    case "csv":
-    case "tsv":
-    case "xlsx":
-      return "text-file-sheet";
-    case "image":
-      return "text-file-media";
-    case "pdf":
-      return "text-file-pdf";
-    default:
-      return null;
-  }
+  return accent(fileIconKind(name, mediaType), name);
 }
 
 /** A folder's look: blue with a light fill. A tree's selected row fills it with its tint instead. */
@@ -84,37 +46,23 @@ export const FOLDER_COLOR = "text-folder [&_path]:fill-folder-fill";
 /** A folder mark with a second stroke on it (a project's tick, a repo's commit): only the folder fills. */
 export const FOLDER_MARK_COLOR = "text-folder [&_path:first-child]:fill-folder-fill";
 
-/** A file's icon in its kind's color, which wins over a color the caller gives. */
-export function FileIcon({
-  name,
-  mediaType,
-  className,
-  strokeWidth = 1.5,
-}: {
+/** A type icon is a visual hint only. The editor decides what can be opened. */
+export function FileIcon({ name, mediaType, className }: {
   name: string;
   mediaType?: string | null;
   className?: string;
+  /** Accepted for compatibility with outline icons. Filled marks scale as a whole. */
   strokeWidth?: number;
 }) {
-  return (
-    <HugeiconsIcon
-      icon={fileIcon(name, mediaType)}
-      strokeWidth={strokeWidth}
-      aria-hidden
-      className={cn(className, fileIconColor(name, mediaType))}
-    />
-  );
+  const kind = fileIconKind(name, mediaType);
+  const color = accent(kind, name);
+  return <FirstLightFileIcon kind={kind} className={cn(className, color, color && "[--file-accent:currentColor]")} />;
 }
 
 /** How much a design's palette thickens at item size (16px), to read beside Hugeicons' item marks. */
 export const DESIGN_ICON_STROKE_SCALE = 1.2;
 
-/**
- * A design's mark (contracts/design.md, "In Files": a folder holding design.json, shown as one item;
- * 2026-12-08): Design's palette, the activity's own icon (`@otterflo/ui/lib/activity-icons`),
- * in the design color, at item size. `tone="plain"` leaves the color to the caller (the Designs
- * grid's placeholders, empty states). `strokeWidth` is ignored: the palette's weight is its own.
- */
+/** Use the pen nib for files and the outline palette for plain controls and placeholders. */
 export function DesignIcon({
   className,
   tone = "design",
@@ -129,6 +77,9 @@ export function DesignIcon({
   "data-icon"?: string;
 }) {
   const { strokeWidth: _ignored, ...rest } = props as typeof props & { strokeWidth?: number };
+  if (tone === "design") {
+    return <FirstLightFileIcon {...rest} data-design-icon="" kind="design" className={cn("size-4", className, "text-file-design [--file-accent:currentColor]")} />;
+  }
   return (
     <ActivityIcon
       {...rest}
@@ -137,7 +88,7 @@ export function DesignIcon({
       strokeScale={strokeScale}
       aria-hidden
       data-design-icon=""
-      className={cn("size-4", className, tone === "design" && "text-file-design")}
+      className={cn("size-4", className)}
     />
   );
 }
@@ -146,19 +97,38 @@ export function FolderIcon({ className, strokeWidth = 1.5 }: { className?: strin
   return <HugeiconsIcon icon={Folder01Icon} strokeWidth={strokeWidth} aria-hidden className={cn(className, FOLDER_COLOR)} />;
 }
 
-/**
- * A team folder's square (contracts/icons-and-design-links.md, "Teamspaces"). With the team's own
- * icon (`customIcon`): an emoji or an uploaded image fills it, a curated icon draws white on the
- * team's color. Without one, the default: the team's color with its first letter. A team known
- * only by its color (no name) keeps its mark. Reads nothing: the team carries its icon.
- */
+// The API's default team symbols are separate from the names a person can pick.
+const TEAM_MARKS = new Map<string, TeamIconName>([
+  ["home", "home"],
+  ["megaphone", "megaphone"],
+  ["chart", "chart"],
+  ["code", "code"],
+  ["data", "database"],
+  ["support", "headset"],
+  ["design", "palette"],
+  ["money", "bank"],
+  ["legal", "scales"],
+  ["briefcase", "briefcase"],
+  ["people", "people"],
+]);
+
+// The gradient endpoints are too pale or too dark to stand alone at 16px.
+const TEAM_INK: Record<Team["color"], string> = {
+  indigo: "light-dark(#5128D8, #A99AFF)",
+  violet: "light-dark(#9224CC, #D796FF)",
+  magenta: "light-dark(#CB238B, #FF8ECC)",
+  red: "light-dark(#DC3644, #FF8686)",
+  orange: "light-dark(#CC5816, #FFA267)",
+  saffron: "light-dark(#A87008, #FFD24D)",
+};
+
+/** The team's chosen mark, or the symbol assigned by the API in the team's color. */
 export function TeamFolderSquare({
   team,
   size = 16,
   plain = false,
   className,
 }: {
-  /** The team as the API has it: `customIcon` first, then its `name`'s initial, then its `icon` mark (lib/teams). */
   team: { icon?: string | null; customIcon?: string | null; name?: string | null; isGeneral?: boolean; color: Team["color"] } | null | undefined;
   size?: TeamSquareSize;
   /** Without its own icon, only the color (the 12 px dots of filters and result rows). */
@@ -166,7 +136,9 @@ export function TeamFolderSquare({
   className?: string;
 }) {
   const own = parseIcon(team?.customIcon);
-  if (own?.kind === "icon") return <TeamSquare color={team?.color} icon={ICONS[own.name]} size={size} className={className} />;
+  if (own?.kind === "icon") {
+    return <FirstLightTeamIcon name={folderIconName(own.name)} size={size} className={className} style={{ color: teamIconColor(own.color) }} aria-hidden />;
+  }
   if (own) {
     return (
       <span
@@ -179,7 +151,7 @@ export function TeamFolderSquare({
     );
   }
   if (plain) return <TeamSquare color={team?.color} size={size} className={className} />;
-  const initial = team?.name?.trim().charAt(0);
-  if (initial) return <TeamSquare color={team?.color} initial={initial} size={size} className={className} />;
-  return <TeamSquare color={team?.color} icon={teamIconFor(team)} size={size} className={className} />;
+  const name = TEAM_MARKS.get(team?.icon ?? "") ?? (team?.isGeneral ? "home" : "people");
+  const color = TEAM_INK[team?.color ?? "indigo"];
+  return <FirstLightTeamIcon name={name} size={size} className={className} style={{ color }} aria-hidden />;
 }

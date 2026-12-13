@@ -8,11 +8,41 @@
 
 export const MAX_ICON_LENGTH = 64;
 
-/** The curated set; the web app draws each with a Hugeicons outline icon. */
+/** Existing item icons keep their names. Only the listed of- names select Otterflo's folder glyphs. */
 export const ICON_NAMES = [
   'star', 'heart', 'flag', 'calendar', 'chart', 'mail', 'camera', 'pin', 'bolt', 'leaf', 'book', 'folder',
   'rocket', 'target', 'bulb', 'chat', 'bell', 'bookmark', 'briefcase', 'code', 'globe', 'home', 'image', 'key',
   'lock', 'megaphone', 'music', 'palette', 'people', 'puzzle', 'shield', 'tag', 'trophy', 'truck', 'video', 'wrench',
+  // General
+  'of-star', 'of-heart', 'of-flag', 'of-calendar', 'of-chart', 'of-mail', 'of-camera', 'of-pin', 'of-bolt', 'of-leaf',
+  'of-book', 'of-folder', 'of-rocket', 'of-target', 'of-bulb', 'of-chat', 'of-bell', 'of-bookmark', 'of-briefcase',
+  'of-code', 'of-globe', 'of-home', 'of-image', 'of-key', 'of-lock', 'of-megaphone', 'of-music', 'of-palette',
+  'of-people', 'of-puzzle', 'of-shield', 'of-tag', 'of-trophy', 'of-truck', 'of-video', 'of-wrench',
+  // Departments and industries
+  'of-cube', 'of-headset', 'of-scales', 'of-bank', 'of-bag', 'of-medical', 'of-factory', 'of-cap', 'of-hardhat',
+  'of-cloche', 'of-building', 'of-plane', 'of-gear', 'of-flask', 'of-database', 'of-sprout',
+  // Growth and marketing
+  'of-seo', 'of-aeo', 'of-gtm', 'of-paid-search', 'of-social-media', 'of-content', 'of-email-marketing', 'of-brand',
+  'of-growth', 'of-demand-generation', 'of-events', 'of-product-marketing',
+  // Engineering
+  'of-frontend', 'of-backend', 'of-full-stack', 'of-mobile', 'of-api', 'of-platform', 'of-devops', 'of-cloud', 'of-sre',
+  'of-qa', 'of-developer-tools', 'of-integrations',
+  // Revenue and success
+  'of-sales-development', 'of-enterprise-sales', 'of-account-management', 'of-customer-success', 'of-onboarding',
+  'of-rev-ops', 'of-sales-enablement', 'of-solutions', 'of-channel-sales', 'of-customer-experience', 'of-retention',
+  'of-field-sales',
+  // AI and data
+  'of-ai', 'of-ml', 'of-data-science', 'of-data-engineering', 'of-analytics', 'of-bi', 'of-ai-agents', 'of-automation',
+  'of-governance', 'of-mlops', 'of-visualization', 'of-experimentation',
+  // Product and creative
+  'of-product-ops', 'of-user-research', 'of-ux', 'of-ui', 'of-design-systems', 'of-prototyping', 'of-illustration',
+  'of-motion', 'of-copywriting', 'of-localization', 'of-accessibility', 'of-web-design',
+  // Finance and people
+  'of-accounting', 'of-payroll', 'of-fpa', 'of-treasury', 'of-billing', 'of-tax', 'of-recruiting', 'of-people-ops',
+  'of-learning', 'of-benefits', 'of-workplace', 'of-leadership',
+  // Operations and risk
+  'of-procurement', 'of-supply-chain', 'of-inventory', 'of-fulfillment', 'of-quality-control', 'of-facilities', 'of-it',
+  'of-compliance', 'of-privacy', 'of-audit', 'of-risk', 'of-contracts',
 ] as const;
 
 /** The eight icon colors, from the board. */

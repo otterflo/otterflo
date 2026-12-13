@@ -89,7 +89,7 @@ describe("layout", () => {
   it("aligns numeric columns right and sizes columns to their text", () => {
     const rows = [["name", "value", "note"], ["Avery Hart", "9,200", ""], ["Flynn Sutton", "3600", "12 seats"], ["Glenn", "", "n/a"]];
     expect(numericColumns((index) => rows[index], rows.length, 3)).toEqual(new Set([1]));
-    expect(columnWidth((index) => rows[index], rows.length, 0, false)).toBe(Math.round(12 * 7.6 + 24));
+    expect(columnWidth((index) => rows[index], rows.length, 0, false)).toBe(Math.round(12 * 8.6 + 28));
     expect(columnWidth((index) => [["x".repeat(500)]][index], 1, 0, false)).toBe(280);
     expect(columnWidth(() => [""], 1, 0, false)).toBe(60);
   });

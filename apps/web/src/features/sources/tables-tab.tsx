@@ -9,7 +9,6 @@ import {
   ArrowRight01Icon,
   CodeIcon,
   HugeiconsIcon,
-  GridTableIcon,
   ViewOffSlashIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -17,7 +16,7 @@ import { rowsQuery, rulesQuery, runQuery, schemaQuery, type QueryResult, type Sc
 import { isQueryable } from "./connect";
 import { describeError, queryErrorText } from "./errors";
 import { AnswerChips, AnswerTable } from "./query-result";
-import { MaskedIcon, ReadOnlyChip } from "./source-bits";
+import { MaskedIcon, ReadOnlyChip, RelationIcon } from "./source-bits";
 import { RunnerFixCard, useSourceRunner } from "./runner-source-bits";
 import type { SourceTab } from "./search";
 import { browseSql, cellText, findTable, isNumeric, PAGE_SIZE, pageLabel, rowsLabel, tableId } from "./table-query";
@@ -150,7 +149,7 @@ function TableBrowser({
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
         {crumbs ?? (
           <>
-            <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
+            <RelationIcon kind={table.kind} />
             <span className="text-sm font-medium">{table.name}</span>
           </>
         )}
@@ -222,19 +221,19 @@ function TableBrowser({
   );
 }
 
-/** The rows: a 28px header on the sidebar gray, lines between columns, masked columns tinted. */
+/** Keep the labels in view while scrolling. Masked columns retain their tint. */
 function DataGrid({ result, table }: { result: QueryResult; table: SchemaTable }) {
   const types = useMemo(() => new Map(table.columns.map((column) => [column.name, column.type])), [table.columns]);
   return (
     <table className="w-max min-w-full border-collapse text-sm">
       <thead className="sticky top-0 z-10">
-        <tr className="h-7 bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
+        <tr className="h-9 bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
           {result.columns.map((column, index) => (
             <th
               key={index}
               scope="col"
               className={cn(
-                "min-w-24 border-r border-border px-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground last:border-r-0",
+                "min-w-24 px-3 text-left text-xs font-medium whitespace-nowrap text-muted-foreground",
                 column.masked && "bg-tint text-tint-foreground",
                 isNumeric(column.type ?? types.get(column.name ?? "")) && "text-right",
               )}
@@ -249,7 +248,7 @@ function DataGrid({ result, table }: { result: QueryResult; table: SchemaTable }
       </thead>
       <tbody>
         {result.rows.map((row, rowIndex) => (
-          <tr key={rowIndex} className="h-7 border-b border-border hover:bg-accent">
+          <tr key={rowIndex} className="h-9 border-b border-border hover:bg-accent">
             {row.map((value, index) => {
               const column = result.columns[index];
               const text = cellText(value);
@@ -258,7 +257,7 @@ function DataGrid({ result, table }: { result: QueryResult; table: SchemaTable }
                   key={index}
                   title={column?.masked ? "Masked for you" : (text ?? undefined)}
                   className={cn(
-                    "max-w-80 truncate border-r border-border px-2.5 whitespace-nowrap last:border-r-0",
+                    "max-w-80 truncate px-3 whitespace-nowrap",
                     column?.masked || text === null ? "text-muted-foreground" : "text-foreground",
                     isNumeric(column?.type) && "text-right tabular-nums",
                   )}
@@ -328,7 +327,7 @@ function GridSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading rows" className="flex flex-col">
       {Array.from({ length: 8 }, (_, index) => (
-        <div key={index} className="flex h-7 items-center gap-6 border-b border-border px-4">
+        <div key={index} className="flex h-9 items-center gap-6 border-b border-border px-4">
           <Skeleton className="h-2.5 w-10" />
           <Skeleton className="h-2.5 w-32" />
           <Skeleton className="h-2.5 w-40" />

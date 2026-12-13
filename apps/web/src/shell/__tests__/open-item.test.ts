@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { at } from "@/lib/links";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
-import { itemOfRef, needsLookup, openingHref, openingOf, ownOpening, taskFileOf, type ActivityId, type OpenItem } from "../open-item";
+import { itemOfRef, needsLookup, openingHref, openingOf, ownOpening, projectTasksOpening, taskFileOf, type ActivityId, type OpenItem } from "../open-item";
 
 /*
  * Where an item opens (contracts/web-addresses.md, "Where things open"): in the activity the
@@ -175,5 +175,14 @@ describe("what a link names", () => {
     expect(itemOfRef({ kind: "database", sourceId: SOURCE }, tree)).toEqual({ kind: "database", source: { id: SOURCE } });
     expect(itemOfRef({ kind: "account", accountId: ACCOUNT }, tree)).toEqual({ kind: "account", account: { id: ACCOUNT } });
     expect(itemOfRef({ kind: "table", sourceId: SOURCE, tableId: "public.contacts" }, tree)).toEqual({ kind: "table", source: { id: SOURCE }, tableId: "public.contacts" });
+  });
+});
+
+describe("a project's Tasks tab", () => {
+  it("opens in Tasks with the tab in the address, the chat beside it after", () => {
+    const opening = projectTasksOpening({ id: PROJECT, name: "Spring launch" });
+    expect(opening).toMatchObject({ how: "go", activity: "tasks", search: { tab: "tasks" } });
+    expect(openingHref("acme", opening)).toBe(`/w/acme/projects/spring-launch-${PROJECT_HEX}?tab=tasks`);
+    expect(openingHref("acme", { ...opening, chat: CHAT })).toBe(`/w/acme/projects/spring-launch-${PROJECT_HEX}?tab=tasks&chat=${CHAT}`);
   });
 });

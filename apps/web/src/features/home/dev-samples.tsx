@@ -6,11 +6,11 @@ import { teamPluginsQuery } from "@/features/plugins/api";
 import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
 import type { TeamPlugins } from "@/features/plugins/types";
 import type { InboxItem } from "@/features/inbox/use-inbox";
-import { AskHero, HERO_HEIGHT } from "./hero";
+import { AskHero, DAWN_HERO_HEIGHT, GreetingTitle } from "./hero";
 import { TeamspacesSection } from "./teamspaces-section";
 import { WaitingSection } from "./waiting-section";
 import { waitingCards } from "./waiting";
-import { greeting, greetingLine } from "./words";
+import { greetingLine, greetingParts } from "./words";
 
 /*
  * Development only: Home's top half and a teamspace's plugins with made-up data, for the Files Home
@@ -68,8 +68,9 @@ export function HomeTopSample() {
   return (
     <>
       <AskHero
-        className={HERO_HEIGHT}
-        title={greeting(now, "Alex Morgan")}
+        className={DAWN_HERO_HEIGHT}
+        dawn
+        title={<GreetingTitle {...greetingParts(now, "Alex Morgan")} />}
         line={greetingLine({ waiting: total, finished: { agent: "Otterflo", what: "the changes in Holiday drop" } })}
         placeholder="What do you want to get done?"
         workspaceName="Acme Studio"

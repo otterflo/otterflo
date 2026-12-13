@@ -13,6 +13,7 @@ import {
 } from "@otterflo/ui/components/command";
 import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs";
 import { KeepBar } from "@otterflo/ui/components/keep-bar";
+import { OtterAgentIcon } from "@otterflo/ui/components/agent-tile";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
@@ -36,7 +37,6 @@ import {
   HistoryIcon,
   HugeiconsIcon,
   LayoutTwoRowIcon,
-  AgentSparkleIcon,
   Megaphone01Icon,
   SourceCodeIcon,
 } from "@otterflo/ui/lib/icons";
@@ -216,7 +216,7 @@ function Palette() {
             </CommandItem>
           </CommandGroup>
           <CommandSeparator />
-          <CommandItem value="ask" icon={<HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.5} />} shortcut="mod+enter" onSelect={() => {}}>
+          <CommandItem value="ask" icon={<OtterAgentIcon />} shortcut="mod+enter" onSelect={() => {}}>
             Ask an agent about “{query}”
           </CommandItem>
         </CommandList>

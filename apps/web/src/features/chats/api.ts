@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
-import type { Chat, ChatFilesToken, FromChatsToken, Member, Message, MessageDelivery, PostMessageInput } from "@/lib/api/types";
+import type { Chat, ChatFilesToken, FromChatsToken, Member, Message, MessageDelivery, MessageRating, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { chatFocusApi } from "./focus-api";
 import { parseApproval, parseApprovals, type Approval, type ApprovalDecision, type ApprovalStatus, type Run } from "./run-types";
@@ -123,6 +123,14 @@ export const chatsApi = {
   /** Takes back a message sent while the agent worked, before the agent has it (`409` once it does). */
   removeQueuedMessage: (chatId: string, messageId: string) =>
     api.request<void>("DELETE", `${chat(chatId)}/messages/${encodeURIComponent(messageId)}`),
+  /**
+   * The reader's own Good answer or Bad answer on an agent's answer, or null to take it back
+   * (contracts/product-api.md, "Rating an answer"). Anyone who reads the chat may.
+   */
+  rateMessage: (chatId: string, messageId: string, rating: MessageRating | null) => {
+    const path = `${chat(chatId)}/messages/${encodeURIComponent(messageId)}/rating`;
+    return rating ? api.request<unknown>("PUT", path, { value: rating }) : api.request<void>("DELETE", path);
+  },
 
   getRun: (runId: string) => api.request<Run>("GET", run(runId)),
   stopRun: (runId: string) => api.request<void>("POST", `${run(runId)}/stop`),
@@ -249,6 +257,13 @@ export function chatHistory(data: Pick<InfiniteData<Message[]>, "pages"> | undef
 export function updateNewestMessages(queryClient: QueryClient, chatId: string, update: (messages: Message[] | undefined) => Message[]): void {
   queryClient.setQueryData<InfiniteData<Message[], string | null>>(chatKeys.messagePages(chatId), (data) =>
     data ? { ...data, pages: [update(data.pages[0]), ...data.pages.slice(1)] } : { pages: [update(undefined)], pageParams: [null] },
+  );
+}
+
+/** A message's new rating in every loaded page of its chat, so the answer keeps it when the chat redraws. */
+export function applyRating(queryClient: QueryClient, chatId: string, messageId: string, rating: MessageRating | null): void {
+  queryClient.setQueryData<InfiniteData<Message[], string | null>>(chatKeys.messagePages(chatId), (data) =>
+    data ? { ...data, pages: data.pages.map((page) => page.map((message) => (message.id === messageId ? { ...message, myRating: rating } : message))) } : data,
   );
 }
 

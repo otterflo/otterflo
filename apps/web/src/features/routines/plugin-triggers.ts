@@ -36,7 +36,7 @@ export interface FieldSpec {
   field: ConditionField;
   label: string;
   ops: ReadonlyArray<{ op: ConditionOp; label: string }>;
-  /** What its values are, for the input: addresses or domains (mono), words. */
+  /** What its values are, for the input: addresses or domains, words. */
   values: "people" | "words" | "none";
 }
 

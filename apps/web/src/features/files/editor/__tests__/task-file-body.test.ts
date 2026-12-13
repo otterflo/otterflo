@@ -15,6 +15,7 @@ describe("an agent's changes on a task file's description", () => {
       ],
       sheet: null,
       count: 2,
+      mine: true,
     } satisfies AgentReview;
     // Four lines of front matter and one blank line before the description.
     expect(descriptionReview(review, splitTaskText(FILE))?.hunks).toEqual([{ start: 2, lines: 1, added: 1, removed: 0 }]);

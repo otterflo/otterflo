@@ -4,7 +4,7 @@ import type { TextHunk } from "../diff";
 
 /*
  * Text files: an editor, and a read-only view with line numbers where an agent's lines carry a
- * 2px line in the agent blue at the left (no fill: a blue fill would read as selected text). File contents are shown as code, so they use Geist Mono (docs/design.md).
+ * 2px line in the agent blue at the left (no fill: a blue fill would read as selected text). File contents are shown as code, so they use the system monospace (docs/design.md, "Type").
  */
 
 /** Editing text in place. ⌘S saves (Ctrl S elsewhere); Tab types a tab. */

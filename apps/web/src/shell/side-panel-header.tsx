@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { SidebarHeader, SidebarTitle } from "@otterflo/ui/components/sidebar";
@@ -8,20 +8,32 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@otterfl
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCommandPalette } from "./command-palette-state";
-import { hasTrafficLights, TRAFFIC_LIGHTS_INSET, windowDragRegion } from "./window-chrome";
+import { PanelToggle } from "./layout-controls";
+import { panelToggleInset, SidePanelControlContext, TRAFFIC_LIGHTS_INSET, windowChrome, windowDragRegion } from "./window-chrome";
+
+// The panel's control and its reopen button live with the window chrome (WindowDragRow uses them).
+export { LeadingPanelToggle, SidePanelControlContext } from "./window-chrome";
 
 /**
  * A side panel's header row (2026-12-08, in place of the title bar): the activity's name and its
  * own actions, then ··· with the panel's view actions (`menu`: expand, collapse, refresh…; left out
- * when it has none), then search (⌘K) at the right edge. The button that hides the side panel (⌘B)
- * is at the top of the activity bar. In the Otterflo app the row moves the window; on the Mac it
- * starts clear of the traffic lights. `children` is the title, then the panel's own buttons.
+ * when it has none), then search (⌘K) at the right edge. The panel button sits before the title, in
+ * the desktop app (clear of the traffic lights) and in a browser alike (the founder, 2026-12-13).
+ * Empty space in the row moves the window in the desktop app.
  */
 export function SidePanelHeader({ children, menu, className }: { children: ReactNode; menu?: ReactNode; className?: string }) {
-  const lights = hasTrafficLights();
+  const desktop = windowChrome() !== "browser";
+  const control = useContext(SidePanelControlContext);
+  const toggle = control?.open;
   return (
-    <SidebarHeader {...windowDragRegion()} className={cn(lights && "select-none", className)} style={lights ? { paddingLeft: TRAFFIC_LIGHTS_INSET } : undefined}>
-      <SidebarTitle className="h-10 gap-0.5">
+    <SidebarHeader
+      {...windowDragRegion()}
+      className={cn("shadow-[inset_0_-1px_0_var(--border)]", desktop && "select-none", className)}
+      style={{ paddingLeft: toggle ? panelToggleInset() : TRAFFIC_LIGHTS_INSET }}
+    >
+      {/* The button where a closed panel's reopen button is too (panelToggleInset), so it never moves. */}
+      <SidebarTitle className={cn("h-10 gap-1.5", toggle && "pl-0")}>
+        {toggle ? <PanelToggle control={control} className="size-7" /> : null}
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">{children}</div>
         {/* The panel's view actions (expand, collapse, refresh…); search stays at the right edge either way. */}
         {menu ? <ViewMenu>{menu}</ViewMenu> : null}
@@ -39,7 +51,7 @@ function ViewMenu({ children }: { children: ReactNode }) {
         <TooltipTrigger
           render={
             <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon-sm" aria-label="View options" className="text-muted-foreground hover:text-foreground" />}
+              render={<Button variant="ghost" size="icon" aria-label="View options" className="text-muted-foreground hover:text-foreground" />}
             />
           }
         >
@@ -64,7 +76,7 @@ function SearchButton() {
         render={
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label="Search"
             aria-keyshortcuts={formatShortcut("mod+k", platform)}
             onClick={() => palette.open()}

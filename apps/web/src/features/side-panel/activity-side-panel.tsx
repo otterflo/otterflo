@@ -205,6 +205,7 @@ function SectionHost({
   const latest = (section.useLatest ?? noLatest)();
   const newItem = (section.useNewItem ?? noNewItem)();
   const menuItems = (section.useMenuItems ?? noMenuItems)();
+  const headerActions = (section.useHeaderActions ?? noMenuItems)();
   const dot = useNewDot(workspaceId, id, collapsed, latest);
   const report = useRef(onVisible);
   report.current = onVisible;
@@ -223,6 +224,7 @@ function SectionHost({
       dropLine={dropLine}
       newItem={newItem}
       menuItems={menuItems}
+      headerActions={headerActions}
       onToggle={onToggle}
       onMove={onMove}
       onDragStart={onDragStart}
@@ -238,17 +240,20 @@ const noLatest = () => null;
 const noNewItem = () => null;
 const noMenuItems = () => [];
 
-/** The rows pinned above the sections (Home's New and Guide): they don't move or collapse. */
+/**
+ * The rows pinned above the sections (Home's New and Guide): they don't move or collapse. 4 px under
+ * the header's line, so a selected row doesn't touch it.
+ */
 export function PinnedRows({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div role="list" aria-label="Pinned" className={cn("flex flex-col gap-px px-2 pt-0.5", className)}>
+    <div role="list" aria-label="Pinned" className={cn("flex flex-col px-2 pt-1", className)}>
       {children}
     </div>
   );
 }
 
 /**
- * A pinned row: the same 30 row as the sections' (icon, name, meta at the right edge). `strong` is
+ * A pinned row: the same height as the sections' rows (icon, name, meta at the right edge). `strong` is
  * the primary + New (`NewRow`). Enter or Space opens it, as a click does. Other props go on the
  * row, so a menu's trigger can render as one (Plugins' + Add a plugin).
  */

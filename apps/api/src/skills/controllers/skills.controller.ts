@@ -55,13 +55,13 @@ export class SkillsController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'The skills you can open, by part: the workspace’s, each teamspace’s with its projects, your own' })
+  @ApiOperation({ summary: 'The skills you can open, by part: the workspace’s, each team folder’s with its projects, your own' })
   parts(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: SkillsQueryDto) {
     return this.skills.parts(actor, id, query);
   }
 
   @Post()
-  @ApiOperation({ summary: 'Make a skill: a folder with its SKILL.md, in a teamspace, a project, your Private or the workspace' })
+  @ApiOperation({ summary: 'Make a skill: a folder with its SKILL.md, in a team folder, a project, your Private or the workspace' })
   @ApiOkResponse({ type: SkillDto })
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CreateSkillDto): Promise<SkillDto> {
     return this.skills.create(actor, id, body);

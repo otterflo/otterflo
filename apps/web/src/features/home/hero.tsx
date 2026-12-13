@@ -4,14 +4,16 @@ import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { AskBox, type AskScopeOption } from "./ask-box";
+import { Dawn } from "./dawn";
 import { StartLinks } from "./start-links";
 import type { AskSuggestion } from "./suggestions";
 import { useAsk } from "./use-ask";
 
 /*
  * The top of Home and of a teamspace's page (3QSS-0, 3SGX-0): the greeting (Home), the ask box in
- * its scope, three suggestions, and the ways to start something. Centered, as on the boards: 42/50
- * greeting, 840 ask box, 32 between the parts.
+ * its scope, three suggestions, and the ways to start something. Centered, as on the boards: 840
+ * ask box, 32 between the parts. Home (First Light) has the dawn along its top and the greeting in
+ * Inter at the display size, 44/50, with the person's name in blue.
  */
 
 export const WORKSPACE_SCOPE = "workspace";
@@ -24,7 +26,24 @@ export const WORKSPACE_SCOPE = "workspace";
  */
 export const HERO_HEIGHT = "min-h-[75%] shrink-0 justify-center py-10";
 
-/** A teamspace's square in the scope chip and its menu: its own icon (`customIcon`), else its initial. */
+/**
+ * Home's hero with the dawn: the same three quarters, the dawn at its top (touching the scroll
+ * area's top and sides, which it must be the first child of, with `px-8 pt-10`), and the content
+ * centered in the room below it.
+ */
+export const DAWN_HERO_HEIGHT = "min-h-[75%] shrink-0 pb-2";
+
+/** "Good morning, Alex": the greeting with the name in the primary blue (First Light). */
+export function GreetingTitle({ lead, name }: { lead: string; name: string | null }) {
+  if (!name) return <>{lead}</>;
+  return (
+    <>
+      {lead}, <span className="text-primary">{name}</span>
+    </>
+  );
+}
+
+/** The team folder’s mark in the scope chip and its menu. */
 const teamMark = (team: Pick<Team, "color" | "icon" | "customIcon" | "isGeneral" | "name">) => <TeamFolderSquare team={team} size={16} />;
 
 export function AskHero({
@@ -39,6 +58,7 @@ export function AskHero({
   start,
   uploadFolderId,
   focusKey,
+  dawn = false,
   className,
 }: {
   title?: ReactNode;
@@ -55,6 +75,8 @@ export function AskHero({
   start: { lead: string; folderId: string | null; teamId?: string | null };
   uploadFolderId: string | null;
   focusKey?: number | string | null;
+  /** Home: the dawn along the top (use with `DAWN_HERO_HEIGHT`). */
+  dawn?: boolean;
   className?: string;
 }) {
   const ask = useAsk(uploadFolderId);
@@ -68,10 +90,17 @@ export function AskHero({
 
   return (
     <section aria-label="Ask" className={cn("flex flex-col items-center gap-8", className)}>
+      {dawn ? (
+        <>
+          <Dawn className="-mx-8 -mt-10 -mb-3.5 shrink-0 self-stretch" />
+          {/* The room left over goes half above the content and half under it. */}
+          <div aria-hidden className="-mt-8 flex-1" />
+        </>
+      ) : null}
       {title || line ? (
-        <div className="flex flex-col items-center gap-2 text-center">
-          {title ? <h1 className="text-[42px] leading-[50px] font-bold tracking-[-0.02em] text-foreground">{title}</h1> : null}
-          {line ? <p className="text-[17px] leading-[26px] text-muted-foreground">{line}</p> : null}
+        <div className="flex max-w-[720px] flex-col items-center gap-2 text-center wrap-anywhere">
+          {title ? <h1 className="text-[44px] leading-[50px] font-semibold tracking-[-0.035em] text-foreground">{title}</h1> : null}
+          {line ? <p className="text-md leading-[26px] text-muted-foreground">{line}</p> : null}
         </div>
       ) : null}
       <AskBox
@@ -92,7 +121,7 @@ export function AskHero({
       {suggestions.length > 0 ? (
         <ul aria-label="Suggestions" className="flex max-w-full flex-wrap items-center justify-center gap-2">
           {suggestions.map((suggestion) => (
-            <li key={suggestion.text}>
+            <li key={suggestion.text} className="min-w-0 max-w-full">
               <button
                 type="button"
                 onClick={() => {
@@ -100,9 +129,9 @@ export function AskHero({
                   if (!fixedTeam) setPicked(suggestion.scope?.teamId && teams?.some((each) => each.id === suggestion.scope!.teamId) ? suggestion.scope.teamId : WORKSPACE_SCOPE);
                   setFocusAgain((previous) => previous + 1);
                 }}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-[13px] leading-[18px] font-medium text-foreground outline-none hover:bg-accent focus-visible:border-border-focus"
+                className="flex min-h-8 max-w-full items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-left text-xs font-medium wrap-anywhere text-foreground outline-none hover:bg-accent focus-visible:border-border-focus"
               >
-                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-primary" />
+                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 {suggestion.text}
               </button>
             </li>
@@ -110,6 +139,7 @@ export function AskHero({
         </ul>
       ) : null}
       <StartLinks lead={start.lead} folderId={start.folderId} teamId={start.teamId} />
+      {dawn ? <div aria-hidden className="-mt-8 flex-1" /> : null}
     </section>
   );
 }

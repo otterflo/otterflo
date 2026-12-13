@@ -18,6 +18,7 @@ import {
   SheetTitle,
 } from "@otterflo/ui/components/sheet"
 import { Skeleton } from "@otterflo/ui/components/skeleton"
+import { TREE_ROW_HEIGHT } from "@otterflo/ui/components/tree"
 import {
   Tooltip,
   TooltipContent,
@@ -639,7 +640,7 @@ function SidebarMenuSkeleton({
     <div
       data-slot="sidebar-menu-skeleton"
       data-sidebar="menu-skeleton"
-      className={cn("flex h-[30px] items-center gap-2 rounded-sm px-1.5", className)}
+      className={cn(TREE_ROW_HEIGHT, "flex shrink-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px]", className)}
       {...props}
     >
       {showIcon && (

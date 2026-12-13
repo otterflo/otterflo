@@ -38,7 +38,7 @@ export function placeLabel(where: { scope: MemoryScope; team: { name: string } |
     case "project":
       return where.project?.name ?? "A project";
     default:
-      return where.team?.name ?? "A teamspace";
+      return where.team?.name ?? "A team folder";
   }
 }
 

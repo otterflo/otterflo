@@ -89,8 +89,9 @@ describe("W120's rows", () => {
     expect(rowSubtitle(GITHUB)).toBe("GitHub · 4 repos, 3 in Files");
     // The list doesn't ask GitHub how many repos the App sees (contracts/plugins.md, "The plugin list").
     expect(rowSubtitle({ ...GITHUB, detail: { repos: null, mounted: 3 } })).toBe("GitHub · 3 repos in Files");
-    expect(rowTitle(POSTGRES)).toBe("Postgres");
-    expect(rowSubtitle(POSTGRES)).toBe("prod database · in Customer data · through Alex’s Mac");
+    expect(rowTitle(POSTGRES)).toBe("prod database");
+    expect(rowSubtitle(POSTGRES)).toBe("Postgres · Read-only · in Customer data · through Alex’s Mac");
+    expect(rowSubtitle({ ...POSTGRES, rules: null })).toBe("Postgres · in Customer data · through Alex’s Mac");
     expect(rowSubtitle({ ...HELLO_MAIL, usedBy: [] })).toBe("Email (IMAP) · Nobody can use it yet");
   });
 
@@ -109,6 +110,7 @@ describe("W120's rows", () => {
   it("says when a row isn't working, in place of its rules", () => {
     expect(statusNote({ kind: "account", status: "needs_reconnect" })).toEqual({ text: "Needs reconnecting", tone: "warning" });
     expect(statusNote({ kind: "database", status: "unreachable" })).toEqual({ text: "Can't reach it", tone: "warning" });
+    expect(statusNote({ kind: "database", status: "warning" })).toEqual({ text: "Ready, with a warning", tone: "warning" });
     expect(statusNote({ kind: "account", status: "connected" })).toBeNull();
   });
 

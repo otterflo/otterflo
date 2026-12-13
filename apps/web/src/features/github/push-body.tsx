@@ -24,7 +24,7 @@ export function GitPushBody({ push, baseBranch, showFiles = false }: { push: Git
         {base ? (
           <>
             <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.75} aria-label="into" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="flex h-[22px] items-center rounded-md border border-border bg-muted px-2 font-mono text-xs text-foreground">{base}</span>
+            <span className="flex h-[22px] items-center rounded-md border border-border bg-muted px-2 text-xs text-foreground">{base}</span>
           </>
         ) : null}
         {push.forced ? <span className="text-xs text-warning">rewrites the branch</span> : null}
@@ -52,13 +52,13 @@ export function GitPushBody({ push, baseBranch, showFiles = false }: { push: Git
         </span>
       </div>
       {showFiles && push.files.length > 0 ? (
-        <ul aria-label="Files changed" className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 font-mono text-xs text-foreground">
+        <ul aria-label="Files changed" className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 text-xs text-foreground">
           {push.files.map((file) => (
             <li key={file} className="truncate">
               {file}
             </li>
           ))}
-          {push.fileCount > push.files.length ? <li className="font-sans text-muted-foreground">and {plural(push.fileCount - push.files.length, "more file")}</li> : null}
+          {push.fileCount > push.files.length ? <li className="text-muted-foreground">and {plural(push.fileCount - push.files.length, "more file")}</li> : null}
         </ul>
       ) : null}
     </div>

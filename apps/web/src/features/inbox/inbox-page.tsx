@@ -45,7 +45,8 @@ import { inLeadGroup } from "@/features/swarms/group";
 import { isReadableDecision } from "@/features/swarms/decision-card";
 import { InboxDecisionItem } from "@/features/swarms/inbox-rows";
 import { InboxReviewAll } from "@/features/swarms/review-all";
-import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { WindowControlsSlot, windowDragRegion, useLeadingPadding } from "@/shell/window-chrome";
+import { LeadingPanelToggle } from "@/shell/side-panel-header";
 
 /*
  * The Inbox (W24): what agents need from the person, newest first. "Needs you" holds pending
@@ -64,6 +65,7 @@ const ownRow = (item: InboxItem): Listed => ({ key: item.key, at: item.at, own: 
 const registeredRow = (row: RegisteredRow): Listed => ({ key: row.key, at: row.at, registered: row });
 
 export function InboxPage() {
+  const leadingPadding = useLeadingPadding(16);
   const search = useSearch({ strict: false }) as InboxSearch;
   const navigate = useNavigate();
   const opener = useOpenItem();
@@ -278,7 +280,8 @@ export function InboxPage() {
 
   return (
     <ShortcutScope page onKeyDown={onKeyDown} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3" style={{ paddingLeft: leadingPadding }}>
+        <LeadingPanelToggle />
         <h1 className="text-sm font-semibold">Inbox</h1>
         {teamLabel ? <span className="shrink-0 text-sm text-muted-foreground">· {teamLabel}</span> : null}
         <span className="flex-1 truncate text-xs text-muted-foreground">What your agents need from you, newest first</span>
@@ -348,7 +351,7 @@ function Crumbs({ item }: { item: Extract<InboxItem, { kind: "approval" }> }) {
       {place ? (
         <>
           {chevron}
-          <span className={cn("truncate", place.startsWith("in ") ? "" : "font-mono")}>{place}</span>
+          <span className="truncate">{place}</span>
         </>
       ) : null}
     </span>

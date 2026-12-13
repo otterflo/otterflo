@@ -256,7 +256,7 @@ function DriveRow({
         <>
           <FinderFolder size={15} />
           <span className="min-w-0 flex-1 truncate text-sm">
-            {drive.name} <span className="font-mono text-[11.5px] text-border-focus">{drive.displayPath}</span>
+            {drive.name} <span className="text-xs text-border-focus">{drive.displayPath}</span>
           </span>
         </>
       ) : (

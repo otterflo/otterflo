@@ -11,11 +11,11 @@ Memories are plain files called `MEMORY.md`, one fact per line, next to the note
 | Where | File | Who sees it |
 |---|---|---|
 | **The workspace** | `/MEMORY.md`, kept by Otterflo and shown in the Guide under How we work | Everyone in the workspace, clients included. Owners and admins change it; everyone else uses **Suggest** |
-| **A teamspace** | `/Fernway/MEMORY.md`, at the top of its folder | Everyone who can open the teamspace's folder |
-| **A project** | `MEMORY.md` beside the project's `project.md`, such as `/Fernway/Projects/Spring launch/MEMORY.md` | The same people as its teamspace |
+| **A team folder** | `/Fernway/MEMORY.md`, at the top of its folder | Everyone who can open the team folder |
+| **A project** | `MEMORY.md` beside the project's `project.md`, such as `/Fernway/Projects/Spring launch/MEMORY.md` | The same people as its team folder |
 | **Just for you** | `/Private/MEMORY.md` | Only you. Owners and admins never see it |
 
-A `MEMORY.md` anywhere else is an ordinary file. Move a project to another teamspace and its memories go with it, to that teamspace's people.
+A `MEMORY.md` anywhere else is an ordinary file. Move a project to another team folder and its memories go with it, to that team folder's people.
 
 ## How Otterflo learns
 
@@ -27,13 +27,13 @@ Every save says what happened, where it was learned: "Remembered for Fernway: La
 
 ### Ask first
 
-Saves are automatic. An owner or admin can switch a teamspace (with its projects) or the workspace to **Ask first** in Settings › Memory. Then what Otterflo would save waits under **Suggested by Otterflo** in the Guide and in the Inbox, with **Add** and **Not now**. Anyone who can change the file may answer. Your own memories never ask.
+Saves are automatic. An owner or admin can switch a team folder (with its projects) or the workspace to **Ask first** in Settings › Memory. Then what Otterflo would save waits under **Suggested by Otterflo** in the Guide and in the Inbox, with **Add** and **Not now**. Anyone who can change the file may answer. Your own memories never ask.
 
 ## In the Guide
 
 - **Recently remembered,** at the top: what Otterflo saved in the last 7 days in files you can open, with **Undo**, **Edit** and **Keep**. Keep confirms a fact, and it shows "Confirmed by" your name.
-- **What Otterflo remembers,** under How we work, each teamspace's card (with its projects) and Just for you. Each fact shows since when it has been true, where it came from ("Launch timing", "FERN-8", "Launch plan.md", "Added by Sam Taylor"), and who confirmed it. Its **···** menu has **Edit** and **Forget**; your own add **Share with Fernway** and **Make it an instruction**.
-- **Remember something** opens a small window: pick where it goes (How we work, a teamspace or one of its projects, or Just for you), write the fact in one plain sentence, and save with ⌘↵. A member's fact for How we work goes to the owners and admins as a suggestion. Something that looks like a password or key is refused there and then: keep secrets in Settings › Secrets.
+- **What Otterflo remembers,** under How we work, each team folder's card (with its projects) and Just for you. Each fact shows since when it has been true, where it came from ("Launch timing", "FERN-8", "Launch plan.md", "Added by Sam Taylor"), and who confirmed it. Its **···** menu has **Edit** and **Forget**; your own add **Share with Fernway** and **Make it an instruction**.
+- **Remember something** opens a small window: pick where it goes (How we work, a team folder or one of its projects, or Just for you), write the fact in one plain sentence, and save with ⌘↵. A member's fact for How we work goes to the owners and admins as a suggestion. Something that looks like a password or key is refused there and then: keep secrets in Settings › Secrets.
 - **Edit** opens the same window. When a date or number changed, leave "It changed (keep the old one in Past)" checked: the old fact moves to Past.
 - **Past** keeps facts that stopped being true, with when they were true ("Nov 2 to Dec 8"). Facts are never overwritten. **Restore** makes one current again.
 - **Forget** takes a fact out of the file and out of every agent's reads now, with **Undo** for a moment and **Restore** under "Forgotten in the last 30 days". Otterflo doesn't learn a forgotten fact again. The file's history still has it.
@@ -43,14 +43,14 @@ Where a fact came from shows only to people who can open that place: others see 
 
 ## What stays private
 
-- **A fact learned in a private chat stays yours.** It is saved to your own memory, with **Share with Fernway** when it is about a teamspace. A chat shared with only some of a teamspace's people works the same way: nothing reaches anyone who couldn't read the chat.
-- **What an agent learned from your own accounts** (your Gmail, a plugin your teamspace uses **Each person**) or your Private files is yours for good, marked with a lock: "Only you can see where this came from."
+- **A fact learned in a private chat stays yours.** It is saved to your own memory, with **Share with Fernway** when it is about a team folder. A chat shared with only some of a team folder's people works the same way: nothing reaches anyone who couldn't read the chat.
+- **What an agent learned from your own accounts** (your Gmail, a plugin your team folder uses **Each person**) or your Private files is yours for good, marked with a lock: "Only you can see where this came from."
 - **Your own memories load only where only you read.** In a chat you share and in tasks, agents don't get them, and people you share a chat with never see them.
 - **Never stored:** passwords, keys, tokens and codes, and facts about people's health, money, pay or job changes. A key pasted into a `MEMORY.md` is never shown to an agent, and the Guide offers to forget it.
 
 ## What agents get
 
-At the start of each chat or task, an agent gets the facts for where it works, picked for the task within a small budget: the workspace's, its teamspace's and project's, and yours when only you read the chat. For more, or for what used to be true, it uses the `recall` tool, which searches memories and the history you can open (files, tasks, chats and task runs' summaries) and links what it found. Agents never forget anything themselves: asked to, they link the memory so you can forget it.
+At the start of each chat or task, an agent gets the facts for where it works, picked for the task within a small budget: the workspace's, its team folder's and project's, and yours when only you read the chat. For more, or for what used to be true, it uses the `recall` tool, which searches memories and the history you can open (files, tasks, chats and task runs' summaries) and links what it found. Agents never forget anything themselves: asked to, they link the memory so you can forget it.
 
 ## In Files and Finder
 
@@ -60,8 +60,8 @@ At the start of each chat or task, an agent gets the facts for where it works, p
 
 - **Memory** (owners and admins): turn memory off and agents stop loading and saving it. The files stay as files.
 - **Learn from chats and tasks:** off stops Otterflo reading chats and tasks; people and agents can still add.
-- **When Otterflo learns something,** for the workspace and each teamspace: **Save it** or **Ask first**.
+- **When Otterflo learns something,** for the workspace and each team folder: **Save it** or **Ask first**.
 - **Learn about me** (yours): off, Otterflo saves nothing about how you like to work unless you add it.
-- **Forget everything,** for the workspace, a teamspace, a project or just you, after a confirmation that says how many facts go. You can restore them from the file's history.
+- **Forget everything,** for the workspace, a team folder, a project or just you, after a confirmation that says how many facts go. You can restore them from the file's history.
 
 Learning needs a model: without one, Settings says "Learning needs a model. Add one in Settings › Models." Your own adds, Share, `remember` and `recall` work without one.

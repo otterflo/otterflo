@@ -220,7 +220,7 @@ function TeamspacesRows() {
     teamSelected: (team) => here.search.team === team.id && !here.inFlight,
   }).map(({ children: _children, empty: _empty, ...row }) => row);
   const [open, toggle] = usePanelOpen("inbox-teams", workspace.id, NONE);
-  return <PanelTree label="Teamspaces" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
+  return <PanelTree label="Team Folders" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
 }
 
 function PersonalRows() {
@@ -256,7 +256,7 @@ const INBOX_SECTIONS: readonly SidePanelSection[] = [
   },
   {
     id: "teamspaces",
-    label: "Teamspaces",
+    label: "Team Folders",
     Body: TeamspacesRows,
     useLatest: () => {
       const inbox = useInboxItems({ handled: "today" });

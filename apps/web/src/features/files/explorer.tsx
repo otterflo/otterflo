@@ -9,7 +9,6 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
-  AlertDialogMedia,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
 import { Button } from "@otterflo/ui/components/button";
@@ -76,6 +75,7 @@ import { useCanWrite, useTeamsByRoot } from "./use-teams";
 import { fromChatsStorage, FromChatsRows, MyFilesSquare } from "./from-chats";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, isMyFilesRoot, isPrivateRootId } from "./my-files";
 import { ShareItemDialog } from "./share-item-dialog";
+import { DeleteDialog } from "./delete-dialog";
 import { TreeShared } from "./shared-with-you";
 import { peopleLosingShare, sharedByMeQuery, sharedPeopleByNode } from "./shares";
 import { copyToFiles } from "@/features/chats/chat-files";
@@ -244,7 +244,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
 
   function startRename(node: TreeNode) {
     if (node.parentId === null) {
-      toast("Rename teamspaces in Settings, under Teamspaces.");
+      toast("Rename team folders in Settings, under Team Folders.");
       return;
     }
     store.startEdit({ mode: "rename", nodeId: node.id });
@@ -509,7 +509,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       if (draggedNode && target && draggedNode.rootId !== target.rootId && isMyFilesRoot({ id: draggedNode.rootId, parentId: null })) {
         const people = peopleLosingShare(sharedByMe.data, (itemId) => itemId === dragged || isInside(state, itemId, dragged));
         if (people.length) {
-          setConfirmMove({ nodeId: dragged, folderId, name: displayName(draggedNode, state), people: people.length, team: byRoot.get(target.rootId)?.name ?? getNode(state, target.rootId)?.name ?? "the teamspace" });
+          setConfirmMove({ nodeId: dragged, folderId, name: displayName(draggedNode, state), people: people.length, team: byRoot.get(target.rootId)?.name ?? getNode(state, target.rootId)?.name ?? "the team folder" });
           return;
         }
       }
@@ -552,7 +552,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       >
         {loading ? (
           scope === "teams" ? (
-            <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading files">
+            <div className="flex flex-col" aria-busy="true" aria-label="Loading files">
               {Array.from({ length: 6 }, (_, index) => (
                 <SidebarMenuSkeleton key={index} showIcon />
               ))}
@@ -577,7 +577,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
               render={
                 <Tree
                   ref={treeRef}
-                  aria-label={scope === "private" ? "Private" : "Teamspaces"}
+                  aria-label={scope === "private" ? "Private" : "Team Folders"}
                   onKeyDown={onTreeKeyDown}
                   onContextMenu={(event) => {
                     const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
@@ -1239,62 +1239,5 @@ function ShareMenuItem({ share }: { share: (() => void) | null }) {
       <HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.5} />
       Share…
     </DropdownMenuItem>
-  );
-}
-
-function DeleteDialog({
-  node,
-  label,
-  teamName,
-  onClose,
-  onDelete,
-}: {
-  node: TreeNode | null;
-  /** The name shown for it (W74). */
-  label: string;
-  /** Null in the person's Private: nobody else sees it. */
-  teamName: string | null;
-  onClose: () => void;
-  onDelete: (node: TreeNode) => Promise<void>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const shown = useRef<{ node: TreeNode; label: string; teamName: string | null } | null>(null);
-  if (node) shown.current = { node, label, teamName };
-  const current = node ?? shown.current?.node ?? null;
-  // While it closes, the words stay those it opened with.
-  const where = (shown.current?.teamName ?? null) === null ? "from Private" : `for everyone in ${shown.current!.teamName}`;
-  return (
-    <AlertDialog open={node !== null} onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogMedia className="text-destructive">
-            <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
-          </AlertDialogMedia>
-          <AlertDialogTitle>Delete “{node ? label : shown.current?.label}”?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {current?.kind === "folder" ? `The folder and everything in it go away ${where}.` : `It goes away ${where}.`}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            shortcut="mod+backspace"
-            loading={busy}
-            onClick={async () => {
-              if (!node) return;
-              setBusy(true);
-              try {
-                await onDelete(node);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            Delete
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

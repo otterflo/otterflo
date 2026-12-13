@@ -7,8 +7,9 @@ import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { errorMessage } from "@/features/tasks/api";
 import { EMOJI_GROUPS, searchEmoji, type EmojiEntry } from "./emoji-data";
+import { FolderChoices } from "./folder-choices";
 import { ICON_COLOR_KEYS, ICON_COLORS, ICON_NAMES, ICONS, iconColorCss, type IconColorKey } from "./icon-set";
-import { formatIcon, parseIcon } from "./icon-value";
+import { folderIconName, formatFolderIcon, formatIcon, parseIcon } from "./icon-value";
 import { IconGlyph } from "./item-icon";
 import { useIconUploads, useUploadIcon } from "./queries";
 
@@ -24,6 +25,12 @@ const MAX_RECENT = 16;
 
 type Tab = "emoji" | "icons" | "upload";
 
+type PickerProps = {
+  value: string | null;
+  onPick: (icon: string | null) => void;
+  folder?: boolean;
+};
+
 function initialTab(value: string | null): Tab {
   const parsed = parseIcon(value);
   if (parsed?.kind === "icon") return "icons";
@@ -35,13 +42,12 @@ function initialTab(value: string | null): Tab {
 export function IconPicker({
   value,
   onPick,
+  folder,
   trigger,
   open,
   onOpenChange,
   align = "start",
-}: {
-  value: string | null;
-  onPick: (icon: string | null) => void;
+}: PickerProps & {
   trigger: ReactElement;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -60,6 +66,7 @@ export function IconPicker({
         {isOpen ? (
           <IconPickerPanel
             value={value}
+            folder={folder}
             onPick={(icon) => {
               onPick(icon);
               setOpen(false);
@@ -72,8 +79,8 @@ export function IconPicker({
 }
 
 /** The picker's panel, for a popover or a menu of its own. */
-export function IconPickerPanel({ value, onPick }: { value: string | null; onPick: (icon: string | null) => void }) {
-  const [tab, setTab] = useState<Tab>(() => initialTab(value));
+export function IconPickerPanel({ value, onPick, folder = false }: PickerProps) {
+  const [tab, setTab] = useState<Tab>(() => (folder && !value ? "icons" : initialTab(value)));
   return (
     <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} className="gap-3">
       <div className="flex items-center justify-between border-b border-border">
@@ -95,7 +102,7 @@ export function IconPickerPanel({ value, onPick }: { value: string | null; onPic
         <EmojiTab value={value} onPick={onPick} />
       </TabsContent>
       <TabsContent value="icons">
-        <IconsTab value={value} onPick={onPick} />
+        <IconsTab value={value} onPick={onPick} folder={folder} />
       </TabsContent>
       <TabsContent value="upload">
         <UploadTab value={value} onPick={onPick} />
@@ -188,7 +195,7 @@ function EmojiTab({ value, onPick }: { value: string | null; onPick: (icon: stri
   );
 }
 
-function IconsTab({ value, onPick }: { value: string | null; onPick: (icon: string) => void }) {
+function IconsTab({ value, onPick, folder }: PickerProps) {
   const current = parseIcon(value);
   const [color, setColor] = useState<IconColorKey>(current?.kind === "icon" ? current.color : "blue");
   return (
@@ -215,18 +222,26 @@ function IconsTab({ value, onPick }: { value: string | null; onPick: (icon: stri
           />
         ))}
       </div>
-      <div className="flex max-h-64 flex-wrap gap-[3px] overflow-y-auto">
-        {ICON_NAMES.map((name) => (
-          <Cell
-            key={name}
-            label={name}
-            selected={current?.kind === "icon" && current.name === name}
-            onClick={() => onPick(formatIcon({ kind: "icon", name, color }))}
-          >
-            <HugeiconsIcon icon={ICONS[name]} strokeWidth={1.6} aria-hidden className="size-5" style={{ color: iconColorCss(color) }} />
-          </Cell>
-        ))}
-      </div>
+      {folder ? (
+        <FolderChoices
+          name={current?.kind === "icon" ? folderIconName(current.name) : undefined}
+          color={color}
+          onSelect={(name) => onPick(formatFolderIcon(name, color))}
+        />
+      ) : (
+        <div className="flex max-h-64 flex-wrap gap-[3px] overflow-y-auto">
+          {ICON_NAMES.map((name) => (
+            <Cell
+              key={name}
+              label={name}
+              selected={current?.kind === "icon" && current.name === name}
+              onClick={() => onPick(formatIcon({ kind: "icon", name, color }))}
+            >
+              <HugeiconsIcon icon={ICONS[name]} strokeWidth={1.6} aria-hidden className="size-5" style={{ color: iconColorCss(color) }} />
+            </Cell>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

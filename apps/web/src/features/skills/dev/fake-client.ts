@@ -215,14 +215,14 @@ function seed(me: Me["user"], teams: readonly Team[]): World {
     }),
     make({
       title: "My weekly summary",
-      description: `Use this when ${first} asks what happened this week across his teamspaces.`,
+      description: `Use this when ${first} asks what happened this week across his team folders.`,
       scope: "personal",
       team: null,
       path: "/Private/Skills/My weekly summary",
       source: { kind: "agent", by: claudeFor, importedFrom: null, at: ago(12 * DAY) },
       used: 9,
       lastUsedDays: 5,
-      instructions: "# My weekly summary\n\n1. Three bullets at most, no tables.\n2. One line per teamspace that changed.\n3. End with what waits on me.\n",
+      instructions: "# My weekly summary\n\n1. Three bullets at most, no tables.\n2. One line per team folder that changed.\n3. End with what waits on me.\n",
     }),
   ];
   const launch = skills.find((item) => item.skill.title === "Launch email")!;
@@ -256,7 +256,7 @@ function placeOf(state: World, target: SkillTarget): { scope: SkillScope; team: 
   if (target.scope === "personal") return { scope: "personal", team: null, folder: "/Private/Skills" };
   if (target.scope === "workspace") return { scope: "workspace", team: null, folder: "/Skills" };
   const team = state.teams.find((item) => item.id === target.teamId) ?? null;
-  return { scope: target.scope, team, folder: `/${team?.name ?? "Teamspace"}/Skills` };
+  return { scope: target.scope, team, folder: `/${team?.name ?? "Team folder"}/Skills` };
 }
 
 function bump(state: World, stored: Stored, reason: string | null) {

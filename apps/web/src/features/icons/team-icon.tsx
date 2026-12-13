@@ -16,23 +16,23 @@ type TeamLike = Pick<Team, "id" | "name" | "color"> & Partial<Pick<Team, "icon" 
 /** The icon picker for a teamspace, on `trigger`. */
 export function TeamIconPicker({ team, trigger, align = "start" }: { team: TeamLike; trigger: ReactElement; align?: "start" | "center" | "end" }) {
   const set = useSetTeamIcon();
-  return <IconPicker value={team.customIcon ?? null} align={align} onPick={(icon) => set.mutate({ teamId: team.id, icon })} trigger={trigger} />;
+  return <IconPicker folder value={team.customIcon ?? null} align={align} onPick={(icon) => set.mutate({ teamId: team.id, icon })} trigger={trigger} />;
 }
 
 /**
- * A teamspace page's header square: large (48 px), "Change icon" beside it on hover of the header
- * (`PAGE_HEADER_GROUP` on the header). Clicking the square opens the picker too.
+ * A teamspace page's header mark: large (48 px), "Change icon" beside it on hover of the header
+ * (`PAGE_HEADER_GROUP` on the header). Clicking the mark opens the picker too.
  */
 export function TeamspaceHeaderIcon({ team, canEdit = true, className }: { team: TeamLike; canEdit?: boolean; className?: string }) {
-  const square = <TeamFolderSquare team={team} size={48} />;
-  if (!canEdit) return <span className={className}>{square}</span>;
+  const mark = <TeamFolderSquare team={team} size={48} />;
+  if (!canEdit) return <span className={className}>{mark}</span>;
   return (
     <div className={cn("flex items-center gap-2", className)}>
       <TeamIconPicker
         team={team}
         trigger={
           <button type="button" aria-label="Change icon" className="rounded-[10px] outline-none hover:opacity-90">
-            {square}
+            {mark}
           </button>
         }
       />

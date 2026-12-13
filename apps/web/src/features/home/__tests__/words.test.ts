@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countWord, documentTitle, greeting, greetingLine, itemTitle, kindLabel, listWords } from "../words";
+import { countWord, documentTitle, greeting, greetingLine, greetingParts, itemTitle, kindLabel, listWords } from "../words";
 
 describe("Home's greeting", () => {
   it("says the part of the day and the first name", () => {
@@ -8,6 +8,11 @@ describe("Home's greeting", () => {
     expect(greeting(new Date(2026, 11, 8, 21, 0), "Alex Morgan")).toBe("Good evening, Alex");
     expect(greeting(new Date(2026, 11, 8, 2, 0), "Alex Morgan")).toBe("Good evening, Alex");
     expect(greeting(new Date(2026, 11, 8, 9, 0), "")).toBe("Good morning");
+  });
+
+  it("gives the name apart, for First Light's italic blue name", () => {
+    expect(greetingParts(new Date(2026, 11, 8, 8, 0), "Alex Morgan")).toEqual({ lead: "Good morning", name: "Alex" });
+    expect(greetingParts(new Date(2026, 11, 8, 19, 0), "")).toEqual({ lead: "Good evening", name: null });
   });
 
   it("counts what waits in words, and says what an agent finished", () => {

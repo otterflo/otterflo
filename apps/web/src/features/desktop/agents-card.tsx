@@ -187,7 +187,7 @@ export function AgentsCard({
 
       <div className="flex items-center gap-2 border-t border-border bg-sidebar px-4 py-2.5 text-xs text-muted-foreground last:rounded-b-lg">
         <span className="shrink-0">Another agent?</span>
-        <code className="min-w-0 truncate font-mono text-[11.5px] text-foreground">{data.serverUrl}</code>
+        <code className="min-w-0 truncate text-foreground">{data.serverUrl}</code>
         <Tooltip>
           <TooltipTrigger
             render={<Button variant="ghost" size="icon-sm" aria-label="Copy the MCP address" onClick={() => void copy(data.serverUrl, "MCP address")} />}
@@ -254,7 +254,7 @@ function AgentRow({
               ) : null}
               <span aria-hidden>·</span>
               <Tooltip>
-                <TooltipTrigger render={<code tabIndex={0} className="truncate font-mono text-[11px] outline-none focus-visible:underline" />}>{agent.file}</TooltipTrigger>
+                <TooltipTrigger render={<code tabIndex={0} className="truncate outline-none focus-visible:underline" />}>{agent.file}</TooltipTrigger>
                 <TooltipContent className="h-auto max-w-72 py-1.5 whitespace-normal">{pointerFileHint(agent, agents)}</TooltipContent>
               </Tooltip>
             </span>
@@ -311,7 +311,7 @@ function MovedRow({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="text-sm text-foreground">{file.message}</span>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <code className="truncate font-mono text-[11px]">{file.to}</code>
+          <code className="truncate">{file.to}</code>
           {canReveal ? (
             <Button variant="link" size="sm" className="h-auto gap-1 px-0 text-xs font-medium" onClick={onReveal}>
               <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />

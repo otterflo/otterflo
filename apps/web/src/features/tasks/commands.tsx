@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { CheckmarkSquare02Icon, FolderAddIcon, HugeiconsIcon, TaskAdd01Icon } from "@otterflo/ui/lib/icons";
-import { ProjectIcon, TasksIcon } from "./work-icons";
+import { ProjectsIcon, TasksIcon } from "./work-icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
 import { taskFileOf } from "@/shell/open-item";
@@ -80,7 +80,7 @@ export const taskCommands: CommandSource = {
       {
         id: "task:all-projects",
         label: "All projects",
-        icon: <ProjectIcon />,
+        icon: <ProjectsIcon />,
         run: () => void navigate(at.allProjects()),
       },
     ];

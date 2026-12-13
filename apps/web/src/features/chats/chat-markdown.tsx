@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, type ReactNode } from "react";
+import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
@@ -14,10 +15,11 @@ import { type ChatItems, ChatItemsChatContext, ChatItemsContext, useChatItems } 
  * workspace's tasks, projects, designs, files, chats, routines and plugins show as cards or chips
  * that open in the app (./item-cards), and so do task keys and paths the agent didn't link.
  */
-export function ChatMarkdown({ text, className }: { text: string; className?: string }) {
+export function ChatMarkdown({ text, className, reading = false }: { text: string; className?: string; reading?: boolean }) {
   const active = useContext(ActiveWorkspaceContext);
-  if (!active) return <Markdown text={text} className={className} />;
-  return <ItemsMarkdown text={text} className={className} workspace={active.workspace} />;
+  const prose = cn("wrap-anywhere", className);
+  if (!active) return <Markdown text={text} className={prose} reading={reading} />;
+  return <ItemsMarkdown text={text} className={prose} workspace={active.workspace} reading={reading} />;
 }
 
 /**
@@ -47,7 +49,7 @@ function OwnItems({ workspace, children }: { workspace: WorkspaceSummary; childr
   return <ChatItemsContext value={items}>{children}</ChatItemsContext>;
 }
 
-function ItemsMarkdown({ text, className, workspace }: { text: string; className?: string; workspace: WorkspaceSummary }) {
+function ItemsMarkdown({ text, className, workspace, reading }: { text: string; className?: string; workspace: WorkspaceSummary; reading: boolean }) {
   const outer = useChatItems();
   const own = useOwnChatItems(workspace);
   const items = outer ?? own;
@@ -56,7 +58,7 @@ function ItemsMarkdown({ text, className, workspace }: { text: string; className
   const plugins = useMemo(() => itemPlugins(items.place, prefixes), [items.place, prefixes]);
   return (
     <ChatItemsContext value={items}>
-      <Markdown text={text} className={className} components={chatItemParts} rehypePlugins={plugins} />
+      <Markdown text={text} className={className} components={chatItemParts} rehypePlugins={plugins} reading={reading} />
     </ChatItemsContext>
   );
 }

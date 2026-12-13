@@ -290,7 +290,7 @@ function ProviderRow({
             </Badge>
           ) : null}
         </div>
-        {line ? <span className={cn("truncate text-xs text-muted-foreground", compatible && !provider.included && "font-mono")}>{line}</span> : null}
+        {line ? <span className="truncate text-xs text-muted-foreground">{line}</span> : null}
       </div>
       <span className="flex w-[150px] shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
         {state.locked ? <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" /> : null}
@@ -879,7 +879,6 @@ function AddProviderDialog({
                 setApiKey(event.target.value);
                 if (errors.apiKey) setErrors((previous) => ({ ...previous, apiKey: undefined }));
               }}
-              className="font-mono"
             />
             <FieldError>{errors.apiKey}</FieldError>
           </Field>
@@ -899,7 +898,6 @@ function AddProviderDialog({
                   setBaseUrl(event.target.value);
                   if (errors.baseUrl) setErrors((previous) => ({ ...previous, baseUrl: undefined }));
                 }}
-                className="font-mono"
               />
               {errors.baseUrl ? <FieldError>{errors.baseUrl}</FieldError> : <FieldDescription>Only for a proxy or a regional address.</FieldDescription>}
             </Field>
@@ -921,7 +919,6 @@ function AddProviderDialog({
                     setBaseUrl(event.target.value);
                     if (errors.baseUrl) setErrors((previous) => ({ ...previous, baseUrl: undefined }));
                   }}
-                  className="font-mono"
                 />
                 <FieldError>{errors.baseUrl}</FieldError>
               </Field>
@@ -938,7 +935,6 @@ function AddProviderDialog({
                     setModels(event.target.value);
                     if (errors.models) setErrors((previous) => ({ ...previous, models: undefined }));
                   }}
-                  className="font-mono"
                 />
                 {errors.models ? (
                   <FieldError>{errors.models}</FieldError>

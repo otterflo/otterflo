@@ -1,12 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
+import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { cn } from "@otterflo/ui/lib/utils";
-import { at } from "@/lib/links";
+import { at, type Target } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
-import { PanelToggle } from "./layout-controls";
-import type { PanelControl } from "./layout-store";
-import { hasTrafficLights, windowDragRegion } from "./window-chrome";
+import { windowChrome, windowDragRegion } from "./window-chrome";
+
+type ActivityTarget = Target & { hash?: string; search?: true; disabled?: boolean };
 
 /**
  * The activity bar (W04; Paper "Left bar icons · first pass"): 60 wide on the sidebar gray. Each
@@ -16,32 +17,33 @@ import { hasTrafficLights, windowDragRegion } from "./window-chrome";
  * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
  * whose menu holds Settings, so bottom activities don't get a button of their own.
  *
- * The items start at the top (there's no title bar, and no otter). In the Mac app a 40 row comes
- * first, level with the panes' headers, for the traffic lights (it moves the window). The side
- * panel's show and hide button (⌘B) has the top slot (under the lights) on every screen, open or
- * hidden alike, so the items never move. Every activity in the bar has a side panel (Search, the
- * one that didn't, is the ⌘K palette since 2026-12-08); outside any activity the slot is empty.
+ * The side panel's button is never here (the founder, 2026-12-13): an open panel has it before its
+ * title, a closed one at the start of the top row of the pane beside the bar (LeadingPanelToggle).
+ * The bar's first 40px always hold the Mac's traffic lights or the Otterflo face, so its activities
+ * never move.
  */
 export function ActivityBar({
   activities,
   activeId,
   onToggleSidePanel,
-  sidePanel = null,
+  targetFor,
   footer,
 }: {
   activities: readonly ActivityDefinition[];
   activeId: string | null;
   onToggleSidePanel: () => void;
-  /** The side panel's show and hide button (⌘B); null outside an activity with one, which leaves its slot empty. */
-  sidePanel?: PanelControl | null;
+  /** Outside a workspace, supply local destinations instead of workspace links. */
+  targetFor?: (activity: ActivityDefinition) => ActivityTarget;
   footer?: ReactNode;
 }) {
-  const lights = hasTrafficLights();
+  const chrome = windowChrome();
+  const lights = chrome === "mac";
   const { top } = activityBarOrder(activities);
   const item = (activity: ActivityDefinition) => (
     <ActivityBarItem
       key={activity.id}
       activity={activity}
+      target={targetFor?.(activity)}
       active={activity.id === activeId}
       onToggleSidePanel={onToggleSidePanel}
     />
@@ -54,20 +56,23 @@ export function ActivityBar({
         // In the Mac app the traffic lights run past the bar's edge on the top row (TRAFFIC_LIGHTS
         // end 66 px in), so the edge starts below that row: no line under the buttons, and the row
         // reads as one title bar with the header beside it.
-        lights
-          ? "after:pointer-events-none after:absolute after:top-10 after:right-0 after:bottom-0 after:w-px after:bg-border"
-          : "border-r border-border",
+        // The edge sits just outside the 60px, so the 52px items keep 4px on both sides (and 4px above).
+        "after:pointer-events-none after:absolute after:top-10 after:-right-px after:bottom-0 after:z-10 after:w-px after:bg-border",
       )}
     >
-      <div className="flex w-full flex-col items-center">
+      <div className="flex min-h-0 w-full flex-col items-center">
         {/* The Mac app's traffic lights sit on this row, which moves the window; nothing is drawn on it. */}
-        {lights ? <div {...windowDragRegion()} className="h-10 w-full shrink-0 select-none" /> : null}
-        <div data-slot="side-panel-toggle" className="flex h-10 shrink-0 items-center justify-center">
-          {sidePanel ? <PanelToggle control={sidePanel} className="size-7" /> : null}
-        </div>
-        <div className="flex flex-col items-center gap-1 pt-0.5">{top.map(item)}</div>
+        {lights ? (
+          <div {...windowDragRegion()} className="h-10 w-full shrink-0 border-b border-border select-none" />
+        ) : (
+          <div {...windowDragRegion()} className="flex h-10 w-full shrink-0 items-center justify-center border-b border-border select-none">
+            <OtterMark size={24} className="pointer-events-none text-muted-foreground" />
+          </div>
+        )}
+        {/* 4px under the top row, as on each side of the 52px items in the 60px bar. */}
+        <div className="flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto pt-1 [scrollbar-width:none]">{top.map(item)}</div>
       </div>
-      <div className="flex flex-col items-center gap-2">{footer}</div>
+      <div className="flex shrink-0 flex-col items-center gap-2">{footer}</div>
     </nav>
   );
 }
@@ -80,16 +85,18 @@ export const activityItemClass = cn(
 
 function ActivityBarItem({
   activity,
+  target = at.activity(activity.path),
   active,
   onToggleSidePanel,
 }: {
   activity: ActivityDefinition;
+  target?: ActivityTarget;
   active: boolean;
   onToggleSidePanel: () => void;
 }) {
   return (
     <Link
-      {...at.activity(activity.path)}
+      {...target}
       aria-current={active ? "page" : undefined}
       data-active={active ? "" : undefined}
       onClick={(event) => {

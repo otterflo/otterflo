@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { AgentLogo } from "@/lib/agents";
 import { useMemo, useState, type ReactNode } from "react";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -273,7 +273,7 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
   const chatId = chatForComment(comment);
   return (
     <div className="group/message flex gap-2">
-      {comment.agent ? <AgentTile size="sm" label={comment.agent.name} /> : <PersonMark name={comment.author.name} size={20} />}
+      {comment.agent ? <AgentLogo agent={{ id: comment.agent.id, logo: comment.agent.id }} size={20} /> : <PersonMark name={comment.author.name} size={20} />}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-xs font-semibold text-foreground">{comment.agent?.name ?? comment.author.name}</span>

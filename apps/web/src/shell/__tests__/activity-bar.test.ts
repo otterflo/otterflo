@@ -22,57 +22,67 @@ const activities = registry.activities.map((activity) => ({ ...activity, useBadg
 const { activityBarOrder } = await import("../activity");
 const { ActivityBar } = await import("../activity-bar");
 
-/** The activity bar as the shell draws it with `activeId` open: its side panel's button when it has one. */
+/** The activity bar as the shell draws it with `activeId` open. */
 function bar(activeId: string | null) {
-  const active = activities.find((activity) => activity.id === activeId);
-  const sidePanel = active?.sidePanel
-    ? { id: "side", label: "Side panel", place: "side" as const, open: true, toggle: () => undefined, shortcut: "mod+b" }
-    : null;
-  return renderToStaticMarkup(createElement(ActivityBar, { activities, activeId, onToggleSidePanel: () => undefined, sidePanel }));
+  return renderToStaticMarkup(createElement(ActivityBar, { activities, activeId, onToggleSidePanel: () => undefined }));
 }
 
-/** What comes before the first activity item: the slots above the items. */
+/** What comes before the first activity item: the rows above the items. */
 const head = (markup: string) => markup.slice(0, markup.indexOf("<a "));
 
-describe("the activity bar's side panel button", () => {
-  const ids = [...activityBarOrder(activities).top.map((activity) => activity.id), null];
+const ids = [...activityBarOrder(activities).top.map((activity) => activity.id), null];
 
-  it.each(ids)("keeps its slot above the items on every screen (%s open)", (id) => {
-    const markup = bar(id);
-    expect(head(markup)).toContain('data-slot="side-panel-toggle"');
+afterEach(() => {
+  desktop.value = false;
+  vi.unstubAllGlobals();
+});
+
+describe("the activity bar's top row (the founder, 2026-12-13)", () => {
+  it("never holds the side panel's button: the panel's header or the pane beside the bar does", () => {
+    for (const id of ids) {
+      expect(bar(id)).not.toContain("side panel");
+      expect(head(bar(id))).not.toContain('data-slot="side-panel-toggle"');
+    }
+  });
+
+  it.each([
+    ["a browser", false, "Win32"],
+    ["Windows", true, "Win32"],
+    ["Linux", true, "Linux x86_64"],
+  ])("shows the Otterflo face in %s, on every screen", (_, inApp, platform) => {
+    desktop.value = inApp;
+    vi.stubGlobal("navigator", { platform, userAgent: platform });
+    for (const id of ids) {
+      const top = head(bar(id));
+      expect(top).toContain('data-slot="otter-mark"');
+      expect(top).toContain('data-cut="full"');
+    }
+  });
+
+  it("leaves the traffic lights' row empty in the Mac app", () => {
+    desktop.value = true;
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Macintosh" });
+    const top = head(bar(ids[0]!));
+    expect(top).toContain("h-10 w-full shrink-0 border-b border-border");
+    expect(top).not.toContain('data-slot="otter-mark"');
   });
 
   it("puts every item at the same height on every screen", () => {
     const heads = new Set(ids.map((id) => head(bar(id)).replace(/aria-label="[^"]*"/g, "").replace(/<svg[\s\S]*<\/svg>/g, "")));
-    // Only the button's state differs (shown, or no button outside an activity); the rows above the items are the same.
     const shapes = new Set([...heads].map((markup) => (markup.match(/<div[^>]*>/g) ?? []).map((tag) => tag.replace(/ (aria|data-active)[^ >]*/g, "")).join("")));
-    expect(shapes.size).toBe(1);
-  });
-
-  it("is on every activity in the bar, since each has a side panel; outside any, its slot is empty", () => {
-    const inBar = activities.filter((activity) => (activity.placement ?? "shell") === "shell");
-    expect(inBar.filter((activity) => !activity.sidePanel).map((activity) => activity.id)).toEqual([]);
-    for (const activity of inBar) expect(bar(activity.id)).toContain('aria-label="Hide side panel"');
-    expect(head(bar(null))).toContain('data-slot="side-panel-toggle"');
-    expect(bar(null)).not.toContain("side panel");
+    expect([...shapes]).toHaveLength(1);
   });
 });
 
 describe("the activity bar's edge", () => {
   const nav = (markup: string) => markup.match(/<nav[^>]*>/)?.[0] ?? "";
 
-  afterEach(() => {
-    desktop.value = false;
-    vi.unstubAllGlobals();
-  });
-
-  it("runs the bar's full height in a browser", () => {
-    expect(nav(bar(null))).toContain("border-r");
-  });
-
-  it("starts below the traffic lights' row in the Mac app, so no line runs under the buttons", () => {
-    desktop.value = true;
-    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Macintosh" });
+  it.each([
+    ["a browser", false, "Win32"],
+    ["the Mac app", true, "MacIntel"],
+  ])("starts below the top row in %s, which continues the panes' header line", (_, inApp, platform) => {
+    desktop.value = inApp;
+    vi.stubGlobal("navigator", { platform, userAgent: platform });
     const tag = nav(bar(null));
     expect(tag).not.toContain("border-r");
     expect(tag).toContain("after:top-10");

@@ -440,7 +440,7 @@ function DriveRow({
         {drive.mode === "folder" && onFolder ? (
           <Link {...folderTarget(drive.id)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "max-w-full font-normal")}>
             <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.75} className="size-[13px] text-muted-foreground" />
-            <span className="truncate font-mono text-[11.5px]">{drive.displayPath}</span>
+            <span className="truncate">{drive.displayPath}</span>
           </Link>
         ) : drive.on ? (
           <FilesMenu drive={drive} onKeep={onKeep} />

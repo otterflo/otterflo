@@ -155,7 +155,7 @@ export function AntigravitySetupRow({
           aria-label="The code Google shows"
           autoComplete="off"
           spellCheck={false}
-          className="h-6 w-[260px] rounded-sm px-2 font-mono text-xs"
+          className="h-6 w-[260px] rounded-sm px-2 text-xs"
         />
         <Button type="submit" size="sm" disabled={!typed || verifying || off || !actions.sendCode}>
           {verifying ? <Spinner variant="current" data-icon="inline-start" className="size-3.5" /> : null}

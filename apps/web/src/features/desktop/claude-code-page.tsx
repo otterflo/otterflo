@@ -83,7 +83,7 @@ export function ClaudeCodePage() {
               <span className="text-sm font-semibold">Claude Code is installed</span>
               <span className="truncate text-xs text-muted-foreground">
                 {status.data?.version ? `Version ${status.data.version} · ` : null}
-                <span className="font-mono text-[11.5px]">{status.data?.path}</span> · you sign in to it yourself
+                {status.data?.path} · you sign in to it yourself
               </span>
             </div>
             <Button variant="outline" size="sm" disabled={checking} onClick={() => void checkAgain()}>
@@ -151,7 +151,7 @@ export function ClaudeCodePage() {
         <p className="flex items-start gap-2.5 pl-0.5 text-xs leading-[18px] text-muted-foreground">
           <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
           <span>
-            Connect adds the <code className="font-mono text-[11.5px] text-foreground">{serverName(example)}</code> MCP server to your own Claude Code, with a
+            Connect adds the <code className="text-foreground">{serverName(example)}</code> MCP server to your own Claude Code, with a
             token made for this computer and this {unit} only. Remove it here at any time. Otterflo never starts work in your Claude Code; you do.
           </span>
         </p>

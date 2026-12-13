@@ -1,14 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { GridTableIcon, HugeiconsIcon, MessageCircleIcon } from "@otterflo/ui/lib/icons";
+import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
+import { buttonVariants } from "@otterflo/ui/components/button";
+import { HugeiconsIcon, MessageCircleIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { emptyTree, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
-import { openingHref, openingOf, taskFileOf, useCurrentActivity, type OpenItem } from "@/shell/open-item";
+import { openingHref, openingOf, projectTasksOpening, taskFileOf, useCurrentActivity, type OpenItem } from "@/shell/open-item";
 import { currentPath, fileRole } from "@/features/files/display-name";
 import { FileIcon } from "@/features/files/file-icon";
 import { NodeIcon } from "@/features/files/node-icon";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { accountQuery } from "@/features/plugins/api";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { routineQuery } from "@/features/routines/api";
@@ -19,7 +23,7 @@ import type { Project } from "@/features/tasks/types";
 import { ProjectIcon } from "@/features/tasks/work-icons";
 import { chatQuery } from "../api";
 import { type ChatItems, useChatItems } from "./item-context";
-import { ItemLoading, ItemShaped, type ItemShape } from "./item-card";
+import { ItemLoading, ItemShaped, openHere, type ItemShape } from "./item-card";
 import type { ItemRef } from "./item-links";
 import { chatFacts, nodeFacts, pluginFacts, projectFacts, routineFacts, tableFacts, taskFacts } from "./item-views";
 
@@ -119,6 +123,11 @@ export function TaskItem({ taskId, shape, fallback, label }: ShapeProps & { task
 
 // Projects ------------------------------------------------------------------------------------
 
+/**
+ * A project: its card is the project's overview (First Light, "05 Chat + Project"): its mark and
+ * name, "Project overview", and View tasks, which opens the project's Tasks tab. Its chip says its
+ * team and progress.
+ */
 function ProjectShape({ project, shape, label }: { project: Project; shape: ItemShape; label?: ReactNode }) {
   const items = useItems();
   const opening = useOpening();
@@ -126,7 +135,21 @@ function ProjectShape({ project, shape, label }: { project: Project; shape: Item
   const team = project.teamId ? teams.data?.find((candidate) => candidate.id === project.teamId) : undefined;
   // In Files, its folder in the tree.
   const { href, onOpen } = opening({ kind: "project", project, folder: project.nodeId ? { id: project.nodeId, name: project.name } : null });
-  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon />} facts={projectFacts(project, team?.name)} onOpen={onOpen} label={label} />;
+  const facts = projectFacts(project, team?.name);
+  if (shape !== "card") return <ItemShaped shape={shape} href={href} icon={<ProjectIcon project={project} />} facts={facts} onOpen={onOpen} label={label} />;
+  const tasks = projectTasksOpening(project);
+  const viewTasks = (
+    <a
+      href={openingHref(items.place.slug, tasks)}
+      onClick={(event) => openHere(event, () => items.open(tasks))}
+      className={cn(buttonVariants({ variant: "ghost" }), "h-8 bg-tint px-2.5 text-xs text-tint-foreground no-underline hover:bg-tint-hover focus-visible:bg-tint-hover")}
+    >
+      View tasks
+    </a>
+  );
+  return (
+    <ItemShaped shape="card" href={href} icon={<ProjectIcon project={project} />} facts={{ ...facts, meta: ["Project overview"] }} onOpen={onOpen} action={viewTasks} />
+  );
 }
 
 /** A project: its icon and name; its team · done/total tasks. */
@@ -154,7 +177,13 @@ function NodeShape({ node, shape, label }: { node: TreeNode; shape: ItemShape; l
     <ItemShaped
       shape={shape}
       href={href}
-      icon={<NodeIcon name={node.name} mediaType={node.mediaType} role={role} />}
+      icon={
+        role === "project" || role === "projectFolder" ? (
+          <ItemIcon nodeId={iconNodeId(node, role)} fallback={<ProjectIcon />} />
+        ) : (
+          <NodeIcon name={node.name} mediaType={node.mediaType} role={role} />
+        )
+      }
       facts={nodeFacts(node, tree)}
       onOpen={onOpen}
       label={label}
@@ -241,7 +270,7 @@ export function DatabaseItem({ sourceId, shape, fallback, label }: ShapeProps & 
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
   const { href, onOpen } = opening({ kind: "database", source });
-  const icon = <ProviderTile provider={source.kind} size={shape === "card" ? 28 : 14} />;
+  const icon = <ProviderTile provider={source.kind} connectedDatabase size={shape === "card" ? 20 : 14} />;
   return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={onOpen} label={label} />;
 }
 
@@ -252,7 +281,7 @@ export function AccountItem({ accountId, shape, fallback, label }: ShapeProps & 
   if (account.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!account.data) return fallback;
   const { href, onOpen } = opening({ kind: "account", account: { id: account.data.id, handle: account.data.handle } });
-  const icon = <ProviderTile provider={account.data.provider} name={account.data.providerName} size={shape === "card" ? 28 : 14} />;
+  const icon = <ProviderTile provider={account.data.provider} name={account.data.providerName} size={shape === "card" ? 20 : 14} />;
   return (
     <ItemShaped
       shape={shape}
@@ -275,6 +304,6 @@ export function TableItem({ sourceId, tableId, shape, fallback, label }: ShapePr
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
   const { href, onOpen } = opening({ kind: "table", source, tableId });
-  const icon = <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} aria-hidden />;
+  const icon = <WorkspaceIcon kind="table" size={shape === "card" ? 20 : 14} />;
   return <ItemShaped shape={shape} href={href} icon={icon} facts={tableFacts(tableId, source.name)} onOpen={onOpen} label={label} />;
 }

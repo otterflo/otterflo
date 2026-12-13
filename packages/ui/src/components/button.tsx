@@ -41,7 +41,7 @@ const buttonVariants = cva(
         sm: "h-6 gap-1 rounded-sm px-2 text-xs has-data-[icon=inline-start]:pl-1.5 has-data-[icon=inline-end]:pr-1.5 has-data-[slot=kbd]:gap-1.5 has-data-[slot=kbd]:pr-[5px] [&_svg:not([class*='size-'])]:size-3.5",
         /** 32px, sign-in and onboarding only: 13px medium, radius 10. */
         lg: "h-8 gap-1.5 rounded-lg px-2.5 text-sm has-data-[icon=inline-start]:pl-2 has-data-[icon=inline-end]:pr-2 has-data-[slot=kbd]:pr-2 [&_svg:not([class*='size-'])]:size-4",
-        /** Square 28 with a 16px icon. Always give it a tooltip. */
+        /** Square 28 with a 16px icon: every 40px header row's buttons (the founder, 2026-12-13). Always give it a tooltip. */
         icon: "size-7 rounded-md [&_svg:not([class*='size-'])]:size-4",
         /** Square 24 with a 14px icon. */
         "icon-sm": "size-6 rounded-sm [&_svg:not([class*='size-'])]:size-3.5",

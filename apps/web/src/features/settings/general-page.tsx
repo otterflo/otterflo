@@ -78,7 +78,7 @@ function GeneralForm() {
           </SettingsRow>
           <SettingsRow label="Workspace ID" description="For scripts and API calls" height={52}>
             <div className="flex h-7 items-center justify-between gap-2 rounded-md bg-muted pr-1 pl-2.5">
-              <code className="min-w-0 truncate font-mono text-xs text-foreground">{workspace.id}</code>
+              <code className="min-w-0 truncate text-xs text-foreground">{workspace.id}</code>
               <Button
                 variant="ghost"
                 size="icon-sm"

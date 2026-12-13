@@ -117,14 +117,14 @@ export function WorkLineView({
   return (
     <div
       data-work-line={line.live ? "live" : "done"}
-      // While the agent works, the line's edge takes the sea's blue.
-      className={cn("rounded-lg border bg-background", line.live ? "border-primary/35" : "border-border")}
+      // A finished line recedes into the transcript. Keep the activity cue while work is live.
+      className={cn("min-w-0 rounded-lg", line.live && "bg-tint/50")}
     >
       <div
         onClick={canOpen ? toggleOn(toggle) : undefined}
-        className={cn("flex min-h-9 items-start gap-2.5 py-2 pr-2 pl-3", canOpen && "cursor-pointer")}
+        className={cn("flex min-h-7 items-start gap-1.5 rounded-md py-1", line.live && "px-2 py-1.5", canOpen && "cursor-pointer hover:bg-accent/60")}
       >
-        <span className="flex h-5 w-5.5 shrink-0 items-center justify-center">
+        <span className={cn("flex h-5 w-5.5 shrink-0 items-center justify-center", !line.live && !stopped && !failed && "sr-only")}>
           {line.live ? (
             <HalftoneSea state="working" size="row" label={live?.tone === "waiting" ? "Waiting" : "Working"} />
           ) : stopped ? (
@@ -137,8 +137,8 @@ export function WorkLineView({
         </span>
         <span
           className={cn(
-            "min-w-0 flex-1 text-sm leading-5",
-            line.live ? "truncate" : "text-muted-foreground",
+            "min-w-0 text-xs leading-5",
+            line.live ? "flex-1 truncate" : "text-muted-foreground",
             live?.tone === "waiting" ? "font-medium text-warning" : line.live && "text-foreground",
           )}
         >
@@ -146,11 +146,11 @@ export function WorkLineView({
             <NameText parts={label} />
           </SpokenAs>
         </span>
-        {count ? <span className="shrink-0 pt-px text-xs leading-5 text-muted-foreground tabular-nums">{count}</span> : null}
-        {canOpen ? <Chevron open={open} label={open ? "Hide the steps" : "Show every step"} onToggle={toggle} className="mt-px" /> : null}
+        {count ? <span className="shrink-0 text-xs leading-5 text-muted-foreground tabular-nums">{count}</span> : null}
+        {canOpen ? <Chevron open={open} label={open ? "Hide the steps" : "Show every step"} onToggle={toggle} className="focus-visible:ring-2 focus-visible:ring-ring" /> : null}
       </div>
       {open ? (
-        <ol aria-label="Steps" className="flex flex-col border-t border-border px-1.5 py-1">
+        <ol aria-label="Steps" className="mt-1 flex flex-col border-l border-border px-1.5 py-1">
           {line.items.map((item, index) => (
             <WorkItemRow key={item.key} item={item} run={run} viewerId={viewerId} accessNote={index === firstStepIndex(line.items) ? accessNote : null} />
           ))}
@@ -271,13 +271,13 @@ function StepDetails({ step, run, viewerId }: { step: StepView; run: RunState; v
   const input = step.input && Object.keys(step.input).length ? JSON.stringify(step.input, null, 2) : null;
   return (
     <div className="mb-1.5 ml-9 flex min-w-0 flex-col gap-0.5 pr-2 text-[11px] leading-4 text-muted-foreground" data-step-details={step.stepId}>
-      <span className="font-mono">
+      <span>
         {step.tool.server ? `${step.tool.server} · ` : ""}
         {step.tool.name}
       </span>
       {step.title && step.title !== step.tool.name ? <span className="break-words">“{step.title}”</span> : null}
       {step.paths?.map((path) => (
-        <span key={path} className="font-mono break-all">
+        <span key={path} className="break-all">
           {path}
         </span>
       ))}

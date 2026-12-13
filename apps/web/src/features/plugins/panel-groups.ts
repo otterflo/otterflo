@@ -11,6 +11,7 @@ export interface TeamPluginRow {
   key: string;
   provider: string;
   providerName: string;
+  group: Plugin["group"];
   mode: TeamPluginMode;
   /** The account a click opens: Shared, the workspace's (the first, when it uses several); Each person, the person's own. */
   accountId: string | null;
@@ -36,6 +37,7 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
           key: `${teamId}:${plugin.provider}`,
           provider: plugin.provider,
           providerName: plugin.providerName,
+          group: plugin.group,
           mode: plugin.mode,
           accountId: shared ? (account?.id ?? null) : (plugin.yourStatus?.accountId ?? null),
           handle: shared ? (account?.handle ?? null) : (plugin.yourStatus?.handle ?? null),
@@ -52,6 +54,7 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
         key: `${teamId}:${plugin.id}`,
         provider: plugin.provider,
         providerName: plugin.providerName,
+        group: plugin.group,
         mode: "shared",
         accountId: plugin.id,
         handle: plugin.name,

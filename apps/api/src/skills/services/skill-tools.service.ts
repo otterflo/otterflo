@@ -233,7 +233,7 @@ export class SkillToolsService {
       projectId = project.id;
       projectName = project.name;
     }
-    if (!team) throw new ToolError(input.team ? `${input.team} isn't a teamspace ${run ? 'this run' : 'you'} can reach.` : 'Name the teamspace: team: "Fernway".');
+    if (!team) throw new ToolError(input.team ? `${input.team} isn't a team folder ${run ? 'this run' : 'you'} can reach.` : 'Name the team folder: team: "Fernway".');
     return { scope: projectId ? 'project' : 'team', teamId: team.id, projectId, rootId: team.root_id, label: projectName ? `${team.name} · ${projectName}` : team.name };
   }
 
@@ -342,7 +342,7 @@ export class SkillToolsService {
       const found = this.find(await this.known(caller), input.skill);
       if (!found) throw this.nothing(input.skill);
       existing = found;
-      place = { scope: found.scope, teamId: found.teamId, projectId: found.projectId, userId: found.userId, rootId: found.rootId, label: found.scope === 'workspace' ? 'the workspace' : found.scope === 'personal' ? 'your Private' : (found.teamName ?? 'its teamspace') };
+      place = { scope: found.scope, teamId: found.teamId, projectId: found.projectId, userId: found.userId, rootId: found.rootId, label: found.scope === 'workspace' ? 'the workspace' : found.scope === 'personal' ? 'your Private' : (found.teamName ?? 'its team folder') };
       if (!input.instructions && !input.patch && !input.description && !input.files && !input.title) throw new ToolError('Send what changes: patch, instructions, description, title or files.');
     } else {
       if (!input.title || !input.description || input.instructions === undefined) throw new ToolError('A new skill needs title, description ("Use this when…") and instructions.');
@@ -459,7 +459,7 @@ export class SkillToolsService {
   }
 
   private labelOf(place: SkillPlace): string {
-    return place.scope === 'workspace' ? 'the workspace' : 'that teamspace';
+    return place.scope === 'workspace' ? 'the workspace' : 'that team folder';
   }
 
   private async findings(skillId: string): Promise<ScanFinding[]> {

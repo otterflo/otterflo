@@ -90,7 +90,7 @@ function RequestRowView({ item, selected, handled, onSelect, onOpen, onAnswered 
       className={cn("flex h-13.5 shrink-0 cursor-default items-center gap-3 border-b border-border px-4 outline-none", selected ? "bg-muted" : "hover:bg-muted/60")}
     >
       <span className={cn("shrink-0", handled && "opacity-60")}>
-        <ProviderTile provider={request.provider} name={request.providerName} size={28} />
+        <ProviderTile provider={request.provider} name={request.providerName} group={request.group} size={28} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.75">
         <span className={cn("truncate text-sm", handled ? "font-medium text-muted-foreground" : "font-semibold text-foreground")}>{requestTitle(request)}</span>
@@ -129,7 +129,7 @@ function RequestCard({ row, onOpen, onAnswered }: { row: RequestRow; onOpen: () 
   });
   return (
     <ShortcutScope ref={ref} role="listitem" data-inbox-key={row.key} aria-selected className="flex shrink-0 items-start gap-3 border-b border-border bg-muted px-4 pt-3 pb-3.5">
-      <ProviderTile provider={request.provider} name={request.providerName} size={28} />
+      <ProviderTile provider={request.provider} name={request.providerName} group={request.group} size={28} />
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
         <div className="flex flex-col gap-0.75">
           <div className="flex h-4.5 items-center gap-2">

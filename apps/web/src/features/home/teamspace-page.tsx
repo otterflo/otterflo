@@ -4,7 +4,6 @@ import { useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@otterflo/ui/components/avatar";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { FolderLibraryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { membersQuery, teamsQuery } from "@/lib/api/queries";
 import type { Member, Team } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -18,6 +17,7 @@ import { teamPluginsQuery } from "@/features/plugins/api";
 import { canUseLine } from "@/features/plugins/teamspace";
 import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
 import { projectsQuery } from "@/features/tasks/queries";
+import { ProjectIcon } from "@/features/tasks/work-icons";
 import { tasksUi } from "@/features/tasks/tasks-ui";
 import { ItemIcon, PAGE_HEADER_GROUP, TeamIconPicker } from "@/features/icons";
 import { TeamFolderSquare } from "@/features/files/file-icon";
@@ -31,7 +31,7 @@ import { itemTitle } from "./words";
 
 /*
  * A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0), `/w/{ws}/teamspaces/{name}-{id}`:
- * the team's square, name and counts with its people; the ask box centered, asking in the
+ * the team's mark, name and counts with its people; the ask box centered, asking in the
  * teamspace (its folder attached; the chip says what its agents can use), with suggestions from the
  * team's work and the ways to start something in its folder; the nudge to connect your own account
  * of a plugin the team uses each person's own of; its plugins (`#plugins`); and its projects, the
@@ -61,7 +61,7 @@ export function TeamspacePage({ teamId }: { teamId: string }) {
   const teams = useQuery(teamsQuery(workspace.id));
   const team = teams.data?.find((each) => each.id === teamId) ?? null;
   if (teams.isPending) return <TeamspaceSkeleton />;
-  if (!team) return <Placeholder title="This teamspace isn't here, or you can't open it" />;
+  if (!team) return <Placeholder title="This team folder isn't here, or you can't open it" />;
   return (
     <TeamspaceView
       key={team.id}
@@ -126,9 +126,9 @@ function TeamspaceView({
     <section aria-label={team.name} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
         {/* The header, then the ask box in three quarters of the pane's height (as on Home), then the sections, in a 1120 column. */}
-        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col px-10 pt-12">
+        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col px-5 @xl:px-10 pt-12">
           <header className={`${PAGE_HEADER_GROUP} relative flex items-center gap-4`}>
-            {/* The team's square, its own icon when set (features/icons). Clicking it, or "Change icon"
+            {/* The team's mark, its own icon when set (features/icons). Clicking it, or "Change icon"
                 above it on hover, opens the picker; the title keeps its place. */}
             <TeamIconPicker
               team={team}
@@ -151,8 +151,8 @@ function TeamspaceView({
               }
             />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <h1 className="truncate text-[28px] leading-[34px] font-bold tracking-[-0.015em] text-foreground">{team.name}</h1>
-              <p className="truncate text-[15px] leading-[22px] text-muted-foreground">
+              <h1 className="truncate text-[26px] leading-8 font-semibold tracking-[-0.035em] @xl:text-[32px] @xl:leading-[38px] text-foreground">{team.name}</h1>
+              <p className="truncate text-sm text-muted-foreground">
                 {teamCountsLine({ members: memberCount, projects: folders.length, plugins: plugins ? plugins.plugins.length : null })}
               </p>
             </div>
@@ -169,7 +169,7 @@ function TeamspaceView({
           </header>
         </div>
 
-        <div className={cn("mx-auto flex w-full max-w-[1120px] flex-col px-10", HERO_HEIGHT)}>
+        <div className={cn("mx-auto flex w-full max-w-[1120px] flex-col px-5 @xl:px-10", HERO_HEIGHT)}>
           <AskHero
             placeholder={`What should ${team.name} get done?`}
             workspaceName={workspaceName}
@@ -182,13 +182,13 @@ function TeamspaceView({
           />
         </div>
 
-        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col gap-11 px-10 pb-16">
+        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col gap-11 px-5 @xl:px-10 pb-16">
           {/* The nudges to connect your own, then the plugins (`#plugins`). */}
           <TeamspacePlugins teamId={team.id} teamName={team.name} />
 
           <section aria-labelledby="teamspace-projects" className="flex flex-col gap-3.5">
             <div className="flex h-6 items-center justify-between">
-              <h2 id="teamspace-projects" className="text-[17px] leading-6 font-semibold text-foreground">
+              <h2 id="teamspace-projects" className="text-md font-semibold tracking-[-0.015em] text-foreground">
                 Projects
               </h2>
               <button type="button" onClick={() => tasksUi.openCreateProject({ teamId: team.id })} className="text-[13px] font-medium text-primary outline-none hover:underline focus-visible:underline">
@@ -228,7 +228,7 @@ function ProjectCard({ folder, onOpen }: { folder: TeamProject; onOpen: () => vo
     <li className="min-w-0">
       <button type="button" onClick={onOpen} className="flex w-full min-w-0 flex-col gap-2.5 rounded-xl bg-sidebar p-4 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
         <span className="flex min-w-0 items-center gap-2">
-          <ItemIcon nodeId={folder.nodeId} fallback={<HugeiconsIcon icon={FolderLibraryIcon} strokeWidth={1.6} aria-hidden className="size-4 shrink-0 text-primary" />} />
+          <ItemIcon nodeId={folder.nodeId} icon={folder.project?.icon} fallback={<ProjectIcon />} />
           <span className="truncate text-[15px] leading-5 font-semibold text-foreground">{folder.name}</span>
         </span>
         <span className="text-[13px] leading-[19px] text-muted-foreground">{progressLine(folder.progress)}</span>
@@ -242,7 +242,7 @@ function ProjectCard({ folder, onOpen }: { folder: TeamProject; onOpen: () => vo
 
 function TeamspaceSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading the teamspace" className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 px-10 pt-12">
+    <div aria-busy="true" aria-label="Loading the team folder" className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 px-5 pt-12 @xl:px-10">
       <div className="flex items-center gap-4">
         <Skeleton className="size-13 rounded-xl" />
         <div className="flex flex-col gap-2">
@@ -250,7 +250,7 @@ function TeamspaceSkeleton() {
           <Skeleton className="h-3 w-56" />
         </div>
       </div>
-      <Skeleton className="mx-auto mt-12 h-[150px] w-full max-w-[840px] rounded-[20px]" />
+      <Skeleton className="mx-auto mt-12 h-[150px] w-full max-w-[840px] rounded-2xl" />
     </div>
   );
 }

@@ -337,7 +337,7 @@ function SkillFileRow({ workspaceId, skill }: { workspaceId: string; skill: Skil
         <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0" />
         <HugeiconsIcon icon={File02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
         <span className="shrink-0">Loads on use:</span>
-        <code className="min-w-0 truncate font-mono text-[11.5px] text-link">{`${skill.path.replace(/^\//, "")}/SKILL.md`}</code>
+        <code className="min-w-0 truncate text-link">{`${skill.path.replace(/^\//, "")}/SKILL.md`}</code>
         {files ? <span className="min-w-0 truncate">with {files}</span> : null}
       </button>
       {open ? (

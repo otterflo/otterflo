@@ -21,6 +21,8 @@ import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
+import { WindowDragRow } from "@/shell/window-chrome";
+import { ProviderTile } from "@/features/plugins/provider-tile";
 import { cloudLinkQuery } from "@/features/cloud/api";
 import { useRunners } from "@/features/runners/api";
 import { defaultSourceSettings } from "@/features/runners/setup-commands";
@@ -416,7 +418,7 @@ export function ConnectSourcePage() {
       done: step1Done,
       current: !step1Done,
       content: (
-        <div className="flex gap-3">
+        <div className="flex flex-col gap-3 @2xl:flex-row">
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <ConnectionField id="source-connection" value={text} onChange={setText} invalid={Boolean(errors.connection)} describedBy="source-connection-hint" />
             {errors.connection ? (
@@ -439,12 +441,12 @@ export function ConnectSourcePage() {
           </div>
           {import.meta.env.DEV ? (
             <>
-              <div aria-hidden className="flex w-5 shrink-0 flex-col items-center gap-1 pt-1">
+              <div aria-hidden className="hidden w-5 shrink-0 flex-col items-center gap-1 pt-1 @2xl:flex">
                 <span className="h-4 w-px bg-border" />
                 <span className="text-xs text-muted-foreground">or</span>
                 <span className="w-px flex-1 bg-border" />
               </div>
-              <div className="flex w-68 shrink-0 flex-col gap-2 rounded-xl border border-dashed border-border-focus px-3 py-2.5">
+              <div className="flex shrink-0 flex-col gap-2 rounded-xl border border-dashed border-border-focus px-3 py-2.5 @2xl:w-68">
                 <div className="flex items-center gap-2.5">
                   <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-success/12 text-success">
                     <HugeiconsIcon icon={Leaf01Icon} strokeWidth={1.75} className="size-[18px]" />
@@ -483,13 +485,13 @@ export function ConnectSourcePage() {
 
   const header = (
     <header className="flex items-center gap-3">
-      <DatabaseTile size={36} />
+      <ProviderTile provider="postgres" size={36} />
       <div className="flex min-w-0 flex-1 flex-col gap-px">
         <Link {...at.plugins()} search={{}} className="flex w-fit items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
           Plugins
           <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
         </Link>
-        <h1 className="text-lg font-semibold tracking-[-0.01em]">Connect Postgres</h1>
+        <h1 className="text-lg font-semibold tracking-[-0.03em] @lg:text-[26px] @lg:leading-8">Connect Postgres</h1>
       </div>
       <FlowDiagram />
     </header>
@@ -568,9 +570,9 @@ export function ConnectSourcePage() {
         })}
       </ol>
 
-      <footer className="flex items-center gap-2 border-t border-border pt-3.5">
+      <footer className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
         <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
-        <p className={cn("min-w-0 flex-1 text-xs", errors.form ? "text-destructive" : "text-muted-foreground")}>
+        <p className={cn("min-w-0 flex-1 basis-48 text-xs", errors.form ? "text-destructive" : "text-muted-foreground")}>
           {errors.form ??
             (from === "runner" && folder
               ? `Mounts as ${folder.name} / ${shownName.trim() || "…"} · masking comes next`
@@ -589,8 +591,11 @@ export function ConnectSourcePage() {
 
 function Column({ children }: { children: ReactNode }) {
   return (
-    <ShortcutScope page className="flex flex-1 flex-col items-center px-6 pt-8 pb-16">
-      <div className="flex w-full max-w-[896px] min-w-0 flex-col gap-[22px]">{children}</div>
+    <ShortcutScope page className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+      <WindowDragRow className="border-b border-border" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-16 @lg:px-8">
+        <div className="mx-auto flex w-full max-w-[896px] min-w-0 flex-col gap-8">{children}</div>
+      </div>
     </ShortcutScope>
   );
 }
@@ -648,7 +653,7 @@ function FlowDiagram() {
     </svg>
   );
   return (
-    <div aria-label="Queries run through Otterflo's runner, read-only" role="img" className="hidden h-8 items-center gap-1.5 rounded-lg border border-border bg-sidebar px-2.5 lg:flex">
+    <div aria-label="Queries run through Otterflo's runner, read-only" role="img" className="hidden h-8 items-center gap-1.5 rounded-lg border border-border bg-sidebar px-2.5 @2xl:flex">
       <DatabaseTile size={20} />
       {arrow}
       <span className="flex h-5 items-center gap-1 rounded-[5px] border border-border bg-background px-1.5 text-2xs font-medium">

@@ -79,7 +79,7 @@ export class MemoryFilesService {
         ? await this.db.query(`SELECT "id", "name", "root_id" FROM "teams" WHERE "workspace_id" = $1 AND "id" = $2`, [workspaceId, ref.teamId])
         : [];
       const team = rows[0];
-      if (!team) throw notFound('That teamspace was not found.');
+      if (!team) throw notFound('That team folder was not found.');
       const known = await this.index.fileOf(workspaceId, { scope: 'team', teamId: team.id });
       return {
         workspaceId,

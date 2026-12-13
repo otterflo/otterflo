@@ -1,6 +1,4 @@
-import { ItemIcon } from "@/features/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { FOLDER_MARK_COLOR } from "@/features/files/file-icon";
 import { ReviewerMenu, reviewerInput } from "@/features/design/review/reviewer";
 import { StartedFromLine } from "@/features/swarms/task-lines";
 import { OpenLink } from "@/shell/open-link";
@@ -13,7 +11,7 @@ import type { Project, TaskSummary, UpdateTaskInput } from "./types";
  * it is hovered or open. Empty properties keep the pills' gray name ("Assignee", "Due date").
  */
 export const PROPERTY_ROW =
-  "h-8 w-full justify-start rounded-md border-transparent bg-transparent px-2 font-normal hover:bg-accent focus-visible:border-transparent focus-visible:bg-accent aria-expanded:bg-accent data-popup-open:bg-accent";
+  "h-9 w-full min-w-0 justify-start overflow-hidden rounded-md border-transparent bg-transparent px-2 font-normal hover:bg-accent focus-visible:border-transparent focus-visible:bg-accent aria-expanded:bg-accent data-popup-open:bg-accent";
 
 /**
  * A task's Properties panel, Linear-style: status, priority, assignee, the reviewer on design
@@ -36,7 +34,7 @@ export function TaskPropertiesPanel({
 }) {
   return (
     <section aria-label="Properties" className={cn("flex shrink-0 flex-col px-2 pt-1 pb-2", className)}>
-      <h2 className="flex h-8 items-center px-2 text-xs font-medium text-muted-foreground">Properties</h2>
+      <h2 className="flex h-9 items-center px-2 text-sm font-medium text-muted-foreground">Properties</h2>
       <div className="flex flex-col">
         <StatusMenu status={task.status ?? "todo"} disabled={disabled} onPick={(status) => onChange({ status })} pillClassName={PROPERTY_ROW} />
         <PriorityMenu priority={task.priority ?? "none"} disabled={disabled} onPick={(priority) => onChange({ priority })} pillClassName={PROPERTY_ROW} />
@@ -49,9 +47,9 @@ export function TaskPropertiesPanel({
         {project ? (
           <OpenLink
             item={{ kind: "project", project, folder: project.nodeId ? { id: project.nodeId, name: project.name } : null }}
-            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-sm text-foreground outline-none hover:bg-accent focus-visible:bg-accent"
+            className="flex h-9 items-center gap-1.5 rounded-md px-2 text-sm text-foreground outline-none hover:bg-accent focus-visible:bg-accent"
           >
-            <ItemIcon nodeId={project.nodeId} icon={project.icon} size="xs" fallback={<ProjectIcon className={cn("size-3.5", FOLDER_MARK_COLOR)} strokeWidth={1.75} />} />
+            <ProjectIcon project={project} size="xs" />
             <span className="truncate">{project.name}</span>
           </OpenLink>
         ) : null}

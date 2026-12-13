@@ -49,7 +49,7 @@ export function MemoryNoteLine({ workspaceId, note }: { workspaceId: string; not
     memoryId &&
     share.mutate(memoryId, {
       onSuccess: (result) =>
-        toast.success(result.status === "suggested" ? `Suggested to ${shareName ?? "the teamspace"}` : `Shared with ${shareName ?? "the teamspace"}`, {
+        toast.success(result.status === "suggested" ? `Suggested to ${shareName ?? "the team folder"}` : `Shared with ${shareName ?? "the team folder"}`, {
           description: result.status === "suggested" ? "Someone there adds it or not." : "Agents working there use it from their next start.",
         }),
       onError: (error) => toast.error("Couldn't share it", { description: error.message }),

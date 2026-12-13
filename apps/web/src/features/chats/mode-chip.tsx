@@ -33,7 +33,7 @@ export interface ModeChoice {
 }
 
 const TRIGGER =
-  "flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground data-[mode=ask]:bg-tint data-[mode=ask]:text-tint-foreground data-[mode=plan_first]:bg-tint data-[mode=plan_first]:text-tint-foreground";
+  "flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground data-[mode=ask]:bg-tint data-[mode=ask]:text-tint-foreground data-[mode=plan_first]:bg-tint data-[mode=plan_first]:text-tint-foreground";
 
 export function ModeChip({ choice, disabled, returnFocus }: { choice: ModeChoice; disabled?: boolean; returnFocus?: RefObject<HTMLElement | null> }) {
   // The mode the message goes with: the one picked, unless it isn't offered or can't run where the run goes.
@@ -54,7 +54,7 @@ export function ModeChip({ choice, disabled, returnFocus }: { choice: ModeChoice
           }
         >
           <HugeiconsIcon icon={MODE_ICONS[shown]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          <span className="@max-[30rem]/composer:sr-only">{MODE_LABELS[shown]}</span>
+          <span className="@max-[26rem]/composer:sr-only">{MODE_LABELS[shown]}</span>
           <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
         </TooltipTrigger>
         <TooltipContent className="h-auto max-w-64 py-1.5 whitespace-normal">{reason ? `${MODE_LABELS[choice.value]} is off here. ${reason}` : MODE_HINTS[shown]}</TooltipContent>

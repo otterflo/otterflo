@@ -657,7 +657,7 @@ function FolderPicker({
       </SelectTrigger>
       <SelectContent align="end" className="min-w-56">
         <SelectGroup>
-          <SelectLabel>Teamspaces</SelectLabel>
+          <SelectLabel>Team Folders</SelectLabel>
           {teams.map((entry) => (
             <FolderItems key={entry.id} team={entry} projects={open.filter((item) => item.teamId === entry.id)} />
           ))}
@@ -959,11 +959,11 @@ function EachRun({
             </Select>
           </div>
           <p className="pl-23 text-xs text-muted-foreground">
-            <code className="font-mono">{"{{routine}}"}</code>, <code className="font-mono">{"{{date}}"}</code>, <code className="font-mono">{"{{time}}"}</code> and{" "}
-            <code className="font-mono">{"{{trigger}}"}</code> are filled in.{" "}
+            <code>{"{{routine}}"}</code>, <code>{"{{date}}"}</code>, <code>{"{{time}}"}</code> and{" "}
+            <code>{"{{trigger}}"}</code> are filled in.{" "}
             {lanes ? (
               <>
-                <code className="font-mono">{"{{lane}}"}</code> is the lane's name. Each lane's task goes on its own folder's board and lands In review for its keeper.
+                <code>{"{{lane}}"}</code> is the lane's name. Each lane's task goes on its own folder's board and lands In review for its keeper.
               </>
             ) : (
               <>Tasks go on {folderName}'s board and land In review for {draft.keeper.userId ? "the keeper" : "you"}.</>

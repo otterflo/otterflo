@@ -19,7 +19,7 @@ import { PersonAvatar } from "@/features/settings/settings-page";
 import { teamNameProblem } from "@/features/settings/team-form";
 
 /*
- * The side panel's "New teamspace" (Teamspaces ··· › New teamspace): a teamspace made in place,
+ * The side panel's "New team folder" (Team Folders ··· › New team folder): a teamspace made in place,
  * with its name, an icon and who's in it. Its color is the next one no teamspace uses yet and its
  * task key the API's suggestion; both change later in Settings › Teamspaces. The person making it
  * is in it. Owners and admins only, as in Settings.
@@ -31,7 +31,7 @@ const setShown = (next: boolean) => {
   for (const listener of listeners) listener();
 };
 
-/** Opens the dialog (the Teamspaces section's "New teamspace"). */
+/** Opens the dialog (the Team Folders section's "New team folder"). */
 export function openNewTeamspace(): void {
   setShown(true);
 }
@@ -82,21 +82,21 @@ function NewTeamspaceForm({ onDone }: { onDone: () => void }) {
     try {
       const team = await create.mutateAsync({ name: trimmed, color });
       if (icon) await setIcon.mutateAsync({ teamId: team.id, icon }).catch(() => toast.error("Couldn't set its icon. Change it on its page."));
-      if (picked.size) await people.mutateAsync({ teamId: team.id, add: [...picked] }).catch(() => toast.error("Couldn't add everyone. Add them in Settings › Teamspaces."));
+      if (picked.size) await people.mutateAsync({ teamId: team.id, add: [...picked] }).catch(() => toast.error("Couldn't add everyone. Add them in Settings › Team Folders."));
       toast.success(`Created ${team.name}`);
       onDone();
       void navigate(at.teamspace({ id: team.id, name: team.name }));
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "Something went wrong. Try again.";
-      setError(isApiError(failure, "conflict") || isApiError(failure, "invalid") ? message : "Couldn't make the teamspace. Try again.");
+      setError(isApiError(failure, "conflict") || isApiError(failure, "invalid") ? message : "Couldn't create the team folder. Try again.");
     }
   }
 
   return (
     <DialogContent className="sm:max-w-[440px]">
       <DialogHeader>
-        <DialogTitle>New teamspace</DialogTitle>
-        <DialogDescription>A teamspace gets its own folder, shared with the people in it.</DialogDescription>
+        <DialogTitle>New team folder</DialogTitle>
+        <DialogDescription>Choose who can work in this folder.</DialogDescription>
       </DialogHeader>
       <form
         id="new-teamspace-form"
@@ -111,6 +111,7 @@ function NewTeamspaceForm({ onDone }: { onDone: () => void }) {
           <FieldLabel htmlFor="new-teamspace-name">Name</FieldLabel>
           <div className="flex items-center gap-2">
             <IconPicker
+              folder
               value={icon}
               onPick={setIconValue}
               trigger={
@@ -169,7 +170,7 @@ function NewTeamspaceForm({ onDone }: { onDone: () => void }) {
       <DialogFooter>
         <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
         <Button type="submit" form="new-teamspace-form" shortcut="mod+enter" loading={busy}>
-          Create teamspace
+          Create team folder
         </Button>
       </DialogFooter>
     </DialogContent>

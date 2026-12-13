@@ -62,7 +62,7 @@ export function ConnectChip({ entry, onClick, disabled, locked }: { entry: Catal
         aria-label={`${entry.name}: link this server to Otterflo Cloud to connect it`}
         className="flex h-7 items-center gap-1.5 rounded-sm border border-muted bg-muted pr-2.25 pl-1.25 transition-colors outline-none enabled:hover:border-border focus-visible:border-border-focus disabled:cursor-default"
       >
-        <ProviderTile provider={entry.provider} name={entry.name} size={18} className="opacity-45" />
+        <ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={18} className="opacity-45" />
         <span className="text-xs font-medium text-muted-foreground">{entry.name}</span>
         <HugeiconsIcon icon={SquareLock01Icon} strokeWidth={2.2} aria-hidden className="size-2.75 text-muted-foreground" />
       </button>
@@ -76,7 +76,7 @@ export function ConnectChip({ entry, onClick, disabled, locked }: { entry: Catal
       aria-label={`Connect ${entry.name}`}
       className="flex h-7 items-center gap-1.5 rounded-sm border border-border bg-background pr-2.5 pl-1.25 transition-colors outline-none hover:bg-accent focus-visible:border-border-focus focus-visible:bg-accent disabled:opacity-50"
     >
-      <ProviderTile provider={entry.provider} name={entry.name} size={18} />
+      <ProviderTile provider={entry.provider} name={entry.name} group={entry.group} size={18} />
       <span className="text-xs font-medium text-foreground">{entry.name}</span>
       <HugeiconsIcon icon={Add01Icon} strokeWidth={2} aria-hidden className="size-3 text-muted-foreground" />
     </button>
@@ -89,10 +89,10 @@ export function OutMark({ className }: { className?: string }) {
 }
 
 /** A provider tile with W121c's green check at its corner. */
-export function ConnectedTile({ provider, name, size = 32 }: { provider: string; name?: string; size?: number }) {
+export function ConnectedTile({ provider, name, group, size = 32 }: { provider: string; name?: string; group?: CatalogEntry["group"]; size?: number }) {
   return (
     <span className="relative shrink-0">
-      <ProviderTile provider={provider} name={name} size={size} />
+      <ProviderTile provider={provider} name={name} group={group} size={size} />
       <span className="absolute -right-1.25 -bottom-1.25 flex size-4 items-center justify-center rounded-md border-2 border-background bg-success">
         <svg aria-hidden width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M5 12.5L10 17L19 7" />

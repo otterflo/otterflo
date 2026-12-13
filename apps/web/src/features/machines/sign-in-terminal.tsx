@@ -56,7 +56,8 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
     const terminal = new Terminal({
       cols: 100,
       rows: 30,
-      fontFamily: '"Geist Mono Variable", ui-monospace, monospace',
+      // The system's own monospace, like --font-mono (docs/design.md, "Type").
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
       fontSize: 13,
       cursorBlink: true,
       convertEol: false,
@@ -170,7 +171,7 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
             onChange={(event) => setCode(event.target.value)}
             autoComplete="off"
             spellCheck={false}
-            className={cn("h-8 font-mono text-xs", asking && "ring-2 ring-primary/40")}
+            className={cn("h-8 text-xs", asking && "ring-2 ring-primary/40")}
           />
           <Button type="submit" size="sm" disabled={!code.trim()}>
             Send code

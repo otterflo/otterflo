@@ -19,7 +19,7 @@ import { HOME_PANEL } from "./sections";
 /**
  * The Home side panel (Paper "Home · For everyone", "Side panel · section states";
  * contracts/side-panel.md): its name, the pinned + New and Guide, then the sections in
- * the person's order (Favorites, Teamspaces, Shared with you, Private, Chats), each collapsible
+ * the person's order (by default Chats, Favorites, Team Folders, Shared with you, Private), each collapsible
  * and movable from its ··· menu or by dragging its name. The frame is every activity's
  * (./activity-side-panel.tsx); order and collapsed sections are the person's UI settings, so they
  * follow them to every device.

@@ -32,6 +32,7 @@ import {
   ShareCheckResultDto,
   UpdateChatDto,
 } from '../dto/chats.dto.js';
+import { MessageRatingDto, RateMessageDto } from '../dto/message-ratings.dto.js';
 import { ChatFilesService } from '../services/chat-files.service.js';
 import { PIN_LIMIT } from '../lib/chat-marks.js';
 import { ChatsService } from '../services/chats.service.js';
@@ -233,6 +234,39 @@ export class ChatsController {
   @ApiConflictResponse({ type: ErrorResponse, description: 'The agent has it already.' })
   async removeQueued(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Param('messageId') messageId: string): Promise<void> {
     await this.chats.removeQueued(actor, chatId, messageId);
+  }
+
+  // --- the caller's own ratings (contracts/product-api.md, "Rating an answer") ---
+
+  @Put('chats/:chatId/messages/:messageId/rating')
+  @ApiOperation({
+    summary: "Rate an agent's answer",
+    description:
+      "Good answer (`up`) or Bad answer (`down`), replacing the caller's rating before. Theirs only: nobody else sees it, and it comes back " +
+      "as `myRating` on the message in GET /v1/chats/{chatId}/messages. Anyone who reads the chat may, view members too; an agent run can't. " +
+      "Only an agent's answer the caller sees.",
+  })
+  @ApiOkResponse({ type: MessageRatingDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: "`value` isn't `up` or `down`, or the message isn't an agent's." })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `An agent run, an answer hidden from the caller, or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'No such chat, or no such message in it.' })
+  rate(
+    @CurrentActor() actor: Actor,
+    @Param('chatId') chatId: string,
+    @Param('messageId') messageId: string,
+    @Body() body: RateMessageDto,
+  ): Promise<MessageRatingDto> {
+    return this.chats.rateMessage(actor, chatId, messageId, body.value);
+  }
+
+  @Delete('chats/:chatId/messages/:messageId/rating')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Take back your rating of an answer', description: 'None given: nothing changes.' })
+  @ApiNoContentResponse()
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `An agent run, or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'No such chat, or no such message in it.' })
+  async unrate(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Param('messageId') messageId: string): Promise<void> {
+    await this.chats.rateMessage(actor, chatId, messageId, null);
   }
 
   // --- sharing (contracts/chat-sharing.md) -------------------------------------------------------

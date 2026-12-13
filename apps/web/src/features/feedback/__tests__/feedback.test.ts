@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { feedbackInput, feedbackVersion } from "../api";
+import { feedbackInput, feedbackVersion, MESSAGE_MAX_CHARS, withAttachment } from "../api";
 import { captureErrors, describe as describeError, NOTE_MAX_CHARS, RecentErrors, scrubbed } from "../console-note";
 import { base64Of, fitSize, isScreenshotType } from "../screenshot";
 
@@ -71,5 +71,19 @@ describe("a screenshot", () => {
     expect(fitSize(5120, 2880)).toEqual({ width: 2560, height: 1440 });
     expect(fitSize(800, 600)).toEqual({ width: 800, height: 600 });
     expect(base64Of(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBe("iVBORw==");
+  });
+});
+
+describe("an answer sent along with a report", () => {
+  it("follows the message under a line naming it, cut to fit the limit", () => {
+    expect(withAttachment("  Wrong date.  ", null)).toBe("Wrong date.");
+    expect(withAttachment("Wrong date.", { label: "The answer", text: "  The cutoff is **December 19**.  " })).toBe(
+      "Wrong date.\n\n--- The answer ---\nThe cutoff is **December 19**.",
+    );
+    const long = withAttachment("Too long.", { label: "The answer", text: "a".repeat(9000) });
+    expect(Array.from(long)).toHaveLength(MESSAGE_MAX_CHARS);
+    expect(long.endsWith("a…")).toBe(true);
+    // No room left after the person's own words: it doesn't go.
+    expect(withAttachment("b".repeat(MESSAGE_MAX_CHARS), { label: "The answer", text: "Hi" })).toBe("b".repeat(MESSAGE_MAX_CHARS));
   });
 });

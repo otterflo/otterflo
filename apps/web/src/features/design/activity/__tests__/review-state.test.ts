@@ -21,6 +21,11 @@ describe("Keep and Rewind for a design", () => {
     { nodeId: "n-manifest", artboard: null, versions: [version(1, person), version(2, agent)], reviewed: null },
   ];
 
+  it("leaves out someone else's agent changes, and has everyone's with no viewer: the marks anyone sees", () => {
+    expect(designReview(files, "u_dana").items).toHaveLength(0);
+    expect(designReview(files).items.map((item) => item.nodeId)).toEqual(["n-new", "n-li", "n-manifest"]);
+  });
+
   it("counts the new and the changed artboards", () => {
     const review = designReview(files, "u_skyler");
     expect(review.created).toBe(1);

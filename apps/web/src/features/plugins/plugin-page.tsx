@@ -38,7 +38,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { timeAgo } from "@/features/chats/format";
 import { startNewChatWith } from "@/features/chats/new-chat-text";
 import { routinesApi, useStoreRoutine } from "@/features/routines/api";
-import { TaskTeamSquare, useTaskTeams } from "@/features/tasks/task-bits";
+import { PageHeader, TaskTeamSquare, useTaskTeams } from "@/features/tasks/task-bits";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { groupRuleChanges, groupTakes, type AbilityGroup, type GroupItem, type GroupKind } from "./abilities";
@@ -55,19 +55,17 @@ import type { LatelyItem, PluginLately, Rule } from "./types";
  * starter routines of its triggers. Browse pages fill the width.
  */
 
-/** The 38px bar: Plugins › the plugin, and its menu at the right. */
+/** Share the pane header and desktop drag region with tasks and mounted databases. */
 export function PluginTopBar({ tile, name, actions }: { tile: ReactNode; name: string; actions?: ReactNode }) {
   return (
-    <div className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-border pr-2 pl-4">
-      <Link {...at.plugins()} search={{}} className="truncate text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
+    <PageHeader actions={actions}>
+      <Link {...at.plugins()} search={{}} className="shrink-0 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
         Plugins
       </Link>
       <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       {tile}
-      <span className="truncate text-xs font-medium text-foreground">{name}</span>
-      <span className="flex-1" />
-      {actions}
-    </div>
+      <span className="truncate text-sm font-medium text-foreground" aria-current="page">{name}</span>
+    </PageHeader>
   );
 }
 
@@ -75,6 +73,17 @@ export interface PluginFact {
   key: string;
   icon: IconSvgElement;
   text: string;
+}
+
+/** Keep connection details aligned in the same pane at every width. */
+export function PluginBody({ children }: { children: ReactNode }) {
+  return (
+    <div className="@container min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-8 px-4 pt-6 pb-16 @lg:px-8 @3xl:gap-10 @3xl:px-12 @3xl:pt-10">
+        {children}
+      </div>
+    </div>
+  );
 }
 
 /** The header: the tile, the name and its status, the facts in a line, and Use in a chat (⌘↵). */
@@ -94,18 +103,18 @@ export function PluginHeader({
 }) {
   const navigate = useNavigate();
   return (
-    <header className="flex shrink-0 items-center gap-3.5">
+    <header className="flex shrink-0 flex-wrap items-center gap-4">
       {tile}
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <h1 className="min-w-0 truncate text-lg font-semibold tracking-[-0.01em]">{name}</h1>
+      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 title={name} className="min-w-0 truncate text-lg font-semibold tracking-[-0.03em] @lg:text-[26px] @lg:leading-8">{name}</h1>
           {status}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1.5">
           {facts.map((fact) => (
             <span key={fact.key} className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <HugeiconsIcon icon={fact.icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-              <span className="truncate">{fact.text}</span>
+              <span title={fact.text} className="truncate">{fact.text}</span>
             </span>
           ))}
         </div>
@@ -180,7 +189,7 @@ export function AbilityColumns({
   onChange: (changes: Array<{ id: string; rule: Rule }>) => void;
 }) {
   return (
-    <section aria-label="What it can do" className="grid min-w-0 grid-cols-1 gap-3 @4xl:grid-cols-3">
+    <section aria-label="What it can do" className="grid min-w-0 grid-cols-1 gap-6 @4xl:grid-cols-3">
       {columns.map((column) => (
         <AbilityColumnCard key={column.kind} column={column} canManage={canManage} busy={busy} onChange={onChange} />
       ))}
@@ -195,12 +204,10 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
   const rows = open ? column.rows : column.rows.slice(0, MAX_ROWS);
   const more = column.rows.length - rows.length;
   return (
-    <section aria-label={kind.title} className="flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-border bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-sidebar pr-2.5 pl-3">
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-[6px] border border-border bg-background">
-          <HugeiconsIcon icon={kind.icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-foreground" />
-        </span>
-        <h2 className="text-sm font-semibold text-foreground">{kind.title}</h2>
+    <section aria-label={kind.title} className="flex min-w-0 flex-col">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border py-2">
+        <HugeiconsIcon icon={kind.icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <h2 className="text-md font-semibold tracking-[-0.015em]">{kind.title}</h2>
         <span className="text-xs text-muted-foreground tabular-nums">{column.rows.length}</span>
         <span className="flex-1" />
         {column.aside ??
@@ -220,13 +227,13 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
           ) : null)}
       </div>
       {column.rows.length === 0 ? (
-        <p className="px-3 py-3 text-xs text-muted-foreground">{column.empty}</p>
+        <p className="py-3 text-sm text-muted-foreground">{column.empty}</p>
       ) : (
         <ul className="flex flex-col">
           {rows.map((row) => {
             const exception = row.item && group?.rule && row.item.rule !== group.rule ? row.item : null;
             return (
-              <li key={row.key} className="group/row flex h-8.5 shrink-0 items-center gap-2.5 border-b border-border px-3 last:border-b-0" title={row.hint ?? undefined}>
+              <li key={row.key} className="group/row flex h-10 shrink-0 items-center gap-2.5 border-b border-border last:border-b-0" title={row.hint ?? row.label}>
                 <HugeiconsIcon icon={row.icon} strokeWidth={1.6} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{row.label}</span>
                 {exception ? (
@@ -258,7 +265,7 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
             );
           })}
           {more > 0 ? (
-            <li className="flex h-8.5 shrink-0 items-center px-3">
+            <li className="flex h-10 shrink-0 items-center">
               <button type="button" onClick={() => setOpen(true)} className="text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
                 {more} more
               </button>
@@ -266,7 +273,7 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
           ) : null}
         </ul>
       )}
-      {column.note ? <p className="border-t border-border bg-sidebar px-3 py-2 text-xs text-muted-foreground">{column.note}</p> : null}
+      {column.note ? <p className="border-t border-border py-2 text-xs text-muted-foreground">{column.note}</p> : null}
     </section>
   );
 }
@@ -374,20 +381,20 @@ function ItemState({ item, tone }: { item: LatelyItem; tone: LatelyTone }) {
 export function LatelyRow({ item, viewerId }: { item: LatelyItem; viewerId: string }) {
   const outcome = latelyOutcome(item, viewerId);
   return (
-    <li className="flex h-11.5 shrink-0 items-center gap-3 border-b border-border px-3.5 last:border-b-0">
-      <span className="flex w-5.5 shrink-0 justify-center">
+    <li className="grid shrink-0 grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border py-3 last:border-b-0 @xl/lately:grid-cols-[22px_minmax(0,1fr)_10rem_4rem]">
+      <span className="flex justify-center">
         <ItemState item={item} tone={outcome.tone} />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm text-foreground">{item.summary}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span title={item.summary} className="truncate text-sm text-foreground">{item.summary}</span>
         <span className="truncate text-xs text-muted-foreground">{latelyPlace(item, viewerId)}</span>
       </span>
-      <span className="flex w-40 shrink-0">
+      <span className="col-start-2 row-start-2 flex min-w-0 @xl/lately:col-start-3 @xl/lately:row-start-1">
         <span className={cn("flex h-5.5 max-w-full items-center rounded-[6px] text-xs font-medium", outcome.tone === "working" ? "" : "px-2", OUTCOME_CHIP[outcome.tone])}>
           <span className="truncate">{outcome.text}</span>
         </span>
       </span>
-      <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{item.live ? "now" : timeAgo(item.at)}</span>
+      <span className="col-start-3 row-start-1 text-right text-xs text-muted-foreground @xl/lately:col-start-4">{item.live ? "now" : timeAgo(item.at)}</span>
     </li>
   );
 }
@@ -398,9 +405,9 @@ export function LatelyList({ workspaceId, pluginId, viewerId, empty }: { workspa
   const summary: PluginLately | undefined = activity.data?.pages[0]?.plugins[0];
   const items = useMemo(() => activity.data?.pages.flatMap((page) => page.items) ?? [], [activity.data]);
   return (
-    <section aria-label="Lately" className="flex min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-[10px] border border-border bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-sidebar px-3.5">
-        <h2 className="text-sm font-semibold text-foreground">Lately</h2>
+    <section aria-label="Lately" className="@container/lately flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-3 border-b border-border py-2">
+        <h2 className="text-md font-semibold tracking-[-0.015em]">Lately</h2>
         {summary ? <WeekBars days={summary.days} label={`${summary.total} this week`} /> : null}
       </div>
       {activity.isPending ? (
@@ -462,14 +469,14 @@ export function StartRoutine({ starters, teamIds, accountId }: { starters: Start
   if (!starters.length) return null;
   return (
     <section aria-label="Start a routine" className="flex w-full min-w-0 flex-col overflow-hidden rounded-[10px] border border-border bg-background @4xl:w-86 @4xl:shrink-0">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-sidebar pr-2 pl-3.5">
-        <h2 className="text-sm font-semibold text-foreground">Start a routine</h2>
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border bg-sidebar py-2 pr-2 pl-3.5">
+        <h2 className="text-md font-semibold tracking-[-0.015em]">Start a routine</h2>
         <span className="flex-1" />
         {choices.length ? (
           <Select value={teamId ?? undefined} onValueChange={(value) => setPicked(String(value))}>
-            <SelectTrigger size="sm" aria-label="Which teamspace's routines" className="h-6 max-w-40 gap-1.5 text-xs">
+            <SelectTrigger size="sm" aria-label="Which team folder’s routines" className="h-6 max-w-40 gap-1.5 text-xs">
               <TaskTeamSquare team={team} size={14} />
-              <SelectValue>{team ? `${team.name}/routines` : "Pick a teamspace"}</SelectValue>
+              <SelectValue>{team ? `${team.name}/routines` : "Pick a team folder"}</SelectValue>
             </SelectTrigger>
             <SelectContent align="end">
               {choices.map((choice) => (

@@ -82,10 +82,8 @@ export function useOpenItem(): ItemOpener {
           void navigate({
             ...next.to,
             search: stays
-              ? (previous: Record<string, unknown>) => ({ ...previous, ...(next.chat ? { chat: next.chat } : {}) })
-              : next.chat
-                ? { chat: next.chat }
-                : {},
+              ? (previous: Record<string, unknown>) => ({ ...previous, ...next.search, ...(next.chat ? { chat: next.chat } : {}) })
+              : { ...next.search, ...(next.chat ? { chat: next.chat } : {}) },
           });
         }
       }

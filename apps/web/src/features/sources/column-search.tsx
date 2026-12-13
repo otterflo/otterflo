@@ -1,7 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { GridTableIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { columnSearchQuery, type FoundColumn, type RulesColumn, type Source, type SourceRules } from "./api";
@@ -9,6 +8,7 @@ import { queryErrorText } from "./errors";
 import { groupByTable, tableLabel } from "./recommended";
 import { columnKey, findColumn, setLevel, setMask, withDraft, type RulesDraft } from "./rules";
 import { AudienceSquares, CELL, DEFAULT_CELL, LevelControl, MaskMenu, NoRuleChip } from "./rule-controls";
+import { RelationIcon } from "./source-bits";
 
 /** The most columns a search lists; an Inbox item's columns come whole, up to the API's 500. */
 const SEARCH_LIMIT = 200;
@@ -100,7 +100,7 @@ function FoundGrid({
   setDraft: (update: (previous: RulesDraft) => RulesDraft) => void;
   teams: readonly Team[];
 }) {
-  const groups = groupByTable(columns);
+  const groups = groupByTable(columns, rules.tables);
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
       <div role="table" aria-label="Found columns" className="flex min-w-max flex-col">
@@ -122,7 +122,7 @@ function FoundGrid({
         {groups.map((group) => (
           <div key={`${group.schema}.${group.table}`} role="rowgroup" className="flex flex-col">
             <div role="row" className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-muted/40 pl-3">
-              <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+              <RelationIcon kind={group.kind} size={14} />
               <span role="rowheader" className="text-xs font-medium">
                 {tableLabel(group.schema, group.table)}
               </span>

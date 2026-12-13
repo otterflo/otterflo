@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
 import { TreeRow } from "@otterflo/ui/components/tree";
 import type { Chat } from "@/lib/api/types";
 import { ChatRow } from "../chat-row";
@@ -25,6 +26,19 @@ describe("the side panel's rows end their meta at one right edge", () => {
     );
     expect(endPadding(chatRow)).toEqual(endPadding(treeRow));
     expect(endPadding(treeRow)).toEqual(["pr-1.5"]);
+  });
+
+  it("keeps the file, chat and loading rows aligned, with more room on touchscreens", () => {
+    const rows = [
+      createElement(TreeRow, { icon: "◆" }, "Roadmap"),
+      createElement(ChatRow, { chat, selected: true, onOpen: () => {} }),
+      createElement(SidebarMenuSkeleton, { showIcon: true }),
+    ];
+    for (const row of rows) {
+      const html = renderToStaticMarkup(row);
+      expect(html).toContain("h-[26px]");
+      expect(html).toContain("pointer-coarse:h-11");
+    }
   });
 
   it("puts nothing after the trailing meta: no empty slot", () => {

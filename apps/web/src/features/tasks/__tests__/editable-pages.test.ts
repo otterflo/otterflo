@@ -24,7 +24,8 @@ vi.mock("@/features/files/editor/file-page", () => ({
     return createElement(
       "section",
       { "data-file-page": props.nodeId ?? "none" },
-      props.bar?.(createElement("span", { "data-file-controls": "" })),
+      // The page's action sits among the file's controls (FileBarControls' action slot).
+      props.bar?.(createElement("span", { "data-file-controls": "" }, props.action)),
       props.taskPage?.below,
     );
   },
@@ -63,6 +64,8 @@ vi.mock("@/features/swarms/stop-confirm", () => ({ useTaskStopConfirm: () => ({ 
 
 const { TaskPage } = await import("../task-page");
 const { ProjectPage } = await import("../project-page");
+const { ProjectRows } = await import("../team-projects-page");
+const { ListView } = await import("../list-view");
 const { projectsQuery, taskQuery, tasksQuery } = await import("../queries");
 
 const WS = "ws-acme";
@@ -126,10 +129,10 @@ tree.state = loadTree(
   ]),
 );
 
-function render(page: () => ReactNode): string {
+function render(page: () => ReactNode, project = SPRING): string {
   const client = new QueryClient();
   client.setQueryData(taskQuery(WS, "MKT-12").queryKey, TASK);
-  client.setQueryData(projectsQuery(WS).queryKey, [SPRING]);
+  client.setQueryData(projectsQuery(WS).queryKey, [project]);
   client.setQueryData(tasksQuery(WS, { projectId: SPRING.id }).queryKey, [SUMMARY]);
   return renderToStaticMarkup(
     createElement(
@@ -152,10 +155,15 @@ describe("a task's page in Tasks", () => {
     expect(seen.filePages).toHaveLength(1);
     const [file] = seen.filePages;
     expect(file).toMatchObject({ nodeId: "task-node", scoped: false });
-    // The header: the breadcrumb, the file's controls (icon, save state, Markdown) and the agent.
+    // The header: the breadcrumb, then the file's controls (presence, Saved, Task | Markdown) with the agent as their one action.
     const order = ["MKT-12", "data-file-controls", "Start with an agent"].map((piece) => html.indexOf(piece));
     expect(order.every((position) => position >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The task's own ··· items come first in the file's ···, whose Copy link copies the task's page.
+    expect(file?.menu?.extra?.map((group) => group.map((entry) => entry.label))).toEqual([["Open the task file"]]);
+    vi.stubGlobal("window", { location: { origin: "https://otterflo.acme.example" } });
+    expect(file?.menu?.linkOf?.()).toMatch(/^https:\/\/otterflo\.acme\.example\/.*\/tasks\/MKT-12/);
+    vi.unstubAllGlobals();
     // No description view of its own: the file's page edits it.
     expect(html).not.toContain("Add a description");
     expect(html).not.toContain("Three emails to the waitlist.");
@@ -181,8 +189,9 @@ describe("a project's page in Tasks", () => {
     expect(name).toContain('value="Spring launch"');
     expect(name).not.toContain("readOnly");
     expect(html).toContain("Add icon");
+    expect(html).toContain('data-kind="project"');
     expect(seen.filePages).toHaveLength(1);
-    expect(seen.filePages[0]).toMatchObject({ nodeId: "project-md", iconButton: false });
+    expect(seen.filePages[0]).toMatchObject({ nodeId: "project-md" });
     // The tabs are the file's bar: its controls sit beside them.
     expect(html.indexOf("data-file-controls")).toBeGreaterThan(html.indexOf("Overview"));
     expect(html).not.toContain("Edit project.md");
@@ -196,5 +205,80 @@ describe("a project's page in Tasks", () => {
     expect(seen.filePages[0]?.nodeId).toBe("task-node");
     expect(seen.filePages[0]?.bar).toBeUndefined();
     expect(html).toContain('data-file-page="task-node"');
+  });
+
+  it("shares a chosen project mark across its header, project.md and the project list, keeping nested task status", () => {
+    seen.params = { project: "spring-launch-a7f1de22d0d742a9be61be99df2d31a4" };
+    seen.search = { tab: "files" };
+    const project = { ...SPRING, icon: "icon:of-frontend:blue" };
+    const html = render(ProjectPage, project);
+    expect(html.match(/data-name="frontend"/g)).toHaveLength(2);
+    expect(html).toContain('data-status="todo"');
+    expect(html).not.toContain('data-kind="project"');
+    const list = render(() => createElement(ProjectRows, { projects: [project, { ...SPRING, id: "second" }] }));
+    expect(list).toContain('data-name="frontend"');
+    expect(list).toContain('data-kind="project"');
+  });
+
+  it.each(["team", "folder"] as const)("keeps the task status and separate project mark in the %s lane", (lane) => {
+    const projects = new Map([[SPRING.id, { ...SPRING, icon: "icon:of-rocket:red" }]]);
+    const html = render(() => createElement(ListView, { projects, lane, tasks: [{ ...SUMMARY, icon: "🦦" }] }));
+    expect(html).toContain('data-status="todo"');
+    expect(html).toContain("🦦");
+    expect(html).toContain('data-name="rocket"');
+  });
+});
+
+describe("First Light in live task and project views", () => {
+  it("gives disclosure and quick create separate buttons, and leaves completed tasks folded", () => {
+    const tasks: TaskSummary[] = [
+      { ...SUMMARY, labels: ["Launch"] },
+      { ...SUMMARY, id: "MKT-13", nodeId: "other-node", title: "Already done", status: "done" },
+    ];
+    const html = render(() => createElement(ListView, { tasks, projects: new Map(), onAdd: () => undefined }));
+    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*>.*?Todo.*?<\/button>/);
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>.*?Done.*?<\/button>/);
+    expect(html).toContain('aria-label="New task in Todo"');
+    expect(html).toContain('aria-label="New task in Done"');
+    expect(html).toContain('data-priority="high"');
+    expect(html).toContain("Launch");
+    expect(html).not.toContain("Already done");
+  });
+
+  it("keeps file recovery, priority and assignee in a row whose status was lost", () => {
+    const broken: TaskSummary = {
+      ...SUMMARY,
+      status: null,
+      assignee: { type: "user", id: "alex", name: "Alex Morgan" },
+    };
+    const html = render(() => createElement(ListView, { tasks: [broken], projects: new Map() }));
+    expect(html).toContain("Needs fixing");
+    expect(html).toContain("No status");
+    expect(html).toContain("Draft launch emails");
+    expect(html).toContain('aria-label="Alex Morgan"');
+    expect(html).toContain('data-priority="high"');
+  });
+
+  it("displays the project's actual status and progress beside one icon trigger", () => {
+    seen.params = { project: "spring-launch-a7f1de22d0d742a9be61be99df2d31a4" };
+    const html = render(ProjectPage, {
+      ...SPRING,
+      status: "paused",
+      lead: { type: "user", id: "alex", name: "Alex Morgan" },
+      targetDate: "2027-03-10",
+    });
+    expect(html).toContain('aria-label="Lead: Alex Morgan"');
+    expect(html).toContain('aria-label="Target Mar 10');
+    expect(html).toContain("Paused");
+    expect(html).toContain('aria-valuetext="1 of 3 done"');
+    expect(html.match(/aria-label="Add icon"/g)).toHaveLength(1);
+    expect(html).not.toContain(">Add icon<");
+  });
+
+  it("does not show an invalid progress range on an empty project", () => {
+    seen.params = { project: "spring-launch-a7f1de22d0d742a9be61be99df2d31a4" };
+    const html = render(ProjectPage, { ...SPRING, progress: { done: 0, total: 0 } });
+    expect(html).toContain("No tasks yet");
+    expect(html).not.toContain('role="progressbar"');
   });
 });

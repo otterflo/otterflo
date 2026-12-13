@@ -43,7 +43,7 @@ export function ShareItemDialog({ node, open, onOpenChange }: { node: { id: stri
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Share {node?.name}</DialogTitle>
-          <DialogDescription>Only the people here can open it. Moving it into a teamspace stops sharing it.</DialogDescription>
+          <DialogDescription>Only the people here can open it. Moving it into a team folder stops sharing it.</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2">
           <Select value={adding} onValueChange={(value) => setAdding(String(value ?? ""))}>

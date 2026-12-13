@@ -8,7 +8,7 @@ export interface PageContextValue {
   /** Its path in the tree, such as `/Marketing/launch-plan.md`, for relative links and images. */
   filePath: string;
   editable: boolean;
-  /** Shows the raw Markdown (the "Markdown" switch). */
+  /** Shows the raw Markdown (Markdown in the bar's Page | Markdown switch). */
   openSource: () => void;
   /** Saves the page's unsaved words now, before something else writes the file (a memory's Forget). */
   saveNow?: () => void;

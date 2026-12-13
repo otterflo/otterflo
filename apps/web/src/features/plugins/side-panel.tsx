@@ -5,24 +5,16 @@ import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
 import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
 import { Tree, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
+import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
 import {
   Alert02Icon,
   ArrowReloadHorizontalIcon,
-  ChartLineData01Icon,
-  CodeIcon,
   DashboardSquare01Icon,
-  Database01Icon,
   Home01Icon,
   HugeiconsIcon,
-  Mail01Icon,
-  Megaphone01Icon,
-  PuzzleIcon,
   Settings02Icon,
-  ShoppingBag01Icon,
   SquareLock02Icon,
-  UserGroupIcon,
   UserIcon,
-  type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { pendingApprovalsQuery } from "@/lib/api/queries";
@@ -44,18 +36,6 @@ import { categoryCounts, pluginTarget } from "./home";
 import { pluginOwners, teamPluginRows } from "./panel-groups";
 import { ProviderTile } from "./provider-tile";
 import type { Plugin, PluginGroup } from "./types";
-
-/** Each group's icon on Browse's rows. */
-export const GROUP_ICONS: Record<PluginGroup, IconSvgElement> = {
-  email: Mail01Icon,
-  dev_and_chat: CodeIcon,
-  social: UserGroupIcon,
-  ads: Megaphone01Icon,
-  analytics: ChartLineData01Icon,
-  commerce: ShoppingBag01Icon,
-  files_and_data: Database01Icon,
-  more: PuzzleIcon,
-};
 
 /** How many changes through each account wait for the person: their pending write cards. */
 function useWaitingByAccount(workspaceId: string): ReadonlyMap<string, number> {
@@ -150,7 +130,7 @@ function TeamspacesRows() {
       key: `plugin:${row.key}`,
       label: row.providerName,
       title: row.handle ? `${row.providerName} · ${row.handle}` : row.providerName,
-      icon: <ProviderTile provider={row.provider} name={row.providerName} size={16} />,
+      icon: <ProviderTile provider={row.provider} name={row.providerName} group={row.group} size={16} />,
       muted: !row.available,
       meta: <span className="shrink-0 pl-2 text-xs text-muted-foreground group-aria-selected/tree-row:text-selected-foreground">{row.mode === "shared" ? "Shared" : "Each person"}</span>,
       selected: Boolean(row.accountId && here.openId === row.accountId),
@@ -166,7 +146,7 @@ function TeamspacesRows() {
   });
   const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes.map((node) => `${node.key}${node.muted ? "-" : "+"}`).join(",")]);
   const [open, toggle] = usePanelOpen("plugins", workspace.id, defaults);
-  return <PanelTree label="Teamspaces" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
+  return <PanelTree label="Team Folders" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
 }
 
 /**
@@ -259,15 +239,15 @@ function BrowseRows() {
   const catalog = useQuery(catalogQuery(workspace.id));
   const here = usePluginsHere();
   const counts = categoryCounts(catalog.data?.entries ?? []);
-  const row = (category: PluginGroup | "all", label: string, icon: IconSvgElement, count: number): PanelNode => ({
+  const row = (category: PluginGroup | "all", label: string, count: number): PanelNode => ({
     key: category,
     label,
-    icon: <HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden />,
+    icon: category === "all" ? <HugeiconsIcon icon={DashboardSquare01Icon} strokeWidth={1.5} aria-hidden /> : <WorkspaceIcon kind={category} />,
     meta: <MetaCount value={count} />,
     selected: here.rest === "/plugins" && here.search.category === category,
     onOpen: () => void navigate({ ...at.plugins(), search: { category } }),
   });
-  const nodes = [row("all", "All", DashboardSquare01Icon, counts.all), ...counts.groups.map((group) => row(group.id, group.title, GROUP_ICONS[group.id], group.count))];
+  const nodes = [row("all", "All", counts.all), ...counts.groups.map((group) => row(group.id, group.title, group.count))];
   const [open, toggle] = usePanelOpen("plugins-browse", workspace.id, NONE);
   return <PanelTree label="Browse" nodes={nodes} open={open} onToggle={toggle} loading={catalog.isPending} />;
 }
@@ -275,7 +255,7 @@ function BrowseRows() {
 const NONE: readonly string[] = [];
 
 const PLUGINS_SECTIONS: readonly SidePanelSection[] = [
-  { id: "teamspaces", label: "Teamspaces", Body: TeamspacesRows },
+  { id: "teamspaces", label: "Team Folders", Body: TeamspacesRows },
   { id: "workspace", label: "Workspace", Body: () => <ConnectedRows owner="workspace" /> },
   {
     id: "yours",
@@ -317,13 +297,13 @@ function PluginRow({ plugin, viewerId, selected, focusable, live, waiting }: { p
       depth={0}
       selected={selected}
       tabIndex={focusable ? 0 : -1}
-      icon={<ProviderTile provider={plugin.provider} name={plugin.providerName} size={16} />}
+      icon={<ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} connectedDatabase={plugin.kind === "database"} size={16} />}
       trailing={trailing}
       title={note ? `${rowTitle(plugin)} · ${note.text}` : rowTitle(plugin)}
       className={cn(!openable && "text-muted-foreground")}
       render={openable ? <Link {...pluginTarget(plugin)} search={{}} /> : undefined}
     >
-      {plugin.kind === "database" ? plugin.name : rowTitle(plugin)}
+      {rowTitle(plugin)}
     </TreeRow>
   );
 }

@@ -16,6 +16,11 @@ export interface ReviewFile {
   path: string;
   /** The agent's newest version: what Keep marks reviewed. */
   version: number;
+  /**
+   * The newest version the person reviewed (kept, or the one Rewind restored), when known: the
+   * agent's changes are the versions after it (features/files/review.ts, pendingAgentChanges).
+   */
+  reviewed?: number | null;
   agent: AgentRef;
   /** The run that made it, or null for changes from before runs were recorded. */
   runId: string | null;
@@ -57,6 +62,7 @@ export function reviewFiles(tree: TreeState, viewerId: string, reviewed: (nodeId
       name: node.name,
       path: pathOf(tree, node.id) ?? node.path,
       version,
+      reviewed: kept,
       agent: by.agent,
       runId: by.runId ?? null,
       device: by.device ?? null,

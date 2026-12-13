@@ -10,7 +10,7 @@ import { GITHUB_CHANGE_TOOLS, GITHUB_READ_TOOLS, groupOf, toolItems } from "./ab
 import { BackToPlugins, PluginColumn, PluginPageSkeleton } from "./account-page";
 import { pluginsQuery } from "./api";
 import { StatusWord } from "./plugin-bits";
-import { AbilityColumns, LatelyList, PluginHeader, PluginTopBar, StartRoutine, type AbilityColumn, type PluginFact } from "./plugin-page";
+import { AbilityColumns, LatelyList, PluginBody, PluginHeader, PluginTopBar, StartRoutine, type AbilityColumn, type PluginFact } from "./plugin-page";
 import { ProviderTile } from "./provider-tile";
 import { startersFor } from "./starters";
 import type { GithubDetail } from "./types";
@@ -61,37 +61,35 @@ export function GithubPluginPage() {
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <PluginTopBar tile={<ProviderTile provider="github" name="GitHub" size={16} />} name={github.name} />
-      <div className="@container min-h-0 flex-1 overflow-y-auto">
-        <div className="flex min-w-0 flex-col gap-5 px-6 pt-5 pb-16">
-          <PluginHeader
-            tile={<ProviderTile provider="github" name="GitHub" size={44} />}
-            name={github.name}
-            status={github.status === "suspended" ? <StatusWord tone="warning">Suspended on GitHub</StatusWord> : <StatusWord tone="success">Connected</StatusWord>}
-            facts={facts}
-            useInChat={github.status === "connected" ? `Use GitHub (${github.name}) to ` : null}
-          />
-          <AbilityColumns
-            columns={columns}
-            canManage={manage}
-            busy={setRules.isPending}
-            onChange={(next) => {
-              if (!next.length) return;
-              setRules.mutate(
-                next.map((change) => ({ tool: change.id, rule: change.rule })),
-                { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
-              );
-            }}
-          />
-          <div className="flex min-w-0 flex-col items-stretch gap-3 @4xl:flex-row @4xl:items-start">
-            <LatelyList workspaceId={workspace.id} pluginId={github.id} viewerId={me.user.id} empty="No agent has pushed to GitHub yet." />
-            <StartRoutine starters={startersFor({ kind: "github" })} teamIds={null} />
-          </div>
-          <section aria-label="Repos" className="flex min-w-0 flex-col gap-2">
-            <h2 className="pl-0.5 text-sm font-semibold text-foreground">Repos</h2>
-            <GithubSection />
-          </section>
+      <PluginBody>
+        <PluginHeader
+          tile={<ProviderTile provider="github" name="GitHub" size={36} />}
+          name={github.name}
+          status={github.status === "suspended" ? <StatusWord tone="warning">Suspended on GitHub</StatusWord> : <StatusWord tone="success">Connected</StatusWord>}
+          facts={facts}
+          useInChat={github.status === "connected" ? `Use GitHub (${github.name}) to ` : null}
+        />
+        <AbilityColumns
+          columns={columns}
+          canManage={manage}
+          busy={setRules.isPending}
+          onChange={(next) => {
+            if (!next.length) return;
+            setRules.mutate(
+              next.map((change) => ({ tool: change.id, rule: change.rule })),
+              { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
+            );
+          }}
+        />
+        <div className="flex min-w-0 flex-col items-stretch gap-6 @4xl:flex-row @4xl:items-start">
+          <LatelyList workspaceId={workspace.id} pluginId={github.id} viewerId={me.user.id} empty="No agent has pushed to GitHub yet." />
+          <StartRoutine starters={startersFor({ kind: "github" })} teamIds={null} />
         </div>
-      </div>
+        <section aria-label="Repos" className="flex min-w-0 flex-col gap-2">
+          <h2 className="text-md font-semibold tracking-[-0.015em] text-foreground">Repos</h2>
+          <GithubSection />
+        </section>
+      </PluginBody>
     </ShortcutScope>
   );
 }
