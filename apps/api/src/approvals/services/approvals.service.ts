@@ -7,6 +7,7 @@ import { type AppError, conflict, forbidden, invalid, notFound, unavailable } fr
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
+import { ALWAYS_ALLOW_IN_ASK, ALWAYS_ALLOW_IN_ASK_REASON } from '../../runs/lib/permission-mode.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
@@ -173,6 +174,9 @@ export class ApprovalsService {
       if (!this.decisionHooks.decide) throw unavailable("Decision cards can't be answered on this server.");
       return this.decisionHooks.decide(actor, approval, input);
     }
+    // A run in Ask asks before each change for the whole run: its cards take Allow once or Deny, never Always allow,
+    // which would let a tool skip its cards (contracts/agent-runs.md, "Ask"). Clients don't offer it; this refuses one that sends it.
+    if (input.decision === 'always_allow' && approval.run?.permissionMode === 'ask') throw invalid(ALWAYS_ALLOW_IN_ASK, ALWAYS_ALLOW_IN_ASK_REASON);
     // A start that asks whatever its rule says (a private chat's, a plan helper's) is allowed once at a time (contracts/agent-swarms.md, "Approvals").
     if (input.decision === 'always_allow' && isForcedStartCard(approval)) input = { ...input, decision: 'allow_once' };
     // A plan card (contracts/agent-runs.md, "Plan first"): Approve plan is once (no rule is saved), Change plan

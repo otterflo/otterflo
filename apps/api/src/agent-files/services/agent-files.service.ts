@@ -149,6 +149,8 @@ export class AgentFilesService implements OnModuleInit {
       const folder = run.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
       if (run.kind === 'task' && !folder) return NOTHING;
       const taskFolder = folder ? { path: folder.path, rootId: folder.rootId } : null;
+      // A chat's focus: its team's instructions and memories, and a project's own, as a task run there gets them (contracts/agent-runs.md, "A chat's focus").
+      const focus = run.kind === 'chat' ? await this.runs.focusOf(run) : null;
       const [narrowing, rules, generation] = await Promise.all([
         this.runStorage.narrowingFor(run, taskFolder ?? undefined),
         // A run that plans first is told the rules it works by once its plan is approved: these files are written
@@ -156,7 +158,7 @@ export class AgentFilesService implements OnModuleInit {
         this.runs.rulesOnceApproved(run),
         this.notifier.generation(run.workspaceId, run.startedBy),
       ]);
-      const gathered = await this.facts.ofRun(person, { run, folder: taskFolder, narrowing, rules, remote: options.remote });
+      const gathered = await this.facts.ofRun(person, { run, folder: taskFolder, focusRootId: focus?.rootId ?? null, narrowing, rules, remote: options.remote });
       const [instructions, map, memories] = await Promise.all([
         this.layers.for({ workspaceId: run.workspaceId, userId: run.startedBy, teams: gathered.instructionTeams }).catch((error: unknown): InstructionSet => {
           this.logger.warn(`Run ${run.id}: its instructions couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
@@ -182,6 +184,7 @@ export class AgentFilesService implements OnModuleInit {
           teams: gathered.instructionTeams,
           shared: !!narrowing?.shared,
           taskFolder,
+          chatProject: focus?.projectIndexId ? { id: focus.projectIndexId } : null,
         }),
       ]);
       const sections = await this.sections.forRun(

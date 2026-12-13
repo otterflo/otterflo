@@ -505,6 +505,8 @@ export class McpController {
           strict: async () => this.runCache.isStrict(actor.apiKey!.workspaceId, run ? (await run()).mode : (actor.connection?.mode ?? DEFAULT_RUN_MODE)),
           // A run that plans first keeps its plugin reads, but its writes wait for its plan (contracts/agent-runs.md, "Plan first").
           planning: async () => (run ? (await run()).planStatus === 'planning' : false),
+          // A run in Ask asks before every write, whatever the account's rules allow (contracts/agent-runs.md, "Ask").
+          askChanges: async () => (run ? (await run()).permissionMode === 'ask' : false),
           held: run
             ? async () => {
                 const record = await run();
@@ -737,6 +739,8 @@ export class McpController {
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
       rules: await this.runCache.rulesFor(planning ? ({ ...run, planStatus: 'approved' } as Run) : run),
       planning,
+      // Ask: every change asks, on any server's tool, by readOnlyHint (contracts/agent-runs.md, "Ask").
+      asks: run.permissionMode === 'ask',
       approvals: this.approvals,
       signal,
       // open_pull_request runs from the run's own task's or chat's branch, and comment_on_pull_request on

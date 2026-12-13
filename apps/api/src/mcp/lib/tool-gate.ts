@@ -4,7 +4,7 @@
 // sessions (OAuth connections and API keys) follow their person's rules the same way: LocalToolGate.
 import type { CallToolResult, InputRequiredResult, RegisteredTool, ServerContext } from '@modelcontextprotocol/server';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { OWN_BRANCH_TOOLS, planLocks, ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
+import { askLocks, OWN_BRANCH_TOOLS, planLocks, ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
 import { PLAN_TOOL, planLockedText } from '../../plans/lib/plan-words.js';
 import type { HeldRun, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import type { CardText } from './approval-text.js';
@@ -104,6 +104,12 @@ export class RunToolGate implements ToolGate {
        * is refused, saying to propose the plan first.
        */
       planning?: boolean;
+      /**
+       * The run is in the Ask permission mode (contracts/agent-runs.md, "Ask"): every tool that changes
+       * something (askLocks) asks, whatever its rule allows, Off still holding. `rules` have it for the
+       * tools the catalog knows; this covers every call by `readOnlyHint`, and the per-call rules.
+       */
+      asks?: boolean;
       approvals: McpApprovalsService;
       /** Aborts when the agent hangs up. */
       signal: AbortSignal;
@@ -136,6 +142,7 @@ export class RunToolGate implements ToolGate {
     if (rule === 'ask' && unset && OWN_BRANCH_TOOLS.has(tool) && (await this.options.ownBranch?.(tool, args).catch(() => false))) rule = 'allowed';
     if (rule === 'off') return offResult(tool);
     if (rule === 'allowed' && special?.alwaysAsk) rule = 'ask';
+    if (rule === 'allowed' && this.options.asks && askLocks(tool, readOnly)) rule = 'ask';
     if (rule === 'allowed') return null;
     // Progress every 15 seconds while it waits, when the client asked for it (contracts/agents-anywhere.md, "Waiting").
     const token = call?.mcpReq._meta?.progressToken;

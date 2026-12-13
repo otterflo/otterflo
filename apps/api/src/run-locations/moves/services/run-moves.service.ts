@@ -5,7 +5,7 @@ import type { DataSource } from 'typeorm';
 import { AgentSettingsService } from '../../../agent-settings/services/agent-settings.service.js';
 import type { Actor } from '../../../auth/lib/actor.js';
 import { AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../../common/lib/errors.js';
-import { PLAN_FIRST_NOT_HERE, planFirstGoesTo } from '../../../plans/lib/plan-words.js';
+import { PLAN_FIRST_NOT_HERE, PLAN_FIRST_NOT_HERE_REASON, planFirstGoesTo } from '../../../plans/lib/plan-words.js';
 import { cleanPushed, cleanUnpushed } from '../../../runs/lib/run-event-data.js';
 import { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
 import { isUuid } from '../../../common/lib/ids.js';
@@ -100,7 +100,7 @@ export class RunMovesService {
     if (target.kind === 'machine' && run.routineId) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
     // A run that plans first, as a start would be (contracts/agent-runs.md, "Plan first"): refused before the old run stops.
     const planFirst = run.planStatus === 'planning';
-    if (planFirst && !planFirstGoesTo(target.kind)) throw invalid(PLAN_FIRST_NOT_HERE);
+    if (planFirst && !planFirstGoesTo(target.kind)) throw invalid(PLAN_FIRST_NOT_HERE, PLAN_FIRST_NOT_HERE_REASON);
     const from = await this.currentPlace(run);
     if (sameWhere(from.location.where, where)) throw invalid(`This run is on ${from.location.name} already.`);
     const asker = await this.orders.askerFor(actor, run.workspaceId);
@@ -137,6 +137,8 @@ export class RunMovesService {
           ...(model ? { model } : {}),
           mode: run.mode,
           ...(planFirst ? { planFirst: true } : {}),
+          // A run in Ask goes on asking (contracts/agent-runs.md, "Ask").
+          ...(run.permissionMode === 'ask' ? { permissionMode: 'ask' as const } : {}),
           budget: carried.budget,
           ...(startWhere ? { where: startWhere } : {}),
         };
@@ -158,6 +160,7 @@ export class RunMovesService {
           budget: carried.budget,
           mode: run.mode,
           planFirst,
+          permissionMode: run.permissionMode,
           chatId: run.chatId,
           messageId: run.messageId,
           where: startWhere ?? null,

@@ -7,7 +7,7 @@ import { MODEL_ID_PATTERN } from '../../model-providers/dto/model-providers.dto.
 import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
 import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
-import { BUDGET_LIMITS, RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
+import { BUDGET_LIMITS, RUN_MODES, type RunMode, SERVER_PERMISSION_MODES, type ServerPermissionMode } from '../../runs/lib/run-types.js';
 import { HelpersSettingsDto, UpdateHelpersSettingsDto } from '../../swarms/dto/helpers-settings.dto.js';
 
 export const UNAVAILABLE_REASONS = ['not_installed', 'unverified', 'no_sandbox'] as const;
@@ -239,6 +239,16 @@ export class AgentSettingsDto {
 
   @ApiProperty({ enum: RUN_MODES, example: 'full_access', description: 'The highest mode a run may start in. Default full_access.' })
   maxRunMode: RunMode;
+
+  @ApiProperty({
+    enum: SERVER_PERMISSION_MODES,
+    isArray: true,
+    example: ['auto', 'ask'],
+    description:
+      'The permission modes runs on this server take (contracts/agent-runs.md, "Ask"): `auto`, the default, sent as no `permissionMode`, and `ask`. ' +
+      'A client offers Ask only when this lists it. They run on every place a run can go.',
+  })
+  permissionModes: ServerPermissionMode[];
 
   @ApiProperty({
     type: ModelRefDto,

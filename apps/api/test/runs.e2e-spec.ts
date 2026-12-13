@@ -134,6 +134,8 @@ describe('agent runs (e2e)', () => {
       defaultEffort: null,
       defaultBudget: { maxCostCents: 500, maxMinutes: 30 },
       maxRunMode: 'full_access',
+      // The permission modes runs take here: Auto (sent as none) and Ask (contracts/agent-runs.md, "Ask").
+      permissionModes: ['auto', 'ask'],
       fastModel: null,
       runBudgetCaps: { member: 500, admin: 5_000, owner: 100_000 },
       // Posts and the session (contracts/agent-runs.md): off until an owner or admin turns it on.
@@ -275,7 +277,8 @@ describe('agent runs (e2e)', () => {
         expiresAt: null,
         // Not a write to an app account (contracts/plugins.md, "Approval cards for writes").
         plugin: null,
-        run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' } },
+        // Its run's permission mode: null without Ask (contracts/agent-runs.md, "Ask").
+        run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' }, permissionMode: null },
         // A local session's card names its agent here instead (contracts/agents-anywhere.md, "Attribution").
         agent: null,
         // Not a card of an agent another run started (contracts/agent-swarms.md, "Approvals").

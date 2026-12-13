@@ -55,6 +55,8 @@ export interface PluginCaller {
   strict?: () => Promise<boolean>;
   /** The run plans first and its plan isn't approved yet: its writes are refused (contracts/agent-runs.md, "Plan first"). */
   planning?: () => Promise<boolean>;
+  /** The run is in Ask: every write asks, whatever the account's rules allow; Off still holds (contracts/agent-runs.md, "Ask"). */
+  askChanges?: () => Promise<boolean>;
   held: (() => Promise<HeldRun>) | null;
   /**
    * A local session (an agent signed in with OAuth, or a key's client, outside any run): its
@@ -540,7 +542,9 @@ export class PluginCallsService implements OnModuleInit {
     if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.handle));
     const accountRule = this.accounts.ruleOf(account, ability, (await caller.strict?.()) ?? false);
     const toolRule = await caller.toolRule();
-    const rule = stricter(accountRule, toolRule);
+    const ruled = stricter(accountRule, toolRule);
+    // Ask: a write that would run asks first (contracts/agent-runs.md, "Ask").
+    const rule = ruled === 'allowed' && writes && (await caller.askChanges?.()) ? 'ask' : ruled;
     if (rule === 'off') {
       // Kept as an action, so Lately can say "Off · didn't run" (contracts/plugins.md, "Actions"). Nothing reached the account.
       await this.record(ctx, account, api, ability, writes, inputs, 'refused', { approvalId: null, ran: false, errorCode: accountRule === 'off' ? 'off' : 'tool_off' }).catch((error: unknown) =>
