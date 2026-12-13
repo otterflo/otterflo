@@ -24,9 +24,11 @@ describe('the folding budget, one per input (cases/redaction.json, budgets)', ()
   it('keeps a hostile input cheap: keys that fold 18 times over stop at the budget', () => {
     // 2,400 keys of about 4,000 ligatures each, 9.6 MB of JSON: folded whole, 170 million characters.
     const input = Array.from({ length: 12 }, (_, group) => Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`${'\ufdfa'.repeat(3990)}${group}_${i}`, 1])));
-    const started = performance.now();
+    // CPU time of this thread, not the wall clock: on CI the other packages' tests run beside this
+    // one, and waiting for a core isn't work this input caused.
+    const started = cpuMs();
     const output = redactInput(input);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(cpuMs() - started).toBeLessThan(5_000);
     expect(output).toEqual({ note: 'The input was too large to show.', inputTruncated: true });
   });
 });
@@ -48,3 +50,10 @@ describe('what only JavaScript can send', () => {
     expect(namesSecret('path')).toBe(false);
   });
 });
+
+/** This thread's CPU time so far, in milliseconds (the process's where Node can't say). */
+function cpuMs(): number {
+  const usage = (process as { threadCpuUsage?: () => NodeJS.CpuUsage }).threadCpuUsage?.() ?? process.cpuUsage();
+  return (usage.user + usage.system) / 1000;
+}
+

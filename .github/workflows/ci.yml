@@ -71,9 +71,11 @@ jobs:
       - name: Type checks
         run: pnpm turbo run check-types
 
-      # The API's, the web app's, the built-in agent's, the renderer's (faked browser) and @otterflo/design's.
+      # The API's, the web app's, the built-in agent's, the renderer's (faked browser), @otterflo/design's and the
+      # rest. Two packages at a time: on the runner's two cores more only slows each down, and some tests bound
+      # their own time (the router's, the redaction budget's).
       - name: Unit tests
-        run: pnpm turbo run test
+        run: pnpm turbo run test --concurrency=2
 
   rust:
     name: Rust tests
