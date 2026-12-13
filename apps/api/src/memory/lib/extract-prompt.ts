@@ -101,7 +101,7 @@ export interface PromptMessage {
 
 export interface ExtractInput {
   today: string;
-  /** "Jordan Carter · member · teamspaces: General, Fernway". */
+  /** "Jordan Carter · member · team folders: General, Fernway". */
   person: string;
   /** "chat \"Launch timing\" · readers: … · the work was in: Fernway (touched …)". */
   where: string;

@@ -126,7 +126,7 @@ describe("a chat's focus (e2e)", () => {
     const context = await contextOf(runId);
     expect(context.focus).toEqual(project(launch));
     expect(context.instruction).toContain(
-      `This chat is focused on the project Spring launch, in the General teamspace: its folder is ${launch.path}, and its project.md there says what the project is. ` +
+      `This chat is focused on the project Spring launch, in the General team folder: its folder is ${launch.path}, and its project.md there says what the project is. ` +
         'Read it first, work from that folder, and keep what you make for the project there unless your person asks otherwise.',
     );
     // Still a chat run: no task folder, and its reach is its person's.
@@ -148,7 +148,7 @@ describe("a chat's focus (e2e)", () => {
     const context = await contextOf(runId);
     expect(context.focus).toEqual(team(finance));
     expect(context.instruction).toContain(
-      'This chat is focused on the Finance teamspace: its folder is /Finance. Work from that folder, and keep what you make there unless your person asks otherwise.',
+      'This chat is focused on the Finance team folder, /Finance. Work from that folder, and keep what you make there unless your person asks otherwise.',
     );
     await end(runId);
   });

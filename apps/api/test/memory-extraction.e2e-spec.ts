@@ -161,7 +161,7 @@ describe('memory extraction (e2e)', () => {
     expect(call.body.response_format?.type).toBe('json_schema');
     expect(call.prompt).toContain('<msg ref="m1" by="Alex Morgan" role="person"');
     expect(call.prompt).toContain('the work was in: Fernway');
-    expect(call.prompt).toContain('<person>Alex Morgan · owner · teamspaces: General, ');
+    expect(call.prompt).toContain('<person>Alex Morgan · owner · team folders: General, ');
 
     const mine = await personal(alex);
     expect(mine.map((fact) => fact.text)).toEqual(['Alex wants weekly updates as three bullets, no tables.', 'Launch day is December 29, 2026.']);
