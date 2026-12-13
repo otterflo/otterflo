@@ -4,12 +4,17 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { contentSecurityPolicy, productionUrls, withContentSecurityPolicy } from "./src/csp.ts";
+import { kindSandboxPlugin } from "./vite-plugins/kind-sandbox.ts";
 
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
 // @otterflo/design from its source, so the canvas sees a change to it without a build. The API
 // uses its build (packages/design/dist).
 const designSrc = fileURLToPath(new URL("../../packages/design/src/index.ts", import.meta.url));
+// @otterflo/pcb from its source too (circuit boards in Design): its types, layout.json's reader and the schematic.
+const pcbSrc = fileURLToPath(new URL("../../packages/pcb/src", import.meta.url));
+// @otterflo/cad and its subpaths (runtime, starter, samples, wasm-url) from source too, like @otterflo/design.
+const cadSrc = fileURLToPath(new URL("../../packages/cad/src", import.meta.url));
 // What agents' steps are called (packages/agent-registry/step-names.js), plain JavaScript the API reads too.
 const stepNames = fileURLToPath(new URL("../../packages/agent-registry/step-names.js", import.meta.url));
 // Addresses and host names off the public internet (packages/net-policy), plain JavaScript the API and the runner read too.
@@ -56,7 +61,8 @@ export default defineConfig(({ mode, command }) => {
   const hmrClientPort = Number(env.VITE_HMR_CLIENT_PORT) || undefined;
 
   return {
-    plugins: [react(), tailwindcss(), ...(command === "build" ? [contentSecurityPolicyPlugin(env)] : [])],
+    // kindSandboxPlugin: the CAD and PCB sandbox's page and runtime bundles (vite-plugins/kind-sandbox.ts).
+    plugins: [react(), tailwindcss(), kindSandboxPlugin(), ...(command === "build" ? [contentSecurityPolicyPlugin(env)] : [])],
     define: { __OTTERFLO_VERSION__: JSON.stringify(version) },
     resolve: {
       alias: [
@@ -64,6 +70,12 @@ export default defineConfig(({ mode, command }) => {
         // packages/ui imports its own files by package name (components.json aliases).
         { find: /^@otterflo\/ui\/(components|lib|hooks)\//, replacement: `${uiSrc}/$1/` },
         { find: /^@otterflo\/design$/, replacement: designSrc },
+        { find: /^@otterflo\/pcb$/, replacement: `${pcbSrc}/index.ts` },
+        // A query rides along (`@otterflo/pcb/runtime?kind-runtime`, the design sandbox's bundle).
+        { find: /^@otterflo\/pcb\/(runtime|starter)(\?.*)?$/, replacement: `${pcbSrc}/$1.ts$2` },
+        { find: /^@otterflo\/pcb\/schematic$/, replacement: `${pcbSrc}/schematic/index.ts` },
+        { find: /^@otterflo\/cad$/, replacement: `${cadSrc}/index.ts` },
+        { find: /^@otterflo\/cad\/([\w-]+)(\?.*)?$/, replacement: `${cadSrc}/$1.ts$2` },
         { find: /^@otterflo\/agent-registry\/step-names$/, replacement: stepNames },
         { find: /^@otterflo\/net-policy$/, replacement: netPolicy },
       ],

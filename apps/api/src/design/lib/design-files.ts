@@ -21,8 +21,10 @@ import {
   isIndexName,
   isLegacyDesignName,
   isManifestName,
+  kindManifest,
   MANIFEST_FILE,
   makeTemplate,
+  manifestKind,
   MAX_ARTBOARD_BYTES,
   MAX_ARTBOARD_ELEMENTS,
   MAX_ARTBOARDS,
@@ -45,6 +47,7 @@ import {
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
+import { type DesignKindId, kindNextStep, starterFilesFor, starterMediaType } from './kind-starters.js';
 
 /** A problem with a design, with the HTTP status REST answers it with; the MCP tools answer its message. */
 export class DesignError extends Error {
@@ -135,6 +138,19 @@ function split(path: string): { parent: string; name: string } {
   const segments = path.split('/').filter(Boolean);
   const name = segments.pop() ?? '';
   return { parent: `/${segments.join('/')}`, name };
+}
+
+/**
+ * Why the design tools that edit artboards can't work on this design, or null when they can: a
+ * CAD model or a circuit board has no artboards (contracts/design.md, "Kinds"), and a kind this
+ * build doesn't know is left alone.
+ */
+export function kindProblem(path: string, manifest: Pick<DesignManifest, 'kind'>): string | null {
+  const kind = manifestKind(manifest);
+  if (kind === 'ui') return null;
+  if (kind === 'cad') return `${path} is a CAD model, not an HTML design: ${kindNextStep('cad', path)}`;
+  if (kind === 'pcb') return `${path} is a circuit board, not an HTML design: ${kindNextStep('pcb', path)}`;
+  return `${path} is a kind of design this version of Otterflo doesn't know ("${String(manifest.kind)}"): edit its files with write_file.`;
 }
 
 /** A workspace path in canonical form, or a DesignError. */
@@ -668,13 +684,22 @@ export class DesignFiles {
    * missing folders below the team folder, as write_file does; otherwise the folder must exist. A
    * name in use, by a design or by any other folder or file, is 409.
    */
-  async createDesign(input: { folder: string; name: string; template?: string | null; createFolders?: boolean }): Promise<{
+  async createDesign(input: { folder: string; name: string; template?: string | null; kind?: 'ui' | DesignKindId; createFolders?: boolean }): Promise<{
     design: DesignRef;
+    kind: 'ui' | DesignKindId;
     artboards: LoadedArtboard[];
     manifestNode: StorageNode;
-    kit: BrandKitRead;
+    /** The brand kit (null for a CAD model or a circuit board, which don't use one). */
+    kit: BrandKitRead | null;
+    /** A CAD model's or circuit board's starter files, besides design.json. */
+    files: Array<{ name: string; node: StorageNode }>;
   }> {
     const name = designName(input.name);
+    const kind = input.kind ?? 'ui';
+    if (kind !== 'ui' && kind !== 'cad' && kind !== 'pcb') throw new DesignError(400, `No kind "${String(kind)}". Kinds: ui, cad, pcb.`);
+    if (kind !== 'ui' && input.template) {
+      throw new DesignError(400, `Templates are for HTML designs. A ${kind === 'cad' ? 'CAD model' : 'circuit board'} starts from its own files: leave template out.`);
+    }
     if (input.template && !TEMPLATES.some((t) => t.id === input.template)) {
       throw new DesignError(400, `No template "${input.template}". Templates: ${TEMPLATES.map((t) => t.id).join(', ')}.`);
     }
@@ -687,6 +712,8 @@ export class DesignFiles {
       const what = existing.kind === 'file' ? 'a file' : (await isDesignAt(this.storage, existing).catch(() => false)) ? 'a design' : 'a folder';
       throw new DesignError(409, `${existing.path} already exists (${what}). Pick another name.`);
     }
+
+    if (kind !== 'ui') return this.createKindDesign(parent, path, name, kind);
 
     // The kit of where it's made: a `brand` kit in its project or teamspace, else the workspace's own.
     const kitFolder = await this.nearestKit(parent.path);
@@ -720,12 +747,37 @@ export class DesignFiles {
       artboards.push(created.artboard);
       files[artboard.id] = created.fileName;
     }
-    if (!artboards.length) return { design, artboards, manifestNode: first.node, kit };
+    if (!artboards.length) return { design, kind, artboards, manifestNode: first.node, kit, files: [] };
     const manifest: DesignManifest = { ...emptyManifest(), order: artboards.map((a) => a.id), files, ...template };
     const saved = await this.storage
       .saveContent(first.node.id, first.version.version, Buffer.from(serializeManifest(manifest), 'utf8'), JSON_TYPE)
       .catch((error) => explainStorage(error, `${path}/${MANIFEST_FILE}`));
-    return { design, artboards, manifestNode: saved.node, kit };
+    return { design, kind, artboards, manifestNode: saved.node, kit, files: [] };
+  }
+
+  /**
+   * A CAD model or a circuit board (contracts/design.md, "Kinds"): the folder, its design.json
+   * (`{ "kind": "cad", "units": "mm" }`, first, as it marks the folder), then the kind's starter
+   * files. Written as files only: nothing here runs them.
+   */
+  private async createKindDesign(parent: StorageNode, path: string, name: string, kind: DesignKindId) {
+    let node: StorageNode;
+    try {
+      node = await this.storage.createFolder(parent.id, name);
+    } catch (error) {
+      if (isConflict(error)) throw new DesignError(409, `${path} already exists. Pick another name.`);
+      explainStorage(error, path);
+    }
+    const design: DesignRef = { node, path: node.path, name: node.name };
+    const first = await this.storage
+      .createFile(node.id, MANIFEST_FILE, Buffer.from(serializeManifest(kindManifest(kind)), 'utf8'), JSON_TYPE)
+      .catch((error) => explainStorage(error, `${path}/${MANIFEST_FILE}`));
+    const files: Array<{ name: string; node: StorageNode }> = [];
+    for (const [file, text] of starterFilesFor(kind, name)) {
+      const made = await this.storage.createFile(node.id, file, Buffer.from(text, 'utf8'), starterMediaType(file)).catch((error) => explainStorage(error, `${path}/${file}`));
+      files.push({ name: file, node: made.node });
+    }
+    return { design, kind, artboards: [] as LoadedArtboard[], manifestNode: first.node, kit: null, files };
   }
 
   /** The nearest brand kit above `folderPath` (./brand-kit-place.ts), or null for the workspace's own. */

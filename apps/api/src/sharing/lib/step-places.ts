@@ -129,7 +129,7 @@ const designTool = (other: readonly string[], alsoPaths: readonly string[] = [])
  * folder. A unit test keeps their arguments in step with the server's.
  */
 export const PATH_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = {
-  design_create: designTool(['template']),
+  design_create: designTool(['template', 'kind']),
   design_get_info: designTool([]),
   design_get_layers: designTool(['artboard', 'oid', 'depth']),
   design_get_html: designTool(['artboard', 'oid']),

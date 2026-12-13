@@ -2,7 +2,7 @@
 // files named after their artboards, design.json's `files`, and index.html, every artboard side by
 // side. Otterflo does it after every change it makes or hears of (DesignIndexService), at most once
 // every 2 seconds per design. Framework-free.
-import { ARTBOARDS_FOLDER, ASSETS_FOLDER, brandCss, designDisplayName, designIndexHtml, INDEX_FILE, isIndexName, isLegacyDesignName, isManifestName } from '@otterflo/design';
+import { ARTBOARDS_FOLDER, ASSETS_FOLDER, brandCss, designDisplayName, designIndexHtml, INDEX_FILE, isIndexName, isLegacyDesignName, isManifestName, manifestKind } from '@otterflo/design';
 import { readIcon } from '../../item-icons/lib/icon-value.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
@@ -145,6 +145,8 @@ export interface RefreshOptions {
 export async function refreshDesign(files: DesignFiles, ref: string, options: RefreshOptions = {}): Promise<Refreshed> {
   const design = await files.resolve(ref);
   const listing = await files.list(design);
+  // A CAD model or a circuit board has no artboards and no index.html (contracts/design.md, "Kinds"): nothing of Otterflo's to keep.
+  if (manifestKind(listing.manifest) !== 'ui') return { design, renamed: [], manifest: null, index: null, icon: readIcon(listing.manifest?.icon) };
   const artboards = await files.readArtboards(listing, listing.manifest!);
   const named = await files.nameArtboardFiles(listing, artboards, { renamer: options.renamer, renameLegacy: options.renameLegacy });
   const index = await writeIndex(files, listing, await indexPage(files, listing, artboards, options.kitReader));

@@ -14,6 +14,7 @@ export type {
   BrandKit,
   BrandRadius,
   BrandWarning,
+  DesignKindName,
   DesignManifest,
   DesignOp,
   LayerKind,
@@ -76,7 +77,7 @@ export { ALLOWED_PROPERTIES, assetUrl, checkDeclaration, propertyName } from "./
 export { parseArtboard, sanitizeArtboard, type SanitizeOptions } from "./sanitize.js";
 export { serializeArtboard, serializeNode } from "./serialize.js";
 export { applyOps, applyOpsToTree, DesignOpError } from "./ops.js";
-export { emptyManifest, mergeManifest, parseManifest, serializeManifest } from "./manifest.js";
+export { DESIGN_KINDS, emptyManifest, kindManifest, manifestKind, mergeManifest, parseManifest, serializeManifest } from "./manifest.js";
 export { brandCss, type BrandCssOptions, checkBrand, colorsIn, fontStack, normalizeColor, parseTokens, roleColors } from "./brand.js";
 export { kitLogo, makeArtboard, makeTemplate, PRESETS, TEMPLATES } from "./templates.js";
 // Live data as HTML (contracts/design.md, "Live data"), from src/bindings (the renderer's builder's).

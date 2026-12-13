@@ -14,7 +14,7 @@ import { fileTextQuery } from "@/features/files/content";
 import { fileKind } from "@/features/files/file-kinds";
 import { findSkillFile } from "@/features/files/display-name";
 import { designOf, skillOf } from "@/features/files/open-node";
-import { DesignPreview } from "@/features/design/preview/design-preview";
+import { AnyDesignPreview } from "@/features/design/kinds/kind-preview";
 import { splitFrontMatter } from "@/features/tasks/project-files";
 import { taskQuery } from "@/features/tasks/queries";
 import { SourceIcon } from "./answer-panel";
@@ -100,7 +100,7 @@ function Loading() {
 function FileBody({ item }: { item: PreviewItem }) {
   const tree = useTreeState();
   const design = item.nodeId ? designOf(tree, item.nodeId) : null;
-  if (design) return <DesignPreview node={design} embedded />;
+  if (design) return <AnyDesignPreview node={design} embedded />;
   const skill = item.nodeId && tree.nodes.get(item.nodeId)?.kind === "folder" ? skillOf(tree, item.nodeId) : null;
   const page = skill ? findSkillFile(tree, skill.id) : undefined;
   return <TextBody item={page ? { ...item, nodeId: page.id } : item} />;

@@ -12,12 +12,16 @@ export interface CreateDesignInput {
   /** The folder's name, as typed. */
   name: string;
   template?: string;
+  /** A CAD model or a PCB (no template); missing: a design of artboards. */
+  kind?: "ui" | "cad" | "pcb";
 }
 
 export interface CreatedDesign {
   nodeId: string;
   path: string;
+  kind?: "ui" | "cad" | "pcb";
   artboards: unknown[];
+  files?: string[];
 }
 
 export function createDesign(workspaceId: string, input: CreateDesignInput): Promise<CreatedDesign> {

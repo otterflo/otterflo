@@ -6,6 +6,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import type { StorageClient } from "@/lib/storage/client";
 import type { TreeState } from "@/lib/tree/tree-state";
 import { withAssetUrls } from "@/features/design/canvas/artboard-html";
+import { kindRefOf, manifestNodeOf } from "@/features/design/kinds/design-kind";
+import { DesignPicture } from "@/features/design/kinds/preview-picture";
 import { DEFAULT_KIT_PATH, designFiles, kitFiles, orderArtboards } from "@/features/design/model/design-files";
 import { useBlobUrls, type BlobSource } from "@/features/design/model/use-blob-urls";
 import { ArtboardFrame } from "@/features/design/present/artboard-frame";
@@ -18,9 +20,9 @@ import { pageLines, previewKind, sheetCorner } from "./previews";
 
 /*
  * A Jump back in card's preview (W139): a page's first lines on a sheet of paper, a sheet's first
- * cells, an image, a design's first artboard; other files their icon. Each reads the file's newest
- * version through the storage service, as Files does; while it loads, and when it can't, the
- * file's icon stands in.
+ * cells, an image, a design's first artboard (a CAD model's or a circuit board's picture); other
+ * files their icon. Each reads the file's newest version through the storage service, as Files
+ * does; while it loads, and when it can't, the file's icon stands in.
  */
 
 /** The preview's frame: 176 high, the muted gray with its border, rounded like a card. */
@@ -139,26 +141,41 @@ function useBoxSize(): [React.RefObject<HTMLDivElement | null>, { width: number;
   return [ref, size];
 }
 
-/**
- * A design's cover: its first artboard (design.json's order), sanitized as the canvas shows it,
- * with the brand kit's variables and the images it uses, scaled to fit the frame. Fonts are the
- * page's: a glance doesn't load the kit's.
- */
-export function DesignCover({
-  storage,
-  workspaceId,
-  state,
-  folderId,
-  fallback,
-}: {
+interface DesignCoverProps {
   storage: StorageClient;
   workspaceId: string;
   state: TreeState;
   /** The design's folder. */
   folderId: string;
-  /** What shows when the design has no artboard to draw, or it can't be read. */
+  /** What shows when the design has nothing to draw (no artboard, no picture), or it can't be read. */
   fallback: ReactNode;
-}) {
+}
+
+/**
+ * A design's cover, by what its design.json says: a design of artboards shows its first one; a
+ * CAD model or a circuit board (or a kind this build doesn't know) its preview.png
+ * (features/design/kinds/preview-picture.tsx), `fallback` while it has none.
+ */
+export function DesignCover(props: DesignCoverProps) {
+  const { storage, workspaceId, state, folderId, fallback } = props;
+  const manifest = manifestNodeOf(state, folderId);
+  const manifestText = useQuery({
+    ...fileTextQuery(storage, workspaceId, manifest?.id ?? "", manifest?.version ?? null),
+    enabled: Boolean(manifest),
+    retry: false,
+  });
+  // No design.json (a legacy design) or one that can't be read: artboards, as the canvas opens it.
+  const kind = !manifest || manifestText.isError ? "ui" : manifestText.data ? kindRefOf(manifestText.data.text).id : null;
+  if (kind !== null && kind !== "ui") return <DesignPicture source={{ storage, workspaceId, state }} designId={folderId} fallback={fallback} />;
+  return <ArtboardCover {...props} />;
+}
+
+/**
+ * A design's first artboard (design.json's order), sanitized as the canvas shows it, with the
+ * brand kit's variables and the images it uses, scaled to fit the frame. Fonts are the page's: a
+ * glance doesn't load the kit's.
+ */
+function ArtboardCover({ storage, workspaceId, state, folderId, fallback }: DesignCoverProps) {
   const [box, size] = useBoxSize();
   const plain = useMemo(() => designFiles(state, folderId), [state, folderId]);
   const manifestText = useQuery({

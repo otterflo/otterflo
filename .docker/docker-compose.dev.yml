@@ -147,6 +147,8 @@ x-node: &node
     - node-modules-web:/repo/apps/web/node_modules
     - node-modules-ui:/repo/packages/ui/node_modules
     - node-modules-design:/repo/packages/design/node_modules
+    - node-modules-cad:/repo/packages/cad/node_modules
+    - node-modules-pcb:/repo/packages/pcb/node_modules
     - node-modules-agent:/repo/apps/agent/node_modules
     - node-modules-renderer:/repo/apps/renderer/node_modules
     # The desktop app builds on the host (docs/development.md, "The desktop app"); its Tauri CLI
@@ -219,12 +221,14 @@ services:
       - "127.0.0.1:${MAILPIT_UI_PORT:-4326}:8025"
 
   # Installs dependencies for Linux, builds @otterflo/design (the API imports its build; the app
-  # container then rebuilds it on change) and runs pending API migrations. `make deps` re-runs it.
+  # container then rebuilds it on change) and @otterflo/cad and @otterflo/pcb (the API imports
+  # their starter files' build), and runs pending API migrations. `make deps` re-runs it.
   deps:
     <<: *node
     command: >-
       sh -c "pnpm install --frozen-lockfile
       && pnpm --filter @otterflo/design build
+      && pnpm --filter @otterflo/cad --filter @otterflo/pcb build
       && pnpm --filter @otterflo/api db:migrate"
     depends_on:
       postgres:
@@ -555,6 +559,8 @@ volumes:
   node-modules-web:
   node-modules-ui:
   node-modules-design:
+  node-modules-cad:
+  node-modules-pcb:
   node-modules-agent:
   node-modules-renderer:
   node-modules-desktop:

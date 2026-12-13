@@ -44,6 +44,16 @@ COPY apps/agent apps/agent
 RUN pnpm --filter @otterflo/agent build \
  && pnpm --filter @otterflo/agent deploy --legacy --prod /out \
  && rm -rf /out/src /out/test /out/tsconfig*.json /out/vitest.config*.ts
+# The design kinds' command-line tools (contracts/design.md, "Kinds"): otterflo-cad and
+# otterflo-pcb, each one bundled dist/cli.js with the kernel's .wasm beside it, no native parts.
+# Their lines in the image stage below and DESIGN_CLIS in apps/runner/src/e2b_templates.rs go
+# together (its tests hold the three together). The build stage's COPYs must stay the E2B template's too.
+COPY packages/cad packages/cad
+COPY packages/pcb packages/pcb
+RUN pnpm install --frozen-lockfile --filter @otterflo/cad... --filter @otterflo/pcb... \
+ && pnpm --filter @otterflo/cad build \
+ && pnpm --filter @otterflo/pcb build \
+ && test -f packages/cad/dist/cli.js && test -f packages/pcb/dist/cli.js
 
 # ---------------------------------------------------------------------------------------
 # The image: the shared sandbox base, fd for Pi's find tool, and the agent
@@ -58,6 +68,12 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && fdfind --version
 COPY --from=build /out /opt/otterflo-agent
+# The design kinds' CLIs on PATH (with the build stage's lines above).
+COPY --from=build /repo/packages/cad/dist /opt/otterflo-cad
+COPY --from=build /repo/packages/pcb/dist /opt/otterflo-pcb
+RUN printf '#!/bin/sh\nexec node /opt/otterflo-cad/cli.js "$@"\n' > /usr/local/bin/otterflo-cad \
+ && printf '#!/bin/sh\nexec node /opt/otterflo-pcb/cli.js "$@"\n' > /usr/local/bin/otterflo-pcb \
+ && chmod 0755 /usr/local/bin/otterflo-cad /usr/local/bin/otterflo-pcb
 # Pi's own folder (PI_CODING_AGENT_DIR), empty and root's, as OpenCode's config is: Pi runs an fd or
 # rg it finds in its bin folder before the system's, and puts that folder first on every command's
 # PATH, so it must be one no command in the sandbox can write to (by default it is ~/.pi/agent).

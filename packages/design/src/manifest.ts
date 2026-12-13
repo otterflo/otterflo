@@ -1,7 +1,7 @@
 // design.json (contracts/design.md, "design.json"): read forgivingly, merged on write.
 import { isArtboardFileName } from "./files.js";
 import { isArtboardId, isBindingId } from "./ids.js";
-import type { Binding, DesignManifest } from "./types.js";
+import type { Binding, DesignKindName, DesignManifest } from "./types.js";
 
 const SHAPES = new Set(["value", "bars", "line", "table"]);
 const REFRESH = new Set(["manual", "hourly", "daily"]);
@@ -14,6 +14,25 @@ function readBinding(value: unknown): Binding | null {
   if (typeof value.source !== "string" || typeof value.sql !== "string" || !SHAPES.has(value.shape as string)) return null;
   if (!isObject(value.fields) || typeof value.fields.value !== "string") return null;
   return { ...value, refresh: REFRESH.has(value.refresh as string) ? value.refresh : "manual" } as unknown as Binding;
+}
+
+/** The kinds of design this build knows (contracts/design.md, "Kinds"). */
+export const DESIGN_KINDS: readonly DesignKindName[] = ["ui", "cad", "pcb"];
+
+/**
+ * What a manifest says the design is: its `kind`, `ui` when it has none, or `unknown` for a kind
+ * this build doesn't know (written by a newer Otterflo, or by hand). An unknown kind never opens
+ * as HTML artboards.
+ */
+export function manifestKind(manifest: Pick<DesignManifest, "kind"> | null | undefined): DesignKindName | "unknown" {
+  const kind = manifest?.kind;
+  if (kind === undefined) return "ui";
+  return (DESIGN_KINDS as readonly string[]).includes(kind) ? (kind as DesignKindName) : "unknown";
+}
+
+/** A new CAD model's or circuit board's manifest: `{ "kind": "cad", "units": "mm" }` as written. */
+export function kindManifest(kind: Exclude<DesignKindName, "ui">): DesignManifest {
+  return { format: 1, order: [], bindings: {}, kind, units: "mm" };
 }
 
 /** An empty manifest: what a legacy `.design` folder without `design.json` opens as. */
@@ -44,8 +63,11 @@ export function parseManifest(text: string | null | undefined): DesignManifest {
     raw = null;
   }
   if (!isObject(raw)) return emptyManifest();
-  const { format: _format, order, files, brandKit, template, bindings, ...rest } = raw;
+  const { format: _format, order, files, brandKit, template, bindings, kind, ...rest } = raw;
   const manifest: DesignManifest = { ...rest, format: 1, order: [], bindings: {} };
+  // A kind is kept as written; one that isn't a string still reads as a kind (an unknown one), never as none.
+  if (typeof kind === "string") manifest.kind = kind;
+  else if (kind !== undefined && kind !== null) manifest.kind = JSON.stringify(kind);
   if (Array.isArray(order)) manifest.order = [...new Set(order.filter(isArtboardId))];
   const named = readFiles(files);
   if (named) manifest.files = named;
@@ -62,10 +84,23 @@ export function parseManifest(text: string | null | undefined): DesignManifest {
   return manifest;
 }
 
-/** The manifest as `design.json` holds it: two-space JSON, known keys first. */
+/**
+ * The manifest as `design.json` holds it: two-space JSON, known keys first. A CAD model's or a
+ * circuit board's (any `kind` but `ui`) leads with its kind and leaves out what it doesn't use:
+ * `{ "kind": "cad", "units": "mm" }`.
+ */
 export function serializeManifest(manifest: DesignManifest): string {
-  const { format: _format, order, files, brandKit, template, bindings, ...rest } = manifest;
-  const out: Record<string, unknown> = { format: 1, order };
+  const { format: _format, order, files, brandKit, template, bindings, kind, ...rest } = manifest;
+  if (kind !== undefined && manifestKind(manifest) !== "ui") {
+    const out: Record<string, unknown> = { kind };
+    if (order.length) out.order = order;
+    if (files && Object.keys(files).length) out.files = files;
+    if (brandKit !== undefined) out.brandKit = brandKit;
+    if (template !== undefined) out.template = template;
+    if (bindings && Object.keys(bindings).length) out.bindings = bindings;
+    return `${JSON.stringify({ ...out, ...rest }, null, 2)}\n`;
+  }
+  const out: Record<string, unknown> = { format: 1, ...(kind !== undefined ? { kind } : {}), order };
   if (files && Object.keys(files).length) out.files = files;
   if (brandKit !== undefined) out.brandKit = brandKit;
   if (template !== undefined) out.template = template;

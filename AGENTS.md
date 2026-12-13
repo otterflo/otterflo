@@ -61,6 +61,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | The desktop release's Developer ID checks (profiles, entitlements, signatures) with stand-in profiles, on the Mac; nothing reaches Apple | `apps/desktop/macos/scripts/developer-id-check.sh` |
 | A desktop release without Apple's parts, and its feed read by the app's own updater, on the Mac | `apps/desktop/macos/README.md`, "Releases" |
 | `grep_files` at scale against the dev stack (a benchmark) | `scripts/grep-benchmark.mjs` (its header says how) |
+| The CAD and PCB design sandbox in a real headless Chrome (needs Google Chrome; Vite on 4394, a counting server on 4396, a production build on 4398 with `--preview`): the gallery's checks, the frame's own document probed, no request leaving the browser | `node apps/web/test/sandbox/run.mjs [--preview]` (`docs/design.md`, "The sandbox") |
 | The web app's live client against the storage service's live server (opt-in: Docker for a throwaway Postgres, ports 5547, 5603 and 5604) | `apps/web/test/live/run.sh` (`apps/web/test/live/README.md`) |
 
 ## Rules

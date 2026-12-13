@@ -6,6 +6,9 @@
 !packages/typescript-config
 !packages/policy
 !apps/agent
+# The design kinds' CLIs (agent.Dockerfile, "INTEGRATION"): nothing until the packages are merged.
+!packages/cad
+!packages/pcb
 **/node_modules
 **/dist
 apps/agent/test

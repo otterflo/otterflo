@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyManifest, mergeManifest, parseManifest, serializeManifest } from "../manifest.js";
+import { emptyManifest, kindManifest, manifestKind, mergeManifest, parseManifest, serializeManifest } from "../manifest.js";
 import type { Binding, DesignManifest } from "../types.js";
 
 const binding = (sql: string): Binding => ({ source: "3f0c", sql, shape: "value", fields: { value: "revenue" }, refresh: "hourly" });
@@ -88,5 +88,52 @@ describe("files: each artboard's file by its id", () => {
     const base: DesignManifest = { ...ancestor, files: { aaaaaaaa: "hero.html", bbbbbbbb: "two.html" } };
     const mine: DesignManifest = { format: 1, order: ["aaaaaaaa", "cccccccc"], files: { aaaaaaaa: "one.html", cccccccc: "three.html" }, bindings: {} };
     expect(mergeManifest(base, mine, ancestor).files).toEqual({ aaaaaaaa: "hero.html", cccccccc: "three.html" });
+  });
+});
+
+describe("kinds (contracts/design.md, \"Kinds\")", () => {
+  it("reads a CAD model's and a circuit board's manifest, keeping units", () => {
+    const cad = parseManifest('{ "kind": "cad", "units": "mm" }');
+    expect(cad).toEqual({ format: 1, order: [], bindings: {}, kind: "cad", units: "mm" });
+    expect(manifestKind(cad)).toBe("cad");
+    expect(manifestKind(parseManifest('{ "kind": "pcb", "units": "mm" }'))).toBe("pcb");
+  });
+
+  it("reads no kind, and an explicit ui, as today's HTML design", () => {
+    expect(manifestKind(parseManifest('{ "format": 1, "order": [] }'))).toBe("ui");
+    expect(manifestKind(parseManifest('{ "kind": "ui" }'))).toBe("ui");
+    expect(manifestKind(parseManifest(null))).toBe("ui");
+    expect(manifestKind(null)).toBe("ui");
+  });
+
+  it("keeps a kind it doesn't know as written, and never reads it as ui", () => {
+    const later = parseManifest('{ "kind": "sheet-metal", "units": "mm" }');
+    expect(later.kind).toBe("sheet-metal");
+    expect(manifestKind(later)).toBe("unknown");
+    expect(manifestKind(parseManifest('{ "kind": "CAD" }'))).toBe("unknown");
+    // A kind that isn't a string is still a kind: an unknown one.
+    const odd = parseManifest('{ "kind": { "v": 2 } }');
+    expect(manifestKind(odd)).toBe("unknown");
+    expect(odd.kind).toBe('{"v":2}');
+    // null reads as no kind.
+    expect(manifestKind(parseManifest('{ "kind": null }'))).toBe("ui");
+  });
+
+  it("writes a kind's manifest with its kind first and without the artboards' keys", () => {
+    expect(serializeManifest(kindManifest("cad"))).toBe('{\n  "kind": "cad",\n  "units": "mm"\n}\n');
+    expect(serializeManifest(kindManifest("pcb"))).toBe('{\n  "kind": "pcb",\n  "units": "mm"\n}\n');
+    expect(parseManifest(serializeManifest(kindManifest("cad")))).toEqual(kindManifest("cad"));
+    // An unknown kind's file goes back as it came.
+    const later = parseManifest('{ "kind": "sheet-metal", "gauge": 16 }');
+    expect(JSON.parse(serializeManifest(later))).toEqual({ kind: "sheet-metal", gauge: 16 });
+    // A UI design's stays as before, with an explicit kind after format.
+    expect(JSON.parse(serializeManifest({ ...emptyManifest(), kind: "ui" }))).toEqual({ format: 1, kind: "ui", order: [], bindings: {} });
+    expect(serializeManifest(emptyManifest())).not.toContain("kind");
+  });
+
+  it("keeps the kind through a merge", () => {
+    const base = kindManifest("pcb");
+    const mine = { ...kindManifest("pcb"), icon: "emoji:🔌" };
+    expect(mergeManifest(base, mine, base)).toMatchObject({ kind: "pcb", units: "mm", icon: "emoji:🔌" });
   });
 });

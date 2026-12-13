@@ -138,10 +138,16 @@ export function registerDesignTools(server: McpServer, open: () => Promise<Desig
         'Makes a design: a folder holding design.json (Otterflo\'s), artboards/ with one HTML file per artboard named after it, and index.html ' +
         'showing them all, in Files. Start from a template, styled with the ' +
         "workspace's brand kit: social-posts (Instagram, LinkedIn, Story), one-pager (letter, with a live data placeholder), slide-deck, ad-set, " +
-        'email-header or blank. Missing folders are made; a name another folder or file has is refused. Then read design_get_info and change the copy and layout.',
+        'email-header or blank. Missing folders are made; a name another folder or file has is refused. Then read design_get_info and change the copy and layout. ' +
+        'With kind "cad" it makes a CAD model instead (model.js and params.json), and with kind "pcb" a circuit board (circuit.js and layout.json): ' +
+        'edit those files with write_file and build them with the kind\'s CLI in your sandbox, as the answer says.',
       inputSchema: {
         path: path.describe('Where the new design goes: the new folder, such as /Marketing/Projects/Spring launch/Social posts'),
-        template: z.enum(templateIds).optional().describe('The template to start from. Without one the design has no artboards yet.'),
+        template: z.enum(templateIds).optional().describe('The template to start from (HTML designs only). Without one the design has no artboards yet.'),
+        kind: z
+          .enum(['ui', 'cad', 'pcb'])
+          .optional()
+          .describe('What to make: ui, an HTML design of artboards (the default); cad, a parametric CAD model; pcb, a 2-layer circuit board.'),
       },
       annotations: writes,
     },

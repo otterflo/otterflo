@@ -170,7 +170,7 @@ export function Breadcrumb({
         <ItemIcon
           nodeId={iconNodeId(node, role)}
           size="xs"
-          fallback={<NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={role === "task" ? taskFiles.taskOf(node)?.status : null} strokeWidth={1.75} className="size-3.5 shrink-0" />}
+          fallback={<NodeIcon nodeId={node.id} name={node.name} mediaType={node.mediaType} role={role} status={role === "task" ? taskFiles.taskOf(node)?.status : null} strokeWidth={1.75} className="size-3.5 shrink-0" />}
         />
       }
       afterName={<FavoriteStar node={node} className="-ml-0.5" />}

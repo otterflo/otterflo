@@ -126,7 +126,7 @@ describe("the design tools give the design its page in the app (url)", () => {
         readManifest: async () => ({ manifest: { bindings: {}, template: 'blank' }, node: null, version: null }),
         readArtboards: async () => [],
         readKit: async () => ({ kit: null, folder: '/General/Company/brand', problem: 'No brand kit yet.', voice: null }),
-        createDesign: async () => ({ design: social, manifestNode: { id: 'm1' }, artboards: [], kit: { kit: null, folder: '/General/Company/brand', problem: 'No brand kit yet.' } }),
+        createDesign: async () => ({ design: social, kind: 'ui', manifestNode: { id: 'm1' }, artboards: [], kit: { kit: null, folder: '/General/Company/brand', problem: 'No brand kit yet.' }, files: [] }),
       } as unknown as DesignFiles,
       ...(withLinks ? { links: async () => links } : {}),
     });
@@ -141,5 +141,43 @@ describe("the design tools give the design its page in the app (url)", () => {
 
   it('answers without url when the server has no links', async () => {
     expect((await toolset(false).getInfo({ path: node.path })).result).not.toHaveProperty('url');
+  });
+});
+
+describe('CAD models and circuit boards (contracts/design.md, "Kinds")', () => {
+  const node = { id: '7a1d2c3b-4a59-4687-9a0b-1c2d3e4f5a6b', name: 'Bracket', path: '/Marketing/Bracket' };
+  const bracket = { node, path: node.path, name: node.name };
+  const made: unknown[] = [];
+  const toolset = (manifest: Record<string, unknown>) =>
+    new DesignToolset({
+      ...context(),
+      files: {
+        resolve: async () => bracket,
+        list: async () => ({ design: bracket, assets: new Map() }),
+        readManifest: async () => ({ manifest: { format: 1, order: [], bindings: {}, ...manifest }, node: null, version: null }),
+        storage: { list: async () => ({ nodes: [{ id: 'f1', parentId: node.id, kind: 'file', name: 'model.js' }, { id: 'f2', parentId: node.id, kind: 'folder', name: 'exports' }] }) },
+        createDesign: async (input: unknown) => {
+          made.push(input);
+          return { design: bracket, kind: 'cad', manifestNode: { id: 'm1' }, artboards: [], kit: null, files: [{ name: 'model.js', node: { id: 'f1' } }, { name: 'params.json', node: { id: 'f2' } }] };
+        },
+      } as unknown as DesignFiles,
+    });
+
+  it('design_create makes one with kind, answering its files and what to do next', async () => {
+    const result = await toolset({ kind: 'cad' }).create({ path: node.path, kind: 'cad' });
+    expect(made.at(-1)).toMatchObject({ folder: '/Marketing', name: 'Bracket', kind: 'cad', template: null });
+    expect(result.changed).toEqual([node.id, 'm1', 'f1', 'f2']);
+    expect(result.result).toMatchObject({ path: node.path, kind: 'cad', files: ['design.json', 'model.js', 'params.json'] });
+    expect(result.result.next).toContain('otterflo-cad build "/Marketing/Bracket" --render iso');
+  });
+
+  it('design_get_info says what it is and its files; the artboard tools say what to do instead', async () => {
+    const info = await toolset({ kind: 'cad', units: 'mm' }).getInfo({ path: node.path });
+    expect(info.result).toEqual({ path: node.path, kind: 'cad', files: ['model.js', 'exports/'], next: expect.stringContaining('otterflo-cad build') });
+    const pcb = toolset({ kind: 'pcb' });
+    await expect(pcb.getLayers({ path: node.path, artboard: 'x' })).rejects.toThrow(/is a circuit board, not an HTML design: .*otterflo-pcb build "\/Marketing\/Bracket" --route --render board/);
+    await expect(toolset({ kind: 'sheet-metal' }).getHtml({ path: node.path, artboard: 'x' })).rejects.toThrow(/doesn't know \("sheet-metal"\)/);
+    const later = await toolset({ kind: 'sheet-metal' }).getInfo({ path: node.path });
+    expect(later.result).toMatchObject({ kind: 'sheet-metal', next: expect.stringContaining('write_file') });
   });
 });

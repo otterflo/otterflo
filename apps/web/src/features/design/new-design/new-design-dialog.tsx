@@ -52,7 +52,9 @@ import { KitMark } from "../brand-kit/kit-mark";
 import { createDesign } from "./api";
 import { designName, designNameProblem, suggestedDesignName } from "./names";
 import { fillInstruction, folderTrail, requestStatus, requestTaskInput, requestTitle, suggestedSources, type SourceFile } from "./request";
-import { closeNewDesign, NEW_DESIGN_SHORTCUT, openNewDesign, useNewDesign } from "./store";
+import { closeNewDesign, NEW_DESIGN_SHORTCUT, openNewDesign, useNewDesign, type NewDesignKind } from "./store";
+import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
+import { designKind, isKindId, KIND_IDS, kindBasics, type DesignKindId } from "../kinds/registry";
 import { TemplateCard } from "./template-card";
 
 /*
@@ -95,7 +97,7 @@ function NewDesignDialogHost() {
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const files = useFilesState(workspace.id);
-  const { folderId } = useNewDesign();
+  const { folderId, kind } = useNewDesign();
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -112,7 +114,7 @@ function NewDesignDialogHost() {
   const folder = folderId ? getNode(state, folderId) : undefined;
   return (
     <Dialog open={Boolean(folder)} onOpenChange={(open) => !open && closeNewDesign()}>
-      {folder ? <NewDesignDialog key={folder.id} folderId={folder.id} /> : null}
+      {folder ? <NewDesignDialog key={folder.id} folderId={folder.id} initialKind={kind} /> : null}
     </Dialog>
   );
 }
@@ -133,7 +135,12 @@ function folderFiles(state: TreeState, folderId: string): Array<SourceFile & { u
     .map((node) => ({ nodeId: node.id, name: node.name, path: pathOf(state, node.id) ?? node.path, updatedAt: node.updatedAt }));
 }
 
-function NewDesignDialog({ folderId }: { folderId: string }) {
+/** A CAD model's or a PCB's files before its package says (the Code view's tabs, once registered). */
+const KIND_FILES: Record<DesignKindId, string[]> = { cad: ["model.js", "params.json"], pcb: ["circuit.js", "layout.json"] };
+/** The name a new CAD model or PCB suggests. */
+const KIND_NAMES: Record<DesignKindId, string> = { cad: "Untitled model", pcb: "Untitled board" };
+
+function NewDesignDialog({ folderId, initialKind = "ui" }: { folderId: string; initialKind?: NewDesignKind }) {
   const { me, workspace } = useActiveWorkspace();
   const state = useTreeState();
   const session = useWorkspaceStorage();
@@ -156,17 +163,26 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   const taken = useMemo(() => new Set(childrenOf(state, folderId).map((node) => node.name.normalize("NFC").toLowerCase())), [state, folderId]);
   const isTaken = (name: string) => taken.has(name.normalize("NFC").toLowerCase());
 
+  // What it makes (contracts/design.md, "Kinds"): a design of artboards, a CAD model or a PCB.
+  const [kind, setKind] = useState<NewDesignKind>(initialKind);
   const templates: readonly Template[] = TEMPLATES;
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "blank");
   const template = templates.find((candidate) => candidate.id === templateId) ?? templates[0];
-  const [typed, setTyped] = useState(() => suggestedDesignName(templateId, isTaken));
+  const suggestion = (forKind: NewDesignKind, id: string) => suggestedDesignName(isKindId(forKind) ? KIND_NAMES[forKind] : id, isTaken);
+  const [typed, setTyped] = useState(() => suggestion(initialKind, templateId));
   const [nameTouched, setNameTouched] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
 
   function pickTemplate(id: string) {
     setTemplateId(id);
-    if (!nameTouched) setTyped(suggestedDesignName(id, isTaken));
+    if (!nameTouched) setTyped(suggestion(kind, id));
+    setNameError(null);
+  }
+
+  function pickKind(next: NewDesignKind) {
+    setKind(next);
+    if (!nameTouched) setTyped(suggestion(next, templateId));
     setNameError(null);
   }
 
@@ -233,7 +249,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
     setBusy(true);
     let created: Awaited<ReturnType<typeof createDesign>>;
     try {
-      created = await createDesign(workspace.id, { folder: folderPath, name, template: template.id });
+      created = await createDesign(workspace.id, isKindId(kind) ? { folder: folderPath, name, kind } : { folder: folderPath, name, template: template.id });
     } catch (error) {
       setBusy(false);
       if (isApiError(error) && error.status === 409) {
@@ -321,9 +337,13 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
       <div className="flex items-center gap-2 px-4 pt-3.5 pb-2.5">
         <DialogTitle className="text-[15px] leading-[22px]">New design</DialogTitle>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">in {folderTrail(folderPath)}</span>
-        <KitChip kit={kit.kit} loading={kit.loading} />
+        {kind === "ui" ? <KitChip kit={kit.kit} loading={kit.loading} /> : null}
+        <KindChoice kind={kind} onPick={pickKind} />
       </div>
 
+      {isKindId(kind) ? (
+        <KindStarter kind={kind} />
+      ) : (
       <div role="radiogroup" aria-label="Templates" className="flex flex-wrap gap-2.5 px-4" onKeyDown={onGridKeyDown}>
         {templates.map((candidate) => (
           <div key={candidate.id} data-template={candidate.id} className="contents">
@@ -341,6 +361,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
           </div>
         ))}
       </div>
+      )}
 
       <form
         className="flex flex-col gap-2 px-4 py-3.5"
@@ -453,6 +474,46 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
         </Button>
       </div>
     </DialogContent>
+  );
+}
+
+/** Design, CAD model or PCB: what the dialog makes, as the kit's 24px segmented tabs. */
+export function KindChoice({ kind, onPick }: { kind: NewDesignKind; onPick: (kind: NewDesignKind) => void }) {
+  return (
+    <Tabs value={kind} onValueChange={(next) => onPick(next as NewDesignKind)} className="shrink-0 gap-0">
+      <TabsList size="sm" aria-label="What to make">
+        <TabsTrigger value="ui">Design</TabsTrigger>
+        {KIND_IDS.map((id) => (
+          <TabsTrigger key={id} value={id}>
+            {kindBasics(id).label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
+  );
+}
+
+/** What a new CAD model or PCB starts as: its mark, and the files it gets. */
+export function KindStarter({ kind }: { kind: DesignKindId }) {
+  const basics = kindBasics(kind);
+  const files = ["design.json", ...(designKind(kind)?.sourceFiles ?? KIND_FILES[kind])];
+  return (
+    <div className="mx-4 flex items-center gap-4 rounded-xl border border-border p-3">
+      <span className="flex size-[104px] shrink-0 items-center justify-center rounded-[10px] border border-border bg-sidebar">
+        <HugeiconsIcon icon={basics.icon} strokeWidth={1.25} aria-hidden className="size-10 text-file-design" />
+      </span>
+      <div className="flex min-w-0 flex-col gap-2">
+        <span className="text-sm font-medium text-foreground">{basics.label}</span>
+        <ul aria-label="Its files" className="flex flex-wrap gap-1">
+          {files.map((file) => (
+            <li key={file} className="flex h-5 items-center gap-1 rounded-sm border border-border bg-muted px-1.5">
+              <FileIcon name={file} className="size-3 shrink-0" />
+              <span className="text-xs text-foreground">{file}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
 }
 

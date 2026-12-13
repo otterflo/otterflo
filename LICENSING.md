@@ -13,7 +13,9 @@ Copyright © 2026 The Otterflo Authors.
 | `packages/net-policy`: the addresses and host names off the public internet that servers refuse, shared by the API, the web app and the runner | MIT | [packages/net-policy/LICENSE](packages/net-policy/LICENSE) |
 | `crates/otterflo-policy` and `packages/policy`: what Otterflo keeps out of what agents send (secrets in tool inputs, text shaped like an Anthropic credential), in Rust and in TypeScript | MIT | [crates/otterflo-policy/LICENSE](crates/otterflo-policy/LICENSE), [packages/policy/LICENSE](packages/policy/LICENSE) |
 | `crates/otterflo-save-rules`: what an agent's run may save into a workspace, shared by the runner, the workspace view and the desktop app | MIT | [crates/otterflo-save-rules/LICENSE](crates/otterflo-save-rules/LICENSE) |
+| `packages/cad`: CAD models in Design (the modeling API, the runtime and checks, STL, 3MF and GLB exports, and the `otterflo-cad` CLI with its renderer) | MIT | [packages/cad/LICENSE](packages/cad/LICENSE) |
 | `packages/model-prices`: every model price Otterflo counts with, read by the model proxy crate, the runner and the product API, and the cases that pin their arithmetic | MIT | [packages/model-prices/LICENSE](packages/model-prices/LICENSE) |
+| `packages/pcb`: circuit boards in Design (the circuit API, footprints, checks, the autorouter, fab files and the `otterflo-pcb` CLI) | MIT | [packages/pcb/LICENSE](packages/pcb/LICENSE) |
 | `ee/`: enterprise features, once there are any | Source-available under a commercial license; production use needs a subscription | `ee/LICENSE`, added with the first feature |
 
 Code that runs on people's machines and is meant to be embedded in other software will be MIT-licensed: the sync engine, the client core, the CLI and the SDKs. Each of those folders gets its own LICENSE file when its code is added.
