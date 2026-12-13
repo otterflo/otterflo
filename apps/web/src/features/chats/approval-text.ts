@@ -52,7 +52,20 @@ export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
 // save_shared: a run that read its person's own account asks before saving its changes where others read them, for that run only.
 const ASK_EVERY_TIME = new Set(["use_secret", "run_plugin_api", "save_shared"]);
 
-export function offersAlwaysAllow(approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "input" | "start" | "estimate">>): boolean {
+/**
+ * A run in Ask (contracts/agent-runs.md, "Ask"): every change asks, for the whole run. Its cards
+ * never offer Always allow, which would stop that tool asking for the rest of the run.
+ */
+export function isAskRun(run: { permissionMode?: string | null } | null | undefined): boolean {
+  return run?.permissionMode === "ask";
+}
+
+export function offersAlwaysAllow(
+  approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "input" | "start" | "estimate">>,
+  /** The card's run, when the screen has it: a run in Ask offers Allow once and Deny only. */
+  run?: { permissionMode?: string | null } | null,
+): boolean {
+  if (isAskRun(run)) return false;
   // A start of agents that carries the private-context or plan line asks every time too (features/swarms).
   return !ASK_EVERY_TIME.has(toolName(approval.tool)) && !startAlwaysAsks(approval);
 }

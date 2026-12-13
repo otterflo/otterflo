@@ -201,6 +201,8 @@ export interface Run extends RunLocationFields {
   /** Plan first (features/chats/plan.ts): `planning` until its plan is approved, then `approved`; null otherwise. Older servers leave them out. */
   planFirst?: boolean;
   planStatus?: "planning" | "approved" | null;
+  /** `ask`: every change asks first in this run (contracts/agent-runs.md, "Ask"). Null otherwise; older servers leave it out. */
+  permissionMode?: "ask" | null;
 }
 
 export type ApprovalDecision = "allow_once" | "always_allow" | "deny";

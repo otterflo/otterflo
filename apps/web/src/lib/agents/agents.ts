@@ -16,6 +16,10 @@ export interface AgentModel {
   name: string;
   /** The model provider: `anthropic`, `openai`, `google`, `mistral` or `openai-compatible`. */
   provider: string;
+  /** Today's price in US dollars per million tokens; null or left out (older servers) when Otterflo has none. */
+  price?: { input: number; output: number } | null;
+  /** How many tokens it reads at once; null or left out when unknown. */
+  contextWindow?: number | null;
 }
 
 /** An agent as the agents list sends it. */

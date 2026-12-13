@@ -49,7 +49,7 @@ describe('effort and Auto (e2e)', () => {
 
   it('offers Auto first for the built-in agent only, once there is a choice', async () => {
     const agents = (await alex.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[];
-    expect(agents.find((agent) => agent.id === 'otterflo')!.models[0]).toEqual({ id: 'auto', name: 'Auto', provider: 'auto' });
+    expect(agents.find((agent) => agent.id === 'otterflo')!.models[0]).toEqual({ id: 'auto', name: 'Auto', provider: 'auto', price: null });
     expect(agents.find((agent) => agent.id === 'claude-code')!.models.some((model: Json) => model.provider === 'auto')).toBe(false);
   });
 

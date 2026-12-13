@@ -41,7 +41,7 @@ import { approvalPath, titleParts } from "./work-lines";
 
 /*
  * The approval card (W06): the agent stopped and asks. The person the run acts for answers with
- * Allow once (⌘↵), Always allow (⌥⌘↵) or Deny (⌘⌫, with an optional reason); everyone else sees
+ * Allow once (⌘↵), Always allow (⌥⌘↵, never in a run in Ask) or Deny (⌘⌫, with an optional reason); everyone else sees
  * whom it waits for. A card the MCP server holds runs out at `expiresAt`. Once answered it folds
  * into one quiet line with the outcome.
  */
@@ -75,8 +75,11 @@ export function ApprovalCard({
   denying,
   onDenyingChange,
   onDecide,
+  run = null,
 }: {
   approval: Approval;
+  /** The card's run, for its permission mode: a run in Ask never offers Always allow. */
+  run?: { permissionMode?: string | null } | null;
   /** The agents list's entry (or at least the id): its logo marks tools that aren't a file's. */
   agent: AgentLogoProps["agent"];
   agentName: string;
@@ -118,7 +121,19 @@ export function ApprovalCard({
       />
     );
   }
-  return <ToolApprovalCard approval={approval} agent={agent} agentName={agentName} viewerId={viewerId} deciding={deciding} denying={denying} onDenyingChange={onDenyingChange} onDecide={onDecide} />;
+  return (
+    <ToolApprovalCard
+      approval={approval}
+      agent={agent}
+      agentName={agentName}
+      viewerId={viewerId}
+      deciding={deciding}
+      denying={denying}
+      onDenyingChange={onDenyingChange}
+      onDecide={onDecide}
+      alwaysAllow={offersAlwaysAllow(approval, run)}
+    />
+  );
 }
 
 function ToolApprovalCard({
@@ -130,8 +145,11 @@ function ToolApprovalCard({
   denying,
   onDenyingChange,
   onDecide,
+  alwaysAllow,
 }: {
   approval: Approval;
+  /** Always allow is offered (`offersAlwaysAllow`): not on a run in Ask, nor on a card that asks every time. */
+  alwaysAllow: boolean;
   agent: AgentLogoProps["agent"];
   agentName: string;
   viewerId: string;
@@ -209,7 +227,7 @@ function ToolApprovalCard({
             Deny
           </Button>
           <span className="flex-1" />
-          {offersAlwaysAllow(approval) ? (
+          {alwaysAllow ? (
             <Button
               variant="outline"
               shortcut={APPROVAL_SHORTCUTS.always_allow}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
-import { approvalKeyDecision, composerKeyAction, STOP_SHORTCUT } from "../keys";
+import { approvalKeyDecision, composerKeyAction, STOP_SHORTCUT, UPLOAD_SHORTCUT } from "../keys";
 
 type Key = Partial<Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">> & { key: string; code?: string; isComposing?: boolean };
 
@@ -72,6 +72,15 @@ describe("composer keys", () => {
     expect(composerKeyAction(press({ key: "Tab" }), open)).toBe("mention-pick");
     expect(composerKeyAction(press({ key: "Escape" }), open)).toBe("mention-close");
     expect(composerKeyAction(press({ key: "ArrowDown" }), { mentionOpen: false })).toBeNull();
+  });
+
+  it("opens the file picker on ⌘U (Ctrl U elsewhere), the + menu's Upload files", () => {
+    expect(UPLOAD_SHORTCUT).toBe("mod+u");
+    expect(composerKeyAction(press({ key: "u", code: "KeyU", metaKey: true }), { mentionOpen: false, platform: "mac" })).toBe("upload");
+    expect(composerKeyAction(press({ key: "u", code: "KeyU", ctrlKey: true }), { mentionOpen: false, platform: "other" })).toBe("upload");
+    // A plain u is typing; ⌥⌘U and ⇧⌘U are someone else's.
+    expect(composerKeyAction(press({ key: "u", code: "KeyU" }), { mentionOpen: false, platform: "mac" })).toBeNull();
+    expect(composerKeyAction(press({ key: "u", code: "KeyU", metaKey: true, shiftKey: true }), { mentionOpen: false, platform: "mac" })).toBeNull();
   });
 });
 

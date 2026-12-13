@@ -146,6 +146,8 @@ export interface AgentSettings {
   agentPosts?: boolean;
   /** The largest `maxCostCents` a run may start with, by role, in cents (contracts/spend.md). */
   runBudgetCaps?: Record<"member" | "admin" | "owner", number>;
+  /** The permission modes a message may name besides Auto (contracts/agent-runs.md, "Permission mode"); older servers leave it out. */
+  permissionModes?: string[];
 }
 
 export type AgentSettingsInput = Partial<{
