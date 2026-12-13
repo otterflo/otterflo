@@ -392,9 +392,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # The API imports @otterflo/design's dist.
+      # The API imports @otterflo/design's dist, and the starter files' dist of @otterflo/cad and @otterflo/pcb.
       - name: Build what the API imports
-        run: pnpm turbo run build --filter=@otterflo/design
+        run: pnpm turbo run build --filter=@otterflo/design --filter=@otterflo/cad --filter=@otterflo/pcb
 
       # A test worker that crashes (SIGSEGV, seen a few times on Node 26 with no stack) leaves a core dump here: the
       # steps after a failure print the kernel's line for it and its native stacks, and keep the cores.
