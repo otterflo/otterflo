@@ -165,3 +165,10 @@ export function unpricedModels(byModel: readonly ModelUsage[], prices: readonly 
 export function forPerson(name: string): string {
   return `for ${name.trim().split(/\s+/)[0] || name}`;
 }
+
+/** "12 dictations · 4 min", "1 dictation · 20 sec"; Usage's Dictation line (contracts/spend.md, "Dictation"). */
+export function dictationDetail(dictation: { count: number; seconds: number }): string {
+  const count = `${dictation.count.toLocaleString("en-US")} ${dictation.count === 1 ? "dictation" : "dictations"}`;
+  const seconds = Math.max(0, Math.round(dictation.seconds));
+  return `${count} · ${seconds < 60 ? `${seconds} sec` : `${Math.round(seconds / 60).toLocaleString("en-US")} min`}`;
+}

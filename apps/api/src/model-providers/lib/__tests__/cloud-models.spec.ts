@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAKE_CLOUD_IMAGE_MODELS, FAKE_CLOUD_MODELS } from '../fake-cloud-models.js';
+import { FAKE_CLOUD_IMAGE_MODELS, FAKE_CLOUD_MODELS, FAKE_CLOUD_TRANSCRIPTION_MODELS } from '../fake-cloud-models.js';
 import { readPlanLimit } from '../../../cloud/lib/plan-limits.js';
 import { callCostCents, highestRates, ratesFor } from '../../../spend/lib/model-rates.js';
 import { CLOUD_MODEL_MESSAGES, cloudDefault, cloudFastModel, cloudHas, cloudPrices, mintedLimit, planLimitMessage, readModelList, tokenExpiry } from '../cloud-models.js';
@@ -26,6 +26,26 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
     expect(read.fastModel).toBeNull();
     // A cloud from before image models lists none.
     expect(read.images).toEqual([]);
+  });
+
+  it('reads the transcription models apart from the run models, keeping only priced ones of Otterflo Cloud or OpenAI (contracts/product-api.md, "Dictation")', () => {
+    const read = readModelList({
+      models: FAKE_CLOUD_MODELS,
+      fastModel: 'claude-haiku-5-5',
+      transcription: [
+        ...FAKE_CLOUD_TRANSCRIPTION_MODELS,
+        { id: 'no-price', provider: 'openai', name: 'No price', prices: {} },
+        { id: 'elsewhere-transcribe', provider: 'google', name: 'Elsewhere', prices: { perMinute: 0.001 } },
+        { id: 'negative', provider: 'openai', prices: { perMinute: -1 } },
+        { id: 'unnamed-transcribe', provider: 'openai', prices: { perMinute: 0.002 } },
+      ],
+    });
+    expect(read.transcription).toEqual([
+      { id: 'otterflo-dictation', provider: 'otterflo', name: 'Otterflo Cloud dictation', prices: { perMinute: 0.0045 } },
+      { id: 'unnamed-transcribe', provider: 'openai', name: 'unnamed-transcribe', prices: { perMinute: 0.002 } },
+    ]);
+    // A cloud from before transcription models lists none.
+    expect(readModelList({ models: FAKE_CLOUD_MODELS, fastModel: null }).transcription).toEqual([]);
   });
 
   it('reads the image models apart from the run models, keeping only whole ones (contracts/model-routing.md, "Images")', () => {

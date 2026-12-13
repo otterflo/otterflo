@@ -38,6 +38,7 @@ pub struct PriceFile {
     pub web_searches: WebSearches,
     pub models: Vec<ModelPrice>,
     pub image_models: Vec<ImageModelPrice>,
+    pub transcription_models: Vec<TranscriptionModelPrice>,
 }
 
 /// What writing input to the prompt cache costs, as a multiple of the input price.
@@ -134,6 +135,19 @@ pub struct ImageTokens {
     pub two_k: u64,
     #[serde(rename = "4K")]
     pub four_k: u64,
+}
+
+/// One transcription model dictation can use (contracts/product-api.md, "Dictation"), billed by
+/// the length of its audio rather than by tokens. The product API prices dictation with it, and
+/// Otterflo Cloud's model gateway reads it through [`crate::prices::transcription_model`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TranscriptionModelPrice {
+    pub provider: String,
+    pub id: String,
+    pub checked: String,
+    /// US dollars per minute of audio.
+    pub dollars_per_minute: f64,
 }
 
 /// Reads the file and checks it. The error lists every problem found, one per line.
@@ -314,6 +328,29 @@ impl PriceFile {
             if t.one_k == 0 || t.two_k == 0 || t.four_k == 0 || model.max_output_tokens == 0 {
                 problems.push(format!(
                     "{key}: every image size and maxOutputTokens needs a number of tokens"
+                ));
+            }
+        }
+
+        let mut transcription_keys = std::collections::BTreeSet::new();
+        for model in &self.transcription_models {
+            let key = format!("{}/{}", model.provider, model.id);
+            if !known(&model.provider) {
+                problems.push(format!("{key}: its provider isn't in sources"));
+            }
+            if !is_id(&model.id) {
+                problems.push(format!("{key}: {:?} can't be a model id", model.id));
+            }
+            if !transcription_keys.insert(key.clone()) {
+                problems.push(format!("{key} is in transcriptionModels twice"));
+            }
+            if !is_day(&model.checked) {
+                problems.push(format!("{key}: checked {:?} isn't a day", model.checked));
+            }
+            if !price(model.dollars_per_minute) {
+                problems.push(format!(
+                    "{key}: dollarsPerMinute is {}, which isn't a price",
+                    model.dollars_per_minute
                 ));
             }
         }

@@ -81,6 +81,17 @@ describe("usage from the API", () => {
     expect(parseUsage({}).answers).toEqual({ count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 });
   });
 
+  it("reads images' and dictation's month, and leaves them out for an API from before them", () => {
+    const usage = parseUsage({
+      images: { count: 2, costCents: 104, heldCents: 0, inputTokens: 40, outputTokens: 2240 },
+      dictation: { count: 12, costCents: 1.8, heldCents: 0.4, seconds: 245 },
+    });
+    expect(usage.images).toEqual({ count: 2, costCents: 104, heldCents: 0, inputTokens: 40, outputTokens: 2240 });
+    expect(usage.dictation).toEqual({ count: 12, costCents: 1.8, heldCents: 0.4, seconds: 245 });
+    expect(parseUsage({}).dictation).toBeUndefined();
+    expect(parseUsage({}).images).toBeUndefined();
+  });
+
   it("reads a member's own usage, and nothing as nothing", () => {
     expect(parseUsage({ scope: "own" }).scope).toBe("own");
     expect(parseUsage(null)).toMatchObject({ scope: "workspace", topRuns: [], totals: { runs: 0, costCents: 0 } });

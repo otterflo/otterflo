@@ -55,6 +55,7 @@ import { DecisionCardsModule } from './decision-cards/decision-cards.module.js';
 import { InFlightModule } from './in-flight/in-flight.module.js';
 import { SearchModule } from './search/search.module.js';
 import { SearchAnswersModule } from './search-answers/search-answers.module.js';
+import { DictationModule } from './dictation/dictation.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
 import { SidePanelModule } from './side-panel/side-panel.module.js';
@@ -127,6 +128,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     // Search across files, tasks and chats, and its index (contracts/search.md).
     SearchModule,
     SearchAnswersModule,
+    // The composer's microphone: recordings transcribed on the server (contracts/product-api.md, "Dictation").
+    DictationModule,
     // The workspace map (contracts/workspace-map.md).
     WorkspaceMapModule,
     ActivityModule,

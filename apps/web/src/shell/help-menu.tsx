@@ -35,6 +35,7 @@ import { DesktopAppDownloadItems, useDesktopAppOffer } from "@/features/desktop/
 import { cloudLinkQuery } from "@/features/cloud/api";
 import type { FeedbackKind } from "@/features/feedback/api";
 import { FeedbackDialog } from "@/features/feedback/feedback-dialog";
+import { DICTATION_SHORTCUT } from "@/features/chats/dictation/keys";
 
 /*
  * The ? (Paper "Web app · Account and help", W76), at the right of the footer row, or at
@@ -204,6 +205,7 @@ const SECTIONS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [str
     keys: [
       ["Upload files to a message", "mod+u"],
       ["Stop the agent", "mod+."],
+      ["Dictate, or stop dictating", DICTATION_SHORTCUT],
       ["Allow once", "mod+enter"],
       ["Always allow", "alt+mod+enter"],
       ["Deny", "mod+backspace"],

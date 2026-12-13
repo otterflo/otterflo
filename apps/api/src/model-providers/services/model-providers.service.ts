@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { Repository } from 'typeorm';
+import { In, type Repository } from 'typeorm';
 import { AgentSettings } from '../../agent-settings/entities/agent-settings.entity.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
@@ -16,8 +16,12 @@ import {
   BASE_URL_ALLOWED,
   BASE_URL_REQUIRED,
   FALLBACK_MODEL,
+  isSpeechProvider,
+  MODEL_PROVIDERS,
   PROVIDER_LABELS,
   PROVIDER_MODELS,
+  SPEECH_PROVIDER_LABELS,
+  SPEECH_PROVIDERS,
 } from '../lib/model-catalog.js';
 import type { CreateModelProviderDto, ModelProviderDto } from '../dto/model-providers.dto.js';
 import { privateEndpointProblem } from '../lib/private-endpoints.js';
@@ -42,7 +46,19 @@ export interface ModelCredentials {
 }
 
 const modelsOf = (row: ModelProvider): string[] =>
-  row.provider === 'openai-compatible' ? [...row.models] : [...PROVIDER_MODELS[row.provider]];
+  isSpeechProvider(row.provider) ? [] : row.provider === 'openai-compatible' ? [...row.models] : [...PROVIDER_MODELS[row.provider]];
+
+/** A speech provider's key and address, for dictation (contracts/product-api.md, "Dictation"). */
+export interface SpeechCredentials {
+  id: string;
+  provider: (typeof SPEECH_PROVIDERS)[number];
+  label: string;
+  baseUrl: string | null;
+  apiKey: string | null;
+  /** Its key can't be decrypted: it transcribes nothing. */
+  keyUnreadable: boolean;
+  createdAt: Date;
+}
 
 /** The provider that serves `model`: one of its kind that lists the model, else the oldest of its kind. */
 function pickProvider(rows: ModelProvider[], model: RunModel): ModelProvider | undefined {
@@ -148,11 +164,12 @@ export class ModelProvidersService {
   async create(actor: Actor, workspaceId: string, input: CreateModelProviderDto): Promise<ModelProviderDto> {
     await this.access.requireAdmin(actor, workspaceId, 'add model providers');
     const { provider } = input;
-    if (BASE_URL_REQUIRED.includes(provider) && !input.baseUrl) throw invalid(`baseUrl is required for ${provider}.`);
-    if (input.baseUrl && !BASE_URL_ALLOWED.includes(provider)) {
+    const speech = isSpeechProvider(provider);
+    if (!speech && BASE_URL_REQUIRED.includes(provider) && !input.baseUrl) throw invalid(`baseUrl is required for ${provider}.`);
+    if (!speech && input.baseUrl && !BASE_URL_ALLOWED.includes(provider)) {
       throw invalid(`${PROVIDER_LABELS[provider]} uses its own address. Leave out baseUrl, or use openai-compatible.`);
     }
-    if (API_KEY_REQUIRED.includes(provider) && !input.apiKey) throw invalid(`apiKey is required for ${provider}.`);
+    if ((speech || API_KEY_REQUIRED.includes(provider)) && !input.apiKey) throw invalid(`apiKey is required for ${provider}.`);
     if (input.models?.length && provider !== 'openai-compatible') {
       throw invalid('models are listed only for openai-compatible providers; the others have their own list.');
     }
@@ -163,7 +180,8 @@ export class ModelProvidersService {
     }
 
     const id = randomUUID();
-    const label = input.label ?? (input.baseUrl ? `${PROVIDER_LABELS[provider]} (${new URL(input.baseUrl).host})` : PROVIDER_LABELS[provider]);
+    const name = speech ? SPEECH_PROVIDER_LABELS[provider] : PROVIDER_LABELS[provider];
+    const label = input.label ?? (input.baseUrl ? `${name} (${new URL(input.baseUrl).host})` : name);
     const row = await this.providers.save(
       this.providers.create({
         id,
@@ -176,8 +194,35 @@ export class ModelProvidersService {
         addedBy: actor.userId,
       }),
     );
+    if (speech) return this.toDto(row, false, actor);
     const rows = await this.rows(workspaceId);
     return this.toDto(row, pickProvider(rows, await this.defaultModel(workspaceId, rows))?.id === row.id, actor);
+  }
+
+  /**
+   * The workspace's speech providers with their keys, oldest first (contracts/product-api.md,
+   * "Dictation"). Keys stay in the API: dictation calls the provider itself.
+   */
+  async speechCredentials(workspaceId: string): Promise<SpeechCredentials[]> {
+    const rows = await this.providers.find({ where: { workspaceId, provider: In([...SPEECH_PROVIDERS]) }, order: { createdAt: 'ASC', id: 'ASC' } });
+    return rows.map((row) => {
+      let apiKey: string | null = null;
+      let keyUnreadable = false;
+      if (row.apiKeySealed) {
+        try {
+          apiKey = this.sealer.openText(row.apiKeySealed, row.id);
+        } catch {
+          keyUnreadable = true;
+          this.logger.warn(`The key for speech provider ${row.id} can't be decrypted (was BETTER_AUTH_SECRET changed?)`);
+        }
+      }
+      return { id: row.id, provider: row.provider as SpeechCredentials['provider'], label: row.label, baseUrl: row.baseUrl, apiKey, keyUnreadable, createdAt: row.createdAt };
+    });
+  }
+
+  /** The workspace's model providers (never its speech providers), oldest first: what dictation's OpenAI-compatible engines come from. */
+  modelRows(workspaceId: string): Promise<ModelProvider[]> {
+    return this.rows(workspaceId);
   }
 
   async remove(actor: Actor, workspaceId: string, providerId: string): Promise<void> {
@@ -304,9 +349,10 @@ export class ModelProvidersService {
     };
   }
 
+  /** Its model providers: speech providers serve no model, so nothing about runs' models counts them. */
   private rows(workspaceId: string, options: { withAdder?: boolean } = {}): Promise<ModelProvider[]> {
     return this.providers.find({
-      where: { workspaceId },
+      where: { workspaceId, provider: In([...MODEL_PROVIDERS]) },
       ...(options.withAdder ? { relations: { adder: true } } : {}),
       order: { createdAt: 'ASC', id: 'ASC' },
     });

@@ -2,10 +2,13 @@
   "about": "Every model price Otterflo counts with, in US dollars per million tokens, from each provider's own pricing page (sources). The runner and the model proxy crate read this file when they compile (crates/otterflo-model-proxy, which checks it first), and the product API imports it (@otterflo/model-prices). A model that isn't here has no price unless a workspace sets one: never guess a price, leave the model out. README.md says how to add one.",
   "sources": {
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
-    "openai": "https://developers.openai.com/api/docs/pricing (Standard tier)",
+    "openai": "https://developers.openai.com/api/docs/pricing (Standard tier; transcription per minute of audio)",
     "google": "https://aistudio.google.com/docs/pricing (Gemini API, paid tier)",
     "mistral": "https://docs.mistral.ai/inference/pricing",
-    "typesafe": "https://typesafe.ai/pricing (and OpenRouter's TypeSafe models). Jev is Auto's decision model, never a run's: input tokens only, text and images alike; output is free"
+    "typesafe": "https://typesafe.ai/pricing (and OpenRouter's TypeSafe models). Jev is Auto's decision model, never a run's: input tokens only, text and images alike; output is free",
+    "deepgram": "https://deepgram.com/pricing (pre-recorded speech-to-text, pay as you go, per minute; Nova-3 monolingual, with language detection), billed per second",
+    "assemblyai": "https://www.assemblyai.com/pricing (pre-recorded, per hour of audio submitted: $0.21 for AssemblyAI-STT-3.7, $0.15 for Universal-2)",
+    "elevenlabs": "https://elevenlabs.io/pricing/api (Speech to Text, Scribe v3, $0.20 an hour of audio), billed per second"
   },
   "cacheWrites": {
     "about": "Input written to the prompt cache costs these times the input price: for five minutes, or for an hour. Only these providers' APIs write at a price; there, a call's worst case reserves all its input at an hour's write.",
@@ -208,6 +211,38 @@
       "rates": { "input": 1.5, "output": 7.5, "image": 30 },
       "imageTokens": { "1K": 1120, "2K": 1680, "4K": 3780 },
       "maxOutputTokens": 32768
+    }
+  ],
+  "transcriptionModels": [
+    {
+      "provider": "elevenlabs",
+      "id": "scribe_v3",
+      "checked": "2026-12-10",
+      "dollarsPerMinute": 0.0033333333333333335
+    },
+    {
+      "provider": "assemblyai",
+      "id": "assemblyai-stt-3-7",
+      "checked": "2026-12-10",
+      "dollarsPerMinute": 0.0035
+    },
+    {
+      "provider": "assemblyai",
+      "id": "universal-2",
+      "checked": "2026-12-10",
+      "dollarsPerMinute": 0.0025
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-transcribe",
+      "checked": "2026-12-10",
+      "dollarsPerMinute": 0.0045
+    },
+    {
+      "provider": "deepgram",
+      "id": "nova-3",
+      "checked": "2026-12-10",
+      "dollarsPerMinute": 0.0043
     }
   ]
 }

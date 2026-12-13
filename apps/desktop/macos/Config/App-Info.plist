@@ -4,5 +4,7 @@
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Otterflo opens Claude Code in Terminal or iTerm when you ask it to.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Otterflo uses the microphone when you dictate a message. Recordings are turned into text and never kept.</string>
 </dict>
 </plist>

@@ -67,6 +67,14 @@ export class AgentSettings {
   @Column({ type: 'jsonb', nullable: true })
   helpers: StoredHelpersSettings | null;
 
+  /**
+   * The engine that transcribes dictation first (contracts/product-api.md, "Dictation"): one of the
+   * workspace's model or speech providers. Null: the first configured, in dictation's own order.
+   * Removing the provider clears it.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  dictationProviderId: string | null;
+
   /** Agents turned off for this workspace, by id. Agents added to the registry later start on. */
   @Column({ type: 'jsonb', default: () => "'[]'" })
   disabledAgents: string[];

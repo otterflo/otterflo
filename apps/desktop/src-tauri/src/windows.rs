@@ -1,7 +1,7 @@
 //! The workbench window (D10, D11) and the menu bar extra's panel (D12). Both load the web app
 //! from the configured address and never leave it: links elsewhere open in the default browser.
 
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
 use tauri::{AppHandle, LogicalPosition, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -37,8 +37,22 @@ pub fn allowed(config: &Config, url: &Url) -> bool {
     url.origin() == config.web_url.origin() || url.scheme() == "about" || url.scheme() == "tauri"
 }
 
+/// What a page in the app's windows may use, when it asks (`on_permission_request`): the web app's
+/// own pages may record from the microphone, for dictation in the composer, without the web view's
+/// own prompt (macOS still asks once for the app, with NSMicrophoneUsageDescription; Windows keeps
+/// its own privacy settings). The microphone for anything else is refused. Every other permission
+/// keeps the web view's own behavior.
+pub fn permission(config: &Config, page: Option<&Url>, kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        PermissionKind::Microphone if page.is_some_and(|url| url.origin() == config.web_url.origin()) => PermissionResponse::Allow,
+        PermissionKind::Microphone => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
+    }
+}
+
 fn guarded<'a, R: Runtime>(builder: WebviewWindowBuilder<'a, R, AppHandle<R>>, config: &Config) -> WebviewWindowBuilder<'a, R, AppHandle<R>> {
     let nav_config = config.clone();
+    let permission_config = config.clone();
     builder
         .initialization_script(bridge::script(&config.web_origin()))
         .on_navigation(move |url| {
@@ -54,6 +68,7 @@ fn guarded<'a, R: Runtime>(builder: WebviewWindowBuilder<'a, R, AppHandle<R>>, c
         })
         // The web app takes dropped files itself (uploads), as it does in a browser.
         .disable_drag_drop_handler()
+        .on_permission_request(move |webview, kind| permission(&permission_config, webview.url().ok().as_ref(), kind))
         .on_page_load(|window, payload| {
             tracing::debug!(window = window.label(), url = %payload.url(), event = ?payload.event(), "page load");
         })
@@ -207,5 +222,20 @@ mod tests {
         assert!(!allowed(&config, &Url::parse("http://api.otterflo.localhost:4300/").unwrap()));
         assert!(!allowed(&config, &Url::parse("https://app.otterflo.localhost:4300/").unwrap()));
         assert!(!allowed(&config, &Url::parse("https://claude.com/").unwrap()));
+    }
+
+    #[test]
+    fn only_the_web_app_s_pages_record_from_the_microphone() {
+        let mut config = Config::load().unwrap();
+        config.web_url = Url::parse("http://app.otterflo.localhost:4300").unwrap();
+        let page = |url: &str| Url::parse(url).unwrap();
+        let app = page("http://app.otterflo.localhost:4300/w/acme/chats/1");
+        assert!(matches!(permission(&config, Some(&app), PermissionKind::Microphone), PermissionResponse::Allow));
+        assert!(matches!(permission(&config, Some(&page("https://acme.example/")), PermissionKind::Microphone), PermissionResponse::Deny));
+        assert!(matches!(permission(&config, Some(&page("https://app.otterflo.localhost:4300/")), PermissionKind::Microphone), PermissionResponse::Deny));
+        assert!(matches!(permission(&config, None, PermissionKind::Microphone), PermissionResponse::Deny));
+        // Everything else is the web view's own business, the camera included.
+        assert!(matches!(permission(&config, Some(&app), PermissionKind::Camera), PermissionResponse::Default));
+        assert!(matches!(permission(&config, Some(&app), PermissionKind::Notifications), PermissionResponse::Default));
     }
 }

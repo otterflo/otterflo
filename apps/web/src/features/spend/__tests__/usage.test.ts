@@ -4,6 +4,7 @@ import {
   budgetLevel,
   compactTokens,
   daysLeft,
+  dictationDetail,
   forPerson,
   fraction,
   monthLimit,
@@ -151,5 +152,13 @@ describe("breakdowns", () => {
   it("names who a run acted for by first name", () => {
     expect(forPerson("Alex Morgan")).toBe("for Alex");
     expect(forPerson("sam@acme.example")).toBe("for sam@acme.example");
+  });
+});
+
+describe("dictationDetail", () => {
+  it("counts the month's dictations and their audio", () => {
+    expect(dictationDetail({ count: 12, seconds: 245 })).toBe("12 dictations · 4 min");
+    expect(dictationDetail({ count: 1, seconds: 20 })).toBe("1 dictation · 20 sec");
+    expect(dictationDetail({ count: 3, seconds: 59.6 })).toBe("3 dictations · 1 min");
   });
 });

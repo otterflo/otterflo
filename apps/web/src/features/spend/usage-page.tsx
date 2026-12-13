@@ -33,6 +33,7 @@ import {
   budgetLevel,
   compactTokens,
   daysLeft,
+  dictationDetail,
   forPerson,
   fraction,
   monthLimit,
@@ -179,8 +180,10 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
   const spent = budget ? budget.spentCents : totals.costCents;
   const level = budget && limit ? budgetLevel(budget.spentCents, limit, budget.heldCents) : "ok";
   const left = daysLeft(month);
-  // Search answers and images count in the total, never in runs (contracts/spend.md, "Search answers", "Images").
-  const average = totals.runs ? Math.max(0, totals.costCents - usage.answers.costCents - (usage.images?.costCents ?? 0)) / totals.runs : 0;
+  // Search answers, images and dictation count in the total, never in runs (contracts/spend.md, "Search answers", "Images", "Dictation").
+  const average = totals.runs
+    ? Math.max(0, totals.costCents - usage.answers.costCents - (usage.images?.costCents ?? 0) - (usage.dictation?.costCents ?? 0)) / totals.runs
+    : 0;
   return (
     <section aria-label="Total" className="flex flex-col rounded-xl border border-border">
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3 px-4 pt-4 pb-3.5">
@@ -197,6 +200,9 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
         <Stat label="Average run" value={formatCents(average)} />
         {usage.answers.count > 0 ? <Stat label="Search answers" value={formatCents(usage.answers.costCents)} /> : null}
         {usage.images && usage.images.count > 0 ? <Stat label="Images" value={formatCents(usage.images.costCents)} /> : null}
+        {usage.dictation && usage.dictation.count > 0 ? (
+          <Stat label="Dictation" value={formatCents(usage.dictation.costCents)} detail={dictationDetail(usage.dictation)} />
+        ) : null}
         {pace !== null ? <Stat label="On pace for" value={formatCents(Math.round(pace / 100) * 100, { whole: true })} /> : null}
       </div>
       {budget && limit ? (
@@ -272,14 +278,16 @@ function IncludedCard({ included, month }: { included: NonNullable<Usage["includ
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
     <div className="flex w-24 shrink-0 flex-col gap-0.5">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="text-md font-semibold tabular-nums">{value}</span>
+      {detail ? <span className="text-xs text-muted-foreground tabular-nums">{detail}</span> : null}
     </div>
   );
 }
+
 
 /** The gray band under the total: money runs hold now, and runs whose model had no price. */
 function TotalNotes({ usage }: { usage: Usage }) {
