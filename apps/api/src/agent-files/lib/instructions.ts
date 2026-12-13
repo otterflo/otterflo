@@ -50,7 +50,9 @@ export interface ReachedTeam {
  * The teams whose instructions a run gets, coding agent or built-in alike: a task run's, its
  * task's team only (the team whose folder holds the task); any other run's (a chat, a fix, a
  * routine's chat), each of its person's teams the run reaches, which in a shared chat are those
- * every reader can open. In the order given (General first). The person's own layer isn't a
+ * every reader can open, and a chat's focus's team (`focusRootId`: a team's folder, or the one
+ * holding a project; contracts/agent-runs.md, "A chat's focus"), as a task run there gets it, when
+ * the run reaches it. In the order given (General first). The person's own layer isn't a
  * team's: every run that acts for them gets it (contracts/agents-anywhere.md, "Personal
  * instructions in shared places").
  */
@@ -59,7 +61,11 @@ export function runInstructionTeams(
   teams: readonly ReachedTeam[],
   reaches: (rootId: string) => boolean,
   taskRootId: string | null,
+  focusRootId: string | null = null,
 ): Array<{ id: string; name: string }> {
-  const chosen = kind === 'task' ? teams.filter((team) => taskRootId !== null && team.rootId === taskRootId).slice(0, 1) : teams.filter((team) => team.member && reaches(team.rootId));
+  const chosen =
+    kind === 'task'
+      ? teams.filter((team) => taskRootId !== null && team.rootId === taskRootId).slice(0, 1)
+      : teams.filter((team) => (team.member || team.rootId === focusRootId) && reaches(team.rootId));
   return chosen.map(({ id, name }) => ({ id, name }));
 }

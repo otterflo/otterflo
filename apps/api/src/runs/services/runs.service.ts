@@ -75,8 +75,12 @@ import { type ContextRouting, RunRoutingService } from './run-routing.service.js
 import { DEFAULT_EFFORT, type Effort, resolveEffort } from '../lib/effort.js';
 import { autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
 import { ruleForTool, webToolRules } from '../../tool-rules/lib/tool-catalog.js';
-import { cappedMode, macRules, modeRank, planningRules, runRules } from '../lib/run-modes.js';
-import { PLAN_FIRST_NOTE, PLAN_FIRST_NOT_HERE, PLAN_TOOL, planFirstRefusedAt } from '../../plans/lib/plan-words.js';
+import { askRules, cappedMode, macRules, modeRank, planningRules, runRules } from '../lib/run-modes.js';
+import { PLAN_FIRST_NOTE, PLAN_FIRST_NOT_HERE, PLAN_FIRST_NOT_HERE_REASON, PLAN_TOOL, planFirstRefusedAt } from '../../plans/lib/plan-words.js';
+import { ASK_NOTE, permissionModeFor } from '../lib/permission-mode.js';
+import { ChatFocusService } from '../../tasks/services/chat-focus.service.js';
+import { type ChatFocus, focusNote, type RunFocus } from '../../tasks/lib/chat-focus.js';
+import { RunStorageService } from './run-storage.service.js';
 import type { ActionDone } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
 import {
@@ -89,6 +93,7 @@ import {
   RUN_STATUSES,
   type RunBudget,
   type RunKind,
+  type PermissionMode,
   type PlanStatus,
   type RunMode,
   type RunModel,
@@ -208,6 +213,12 @@ export interface StartRunInput {
    */
   planFirst?: boolean;
   /**
+   * The Ask permission mode (contracts/agent-runs.md, "Ask"): every tool that changes something asks
+   * for this run, on top of `mode`; with `planFirst`, once its plan is approved. Runs everywhere a
+   * run can go: it only sets the run's rules, which every place applies from the start.
+   */
+  permissionMode?: PermissionMode | null;
+  /**
    * Where the agent runs: a sandbox kind (default `docker`; the built-in agent takes none), or a
    * remote runner, `runner:<id>`, which every agent may take (contracts/remote-runners.md).
    */
@@ -258,6 +269,7 @@ export type PreparedRun = Pick<
   | 'budget'
   | 'mode'
   | 'planStatus'
+  | 'permissionMode'
   | 'sandbox'
   | 'instruction'
   | 'startedBy'
@@ -361,6 +373,13 @@ export interface RunContext {
   /** The person's cloud machine a run works on (`where: "machine"`, contracts/agent-runs.md, "Which runs"), or null. */
   machine: { id: string } | null;
   /**
+   * A chat run's focus, `{ kind, id, name, path, teamId }`, a team or a project
+   * (contracts/agent-runs.md, "A chat's focus"): the instruction names its folder, and the agent
+   * works from there. Null for any other run, and for a chat without one, or one its person may
+   * not have or the run doesn't reach.
+   */
+  focus: ChatFocus | null;
+  /**
    * A lead's or a helper's part, `{ role, depth, canStartHelpers, helper?, wake? }`, or null
    * (contracts/agent-swarms.md, "Runner protocol"), from RunContextParts. A run with it calls
    * `turn-ended` when each of its agent's prompts ends.
@@ -456,6 +475,9 @@ export class RunsService {
     private readonly fields: RunFields,
     // Auto's routing tables (contracts/model-routing.md).
     private readonly routing: RunRoutingService,
+    // A chat's focus, its runs' context (contracts/agent-runs.md, "A chat's focus").
+    private readonly chatFocus: ChatFocusService,
+    private readonly runStorage: RunStorageService,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -504,7 +526,7 @@ export class RunsService {
     const agentId = start.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
     // Plan first, refused before anything is looked up where its agent would apply the rules itself; `auto` never
     // places it there (contracts/agent-runs.md, "Plan first").
-    if (start.planFirst && planFirstRefusedAt(start.where)) throw invalid(PLAN_FIRST_NOT_HERE);
+    if (start.planFirst && planFirstRefusedAt(start.where)) throw invalid(PLAN_FIRST_NOT_HERE, PLAN_FIRST_NOT_HERE_REASON);
     // `auto` walks the person's run order (or the workspace's otterfloStarts); `cloud` is these runners (contracts/run-locations.md).
     const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine, planFirst: !!start.planFirst });
     const input: StartRunInput = { ...start, where: placed.where as RunWhere | null };
@@ -555,7 +577,7 @@ export class RunsService {
     }
     // Plan first: the agents on a person's own Mac, server or cloud machine apply the rules there themselves, and
     // can't switch them when the plan is approved (contracts/agent-runs.md, "Plan first").
-    if (input.planFirst && (macId || serverId || isMachineWhere(input.where))) throw invalid(PLAN_FIRST_NOT_HERE);
+    if (input.planFirst && (macId || serverId || isMachineWhere(input.where))) throw invalid(PLAN_FIRST_NOT_HERE, PLAN_FIRST_NOT_HERE_REASON);
     const instruction = input.instruction.trim();
     if (!instruction) throw invalid('A run needs an instruction.');
     // Owners cap what one run of each role may spend (contracts/spend.md, "Role caps for one run").
@@ -647,6 +669,8 @@ export class RunsService {
       mode,
       // A fix run is kept to one file and is the person's own ask: it never plans first.
       planStatus: input.planFirst && input.kind !== 'fix' ? 'planning' : null,
+      // Ask (contracts/agent-runs.md, "Ask"): every change asks; a fix run's one save is its person's own ask already.
+      permissionMode: permissionModeFor(input.kind, input.permissionMode),
       // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
       sandbox: mac
         ? { kind: 'mac', runnerId: mac.id, name: mac.name, plan: macPlanFor(agent.harness, macAccountsOf(mac.serves)) ?? undefined }
@@ -1149,7 +1173,7 @@ export class RunsService {
     const personName = displayName(actor);
     // A run on the person's cloud machine: Claude Code on their own plan, with no key, model route or money of Otterflo's.
     const machineId = machineIdOf(run.sandbox);
-    const [attached, history, model, rules, folder, fastModel, prices, spend, session] = await Promise.all([
+    const [attached, history, model, rules, folder, fastModel, prices, spend, session, focus] = await Promise.all([
       this.attachedFiles(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
       // A remote runner gets no key: the saved one isn't even opened for it. Nor does a cloud machine's run.
@@ -1161,6 +1185,7 @@ export class RunsService {
       this.ledger.ofRun(run.id),
       // A remote runner keeps one sandbox per run, unless it keeps sessions (contracts/run-locations.md, "Sessions on a server").
       remote ? this.sessions.remoteRef(run) : this.sessions.refOf(run.sessionId),
+      this.focusOf(run),
     ]);
     // Otterflo Cloud's models: a token for this run from the cloud, and the gateway's address for
     // its provider (contracts/cloud-services.md, "How a run uses it"). Never the server's key. On
@@ -1216,6 +1241,10 @@ export class RunsService {
     }
     // Plan first: every agent reads how it goes (contracts/agent-runs.md, "Plan first"); propose_plan's description says it too.
     if (run.planStatus === 'planning') parts.notes.push(PLAN_FIRST_NOTE);
+    // Ask: every agent reads that its changes wait for its person (contracts/agent-runs.md, "Ask").
+    if (run.permissionMode === 'ask') parts.notes.push(ASK_NOTE);
+    // A chat's focus: where the run works, as a task run there is told (contracts/agent-runs.md, "A chat's focus").
+    if (focus) parts.notes.push(focusNote(focus));
     const extras = await this.contextParts.for(run, { remote });
     // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
     const fullHistory = await this.contextParts.history(run, history);
@@ -1252,6 +1281,8 @@ export class RunsService {
       // A cloud machine's run: never a secret that would take Claude Code off the person's plan.
       ...(machineId ? { secrets: machineSecrets(extras.secrets as Array<{ name: string }>), spend: null } : {}),
       machine: machineId ? { id: machineId } : null,
+      // A chat's focus, whose folder the instruction names (contracts/agent-runs.md, "A chat's focus").
+      focus: focus ? { kind: focus.kind, id: focus.id, name: focus.name, path: focus.path, teamId: focus.teamId } : null,
       messages: await this.queuedMessages(run),
     };
   }
@@ -1350,6 +1381,18 @@ export class RunsService {
     });
   }
 
+  /**
+   * A chat run's focus, a team or a project (contracts/agent-runs.md, "A chat's focus"): its chat's,
+   * while its person may have it and the run reaches its folder (a shared chat's run reaches what
+   * every reader can). Null for any other run.
+   */
+  async focusOf(run: Run): Promise<RunFocus | null> {
+    const focus = await this.chatFocus.ofRun(run);
+    if (!focus) return null;
+    const narrowing = await this.runStorage.narrowingFor(run);
+    return narrowing?.roots && !narrowing.roots.includes(focus.rootId) ? null : focus;
+  }
+
   /** The mode a run in `mode` works in now: lowered to the workspace's highest mode. */
   async modeIn(workspaceId: string, mode: RunMode | null | undefined): Promise<RunMode> {
     return cappedMode(mode ?? DEFAULT_RUN_MODE, await this.settings.maxRunMode(workspaceId));
@@ -1366,6 +1409,7 @@ export class RunsService {
       runnerId?: string | null;
       sandbox?: RunSandbox | null;
       planStatus?: PlanStatus | null;
+      permissionMode?: PermissionMode | null;
     },
   ): Promise<Record<string, ToolRuleValue>> {
     const rules = await this.modeRulesFor(run);
@@ -1379,13 +1423,24 @@ export class RunsService {
    * access describes them; for any other run, its rules now.
    */
   rulesOnceApproved(
-    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null; permissionMode?: PermissionMode | null },
   ): Promise<Record<string, ToolRuleValue>> {
     return this.modeRulesFor(run);
   }
 
-  /** The rules a run follows once it isn't planning: its mode's, capped, kept to its scope. */
+  /**
+   * The rules a run follows once it isn't planning: its mode's, capped, kept to its scope, and in
+   * the Ask permission mode every change asking (contracts/agent-runs.md, "Ask").
+   */
   private async modeRulesFor(
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null; permissionMode?: PermissionMode | null },
+  ): Promise<Record<string, ToolRuleValue>> {
+    const rules = await this.scopedModeRules(run);
+    return run.permissionMode === 'ask' ? askRules(rules) : rules;
+  }
+
+  /** A run's mode's rules, capped, kept to its scope. */
+  private async scopedModeRules(
     run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null; sandbox?: RunSandbox | null },
   ): Promise<Record<string, ToolRuleValue>> {
     const [rules, cap, egress] = await Promise.all([

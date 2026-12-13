@@ -42,6 +42,12 @@ export interface ModelChoice {
   label: string;
   /** The provider's label in this workspace: "Anthropic", "Team proxy". */
   detail: string;
+  /** Today's price in US dollars per million tokens, when the agents list has one. */
+  price?: { input: number; output: number } | null;
+  /** How many tokens it reads at once, when known. */
+  contextWindow?: number | null;
+  /** Served by the deployment's included models (the model providers' `included` row). */
+  included?: boolean;
 }
 
 export const modelKey = (model: ModelRef): string => `${model.provider}/${model.id}`;
@@ -51,6 +57,8 @@ export interface ProviderLabel {
   provider: string;
   label: string;
   models: readonly string[];
+  /** The deployment's included models (contracts/agent-runs.md): one read-only row. */
+  included?: boolean;
 }
 
 /**
@@ -80,7 +88,15 @@ export function modelChoices(
     seen.add(key);
     const sameKind = (providers ?? []).filter((provider) => provider.provider === listed.provider);
     const owner = sameKind.find((provider) => provider.models.includes(listed.id)) ?? sameKind[0];
-    choices.push({ key, model, label: listed.name || modelLabel(listed.id), detail: owner?.label ?? "" });
+    choices.push({
+      key,
+      model,
+      label: listed.name || modelLabel(listed.id),
+      detail: owner?.label ?? "",
+      price: validPrice(listed.price),
+      contextWindow: typeof listed.contextWindow === "number" && listed.contextWindow > 0 ? listed.contextWindow : null,
+      included: Boolean(owner?.included && owner.models.includes(listed.id)),
+    });
   }
   if (defaultModel) {
     const index = choices.findIndex((choice) => choice.key === modelKey(defaultModel));
@@ -89,6 +105,12 @@ export function modelChoices(
   // Auto first, so a new chat starts on it: the API lists it only where it is the default for new chats.
   if (auto) choices.unshift(auto);
   return choices;
+}
+
+/** A price the list sent, when both its numbers are prices. */
+function validPrice(price: { input?: unknown; output?: unknown } | null | undefined): { input: number; output: number } | null {
+  const fine = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+  return price && fine(price.input) && fine(price.output) ? { input: price.input, output: price.output } : null;
 }
 
 /** "claude-opus-5-5" → "Opus 5.5", "gpt-6.2-sol" → "GPT-6.2 Sol", others as they are. */

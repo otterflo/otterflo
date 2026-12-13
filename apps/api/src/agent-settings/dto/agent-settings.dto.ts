@@ -7,7 +7,7 @@ import { MODEL_ID_PATTERN } from '../../model-providers/dto/model-providers.dto.
 import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
 import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
-import { BUDGET_LIMITS, RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
+import { BUDGET_LIMITS, RUN_MODES, type RunMode, SERVER_PERMISSION_MODES, type ServerPermissionMode } from '../../runs/lib/run-types.js';
 import { HelpersSettingsDto, UpdateHelpersSettingsDto } from '../../swarms/dto/helpers-settings.dto.js';
 
 export const UNAVAILABLE_REASONS = ['not_installed', 'unverified', 'no_sandbox'] as const;
@@ -241,6 +241,16 @@ export class AgentSettingsDto {
   maxRunMode: RunMode;
 
   @ApiProperty({
+    enum: SERVER_PERMISSION_MODES,
+    isArray: true,
+    example: ['auto', 'ask'],
+    description:
+      'The permission modes runs on this server take (contracts/agent-runs.md, "Ask"): `auto`, the default, sent as no `permissionMode`, and `ask`. ' +
+      'A client offers Ask only when this lists it. They run on every place a run can go.',
+  })
+  permissionModes: ServerPermissionMode[];
+
+  @ApiProperty({
     type: ModelRefDto,
     nullable: true,
     description: "The model for agents' small, quick calls. Null: the run's provider's small model, else the run's model.",
@@ -271,6 +281,15 @@ export class AgentSettingsDto {
   agents: AgentOptionDto[];
 }
 
+/** A model's price today, in US dollars per million tokens. */
+export class AgentModelPriceDto {
+  @ApiProperty({ example: 2 })
+  input: number;
+
+  @ApiProperty({ example: 10 })
+  output: number;
+}
+
 export class AgentModelDto {
   @ApiProperty({ example: 'claude-sonnet-5-5' })
   id: string;
@@ -280,6 +299,13 @@ export class AgentModelDto {
 
   @ApiProperty({ example: 'anthropic', description: 'Its provider: start a run with `model: { provider, id }`.' })
   provider: string;
+
+  @ApiPropertyOptional({
+    type: AgentModelPriceDto,
+    nullable: true,
+    description: "Today's price for a call of ordinary length, in US dollars per million tokens, from Otterflo's price table. Null when the table has none (Auto, a workspace's own endpoint).",
+  })
+  price?: AgentModelPriceDto | null;
 }
 
 /** An agent as pickers and the agent settings list it (`GET /v1/workspaces/:id/agents`). */

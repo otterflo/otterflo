@@ -22,6 +22,7 @@ import {
   planHoldSeconds,
   type PlanInput,
 } from '../lib/plan-words.js';
+import { ASK_AFTER_PLAN } from '../../runs/lib/permission-mode.js';
 
 /** The first wait before the new rules are sent again, doubled each time up to RULES_RETRY_MAX_MS. */
 const RULES_RETRY_MS = 500;
@@ -64,6 +65,8 @@ export class PlansService {
     const plan = cleanPlan(input);
     // The mode the card shows: the run's, lowered to the workspace's highest mode now. Read again at approval.
     const shown = await this.runs.modeIn(run.workspaceId, run.mode);
+    // Plan first wins while the run plans; once approved, a run in Ask asks before each change (contracts/agent-runs.md, "Ask").
+    const asks = run.permissionMode === 'ask' ? { permissionMode: 'ask' as const } : {};
     const answered: { by: string; approvalId: string }[] = [];
     const refusal = await this.approvals.hold({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
@@ -72,7 +75,7 @@ export class PlansService {
       signal,
       // Less than an agent's own MCP timeout, so it hears how the plan ended (Codex: planHoldSeconds).
       seconds: planHoldSeconds(run.agent.harness, this.approvals.timeoutSeconds),
-      card: { ...planCardText(run.agent.name, plan.summary), card: { kind: 'plan', plan, mode: shown } },
+      card: { ...planCardText(run.agent.name, plan.summary), card: { kind: 'plan', plan, mode: shown, ...asks } },
       onAllowed: (allowed) => {
         answered.push(allowed);
       },
@@ -84,7 +87,8 @@ export class PlansService {
     });
     if (refusal) return refusal;
     const mode = await this.approve(run, plan.steps, answered[0] ?? null);
-    return { content: [{ type: 'text', text: approvedText(plan.steps) }], structuredContent: { status: 'approved', mode, steps: plan.steps } };
+    const text = asks.permissionMode ? `${approvedText(plan.steps)}\n\n${ASK_AFTER_PLAN}` : approvedText(plan.steps);
+    return { content: [{ type: 'text', text }], structuredContent: { status: 'approved', mode, ...asks, steps: plan.steps } };
   }
 
   /**
@@ -109,7 +113,7 @@ export class PlansService {
     if (!(await this.sendRules(run))) void this.keepSending(run);
     const person = await this.personOf(answered?.by ?? run.startedBy);
     await this.streams
-      .appendEvent(run.id, 'run.plan_approved', { mode, by: person })
+      .appendEvent(run.id, 'run.plan_approved', { mode, ...(run.permissionMode === 'ask' ? { permissionMode: 'ask' } : {}), by: person })
       .catch((error: unknown) => this.logger.warn(`Run ${run.id}: could not record that its plan was approved: ${String(error)}`));
     // The steps become the run's checklist (contracts/agent-runs.md, "Events": plan.updated); an agent that keeps one replaces it.
     await this.streams

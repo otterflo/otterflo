@@ -198,6 +198,8 @@ pub struct ApprovalRequest {
     pub title: String,
     /// One plain sentence.
     pub details: String,
+    /// The tool's input as it came: the card's event masks and redacts it
+    /// (`segment::card_input`), once.
     pub input: Value,
 }
 

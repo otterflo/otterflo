@@ -260,6 +260,8 @@ export interface PostMessageInput {
     effort?: Effort;
     /** The run plans first: no changes until the sender approves its plan (contracts/agent-runs.md, "Plan first"). Sent only when on. */
     planFirst?: boolean;
+    /** Ask before each change (contracts/agent-runs.md, "Permission mode"). Auto, the default, is never sent. */
+    permissionMode?: "ask";
   };
 }
 

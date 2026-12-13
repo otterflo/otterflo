@@ -136,7 +136,8 @@ describe('placed starts (e2e)', () => {
     expect((await sam.agent.get(`/v1/runs/${planned.id}`).expect(200)).body.location.kind).toBe('cloud');
     await sam.agent.post(`/v1/runs/${planned.id}/stop`).expect(202);
     // Named: refused before anything is looked up.
-    expect((await startTask(sam, await newTask(sam, 'On the Air, plan first'), { where: `mac:${mac.id}`, planFirst: true }).expect(400)).body.error.message).toBe(elsewhere);
+    const refused = (await startTask(sam, await newTask(sam, 'On the Air, plan first'), { where: `mac:${mac.id}`, planFirst: true }).expect(400)).body.error;
+    expect(refused).toEqual({ code: 'invalid', message: elsewhere, reason: 'plan_first_not_here' });
 
     // A team runner, open to members.
     const box = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Plan box' }).expect(201)).body as Json;
@@ -168,6 +169,18 @@ describe('placed starts (e2e)', () => {
     expect((await sam.agent.get(`/v1/runs/${waits.id}`).expect(200)).body).toMatchObject({ planStatus: 'planning', sandbox: { kind: 'docker' }, location: { kind: 'cloud' } });
     await sam.agent.post(`/v1/runs/${waits.id}/stop`).expect(202);
     await sam.agent.put(`/v1/workspaces/${ws}/run-order/mine`).send({ order: [{ where: 'cloud' }] }).expect(200);
+  });
+
+  it("runs Ask on a person's own Mac too, and keeps it when the run moves", async () => {
+    // contracts/agent-runs.md, "Ask": it only sets the run's rules, which a Mac's app applies from the start.
+    const mac = (await sam.agent.post(`/v1/workspaces/${ws}/runners/mine`).send({ name: "Sam's Studio" }).expect(201)).body as Json;
+    await macBeat(mac.token);
+    const onMac = (await startTask(sam, await newTask(sam, 'On the Studio, asking'), { where: `mac:${mac.id}`, permissionMode: 'ask' }).expect(201)).body as Json;
+    expect(onMac).toMatchObject({ permissionMode: 'ask', sandbox: { kind: 'mac' } });
+    const moved = (await sam.agent.post(`/v1/runs/${onMac.id}/move`).send({ where: 'cloud' }).expect(201)).body as Json;
+    expect(moved).toMatchObject({ permissionMode: 'ask' });
+    expect(moved.id).not.toBe(onMac.id);
+    await sam.agent.post(`/v1/runs/${moved.id}/stop`).expect(202);
   });
 
   it("sends a person's own runs to their own server, on their own plan, and nothing else", async () => {

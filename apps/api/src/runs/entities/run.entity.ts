@@ -16,6 +16,8 @@ import { Chat } from '../../chats/entities/chat.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { Runner } from '../../runners/entities/runner.entity.js';
 import {
+  PERMISSION_MODES,
+  type PermissionMode,
   type PersonRef,
   PLAN_STATUSES,
   type PlanStatus,
@@ -79,6 +81,7 @@ export interface RunWriteScope {
 @Check(`"mode" IN (${list(RUN_MODES)})`)
 @Check(`"effort" IN (${list(EFFORTS)})`)
 @Check(`"plan_status" IN (${list(PLAN_STATUSES)})`)
+@Check(`"permission_mode" IN (${list(PERMISSION_MODES)})`)
 export class Run {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -124,6 +127,14 @@ export class Run {
    */
   @Column({ type: 'text', nullable: true })
   planStatus: PlanStatus | null;
+
+  /**
+   * The Ask permission mode (contracts/agent-runs.md, "Ask"): `ask`, every tool that changes
+   * something asks for this run, on top of `mode`; null for a run without it. With plan first, it
+   * applies once the plan is approved.
+   */
+  @Column({ type: 'text', nullable: true })
+  permissionMode: PermissionMode | null;
 
   // Written as Postgres prints it (keys sorted), so migration:generate sees no change.
   @Column({ type: 'jsonb', default: () => `'{"costCents": 0, "inputTokens": 0, "outputTokens": 0}'` })

@@ -41,6 +41,7 @@ import {
   cleanUnpushed,
   cleanUsage,
   cleanViewRoots,
+  redactedEventData,
 } from '../lib/run-event-data.js';
 import {
   entryFields,
@@ -392,16 +393,19 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
 
   /**
    * Keeps an entry that can't be stored in `run_event_failures`, so the stream moves on. A run's
-   * last event is replaced by one that ends the run without what could not be stored.
+   * last event is replaced by one that ends the run without what could not be stored. A tool input
+   * it carries is redacted as a card's is, so no secret is kept there either.
    */
   private async setAside(client: pg.Client, streamId: string, fields: string[], event: RunEventEntry, error: unknown): Promise<Stored> {
     const raw = entryFields(fields);
     this.logger.error(`Run event ${streamId} (${event.type}, run ${event.runId}) could not be stored, so it was set aside: ${describe(error)}`);
     try {
+      const redacted = redactedEventData(event.type, event.data);
+      const kept = redacted ? JSON.stringify(redacted) : (raw.data ?? '');
       await client.query(
         `INSERT INTO "run_event_failures" ("stream_id", "run_id", "type", "data", "error") VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT ("stream_id") DO NOTHING`,
-        [streamId, event.runId, event.type, clipText(raw.data ?? '', 64 * 1024), clipText(describe(error), 2000)],
+        [streamId, event.runId, event.type, clipText(kept, 64 * 1024), clipText(describe(error), 2000)],
       );
     } catch (failure) {
       if (isTransientError(failure)) throw failure;
@@ -747,7 +751,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // MCP server's next call sees it at once; the event says so in the run's order, with the mode it works in now.
         const mode = (RUN_MODES as readonly string[]).includes(String(data.mode)) ? (data.mode as RunMode) : null;
         if (!mode) return null;
-        return { data: { mode, by: cleanPerson(data.by) } };
+        // And Ask, when the run still asks before each change (contracts/agent-runs.md, "Ask").
+        return { data: { mode, ...(data.permissionMode === 'ask' ? { permissionMode: 'ask' } : {}), by: cleanPerson(data.by) } };
       }
       // Placing's own events (contracts/run-locations.md, "Fields and events"): the API writes them as they are kept.
       case 'run.rerouted':

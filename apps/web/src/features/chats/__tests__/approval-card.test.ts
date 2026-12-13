@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApprovalCard } from "../approval-card";
-import { approvalInputText, canAllow, previewLines } from "../approval-text";
+import { approvalInputText, canAllow, isAskRun, offersAlwaysAllow, previewLines } from "../approval-text";
 import { approvalKeyDecision } from "../keys";
 import { applyRunEvent, emptyRunState } from "../run-state";
 import { parseApproval, parseRunEvent, type Approval } from "../run-types";
@@ -147,5 +147,46 @@ describe("approval input", () => {
     const html = card(parseApproval(cutWriteFile())!, "user-2");
     expect(html).toContain("Part of this input was cut, so it can&#x27;t be allowed.");
     expect(buttons(html).some((button) => /Allow/.test(button.text))).toBe(false);
+  });
+});
+
+describe("a card in a run in Ask", () => {
+  const askCard = (value: Approval, run: { permissionMode?: string | null } | null) =>
+    renderToStaticMarkup(
+      createElement(ApprovalCard, {
+        approval: value,
+        run,
+        agent: { id: "otterflo" },
+        agentName: "Otterflo",
+        viewerId: "user-1",
+        deciding: undefined,
+        denying: false,
+        onDenyingChange: () => {},
+        onDecide: () => {},
+      }),
+    );
+
+  it("offers Allow once and Deny, never Always allow, which would stop the tool asking for the rest of the run", () => {
+    const texts = (html: string) => buttons(html).map((button) => button.text.replace(/[⌘⌥⌫↵]|Ctrl|Alt/g, "").trim());
+    expect(texts(askCard(approval(), { permissionMode: "ask" })).filter((text) => /allow|deny/i.test(text))).toEqual(["Deny", "Allow once"]);
+    // Any other run keeps it.
+    expect(texts(askCard(approval(), { permissionMode: null })).filter((text) => /allow|deny/i.test(text))).toEqual(["Deny", "Always allow", "Allow once"]);
+    expect(texts(askCard(approval(), null)).filter((text) => /allow|deny/i.test(text))).toEqual(["Deny", "Always allow", "Allow once"]);
+  });
+
+  it("says so in the rule every screen uses, and ⌥⌘↵ from the chat does nothing there", () => {
+    expect(isAskRun({ permissionMode: "ask" })).toBe(true);
+    expect(isAskRun({ permissionMode: null })).toBe(false);
+    expect(isAskRun(undefined)).toBe(false);
+    expect(offersAlwaysAllow(approval(), { permissionMode: "ask" })).toBe(false);
+    expect(offersAlwaysAllow(approval(), { permissionMode: null })).toBe(true);
+    // A card that asks every time never offers it either.
+    expect(offersAlwaysAllow(approval({ tool: "otterflo:use_secret" }), null)).toBe(false);
+    const altCommandEnter = { key: "Enter", code: "Enter", metaKey: true, altKey: true, ctrlKey: false, shiftKey: false };
+    const commandEnter = { ...altCommandEnter, altKey: false };
+    const context = { inApprovalCard: false, fieldText: null, platform: "mac" as const };
+    expect(approvalKeyDecision(altCommandEnter, { ...context, alwaysAllow: false })).toBeNull();
+    expect(approvalKeyDecision(commandEnter, { ...context, alwaysAllow: false })).toBe("allow_once");
+    expect(approvalKeyDecision(altCommandEnter, context)).toBe("always_allow");
   });
 });

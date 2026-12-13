@@ -37,7 +37,7 @@ It disappears from their Shared with you within a couple of minutes, and they ca
 
 ## Agents
 
-When you let an agent use your files in a chat (attach one of them, or switch on **Use my files**), it can also read what others shared with you, at `/Shared with you`, and never change it there. Others in that chat don't see what it read there. Tasks' agents never reach shared items: the whole team sees what a task's agents do.
+When you let an agent use your files in a chat (attach one of them, or switch on **Use Private files** in the message box's Tools menu), it can also read what others shared with you, at `/Shared with you`, and never change it there. Others in that chat don't see what it read there. Tasks' agents never reach shared items: the whole team sees what a task's agents do.
 
 ## On the Mac
 

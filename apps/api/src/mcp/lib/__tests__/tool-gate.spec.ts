@@ -193,6 +193,61 @@ describe("a run's gate while it plans first (contracts/agent-runs.md, \"Plan fir
   });
 });
 
+describe("a run's gate in Ask (contracts/agent-runs.md, \"Ask\")", () => {
+  function asking(rules: Record<string, ToolRuleValue>, callRules?: CallRules) {
+    const held: string[] = [];
+    const approvals = {
+      hold: async ({ tool }: { tool: string }) => {
+        held.push(tool);
+        return WAITING;
+      },
+    };
+    const gate = new RunToolGate({
+      run: { id: 'r-1', workspaceId: 'w-1', startedBy: 'u-1', agentName: 'Claude Code', harness: 'claude-code' },
+      rules,
+      approvals: approvals as never,
+      signal: new AbortController().signal,
+      asks: true,
+      ...(callRules ? { callRules } : {}),
+    });
+    return { gate, held };
+  }
+
+  it("asks before every tool that changes something, whatever its rule allows, another server's included", async () => {
+    const { gate, held } = asking({ write_file: 'allowed', '*': 'allowed' });
+    expect(await gate.check('write_file', false, { path: '/General/a.md' })).toEqual(WAITING);
+    expect(await gate.check('linear_create_issue', false, {})).toEqual(WAITING);
+    // A per-call rule that would let it run (a follow-up following start_helpers') asks too.
+    const followUp = asking({}, async (tool) => (tool === 'message_helper' ? { rule: 'allowed' } : null));
+    expect(await followUp.gate.check('message_helper', false, {})).toEqual(WAITING);
+    expect([...held, ...followUp.held]).toEqual(['write_file', 'linear_create_issue', 'message_helper']);
+  });
+
+  it('lets reads, posts and questions run as their rules say, and keeps Off', async () => {
+    const { gate, held } = asking({ remember: 'off' });
+    expect(await gate.check('read_file', true, {})).toBeNull();
+    expect(await gate.check('web_fetch', true, { url: 'https://acme.example' })).toBeNull();
+    expect(await gate.check('post_message', false, { text: 'Starting.' })).toBeNull();
+    expect(await gate.check('ask_person', false, {})).toBeNull();
+    expect(await gate.check('propose_plan', false, {})).toBeNull();
+    expect((await gate.check('remember', false, {}))?.isError).toBe(true);
+    expect(gate.isOff('remember')).toBe(true);
+    expect(held).toEqual([]);
+  });
+
+  it("adds no card before a tool whose own card is the ask: ask_to_merge's", async () => {
+    const { gate, held } = asking({}, async (tool) => (tool === 'ask_to_merge' ? { rule: 'allowed' } : null));
+    expect(await gate.check('ask_to_merge', false, {})).toBeNull();
+    expect(held).toEqual([]);
+  });
+
+  it('asks from its own branch too: open_pull_request runs there only with no rule set', async () => {
+    const { gate, held } = asking({});
+    expect(await gate.check('open_pull_request', false, { repo: 'acme/app', branch: 'otterflo/ENG-1-fix' })).toEqual(WAITING);
+    expect(held).toEqual(['open_pull_request']);
+  });
+});
+
 describe('rules made from more than one (contracts/model-routing.md, "Images")', () => {
   it('takes the strictest: Off over Ask over Allowed', () => {
     expect(stricterRule('allowed', 'allowed')).toBe('allowed');

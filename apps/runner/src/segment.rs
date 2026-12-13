@@ -10,7 +10,6 @@ use crate::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent}
 use crate::prices::{StepUsage, Usage, add_step_with, has_price_with};
 use crate::protocol::{Decision, RunContext};
 use crate::proxy::{Meter, Priced};
-use crate::titles::redact_input;
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use serde_json::json;
@@ -363,7 +362,7 @@ impl Segment {
                     "tool": request.tool,
                     "title": request.title,
                     "details": request.details,
-                    "input": redact_input(&request.input),
+                    "input": card_input(&self.ctx.run.id, &request.input),
                     "requestedFor": self.ctx.person.user_id,
                     "createdAt": now.to_rfc3339_opts(SecondsFormat::Millis, true),
                     "status": "pending",
@@ -778,6 +777,19 @@ impl Callbacks for Segment {
     fn person_name(&self) -> Option<String> {
         Some(self.ctx.person.name.clone())
     }
+}
+
+/// A card's input as the event carries it, the one place a card's input is redacted: the run's
+/// secrets masked in the input as it came, then secret-named keys removed and cut to a card's
+/// 64 KiB (`otterflo_policy::redact_input`), so no secret is cut in two and left half shown. The
+/// event masks it again.
+pub(crate) fn card_input(
+    run_id: &str,
+    input: &serde_json::Value,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut whole = input.clone();
+    crate::secrets::mask_value(run_id, &mut whole);
+    otterflo_policy::redact_input(&whole)
 }
 
 #[cfg(test)]

@@ -1992,6 +1992,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "otterflo-policy"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "otterflo-runner"
 version = "0.0.1"
 dependencies = [
@@ -2007,6 +2016,7 @@ dependencies = [
  "futures",
  "otterflo-model-proxy",
  "otterflo-names",
+ "otterflo-policy",
  "otterflo-save-rules",
  "redis",
  "reqwest",

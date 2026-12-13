@@ -36,6 +36,8 @@ RUN npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-n
       "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")" \
  && npm cache clean --force
 COPY packages/typescript-config packages/typescript-config
+# What the agent keeps out of its steps' input (@otterflo/policy): plain JavaScript, no build.
+COPY packages/policy packages/policy
 COPY apps/agent/package.json apps/agent/
 RUN pnpm install --frozen-lockfile --filter @otterflo/agent...
 COPY apps/agent apps/agent

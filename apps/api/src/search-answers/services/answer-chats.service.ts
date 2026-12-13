@@ -91,7 +91,7 @@ export class AnswerChatsService {
     if (!thread) throw notFound('This answer is no longer kept. Ask again.');
 
     const title = Array.from(thread[0]!.question.replace(/\s+/g, ' ').trim()).slice(0, TITLE_CHARS).join('');
-    const chat = await this.chats.create(actor, workspaceId, title);
+    const chat = await this.chats.create(actor, workspaceId, { title });
     const messageIds = thread.flatMap((turn) => turn.sources.filter((source) => source.kind === 'chat' && source.messageId).map((source) => source.messageId!));
     const records: SourceMessage[] = messageIds.length
       ? await this.dataSource.query(`SELECT "id", "role", "source_roots", "source_uses", "plugin_uses", "source_chats" FROM "chat_messages" WHERE "id" = ANY($1::uuid[])`, [messageIds])

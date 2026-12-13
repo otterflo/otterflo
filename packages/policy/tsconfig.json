@@ -1,0 +1,10 @@
+{
+  "extends": "@otterflo/typescript-config/library.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["index.d.ts", "cases.d.ts", "__tests__", "vitest.config.ts"]
+}

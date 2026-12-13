@@ -198,7 +198,13 @@ impl EventSink {
             pending.stream = stream;
             self.enqueue_text(before.0, &before.1);
         }
-        pending.text.push_str(text);
+        // Without NUL, which the stored text loses anyway: a secret's value with NUL inside it is
+        // held back and masked whole.
+        if text.contains('\0') {
+            pending.text.push_str(&text.replace('\0', ""));
+        } else {
+            pending.text.push_str(text);
+        }
         if pending.text.chars().count() >= DELTA_MAX_CHARS {
             let text = self.sendable(&mut pending.text);
             drop(pending);

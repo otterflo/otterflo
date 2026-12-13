@@ -47,6 +47,11 @@ export interface RunMemoryScope {
   shared: boolean;
   /** A task run's folder. */
   taskFolder: { path: string; rootId: string } | null;
+  /**
+   * A chat run's focus, when it is a project, by its id in the project index (contracts/agent-runs.md,
+   * "A chat's focus"): its memories load as an attached project's do. Absent or null: none.
+   */
+  chatProject?: { id: string } | null;
 }
 
 /** A person's own device files, for the memory module. */

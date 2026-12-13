@@ -2,8 +2,8 @@
 // models: Anthropic models speak Messages, every other provider Chat Completions to the proxy,
 // which reaches the provider. The key is the run's proxy token, never a provider key.
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { clipText } from '@otterflo/policy';
 import type { Effort, RunModel } from './run-file.js';
-import { clipText } from './text.js';
 
 const LABELS: Record<string, string> = {
   anthropic: 'Anthropic',

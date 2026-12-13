@@ -122,7 +122,7 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
           onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>, options?: { cancel?: boolean }) =>
             decide(approval.id, decision, message, inputs, options),
         };
-        return approval.hidden ? <HiddenApprovalCard key={approval.id} {...props} /> : <ApprovalCard key={approval.id} {...props} agent={agent} viewerId={viewerId} />;
+        return approval.hidden ? <HiddenApprovalCard key={approval.id} {...props} /> : <ApprovalCard key={approval.id} {...props} run={run.run} agent={agent} viewerId={viewerId} />;
       }}
     />
   );

@@ -1,7 +1,7 @@
 // Short, plain words for what the agent does: step titles ("Read Q4 roadmap.md") and step
 // summaries ("Saved version 3"), the kind of each step, and the paths a call changed.
 
-import { clipText } from './text.js';
+import { clipText } from '@otterflo/policy';
 
 type Args = Record<string, unknown>;
 

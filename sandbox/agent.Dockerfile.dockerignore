@@ -4,8 +4,11 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !packages/typescript-config
+!packages/policy
 !apps/agent
 **/node_modules
 **/dist
 apps/agent/test
 apps/agent/src/__tests__
+packages/policy/__tests__
+packages/policy/cases

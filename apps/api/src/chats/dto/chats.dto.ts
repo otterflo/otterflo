@@ -21,7 +21,8 @@ import {
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { Trim } from '../../common/dto/common.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
-import { NAMED_WHERE } from '../../runs/lib/run-types.js';
+import { NAMED_WHERE, PERMISSION_MODES, type PermissionMode } from '../../runs/lib/run-types.js';
+import { FOCUS_KINDS, type FocusKind } from '../../tasks/lib/chat-focus.js';
 import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
 import { MESSAGE_DELIVERIES, MESSAGE_ROLES, type MessageDelivery, type MessageRole } from '../entities/chat-message.entity.js';
@@ -33,6 +34,11 @@ export const MESSAGES_PAGE = 200;
 export const CHAT_ACCESS = ['owner', ...CHAT_MEMBER_ACCESS] as const;
 export type ChatAccessDto = (typeof CHAT_ACCESS)[number];
 
+const FOCUS_ID_DESCRIPTION =
+  "The team or project the chat works within, by its folder's node id in the storage service: a team you're in (`rootId` in GET /v1/workspaces/{id}/teams), " +
+  "or a project you can open (`nodeId` in GET /v1/workspaces/{id}/projects); 400 otherwise. " +
+  "The chat's runs work from that folder, with its context (contracts/product-api.md, \"A chat's focus\").";
+
 export class CreateChatDto {
   @ApiPropertyOptional({ example: 'Launch plan', maxLength: 200 })
   @IsOptional()
@@ -40,16 +46,26 @@ export class CreateChatDto {
   @IsString()
   @Length(1, 200)
   title?: string;
+
+  @ApiPropertyOptional({ type: String, format: 'uuid', nullable: true, description: FOCUS_ID_DESCRIPTION })
+  @IsOptional()
+  @IsUUID()
+  focusId?: string | null;
 }
 
-/** `PATCH /v1/chats/:chatId`. */
+/** `PATCH /v1/chats/:chatId`: `title`, `focusId`, or both. */
 export class UpdateChatDto {
-  @ApiProperty({ type: String, nullable: true, example: 'Launch plan', maxLength: 200, description: 'The new title; null clears it (the UI shows "New chat").' })
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'Launch plan', maxLength: 200, description: 'The new title; null clears it (the UI shows "New chat").' })
   @Trim()
-  @ValidateIf((_, value) => value !== null)
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsString()
   @Length(1, 200)
-  title: string | null;
+  title?: string | null;
+
+  @ApiPropertyOptional({ type: String, format: 'uuid', nullable: true, description: `${FOCUS_ID_DESCRIPTION} null: the whole workspace.` })
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @IsUUID()
+  focusId?: string | null;
 }
 
 export class AttachmentDto {
@@ -113,6 +129,16 @@ export class MessageAgentDto {
   @IsOptional()
   @IsBoolean()
   planFirst?: boolean;
+
+  @ApiPropertyOptional({
+    enum: PERMISSION_MODES,
+    description:
+      '`ask`: every tool that changes something asks you first, for this message\'s run (contracts/agent-runs.md, "Ask"); reads keep their rules and Off stays off. ' +
+      'Left out: Auto, the default. With planFirst, it applies once you approve the plan. Runs on every place a run can go.',
+  })
+  @IsOptional()
+  @IsIn(PERMISSION_MODES)
+  permissionMode?: PermissionMode;
 }
 
 export class CreateMessageDto {
@@ -263,6 +289,15 @@ export class ChatDto {
   canDelete: boolean;
 
   @ApiProperty({
+    type: () => ChatFocusDto,
+    nullable: true,
+    description:
+      "The team or project the chat works within (contracts/product-api.md, \"A chat's focus\"), as it is now (a move follows the folder). " +
+      'Null: the whole workspace, or a focus that is gone or that the caller may not have.',
+  })
+  focus: ChatFocusDto | null;
+
+  @ApiProperty({
     type: () => ChatLeadDto,
     nullable: true,
     description:
@@ -270,6 +305,23 @@ export class ChatDto {
       "Null for any other chat. Its state follows from it and `activeRun`: Needs you, then Waiting on, Working, Idle.",
   })
   lead: ChatLeadDto | null;
+}
+
+export class ChatFocusDto {
+  @ApiProperty({ enum: FOCUS_KINDS, description: '`team`: a team folder. `project`: a folder with a project.md.' })
+  kind: FocusKind;
+
+  @ApiProperty({ format: 'uuid', description: "Its folder, by its node id in the storage service: a team's `rootId`, a project's `nodeId`." })
+  id: string;
+
+  @ApiProperty({ example: 'Spring launch', description: "The team's name, or the project's (its folder's)." })
+  name: string;
+
+  @ApiProperty({ example: '/Marketing/Projects/Spring launch' })
+  path: string;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'The team: the team itself, or the one whose folder holds the project.' })
+  teamId: string | null;
 }
 
 export class ChatLeadDto {

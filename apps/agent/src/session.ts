@@ -28,14 +28,13 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
+import { clipText, redactInput, safeText } from '@otterflo/policy';
 import { BackgroundCommands, CommandError } from './background.js';
 import { COPY_TOOLS, type CopyResult, FETCH_OUTPUT, FETCH_TOOL, FileCopies, SAVE_OUTPUT, SAVE_TOOL, sizeWords } from './files.js';
 import { describeModelError, isRefusal, registerProxyModels, thinkingFor } from './model.js';
 import { historyOf, instructionsFor, POST_TOOL, personText, type PromptImage } from './prompt.js';
-import { redactInput } from './redact.js';
 import { effortLines, type LoadRouter, loadRouter, routedModel } from './router-hook.js';
 import type { RunFile } from './run-file.js';
-import { clipText, safeText } from './text.js';
 import { CHECKLIST_TOOL, CODEMODE_TOOL, changedPaths, errorSummary, fileName, SANDBOX_TOOLS, sandboxTitle, stepSummary, stepTitle, type ToolKind, toolKind } from './titles.js';
 import { type HttpServer, RunMcp } from './tools.js';
 

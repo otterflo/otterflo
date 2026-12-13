@@ -35,6 +35,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 |---|---|
 | Type checks in every package | `pnpm turbo run check-types` |
 | Unit tests in one package | `pnpm --filter <package> test` |
+| The secret and credential rules in both languages, against the cases they share (`packages/policy/README.md`) | `pnpm --filter @otterflo/policy test` and `cargo test -p otterflo-policy` |
 | American spelling in every tracked file | `make spelling` |
 | Spelling, then Rust and TypeScript unit tests, in Docker | `make test` |
 | API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e`. Otterflo Cloud (the link, its events and the connect service) and plugins run on the fake cloud and the fake mail client (`OTTERFLO_CLOUD=fake`, `IMAP_PLUGIN=fake`, also the Docker stack's defaults): no test calls Otterflo Cloud or a mail server (`docs/development.md`, "Otterflo Cloud and plugins in development") |

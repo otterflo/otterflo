@@ -1190,17 +1190,20 @@ export class SwarmsService implements OnModuleInit {
     try {
       // On its person's plan: checked again now, at its lead's place (contracts/agent-swarms.md, "Plans": at each start).
       if (row.plan) await this.planStillHolds(lead, row);
+      // A lead in Ask: its helpers ask before each change too (contracts/agent-runs.md, "Ask").
+      const asks = lead.run?.permissionMode === 'ask' ? { permissionMode: 'ask' as const } : {};
       const run = await this.taskRuns.start(
         lead.actor,
         row.taskId,
         row.plan
-          ? { agent: row.agent.id, mode: row.mode, budget: { maxMinutes: row.slice.maxMinutes }, where: row.plan.where as never }
+          ? { agent: row.agent.id, mode: row.mode, ...asks, budget: { maxMinutes: row.slice.maxMinutes }, where: row.plan.where as never }
           : {
               agent: row.agent.id,
               model: row.model ?? undefined,
               // A helper works as hard as its lead (contracts/model-routing.md, "Effort").
               effort: lead.run?.effort,
               mode: row.mode,
+              ...asks,
               budget: row.slice,
               where: this.placeWhere(lead, row.where) as never,
             },

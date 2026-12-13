@@ -186,7 +186,7 @@ describe('run events', () => {
     expect(cleanApproval({ id: 'not-a-uuid', tool: 'write_file' })).toBeNull();
     expect(cleanApproval({ id: runId, tool: 'write_file', input: { content: 'x'.repeat(70_000) } })).toMatchObject({
       title: 'write_file',
-      input: { note: 'The input was too large to show.' },
+      input: { content: `${'x'.repeat(65_497)}…`, inputTruncated: true },
     });
   });
 });

@@ -1,6 +1,17 @@
 // Run modes (contracts/agent-runs.md, "Run modes"). Framework-free.
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { AUTO_BY_DEFAULT, offeredToRuns, planLocks, type RunPlace, settleNoAskTools, stricterRule, TOOL_CATALOG, writeSandboxRules } from '../../tool-rules/lib/tool-catalog.js';
+import {
+  askLocks,
+  AUTO_BY_DEFAULT,
+  offeredToRuns,
+  planLocks,
+  ruleForTool,
+  type RunPlace,
+  settleNoAskTools,
+  stricterRule,
+  TOOL_CATALOG,
+  writeSandboxRules,
+} from '../../tool-rules/lib/tool-catalog.js';
 import { RUN_MODES, type RunMode, type RunSandbox } from './run-types.js';
 
 /**
@@ -78,4 +89,38 @@ export function planningRules(rules: Record<string, ToolRuleValue>): Record<stri
   const planning = { ...rules };
   for (const tool of TOOL_CATALOG) if (offeredToRuns(tool.tool) && planLocks(tool.tool, tool.readOnly)) planning[tool.tool] = 'off';
   return planning;
+}
+
+/** The rule keys the tool catalog knows. */
+const CATALOG_KEYS: ReadonlySet<string> = new Set(TOOL_CATALOG.map((tool) => tool.tool));
+
+/**
+ * The rules of a run in the Ask permission mode (contracts/agent-runs.md, "Ask"), on top of its
+ * mode's: every tool that changes something (askLocks) asks, written out by name so the runner and
+ * the agents' own settings see each one; Off stays Off, and what only reads keeps its rule. A rule
+ * the catalog doesn't know (another MCP server's tool, an agent's own) that allows its tool asks
+ * instead: nothing says it only reads. When `*` lets every tool run (Full access, or a `*` of
+ * Allowed), it asks instead, for the same tools, and the catalog's tools that only read (and the
+ * ones Ask keeps) keep the rule they had through it, written out; one that follows another (`glob`,
+ * `grep` and `skill` follow `read`) gets that tool's rule.
+ */
+export function askRules(rules: Record<string, ToolRuleValue>): Record<string, ToolRuleValue> {
+  const result = { ...rules };
+  const openStar = rules['*'] === 'allowed';
+  for (const tool of TOOL_CATALOG) {
+    if (!offeredToRuns(tool.tool)) continue;
+    // A tool that follows another, with no rule of its own, goes on following it once `*` asks.
+    if (tool.follows) {
+      if (openStar && result[tool.tool] === undefined) result[tool.tool] = ruleForTool(tool.follows, rules, tool.readOnly);
+      continue;
+    }
+    const rule = ruleForTool(tool.tool, rules, tool.readOnly);
+    if (askLocks(tool.tool, tool.readOnly)) result[tool.tool] = rule === 'off' ? 'off' : 'ask';
+    else if (openStar && result[tool.tool] === undefined) result[tool.tool] = rule;
+  }
+  for (const [key, rule] of Object.entries(rules)) {
+    if (key !== '*' && !CATALOG_KEYS.has(key) && rule === 'allowed') result[key] = 'ask';
+  }
+  if (openStar) result['*'] = 'ask';
+  return result;
 }

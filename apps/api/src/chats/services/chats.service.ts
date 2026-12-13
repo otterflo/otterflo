@@ -54,6 +54,7 @@ import { ChatMember } from '../entities/chat-member.entity.js';
 import { ChatMessage, type MessageAttachment, type MessageSentWith } from '../entities/chat-message.entity.js';
 import { Chat } from '../entities/chat.entity.js';
 import { ChatFilesService } from './chat-files.service.js';
+import { ChatFocusService } from '../../tasks/services/chat-focus.service.js';
 import { memoryActivity } from '../../memory/lib/memory-activity.js';
 
 /** A page of a chat's messages, oldest first. `hasMore`: older messages remain (page back with `before`). */
@@ -65,7 +66,7 @@ export interface MessagesPage {
 /** How a chat looks to one caller: their access, its members, and their own marks on it. */
 type ChatView = Pick<ChatDto, 'access' | 'memberCount' | 'pinned' | 'archived' | 'canDelete'>;
 
-const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] = null, lead: ChatDto['lead'] = null): ChatDto => ({
+const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] = null, lead: ChatDto['lead'] = null, focus: ChatDto['focus'] = null): ChatDto => ({
   id: chat.id,
   workspaceId: chat.workspaceId,
   title: chat.title,
@@ -80,6 +81,7 @@ const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] =
   pinned: view.pinned,
   archived: view.archived,
   canDelete: view.canDelete,
+  focus,
   lead,
 });
 
@@ -150,6 +152,8 @@ export class ChatsService {
     private readonly chatLeads: ChatLeads,
     private readonly chatAnswers: ChatAnswers,
     private readonly runEvents: RunEventListeners,
+    // A chat's focus (contracts/product-api.md, "A chat's focus").
+    private readonly focuses: ChatFocusService,
   ) {
     // Messages still waiting when a run ends go to the chat's next run (contracts/agent-runs.md, "Messages while a run works").
     this.runs.onRunEnded((event) => this.settleQueued(event));
@@ -196,7 +200,12 @@ export class ChatsService {
     const used = options.file ? await this.chatsUsingFile(chats.map((chat) => chat.id), options.file) : null;
     const listed = used ? chats.filter((chat) => used.has(chat.id)) : chats;
     const ids = listed.map((chat) => chat.id);
-    const [active, counts, leads] = await Promise.all([this.runs.activeInChats(ids), this.memberCounts(ids), this.chatLeads.of(actor, workspaceId, ids)]);
+    const [active, counts, leads, focuses] = await Promise.all([
+      this.runs.activeInChats(ids),
+      this.memberCounts(ids),
+      this.chatLeads.of(actor, workspaceId, ids),
+      this.focuses.shown(workspaceId, actor.userId, listed.map((chat) => chat.focusId)),
+    ]);
     return listed.map((chat) => {
       const access: ChatAccess = chat.createdBy === actor.userId ? 'owner' : (sharedAccess.get(chat.id) ?? 'view');
       const mark = marks.get(chat.id);
@@ -205,6 +214,7 @@ export class ChatsService {
         { access, memberCount: counts.get(chat.id) ?? 0, pinned: mark?.pinned ?? false, archived: mark?.archived ?? false, canDelete: canDeleteChat(access, role) },
         active.get(chat.id) ?? null,
         leads.get(chat.id) ?? null,
+        (chat.focusId && focuses.get(chat.focusId)) || null,
       );
     });
   }
@@ -224,11 +234,13 @@ export class ChatsService {
     return new Set(rows.map((row) => row.chat_id));
   }
 
-  async create(actor: Actor, workspaceId: string, title?: string): Promise<ChatDto> {
+  /** Starts a chat, with a focus when one is named: a team the caller is in, or a project they can open (400 otherwise). */
+  async create(actor: Actor, workspaceId: string, input: { title?: string; focusId?: string | null } = {}): Promise<ChatDto> {
     await this.access.membership(actor, workspaceId);
-    const chat = await this.chats.save(this.chats.create({ workspaceId, createdBy: actor.userId, title: title ?? null }));
+    const focus = input.focusId ? await this.focuses.check(workspaceId, actor.userId, input.focusId) : null;
+    const chat = await this.chats.save(this.chats.create({ workspaceId, createdBy: actor.userId, title: input.title ?? null, focusId: focus?.id ?? null }));
     this.searchIndex.chatChanged(chat.id);
-    return toChatDto(chat, { access: 'owner', memberCount: 0, pinned: false, archived: false, canDelete: true });
+    return toChatDto(chat, { access: 'owner', memberCount: 0, pinned: false, archived: false, canDelete: true }, null, null, focus);
   }
 
   async get(actor: Actor, chatId: string): Promise<ChatDto> {
@@ -236,14 +248,29 @@ export class ChatsService {
     return this.view(chat, access, actor.userId, role);
   }
 
-  /** Renames a chat; null clears its title. Only its creator can. Its place in the list stays. */
-  async rename(actor: Actor, chatId: string, title: string | null): Promise<ChatDto> {
+  /**
+   * Renames a chat (null clears its title), sets its focus (null: the whole workspace), or both.
+   * Only its creator can. A focus must be a team they're in or a project they can open (400
+   * otherwise); its runs from then on work from there (contracts/product-api.md, "A chat's focus").
+   * Its place in the list stays.
+   */
+  async update(actor: Actor, chatId: string, input: { title?: string | null; focusId?: string | null }): Promise<ChatDto> {
+    if (input.title === undefined && input.focusId === undefined) throw invalid('Send title, focusId or both.');
     const { chat, access, role } = await this.find(actor, chatId);
-    if (access !== 'owner') throw forbidden("Only the chat's creator can rename it.");
+    if (access !== 'owner') {
+      throw forbidden(input.title !== undefined ? "Only the chat's creator can rename it." : "Only the chat's creator can change its focus.");
+    }
+    const focus = input.focusId ? await this.focuses.check(chat.workspaceId, actor.userId, input.focusId) : null;
     // Not through the entity: `updatedAt` moves with messages only.
-    await this.dataSource.query(`UPDATE "chats" SET "title" = $2 WHERE "id" = $1`, [chat.id, title]);
-    chat.title = title;
-    this.searchIndex.chatChanged(chat.id);
+    if (input.title !== undefined) {
+      await this.dataSource.query(`UPDATE "chats" SET "title" = $2 WHERE "id" = $1`, [chat.id, input.title]);
+      chat.title = input.title;
+      this.searchIndex.chatChanged(chat.id);
+    }
+    if (input.focusId !== undefined) {
+      await this.dataSource.query(`UPDATE "chats" SET "focus_id" = $2 WHERE "id" = $1`, [chat.id, focus?.id ?? null]);
+      chat.focusId = focus?.id ?? null;
+    }
     return this.view(chat, access, actor.userId, role);
   }
 
@@ -503,6 +530,8 @@ export class ChatsService {
             myFiles,
             // Plan first, for this message's run (contracts/agent-runs.md, "Plan first").
             planFirst: input.agent?.planFirst === true,
+            // Ask, for this message's run (contracts/agent-runs.md, "Ask").
+            permissionMode: input.agent?.permissionMode ?? null,
           },
           tx,
         );
@@ -559,6 +588,8 @@ export class ChatsService {
             // Its effort and plan first, for a run it starts later (contracts/model-routing.md, "Effort"; contracts/agent-runs.md, "Plan first").
             ...(input.agent.effort ? { effort: input.agent.effort } : {}),
             ...(input.agent.planFirst ? { planFirst: true } : {}),
+            // And Ask (contracts/agent-runs.md, "Ask").
+            ...(input.agent.permissionMode ? { permissionMode: input.agent.permissionMode } : {}),
           }
         : null,
       apiKey: actor.apiKey ? { id: actor.apiKey.id, name: actor.apiKey.name } : null,
@@ -771,6 +802,7 @@ export class ChatsService {
           messageId: first.id,
           myFiles: choice.myFiles,
           planFirst: choice.planFirst,
+          permissionMode: choice.permissionMode,
         },
         tx,
       );
@@ -918,13 +950,20 @@ export class ChatsService {
 
   private async view(chat: Chat, access: ChatAccess, userId: string, role: WorkspaceRole): Promise<ChatDto> {
     const reader = { userId, name: '', email: '', image: null, apiKey: null, activeWorkspaceId: chat.workspaceId };
-    const [active, counts, marks, leads] = await Promise.all([
+    const [active, counts, marks, leads, focuses] = await Promise.all([
       this.runs.activeInChats([chat.id]),
       this.memberCounts([chat.id]),
       this.marksOf(chat.id, userId),
       this.chatLeads.of(reader, chat.workspaceId, [chat.id]),
+      this.focuses.shown(chat.workspaceId, userId, [chat.focusId]),
     ]);
-    return toChatDto(chat, { access, memberCount: counts.get(chat.id) ?? 0, ...marks, canDelete: canDeleteChat(access, role) }, active.get(chat.id) ?? null, leads.get(chat.id) ?? null);
+    return toChatDto(
+      chat,
+      { access, memberCount: counts.get(chat.id) ?? 0, ...marks, canDelete: canDeleteChat(access, role) },
+      active.get(chat.id) ?? null,
+      leads.get(chat.id) ?? null,
+      (chat.focusId && focuses.get(chat.focusId)) || null,
+    );
   }
 
   /** How many people each chat is shared with. */

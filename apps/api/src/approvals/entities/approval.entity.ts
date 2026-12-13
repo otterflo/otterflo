@@ -14,7 +14,7 @@ import { Run } from '../../runs/entities/run.entity.js';
 import { AgentConnection } from '../../agent-connections/entities/agent-connection.entity.js';
 import { ApiKey } from '../../api-keys/entities/api-key.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
-import type { RunMode } from '../../runs/lib/run-types.js';
+import type { PermissionMode, RunMode } from '../../runs/lib/run-types.js';
 
 export const APPROVAL_STATUSES = ['pending', 'allowed', 'denied', 'canceled', 'expired'] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
@@ -61,6 +61,8 @@ export type ApprovalCard =
       kind: 'plan';
       plan: { summary: string; steps: string[]; details: string | null };
       mode: RunMode;
+      /** `ask`: once approved, the run still asks before each change (contracts/agent-runs.md, "Ask"). Absent without it. */
+      permissionMode?: PermissionMode;
       answer?: 'approved' | 'changed' | 'canceled' | null;
     };
 

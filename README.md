@@ -39,10 +39,12 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | `crates/otterflo-chunk` | Chunking, hashing and the version format, shared by every client and the server | Rust | In progress |
 | `crates/otterflo-sync` | Sync engine shared by the desktop app and the CLI | Rust | Planned |
 | `crates/otterflo-fuse` | The lazy, per-person workspace view for agents' sandboxes: listed on demand, read by chunk, saved back from a draft | Rust, FUSE (Linux) | In progress: E2B runs mount it by default |
+| `crates/otterflo-policy` | What Otterflo keeps out of what agents send: secrets in tool inputs on cards and steps, text shaped like an Anthropic credential. The same rules as `packages/policy` | Rust | In progress: the runner and the Mac app use it |
 | `crates/otterflo-save-rules` | What an agent's run may save into a workspace, for the runner, the workspace view and the desktop app | Rust | In progress |
 | `crates/otterflo-core` | Client core for the desktop and mobile apps, with Swift and Kotlin bindings | Rust, UniFFI | Planned |
 | `packages/model-prices` | Every model price Otterflo counts with, in one file the runner and the API both read | JSON | In progress |
 | `packages/ui` | shadcn/ui components with the Otterflo theme | React, Tailwind | In progress |
+| `packages/policy` | The same rules as `crates/otterflo-policy`, written down in its README and pinned by cases both read | TypeScript | In progress: the API and the built-in agent use it |
 | `packages/typescript-config` | Shared TypeScript settings | | |
 | `ee/` | Enterprise features under a commercial license | | Planned |
 | `docs/` | The user guide (`docs/guide`), and architecture, design and development notes | | |

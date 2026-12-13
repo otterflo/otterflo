@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { redactInput } from '@otterflo/policy';
 import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
 import { DECISION_CARD_SQL } from '../../approvals/lib/decision-cards.js';
@@ -15,7 +16,6 @@ import { AppError, conflict, invalid, unavailable } from '../../common/lib/error
 import { clipText } from '../../common/lib/safe-text.js';
 import type { MergeCardPull } from '../../github/lib/merge-cards.js';
 import { type GithubCaller, GithubToolsService } from '../../github/services/github-tools.service.js';
-import { redactInput } from '../../mcp/lib/approval-text.js';
 import { normalizePath, ToolError } from '../../mcp/lib/paths.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { isGoingStatus } from '../../runs/lib/run-types.js';
@@ -454,10 +454,13 @@ export class DecisionCardsService implements OnModuleInit {
     // A run that asked while it planned, and ended before its plan was approved: the run the answer starts plans first too
     // (contracts/agent-runs.md, "Plan first"), so the answer never opens changes nobody approved.
     const planFirst = run.planStatus === 'planning';
+    // A run in Ask: the run the answer starts asks before each change too (contracts/agent-runs.md, "Ask").
+    const kept = { ...(planFirst ? { planFirst: true } : {}), ...(run.permissionMode === 'ask' ? { permissionMode: 'ask' as const } : {}) };
+    const keeps = Object.keys(kept).length > 0;
     try {
       if (run.kind === 'chat' && run.chatId) {
         try {
-          await this.chats.postMessage(person, run.chatId, { content: text, ...(planFirst ? { agent: { id: run.agent.id, planFirst: true } } : {}) }, { cardAnswer: true });
+          await this.chats.postMessage(person, run.chatId, { content: text, ...(keeps ? { agent: { id: run.agent.id, ...kept } } : {}) }, { cardAnswer: true });
         } catch (error) {
           // A run at work in the chat: the answer goes at its turn's end, or its end.
           if (error instanceof AppError && error.getStatus() === 409) return await wait();
@@ -476,7 +479,7 @@ export class DecisionCardsService implements OnModuleInit {
       if (isGoingStatus(run.status)) return await wait();
       if (run.kind === 'task' && run.taskId) {
         try {
-          await this.taskRuns.start(person, run.taskId, { agent: run.agent.id, mode: run.mode, ...(planFirst ? { planFirst: true } : {}) }, run.workspaceId, {
+          await this.taskRuns.start(person, run.taskId, { agent: run.agent.id, mode: run.mode, ...kept }, run.workspaceId, {
             extraInstruction: `${displayName(person)} answered your card "${claimed.title}": ${text}`,
           });
         } catch (error) {

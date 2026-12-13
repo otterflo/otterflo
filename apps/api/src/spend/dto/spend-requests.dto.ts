@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { CreateMessageDto } from '../../chats/dto/chats.dto.js';
 import { StartTaskRunDto } from '../../runs/dto/task-runs.dto.js';
-import { RUN_KINDS, type RunKind } from '../../runs/lib/run-types.js';
+import { PERMISSION_MODES, type PermissionMode, RUN_KINDS, type RunKind } from '../../runs/lib/run-types.js';
 import { DECISIONS, type Decision, REQUEST_KINDS, type RequestKind, type RequestStatus, SHOWN_REQUEST_STATUSES } from '../lib/spend-requests.js';
 import { BUDGET_SCOPES, type BudgetScope, MAX_BUDGET_CENTS } from '../lib/spend-types.js';
 
@@ -213,6 +213,9 @@ class RequestRunDto {
 
   @ApiProperty({ description: 'The run plans first (contracts/agent-runs.md, "Plan first"): it changes nothing until its person approves its plan.' })
   planFirst: boolean;
+
+  @ApiProperty({ enum: PERMISSION_MODES, nullable: true, description: '`ask`: the run asks its person before every change (contracts/agent-runs.md, "Ask"). Null: without it.' })
+  permissionMode: PermissionMode | null;
 
   @ApiProperty({
     type: String,
