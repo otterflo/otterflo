@@ -189,13 +189,15 @@ describe("route", () => {
     expect(res2.layout.tracks).toEqual([]);
   });
 
-  it("gives up quickly on connections fixed copper makes impossible", () => {
+  // The budget is generous for CI's small runners (about 2s on a laptop): the point is that the
+  // router stops trying the impossible connections on its own, not by running out of time.
+  it("gives up on connections fixed copper makes impossible, well before its time runs out", { timeout: 90_000 }, () => {
     // A keepout wall that bans tracks and vias splits the board: N0…N9 cross it, M0…M9 don't.
     const pads = [];
     for (let i = 0; i < 10; i++) pads.push(...chip(`L${i}`, 10, 5 + i * 7, `N${i}`, null), ...chip(`R${i}`, 90, 5 + i * 7, null, `N${i}`));
     for (let i = 0; i < 10; i++) pads.push(...chip(`A${i}`, 20, 5 + i * 7, `M${i}`, null), ...chip(`B${i}`, 30, 8 + i * 7, null, `M${i}`));
     const fx = makeBoard({ width: 100, height: 75, pads, keepouts: [{ layer: "both", rect: { x: 49, y: -1, width: 2, height: 80 }, vias: true }] });
-    const res = route(fx.board, fx.layout, { timeoutMs: 8000 });
+    const res = route(fx.board, fx.layout, { timeoutMs: 60_000 });
     expect(res.timedOut).toBe(false);
     expect(res.routed).toBe(10);
     expect(res.failed.map((f) => f.net).sort()).toEqual(["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9"]);

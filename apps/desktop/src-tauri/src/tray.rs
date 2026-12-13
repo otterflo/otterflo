@@ -187,7 +187,7 @@ mod tests {
         for (bytes, scale) in [(include_bytes!("../icons/tray.png").as_slice(), 1), (include_bytes!("../icons/tray@2x.png").as_slice(), 2)] {
             let icon = Image::from_bytes(bytes).unwrap();
             assert_eq!((icon.width(), icon.height()), (20 * scale, 18 * scale));
-            let mut rows = icon.rgba().chunks_exact(4 * icon.width() as usize).map(|row| row.chunks_exact(4).any(|pixel| pixel[3] > 0));
+            let mut rows = icon.rgba().chunks_exact(4 * icon.width() as usize).map(|row| row.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
             assert_eq!(rows.position(|visible| visible), Some(3 * scale as usize));
             assert_eq!(rows.rev().position(|visible| visible), Some(3 * scale as usize));
 
