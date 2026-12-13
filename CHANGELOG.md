@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/otterflo/otterflo/compare/v0.24.0...v0.25.0) (2026-12-13)
+
+
+### Features
+
+* **design:** CAD models and circuit boards (PCB) in Design ([#151](https://github.com/otterflo/otterflo/issues/151)) ([0f47bf4](https://github.com/otterflo/otterflo/commit/0f47bf4e10629382fae6c74675ffb6d3ed7ae88a))
+
 ## [0.24.0](https://github.com/otterflo/otterflo/compare/v0.23.4...v0.24.0) (2026-12-13)
 
 
