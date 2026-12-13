@@ -134,9 +134,21 @@ export interface BindingResult {
   error?: string;
 }
 
+/**
+ * What a design is (contracts/design.md, "Kinds"): `ui`, the HTML artboards (also what a design
+ * without `kind` is), `cad`, a CAD model (model.js and params.json), or `pcb`, a circuit board
+ * (circuit.js and layout.json).
+ */
+export type DesignKindName = "ui" | "cad" | "pcb";
+
 /** `design.json`, read forgivingly. Unknown keys are kept as they are on every write. */
 export interface DesignManifest {
   format: 1;
+  /**
+   * What the design is; missing means `ui`. A kind this build doesn't know is kept as written, so
+   * the design opens as an unknown kind (never as HTML artboards) and is written back unchanged.
+   */
+  kind?: DesignKindName | (string & {});
   /** Artboard ids in the Artboards panel's order. */
   order: string[];
   /**

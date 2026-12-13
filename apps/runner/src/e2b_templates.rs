@@ -45,7 +45,7 @@ const FUSE_CRATES: [&str; 5] = [
 /// no new template. `start-` sets it apart from the tags that did follow it, whose builds held
 /// Claude Code; raise the number only for a new tag beside an old one. `start-2` added
 /// `bubblewrap`, for people's cloud machines' command namespaces (`machine_box.rs`).
-pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-2";
+pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-3";
 /// Where the built-in agent's sources are built, inside its template, then removed.
 const BUILD_DIR: &str = "/opt/otterflo-agent-build";
 /// How long a build may take: E2B stops builds after an hour.
@@ -198,6 +198,77 @@ fn workspace_view() -> Vec<Step> {
     steps
 }
 
+/// A design kind's command-line tool (contracts/design.md, "Kinds"): a package of this
+/// repository whose build makes one bundled `dist/cli.js` (with the kernel's `.wasm` beside it,
+/// no native dependencies), copied to `/opt/<bin>` with `<bin>` on PATH, so an agent in a run
+/// builds, checks and renders CAD models and circuit boards (`otterflo-cad build <folder>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DesignCli {
+    /// The package's folder in this repository: `packages/cad`.
+    pub package: &'static str,
+    /// Its pnpm name: `@otterflo/cad`.
+    pub filter: &'static str,
+    /// The command on PATH: `otterflo-cad`.
+    pub bin: &'static str,
+}
+
+/// The design kinds' CLIs in every agent's template. Their lines in sandbox/agent.Dockerfile go
+/// with them: the tests below hold the two together (lesson from 0.23.3: a package a sandbox
+/// build needs goes in the Dockerfile and here). A template is built again only under a new tag:
+/// raise `CLAUDE_CODE_TEMPLATE_TAG`, and release new OpenCode and built-in agent versions (their
+/// tags are their versions).
+pub const DESIGN_CLIS: &[DesignCli] = &[
+    DesignCli { package: "packages/cad", filter: "@otterflo/cad", bin: "otterflo-cad" },
+    DesignCli { package: "packages/pcb", filter: "@otterflo/pcb", bin: "otterflo-pcb" },
+];
+
+/// Where the design kinds' CLIs are built inside a template, then removed.
+const DESIGN_BUILD_DIR: &str = "/opt/otterflo-design-build";
+
+/// The design kinds' CLIs (`DESIGN_CLIS`), built from this repository with the base's pnpm in a
+/// folder of their own that goes after; each one's `dist/` in `/opt/<bin>`, its command a small
+/// script in /usr/local/bin. Nothing when there are none.
+fn design_clis(clis: &[DesignCli]) -> Vec<Step> {
+    if clis.is_empty() {
+        return vec![];
+    }
+    let into = |path: &str| format!("{DESIGN_BUILD_DIR}/{path}");
+    let mut steps: Vec<Step> = [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "packages/typescript-config",
+    ]
+    .into_iter()
+    .chain(clis.iter().map(|cli| cli.package))
+    .map(|source| Step::Copy {
+        source,
+        dest: into(source),
+    })
+    .collect();
+    steps.push(Step::Workdir(DESIGN_BUILD_DIR));
+    let filters = clis
+        .iter()
+        .map(|cli| format!("--filter {}...", cli.filter))
+        .collect::<Vec<_>>()
+        .join(" ");
+    steps.push(run(format!(
+        "{BUILD_PNPM} install --frozen-lockfile {filters}"
+    )));
+    for cli in clis {
+        let (bin, package, filter) = (cli.bin, cli.package, cli.filter);
+        steps.push(run(format!(
+            "{BUILD_PNPM} --filter {filter} build && test -f {DESIGN_BUILD_DIR}/{package}/dist/cli.js && rm -rf /opt/{bin} && cp -R {DESIGN_BUILD_DIR}/{package}/dist /opt/{bin} && printf '#!/bin/sh\\nexec node /opt/{bin}/cli.js \"$@\"\\n' > /usr/local/bin/{bin} && chmod 0755 /usr/local/bin/{bin}"
+        )));
+    }
+    // Steps run in the WORKDIR, so it leaves the build tree first.
+    steps.push(Step::Workdir("/"));
+    steps.push(run(format!(
+        "rm -rf {DESIGN_BUILD_DIR} /root/.local/share/pnpm /root/.cache && npm cache clean --force"
+    )));
+    steps
+}
+
 /// What a coding agent's template leaves out of its COPY steps, as `.dockerignore` would.
 const CODING_IGNORE: [&str; 2] = ["target", "node_modules"];
 
@@ -205,6 +276,7 @@ const CODING_IGNORE: [&str; 2] = ["target", "node_modules"];
 pub fn definitions() -> Vec<Definition> {
     let mut opencode = coding_base();
     opencode.extend(workspace_view());
+    opencode.extend(design_clis(DESIGN_CLIS));
     opencode.extend([
         run(format!(
             "npm install --global --allow-scripts=@opencode/cli --no-fund --no-audit --no-update-notifier \"@opencode/cli@{OPENCODE_VERSION}\" && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules && npm cache clean --force && opencode --version"
@@ -222,6 +294,7 @@ pub fn definitions() -> Vec<Definition> {
     // npm as it starts (agent_install.rs). The template has the rest of its Dockerfile stage.
     let mut claude_code = coding_base();
     claude_code.extend(workspace_view());
+    claude_code.extend(design_clis(DESIGN_CLIS));
     claude_code.extend([
         // On E2B only, as FUSE: a person's cloud machine keeps the commands Claude Code runs in a
         // namespace of their own, away from its sign-in (contracts/agent-runs.md, "Hardening").
@@ -241,6 +314,7 @@ pub fn definitions() -> Vec<Definition> {
     // their base, the workspace view, then Pi's fd and the agent, as agent.Dockerfile does.
     let mut built_in = coding_base();
     built_in.extend(workspace_view());
+    built_in.extend(design_clis(DESIGN_CLIS));
     built_in.extend([
         run(
             "apt-get update && apt-get install -y --no-install-recommends fd-find && rm -rf /var/lib/apt/lists/* && fdfind --version",
@@ -1827,7 +1901,17 @@ mod tests {
                 }
             }
         }
-        assert_eq!(built, 3, "install, build and deploy");
+        // The design kinds' CLIs add an install and a build each (design_clis).
+        let design = if DESIGN_CLIS.is_empty() {
+            0
+        } else {
+            1 + DESIGN_CLIS.len()
+        };
+        assert_eq!(
+            built,
+            3 + design,
+            "install, build and deploy, and the design CLIs'"
+        );
     }
 
     #[test]
@@ -1841,6 +1925,129 @@ mod tests {
             if let Step::Copy { source, .. } = step {
                 assert!(repo.join(source).exists(), "{source}");
             }
+        }
+    }
+
+    /// The design CLIs a template installs, by their wrapper's name (a script that runs a `cli.js`).
+    fn wrapped(steps: &[Step]) -> Vec<String> {
+        steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run { command, .. } if command.contains("/cli.js") => {
+                    command.split("> /usr/local/bin/").nth(1).map(|rest| {
+                        rest.split_whitespace()
+                            .next()
+                            .unwrap_or_default()
+                            .to_string()
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn builds_the_design_clis_in_a_folder_of_their_own_with_the_bases_pnpm() {
+        assert!(design_clis(&[]).is_empty());
+        let clis = [
+            DesignCli {
+                package: "packages/cad",
+                filter: "@otterflo/cad",
+                bin: "otterflo-cad",
+            },
+            DesignCli {
+                package: "packages/pcb",
+                filter: "@otterflo/pcb",
+                bin: "otterflo-pcb",
+            },
+        ];
+        let steps = design_clis(&clis);
+        let copies: Vec<&str> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Copy { source, dest } => {
+                    assert_eq!(dest, &format!("{DESIGN_BUILD_DIR}/{source}"));
+                    Some(*source)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            copies,
+            [
+                "package.json",
+                "pnpm-lock.yaml",
+                "pnpm-workspace.yaml",
+                "packages/typescript-config",
+                "packages/cad",
+                "packages/pcb"
+            ]
+        );
+        let runs: Vec<&str> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Run { command, user } => {
+                    assert_eq!(*user, Some("root"));
+                    Some(command.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            runs[0],
+            format!(
+                "{BUILD_PNPM} install --frozen-lockfile --filter @otterflo/cad... --filter @otterflo/pcb..."
+            )
+        );
+        assert!(runs[1].starts_with(&format!("{BUILD_PNPM} --filter @otterflo/cad build && test -f {DESIGN_BUILD_DIR}/packages/cad/dist/cli.js")));
+        assert!(
+            runs[1]
+                .contains("cp -R /opt/otterflo-design-build/packages/cad/dist /opt/otterflo-cad")
+        );
+        assert!(runs[1].contains("exec node /opt/otterflo-cad/cli.js"));
+        assert_eq!(wrapped(&steps), ["otterflo-cad", "otterflo-pcb"]);
+        // The build tree goes, from outside it.
+        assert_eq!(steps[steps.len() - 2], Step::Workdir("/"));
+        assert!(
+            runs.last()
+                .unwrap()
+                .starts_with(&format!("rm -rf {DESIGN_BUILD_DIR} "))
+        );
+    }
+
+    #[test]
+    fn every_template_and_the_built_in_agents_dockerfile_get_the_same_design_clis() {
+        let dockerfile =
+            std::fs::read_to_string(default_repo().join("sandbox/agent.Dockerfile")).unwrap();
+        let build = dockerfile_copies(&dockerfile, "build");
+        let ignore =
+            std::fs::read_to_string(default_repo().join("sandbox/agent.Dockerfile.dockerignore"))
+                .unwrap();
+        for cli in DESIGN_CLIS {
+            assert!(
+                build.iter().any(|source| source == cli.package),
+                "agent.Dockerfile's build stage copies {}",
+                cli.package
+            );
+            assert!(
+                ignore
+                    .lines()
+                    .any(|line| line.trim() == format!("!{}", cli.package)),
+                "agent.Dockerfile.dockerignore lets {} in",
+                cli.package
+            );
+            let wrapper = format!("> /usr/local/bin/{}", cli.bin);
+            assert!(
+                dockerfile
+                    .lines()
+                    .any(|line| !line.trim_start().starts_with('#') && line.contains(&wrapper)),
+                "agent.Dockerfile puts {} on PATH",
+                cli.bin
+            );
+        }
+        let wanted: Vec<String> = DESIGN_CLIS.iter().map(|cli| cli.bin.to_string()).collect();
+        for definition in definitions() {
+            assert_eq!(wrapped(&definition.steps), wanted, "{}", definition.name);
         }
     }
 }

@@ -5,6 +5,12 @@
       "@/*": ["./src/*"],
       "@otterflo/ui/*": ["../../packages/ui/src/*"],
       "@otterflo/design": ["../../packages/design/src/index.ts"],
+      "@otterflo/pcb": ["../../packages/pcb/src/index.ts"],
+      "@otterflo/pcb/runtime": ["../../packages/pcb/src/runtime.ts"],
+      "@otterflo/pcb/starter": ["../../packages/pcb/src/starter.ts"],
+      "@otterflo/pcb/schematic": ["../../packages/pcb/src/schematic/index.ts"],
+      "@otterflo/cad": ["../../packages/cad/src/index.ts"],
+      "@otterflo/cad/*": ["../../packages/cad/src/*"],
       "@otterflo/agent-registry/step-names": ["../../packages/agent-registry/step-names.d.ts"],
       "@otterflo/net-policy": ["../../packages/net-policy/index.d.ts"],
       // packages/ui's tests run with the app's (vitest.config.ts): they find vitest here.

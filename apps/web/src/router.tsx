@@ -353,6 +353,18 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/design-build",
         component: lazyRouteComponent(() => import("@/features/design/dev-gallery"), "DesignBuildGallery"),
       }),
+      // CAD models and circuit boards: KindView with a made-up kind, wide and narrow, light and dark; Designs' kind tabs (features/design/kinds/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/design-kinds",
+        component: lazyRouteComponent(() => import("@/features/design/kinds/dev-gallery"), "DesignKindsGallery"),
+      }),
+      // The CAD and PCB sandbox's checks, run through the real sandbox (features/design/kinds/sandbox/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/design-sandbox",
+        component: lazyRouteComponent(() => import("@/features/design/kinds/sandbox/dev-gallery"), "DesignSandboxGallery"),
+      }),
       // A design's preview (Search's preview pane): quiet, with an agent at work, and empty (features/design/preview/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
@@ -395,11 +407,23 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/files-home",
         component: lazyRouteComponent(() => import("@/features/files/home/dev-gallery"), "FilesHomeGallery"),
       }),
+      // CAD models' Model view on sample models, built in-process: light and dark, wide and narrow, checks and errors (features/design/kinds/cad/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/cad",
+        component: lazyRouteComponent(() => import("@/features/design/kinds/cad/dev-gallery"), "CadGallery"),
+      }),
       // Skills and memory files in Files: the tree, the bars, a memory file's chips (features/memory/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/memory-skills",
         component: lazyRouteComponent(() => import("@/features/memory/dev-gallery"), "MemorySkillsGallery"),
+      }),
+      // Circuit boards in Design: Board, Schematic and BOM on @otterflo/pcb's samples (features/design/kinds/pcb/dev/gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/pcb",
+        component: lazyRouteComponent(() => import("@/features/design/kinds/pcb/dev/gallery"), "PcbGallery"),
       }),
     ]
   : [];

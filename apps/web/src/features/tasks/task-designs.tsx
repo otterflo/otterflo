@@ -13,6 +13,7 @@ import { useOpenItem } from "@/shell/use-open-item";
 import { DesignIcon } from "@/features/files/file-icon";
 import { DesignCover } from "@/features/files/home/home-previews";
 import { filterDesigns, listDesigns } from "@/features/design/designs/list";
+import { DesignNodeIcon } from "@/features/design/kinds/kind-icon";
 import { designChoices, designsNote, newDesignName } from "./design-link-words";
 import { taskDesignsQuery, useCreateLinkedDesign, useLinkDesign, useUnlinkDesign, type LinkedDesign } from "./design-links";
 import type { Task } from "./types";
@@ -90,11 +91,11 @@ function DesignCard({ design, taskId, canEdit, onOpen }: { design: LinkedDesign;
   const session = useWorkspaceStorage();
   const state = useTreeState();
   const unlink = useUnlinkDesign(workspace.id);
-  // The tree has the design once it has synced; until then, and for one it can't show, its icon stands in.
+  // The tree has the design once it has synced; until then, and for one it can't show, its icon (by its kind) stands in.
   const inTree = Boolean(getNode(state, design.nodeId));
   const icon = (
     <span className="m-auto flex size-9 items-center justify-center rounded-lg border border-border bg-background">
-      <DesignIcon className="size-[18px]" />
+      <DesignNodeIcon nodeId={design.nodeId} className="size-[18px]" />
     </span>
   );
   return (

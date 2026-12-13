@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, cut, FAVORITES_NOTE, FILE_CHARS, folderNote, instructionSections, MAP_PATH, MARKER, SKILLS_CLAUDE_LINE, teamSections } from '../compile.js';
+import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, cut, DESIGN_KINDS_NOTE, FAVORITES_NOTE, FILE_CHARS, folderNote, instructionSections, MAP_PATH, MARKER, SKILLS_CLAUDE_LINE, teamSections } from '../compile.js';
 import { NO_INSTRUCTIONS } from '../instructions.js';
 
 const MAP = '# Workspace map\n\nAcme, as Alex Morgan can open it, at 2026-11-28 10:04 UTC. Paths are workspace paths.\n\n- /General/ · team General (GEN) · 2 files\n';
@@ -158,6 +158,24 @@ describe('folderNote', () => {
     for (const place of [...places, task]) expect(folderNote('Acme Software', place).length).toBeLessThanOrEqual(BUDGETS.note);
     expect(folderNote('Acme', places[1]!)).toContain('This drive is the Acme workspace in Otterflo, kept by the Otterflo app on this computer.');
     expect(folderNote('Acme', places[2]!)).toContain("change workspace files with Otterflo's tools (write_file)");
+  });
+
+  it('tells a run how to build CAD models and circuit boards, and a computer what their files are', () => {
+    const run = { kind: 'run' as const, personName: 'Alex Morgan', agentName: 'Codex', run: 'task' as const, folder: '/Marketing/Spring launch' };
+    const chat = { kind: 'run' as const, personName: 'Alex Morgan', agentName: 'Codex', run: 'chat' as const, folder: null };
+    for (const place of [run, chat]) {
+      const note = folderNote('Acme', place);
+      expect(note).toContain('A design with `"kind": "cad"` is a CAD model: edit model.js and params.json, then run `otterflo-cad build <folder> --render iso` and look at the images.');
+      expect(note).toContain(
+        'A design with `"kind": "pcb"` is a circuit board: edit circuit.js, place parts in layout.json, run `otterflo-pcb build <folder> --route --render board` and fix every error it prints.',
+      );
+    }
+    // A person's computer has no otterflo-cad or otterflo-pcb.
+    for (const target of ['folder', 'drive'] as const) {
+      const note = folderNote('Acme', { kind: 'device', personName: 'Alex Morgan', device: "Alex's Mac", target });
+      expect(note).toContain(DESIGN_KINDS_NOTE);
+      expect(note).not.toContain('otterflo-cad');
+    }
   });
 
   it("tells local agents to skip the Favorites folder's links, and runs nothing about it", () => {

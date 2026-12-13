@@ -45,7 +45,7 @@ import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
 import { CodeFileTab, RepoCodeView, RepoFolderView } from "@/features/github/repo-view";
 import { KitFolderView } from "@/features/design/brand-kit/kit-view";
-import { DesignView } from "@/features/design/design-view";
+import { AnyDesignView } from "@/features/design/kinds/open-design";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
@@ -276,6 +276,7 @@ export function EditorPanel({
                     nodeId={iconNodeId(tab, role)}
                     fallback={
                       <NodeIcon
+                        nodeId={tab.id}
                         name={tab.name}
                         mediaType={tab.mediaType}
                         role={role}
@@ -323,7 +324,8 @@ export function EditorPanel({
             <RepoFolderView key={node.id} node={node} mount={repoMount} />
           ) : node && session && isDesignNode(node, state) ? (
             // A design opens in its editor here, beside the tree; Open in Design shows it full width (contracts/design.md, "Where a design opens").
-            <DesignView key={node.id} node={node} onOpenInDesign={() => void navigate(at.design(node))} />
+            // A CAD model or a circuit board opens in KindView (features/design/kinds).
+            <AnyDesignView key={node.id} node={node} onOpenInDesign={() => void navigate(at.design(node))} />
           ) : node && session && isSkillNode(node, state) ? (
             // A skill opens as its page here, beside the chat (contracts/skills.md, "The skill page").
             <Suspense fallback={<ContentSkeleton />}>

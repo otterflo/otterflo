@@ -1,0 +1,41 @@
+{
+  "name": "@otterflo/pcb",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Circuit boards in Design: the circuit API agents write, parametric footprints, the layout model, ERC and DRC, a two-layer autorouter, Gerber, drill, BOM and pick-and-place exports, the sandbox runtime and the otterflo-pcb CLI.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "default": "./dist/runtime.js"
+    },
+    "./starter": {
+      "types": "./dist/starter.d.ts",
+      "default": "./dist/starter.js"
+    }
+  },
+  "bin": {
+    "otterflo-pcb": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle-cli.mjs",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "starter-routes": "node scripts/starter-routes.mjs"
+  },
+  "devDependencies": {
+    "@otterflo/typescript-config": "workspace:*",
+    "@types/node": "26.6.6",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

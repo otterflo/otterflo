@@ -88,16 +88,21 @@ COPY packages/net-policy packages/net-policy
 COPY packages/model-prices packages/model-prices
 COPY packages/policy packages/policy
 COPY packages/design/package.json packages/design/
+COPY packages/cad/package.json packages/cad/
+COPY packages/pcb/package.json packages/pcb/
 COPY packages/ui/package.json packages/ui/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 
-# The API: its build and @otterflo/design's, then its production packages alone. Nothing native
+# The API: its build and @otterflo/design's, @otterflo/cad's and @otterflo/pcb's (the API writes
+# their starter files only, from dist/starter.js), then its production packages alone. Nothing native
 # is among them, so the files built here run on either platform (checked).
 FROM node-build AS api-build
 RUN --mount=type=cache,id=otterflo-pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter @otterflo/api...
 COPY packages/design packages/design
+COPY packages/cad packages/cad
+COPY packages/pcb packages/pcb
 COPY apps/api apps/api
 COPY apps/runner/scripts/install-runner.sh /out-extra/runner/install-runner.sh
 RUN --mount=type=cache,id=otterflo-pnpm-store,target=/pnpm/store \
@@ -120,6 +125,8 @@ ARG VITE_DOWNLOADS_URL=""
 RUN --mount=type=cache,id=otterflo-pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter @otterflo/web...
 COPY packages/design packages/design
+COPY packages/cad packages/cad
+COPY packages/pcb packages/pcb
 COPY packages/ui packages/ui
 COPY apps/web apps/web
 RUN test -n "$VITE_API_URL" && test -n "$VITE_STORAGE_URL" \

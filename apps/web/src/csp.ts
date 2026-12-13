@@ -9,8 +9,9 @@
  * - Images, fetches and the change feed's WebSocket reach the app, the product API and storage
  *   only, so a picture in a document or a chat can't carry data to another server. Images may
  *   also come from Google's profile picture hosts, for people who sign in with Google.
- * - Frames show `blob:` URLs only (the PDF preview, which is always typed `application/pdf`), and
- *   Turnstile's frame.
+ * - Frames show the app's own pages (the CAD and PCB sandbox, /kind-sandbox.html, which has a
+ *   policy of its own: features/design/kinds/sandbox), `blob:` URLs (the PDF preview, which is
+ *   always typed `application/pdf`), and Turnstile's frame.
  *
  * A `<meta>` policy can't set `frame-ancestors`; the host serving the bundle sends that header.
  */
@@ -42,7 +43,7 @@ export function contentSecurityPolicy({ apiUrl, storageUrl }: { apiUrl: string; 
     ["font-src", ["'self'", "data:"]],
     // Libraries add <style> tags at run time (toasts, for one).
     ["style-src", ["'self'", "'unsafe-inline'"]],
-    ["frame-src", ["blob:", TURNSTILE_ORIGIN]],
+    ["frame-src", ["'self'", "blob:", TURNSTILE_ORIGIN]],
   ];
   return directives.map(([name, sources]) => `${name} ${[...new Set(sources)].join(" ")}`).join("; ");
 }

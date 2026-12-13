@@ -38,7 +38,8 @@ export class DesignsController {
     summary: 'Make a design',
     description:
       'Makes the folder `<name>` in the folder, as the caller, with design.json (which makes it a design), the template’s artboards named after ' +
-      'them, and index.html soon after (contracts/design.md, "Making a design", "Marked by design.json"). A `.design` ending is dropped.',
+      'them, and index.html soon after (contracts/design.md, "Making a design", "Marked by design.json"). A `.design` ending is dropped. ' +
+      'With `kind` `cad` or `pcb` it makes a CAD model or a circuit board instead: design.json and the kind\'s starter files, written as they are, never run.',
   })
   @ApiCreatedResponse({ type: DesignCreatedDto })
   @ApiNotFoundResponse({ type: ErrorResponse, description: 'No such folder, or the caller can’t see it.' })
@@ -46,17 +47,20 @@ export class DesignsController {
   async create(@CurrentActor() actor: Actor, @Param('id') workspaceId: string, @Body() body: CreateDesignDto): Promise<DesignCreatedDto> {
     const files = await this.designs.forActor(actor, workspaceId, actorAgent(actor) ?? undefined);
     try {
-      const made = await files.createDesign({ folder: body.folder, name: body.name, template: body.template ?? null });
+      const made = await files.createDesign({ folder: body.folder, name: body.name, template: body.template ?? null, kind: body.kind ?? 'ui' });
       await this.events.publish(workspaceId, made.design.node.id, {
         type: 'design.changed',
         designNodeId: made.design.node.id,
-        nodeIds: [made.design.node.id, made.manifestNode.id, ...made.artboards.map((a) => a.node.id)],
+        nodeIds: [made.design.node.id, made.manifestNode.id, ...made.artboards.map((a) => a.node.id), ...made.files.map((file) => file.node.id)],
         at: new Date().toISOString(),
       });
-      this.index.schedule(workspaceId, made.design.node.id, actor.userId);
+      // index.html is an HTML design's alone.
+      if (made.kind === 'ui') this.index.schedule(workspaceId, made.design.node.id, actor.userId);
       return {
         nodeId: made.design.node.id,
         path: made.design.path,
+        kind: made.kind,
+        files: made.kind === 'ui' ? [] : ['design.json', ...made.files.map((file) => file.name)],
         artboards: made.artboards.map((a) => ({
           id: a.id,
           name: a.tree.name,

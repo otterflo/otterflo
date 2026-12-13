@@ -48,9 +48,9 @@ describe("contentSecurityPolicy", () => {
     expect(local).toContain("connect-src 'self' http://localhost:4302 http://storage.localhost:4300 ws://storage.localhost:4300;");
   });
 
-  it("frames blob: URLs (the PDF preview) and Turnstile only", () => {
-    // The PDF preview, and Turnstile's frame on sign-up.
-    expect(directive("frame-src")).toEqual(["blob:", "https://challenges.cloudflare.com"]);
+  it("frames its own pages (the design sandbox), blob: URLs (the PDF preview) and Turnstile only", () => {
+    // The CAD and PCB sandbox's page, the PDF preview, and Turnstile's frame on sign-up.
+    expect(directive("frame-src")).toEqual(["'self'", "blob:", "https://challenges.cloudflare.com"]);
   });
 
   it("names each origin once when the API and storage share one", () => {

@@ -20,6 +20,7 @@ import {
   PRESETS,
   type Removal,
   roleColors,
+  manifestKind,
   sanitizeArtboard,
   serializeNode,
 } from '@otterflo/design';
@@ -27,7 +28,8 @@ import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links
 import { readIcon } from '../../item-icons/lib/icon-value.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { DesignEvent, Who } from './design-events.js';
-import { type BrandKitRead, cleanPath, DesignError, type DesignFiles, type DesignListing, type DesignRef, type LoadedArtboard } from './design-files.js';
+import { type BrandKitRead, cleanPath, DesignError, type DesignFiles, type DesignListing, type DesignRef, kindProblem, type LoadedArtboard } from './design-files.js';
+import { type DesignKindId, kindNextStep } from './kind-starters.js';
 
 /** Who is calling, and where events go. */
 export interface DesignToolContext {
@@ -190,30 +192,53 @@ export class DesignToolset {
     if (refusal) throw new DesignError(403, refusal.message);
   }
 
-  async open(path: string): Promise<{ design: DesignRef; listing: DesignListing; manifest: DesignManifest; manifestNode: StorageNode | null }> {
+  /**
+   * A design to work on. The tools that read or change artboards work on HTML designs only: a CAD
+   * model or a circuit board answers what to do instead (contracts/design.md, "Kinds"), unless
+   * `kinds` lets it through (design_get_info).
+   */
+  async open(path: string, options: { kinds?: boolean } = {}): Promise<{ design: DesignRef; listing: DesignListing; manifest: DesignManifest; manifestNode: StorageNode | null }> {
     const design = await this.files.resolve(path);
     const listing = await this.files.list(design);
     const { manifest, node } = await this.files.readManifest(listing);
+    const problem = options.kinds ? null : kindProblem(design.path, manifest);
+    if (problem) throw new DesignError(400, problem);
     return { design, listing, manifest, manifestNode: node };
   }
 
   // --- design_create -----------------------------------------------------------------------
 
-  async create(input: { path: string; template?: string }) {
+  async create(input: { path: string; template?: string; kind?: 'ui' | DesignKindId }) {
     const path = cleanPath(input.path);
     await this.canWrite(path);
     const segments = path.split('/').filter(Boolean);
     if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/Projects/Spring launch/Social posts.');
     const name = segments.pop()!;
-    const made = await this.files.createDesign({ folder: `/${segments.join('/')}`, name, template: input.template ?? null, createFolders: true });
+    const made = await this.files.createDesign({ folder: `/${segments.join('/')}`, name, template: input.template ?? null, kind: input.kind ?? 'ui', createFolders: true });
+    const changed = [made.design.node.id, made.manifestNode.id, ...made.artboards.map((a) => a.node.id), ...made.files.map((file) => file.node.id)];
+    if (made.kind !== 'ui') {
+      // A CAD model or a circuit board: its files, and what to do with them (contracts/design.md, "Kinds").
+      return {
+        design: made.design,
+        changed,
+        result: {
+          path: made.design.path,
+          ...(await this.urlOf(made.design)),
+          kind: made.kind,
+          files: ['design.json', ...made.files.map((file) => file.name)],
+          next: kindNextStep(made.kind, made.design.path),
+        },
+      };
+    }
+    const kit = made.kit!;
     return {
       design: made.design,
-      changed: [made.design.node.id, made.manifestNode.id, ...made.artboards.map((a) => a.node.id)],
+      changed,
       result: {
         path: made.design.path,
         ...(await this.urlOf(made.design)),
         artboards: made.artboards.map(artboardInfo),
-        brandKit: made.kit.kit ? { folder: made.kit.folder, found: true } : { folder: made.kit.folder, found: false, problem: made.kit.problem },
+        brandKit: kit.kit ? { folder: kit.folder, found: true } : { folder: kit.folder, found: false, problem: kit.problem },
         next: 'Read design_get_info for the kit, then change the text and layout with design_write_html, design_update_styles and design_set_text.',
       },
     };
@@ -222,7 +247,22 @@ export class DesignToolset {
   // --- reads -------------------------------------------------------------------------------
 
   async getInfo(input: { path: string }) {
-    const { design, listing, manifest } = await this.open(input.path);
+    const { design, listing, manifest } = await this.open(input.path, { kinds: true });
+    const kind = manifestKind(manifest);
+    if (kind !== 'ui') {
+      // A CAD model or a circuit board: what it is, and what to do with it. Its files are read with read_file.
+      const files = await this.files.storage.list({ under: design.node.id, depth: 1, limit: 200 }).catch(() => ({ nodes: [] as StorageNode[] }));
+      return {
+        design,
+        result: {
+          path: design.path,
+          ...(await this.urlOf(design)),
+          kind: kind === 'unknown' ? String(manifest.kind) : kind,
+          files: files.nodes.filter((node) => node.parentId === design.node.id).map((node) => (node.kind === 'folder' ? `${node.name}/` : node.name)),
+          next: kind === 'unknown' ? kindProblem(design.path, manifest) : kindNextStep(kind, design.path),
+        },
+      };
+    }
     const [artboards, kit] = await Promise.all([this.files.readArtboards(listing, manifest), this.kit(manifest)]);
     const bindings = await Promise.all(
       Object.entries(manifest.bindings).map(async ([id, binding]) => ({

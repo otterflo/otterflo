@@ -887,7 +887,7 @@ function ExplorerNodeRow({
   ) : node.kind === "folder" && role === "folder" ? (
     <ItemIcon nodeId={node.id} fallback={<FolderIcon />} />
   ) : (
-    <ItemIcon nodeId={iconNodeId(node, role)} fallback={<NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />} />
+    <ItemIcon nodeId={iconNodeId(node, role)} fallback={<NodeIcon nodeId={node.id} name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />} />
   );
   // Renaming a page edits its name before ".md" (W74); a project.md row renames its project.
   const rename = role === "project" ? { value: label, suffix: null } : renameParts(node.name);

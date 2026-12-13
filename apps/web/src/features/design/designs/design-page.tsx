@@ -18,7 +18,7 @@ import { filesStore } from "@/features/files/files-store";
 import { isHome } from "@/features/files/home/home-tab";
 import { designOf } from "@/features/files/open-node";
 import { EmptyState } from "@/features/tasks/task-bits";
-import { DesignView } from "../design-view";
+import { AnyDesignView } from "../kinds/open-design";
 import { designOrigin, designRedirect, type DesignOrigin } from "./routing";
 import { keepFileInHome } from "@/features/home/home-keeps";
 import { isDesignNode } from "@/features/files/display-name";
@@ -132,7 +132,8 @@ function OpenDesign({ design }: { design: TreeNode }) {
   return (
     // The page's scope: the Keep and Rewind bar's keys and the plug-ins' buttons use it.
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <DesignView node={design} leading={<BackButton origin={origin} />} onAncestor={showFolder} />
+      {/* The canvas, or KindView for a CAD model or a circuit board (../kinds). */}
+      <AnyDesignView node={design} leading={<BackButton origin={origin} />} onAncestor={showFolder} />
     </ShortcutScope>
   );
 }

@@ -4,6 +4,7 @@ import { TEMPLATES } from '@otterflo/design';
 import { Trim } from '../../common/dto/common.dto.js';
 
 const TEMPLATE_IDS = TEMPLATES.map((template) => template.id);
+const KINDS = ['ui', 'cad', 'pcb'] as const;
 
 export class CreateDesignDto {
   @ApiProperty({ example: '/Marketing/Projects/Spring launch', description: 'The folder to make the design in. It must exist.' })
@@ -18,10 +19,21 @@ export class CreateDesignDto {
   @Length(1, 240)
   name: string;
 
-  @ApiPropertyOptional({ enum: TEMPLATE_IDS, description: 'The template to start from. Without one the design has no artboards.' })
+  @ApiPropertyOptional({ enum: TEMPLATE_IDS, description: 'The template to start from (HTML designs only). Without one the design has no artboards.' })
   @IsOptional()
   @IsIn(TEMPLATE_IDS)
   template?: string;
+
+  @ApiPropertyOptional({
+    enum: KINDS,
+    default: 'ui',
+    description:
+      'What to make (contracts/design.md, "Kinds"): `ui`, an HTML design of artboards; `cad`, a CAD model (design.json, model.js, params.json); ' +
+      '`pcb`, a circuit board (design.json, circuit.js, layout.json). A CAD model or a circuit board takes no template.',
+  })
+  @IsOptional()
+  @IsIn(KINDS)
+  kind?: (typeof KINDS)[number];
 }
 
 export class DesignArtboardDto {
@@ -57,6 +69,12 @@ export class DesignCreatedDto {
   @ApiProperty({ example: '/Marketing/Projects/Spring launch/Social posts' })
   path: string;
 
-  @ApiProperty({ type: DesignArtboardDto, isArray: true })
+  @ApiProperty({ enum: KINDS, example: 'ui', description: 'What it is: an HTML design (`ui`), a CAD model (`cad`) or a circuit board (`pcb`).' })
+  kind: (typeof KINDS)[number];
+
+  @ApiProperty({ type: DesignArtboardDto, isArray: true, description: 'Its artboards: none for a CAD model or a circuit board.' })
   artboards: DesignArtboardDto[];
+
+  @ApiProperty({ type: String, isArray: true, example: ['design.json', 'model.js', 'params.json'], description: "The files written at the design's top: a CAD model's or a circuit board's starter files. Empty for an HTML design." })
+  files: string[];
 }

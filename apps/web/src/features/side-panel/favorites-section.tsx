@@ -233,6 +233,7 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
                       nodeId={iconNodeId(node, role)}
                       fallback={
                         <NodeIcon
+                          nodeId={node.id}
                           name={node.name}
                           mediaType={node.mediaType}
                           role={role}

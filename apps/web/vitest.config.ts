@@ -6,6 +6,9 @@ import { defineConfig } from "vitest/config";
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
 const designSrc = fileURLToPath(new URL("../../packages/design/src/index.ts", import.meta.url));
+const pcbSrc = fileURLToPath(new URL("../../packages/pcb/src", import.meta.url));
+// @otterflo/cad and its subpaths (runtime, starter, samples, wasm-url) from source too, like @otterflo/design.
+const cadSrc = fileURLToPath(new URL("../../packages/cad/src", import.meta.url));
 const stepNames = fileURLToPath(new URL("../../packages/agent-registry/step-names.js", import.meta.url));
 const netPolicy = fileURLToPath(new URL("../../packages/net-policy/index.js", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -22,6 +25,12 @@ export default defineConfig({
       { find: /^@otterflo\/ui\/(components|lib|hooks)\//, replacement: `${uiSrc}/$1/` },
       // @otterflo/design from its source, as in vite.config.ts.
       { find: /^@otterflo\/design$/, replacement: designSrc },
+      // @otterflo/pcb from its source, as in vite.config.ts.
+      { find: /^@otterflo\/pcb$/, replacement: `${pcbSrc}/index.ts` },
+      { find: /^@otterflo\/pcb\/(runtime|starter)$/, replacement: `${pcbSrc}/$1.ts` },
+      { find: /^@otterflo\/pcb\/schematic$/, replacement: `${pcbSrc}/schematic/index.ts` },
+      { find: /^@otterflo\/cad$/, replacement: `${cadSrc}/index.ts` },
+      { find: /^@otterflo\/cad\/([\w-]+)$/, replacement: `${cadSrc}/$1.ts` },
       { find: /^@otterflo\/agent-registry\/step-names$/, replacement: stepNames },
       { find: /^@otterflo\/net-policy$/, replacement: netPolicy },
       { find: /^@hugeicons\/core-free-icons$/, replacement: hugeicons },
@@ -31,7 +40,13 @@ export default defineConfig({
     // The data layer is plain TypeScript; tests inject fakes for fetch, timers and WebSocket.
     environment: "node",
     // packages/ui and packages/agent-registry have no test runner of their own: their tests run here, with the app's.
-    include: ["src/**/*.test.ts", "../../packages/ui/src/**/__tests__/*.test.ts", "../../packages/agent-registry/__tests__/*.test.ts"],
+    include: [
+      "src/**/*.test.ts",
+      // The design sandbox's Vite plugin (vite-plugins/kind-sandbox.ts).
+      "vite-plugins/**/__tests__/*.test.ts",
+      "../../packages/ui/src/**/__tests__/*.test.ts",
+      "../../packages/agent-registry/__tests__/*.test.ts",
+    ],
     setupFiles: ["./vitest.setup.ts"],
   },
 });

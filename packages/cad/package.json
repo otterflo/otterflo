@@ -1,0 +1,42 @@
+{
+  "name": "@otterflo/cad",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "CAD models (kind \"cad\" designs): the modeling API agents write model.js against, the runtime that evaluates it, the checks, STL/3MF/GLB exports, the starter model and the otterflo-cad CLI with its software renderer.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runtime": "./src/runtime.ts",
+    "./starter": {
+      "node": {
+        "types": "./dist/starter.d.ts",
+        "default": "./dist/starter.js"
+      },
+      "types": "./src/starter.ts",
+      "default": "./src/starter.ts"
+    },
+    "./samples": "./src/samples.ts",
+    "./wasm-url": "./src/wasm-url.ts"
+  },
+  "bin": {
+    "otterflo-cad": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@otterflo/typescript-config": "workspace:*",
+    "@types/node": "26.6.6",
+    "acorn": "8.19.0",
+    "esbuild": "0.28.2",
+    "manifold-3d": "3.5.5",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

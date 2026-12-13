@@ -21,6 +21,8 @@ import type { SidePanelSection } from "@/features/side-panel/registry";
 import { defaultOpenKeys, projectKey, teamspaceNodes } from "@/features/side-panel/teamspace-tree";
 import { NewDesignHost } from "../new-design/new-design-dialog";
 import { openNewDesign } from "../new-design/store";
+import { kindBasics } from "../kinds/registry";
+import { setDesignsFilter, useDesignsFilter, type DesignsFilter } from "./kind-filter";
 import { listDesigns, type DesignEntry } from "./list";
 import { designPanelGroups } from "./panel-groups";
 
@@ -35,6 +37,11 @@ export function DesignSidePanel() {
   const rest = useRouterState({ select: (router) => workspaceRelativePath(router.location.pathname) });
   const privateRoot = useMemo(() => childrenOf(state, null).find(isMyFilesRoot) ?? null, [state]);
   const navigate = useNavigate();
+  const filter = useDesignsFilter();
+  const showDesigns = (next: DesignsFilter) => {
+    setDesignsFilter(next);
+    void navigate(at.designs());
+  };
   return (
     <ActivitySidePanel
       activity="design"
@@ -48,7 +55,10 @@ export function DesignSidePanel() {
       pinned={
         <PinnedRows>
           <NewRow label="New design" onOpen={() => openNewDesignIn(privateRoot)} />
-          <PinnedRow label="All designs" icon={<NodeIcon name="" role="design" />} selected={rest === "/design"} onOpen={() => void navigate(at.designs())} />
+          <PinnedRow label="All designs" icon={<NodeIcon name="" role="design" />} selected={rest === "/design" && filter === "all"} onOpen={() => showDesigns("all")} />
+          {/* The Designs list's kind tabs, from here too (the founder's mock, 2026-12-13). */}
+          <PinnedRow label="PCB designs" icon={<HugeiconsIcon icon={kindBasics("pcb").icon} strokeWidth={1.5} aria-hidden />} selected={rest === "/design" && filter === "pcb"} onOpen={() => showDesigns("pcb")} />
+          <PinnedRow label="CAD models" icon={<HugeiconsIcon icon={kindBasics("cad").icon} strokeWidth={1.5} aria-hidden />} selected={rest === "/design" && filter === "cad"} onOpen={() => showDesigns("cad")} />
         </PinnedRows>
       }
       sections={DESIGN_SECTIONS}
@@ -87,7 +97,7 @@ function designRow(design: DesignEntry, selectedId: string | null, open: (node: 
   return {
     key: `design:${design.node.id}`,
     label: design.stem,
-    icon: <ItemIcon nodeId={design.node.id} fallback={<NodeIcon name={design.node.name} role="design" />} />,
+    icon: <ItemIcon nodeId={design.node.id} fallback={<NodeIcon nodeId={design.node.id} name={design.node.name} role="design" />} />,
     selected: design.node.id === selectedId,
     title: `${design.stem} · ${design.folderPath}`,
     onOpen: () => open(design.node),

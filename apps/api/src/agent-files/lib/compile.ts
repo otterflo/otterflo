@@ -14,7 +14,7 @@ export const MAP_PATH = '.otterflo/MAP.md';
 
 export const FILE_CHARS = 32_000;
 export const BUDGETS = {
-  note: 1_200,
+  note: 1_600,
   access: 3_000,
   workspace: 8_000,
   team: 4_000,
@@ -90,6 +90,18 @@ export const DESIGNS_NOTE =
   '- An `icon:` line in a task file or project.md, and `icon` in design.json, are set by people in Otterflo: keep them as they are.';
 
 /**
+ * CAD models and circuit boards (contracts/design.md, "Kinds") in a run's sandbox, which has their
+ * command-line tools (sandbox/agent.Dockerfile, the E2B templates): edit the source, build, look.
+ */
+export const DESIGN_KINDS_RUN_NOTE =
+  '- A design with `"kind": "cad"` is a CAD model: edit model.js and params.json, then run `otterflo-cad build <folder> --render iso` and look at the images.\n' +
+  '- A design with `"kind": "pcb"` is a circuit board: edit circuit.js, place parts in layout.json, run `otterflo-pcb build <folder> --route --render board` and fix every error it prints.';
+
+/** The same on a person's computer, which has no such tools: what the files are. */
+export const DESIGN_KINDS_NOTE =
+  '- A design with `"kind": "cad"` is a CAD model (model.js, params.json) and one with `"kind": "pcb"` a circuit board (circuit.js, layout.json): edit those files; Otterflo builds and checks them where the design is open.';
+
+/**
  * The desktop app's Favorites folder at the top of a drive or workspace folder (contracts/side-panel.md,
  * "Favorites"): links to the person's starred items, never synced.
  */
@@ -107,7 +119,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
     } else {
       lines.push("- The files here are read only in a chat's run: change workspace files with Otterflo's tools (write_file), which follow your rules.");
     }
-    lines.push(DESIGNS_NOTE, "- AGENTS.md, CLAUDE.md and .otterflo here are this run's: read only, and never saved.", '- Folders marked read only below can\'t be changed.');
+    lines.push(DESIGNS_NOTE, DESIGN_KINDS_RUN_NOTE, "- AGENTS.md, CLAUDE.md and .otterflo here are this run's: read only, and never saved.", '- Folders marked read only below can\'t be changed.');
     return lines.join('\n');
   }
   const device = who.device ?? 'this computer';
@@ -117,6 +129,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
       '',
       '- Files download when opened and sync both ways with Otterflo, with version history.',
       DESIGNS_NOTE,
+      DESIGN_KINDS_NOTE,
       '- Repo folders are read only on the drive: clone a repo with git elsewhere to change it.',
       "- The files at the drive's top, such as this one, are Otterflo's, and read only.",
       FAVORITES_NOTE,
@@ -129,6 +142,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
     '',
     '- Documents sync both ways with Otterflo, with version history.',
     DESIGNS_NOTE,
+    DESIGN_KINDS_NOTE,
     '- Repo folders are git clones: commit, pull and push with git. Otterflo never syncs or changes files inside them.',
     "- Never synced from here: generated folders (node_modules, target, .venv, …), what a .gitignore covers, and files at this folder's top, such as this one.",
     FAVORITES_NOTE,
