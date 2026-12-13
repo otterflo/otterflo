@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.24.0](https://github.com/otterflo/otterflo/compare/v0.23.4...v0.24.0) (2026-12-13)
+
+
+### Features
+
+* **chats:** a new composer: focus, where, tools, model details, mode and the mic's place ([#143](https://github.com/otterflo/otterflo/issues/143)) ([13b043f](https://github.com/otterflo/otterflo/commit/13b043fa5ff34359f4d2d42558cd3e6dc798fecf))
+* **chats:** voice dictation ([#144](https://github.com/otterflo/otterflo/issues/144)) ([9a88132](https://github.com/otterflo/otterflo/commit/9a88132602da053168869bf4f08ca4a6487e0d0a))
+* First Light, the redesign, with Inter as the only font ([#150](https://github.com/otterflo/otterflo/issues/150)) ([ed36fbb](https://github.com/otterflo/otterflo/commit/ed36fbb05f822e8fb3f1b398410b33ebc4821909))
+* **runs:** an Ask permission mode, and a chat's focus ([#142](https://github.com/otterflo/otterflo/issues/142)) ([28e9ef1](https://github.com/otterflo/otterflo/commit/28e9ef16ea52da1dae19e5e2b8616577093eb86a))
+
 ## [0.23.4](https://github.com/otterflo/otterflo/compare/v0.23.3...v0.23.4) (2026-12-10)
 
 
