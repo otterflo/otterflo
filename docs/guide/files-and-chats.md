@@ -98,6 +98,20 @@ Under every finished answer is a row of small buttons:
 
 At the right, **2 sources ›** with small logos says what the agent used: plugins, data sources, web pages and searches, and the files it read. Click it for the list; a page, a file or a data source opens from there. There's no sources button when it used none of these.
 
+## Records from plugins
+
+When an agent reads something from a plugin or a connection (an email, a deal, an invoice, an event, an issue, rows from a database), the answer shows it as a card, open with all its details, because it lives only in the chat until you save it:
+
+- **The strip on top** says where it came from (**From Mail · sam@acme.example**) and, at the right, **Not saved** or **Saved to** and the file's path. Click the path to open the file.
+- **The card** shows the record's title, its time or amount, and its details: who it was sent to, the text, the attachments, or its fields laid out in a grid, with the agent's note under them.
+- **Save to Files** writes it as a page in your **Private** folder, named from its title. Once saved, the card closes to one row, like the workspace's own items; click it to open it again.
+- **Make a task** opens the new task dialog with the record's title and details filled in.
+- **Open in Mail** (or the plugin's name) opens the record in the plugin itself, in a new tab.
+
+Many records of one kind show as one table, every row shown (after 50, **Show more**). Click a row for its full text. **Save as table** writes them as a sheet (CSV) in your Private folder, and **Make tasks** makes one task per row in the team you last made a task in, after you confirm.
+
+Saved and made show on the card in the browser where you did it; the file and the tasks are in the workspace for everyone they're shared with.
+
 ## Messages while an agent works
 
 You can keep writing while an agent works in the chat. The agent keeps going, and **Stop** stays where it is.
