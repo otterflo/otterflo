@@ -161,8 +161,8 @@ describe('folderNote', () => {
   });
 
   it("tells a chat's run how its answer reads in the chat: a heading per part, bold labels on list items, records as their links with a note", () => {
-    const shape = 'give an answer with several parts a ## heading for each, and start list items about different things with a short bold label';
-    const records = "A list of the workspace's own records (tasks, projects, designs, files, chats, routines…) starts each item with the record's link, then one or two sentences about it; related tasks are a range: [MKT-2](url) – [MKT-5](url).";
+    const shape = 'a ## heading per part; list items about different things start with a short bold label';
+    const records = 'Listing workspace records (tasks, files, designs…), start each item with its link, then a sentence or two; related tasks as a range [MKT-2](url) – [MKT-5](url).';
     const chat = folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null });
     expect(chat).toContain(shape);
     expect(chat).toContain(records);

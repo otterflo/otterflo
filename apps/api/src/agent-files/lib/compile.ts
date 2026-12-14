@@ -113,8 +113,8 @@ export const FAVORITES_NOTE =
  * card people can save (the built-in agent's RECORD_LINE says the same, apps/agent/src/prompt.ts).
  */
 export const RECORDS_NOTE =
-  '- Put records read from a plugin in a ```record block of JSON: {source:{plugin,account,url},kind,title,subtitle,when,person:{name},amount,meta,fields:[{label,value,tone}],body,attachments:[{name,size,url}],note}; ' +
-  'for several of a kind, columns and rows:[{cells,tones,body,url}]. Asked-about fields first; no secrets.';
+  '- Plugin records go in a ```record block of JSON: {source:{plugin,account,url},kind,title,subtitle,when,person,amount,meta,fields:[{label,value,tone}],body,attachments,note}; ' +
+  'several of a kind: columns and rows:[{cells,tones,body,url}]. Asked-about fields first; no secrets.';
 
 /** "How this folder works": the folder's or drive's rules on a Mac, or the run's sandbox. */
 export function folderNote(workspaceName: string, who: FilesFor): string {
@@ -127,8 +127,8 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
     } else {
       lines.push("- The files here are read only in a chat's run: change workspace files with Otterflo's tools (write_file), which follow your rules.");
       lines.push(
-        "- People read your answer in Otterflo's chat: give an answer with several parts a ## heading for each, and start list items about different things with a short bold label. " +
-          "A list of the workspace's own records (tasks, projects, designs, files, chats, routines…) starts each item with the record's link, then one or two sentences about it; related tasks are a range: [MKT-2](url) – [MKT-5](url).",
+        "- In chat answers: a ## heading per part; list items about different things start with a short bold label. " +
+          "Listing workspace records (tasks, files, designs…), start each item with its link, then a sentence or two; related tasks as a range [MKT-2](url) – [MKT-5](url).",
       );
       lines.push(RECORDS_NOTE);
     }
