@@ -33,7 +33,7 @@ import { errorMessage } from "./api";
 import { taskNumber } from "./board";
 import { projectsQuery, tasksQuery, useCreateProject, useCreateTask } from "./queries";
 import { PersonMark, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
-import { tasksUi, useTasksUi } from "./tasks-ui";
+import { lastTeamKey, tasksUi, useTasksUi, type ComposerDefaults } from "./tasks-ui";
 import type { TaskPriority, TaskStatus } from "./types";
 
 /** The task dialogs: the quick composer (C) and New project (W19). Mounted once by the tasks layout. */
@@ -53,7 +53,7 @@ const isString = (value: unknown): value is string => typeof value === "string";
 function useDefaultTeam(asked: string | undefined): { teams: TaskTeam[]; teamId: string | null; remember: (teamId: string) => void } {
   const { workspace } = useActiveWorkspace();
   const { teams } = useTaskTeams();
-  const key = `otterflo.tasks.${workspace.id}.last-team`;
+  const key = lastTeamKey(workspace.id);
   const last = readStored(key, "", isString);
   const teamId = (asked && teams.some((team) => team.id === asked) ? asked : null) ?? (teams.some((team) => team.id === last) ? last : null) ?? teams[0]?.id ?? null;
   return { teams, teamId, remember: (id) => writeStored(key, id) };
@@ -182,7 +182,7 @@ function QuickCreateDialog({
   onClose,
 }: {
   open: boolean;
-  defaults: { teamId?: string; projectId?: string; status?: TaskStatus };
+  defaults: ComposerDefaults;
   onClose: () => void;
 }) {
   const { workspace } = useActiveWorkspace();
@@ -207,9 +207,9 @@ function QuickCreateDialog({
       setTeamId(defaults.teamId ?? defaultTeam);
       setProjectId(defaults.projectId ?? "none");
       setStatus(defaults.status ?? "todo");
-      setTitle("");
-      setDescription("");
-      setShowDescription(false);
+      setTitle(defaults.title ?? "");
+      setDescription(defaults.description ?? "");
+      setShowDescription(Boolean(defaults.description));
       setPriority("none");
       setAssignee(null);
       setError(null);
@@ -307,7 +307,8 @@ function QuickCreateDialog({
         />
         {showDescription ? (
           <textarea
-            autoFocus
+            // A drafted description opens with the dialog: the title keeps the focus then.
+            autoFocus={!defaults.description}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
             placeholder="What should be done? Markdown works: - [ ] makes a checklist."
