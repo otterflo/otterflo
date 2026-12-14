@@ -34,7 +34,7 @@ export interface RecordPanelProps {
 
 export function RecordPanel({ note, children, primary, secondary, meta }: RecordPanelProps) {
   return (
-    <div className="flex flex-col gap-3 pr-[14px] pb-[14px] pl-[56px]">
+    <div className="flex flex-col gap-3 pt-1.5 pr-[14px] pb-[14px] pl-[56px]">
       {note ? (
         <div data-record-note="" className="text-sm leading-[22px] text-foreground/80 [&_p]:text-sm [&_p]:leading-[22px] [&>div]:flex [&>div]:flex-col [&>div]:gap-2">
           {note}
