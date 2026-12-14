@@ -88,8 +88,6 @@ What it changed that still waits for you sits in a card under the answer, with *
 
 Until the line is read, and for files it can't read (an image, a PDF), it says who changed the file and where it is. Click a name to open it with its changes. The files you've already decided on show as chips.
 
-A project the answer is about shows as a card with its name and **View tasks**, which opens the project's Tasks tab.
-
 Under every finished answer is a row of small buttons:
 
 - **Copy** copies the answer as Markdown.
@@ -97,6 +95,19 @@ Under every finished answer is a row of small buttons:
 - **···** has **Copy as plain text**, **Copy link to the chat**, **Open in Chats** when the chat sits beside your files, and, on hosted Otterflo, **Report a problem**, which opens the feedback form with the answer attached. You can take the answer off before you send it.
 
 At the right, **2 sources ›** with small logos says what the agent used: plugins, data sources, web pages and searches, and the files it read. Click it for the list; a page, a file or a data source opens from there. There's no sources button when it used none of these.
+
+### Records in an answer
+
+When an answer lists the workspace's own things (tasks, projects, designs, files, folders, chats, routines, plugins and tables), the list shows as one card with a row for each:
+
+- **A row** shows the record's icon, its name (a task's key and title), what else matters (its team, its folder, how many artboards), the person on it or a small picture, and one fact at the right: a due date, **Working**, **Run failed**, **3/8 tasks**, **Edited 2h ago**, **Next Mon**.
+- **Click a row** to open it in place: what the agent said about it, then a glance at the record itself, then a button that takes you there. A task in review shows the pictures its run changed and **Review**; a task whose run failed shows what went wrong and **See the run**; a project shows its tasks split by where they stand, with **View tasks** and **Open project**; a design shows its picture; a page its first lines; a folder what's inside; a chat its last message; a routine its last runs; a plugin what agents may do with it; a table its first rows.
+- **Point at a row** for an arrow at its right that goes straight to the record.
+- **Related tasks** the agent names together, such as MKT-2 to MKT-5, are one row; open it for a row per task.
+- An answer about one record opens it for you. Rows you open stay open when you come back to the chat, on this device.
+- A record you can't open shows **Not shared with you** and its team. One that's gone shows as the agent wrote it.
+
+A record named inside a sentence shows as a link with its icon: click it to open the record, or point at it for its details.
 
 ## Messages while an agent works
 
