@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
+import { CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, RECORD_LINE, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -69,6 +69,18 @@ describe('the prompt', () => {
     expect(instructionsFor(file('task'), { now })).toContain(LINK_LINE);
     expect(instructionsFor(file('chat', true), { now, canPost: true })).toContain(LINK_LINE);
     expect(instructionsFor(file('fix', true), { now, canPost: true })).not.toContain(LINK_LINE);
+  });
+
+  it("tells a chat's run to put records it read from a plugin in record blocks; task and fix runs don't draw them", () => {
+    const now = new Date('2026-12-14T12:00:00Z');
+    expect(RECORD_LINE).toContain('```record block of JSON');
+    expect(RECORD_LINE).toContain('"columns"');
+    expect(RECORD_LINE).toContain('fields the person asked about first');
+    expect(RECORD_LINE).toContain('Never put secrets, tokens or passwords in one.');
+    expect(instructionsFor(file('chat'), { now })).toContain(RECORD_LINE);
+    expect(instructionsFor(file('chat', true), { now, canPost: true })).toContain(RECORD_LINE);
+    expect(instructionsFor(file('task'), { now })).not.toContain(RECORD_LINE);
+    expect(instructionsFor(file('fix', true), { now, canPost: true })).not.toContain(RECORD_LINE);
   });
 
   it('ends with the workspace map when the run file has one', () => {

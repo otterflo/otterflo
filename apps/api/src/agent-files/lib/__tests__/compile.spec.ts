@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, cut, DESIGN_KINDS_NOTE, FAVORITES_NOTE, FILE_CHARS, folderNote, instructionSections, MAP_PATH, MARKER, SKILLS_CLAUDE_LINE, teamSections } from '../compile.js';
+import { BUDGETS, type CompileInput, compileAgentFiles, compileGuide, cut, DESIGN_KINDS_NOTE, FAVORITES_NOTE, FILE_CHARS, folderNote, instructionSections, MAP_PATH, MARKER, RECORDS_NOTE, SKILLS_CLAUDE_LINE, teamSections } from '../compile.js';
 import { NO_INSTRUCTIONS } from '../instructions.js';
 
 const MAP = '# Workspace map\n\nAcme, as Alex Morgan can open it, at 2026-11-28 10:04 UTC. Paths are workspace paths.\n\n- /General/ · team General (GEN) · 2 files\n';
@@ -165,6 +165,18 @@ describe('folderNote', () => {
     expect(folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null })).toContain(shape);
     // A task's run reports through its summary and comments, not a chat answer.
     expect(folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'task', folder: '/Marketing' })).not.toContain(shape);
+  });
+
+  it("tells a chat's run to put records it read from a plugin in record blocks, without secrets", () => {
+    const chat = folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null });
+    expect(chat).toContain(RECORDS_NOTE);
+    expect(RECORDS_NOTE).toContain('```record block of JSON');
+    expect(RECORDS_NOTE).toContain('columns and rows:[{cells,tones,body,url}]');
+    expect(RECORDS_NOTE).toContain('Asked-about fields first');
+    expect(RECORDS_NOTE).toContain('no secrets');
+    // A task's run comments on its task, where no record card is drawn; a computer's folder has no chat.
+    expect(folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'task', folder: '/Marketing' })).not.toContain(RECORDS_NOTE);
+    expect(folderNote('Acme', { kind: 'device', personName: 'Alex Morgan', device: "Alex's Mac", target: 'folder' })).not.toContain(RECORDS_NOTE);
   });
 
   it('tells a run how to build CAD models and circuit boards, and a computer what their files are', () => {
