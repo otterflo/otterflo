@@ -14,7 +14,7 @@
 //! and an ACP client.
 //!
 //! - [`MacRuns`]: the switch per account and workspace (D19), each Mac's channel (heartbeats and
-//!   the work poll) and its runs, at most [`MAX_RUNS`] at once.
+//!   the work poll) and its runs, as many at once as are sent (no cap of Otterflo's own).
 //! - [`agents`]: the agents a Mac runs, and what differs between them.
 //! - [`run`]: one run, from its context to its last event.
 //! - [`limits`]: the person's plan limits, as the agents report them.
@@ -56,8 +56,6 @@ use crate::accounts::keychain::SecretStore;
 use crate::claude_code::adapter_install::{self, Pinned};
 use crate::state::{BridgeError, BridgeResult};
 
-/// Runs at once on this Mac, all its tokens together.
-pub const MAX_RUNS: usize = 2;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 /// How long a work poll waits for work.
 const WORK_WAIT: u64 = 25;
@@ -1095,10 +1093,6 @@ impl MacRuns {
         }
     }
 
-    fn active(&self) -> usize {
-        self.runs.lock().unwrap().len() + self.starting.lock().unwrap().len()
-    }
-
     /// The runs this Mac holds now, for its heartbeat.
     fn runs_of(&self, key: &str) -> Vec<String> {
         let mut runs: Vec<String> = self.runs.lock().unwrap().values().filter(|run| run.key == key).map(|run| run.run_id.clone()).collect();
@@ -1157,7 +1151,10 @@ impl MacRuns {
         let mut cursor: Option<String> = None;
         let mut backoff = Duration::from_secs(1);
         while !channel.stop.is_set() {
-            let room = self.active() < MAX_RUNS;
+            // No cap on runs at once (the founder, 2026-12-14: "Why don't we just have unlimited?",
+            // after chats sat waiting behind a cap of 2): Claude Code has none of its own, so the
+            // person's plan limits and the Mac's memory are the ceiling.
+            let room = true;
             let polled = tokio::select! {
                 polled = self.client.work(&channel.token, WORK_WAIT, cursor.as_deref(), room) => polled,
                 _ = channel.stop.wait() => return,
@@ -1194,7 +1191,7 @@ impl MacRuns {
                 {
                     let runs = self.runs.lock().unwrap();
                     let mut starting = self.starting.lock().unwrap();
-                    if runs.contains_key(&run_id) || starting.contains_key(&run_id) || runs.len() + starting.len() >= MAX_RUNS {
+                    if runs.contains_key(&run_id) || starting.contains_key(&run_id) {
                         return;
                     }
                     starting.insert(run_id.clone(), channel.key.clone());
