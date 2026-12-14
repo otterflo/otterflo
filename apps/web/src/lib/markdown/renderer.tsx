@@ -122,9 +122,17 @@ export interface ComponentOptions {
 export function markdownComponents({ policy, base, onToggleTask, reading = false }: ComponentOptions): Components {
   const body = markdownBody(reading);
   return {
-    h1: ({ node: _node, className, ...props }) => <h3 className={cn(reading ? "pt-1 text-md leading-6 font-semibold" : "pt-1 text-md leading-5 font-semibold", className)} {...props} />,
-    h2: ({ node: _node, className, ...props }) => <h4 className={cn(reading ? "pt-1 text-[15px] leading-[22px] font-semibold" : "pt-1 text-sm font-semibold", className)} {...props} />,
-    h3: ({ node: _node, className, ...props }) => <h5 className={cn(reading ? "text-reading font-semibold" : "text-sm font-semibold", className)} {...props} />,
+    // Reading (chat answers; Paper "Chat answers · reading hierarchy", B): a section's heading clearly
+    // above the text, with 28px before it (the 12px gap and 16 of its own) and none at the top.
+    h1: ({ node: _node, className, ...props }) => (
+      <h3 className={cn(reading ? "pt-4 text-xl leading-7 font-semibold tracking-[-0.01em] first:pt-0" : "pt-1 text-md leading-5 font-semibold", className)} {...props} />
+    ),
+    h2: ({ node: _node, className, ...props }) => (
+      <h4 className={cn(reading ? "pt-4 text-[18px] leading-[26px] font-semibold tracking-[-0.01em] first:pt-0" : "pt-1 text-sm font-semibold", className)} {...props} />
+    ),
+    h3: ({ node: _node, className, ...props }) => (
+      <h5 className={cn(reading ? "pt-2 text-[15px] leading-[22px] font-semibold first:pt-0" : "text-sm font-semibold", className)} {...props} />
+    ),
     h4: ({ node: _node, className, ...props }) => <h6 className={cn(reading ? "text-reading font-semibold" : "text-sm font-semibold", className)} {...props} />,
     p: ({ node: _node, className, ...props }) => <p className={cn(body, className)} {...props} />,
     strong: ({ node: _node, className, ...props }) => <strong className={cn("font-semibold", className)} {...props} />,
@@ -162,10 +170,10 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
       );
     },
     ul: ({ node: _node, className, ...props }) => (
-      <ul className={cn("flex list-disc flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1.5" : "gap-1", className)} {...props} />
+      <ul className={cn("flex list-disc flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1 [&_ul]:list-[circle] [&_ul]:pt-1" : "gap-1", className)} {...props} />
     ),
     ol: ({ node: _node, className, ...props }) => (
-      <ol className={cn("flex list-decimal flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1.5" : "gap-1", className)} {...props} />
+      <ol className={cn("flex list-decimal flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1 [&_ol]:pt-1 [&_ul]:pt-1" : "gap-1", className)} {...props} />
     ),
     li: ({ node, className, children, ...props }) => {
       const checkbox = node ? taskCheckbox(node) : null;

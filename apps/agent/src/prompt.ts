@@ -182,6 +182,9 @@ export const FIX_LINE =
   "You are fixing one file that Otterflo can't read; the instruction says which and what's wrong. There is no chat and nobody answers questions, so don't ask any. " +
   "Change only that file, and only what's broken. End with one short, plain sentence: what you fixed, or why it can't be fixed.";
 
+/** How an answer people read in Otterflo's chat is shaped: sections and scannable lists. */
+const ANSWER_SHAPE = "Give an answer with several parts a ## heading for each, and start list items about different things with a short bold label (**Order:** …), so it reads at a glance.";
+
 /**
  * How a run with posts talks to people: only what it posts reaches them; its own text is its
  * working notes, which people see only when they open its steps.
@@ -192,10 +195,10 @@ function postsLine(file: RunFile, canPost: boolean): string {
   if (!canPost) {
     return task
       ? `${work}People don't see your text or your steps; your summary is kept with the task. End with a short, plain summary of what you did.`
-      : 'People see only your final answer: the text you write after your last step. Keep it short and plain, and say which files you changed. Your other text is your working notes, which people see only when they open your steps.';
+      : `People see only your final answer: the text you write after your last step. Keep it short and plain, and say which files you changed. ${ANSWER_SHAPE} Your other text is your working notes, which people see only when they open your steps.`;
   }
   return [
-    `${work}People see only what you post with ${POST_TOOL}${task ? ': each post becomes a comment on the task' : ' in the chat'}. Post your result, a question or a decision for them, in plain words, and say which files you changed.`,
+    `${work}People see only what you post with ${POST_TOOL}${task ? ': each post becomes a comment on the task' : ' in the chat'}. Post your result, a question or a decision for them, in plain words, and say which files you changed. ${ANSWER_SHAPE}`,
     'Your other text is your working notes: people see it only when they open your steps, so never put in it something they must read.',
     task
       ? 'Post when you are done, and on long work when something needs them.'

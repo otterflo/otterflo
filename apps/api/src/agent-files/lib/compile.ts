@@ -118,6 +118,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
       lines.push("- Repo folders are git checkouts on the run's branch: commit there; a push goes through Otterflo.");
     } else {
       lines.push("- The files here are read only in a chat's run: change workspace files with Otterflo's tools (write_file), which follow your rules.");
+      lines.push("- People read your answer in Otterflo's chat: give an answer with several parts a ## heading for each, and start list items about different things with a short bold label.");
     }
     lines.push(DESIGNS_NOTE, DESIGN_KINDS_RUN_NOTE, "- AGENTS.md, CLAUDE.md and .otterflo here are this run's: read only, and never saved.", '- Folders marked read only below can\'t be changed.');
     return lines.join('\n');
