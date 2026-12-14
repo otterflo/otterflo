@@ -6,12 +6,20 @@ import type { TaskStatus } from "./types";
  * palette all open the same ones.
  */
 
-/** What a new task starts with: the team, project or column it was created from. */
+/**
+ * What a new task starts with: the team, project or column it was created from, and a title and
+ * description when something drafts it (a record in a chat answer, features/chats/plugin-records).
+ */
 export interface ComposerDefaults {
   teamId?: string;
   projectId?: string;
   status?: TaskStatus;
+  title?: string;
+  description?: string;
 }
+
+/** Where the composer keeps the team a person last made a task in, per workspace. */
+export const lastTeamKey = (workspaceId: string) => `otterflo.tasks.${workspaceId}.last-team`;
 
 export interface TasksUiState {
   /** The quick composer (C), or null while closed. */

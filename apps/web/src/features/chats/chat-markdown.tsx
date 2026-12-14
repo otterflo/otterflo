@@ -8,17 +8,19 @@ import { Markdown } from "@/lib/markdown";
 import { useOpenItem } from "@/shell/use-open-item";
 import { chatItemParts, itemPlugins } from "./item-cards/chat-items";
 import { type ChatItems, ChatItemsChatContext, ChatItemsContext, useChatItems } from "./item-cards/item-context";
+import { recordParts, withRecordParts } from "./plugin-records/record-parts";
 
 /**
  * An agent's answer (W04, W05) through the app's safe Markdown renderer (lib/markdown): no raw
  * HTML, links that open in a new tab, and no image that loads from outside the app. Links to this
  * workspace's tasks, projects, designs, files, chats, routines and plugins show as cards or chips
  * that open in the app (./item-cards), and so do task keys and paths the agent didn't link.
+ * Records an agent read from a plugin (```record blocks) show as record cards (./plugin-records).
  */
 export function ChatMarkdown({ text, className, reading = false }: { text: string; className?: string; reading?: boolean }) {
   const active = useContext(ActiveWorkspaceContext);
   const prose = cn("wrap-anywhere", className);
-  if (!active) return <Markdown text={text} className={prose} reading={reading} />;
+  if (!active) return <Markdown text={text} className={prose} components={recordParts} reading={reading} />;
   return <ItemsMarkdown text={text} className={prose} workspace={active.workspace} reading={reading} />;
 }
 
@@ -56,9 +58,10 @@ function ItemsMarkdown({ text, className, workspace, reading }: { text: string; 
   const teams = useQuery(teamsQuery(workspace.id));
   const prefixes = useMemo(() => new Set((teams.data ?? []).map((team) => team.key.toUpperCase())), [teams.data]);
   const plugins = useMemo(() => itemPlugins(items.place, prefixes), [items.place, prefixes]);
+  const parts = useMemo(() => withRecordParts(chatItemParts, plugins), [plugins]);
   return (
     <ChatItemsContext value={items}>
-      <Markdown text={text} className={className} components={chatItemParts} rehypePlugins={plugins} reading={reading} />
+      <Markdown text={text} className={className} components={parts} rehypePlugins={plugins} reading={reading} />
     </ChatItemsContext>
   );
 }

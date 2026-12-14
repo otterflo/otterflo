@@ -2,13 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
-import { buttonVariants } from "@otterflo/ui/components/button";
 import { HugeiconsIcon, MessageCircleIcon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { emptyTree, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
-import { openingHref, openingOf, projectTasksOpening, taskFileOf, useCurrentActivity, type OpenItem } from "@/shell/open-item";
+import { openingHref, openingOf, taskFileOf, useCurrentActivity, type OpenItem } from "@/shell/open-item";
 import { currentPath, fileRole } from "@/features/files/display-name";
 import { FileIcon } from "@/features/files/file-icon";
 import { NodeIcon } from "@/features/files/node-icon";
@@ -23,26 +21,26 @@ import type { Project } from "@/features/tasks/types";
 import { ProjectIcon } from "@/features/tasks/work-icons";
 import { chatQuery } from "../api";
 import { type ChatItems, useChatItems } from "./item-context";
-import { ItemLoading, ItemShaped, openHere, type ItemShape } from "./item-card";
+import { ItemLoading, ItemShaped, type ItemShape } from "./item-card";
 import type { ItemRef } from "./item-links";
 import { chatFacts, nodeFacts, pluginFacts, projectFacts, routineFacts, tableFacts, taskFacts } from "./item-views";
 
 /*
  * Each kind of item, read the way its own screen reads it (the same queries, so a task already on
- * screen doesn't load again), drawn as a card or a chip. While it loads: the shape's skeleton. An
+ * screen doesn't load again), drawn as a mention or as words. While it loads: the shape's skeleton. An
  * item that isn't there, or that the person can't see: `fallback`, what the answer said, never an
  * error. Everything here acts as the person: the API and the tree show them only what they may see.
  *
  * Each opens where shell/open-item.ts says, from the activity the tab shows: a task named in a
- * chat in Files opens its task page in Files, the same chip in Chats opens Tasks.
+ * chat in Files opens its task page in Files, the same mention in Chats opens Tasks. Record rows (./records) read them the same way.
  */
 
 /**
- * How a card asks for its item: once. A key or a link that isn't an item the person can see answers
- * 404 or 403 at once, so no retries, and no second ask when the answer draws again; cards don't
+ * How a mention or a record row asks for its item: once. A key or a link that isn't an item the person can see answers
+ * 404 or 403 at once, so no retries, and no second ask when the answer draws again; rows don't
  * poll (the item's own screen does, and shares what it reads).
  */
-const ONCE = { retry: false, retryOnMount: false, refetchInterval: false } as const;
+export const ONCE = { retry: false, retryOnMount: false, refetchInterval: false } as const;
 
 interface ShapeProps {
   shape: ItemShape;
@@ -75,14 +73,14 @@ export function LinkedItem({ item, shape, fallback, label }: ShapeProps & { item
 }
 
 /** Shorthand for the components below: the chat's items context, which ChatMarkdown always gives. */
-function useItems(): ChatItems {
+export function useItems(): ChatItems {
   const items = useChatItems();
-  if (!items) throw new Error("Item cards draw inside a chat answer (features/chats/chat-markdown.tsx).");
+  if (!items) throw new Error("Records and mentions draw inside a chat answer (features/chats/chat-markdown.tsx).");
   return items;
 }
 
 /** Where an item opens from here (shell/open-item.ts): its link, and the click that opens it. */
-function useOpening(): (item: OpenItem) => { href: string; onOpen: () => void } {
+export function useOpening(): (item: OpenItem) => { href: string; onOpen: () => void } {
   const items = useItems();
   const tree = useTree();
   const from = useCurrentActivity();
@@ -98,7 +96,7 @@ const noSubscribe = () => () => undefined;
  * The workspace's tree: the one a gallery or a test gives, else the live one (as useTreeState
  * reads it, with a snapshot for server rendering too).
  */
-function useTree(): TreeState {
+export function useTree(): TreeState {
   const given = useChatItems()?.tree;
   const session = useWorkspaceStorage();
   const snapshot = () => given ?? session?.tree.getState() ?? emptyTree;
@@ -123,11 +121,7 @@ export function TaskItem({ taskId, shape, fallback, label }: ShapeProps & { task
 
 // Projects ------------------------------------------------------------------------------------
 
-/**
- * A project: its card is the project's overview (First Light, "05 Chat + Project"): its mark and
- * name, "Project overview", and View tasks, which opens the project's Tasks tab. Its chip says its
- * team and progress.
- */
+/** A project's mention: its mark and name; its team and progress in its tooltip. */
 function ProjectShape({ project, shape, label }: { project: Project; shape: ItemShape; label?: ReactNode }) {
   const items = useItems();
   const opening = useOpening();
@@ -135,21 +129,7 @@ function ProjectShape({ project, shape, label }: { project: Project; shape: Item
   const team = project.teamId ? teams.data?.find((candidate) => candidate.id === project.teamId) : undefined;
   // In Files, its folder in the tree.
   const { href, onOpen } = opening({ kind: "project", project, folder: project.nodeId ? { id: project.nodeId, name: project.name } : null });
-  const facts = projectFacts(project, team?.name);
-  if (shape !== "card") return <ItemShaped shape={shape} href={href} icon={<ProjectIcon project={project} />} facts={facts} onOpen={onOpen} label={label} />;
-  const tasks = projectTasksOpening(project);
-  const viewTasks = (
-    <a
-      href={openingHref(items.place.slug, tasks)}
-      onClick={(event) => openHere(event, () => items.open(tasks))}
-      className={cn(buttonVariants({ variant: "ghost" }), "h-8 bg-tint px-2.5 text-xs text-tint-foreground no-underline hover:bg-tint-hover focus-visible:bg-tint-hover")}
-    >
-      View tasks
-    </a>
-  );
-  return (
-    <ItemShaped shape="card" href={href} icon={<ProjectIcon project={project} />} facts={{ ...facts, meta: ["Project overview"] }} onOpen={onOpen} action={viewTasks} />
-  );
+  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon project={project} />} facts={projectFacts(project, team?.name)} onOpen={onOpen} label={label} />;
 }
 
 /** A project: its icon and name; its team · done/total tasks. */
@@ -192,7 +172,7 @@ function NodeShape({ node, shape, label }: { node: TreeNode; shape: ItemShape; l
 }
 
 /** `MKT-12 Draft launch emails.md` → `MKT-12`: the key a task's file is named with. */
-const TASK_FILE_KEY = /^([A-Za-z]{2,5}-[0-9]{1,9})(?:\s|\.md$)/i;
+export const TASK_FILE_KEY = /^([A-Za-z]{2,5}-[0-9]{1,9})(?:\s|\.md$)/i;
 
 /**
  * A node of the tree, by id: a task's file shows as its task, a folder with project.md as its
@@ -270,7 +250,7 @@ export function DatabaseItem({ sourceId, shape, fallback, label }: ShapeProps & 
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
   const { href, onOpen } = opening({ kind: "database", source });
-  const icon = <ProviderTile provider={source.kind} connectedDatabase size={shape === "card" ? 20 : 14} />;
+  const icon = <ProviderTile provider={source.kind} connectedDatabase size={14} />;
   return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={onOpen} label={label} />;
 }
 
@@ -281,7 +261,7 @@ export function AccountItem({ accountId, shape, fallback, label }: ShapeProps & 
   if (account.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!account.data) return fallback;
   const { href, onOpen } = opening({ kind: "account", account: { id: account.data.id, handle: account.data.handle } });
-  const icon = <ProviderTile provider={account.data.provider} name={account.data.providerName} size={shape === "card" ? 20 : 14} />;
+  const icon = <ProviderTile provider={account.data.provider} name={account.data.providerName} size={14} />;
   return (
     <ItemShaped
       shape={shape}
@@ -304,6 +284,6 @@ export function TableItem({ sourceId, tableId, shape, fallback, label }: ShapePr
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
   const { href, onOpen } = opening({ kind: "table", source, tableId });
-  const icon = <WorkspaceIcon kind="table" size={shape === "card" ? 20 : 14} />;
+  const icon = <WorkspaceIcon kind="table" size={14} />;
   return <ItemShaped shape={shape} href={href} icon={icon} facts={tableFacts(tableId, source.name)} onOpen={onOpen} label={label} />;
 }

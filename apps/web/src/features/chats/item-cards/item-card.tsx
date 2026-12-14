@@ -1,24 +1,23 @@
 import type { MouseEvent, ReactNode } from "react";
-import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { ItemFacts } from "./item-views";
 import { opensHere } from "./item-links";
 
 /*
- * An item in a chat answer (W04): a card when its link stands alone, a chip inside a sentence.
- * A card is one title line and one meta line, the whole card one link (with at most one action of
- * its own); a chip is the item's icon and name, cut short. Both are real links, so ⌘-click,
- * Ctrl-click and the middle button open a new tab, and a plain click opens the item here
- * (`onOpen`, with the router).
+ * An item named inside a chat answer's sentence (Paper "Chat · Record cards library", 04): an
+ * unboxed mention, the kind's 14px icon and its name in the link color, underlined on hover, its
+ * facts as the tooltip; a task shows its status and its key. Lists of records draw as record rows
+ * instead (./records). Both are real links, so ⌘-click, Ctrl-click and the middle button open a
+ * new tab, and a plain click opens the item here (`onOpen`, with the router).
  */
 
-/** `text`: the words as written, as a quiet link, in a run's step names (./work-line.tsx). */
-export type ItemShape = "card" | "chip" | "text";
+/** `mention`: in an answer's sentence; `text`: the words as written, as a quiet link, in a run's step names (./work-line.tsx). */
+export type ItemShape = "mention" | "text";
 
 interface ItemLinkProps {
   href: string;
   icon: ReactNode;
-  /** The icon is a tile of its own (a provider's logo): the card shows it as it is. */
+  /** The icon is a tile of its own (a provider's logo). */
   ownTile?: boolean;
   facts: ItemFacts;
   onOpen: () => void;
@@ -36,75 +35,35 @@ export function openHere(event: MouseEvent<HTMLAnchorElement>, onOpen: () => voi
 const metaLine = (facts: ItemFacts) => facts.meta.join(" · ");
 const titleLine = (facts: ItemFacts) => (facts.prefix ? `${facts.prefix} ${facts.title}` : facts.title);
 
-/*
- * A card is First Light's (the review card's look, ../file-review.tsx): a 20px mark, the title and
- * the meta line, on a bordered card the answer's width. The whole card is the link (its name's
- * link covers it), and an `action` at its right is a link of its own, over it: a project's View
- * tasks (First Light, "05 Chat + Project").
+/**
+ * A mention: no box, the icon and the name in the link color. Keyboard focus underlines it, as
+ * hover does (no ring, docs/design.md).
  */
-export function ItemCard({ href, icon, ownTile = false, facts, onOpen, action }: ItemLinkProps & { action?: ReactNode }) {
-  const meta = metaLine(facts);
-  return (
-    <div className="group/item relative flex min-h-[72px] w-full items-center gap-2.5 rounded-xl border border-border bg-background px-4 py-3 transition-colors hover:bg-accent has-[[data-item-card]:focus-visible]:border-border-focus has-[[data-item-card]:focus-visible]:bg-accent">
-      {ownTile ? icon : <span className="flex size-5 shrink-0 items-center justify-center text-foreground [&_svg]:size-5">{icon}</span>}
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <a
-          href={href}
-          data-item-card={facts.kind}
-          title={titleLine(facts)}
-          onClick={(event) => openHere(event, onOpen)}
-          className="flex min-w-0 items-center gap-1.5 text-sm leading-5 font-medium tracking-[-0.01em] text-foreground no-underline outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
-        >
-          {facts.prefix ? <span className="shrink-0 font-normal text-muted-foreground">{facts.prefix}</span> : null}
-          <span className="truncate">{facts.title}</span>
-        </a>
-        {meta ? <span className="truncate text-xs text-muted-foreground">{meta}</span> : null}
-      </span>
-      {action ? <span className="relative z-[1] flex shrink-0 items-center">{action}</span> : null}
-    </div>
-  );
-}
-
-export function ItemChip({ href, icon, facts, onOpen }: Omit<ItemLinkProps, "ownTile">) {
+export function ItemMention({ href, icon, facts, onOpen }: Omit<ItemLinkProps, "ownTile" | "label">) {
+  // A task by its status and key; anything else by its name.
+  const name = facts.kind === "task" && facts.prefix ? facts.prefix : facts.title;
   return (
     <a
       href={href}
-      data-item-chip={facts.kind}
+      data-item-mention={facts.kind}
       title={[titleLine(facts), metaLine(facts)].filter(Boolean).join(" · ")}
       onClick={(event) => openHere(event, onOpen)}
-      className="inline-flex h-5 max-w-72 items-center gap-1 rounded-sm border border-border bg-background px-1.5 align-bottom text-xs leading-4 text-foreground no-underline outline-none hover:bg-accent focus-visible:border-border-focus focus-visible:bg-accent [&_svg]:size-3.5"
+      className="group/mention inline-flex max-w-72 items-baseline gap-1 align-baseline text-link no-underline outline-none [&_svg]:size-3.5"
     >
-      <span className="flex shrink-0 items-center">{icon}</span>
-      {facts.prefix ? <span className="shrink-0 text-muted-foreground">{facts.prefix}</span> : null}
-      <span className="truncate">{facts.title}</span>
+      <span className="flex shrink-0 items-center self-center">{icon}</span>
+      <span className="truncate underline-offset-4 group-hover/mention:underline group-focus-visible/mention:underline">{name}</span>
     </a>
   );
 }
 
-/** An item while it loads: the card's size, its two lines as bars. */
-export function ItemCardSkeleton() {
-  return (
-    <div aria-busy="true" aria-label="Loading" data-item-card="loading" className="flex min-h-[72px] w-full items-center gap-2.5 rounded-xl border border-border bg-background px-4 py-3">
-      <Skeleton className="size-5 shrink-0 rounded-[5px]" />
-      <span className="flex min-w-0 flex-1 flex-col gap-2">
-        <Skeleton className="h-2.5 w-48" />
-        <Skeleton className="h-2 w-32" />
-      </span>
-    </div>
-  );
-}
-
-/**
- * A chip while it loads, the chip's size. A span (chips sit in sentences), drawn as the kit's
- * Skeleton draws its bars.
- */
-export function ItemChipSkeleton({ className }: { className?: string }) {
+/** A mention while it loads, about its size. A span (mentions sit in sentences), drawn as the kit's Skeleton draws its bars. */
+export function ItemMentionSkeleton({ className }: { className?: string }) {
   return (
     <span
       aria-busy="true"
       aria-label="Loading"
-      data-item-chip="loading"
-      className={cn("inline-block h-5 w-28 animate-pulse rounded-sm bg-accent align-bottom motion-reduce:animate-none", className)}
+      data-item-mention="loading"
+      className={cn("inline-block h-4 w-24 animate-pulse rounded-sm bg-accent align-middle motion-reduce:animate-none", className)}
     />
   );
 }
@@ -128,14 +87,12 @@ export function ItemText({ href, facts, onOpen, label }: Pick<ItemLinkProps, "hr
   );
 }
 
-/** An item as its shape: the card, the chip or the words. `action` shows on the card only. */
-export function ItemShaped({ shape, ownTile, action, ...props }: ItemLinkProps & { shape: ItemShape; action?: ReactNode }) {
-  if (shape === "text") return <ItemText {...props} />;
-  return shape === "card" ? <ItemCard ownTile={ownTile} action={action} {...props} /> : <ItemChip {...props} />;
+/** An item as its shape: a mention, or the words. */
+export function ItemShaped({ shape, ownTile: _ownTile, ...props }: ItemLinkProps & { shape: ItemShape }) {
+  return shape === "text" ? <ItemText {...props} /> : <ItemMention {...props} />;
 }
 
 /** The shape's loading state. Words show as written until their item is read (`fallback`). */
 export function ItemLoading({ shape, fallback }: { shape: ItemShape; fallback?: ReactNode }) {
-  if (shape === "text") return <>{fallback}</>;
-  return shape === "card" ? <ItemCardSkeleton /> : <ItemChipSkeleton />;
+  return shape === "text" ? <>{fallback}</> : <ItemMentionSkeleton />;
 }

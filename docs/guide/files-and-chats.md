@@ -88,8 +88,6 @@ What it changed that still waits for you sits in a card under the answer, with *
 
 Until the line is read, and for files it can't read (an image, a PDF), it says who changed the file and where it is. Click a name to open it with its changes. The files you've already decided on show as chips.
 
-A project the answer is about shows as a card with its name and **View tasks**, which opens the project's Tasks tab.
-
 Under every finished answer is a row of small buttons:
 
 - **Copy** copies the answer as Markdown.
@@ -97,6 +95,33 @@ Under every finished answer is a row of small buttons:
 - **···** has **Copy as plain text**, **Copy link to the chat**, **Open in Chats** when the chat sits beside your files, and, on hosted Otterflo, **Report a problem**, which opens the feedback form with the answer attached. You can take the answer off before you send it.
 
 At the right, **2 sources ›** with small logos says what the agent used: plugins, data sources, web pages and searches, and the files it read. Click it for the list; a page, a file or a data source opens from there. There's no sources button when it used none of these.
+
+### Records in an answer
+
+When an answer lists the workspace's own things (tasks, projects, designs, files, folders, chats, routines, plugins and tables), the list shows as one card with a row for each:
+
+- **A row** shows the record's icon, its name (a task's key and title), what else matters (its team, its folder, how many artboards), the person on it or a small picture, and one fact at the right: a due date, **Working**, **Run failed**, **3/8 tasks**, **Edited 2h ago**, **Next Mon**.
+- **Click a row** to open it in place: what the agent said about it, then a glance at the record itself, then a button that takes you there. A task in review shows the pictures its run changed and **Review**; a task whose run failed shows what went wrong and **See the run**; a project shows its tasks split by where they stand, with **View tasks** and **Open project**; a design shows its picture; a page its first lines; a folder what's inside; a chat its last message; a routine its last runs; a plugin what agents may do with it; a table its first rows.
+- **Point at a row** for an arrow at its right that goes straight to the record.
+- **Related tasks** the agent names together, such as MKT-2 to MKT-5, are one row; open it for a row per task.
+- An answer about one record opens it for you. Rows you open stay open when you come back to the chat, on this device.
+- A record you can't open shows **Not shared with you** and its team. One that's gone shows as the agent wrote it.
+
+A record named inside a sentence shows as a link with its icon: click it to open the record, or point at it for its details.
+
+### Records from plugins
+
+When an agent reads something from a plugin or a connection (an email, a deal, an invoice, an event, an issue, rows from a database), the answer shows it as a card, open with all its details, because it lives only in the chat until you save it:
+
+- **The strip on top** says where it came from (**From Mail · sam@acme.example**) and, at the right, **Not saved** or **Saved to** and the file's path. Click the path to open the file.
+- **The card** shows the record's title, its time or amount, and its details: who it was sent to, the text, the attachments, or its fields laid out in a grid, with the agent's note under them.
+- **Save to Files** writes it as a page in your **Private** folder, named from its title. Once saved, the card closes to one row, like the workspace's own items; click it to open it again.
+- **Make a task** opens the new task dialog with the record's title and details filled in.
+- **Open in Mail** (or the plugin's name) opens the record in the plugin itself, in a new tab.
+
+Many records of one kind show as one table, every row shown (after 50, **Show more**). Click a row for its full text. **Save as table** writes them as a sheet (CSV) in your Private folder, and **Make tasks** makes one task per row in the team you last made a task in, after you confirm.
+
+Saved and made show on the card in the browser where you did it; the file and the tasks are in the workspace for everyone they're shared with.
 
 ## Messages while an agent works
 

@@ -10,8 +10,9 @@ import type { Project, Task } from "@/features/tasks/types";
 import { formatDay, timeAgo } from "@/features/tasks/format";
 
 /*
- * What a card or chip says about each kind of item (./item-card.tsx draws it): one title line and
- * one meta line of the facts that are set. Plain functions over what the item's own screens read.
+ * What a mention says about each kind of item (./item-card.tsx draws it), and a record row's
+ * tooltip (./records): its title and the facts that are set. Plain functions over what the item's
+ * own screens read.
  */
 
 export type ItemKind = "task" | "project" | "design" | "file" | "folder" | "chat" | "routine" | "plugin" | "table";

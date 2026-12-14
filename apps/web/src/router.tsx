@@ -341,11 +341,17 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/github",
         component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
       }),
-      // Items in chat answers as cards and chips, every kind and state (features/chats/item-cards/dev-gallery.tsx).
+      // The chat component library: records in chat answers, every kind closed and open, their states and mentions (features/chats/item-cards/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/chat-items",
         component: lazyRouteComponent(() => import("@/features/chats/item-cards/dev-gallery"), "ChatItemsGallery"),
+      }),
+      // Records agents read from plugins, open by default, in a table, saved, and blocks that aren't records (features/chats/plugin-records/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/plugin-records",
+        component: lazyRouteComponent(() => import("@/features/chats/plugin-records/dev-gallery"), "PluginRecordsGallery"),
       }),
       // An agent designing: the banner, the frame loader and the halftone build (features/design/dev-gallery.tsx).
       createRoute({

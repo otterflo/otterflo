@@ -108,6 +108,14 @@ export const DESIGN_KINDS_NOTE =
 export const FAVORITES_NOTE =
   "- Favorites/ holds links to the items the person starred, not copies: skip it when you search or list, and change each file at its own path.";
 
+/**
+ * Records a chat's run read from a plugin or a connection: the chat draws a ```record block as a
+ * card people can save (the built-in agent's RECORD_LINE says the same, apps/agent/src/prompt.ts).
+ */
+export const RECORDS_NOTE =
+  '- Plugin records go in a ```record block of JSON: {source:{plugin,account,url},kind,title,subtitle,when,person,amount,meta,fields:[{label,value,tone}],body,attachments,note}; ' +
+  'several of a kind: columns and rows:[{cells,tones,body,url}]. Asked-about fields first; no secrets.';
+
 /** "How this folder works": the folder's or drive's rules on a Mac, or the run's sandbox. */
 export function folderNote(workspaceName: string, who: FilesFor): string {
   const lines: string[] = [];
@@ -118,7 +126,11 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
       lines.push("- Repo folders are git checkouts on the run's branch: commit there; a push goes through Otterflo.");
     } else {
       lines.push("- The files here are read only in a chat's run: change workspace files with Otterflo's tools (write_file), which follow your rules.");
-      lines.push("- People read your answer in Otterflo's chat: give an answer with several parts a ## heading for each, and start list items about different things with a short bold label.");
+      lines.push(
+        "- In chat answers: a ## heading per part; list items about different things start with a short bold label. " +
+          "Listing workspace records (tasks, files, designs…), start each item with its link, then a sentence or two; related tasks as a range [MKT-2](url) – [MKT-5](url).",
+      );
+      lines.push(RECORDS_NOTE);
     }
     lines.push(DESIGNS_NOTE, DESIGN_KINDS_RUN_NOTE, "- AGENTS.md, CLAUDE.md and .otterflo here are this run's: read only, and never saved.", '- Folders marked read only below can\'t be changed.');
     return lines.join('\n');
