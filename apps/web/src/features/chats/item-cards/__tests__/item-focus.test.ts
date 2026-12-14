@@ -1,7 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ItemCard, ItemChip, ItemText } from "../item-card";
+import { ItemMention, ItemText } from "../item-card";
+import { RecordPanel } from "../records/record-panel";
+import { RecordRow } from "../records/record-row";
 import type { ItemFacts } from "../item-views";
 
 // docs/design.md, "Focus": no focus rings anywhere. Keyboard focus looks like hover: darker text,
@@ -19,9 +21,27 @@ describe("item links in chat text", () => {
     expect(text).toContain("focus-visible:decoration-current");
   });
 
-  it("keeps chips and cards ring-free too", () => {
-    for (const element of [createElement(ItemChip, props), createElement(ItemCard, props)]) {
-      expect(classesOf(renderToStaticMarkup(element))).not.toMatch(/focus-visible:ring|focus:ring/);
-    }
+  it("keeps mentions and record rows ring-free too: focus underlines a mention and lights a row", () => {
+    const mention = classesOf(renderToStaticMarkup(createElement(ItemMention, props)));
+    expect(mention).not.toMatch(/focus-visible:ring|focus:ring/);
+    expect(mention).toContain("group-focus-visible/mention:underline");
+    const row = classesOf(
+      renderToStaticMarkup(
+        createElement(RecordRow, { id: "row", kind: "task", href: props.href, onGo: () => undefined, icon: null, title: "Draft launch emails" }),
+      ),
+    );
+    expect(row).not.toMatch(/focus-visible:ring|focus:ring/);
+    expect(row).toContain("has-[[data-record-toggle]:focus-visible]:bg-accent/60");
+    expect(row).toContain("focus-visible:opacity-100");
+    const panel = classesOf(
+      renderToStaticMarkup(createElement(RecordPanel, { primary: { label: "Open task", href: props.href, onOpen: () => undefined }, secondary: { label: "Open project", href: "/w/acme/projects/x", onOpen: () => undefined } })),
+    );
+    expect(panel).not.toMatch(/focus-visible:ring|focus:ring/);
+  });
+
+  it("never changes a row's weight when it opens: its title stays medium, the row is only tinted", () => {
+    const row = renderToStaticMarkup(createElement(RecordRow, { id: "row", kind: "task", href: props.href, onGo: () => undefined, icon: null, title: "Draft launch emails" }));
+    expect(row).toContain('<span class="font-medium text-foreground">Draft launch emails</span>');
+    expect(row).toContain('aria-expanded="false"');
   });
 });

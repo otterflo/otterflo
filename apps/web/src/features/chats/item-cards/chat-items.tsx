@@ -1,97 +1,143 @@
-import type { ComponentProps, ComponentType, ReactNode } from "react";
+import { Children, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import type { Components, ExtraProps, Options } from "react-markdown";
-import { cn } from "@otterflo/ui/lib/utils";
 import { useChatItems } from "./item-context";
-import type { ItemShape } from "./item-card";
 import { itemFromHref } from "./item-links";
 import { markItems } from "./item-marks";
 import { LinkedItem, PathItem, TaskItem } from "./item-resolve";
+import { recordListKey } from "./records/open-state";
+import { parseTaskRange } from "./records/range";
+import { RecordItem } from "./records/record-item";
+import { RecordList } from "./records/record-list";
+import { RecordRowWritten } from "./records/record-row";
+import { TaskRangeRecord } from "./records/kinds/task-range-row";
 
 /*
- * Item cards in chat answers: ChatMarkdown's override of the app's Markdown parts
- * (lib/markdown/renderer.tsx). The rehype step (./item-marks.ts) says where an item may be; these
- * parts draw a card or a chip there when it is one the person can see, and what was written
- * otherwise. Other Markdown (task descriptions, comments) never gets them.
+ * Records in chat answers: ChatMarkdown's override of the app's Markdown parts
+ * (lib/markdown/renderer.tsx). The rehype step (./item-marks.ts) says where records are; these
+ * parts draw a list of them as one card of rows that open in place (./records), a record named in
+ * a sentence as a mention, and what was written for anything that isn't a record the person can
+ * see. Other Markdown (task descriptions, comments) never gets them.
  */
 
-type Part<Tag extends "a" | "p" | "li" | "code"> = ComponentType<ComponentProps<Tag> & ExtraProps>;
+type Part<Tag extends "a" | "li" | "code" | "ul"> = ComponentType<ComponentProps<Tag> & ExtraProps>;
 
-/** What the rehype step wrote on an element: `dataItem`, `dataItemKey`… */
+/** What the rehype step wrote on an element: `dataItem`, `dataRecordRow`… */
 const mark = (props: ExtraProps, name: string): string | undefined => {
   const value = props.node?.properties?.[name];
   return typeof value === "string" ? value : undefined;
 };
 
+const MARKS = ["data-item", "data-item-key", "data-item-path", "data-record", "data-record-row", "data-record-end", "data-record-list", "data-record-key", "data-record-open"];
+
 /** Props without the step's marks, for the app's own part. */
 function unmarked<T extends object>(props: T): T {
   const rest = { ...props } as Record<string, unknown>;
-  for (const key of ["data-item", "data-item-holder", "data-item-key", "data-item-path"]) delete rest[key];
+  for (const key of MARKS) delete rest[key];
   return rest as T;
 }
 
 /** The rehype step for a workspace, with its teams' task prefixes. Keep the list stable per answer. */
 export function itemPlugins(place: Parameters<typeof itemFromHref>[1], prefixes: ReadonlySet<string>): Options["rehypePlugins"] {
-  return [[markItems, { isItem: (href: string) => itemFromHref(href, place) !== null, prefixes }]] as Options["rehypePlugins"];
+  const taskKey = (href: string) => {
+    const item = itemFromHref(href, place);
+    return item?.kind === "task" ? item.taskId : null;
+  };
+  return [[markItems, { isItem: (href: string) => itemFromHref(href, place) !== null, taskKey, prefixes }]] as Options["rehypePlugins"];
 }
 
-/** A marked link: the item's card or chip, or the link as the app draws links. */
-function ItemAnchor({ shape, href, fallback }: { shape: ItemShape; href: string | undefined; fallback: ReactNode }) {
+/** A link in a sentence: the record's mention, or the link as the app draws links. */
+function ItemAnchor({ href, fallback }: { href: string | undefined; fallback: ReactNode }) {
   const items = useChatItems();
   const item = items ? itemFromHref(href, items.place) : null;
   if (!item) return fallback;
-  return <LinkedItem item={item} shape={shape} fallback={fallback} />;
+  return <LinkedItem item={item} shape="mention" fallback={fallback} />;
 }
 
-/** A task key or a path an agent wrote without a link: a chip, or the text as written. */
-function FallbackChip({ taskKey, path, fallback }: { taskKey?: string; path?: string; fallback: ReactNode }) {
+/** A task key or a path an agent wrote without a link: a mention, or the text as written. */
+function FallbackMention({ taskKey, path, fallback }: { taskKey?: string; path?: string; fallback: ReactNode }) {
   const items = useChatItems();
   if (!items) return fallback;
-  if (taskKey) return <TaskItem taskId={taskKey} shape="chip" fallback={fallback} />;
-  if (path) return <PathItem path={path} shape="chip" fallback={fallback} />;
+  if (taskKey) return <TaskItem taskId={taskKey} shape="mention" fallback={fallback} />;
+  if (path) return <PathItem path={path} shape="mention" fallback={fallback} />;
   return fallback;
 }
 
+/** A record list: one card, its open rows kept per answer (./records/open-state.ts). */
+function AnswerRecordList({ links, openByDefault, children, fallback }: { links: string; openByDefault: boolean; children: ReactNode; fallback: ReactNode }) {
+  const items = useChatItems();
+  if (!items) return fallback;
+  return (
+    <RecordList stateKey={recordListKey(items.workspaceId, items.chatId, links)} openByDefault={openByDefault}>
+      {children}
+    </RecordList>
+  );
+}
+
+/** A row of a record list: its record's row, or the link and note as written. */
+function AnswerRecordRow({ href, end, children }: { href: string; end: string | undefined; children: ReactNode }) {
+  const items = useChatItems();
+  // The step gave the item two children: the link as written, then the note.
+  const [head, ...rest] = Children.toArray(children);
+  const note = rest.length ? rest : undefined;
+  const fallback = <RecordRowWritten head={head} note={note} />;
+  if (!items) return fallback;
+  const rowId = end ? `${href} – ${end}` : href;
+  if (end) {
+    const first = itemFromHref(href, items.place);
+    const last = itemFromHref(end, items.place);
+    const range = first?.kind === "task" && last?.kind === "task" ? parseTaskRange(first.taskId, last.taskId) : null;
+    if (range) return <TaskRangeRecord range={range} rowId={rowId} note={note} fallback={fallback} />;
+  }
+  const item = itemFromHref(href, items.place);
+  return item ? <RecordItem item={item} rowId={rowId} note={note} fallback={fallback} /> : fallback;
+}
+
 /**
- * The parts with item cards: given the app's parts, the ones chat answers use. Stable (a module
+ * The parts with records: given the app's parts, the ones chat answers use. Stable (a module
  * function), so the renderer keeps its parts; what changes is read from ChatItemsContext.
  */
 export function chatItemParts(parts: Components): Components {
   const A = parts.a as Part<"a">;
-  const P = parts.p as Part<"p">;
   const Li = parts.li as Part<"li">;
   const Code = parts.code as Part<"code">;
+  // A list of either tag: the app's own part for it, or the record list.
+  const list = (Tag: ComponentType<ComponentProps<"ul"> & ExtraProps>) => (props: ComponentProps<"ul"> & ExtraProps) => {
+    const links = mark(props, "dataRecordKey");
+    const plain = <Tag {...unmarked(props)} />;
+    if (links === undefined) return plain;
+    return (
+      <AnswerRecordList links={links} openByDefault={mark(props, "dataRecordOpen") !== undefined} fallback={plain}>
+        {props.children}
+      </AnswerRecordList>
+    );
+  };
   return {
     ...parts,
     a: (props) => {
-      const shape = mark(props, "dataItem");
       const plain = <A {...unmarked(props)} />;
-      if (shape !== "card" && shape !== "chip") return plain;
-      return <ItemAnchor shape={shape} href={props.href} fallback={plain} />;
+      return mark(props, "dataItem") === "mention" ? <ItemAnchor href={props.href} fallback={plain} /> : plain;
     },
-    // A paragraph of cards is a block: cards are not phrasing content.
-    p: (props) =>
-      mark(props, "dataItemHolder") !== undefined ? (
-        <div className={cn("flex flex-col items-start gap-1.5 text-sm leading-5", props.className)}>{props.children}</div>
-      ) : (
-        <P {...props} />
-      ),
-    // A bullet holding a card loses its bullet; a numbered item keeps its number.
-    li: (props) =>
-      mark(props, "dataItemHolder") === "ul" ? (
-        <li className={cn("-ml-5 list-none text-sm leading-5", props.className)}>{props.children}</li>
-      ) : (
-        <Li {...unmarked(props)} />
-      ),
+    ul: list(parts.ul as Part<"ul">),
+    ol: list(parts.ol as unknown as Part<"ul">) as Components["ol"],
+    li: (props) => {
+      const href = mark(props, "dataRecordRow");
+      if (href === undefined) return <Li {...unmarked(props)} />;
+      return (
+        <AnswerRecordRow href={href} end={mark(props, "dataRecordEnd")}>
+          {props.children}
+        </AnswerRecordRow>
+      );
+    },
     code: (props) => {
       const taskKey = mark(props, "dataItemKey");
       const path = mark(props, "dataItemPath");
       const plain = <Code {...unmarked(props)} />;
-      return taskKey || path ? <FallbackChip taskKey={taskKey} path={path} fallback={plain} /> : plain;
+      return taskKey || path ? <FallbackMention taskKey={taskKey} path={path} fallback={plain} /> : plain;
     },
     span: (props) => {
       const taskKey = mark(props, "dataItemKey");
       const { node: _node, ...rest } = unmarked(props);
-      return taskKey ? <FallbackChip taskKey={taskKey} fallback={<>{props.children}</>} /> : <span {...rest} />;
+      return taskKey ? <FallbackMention taskKey={taskKey} fallback={<>{props.children}</>} /> : <span {...rest} />;
     },
   };
 }

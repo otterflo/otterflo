@@ -7,17 +7,18 @@ import { markdownComponents, markdownElement } from "@/lib/markdown/renderer";
 import { CurrentActivityContext } from "@/shell/open-item";
 import { chatItemParts, itemPlugins } from "../chat-items";
 import { type ChatItems, ChatItemsContext } from "../item-context";
-import { ItemCard, ItemChip } from "../item-card";
-import { CHAT, IDS, itemsTree, itemUrls, NOW, PROJECT, seedItems, seedMissingTask, SLUG, TASK, TEAMS, WORKSPACE_ID } from "../fixtures";
+import { ItemMention } from "../item-card";
+import { CHAT, IDS, itemsTree, itemUrls, NOW, PROJECT, seedForbiddenTask, seedItems, seedMissingTask, SLUG, TASK, TEAMS, WORKSPACE_ID } from "../fixtures";
 import { chatFacts, nodeFacts, projectFacts, routineFacts, taskFacts } from "../item-views";
 
 /*
- * Chat answers with item cards, as they render (server-side, no browser): which links become
- * cards and chips, what each says, the fallbacks, and what stays as it was written.
+ * Chat answers with records, as they render (server-side, no browser): which links become record
+ * rows and which mentions, what each row says closed and open, the states, and what stays as it
+ * was written.
  */
 
 const ORIGIN = "https://app.acme.example";
-const URLS = itemUrls(ORIGIN);
+const U = itemUrls(ORIGIN);
 const parts = chatItemParts(markdownComponents({ policy: { origins: [ORIGIN] }, base: ORIGIN }));
 const plugins = itemPlugins({ origin: ORIGIN, slug: SLUG }, new Set(TEAMS.map((team) => team.key)));
 
@@ -25,6 +26,7 @@ function render(text: string, options: { seed?: boolean; tree?: boolean; from?: 
   const client = new QueryClient();
   if (options.seed !== false) seedItems(client);
   seedMissingTask(client, "MKT-404");
+  seedForbiddenTask(client, "FIN-4");
   const items: ChatItems = {
     workspaceId: WORKSPACE_ID,
     place: { origin: ORIGIN, slug: SLUG },
@@ -38,91 +40,227 @@ function render(text: string, options: { seed?: boolean; tree?: boolean; from?: 
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(CurrentActivityContext.Provider, { value: options.from ?? null }, answer)));
 }
 
-const cards = (html: string) => [...html.matchAll(/data-item-card="([^"]+)"/g)].map((match) => match[1]);
-const chips = (html: string) => [...html.matchAll(/data-item-chip="([^"]+)"/g)].map((match) => match[1]);
+const decode = (text: string) => text.replace(/&amp;/g, "&").replace(/&#x27;/g, "'").replace(/&quot;/g, '"');
+const rows = (html: string) => [...html.matchAll(/data-record-kind="([^"]+)"/g)].map((match) => match[1]);
+const mentions = (html: string) => [...html.matchAll(/data-item-mention="([^"]+)"/g)].map((match) => match[1]);
+const expanded = (html: string) => [...html.matchAll(/aria-expanded="(true|false)"/g)].map((match) => match[1]);
+const text = (html: string) => decode(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+const one = (url: string | undefined, note = "A note.") => `- [record](${url}) ${note}`;
 
-describe("cards and chips in a chat answer", () => {
-  it("shows a link alone in its paragraph as a card, one in a sentence as a chip", () => {
-    const alone = render(`I found it:\n\n[MKT-1 Find 10 social media videos](${URLS.task})`);
-    expect(cards(alone)).toEqual(["task"]);
-    expect(chips(alone)).toEqual([]);
-    const inline = render(`It's [MKT-1 Find 10 social media videos](${URLS.task}), assigned to Sam.`);
-    expect(chips(inline)).toEqual(["task"]);
-    expect(cards(inline)).toEqual([]);
+describe("record rows in a chat answer", () => {
+  it("shows a list of record links as one card, a row each, and a link in a sentence as a mention", () => {
+    const list = render(`- [MKT-1](${U.task})\n- [Launch plan.md](${U.file})`);
+    expect(list).toContain("data-record-list");
+    expect(rows(list)).toEqual(["task", "file"]);
+    expect(mentions(list)).toEqual([]);
+    const inline = render(`It's [MKT-1 Find 10 social media videos](${U.task}), assigned to Sam.`);
+    expect(mentions(inline)).toEqual(["task"]);
+    expect(rows(inline)).toEqual([]);
   });
 
-  it("shows every kind, each as its own card", () => {
-    const text = [URLS.task, URLS.project, URLS.design, URLS.file, URLS.folder, URLS.chat, URLS.routine, URLS.plugin, URLS.account, URLS.table]
-      .map((url, index) => `- [item ${index}](${url})`)
-      .join("\n");
-    expect(cards(render(text))).toEqual(["task", "project", "design", "file", "folder", "chat", "routine", "plugin", "plugin", "table"]);
+  it("shows every kind as its own row", () => {
+    const text = [U.task, U.project, U.design, U.file, U.folder, U.chat, U.routine, U.plugin, U.account, U.table].map((url, index) => `- [item ${index}](${url})`).join("\n");
+    expect(rows(render(text))).toEqual(["task", "project", "design", "file", "folder", "chat", "routine", "plugin", "plugin", "table"]);
   });
 
-  it("says what each item is: a task's status, assignee, due date and priority; a project's overview", () => {
-    const html = render(`[MKT-1](${URLS.task})\n\n[Spring launch](${URLS.project})\n\n[Social posts](${URLS.design})`);
-    expect(html).toContain("Find 10 social media videos for marketing inspiration");
-    expect(html).toContain("In progress · Sam Taylor · Due Dec 4 · High");
-    expect(html).toContain("Project overview");
-    expect(html).toContain("3 artboards");
-    // A plain link that opens in this tab: no new tab, no referrer games.
-    expect(html).toContain(`href="/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration"`);
-    expect(html).not.toMatch(/data-item-card="task"[^>]*target=/);
+  it("says the one fact that matters for each kind at its right", () => {
+    const html = text(
+      render(
+        [U.task, U["MKT-11"], U["MKT-4"], U["MKT-5"], U["MKT-6"], U.project, U.folder, U.chat, U.routine, U.plugin, U.table]
+          .map((url, index) => `- [item ${index}](${url})`)
+          .join("\n"),
+      ),
+    );
+    for (const fact of ["Dec 4", "Working", "Run failed", "Done Dec 2", "Canceled", "3/7 tasks", "4 items", "4 min ago", "Next Mon", "Connected", "1,284 rows"]) {
+      expect(html).toContain(fact);
+    }
+    // A task's key before its title; a project's team, a chat's people, a routine's schedule after.
+    expect(html).toContain("MKT-1 Find 10 social media videos for marketing inspiration");
+    expect(html).toContain("Spring launch · Marketing");
+    expect(html).toContain("Q4 renewals · 3 people");
+    expect(html).toContain("Prod database · Postgres");
+    expect(html).toContain("public.contacts · Prod database");
   });
 
-  it("gives a project's card View tasks, its Tasks tab, and its chip its team and progress", () => {
-    const card = render(`[Spring launch](${URLS.project})`, { from: "chats" });
-    expect(card).toMatch(new RegExp(`href="/w/acme/projects/spring-launch-${compactId(PROJECT.id)}\\?tab=tasks"[^>]*>View tasks</a>`));
-    const chip = render(`It's in [Spring launch](${URLS.project}).`);
-    expect(chip).toContain("Spring launch · Marketing · 3/7 tasks");
-    expect(chip).not.toContain("View tasks");
+  it("marks the failed run's fact in the destructive color", () => {
+    expect(render(one(U["MKT-4"]) + `\n- [x](${U.task})`)).toMatch(/text-destructive">Run failed</);
+  });
+
+  it("shows a range as one row: its keys, the words its titles share, how many", () => {
+    const html = render(`- [MKT-7](${U["MKT-7"]}) – [MKT-10](${U["MKT-10"]})\n- [MKT-2](${U["MKT-2"]})`);
+    expect(rows(html)).toEqual(["task-range", "task"]);
+    expect(text(html)).toContain("MKT-7 – MKT-10 Swarm test (retry): check the product overview");
+    expect(text(html)).toContain("4 tasks");
+  });
+});
+
+describe("open and closed", () => {
+  it("keeps rows closed, and opens the one row of a one-record answer", () => {
+    const two = render(`- [MKT-1](${U.task}) The videos are in.\n- [MKT-2](${U["MKT-2"]})`);
+    expect(expanded(two)).toEqual(["false", "false"]);
+    expect(two).not.toContain("data-record-panel");
+    expect(two).not.toContain("The videos are in.");
+    const single = render(`Done:\n\n- [MKT-1](${U.task}) The videos are in.`);
+    expect(expanded(single)).toEqual(["true"]);
+    expect(single).toContain("data-record-panel");
+    expect(single).toMatch(/aria-controls="([^"]+)"[\s\S]*id="\1" data-record-panel/);
+    expect(text(single)).toContain("The videos are in.");
+    expect(single).toMatch(/data-record-action="primary"[^>]*>Open task</);
+  });
+
+  it("shows a task in review with the pictures its run changed, and Review", () => {
+    const html = text(render(one(U["MKT-3"], "Three renders are ready.")));
+    expect(html).toContain("Three renders are ready.");
+    expect(html).toContain("hero-front.png rear-logo.png brand.png");
+    expect(html).toContain("Review");
+    expect(html).toContain("Spring launch · Updated");
+  });
+
+  it("shows a task whose run failed with the failure, and See the run", () => {
+    const html = render(one(U["MKT-4"], "It failed before it started."));
+    expect(html).toContain('role="note"');
+    expect(text(html)).toContain("The repo checkout failed fatal: could not read from remote repository (exit 128) · Dec 1");
+    expect(html).toMatch(/data-record-action="primary"[^>]*>See the run</);
+  });
+
+  it("shows a range's tasks as rows of their own, each a link, with what each title adds", () => {
+    const html = render(`- [MKT-7](${U["MKT-7"]}) – [MKT-10](${U["MKT-10"]}) Each checks one team's docs.`);
+    expect(text(html)).toContain("Each checks one team's docs.");
+    expect([...html.matchAll(/data-record-sub=""><a href="([^"]+)"/g)].map((match) => match[1])).toEqual(
+      ["MKT-7", "MKT-8", "MKT-9", "MKT-10"].map((key) => expect.stringContaining(`/w/acme/tasks/${key}/`)),
+    );
+    expect(text(html)).toMatch(/MKT-7 Marketing In review .* MKT-10 Product Working/);
+  });
+
+  it("shows a project's tasks split by where they stand, View tasks and Open project", () => {
+    const html = render(one(U.project), { from: "chats" });
+    expect(text(html)).toContain("3 done 1 in review 2 in progress 1 to do");
+    expect(html).toMatch(new RegExp(`href="/w/acme/projects/spring-launch-${compactId(PROJECT.id)}\\?tab=tasks"[^>]*>View tasks</a>`));
+    expect(html).toMatch(/data-record-action="secondary"[^>]*>Open project</);
+    expect(text(html)).toContain("Dana Brooks leads · Due Mar 1, 2027");
+  });
+
+  it("shows a CAD model by its kind, and a canvas design by its artboards", () => {
+    const cad = text(render(one(U.cad)));
+    expect(cad).toContain("Acme sensor · CAD model");
+    expect(cad).toContain("Built 2h ago");
+    expect(cad).toContain("Open design");
+    expect(cad).not.toContain("Download");
+    expect(text(render(`- [x](${U.design})\n- [y](${U.cad})`))).toContain("Social posts · 3 artboards Edited 1h ago");
+  });
+
+  it("shows a page's first lines and its words, a folder's first children, a chat's last message", () => {
+    const file = text(render(one(U.file)));
+    expect(file).toContain("Spring launch plan Launch week runs Mar 30 to Apr 3.");
+    expect(file).toMatch(/Open file .*\d+ words/);
+    const folder = text(render(one(U.folder)));
+    expect(folder).toContain("brand.png 18h ago hero-front.png 2h ago Launch plan.md 18h ago rear-logo.png 2h ago");
+    expect(folder).toContain("Open folder");
+    const chat = text(render(one(U.chat)));
+    expect(chat).toContain("Dana Brooks · last message Acme signed. Can someone draft the renewal note for the other two?");
+  });
+
+  it("shows a routine's last runs, a plugin's rules, a table's first rows", () => {
+    const routine = render(one(U.routine));
+    expect(text(routine)).toContain("Last 6 runs · 1 failed, last Nov 23 · next Dec 7");
+    expect([...routine.matchAll(/rounded-\[2px\] (bg-success|bg-destructive)/g)].map((match) => match[1])).toEqual([
+      "bg-success",
+      "bg-success",
+      "bg-success",
+      "bg-success",
+      "bg-destructive",
+      "bg-success",
+    ]);
+    const plugin = text(render(one(U.plugin)));
+    expect(plugin).toContain("Reads Allowed Changes Ask first Tables 14 Connected by Sam Taylor");
+    expect(plugin).toContain("Checked 1 min ago");
+    const table = text(render(one(U.table)));
+    expect(table).toContain("name email last_emailed Alex Morgan alex@acme.example 2026-08-14");
+    expect(table).toContain("Open table");
+  });
+});
+
+describe("states", () => {
+  it("shows a row's size while a record loads", () => {
+    const html = render(`- [MKT-1](${U.task})\n- [MKT-2](${U["MKT-2"]})\n\nSee [MKT-1](${U.task}).`, { seed: false });
+    expect(rows(html)).toEqual(["loading", "loading"]);
+    expect(mentions(html)).toEqual(["loading"]);
+    expect(html).toContain('aria-busy="true"');
+  });
+
+  it("shows a task the API says the person may not see as not shared, with its team, and never opens it", () => {
+    const html = render(`- [FIN-4 Budget](${U.forbidden})\n- [MKT-2](${U["MKT-2"]})`);
+    expect(rows(html)).toEqual(["locked", "task"]);
+    expect(text(html)).toContain("FIN-4 Not shared with you Finance");
+    expect(expanded(html)).toEqual(["false"]);
+  });
+
+  it("shows a record that is missing as the link and note as written, never an error", () => {
+    const html = render(`- [MKT-404 Gone](${U.missing}) It was deleted.\n- [MKT-2](${U["MKT-2"]})`);
+    expect(rows(html)).toEqual(["written", "task"]);
+    expect(html).toContain(`href="${U.missing}" target="_blank" rel="noreferrer noopener">MKT-404 Gone</a>`);
+    expect(text(html)).toContain("It was deleted.");
+    expect(html).not.toMatch(/error|not found/i);
   });
 
   it("shows another workspace's link and another site's as plain links", () => {
     const html = render(`[Acme Labs' task](${ORIGIN}/w/acme-labs/tasks/MKT-1)\n\n[Docs](https://acme.example/docs)`);
-    expect(cards(html)).toEqual([]);
-    expect(chips(html)).toEqual([]);
+    expect(rows(html)).toEqual([]);
+    expect(mentions(html)).toEqual([]);
     expect(html).toContain(`href="${ORIGIN}/w/acme-labs/tasks/MKT-1" target="_blank"`);
-    expect(html).toContain('href="https://acme.example/docs" target="_blank"');
-  });
-
-  it("shows a skeleton of the same shape while an item loads", () => {
-    const html = render(`[MKT-1](${URLS.task})\n\nSee [MKT-1](${URLS.task}).`, { seed: false });
-    expect(cards(html)).toEqual(["loading"]);
-    expect(chips(html)).toEqual(["loading"]);
-    expect(html).toContain('aria-busy="true"');
-  });
-
-  it("falls back to the link as written for an item that is missing or can't be seen, never an error", () => {
-    const html = render(`[MKT-404 Gone](${URLS.missing})\n\nSee [Old notes.md](${URLS.missingFile}).`);
-    expect(cards(html)).toEqual([]);
-    expect(chips(html)).toEqual([]);
-    expect(html).toContain(`href="${URLS.missing}" target="_blank" rel="noreferrer noopener">MKT-404 Gone</a>`);
-    expect(html).toContain(`>Old notes.md</a>`);
-    expect(html).not.toMatch(/error|not found/i);
   });
 });
 
-describe("where an item opens from the chat (shell/open-item.ts)", () => {
-  const hrefs = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*data-item-(?:card|chip)=/g)].map((match) => match[1]!.replace(/&amp;/g, "&"));
-  const text = [URLS.task, URLS.design, URLS.file, URLS.folder, URLS.chat, URLS.project, URLS.routine].map((url, index) => `- [item ${index}](${url})`).join("\n");
+describe("mentions", () => {
+  it("shows a task by its status and key, anything else by its name, unboxed, its facts in the tooltip", () => {
+    const html = render(`It's [the task](${U.task}) in [Spring launch](${U.project}), see [Launch plan.md](${U.file}).`);
+    expect(mentions(html)).toEqual(["task", "project", "file"]);
+    expect(html).toMatch(/data-item-mention="task"[^>]*>.*data-status="in_progress".*<span class="truncate[^"]*">MKT-1<\/span>/);
+    expect(decode(html)).toContain('title="MKT-1 Find 10 social media videos for marketing inspiration · In progress · Sam Taylor · Due Dec 4 · High"');
+    expect(decode(html)).toContain('title="Spring launch · Marketing · 3/7 tasks"');
+    expect(html).not.toMatch(/data-item-mention="[^"]+"[^>]*class="[^"]*border/);
+  });
+
+  it("turns a team's task key into a mention when it is a task, and leaves it as text when not", () => {
+    const html = render("It's MKT-1. MKT-404 is gone, and COVID-19 is not a task.");
+    expect(mentions(html)).toEqual(["task"]);
+    expect(html).toContain("MKT-404 is gone, and COVID-19 is not a task.");
+  });
+
+  it("turns inline code that is a path in the tree into a mention of its kind", () => {
+    const html = render(
+      "In `/Marketing/Tasks/MKT-1 Find 10 social media videos for marketing inspiration.md`, `/Marketing/Projects/Spring launch`, " +
+        "`/Marketing/Projects/Spring launch/Social posts`, `/Marketing/campaigns/Launch plan.md` and `/Marketing/campaigns`.",
+    );
+    expect(mentions(html)).toEqual(["task", "project", "design", "file", "folder"]);
+  });
+
+  it("leaves a path that isn't in the tree as code", () => {
+    const html = render("See `/Marketing/old/plan.md` and `npm test`.");
+    expect(mentions(html)).toEqual([]);
+    expect(html).toContain("/Marketing/old/plan.md</code>");
+  });
+});
+
+describe("where a record opens from the chat (shell/open-item.ts)", () => {
+  const hrefs = (html: string) => [...html.matchAll(/<a href="([^"]+)"[^>]*data-record-go=""/g)].map((match) => match[1]!.replace(/&amp;/g, "&"));
+  const list = [U.task, U.design, U.file, U.folder, U.chat, U.project, U.routine].map((url, index) => `- [item ${index}](${url})`).join("\n");
   const hex = (id: string) => compactId(id);
 
   it("stays in Files for a chat in the Files tab: a task's page, a design's editor, files beside the chat, a chat beside the file", () => {
-    expect(hrefs(render(text, { from: "files" }))).toEqual([
+    expect(hrefs(render(list, { from: "files" }))).toEqual([
       `/w/acme/files/mkt-1-find-10-social-media-videos-for-marketing-inspiration-${hex(IDS.taskFile)}?chat=chat-here`,
       `/w/acme/files/social-posts-${hex(IDS.socialPosts)}?chat=chat-here`,
       `/w/acme/files/launch-plan-${hex(IDS.launchPlan)}?chat=chat-here`,
-      // A folder shows in Files' tree; its link is its own address.
       `/w/acme/files/campaigns-${hex(IDS.campaigns)}`,
       `/w/acme?chat=${CHAT.id}`,
       `/w/acme/files/spring-launch-${hex(IDS.springLaunch)}`,
-      // Files can't show a routine: Routines.
       `/w/acme/routines/weekly-digest-${hex(IDS.routine)}`,
     ]);
   });
 
-  it("opens each in its own activity from Chats: a task in Tasks, a design in Design, files in Files beside the chat", () => {
-    expect(hrefs(render(text, { from: "chats" }))).toEqual([
+  it("opens each in its own activity from Chats", () => {
+    expect(hrefs(render(list, { from: "chats" }))).toEqual([
       "/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration",
       `/w/acme/design/social-posts-${hex(IDS.socialPosts)}`,
       `/w/acme/files/launch-plan-${hex(IDS.launchPlan)}?chat=chat-here`,
@@ -131,38 +269,6 @@ describe("where an item opens from the chat (shell/open-item.ts)", () => {
       `/w/acme/projects/spring-launch-${hex(IDS.project)}`,
       `/w/acme/routines/weekly-digest-${hex(IDS.routine)}`,
     ]);
-  });
-
-  it("from the Tasks tab (a run card on a task page): a task in Tasks, a file in Files, a design in Design", () => {
-    const html = render(`[MKT-1](${URLS.task}) and [Launch plan.md](${URLS.file}) and [Social posts](${URLS.design})`, { from: "tasks" });
-    expect(hrefs(html)).toEqual([
-      "/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration",
-      `/w/acme/files/launch-plan-${hex(IDS.launchPlan)}?chat=chat-here`,
-      `/w/acme/design/social-posts-${hex(IDS.socialPosts)}`,
-    ]);
-  });
-});
-
-describe("fallbacks for agents that don't link", () => {
-  it("turns a team's task key into a chip when it is a task, and leaves it as text when not", () => {
-    const html = render("It's MKT-1. MKT-404 is gone, and COVID-19 is not a task.");
-    expect(chips(html)).toEqual(["task"]);
-    expect(html).toContain("MKT-404 is gone, and COVID-19 is not a task.");
-  });
-
-  it("turns inline code that is a path in the tree into a chip of its kind", () => {
-    const html = render(
-      "In `/Marketing/tasks/MKT-1 Find 10 social media videos for marketing inspiration.md`, `/Marketing/projects/Spring launch`, " +
-        "`/Marketing/projects/Spring launch/Social posts`, `/Marketing/campaigns/Launch plan.md` and `/Marketing/campaigns`.",
-    );
-    expect(chips(html)).toEqual(["task", "project", "design", "file", "folder"]);
-  });
-
-  it("leaves a path that isn't in the tree as code", () => {
-    const html = render("See `/Marketing/old/plan.md` and `npm test`.");
-    expect(chips(html)).toEqual([]);
-    expect(html).toContain("<code");
-    expect(html).toContain("/Marketing/old/plan.md</code>");
   });
 });
 
@@ -185,42 +291,27 @@ describe("clicks", () => {
     return { event, done };
   };
   type Anchor = ReactElement<{ href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }>;
-  /** The item's link: the chip itself, or the card's name, whose link covers the card. */
-  const linkIn = (node: unknown): Anchor | null => {
-    if (Array.isArray(node)) return node.map(linkIn).find(Boolean) ?? null;
-    if (!isValidElement(node)) return null;
-    if (node.type === "a") return node as Anchor;
-    return linkIn((node.props as { children?: unknown }).children);
-  };
-  const anchorOf = (element: ReactElement): Anchor => {
-    const anchor = linkIn((element.type as (props: unknown) => ReactElement)(element.props));
-    if (!anchor) throw new Error("Not a link.");
-    return anchor;
-  };
 
-  for (const shape of [ItemCard, ItemChip]) {
-    it(`${shape.name}: a plain click opens the item here; ⌘, Ctrl and the middle button keep the browser's new tab`, () => {
-      const opened: string[] = [];
-      const href = "/w/acme/tasks/MKT-1";
-      const anchor = anchorOf(createElement(shape, { href, icon: null, facts: taskFacts(TASK, NOW), onOpen: () => opened.push(href) }));
-      expect(anchor.props.href).toBe(href);
-
-      const plain = click();
-      anchor.props.onClick(plain.event);
-      expect(opened).toEqual([href]);
-      expect(plain.done.prevented).toBe(true);
-
-      for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
-        const other = click(extra);
-        anchor.props.onClick(other.event);
-        expect(other.done.prevented).toBe(false);
-      }
-      expect(opened).toHaveLength(1);
-    });
-  }
+  it("a mention: a plain click opens the record here; ⌘, Ctrl and the middle button keep the browser's new tab", () => {
+    const opened: string[] = [];
+    const href = "/w/acme/tasks/MKT-1";
+    const anchor = ItemMention({ href, icon: null, facts: taskFacts(TASK, NOW), onOpen: () => opened.push(href) }) as Anchor;
+    expect(isValidElement(anchor) && anchor.type).toBe("a");
+    expect(anchor.props.href).toBe(href);
+    const plain = click();
+    anchor.props.onClick(plain.event);
+    expect(opened).toEqual([href]);
+    expect(plain.done.prevented).toBe(true);
+    for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
+      const other = click(extra);
+      anchor.props.onClick(other.event);
+      expect(other.done.prevented).toBe(false);
+    }
+    expect(opened).toHaveLength(1);
+  });
 });
 
-describe("what a card says", () => {
+describe("what a mention's tooltip says", () => {
   it("leaves out the facts that aren't set", () => {
     expect(taskFacts({ id: "MKT-2", title: "Draft launch emails", status: "todo", assignee: null, due: null, priority: "none" }, NOW)).toEqual({
       kind: "task",
