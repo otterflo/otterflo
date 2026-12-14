@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { AppLinksContext, isPlainClick, type AppLinks } from "../app-links";
-import MarkdownRenderer, { markdownComponents, markdownElement } from "../renderer";
+import MarkdownRenderer, { isBoldHeading, markdownComponents, markdownElement } from "../renderer";
 import { decideImage, markdownUrlTransform } from "../urls";
 
 const APP = "http://app.otterflo.test";
@@ -135,5 +135,20 @@ describe("safe Markdown", () => {
     expect(decideImage("ftp://files.example/a.png", policy, APP)).toEqual({ load: false, href: null, host: null });
     expect(markdownUrlTransform("data:image/png;base64,AAAA", "src")).toBe("data:image/png;base64,AAAA");
     expect(markdownUrlTransform("data:image/png;base64,AAAA", "href")).toBe("");
+  });
+});
+
+describe("isBoldHeading: a lone bold line read as a section's name", () => {
+  const p = (...children: unknown[]) => ({ type: "element", tagName: "p", children }) as never;
+  const strong = (text: string) => ({ type: "element", tagName: "strong", children: [{ type: "text", value: text }] });
+  it("takes a short all-bold line", () => {
+    expect(isBoldHeading(p(strong("Setup")))).toBe(true);
+    expect(isBoldHeading(p(strong("What Jordan needs to approve")))).toBe(true);
+  });
+  it("leaves emphasis, lead-ins and sentences alone", () => {
+    expect(isBoldHeading(p(strong("Don't push on Fridays.")))).toBe(false);
+    expect(isBoldHeading(p(strong("Note:"), { type: "text", value: " text after it" }))).toBe(false);
+    expect(isBoldHeading(p(strong("x".repeat(81))))).toBe(false);
+    expect(isBoldHeading(p({ type: "text", value: "plain" }))).toBe(false);
   });
 });

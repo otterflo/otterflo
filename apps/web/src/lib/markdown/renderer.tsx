@@ -111,6 +111,27 @@ function MarkdownLink({ className, href, children, ...props }: ComponentProps<"a
   );
 }
 
+/** A section heading in reading (## and a lone bold line): 18/26 semibold, 28px before it (12 gap + 16). */
+const SECTION_HEADING = "pt-4 text-[18px] leading-[26px] font-semibold tracking-[-0.01em] text-foreground first:pt-0 [&>strong]:font-semibold";
+
+type HastLike = { type: string; tagName?: string; value?: string; children?: HastLike[] };
+
+/**
+ * A paragraph that is a section's name written in bold: its only content is one strong element of
+ * plain text, at most 80 characters, not ending like a sentence (". ! ?"). "**Setup**" is;
+ * "**Don't push on Fridays.**" and "**Note:** text" aren't.
+ */
+export function isBoldHeading(node: HastLike): boolean {
+  const kids = (node.children ?? []).filter((child) => !(child.type === "text" && !child.value?.trim()));
+  if (kids.length !== 1) return false;
+  const strong = kids[0]!;
+  if (strong.type !== "element" || strong.tagName !== "strong") return false;
+  const parts = strong.children ?? [];
+  if (!parts.length || parts.some((part) => part.type !== "text")) return false;
+  const text = parts.map((part) => part.value ?? "").join("").trim();
+  return text.length > 0 && text.length <= 80 && !/[.!?]$/.test(text);
+}
+
 export interface ComponentOptions {
   policy: ImagePolicy;
   base: string;
@@ -122,11 +143,23 @@ export interface ComponentOptions {
 export function markdownComponents({ policy, base, onToggleTask, reading = false }: ComponentOptions): Components {
   const body = markdownBody(reading);
   return {
-    h1: ({ node: _node, className, ...props }) => <h3 className={cn(reading ? "pt-1 text-md leading-6 font-semibold" : "pt-1 text-md leading-5 font-semibold", className)} {...props} />,
-    h2: ({ node: _node, className, ...props }) => <h4 className={cn(reading ? "pt-1 text-[15px] leading-[22px] font-semibold" : "pt-1 text-sm font-semibold", className)} {...props} />,
-    h3: ({ node: _node, className, ...props }) => <h5 className={cn(reading ? "text-reading font-semibold" : "text-sm font-semibold", className)} {...props} />,
+    // Reading (chat answers; Paper "Chat answers · reading hierarchy", B): a section's heading clearly
+    // above the text, with 28px before it (the 12px gap and 16 of its own) and none at the top.
+    h1: ({ node: _node, className, ...props }) => (
+      <h3 className={cn(reading ? "pt-4 text-xl leading-7 font-semibold tracking-[-0.01em] first:pt-0" : "pt-1 text-md leading-5 font-semibold", className)} {...props} />
+    ),
+    h2: ({ node: _node, className, ...props }) => <h4 className={cn(reading ? SECTION_HEADING : "pt-1 text-sm font-semibold", className)} {...props} />,
+    h3: ({ node: _node, className, ...props }) => (
+      <h5 className={cn(reading ? "pt-2 text-[15px] leading-[22px] font-semibold first:pt-0" : "text-sm font-semibold", className)} {...props} />
+    ),
     h4: ({ node: _node, className, ...props }) => <h6 className={cn(reading ? "text-reading font-semibold" : "text-sm font-semibold", className)} {...props} />,
-    p: ({ node: _node, className, ...props }) => <p className={cn(body, className)} {...props} />,
+    p: ({ node, className, ...props }) =>
+      reading && node && isBoldHeading(node) ? (
+        // A short line that is all bold ("**Setup**"), as models often write a section's name: read as one.
+        <p className={cn(SECTION_HEADING, className)} {...props} />
+      ) : (
+        <p className={cn(body, className)} {...props} />
+      ),
     strong: ({ node: _node, className, ...props }) => <strong className={cn("font-semibold", className)} {...props} />,
     a: ({ node: _node, ...props }) => <MarkdownLink {...props} />,
     img: ({ node: _node, src, alt, title }) => {
@@ -162,10 +195,10 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
       );
     },
     ul: ({ node: _node, className, ...props }) => (
-      <ul className={cn("flex list-disc flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1.5" : "gap-1", className)} {...props} />
+      <ul className={cn("flex list-disc flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1 [&_ul]:list-[circle] [&_ul]:pt-1" : "gap-1", className)} {...props} />
     ),
     ol: ({ node: _node, className, ...props }) => (
-      <ol className={cn("flex list-decimal flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1.5" : "gap-1", className)} {...props} />
+      <ol className={cn("flex list-decimal flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1 [&_ol]:pt-1 [&_ul]:pt-1" : "gap-1", className)} {...props} />
     ),
     li: ({ node, className, children, ...props }) => {
       const checkbox = node ? taskCheckbox(node) : null;
