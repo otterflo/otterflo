@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,6 +26,8 @@ import { useSyncTaskNode, useTaskFiles } from "@/features/tasks/task-files";
 import { TaskProblemBanner } from "@/features/tasks/task-problem";
 import { TaskProperties, TaskPropertyRows } from "@/features/tasks/task-properties";
 import { TaskPropertiesPanel } from "@/features/tasks/task-properties-panel";
+import { clampTaskPropertiesWidth, resizeTaskProperties, TASK_PROPERTIES_WIDTH, TASK_PROPERTIES_WIDTH_KEY } from "@/features/tasks/properties-width";
+import { isNumber, useStoredState } from "@/lib/local-storage";
 import type { TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { descriptionOf, setFieldLine, splitTaskText, withDescription, type TaskTextParts } from "@/features/tasks/task-text";
 import type { TaskSummary, UpdateTaskInput } from "@/features/tasks/types";
@@ -276,6 +279,8 @@ function TaskPage({
   onPropertyChange: (input: UpdateTaskInput) => Promise<boolean>;
 }) {
   const { me } = useActiveWorkspace();
+  const [storedPropertiesWidth, setPropertiesWidth] = useStoredState(TASK_PROPERTIES_WIDTH_KEY, TASK_PROPERTIES_WIDTH.default, isNumber);
+  const propertiesWidth = clampTaskPropertiesWidth(storedPropertiesWidth);
   const parts = useMemo(() => splitTaskText(value), [value]);
   // The description the editor last reported, so its own spelling (a newline at the end) comes back unchanged.
   const reported = useRef<string | null>(null);
@@ -380,12 +385,23 @@ function TaskPage({
         {/* A design request's Approve and Request changes, for its reviewer (W109). ⌘↵ stays with Start, Mark done or Keep when one shows. */}
         {facts ? <DesignReviewFooter task={facts} shortcuts={!reviewRun && !(reviewing && review?.mine) && !slots?.enterKeyTaken} className={TASK_FILE_COLUMN} /> : null}
       </div>
-      <div className="hidden w-[240px] shrink-0 overflow-y-auto border-l border-border pt-6 @3xl:block">
-        {task ? (
-          <TaskPropertiesPanel task={task} project={project} disabled={!canChange || busy} onChange={onPropertyChange} />
-        ) : (
-          <PropertiesPlaceholder loading={loading} failed={failed} className="px-4 py-2" />
-        )}
+      {/* Properties, resized by its left edge like the side panel (one width for every task, kept per person). */}
+      <div className="hidden shrink-0 @3xl:flex">
+        <ResizeHandle
+          label="Resize Properties"
+          value={propertiesWidth}
+          min={TASK_PROPERTIES_WIDTH.min}
+          max={TASK_PROPERTIES_WIDTH.max}
+          onResize={(delta) => setPropertiesWidth((previous) => resizeTaskProperties(previous, delta))}
+          onReset={() => setPropertiesWidth(TASK_PROPERTIES_WIDTH.default)}
+        />
+        <div className="min-h-0 overflow-y-auto pt-6" style={{ width: propertiesWidth }}>
+          {task ? (
+            <TaskPropertiesPanel task={task} project={project} disabled={!canChange || busy} onChange={onPropertyChange} />
+          ) : (
+            <PropertiesPlaceholder loading={loading} failed={failed} className="px-4 py-2" />
+          )}
+        </div>
       </div>
     </div>
   );
