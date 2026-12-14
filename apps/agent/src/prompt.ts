@@ -183,7 +183,9 @@ export const FIX_LINE =
   "Change only that file, and only what's broken. End with one short, plain sentence: what you fixed, or why it can't be fixed.";
 
 /** How an answer people read in Otterflo's chat is shaped: sections and scannable lists. */
-const ANSWER_SHAPE = "Give an answer with several parts a ## heading for each, and start list items about different things with a short bold label (**Order:** …), so it reads at a glance.";
+export const ANSWER_SHAPE =
+  "Give an answer with several parts a ## heading for each, and start list items about different things with a short bold label (**Order:** …), so it reads at a glance. " +
+  "When you list the workspace's own records (tasks, projects, designs, files, chats, routines…), start each item with the record's link, then one or two sentences about it, and write related tasks as a range: [MKT-2](url) – [MKT-5](url).";
 
 /**
  * How a run with posts talks to people: only what it posts reaches them; its own text is its

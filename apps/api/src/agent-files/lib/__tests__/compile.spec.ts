@@ -160,11 +160,16 @@ describe('folderNote', () => {
     expect(folderNote('Acme', places[2]!)).toContain("change workspace files with Otterflo's tools (write_file)");
   });
 
-  it("tells a chat's run how its answer reads in the chat: a heading per part, bold labels on list items", () => {
+  it("tells a chat's run how its answer reads in the chat: a heading per part, bold labels on list items, records as their links with a note", () => {
     const shape = 'give an answer with several parts a ## heading for each, and start list items about different things with a short bold label';
-    expect(folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null })).toContain(shape);
+    const records = "A list of the workspace's own records (tasks, projects, designs, files, chats, routines…) starts each item with the record's link, then one or two sentences about it; related tasks are a range: [MKT-2](url) – [MKT-5](url).";
+    const chat = folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null });
+    expect(chat).toContain(shape);
+    expect(chat).toContain(records);
     // A task's run reports through its summary and comments, not a chat answer.
-    expect(folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'task', folder: '/Marketing' })).not.toContain(shape);
+    const task = folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'task', folder: '/Marketing' });
+    expect(task).not.toContain(shape);
+    expect(task).not.toContain(records);
   });
 
   it('tells a run how to build CAD models and circuit boards, and a computer what their files are', () => {

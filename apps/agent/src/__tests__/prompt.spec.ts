@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
+import { ANSWER_SHAPE, CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -46,6 +46,14 @@ describe('the prompt', () => {
     const off = instructionsFor(posting, { now, canPost: false });
     expect(off).not.toContain('post_message');
     expect(off).toContain('People see only your final answer: the text you write after your last step.');
+  });
+
+  it("tells a chat's run how its answer reads: a heading per part, and lists of records as each record's link with a note, related tasks as a range", () => {
+    const now = new Date('2026-12-14T12:00:00Z');
+    expect(ANSWER_SHAPE).toContain("start each item with the record's link, then one or two sentences about it");
+    expect(ANSWER_SHAPE).toContain('write related tasks as a range: [MKT-2](url) – [MKT-5](url)');
+    expect(instructionsFor(file('chat', true), { now, canPost: true })).toContain(ANSWER_SHAPE);
+    expect(instructionsFor(file('chat', true), { now, canPost: false })).toContain(ANSWER_SHAPE);
   });
 
   it('tells a fix run to change only its file, ask nothing and end with one sentence, with no posts', () => {
