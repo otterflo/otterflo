@@ -79,7 +79,8 @@ export function RecordCard({
         ) : null}
       </button>
       {open ? (
-        <div className="flex min-w-0 flex-col gap-3 pt-0.5 pr-3.5 pb-3.5 pl-[46px]">
+        {/* 4px on top + the 10px under the 40px row's 20px title line = 14px, the same as the bottom. */}
+        <div className="flex min-w-0 flex-col gap-3 pt-1 pr-3.5 pb-3.5 pl-[46px]">
           {record.meta ? <p className="text-xs text-muted-foreground">{record.meta}</p> : null}
           {record.amount && time ? <p className="text-xs text-muted-foreground">{time}</p> : null}
           {record.fields.length ? (

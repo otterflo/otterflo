@@ -114,7 +114,8 @@ export function RecordTable({
                 ))}
               </RowLine>
               {open ? (
-                <div className="col-span-full flex min-w-0 flex-col gap-2 pr-3.5 pb-3 pl-8">
+                // 5px on top + the 9px under the 36px row's 18px line = 14px, the same as the bottom.
+                <div className="col-span-full flex min-w-0 flex-col gap-2 pt-[5px] pr-3.5 pb-3.5 pl-8">
                   {row.body ? renderBody(row.body) : null}
                   {row.url ? (
                     <ActionRow>
