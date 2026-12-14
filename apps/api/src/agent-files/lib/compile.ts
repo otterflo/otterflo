@@ -108,6 +108,14 @@ export const DESIGN_KINDS_NOTE =
 export const FAVORITES_NOTE =
   "- Favorites/ holds links to the items the person starred, not copies: skip it when you search or list, and change each file at its own path.";
 
+/**
+ * Records a chat's run read from a plugin or a connection: the chat draws a ```record block as a
+ * card people can save (the built-in agent's RECORD_LINE says the same, apps/agent/src/prompt.ts).
+ */
+export const RECORDS_NOTE =
+  '- Put records read from a plugin in a ```record block of JSON: {source:{plugin,account,url},kind,title,subtitle,when,person:{name},amount,meta,fields:[{label,value,tone}],body,attachments:[{name,size,url}],note}; ' +
+  'for several of a kind, columns and rows:[{cells,tones,body,url}]. Asked-about fields first; no secrets.';
+
 /** "How this folder works": the folder's or drive's rules on a Mac, or the run's sandbox. */
 export function folderNote(workspaceName: string, who: FilesFor): string {
   const lines: string[] = [];
@@ -122,6 +130,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
         "- People read your answer in Otterflo's chat: give an answer with several parts a ## heading for each, and start list items about different things with a short bold label. " +
           "A list of the workspace's own records (tasks, projects, designs, files, chats, routines…) starts each item with the record's link, then one or two sentences about it; related tasks are a range: [MKT-2](url) – [MKT-5](url).",
       );
+      lines.push(RECORDS_NOTE);
     }
     lines.push(DESIGNS_NOTE, DESIGN_KINDS_RUN_NOTE, "- AGENTS.md, CLAUDE.md and .otterflo here are this run's: read only, and never saved.", '- Folders marked read only below can\'t be changed.');
     return lines.join('\n');

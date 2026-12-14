@@ -26,6 +26,7 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     file.run.posts ? postsLine(file, options.canPost === true) : answerLine(file),
     ...swarmLines(file),
     ...(file.run.kind === 'fix' ? [] : [LINK_LINE]),
+    ...(file.run.kind === 'chat' ? [RECORD_LINE] : []),
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
     ...(file.run.kind === 'fix' ? [] : [CHECKLIST_LINE, toolSearchLine(!!file.sandbox)]),
     ...(file.sandbox ? [sandboxSection(file.sandbox, file.model.images)] : []),
@@ -173,6 +174,17 @@ export function sandboxFilesLine(sandbox: RunSandbox): string {
  */
 export const LINK_LINE =
   'When you mention a task, project, design, file, folder, chat or routine, link it with the url its tool gave, such as [MKT-1 Find 10 social media videos](url). A link on a line of its own shows as a card.';
+
+/**
+ * Records read from a plugin or a connection, as a chat answer shows them (the web app's
+ * features/chats/plugin-records): a ```record block of JSON is drawn as a card people can save.
+ * Chats only: task comments and fix runs don't draw them.
+ */
+export const RECORD_LINE =
+  'When your answer shows records you read from a plugin or connection (an email, a deal, an invoice, an event, an issue, rows), put each record in a ```record block of JSON: ' +
+  '{"source":{"plugin":"Mail","account":"…","url":"https://…"},"kind":"email","title":"…","subtitle":"…","when":"ISO time","person":{"name":"…"},"amount":"…","meta":"…","fields":[{"label":"…","value":"…","tone":"warning"}],"body":"Markdown","attachments":[{"name":"…","size":"…","url":"https://…"}],"note":"…"}, ' +
+  'leaving out what you don\'t have. For several of one kind, one block: {"source":{…},"kind":"…","title":"…","columns":["…"],"rows":[{"cells":["…"],"tones":[null],"body":"…","url":"https://…"}],"note":"…"}. ' +
+  'Put the fields the person asked about first. tone is warning, destructive or success. Never put secrets, tokens or passwords in one.';
 
 /**
  * A fix run (contracts/agent-runs.md, "Fix with agent"): one file that Otterflo can't read, no chat,
