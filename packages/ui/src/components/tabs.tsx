@@ -35,8 +35,10 @@ const tabsListVariants = cva(
   {
     variants: {
       variant: {
+        // The segments' height, padding and radius are the list's to set (--tab-*), so a size never
+        // competes with the default's rules on the trigger: 28 tall, 24px segments.
         default:
-          "w-fit gap-0.5 rounded-md border border-border bg-muted p-px group-data-horizontal/tabs:h-7",
+          "w-fit gap-0.5 rounded-md border border-border bg-muted p-px group-data-horizontal/tabs:h-7 [--tab-h:--spacing(6)] [--tab-px:--spacing(2.5)] [--tab-radius:var(--radius-sm)]",
         line: "w-full justify-start gap-5 border-border group-data-horizontal/tabs:h-8 group-data-horizontal/tabs:border-b group-data-vertical/tabs:gap-1 group-data-vertical/tabs:border-l group-data-vertical/tabs:pl-px",
       },
       size: {
@@ -46,7 +48,11 @@ const tabsListVariants = cva(
     },
     compoundVariants: [
       // 24 high, radius 6, with 20px segments at radius 4 (concentric inside the 2px track).
-      { variant: "default", size: "sm", className: "rounded-sm group-data-horizontal/tabs:h-6" },
+      {
+        variant: "default",
+        size: "sm",
+        className: "rounded-sm group-data-horizontal/tabs:h-6 [--tab-h:--spacing(5)] [--tab-px:--spacing(2)] [--tab-radius:4px]",
+      },
     ],
     defaultVariants: {
       variant: "default",
@@ -79,9 +85,9 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
       className={cn(
         "relative inline-flex items-center justify-center gap-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 group-data-vertical/tabs:w-full group-data-vertical/tabs:justify-start [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         // Segmented: a white segment with a blue label.
-        "group-data-[variant=default]/tabs-list:h-6 group-data-[variant=default]/tabs-list:rounded-sm group-data-[variant=default]/tabs-list:px-2.5 group-data-[variant=default]/tabs-list:focus-visible:bg-accent group-data-[variant=default]/tabs-list:data-active:bg-background group-data-[variant=default]/tabs-list:data-active:text-link group-data-[variant=default]/tabs-list:data-active:shadow-segment group-data-[variant=default]/tabs-list:data-active:focus-visible:bg-tint",
+        "group-data-[variant=default]/tabs-list:h-(--tab-h) group-data-[variant=default]/tabs-list:rounded-(--tab-radius) group-data-[variant=default]/tabs-list:px-(--tab-px) group-data-[variant=default]/tabs-list:focus-visible:bg-accent group-data-[variant=default]/tabs-list:data-active:bg-background group-data-[variant=default]/tabs-list:data-active:text-link group-data-[variant=default]/tabs-list:data-active:shadow-segment group-data-[variant=default]/tabs-list:data-active:focus-visible:bg-tint",
         // Segmented at 24: 20px segments, 13px labels, 14px icons.
-        "group-data-[size=sm]/tabs-list:h-5 group-data-[size=sm]/tabs-list:gap-1 group-data-[size=sm]/tabs-list:rounded-[4px] group-data-[size=sm]/tabs-list:px-2 group-data-[size=sm]/tabs-list:text-xs group-data-[size=sm]/tabs-list:[&_svg:not([class*='size-'])]:size-3.5",
+        "group-data-[size=sm]/tabs-list:gap-1 group-data-[size=sm]/tabs-list:text-xs group-data-[size=sm]/tabs-list:[&_svg:not([class*='size-'])]:size-3.5",
         // Line: ink label over a 2px blue line.
         "group-data-[variant=line]/tabs-list:h-full group-data-[variant=line]/tabs-list:border-transparent group-data-[variant=line]/tabs-list:data-active:text-foreground group-data-horizontal/tabs:group-data-[variant=line]/tabs-list:border-b-2 group-data-vertical/tabs:group-data-[variant=line]/tabs-list:-ml-px group-data-vertical/tabs:group-data-[variant=line]/tabs-list:h-7 group-data-vertical/tabs:group-data-[variant=line]/tabs-list:border-l-2 group-data-vertical/tabs:group-data-[variant=line]/tabs-list:px-2.5 group-data-[variant=line]/tabs-list:focus-visible:border-border-focus group-data-[variant=line]/tabs-list:data-active:border-link group-data-[variant=line]/tabs-list:data-active:focus-visible:border-primary-hover group-data-[variant=line]/tabs-list:data-active:focus-visible:text-link",
         className
