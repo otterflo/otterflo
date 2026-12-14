@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.26.0](https://github.com/otterflo/otterflo/compare/v0.25.0...v0.26.0) (2026-12-14)
+
+
+### Features
+
+* **chats:** answers read at a glance: section headings, tight lists, a shape for agents ([#157](https://github.com/otterflo/otterflo/issues/157)) ([4fa8e6c](https://github.com/otterflo/otterflo/commit/4fa8e6ca4ef30356a7f15fd0ea7aeefb8c92024f))
+* **chats:** record cards in chat answers, and records from plugins ([#158](https://github.com/otterflo/otterflo/issues/158)) ([10a48e0](https://github.com/otterflo/otterflo/commit/10a48e01226f1536382ee674128aa8bb5c5d867b))
+* **tasks:** Properties on a task's page resizes from its left edge ([#155](https://github.com/otterflo/otterflo/issues/155)) ([7173979](https://github.com/otterflo/otterflo/commit/7173979b943a12a45ccd5fecba3254467b7723ff))
+
+
+### Bug Fixes
+
+* **desktop:** no cap on runs at once on a Mac ([#156](https://github.com/otterflo/otterflo/issues/156)) ([3e945f3](https://github.com/otterflo/otterflo/commit/3e945f3b3842e918780c8f903ec747d3b2178451))
+* **ui:** the small segmented tabs keep their segments inside the track ([#153](https://github.com/otterflo/otterflo/issues/153)) ([b6b8f5e](https://github.com/otterflo/otterflo/commit/b6b8f5ea3b53e1d0a9dceb5487a91d99b034647c))
+
 ## [0.25.0](https://github.com/otterflo/otterflo/compare/v0.24.0...v0.25.0) (2026-12-13)
 
 
