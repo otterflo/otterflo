@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { DesktopDrive, DriveSyncStatus, FolderRow } from "../bridge";
+import type { DesktopDrive, DesktopWorkspace, DriveSyncStatus, FolderRow } from "../bridge";
 import { AccountCard, ReposNotHere } from "../drives-page";
 
 const NOW = Date.UTC(2026, 11, 18, 15, 0);
@@ -73,7 +73,7 @@ describe("a drive's repos not on this computer, on the Drives page", () => {
 });
 
 describe("the Drives page's account card", () => {
-  const workspace = (id: string, name: string) => ({ id, name, slug: id, role: "owner", logo: null, color: null });
+  const workspace = (id: string, name: string): DesktopWorkspace => ({ id, name, slug: id, role: "owner", logo: null, color: null });
   const drive = (id: string, name: string, overrides: Partial<DesktopDrive> = {}): DesktopDrive => ({
     id: `u1.${id}`,
     userId: "u1",
