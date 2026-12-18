@@ -38,9 +38,21 @@ function card(value: GithubAccount, { connecting = false }: { connecting?: boole
   );
 }
 
+/** The text of some markup: every character outside a tag. */
+function textOf(markup: string): string {
+  let text = "";
+  let inTag = false;
+  for (const char of markup) {
+    if (char === "<") inTag = true;
+    else if (char === ">") inTag = false;
+    else if (!inTag) text += char;
+  }
+  return text;
+}
+
 /** Each button's text, in order. */
 function buttons(html: string): string[] {
-  return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => inner!.replace(/<[^>]+>/g, "").replace(/[<>]/g, "").trim());
+  return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => textOf(inner!).trim());
 }
 
 const DESCRIPTION = "Reviews, comments and merges you make in Otterflo show as you on GitHub.";
