@@ -73,6 +73,15 @@ describe("the panel's header (G1)", () => {
     expect(markup).toContain("Undone · reverted in");
   });
 
+  it("keeps the state's icon with its words when a long state wraps, the button after them", () => {
+    const markup = panel({ undo: UNDO_CONFLICT });
+    const group = /<span data-slot="undo-state-text"[^>]*>((?:(?!data-slot=)[^])*?)<\/span><\/span>/.exec(markup)?.[1] ?? "";
+    expect(group).toContain("<svg");
+    expect(group).toContain("Couldn't undo: later changes touched the same lines");
+    expect(group).not.toContain("Ask Otterflo to fix");
+    expect(markup.indexOf("Ask Otterflo to fix")).toBeGreaterThan(markup.indexOf("Couldn't undo"));
+  });
+
   it("offers a repo menu when the turn changed several", () => {
     expect(panel({})).not.toContain("Pick a repo");
     expect(panel({ repos: [TURN_REPO, { ...TURN_REPO, mountId: "m-web", repo: "acme/web" }] })).toContain("Pick a repo");

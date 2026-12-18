@@ -110,18 +110,25 @@ export function UndoStateLine({
   const link = undo.state === "done" && undo.mode === "revert" && undo.sha ? `https://github.com/${target.repo}/commit/${undo.sha}` : null;
   return (
     <div role="status" className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs", bad ? "text-destructive" : "text-muted-foreground", className)}>
-      {undo.state === "pending" && undo.mode === "revert" ? <Spinner className="size-3.5" /> : null}
-      {bad ? <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={Undo02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />}
-      {link ? (
-        <span>
-          Undone · reverted in{" "}
-          <a href={link} target="_blank" rel="noreferrer" className="font-mono text-foreground hover:underline">
-            {undo.sha!.slice(0, 7)}
-          </a>
-        </span>
-      ) : (
-        <span className="min-w-0">{text}</span>
-      )}
+      {/* The icon stays on the text's first line when a long line wraps; the button may wrap under it. */}
+      <span data-slot="undo-state-text" className="flex min-w-0 items-start gap-2">
+        {undo.state === "pending" && undo.mode === "revert" ? <Spinner className="mt-px size-3.5 shrink-0" /> : null}
+        {bad ? (
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+        ) : (
+          <HugeiconsIcon icon={Undo02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+        )}
+        {link ? (
+          <span>
+            Undone · reverted in{" "}
+            <a href={link} target="_blank" rel="noreferrer" className="font-mono text-foreground hover:underline">
+              {undo.sha!.slice(0, 7)}
+            </a>
+          </span>
+        ) : (
+          <span className="min-w-0">{text}</span>
+        )}
+      </span>
       {undo.state === "conflict" && canAct ? (
         <Button
           size="sm"
