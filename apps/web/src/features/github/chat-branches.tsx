@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
-import { GitPullRequestCreateIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { GitPullRequestCreateIcon, GitPullRequestIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { FolderIcon } from "@/features/files/file-icon";
 import { chatBranchesQuery, useOpenChatPullRequest, useWatchChatBranch } from "./api";
-import { aheadLine, chatChecksSummary, openedText, pathParts } from "./format";
+import { aheadLine, chatChecksSummary, openedText, pathParts, stripChecks, stripStatus } from "./format";
 import { BranchChip, ChecksBadge, GithubLoadError, PullChip, WatchToggle } from "./github-bits";
-import type { ChatBranch } from "./types";
+import type { ChatBranch, PullRequestState } from "./types";
 
 /*
  * A chat's branch strip (contracts/github.md, "Chats"): under the chat's last message, one row per
@@ -111,6 +112,8 @@ function BranchStripRow({
         </span>
         <BranchChip name={branch.branch} className="min-w-0" />
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{aheadLine(branch)}</span>
+        {/* Checks on the pushed head before there is a pull request (contracts/git-changes.md). */}
+        {!pull && branch.headChecks ? <ChecksBadge summary={chatChecksSummary(branch.headChecks)} /> : null}
         {!pull && canAct && branch.pushedAt ? (
           <Button size="sm" loading={opening} onClick={onOpen}>
             <HugeiconsIcon icon={GitPullRequestCreateIcon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
@@ -126,5 +129,107 @@ function BranchStripRow({
         </div>
       ) : null}
     </div>
+  );
+}
+
+// --- G1: the strip under a turn's changes (contracts/git-changes.md, "Web surfaces") ----------------
+
+const PULL_WORDS: Record<PullRequestState, { label: string; tone: string }> = {
+  open: { label: "Open", tone: "bg-[#E6F4EA] text-success dark:bg-success/15" },
+  closed: { label: "Closed", tone: "bg-destructive/10 text-destructive" },
+  merged: { label: "Merged", tone: "bg-[#8250df]/10 text-[#8250df]" },
+};
+
+/**
+ * One repo's branch under a turn's changes (board G1): "Pushed · 2 commits ahead of main" with its
+ * checks under it, and Open pull request; or the pull request's number and state, which opens the
+ * pull request page; or "Not pushed", waiting for the person's OK when a push card does.
+ */
+export function TurnBranchStrip({
+  branch,
+  canAct,
+  opening = false,
+  onOpen,
+  onOpenPull,
+}: {
+  branch: ChatBranch;
+  canAct: boolean;
+  opening?: boolean;
+  onOpen?: () => void;
+  onOpenPull?: (number: number) => void;
+}) {
+  const status = stripStatus(branch);
+  const checks = stripChecks(branch);
+  const pull = branch.pullRequest;
+  const state = pull ? (pull.draft && pull.state === "open" ? { label: "Draft", tone: "bg-muted text-muted-foreground" } : PULL_WORDS[pull.state]) : null;
+  return (
+    <div className="flex items-center gap-3.5 border-t border-border py-2.5 pr-1 pl-2" data-slot="turn-branch-strip">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex w-fit min-w-0 items-center gap-1.5">
+          {status.pushed ? (
+            <svg viewBox="0 0 24 24" aria-hidden className="size-[15px] shrink-0">
+              <path d="M12 16V5m-5 5 5-5 5 5M5 20h14" fill="none" stroke="var(--color-success)" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" aria-hidden className="size-[15px] shrink-0">
+              <path d="M12 16V5m-5 5 5-5 5 5M5 20h14" fill="none" stroke="var(--color-muted-foreground)" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+          <span className="min-w-0 truncate text-xs text-foreground">
+            {status.text}
+            {status.detail ? <span className="text-muted-foreground"> · {status.detail}</span> : null}
+          </span>
+        </span>
+        {checks ? (
+          <span
+            className={cn(
+              "flex w-fit items-center gap-[7px] pl-px text-[12px] leading-4",
+              checks.state === "running" ? "text-warning" : checks.state === "failed" ? "text-destructive" : "text-success",
+            )}
+          >
+            <CheckMark state={checks.state} />
+            {checks.text}
+          </span>
+        ) : null}
+      </div>
+      <span className="flex-1" />
+      {pull && state ? (
+        <button
+          type="button"
+          onClick={() => onOpenPull?.(pull.number)}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:bg-accent"
+        >
+          <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />#{pull.number}
+          <span className={cn("flex h-5 items-center rounded-full px-2 text-[12px] leading-4", state.tone)}>{state.label}</span>
+        </button>
+      ) : canAct && status.pushed && onOpen ? (
+        <Button loading={opening} onClick={onOpen} className="pr-3 pl-2.5">
+          <HugeiconsIcon icon={GitPullRequestCreateIcon} strokeWidth={1.8} data-icon="inline-start" aria-hidden className="size-3.5" />
+          Open pull request
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** The checks line's mark: a ring turning while they run, a cross or a tick once done. */
+function CheckMark({ state }: { state: "running" | "failed" | "passed" }) {
+  if (state === "running") {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden className="size-3 shrink-0 animate-spin [animation-duration:1.6s]">
+        <circle cx="12" cy="12" r="8.5" fill="none" stroke="#F1E3CC" strokeWidth={2.4} />
+        <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" fill="none" stroke="var(--color-warning)" strokeWidth={2.4} strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="size-3 shrink-0">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth={2} />
+      {state === "failed" ? (
+        <path d="M9 9l6 6M15 9l-6 6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" />
+      ) : (
+        <path d="M8 12.2l2.7 2.7L16 9.5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
   );
 }

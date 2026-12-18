@@ -23,6 +23,7 @@ import type { DoneAction } from "@/features/runs/done-actions";
 import type { RunNotice } from "@/features/runs/run-notice";
 import { stepKind } from "@otterflo/agent-registry/step-names";
 import type { RoutedModel } from "@/lib/effort";
+import type { GitChangesEvent } from "@/features/github/changes/types";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -147,6 +148,11 @@ export interface RunState {
   deliveries?: DeliveryStates;
   /** Why it got no repo checkouts, as its last `run.notice` said: shown before its work. */
   notice?: RunNotice | null;
+  /**
+   * What each turn changed in each repo, as its `git.changes` events said (contracts/git-changes.md):
+   * G1's summary under the answer. A turn's repo said again (a retried report) replaces it.
+   */
+  gitChanges?: readonly GitChangesEvent[];
 }
 
 export function emptyRunState(runId: string): RunState {
@@ -643,6 +649,13 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       // One line per run: the last notice says it.
       next.notice = event.notice;
       return next;
+
+    case "git.changes": {
+      const same = (known: GitChangesEvent) => known.turn === event.changes.turn && known.mountId === event.changes.mountId;
+      const known = state.gitChanges ?? [];
+      next.gitChanges = known.some(same) ? known.map((each) => (same(each) ? event.changes : each)) : [...known, event.changes];
+      return next;
+    }
 
     case "model.routed": {
       const key = `routed-${event.seq}`;

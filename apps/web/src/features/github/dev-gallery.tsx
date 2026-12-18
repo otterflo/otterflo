@@ -1,13 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { RunGroupGallery } from "@/features/tasks/dev-run-groups";
 import { ChatBranches } from "./chat-branches";
+import { ChangesGallery } from "./changes/dev-gallery";
 import { withWatch } from "./api";
 import { CodeCard } from "./task-code";
 import type { ChatBranch, TaskBranch, Watch } from "./types";
 
 /*
  * Development only (`/dev/github`, registered only in dev builds): a chat's branch strip, the
- * task's Code card with its watch row, and running several tasks at once, in every state, with
+ * task's Code card with its watch row, running several tasks at once, and what agents changed
+ * (G1's card and panel, G2's Code tab: ./changes/dev-gallery.tsx), in every state, with
  * made-up data, for review and screenshots. The screens themselves read the API (contracts/github.md,
  * "Repo work in every conversation").
  */
@@ -34,6 +36,8 @@ const branch = (overrides: Partial<ChatBranch>): ChatBranch => ({
 
 const STRIPS: Array<{ id: string; title: string; branches: ChatBranch[]; canAct?: boolean; opening?: string }> = [
   { id: "strip-pushed", title: "Pushed, no pull request yet", branches: [branch({})] },
+  { id: "strip-head-checks", title: "Pushed, checks running on the head", branches: [branch({ headChecks: "pending" })] },
+  { id: "strip-waiting", title: "Not pushed, waiting for your OK", branches: [branch({ pushedAt: null, pushedSha: null, ahead: null, waitingPush: true })] },
   { id: "strip-opening", title: "Opening the pull request", branches: [branch({})], opening: "m1" },
   { id: "strip-read-only", title: "Someone who only reads the chat", branches: [branch({}), branch({ mountId: "m2", repo: "acme/api", path: "/Development/api", pullRequest: { ...PULL, number: 77, title: "Export endpoint", checks: "passing" }, watch: ON })], canAct: false },
   { id: "strip-open", title: "Open, a check failing, watching", branches: [branch({ pullRequest: { ...PULL, checks: "failing" }, watch: ON })] },
@@ -109,6 +113,11 @@ export function GithubGallery() {
           />
         </Section>
         <RunGroupGallery />
+      </div>
+      {/* What agents changed (contracts/git-changes.md): boards G1 and G2, wider than the column above. */}
+      <div className="mx-auto mt-6 flex max-w-[1180px] flex-col gap-6">
+        <h1 className="text-lg font-semibold">What agents changed</h1>
+        <ChangesGallery />
       </div>
     </div>
   );

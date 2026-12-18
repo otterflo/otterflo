@@ -21,7 +21,9 @@ import { DesignReviewFooter } from "@/features/design/review/design-review";
 import { projectsQuery, taskQuery, useUpdateTask } from "@/features/tasks/queries";
 import { TaskActivity, useActivityFeed, type ActivityFeed } from "@/features/tasks/task-activity";
 import { useNow, useTaskTeams } from "@/features/tasks/task-bits";
-import { reviewRunOf, TaskOwnParts, TaskRunReview } from "@/features/tasks/task-sections";
+import { reviewRunOf, TaskOwnParts, TaskPageTabs, TaskRunReview, type TaskPageTab } from "@/features/tasks/task-sections";
+import { gitPreview } from "@/features/github/git-preview";
+import { CodeTab, useCodeTabCount } from "@/features/github/changes/code-tab";
 import { useSyncTaskNode, useTaskFiles } from "@/features/tasks/task-files";
 import { TaskProblemBanner } from "@/features/tasks/task-problem";
 import { TaskProperties, TaskPropertyRows } from "@/features/tasks/task-properties";
@@ -316,10 +318,16 @@ function TaskPage({
     if (done) toast.success(`${taskId} is done`);
     return done;
   };
+  // Overview / Code / Activity (contracts/git-changes.md, G2), while git parity is built (development only):
+  // Overview is the page as it was, Code the branch's diff, Activity the activity alone.
+  const tabbed = gitPreview() && Boolean(taskId);
+  const [tab, setTab] = useState<TaskPageTab>("overview");
+  const shownTab: TaskPageTab = tabbed ? tab : "overview";
+  const coding = shownTab === "code";
 
   return (
     <div className="@container flex min-h-0 flex-1">
-      <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+      <div ref={scroller} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", coding ? "overflow-hidden" : "overflow-y-auto")}>
         {/* The description's own column (page-editor.tsx), so the title lines up with it. */}
         <div className={cn(TASK_FILE_COLUMN, "flex shrink-0 flex-col pt-8")}>
           {banner ? <div className="pb-4">{banner}</div> : null}
@@ -338,14 +346,16 @@ function TaskPage({
             )}
           </div>
           {/* An agent's work waiting for review comes first (W18). */}
-          {reviewRun ? (
+          {reviewRun && !coding ? (
             <div className="flex flex-col gap-4 pt-2 pb-4">
               <TaskRunReview run={reviewRun} now={now} onMarkDone={markDone} marking={busy} />
             </div>
           ) : null}
         </div>
+        {tabbed && taskId ? <TaskTabsBar workspaceId={workspaceId} taskId={taskId} value={tab} onChange={setTab} /> : null}
+        {coding && taskId ? <CodeTab workspaceId={workspaceId} taskId={taskId} latestRun={feed.latest ?? null} /> : null}
         {/* With the activity under it, the description is as tall as its text. */}
-        <div className={cn("flex shrink-0 flex-col", !taskId && "grow")}>
+        <div className={cn("flex shrink-0 flex-col", !taskId && "grow", shownTab !== "overview" && "hidden")}>
           <MarkdownBody
             node={node}
             value={description}
@@ -359,13 +369,13 @@ function TaskPage({
             followed={Boolean(taskId)}
           />
         </div>
-        {facts || slots?.below ? (
+        {(facts || slots?.below) && shownTab === "overview" ? (
           <div className={cn(TASK_FILE_COLUMN, "flex shrink-0 flex-col gap-4 pb-6")}>
             {facts ? <TaskOwnParts task={facts} live={feed.live} folderPath={folderPath} reviewing={Boolean(reviewRun)} /> : null}
             {slots?.below}
           </div>
         ) : null}
-        {taskId ? (
+        {taskId && !coding ? (
           <div className={cn(TASK_FILE_COLUMN, "shrink-0 pb-16")}>
             <TaskActivity
               items={feed.activity.data}
@@ -386,7 +396,7 @@ function TaskPage({
         {facts ? <DesignReviewFooter task={facts} shortcuts={!reviewRun && !(reviewing && review?.mine) && !slots?.enterKeyTaken} className={TASK_FILE_COLUMN} /> : null}
       </div>
       {/* Properties, resized by its left edge like the side panel (one width for every task, kept per person). */}
-      <div className="hidden shrink-0 @3xl:flex">
+      <div className={cn("hidden shrink-0", !coding && "@3xl:flex")}>
         <ResizeHandle
           label="Resize Properties"
           value={propertiesWidth}
@@ -663,4 +673,10 @@ function HoldStrip({
       </Button>
     </div>
   );
+}
+
+/** The task page's tabs (G2), with the Code tab's file count once the branch is read. */
+function TaskTabsBar({ workspaceId, taskId, value, onChange }: { workspaceId: string; taskId: string; value: TaskPageTab; onChange: (tab: TaskPageTab) => void }) {
+  const codeCount = useCodeTabCount(workspaceId, taskId);
+  return <TaskPageTabs value={value} onChange={onChange} codeCount={codeCount} />;
 }

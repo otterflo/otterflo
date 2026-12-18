@@ -142,6 +142,13 @@ export interface ChatBranch {
   pushedAt: string | null;
   pullRequest: ChatPullRequest | null;
   watch: Watch;
+  /**
+   * Checks on the pushed head before there is a pull request (contracts/git-changes.md, "Web
+   * surfaces", G1's strip); null without any. Servers before it leave it out.
+   */
+  headChecks?: "passing" | "failing" | "pending" | null;
+  /** A push card waits for the person's OK. Servers before it leave it out. */
+  waitingPush?: boolean;
 }
 
 /** `POST /v1/chats/:chatId/pull-requests`: 201 opened it, 200 with `alreadyOpen` when one was open. */

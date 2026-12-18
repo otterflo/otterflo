@@ -60,6 +60,8 @@ import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
 import { DoneLine } from "@/features/runs/done-line";
 import { RunNoticeLine } from "@/features/runs/run-notice-line";
+import { gitPreview } from "@/features/github/git-preview";
+import { RunChangesSummary } from "@/features/github/changes/turn-changes-card";
 import { RoutedLine } from "./routed-line";
 import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
@@ -348,6 +350,10 @@ export function RunView({
         showUsage={Boolean(ending) || (!statusText && !folds)}
         review={forViewer}
       />
+      {/* What its turns changed in each repo (G1, contracts/git-changes.md), from its `git.changes` events. */}
+      {gitPreview() && run.gitChanges?.length ? (
+        <RunChangesSummary runId={runId} chatId={run.run?.chatId ?? null} events={run.gitChanges} personId={personId} viewerId={viewerId} />
+      ) : null}
       {/* Copy, the thumbs, ··· and what it used, under a finished answer (First Light, "Conversation"). */}
       <RunAnswerActions run={run} replies={replies} openPath={openPath} />
     </>

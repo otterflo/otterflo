@@ -161,8 +161,9 @@ export function pushedLine(branch: Pick<TaskBranch, "commitsAhead" | "pullReques
   return branch.pullRequest ? `${commits}, opened #${branch.pullRequest.number}` : commits;
 }
 
-/** A chat's branch against its base: "3 commits ahead of main", "Not pushed yet". */
-export function aheadLine(branch: Pick<ChatBranch, "ahead" | "behind" | "baseBranch" | "pushedAt">): string {
+/** A chat's branch against its base: "3 commits ahead of main", "Not pushed yet", or waiting for the person's OK. */
+export function aheadLine(branch: Pick<ChatBranch, "ahead" | "behind" | "baseBranch" | "pushedAt" | "waitingPush">): string {
+  if (!branch.pushedAt && branch.waitingPush) return "Not pushed · waiting for your OK";
   if (!branch.pushedAt && !branch.ahead) return "Not pushed yet";
   if (branch.ahead === null) return "On GitHub";
   const ahead = branch.ahead > 0 ? `${plural(branch.ahead, "commit")} ahead of ${branch.baseBranch}` : `Even with ${branch.baseBranch}`;
@@ -309,4 +310,24 @@ export function parseCodeTab(id: string | null | undefined): { mountId: string; 
 /** `csv.ts` from `src/export/csv.ts`. */
 export function baseName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/**
+ * G1's branch strip under a turn's changes (contracts/git-changes.md, "Web surfaces"): "Pushed"
+ * with how far ahead of its base, or "Not pushed", waiting for the person's OK when a push card
+ * does.
+ */
+export function stripStatus(branch: Pick<ChatBranch, "ahead" | "baseBranch" | "pushedAt" | "waitingPush">): { pushed: boolean; text: string; detail: string | null } {
+  if (!branch.pushedAt) return { pushed: false, text: "Not pushed", detail: branch.waitingPush ? "waiting for your OK" : null };
+  if (branch.ahead === null) return { pushed: true, text: "Pushed", detail: null };
+  return { pushed: true, text: "Pushed", detail: branch.ahead > 0 ? `${plural(branch.ahead, "commit")} ahead of ${branch.baseBranch}` : `even with ${branch.baseBranch}` };
+}
+
+/** The strip's checks line: the pull request's, else the pushed head's. */
+export function stripChecks(branch: Pick<ChatBranch, "pullRequest" | "headChecks">): { state: "running" | "failed" | "passed"; text: string } | null {
+  const checks = branch.pullRequest ? branch.pullRequest.checks : (branch.headChecks ?? null);
+  if (checks === "pending") return { state: "running", text: "Checks running" };
+  if (checks === "failing") return { state: "failed", text: "Checks failed" };
+  if (checks === "passing") return { state: "passed", text: "Checks passed" };
+  return null;
 }
