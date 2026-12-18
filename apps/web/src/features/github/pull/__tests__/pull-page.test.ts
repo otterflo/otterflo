@@ -48,6 +48,18 @@ const page = (tab: PullPageTab, path: string | null = null, extra: Partial<{ rep
 
 const ENTITIES: Record<string, string> = { "#x27": "'", quot: '"', amp: "&", gt: ">", lt: "<" };
 
+/** The markup with its tags taken out: every character outside a tag, as it is. */
+function withoutTags(markup: string): string {
+  let text = "";
+  let inTag = false;
+  for (const char of markup) {
+    if (char === "<") inTag = true;
+    else if (char === ">") inTag = false;
+    else if (!inTag) text += char;
+  }
+  return text;
+}
+
 /** The visible words: tags gone, entities read, spaces folded. */
 function textOf(html: string): string {
   return html
@@ -112,11 +124,7 @@ describe("G3: the header, the bar and the Files tab", () => {
   it("draws Sam's thread under line 39 and the draft under line 42", () => {
     // The shared DiffView highlights code, so a line's text is split across spans: compare places in
     // the markup with its tags taken out, the draft's box kept as a marker.
-    const flat = html
-      .replace(/<[^>]*placeholder="Add a comment on line 42"[^>]*>/, "[draft on line 42]")
-      .replace(/<!-- -->/g, "")
-      .replace(/<[^>]+>/g, "")
-      .replace(/&#x27;/g, "'");
+    const flat = withoutTags(html.replace(/<[^>]*placeholder="Add a comment on line 42"[^>]*>/, "[draft on line 42]").replace(/<!-- -->/g, "")).replace(/&#x27;/g, "'");
     const line39 = flat.indexOf("const retryAfter = Math.ceil(resetMs / 1000);");
     const thread = flat.indexOf("Should this round up? 0.4s would become 0.");
     const line40 = flat.indexOf("res.setHeader('Retry-After'");
