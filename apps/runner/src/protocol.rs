@@ -504,6 +504,12 @@ pub struct RunContext {
     /// in the sandbox, fetched and pushed through the git proxy.
     #[serde(default)]
     pub repos: Vec<crate::git_proxy::RepoContext>,
+    /// What the API wants of each repo's turns, by mount id (contracts/git-changes.md,
+    /// "Capturing a turn's changes" and "Drop"): `repos[].changes` and `repos[].drops`, read from
+    /// the context as it came (`parse`). A repo missing here: an API from before them, so nothing
+    /// is captured and nothing dropped.
+    #[serde(skip)]
+    pub repo_turns: std::collections::HashMap<String, RepoTurns>,
     /// The secrets the run may get, without their values (contracts/secrets.md, "API to
     /// runner"): fetched right before its agent starts.
     #[serde(default)]
@@ -536,6 +542,48 @@ pub struct RunContext {
     /// (`SHARED_KEYS`). Never the model's key or the MCP token.
     #[serde(skip)]
     pub shared: serde_json::Map<String, Value>,
+}
+
+/// One repo's part in turn changes (contracts/git-changes.md): whether the API keeps its turns'
+/// changes (`changes`), and the turns of its conversation someone undid before they were pushed,
+/// which this run drops from its checkout before its agent starts (`drops`, oldest first).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoTurns {
+    #[serde(default)]
+    pub changes: bool,
+    #[serde(default)]
+    pub drops: Vec<TurnDrop>,
+}
+
+/// A turn to drop from the checkout: `repos[].drops[]`. `title` is the turn's first words, for the
+/// "Undo: <title>" commit and what the agent is told.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnDrop {
+    pub undo_id: String,
+    pub run_id: String,
+    pub turn: u64,
+    pub start_sha: String,
+    pub end_sha: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// `repos[].changes` and `repos[].drops` by `repos[].mountId`. The repos themselves are
+/// `RepoContext`s (git_proxy.rs), which don't carry these: they are read here from the raw
+/// context, and a repo whose fields don't parse is left out, as from an API from before them.
+fn repo_turns(raw: &Value) -> std::collections::HashMap<String, RepoTurns> {
+    raw.get("repos")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|repo| {
+            let mount = repo.get("mountId")?.as_str()?.to_string();
+            let turns: RepoTurns = serde_json::from_value(repo.clone()).ok()?;
+            (turns.changes || !turns.drops.is_empty()).then_some((mount, turns))
+        })
+        .collect()
 }
 
 /// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
@@ -582,6 +630,7 @@ impl RunContext {
             }
         }
         context.run_raw = raw.get("run").cloned().unwrap_or(Value::Null);
+        context.repo_turns = repo_turns(&raw);
         context.shared = SHARED_KEYS
             .iter()
             .filter_map(|key| raw.get(*key).map(|value| (key.to_string(), value.clone())))
@@ -1250,6 +1299,48 @@ mod tests {
             )
             .map(|rates| (rates.input, rates.output)),
             Some((0.5, 2.5))
+        );
+    }
+
+    /// contracts/git-changes.md: each repo's `changes` and `drops`, by its mount, read beside the
+    /// repo itself; a repo with neither, or from an API from before them, isn't listed.
+    #[test]
+    fn reads_which_repos_keep_their_turns_and_the_turns_to_drop() {
+        let repo = |mount: &str| {
+            serde_json::json!({ "mountId": mount, "path": "/Engineering/app", "repo": "acme/app", "baseBranch": "main",
+                "branch": "otterflo/chat-4f0e2a77-rate-limit", "branchMade": true, "gitProxyUrl": "http://proxy:4311/acme/app.git",
+                "gitToken": "ofg_x", "author": { "name": "Claude Code for Alex Morgan", "email": "agents@otterflo.invalid" } })
+        };
+        let mut kept = repo("m-1");
+        kept["changes"] = serde_json::json!(true);
+        kept["drops"] = serde_json::json!([{ "undoId": "u-1", "runId": RUN, "turn": 2,
+            "startSha": "a".repeat(40), "endSha": "b".repeat(40), "title": "Add a Retry-After header" }]);
+        let mut broken = repo("m-3");
+        broken["drops"] = serde_json::json!("not a list");
+        let body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "repos": [kept, repo("m-2"), broken],
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(context.repos.len(), 3);
+        assert_eq!(context.repo_turns.len(), 1);
+        let turns = &context.repo_turns["m-1"];
+        assert!(turns.changes);
+        assert_eq!(
+            turns.drops,
+            [TurnDrop {
+                undo_id: "u-1".into(),
+                run_id: RUN.into(),
+                turn: 2,
+                start_sha: "a".repeat(40),
+                end_sha: "b".repeat(40),
+                title: "Add a Retry-After header".into(),
+            }]
         );
     }
 

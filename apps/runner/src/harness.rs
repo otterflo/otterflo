@@ -733,6 +733,19 @@ pub async fn run_in_sandbox(
         crate::git_worktree::check_out(sandbox.as_ref(), &run.run_id, &run.workdir, snapshot.as_mut())
             .await?;
         checked_out = true;
+        // Turns someone undid before they were pushed leave the session's checkouts first, then
+        // a branch that moved on GitHub since the last run catches up (contracts/git-changes.md,
+        // "Drop (not pushed)" and "Kept checkouts catch up").
+        let generated: Vec<String> = snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.generated.keys().cloned().collect())
+            .unwrap_or_default();
+        crate::git_changes::apply_drops(sandbox.as_ref(), &run.run_id, &run.workdir, &generated)
+            .await;
+        let moved =
+            crate::git_worktree::catch_up(sandbox.as_ref(), &run.run_id, &run.workdir, &generated)
+                .await;
+        crate::git_changes::add_notes(&run.run_id, moved);
         // Their dependencies, restored from a cache or installed, before the agent starts. It
         // never fails the run (contracts/agent-runs.md, "Dependency caches").
         crate::dep_cache::prepare(sandbox.as_ref(), &run.run_id, stop).await;
@@ -743,6 +756,8 @@ pub async fn run_in_sandbox(
                 notes: Vec::new(),
             });
         }
+        // Where the claim's first turn starts, in each checkout whose turns the API keeps.
+        crate::git_changes::begin(sandbox.clone(), &run.run_id, &run.workdir, generated).await;
         match &mounted {
             // A daemon that stops answering fails the run: the agent's files go with it.
             Some(view) => tokio::select! {
@@ -1530,7 +1545,7 @@ mod tests {
     }
 
     /// A run with one checkout, ended as `end` says: its result, and the commit message of each
-    /// time the end-of-run script (`FINISH`) ran in its sandbox, in order.
+    /// time the end-of-run push phase (`PUSH`) ran in its sandbox, in order.
     async fn ended_with_a_checkout(
         run_id: &str,
         end: End,
@@ -1543,7 +1558,7 @@ mod tests {
         )
     }
 
-    /// `ended_with_a_checkout` with the run's live rules (`live`), and each `FINISH`'s whole
+    /// `ended_with_a_checkout` with the run's live rules (`live`), and each `PUSH`'s whole
     /// command.
     async fn ended_under(
         live: Option<crate::rules::LiveRules>,
@@ -1551,7 +1566,7 @@ mod tests {
         end: End,
         push_says: &'static str,
     ) -> (HarnessResult, Vec<Vec<String>>) {
-        use crate::git_worktree::{CHECK_OUT, FINISH};
+        use crate::git_worktree::{CHECK_OUT, COMMIT, PUSH};
         let provider = FakeProvider::default();
         let refuses = matches!(end, End::NoCheckout);
         *provider.configure.lock().unwrap() = Box::new(move |sandbox| {
@@ -1569,7 +1584,7 @@ mod tests {
                         said(128, "", "fatal: the remote end hung up")
                     }
                     Some(script) if script == CHECK_OUT => said(0, "checked-out origin/main\n", ""),
-                    Some(script) if script == FINISH => said(0, push_says, ""),
+                    Some(script) if script == COMMIT || script == PUSH => said(0, push_says, ""),
                     _ if command.first().map(String::as_str) == Some("git") => {
                         said(0, "0123456789abcdef0123456789abcdef01234567\n", "")
                     }
@@ -1624,7 +1639,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .filter(|command| command.get(2).map(String::as_str) == Some(FINISH))
+            .filter(|command| command.get(2).map(String::as_str) == Some(PUSH))
             .cloned()
             .collect();
         crate::git_worktree::forget(run_id);
@@ -1687,7 +1702,7 @@ mod tests {
     }
 
     /// contracts/github.md, "Checkouts": a stopped run asks nobody, whatever stopped it. Under
-    /// Ask, its end commits and refuses the push itself (`FINISH`'s reason), so no card waits on a
+    /// Ask, its end commits and refuses the push itself (`PUSH`'s reason), so no card waits on a
     /// server's API for a run that is over; under Allowed it pushes, and a run that finished under
     /// Ask still asks through the proxy.
     #[tokio::test]

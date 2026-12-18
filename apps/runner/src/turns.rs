@@ -263,6 +263,9 @@ impl Turns for RunTurns {
         // The turn's words are a message of their own, before the next turn's.
         self.segment.complete_message().await;
         self.segment.signals().ended(turn);
+        // Its work is committed in its checkouts and its changes sent before the API says what's
+        // next, whatever that is (contracts/git-changes.md, "At the turn's end").
+        crate::git_changes::turn_ended(&run_id, turn).await;
         let body = self.report(turn, stop_reason, summary);
         match self.api.turn_ended(&run_id, &body).await {
             Ok(answer) => {
@@ -270,6 +273,10 @@ impl Turns for RunTurns {
                     "Run {run_id}: turn {turn} ended ({stop_reason}): {}",
                     answer.logged()
                 );
+                // The next turn starts where this one ended.
+                if matches!(answer, TurnAnswer::Prompt(_)) {
+                    crate::git_changes::turn_began(&run_id, turn + 1).await;
+                }
                 answer
             }
             Err(error) => {

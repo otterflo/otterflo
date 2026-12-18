@@ -16,6 +16,8 @@ pub mod e2b_templates;
 pub mod endpoints;
 pub mod env_files;
 pub mod events;
+pub mod git_changes;
+pub mod git_jobs;
 pub mod git_mirror;
 pub mod git_proxy;
 pub mod git_reads;
