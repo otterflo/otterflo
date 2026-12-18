@@ -131,6 +131,10 @@ export function sharedWriteOf(tool: string, args: Record<string, unknown>, ctx: 
       return 'Subagents it starts or messages work in tasks your team sees.';
     case 'open_pull_request':
     case 'comment_on_pull_request':
+    case 'reply_to_review_comment':
+    case 'resolve_review_thread':
+    case 'update_pull_request':
+    case 'update_pull_request_branch':
       return 'Writing on GitHub would show it to everyone who can open the repository.';
     default:
       return null;

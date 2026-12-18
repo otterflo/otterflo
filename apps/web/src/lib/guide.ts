@@ -25,6 +25,7 @@ export const GUIDE_PAGES = [
   "github",
   "github-account",
   "code-changes",
+  "pull-requests",
   "desktop-app",
   "runner",
 ] as const;

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import { FileTab } from "@otterflo/ui/components/file-tabs";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Spinner } from "@otterflo/ui/components/spinner";
@@ -22,6 +23,7 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
+import { isPlainClick } from "@/lib/markdown/app-links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
 import { Breadcrumb } from "@/features/files/editor/file-bar";
@@ -32,8 +34,10 @@ import { branchesQuery, fileQuery, isNotBuilt, isUnavailable, mountsQuery, pulls
 import { baseName, codeTabId, commitDate, disconnectedText, madeByText, parseCodeTab, pathParts, plural, taskIdFromBranch } from "./format";
 import { ChecksState, ExternalMark, MadeByLabel, RepoChip, RepoFolderIcon, TaskIdChip } from "./github-bits";
 import { highlight } from "./highlight";
-import type { RepoBranch, RepoEntry, RepoMount } from "./types";
+import type { RepoBranch, RepoEntry, RepoMount, RepoPull } from "./types";
 import { usePreviewTabs } from "@/features/files/preview-tabs";
+import { useOpenItem } from "@/shell/use-open-item";
+import { gitPreview } from "./git-preview";
 
 const repoUrl = (mount: RepoMount, ref?: string | null) =>
   ref && ref !== mount.defaultBranch ? `https://github.com/${mount.repo}/tree/${encodeURIComponent(ref)}` : `https://github.com/${mount.repo}`;
@@ -159,6 +163,70 @@ function BranchNote({ branch }: { branch: RepoBranch }) {
   return <span className={cn("truncate text-xs", note.waiting ? "text-warning" : "text-muted-foreground")}>{note.text}</span>;
 }
 
+// --- an open pull request's row (W114a) ----------------------------------------------------------------
+
+/** The row's words: the mark, the title and number, the branch and who made it, the task, the checks. */
+function PullRowContent({ pull }: { pull: RepoPull }) {
+  return (
+    <>
+      <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-success" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex items-baseline gap-1.5 text-sm">
+          <span className="truncate font-medium text-foreground">{pull.title}</span>
+          <span className="shrink-0 text-muted-foreground">#{pull.number}</span>
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="truncate">{pull.branch}</span>
+          {pull.by ? (
+            <>
+              <span aria-hidden>·</span>
+              <MadeByLabel by={pull.by} className="text-foreground" />
+            </>
+          ) : null}
+        </span>
+      </span>
+      {pull.task ? <TaskIdChip id={pull.task.id} className="mr-6" /> : null}
+      <ChecksState checks={pull.checks} className="w-36 justify-end" />
+    </>
+  );
+}
+
+/**
+ * An open pull request that opens its page in Otterflo (contracts/pull-request-review.md, "Where
+ * the page lives"), with Open in GitHub in its ⋯ menu. While the page is built it shows in
+ * development only (./git-preview.ts); elsewhere the row still goes to GitHub.
+ */
+function OpenPullRow({ mount, pull }: { mount: RepoMount; pull: RepoPull }) {
+  const opener = useOpenItem();
+  const item = { kind: "pull" as const, mountId: mount.id, number: pull.number, repo: mount.repo };
+  return (
+    <div className="group/pull relative flex h-[57px] items-center border-b border-border last:border-b-0 hover:bg-accent has-focus-visible:bg-accent">
+      <a
+        href={opener.href(item)}
+        onClick={(event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          opener.open(item);
+        }}
+        className="flex h-full min-w-0 flex-1 items-center gap-3 pr-1 pl-3.5 outline-none"
+      >
+        <PullRowContent pull={pull} />
+      </a>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for #${pull.number}`} className="mr-2.5" />}>
+          <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem render={<a href={pull.url} target="_blank" rel="noopener noreferrer" />}>
+            <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} aria-hidden />
+            Open in GitHub
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
 // --- the repo folder's tab (W113d, W114a) ----------------------------------------------------------
 
 /** What a repo folder opens to: the repo, its pull requests, its files, the branches tasks made. */
@@ -214,34 +282,21 @@ export function RepoFolderView({ node, mount }: { node: TreeNode; mount: RepoMou
           {pulls.data && pulls.data.length > 0 ? (
             <Section title="Open pull requests" count={pulls.data.length}>
               <div className="flex flex-col rounded-xl border border-border">
-                {pulls.data.map((pull) => (
-                  <a
-                    key={pull.number}
-                    href={pull.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex h-[57px] items-center gap-3 border-b border-border px-3.5 outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent"
-                  >
-                    <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-success" />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex items-baseline gap-1.5 text-sm">
-                        <span className="truncate font-medium text-foreground">{pull.title}</span>
-                        <span className="shrink-0 text-muted-foreground">#{pull.number}</span>
-                      </span>
-                      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="truncate">{pull.branch}</span>
-                        {pull.by ? (
-                          <>
-                            <span aria-hidden>·</span>
-                            <MadeByLabel by={pull.by} className="text-foreground" />
-                          </>
-                        ) : null}
-                      </span>
-                    </span>
-                    {pull.task ? <TaskIdChip id={pull.task.id} className="mr-6" /> : null}
-                    <ChecksState checks={pull.checks} className="w-36 justify-end" />
-                  </a>
-                ))}
+                {pulls.data.map((pull) =>
+                  gitPreview() ? (
+                    <OpenPullRow key={pull.number} mount={mount} pull={pull} />
+                  ) : (
+                    <a
+                      key={pull.number}
+                      href={pull.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex h-[57px] items-center gap-3 border-b border-border px-3.5 outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent"
+                    >
+                      <PullRowContent pull={pull} />
+                    </a>
+                  ),
+                )}
               </div>
             </Section>
           ) : null}

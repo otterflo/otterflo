@@ -203,6 +203,7 @@ export function repoSection(file: RunFile, sandbox: RunSandbox): string {
         ? "Otterflo opens the task's pull request when the run ends; to open it sooner, use open_pull_request (find it with tool_search)."
         : 'In a chat nothing opens a pull request on its own: when the work is ready, or when asked, open one with open_pull_request (find it with tool_search).',
       'Follow it with get_pull_request and get_checks. A pull request Otterflo opened is watched (watch_pull_request), so failed checks and reviews come back to this conversation.',
+      'Answer review comments where they were made: list_review_threads names the threads, reply_to_review_comment replies (say what you changed and the commit, as "Fixed in 3f2a1c9."), and resolve_review_thread resolves one once it is fixed. update_pull_request changes the title or description, and update_pull_request_branch brings the base\'s new commits into the branch (a rebase asks first).',
     ].join(' '),
   ].join('\n');
 }

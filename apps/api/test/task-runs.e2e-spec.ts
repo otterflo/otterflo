@@ -482,6 +482,11 @@ describe('agents working on tasks (e2e)', () => {
       remember: 'ask',
       save_skill: 'ask',
       comment_on_pull_request: 'ask',
+      // contracts/pull-request-review.md, "Agent tools": the review tools ask under Accept edits too.
+      reply_to_review_comment: 'ask',
+      resolve_review_thread: 'ask',
+      update_pull_request: 'ask',
+      update_pull_request_branch: 'ask',
       read: 'allowed',
       webfetch: 'off',
       git_push: 'allowed',

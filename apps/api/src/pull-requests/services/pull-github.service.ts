@@ -1,0 +1,160 @@
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type BeforeApplicationShutdown } from '@nestjs/common';
+import type { Redis } from 'ioredis';
+import type { Actor } from '../../auth/lib/actor.js';
+import { AppError, notFound, unavailable } from '../../common/lib/errors.js';
+import type { RepoMountDto } from '../../github/dto/github.dto.js';
+import type { GithubAction, GithubActor } from '../../github/lib/github-actor.js';
+import { callsOf, type GithubAnswer, type GithubCalls, type GithubRequest, type GraphqlOperation, personRefusal } from '../../github/lib/github-calls.js';
+
+/** What a person's refusal is worded by: the action, and whether the App could do it for them. */
+export interface RefusalContext {
+  action: GithubAction;
+  appAllowed?: () => Promise<boolean>;
+}
+import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } from '../../github/lib/github-provider.js';
+import { GithubInstallationsService, linkOf } from '../../github/services/github-installations.service.js';
+import { RepoMountsService } from '../../github/services/repo-mounts.service.js';
+import { RedisService } from '../../redis/services/redis.service.js';
+
+/** What every call about one pull request works with. */
+export interface PullCtx {
+  actor: Actor;
+  mount: RepoMountDto;
+  link: GithubLink;
+  number: number;
+}
+
+/** Drops what every instance keeps of a pull request (contracts/pull-request-review.md, "Events and caching"). */
+export const PULL_CHANGED_CHANNEL = 'otterflo:github:pull-changed';
+
+/** How long reads as the App are kept per instance. */
+const APP_READ_MS = 15_000;
+
+/** The App's reads, for a page's GET: nobody in particular. */
+const READER: GithubActor = { kind: 'app', userId: null, name: 'Otterflo', attribution: null, runId: null };
+
+/**
+ * GitHub for the pull request page (contracts/pull-request-review.md, "GitHub calls"): stream A's
+ * GithubCalls (`callsOf`), as the person or the App, with reads as the App kept per instance for 15
+ * seconds and dropped everywhere when a webhook or a write changes the pull request. Until the
+ * providers have their calls (stream A), the fake provider's are its route table here
+ * (lib/fake-github-api.ts), so the page works in tests and development.
+ */
+@Injectable()
+export class PullGithubService implements OnApplicationBootstrap, BeforeApplicationShutdown {
+  private readonly logger = new Logger(PullGithubService.name);
+  private readonly cache = new Map<string, { at: number; value: unknown }>();
+  private subscriber: Redis | null = null;
+
+  constructor(
+    @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
+    private readonly installations: GithubInstallationsService,
+    private readonly mounts: RepoMountsService,
+    private readonly redis: RedisService,
+  ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    this.subscriber = this.redis.client.duplicate({ maxRetriesPerRequest: null });
+    this.subscriber.on('error', () => undefined);
+    this.subscriber.on('message', (_channel: string, message: string) => {
+      try {
+        const { repo, number } = JSON.parse(message) as { repo: string; number: number };
+        this.dropLocal(repo, number);
+      } catch {
+        // Not ours.
+      }
+    });
+    await this.subscriber.subscribe(PULL_CHANGED_CHANNEL).catch((error: unknown) => this.logger.warn(`Pull request changes aren't heard yet: ${String(error)}`));
+  }
+
+  beforeApplicationShutdown(): void {
+    this.subscriber?.disconnect();
+  }
+
+  /** The App's actor for reads. */
+  get reader(): GithubActor {
+    return READER;
+  }
+
+  /** The mount (who can read its folder, else 404) and the workspace's link to GitHub for it. */
+  async open(actor: Actor, mountId: string, number: number): Promise<PullCtx> {
+    if (!Number.isInteger(number) || number < 1 || number > 2_147_483_647) throw notFound('Pull request not found.');
+    const mount = await this.mounts.get(actor, mountId);
+    await this.installations.requireConfigured();
+    const installation = await this.installations.forWorkspace(mount.workspaceId);
+    if (!this.installations.connected(installation, mount.installationId)) {
+      throw unavailable(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
+    }
+    return { actor, mount, link: linkOf(installation!), number };
+  }
+
+  /** The provider's calls as a person or the App (stream A's `callsOf`). */
+  calls(): GithubCalls {
+    const calls = callsOf(this.provider);
+    if (!calls) throw unavailable("This server's GitHub connection can't review pull requests yet.");
+    return calls;
+  }
+
+  /** A REST call; a person's refusal in Otterflo's words (stream A's `personRefusal`). */
+  async call<T>(ctx: PullCtx, actor: GithubActor, request: GithubRequest, context?: RefusalContext): Promise<T> {
+    try {
+      const answer: GithubAnswer<T> = await this.calls().call<T>(ctx.link, actor, request);
+      return answer.body;
+    } catch (error) {
+      throw await this.refusal(error, actor, ctx.mount.repo, context);
+    }
+  }
+
+  /** A GraphQL operation; its `data`. */
+  async graphql<T>(ctx: PullCtx, actor: GithubActor, operation: GraphqlOperation, variables: Record<string, unknown>, context?: RefusalContext): Promise<T> {
+    try {
+      return await this.calls().graphql<T>(ctx.link, actor, ctx.mount.repo, operation, variables);
+    } catch (error) {
+      throw await this.refusal(error, actor, ctx.mount.repo, context);
+    }
+  }
+
+  /** A read as the App, kept for 15 seconds on this instance. */
+  async cached<T>(ctx: PullCtx, part: string, read: () => Promise<T>): Promise<T> {
+    const key = `${ctx.mount.repo.toLowerCase()}#${ctx.number}#${part}`;
+    const found = this.cache.get(key);
+    if (found && Date.now() - found.at < APP_READ_MS) return found.value as T;
+    const value = await read();
+    this.cache.set(key, { at: Date.now(), value });
+    if (this.cache.size > 2_000) this.cache.delete(this.cache.keys().next().value!);
+    return value;
+  }
+
+  /** Drops what every instance keeps of a pull request: a write or a webhook changed it. */
+  async changed(repo: string, number: number): Promise<void> {
+    this.dropLocal(repo, number);
+    await this.redis.client.publish(PULL_CHANGED_CHANNEL, JSON.stringify({ repo, number })).catch(() => undefined);
+  }
+
+  private dropLocal(repo: string, number: number): void {
+    const prefix = `${repo.toLowerCase()}#${number}#`;
+    for (const key of [...this.cache.keys()]) if (key.startsWith(prefix)) this.cache.delete(key);
+  }
+
+  /**
+   * GitHub's refusal as the API's error: a person's through stream A's `personRefusal`, worded by
+   * the action and saying whether the App could do it for them (`details.appAllowed`); the App's by
+   * status. A `422` or `409` stays the caller's to read.
+   */
+  async refusal(error: unknown, actor: GithubActor, repo: string, context?: RefusalContext): Promise<unknown> {
+    if (error instanceof AppError) return error;
+    if (actor.kind === 'person' && error instanceof ProviderError && (error.problem || [401, 403, 404].includes(error.status))) {
+      const appAllowed = context?.appAllowed ? await context.appAllowed().catch(() => false) : false;
+      try {
+        personRefusal(error, actor, repo, { ...(context ? { action: context.action } : {}), appAllowed });
+      } catch (refused) {
+        return refused;
+      }
+    }
+    if (error instanceof ProviderError) {
+      if (error.problem) return error.problem;
+      if (error.transient) return unavailable("GitHub can't be reached right now. Try again shortly.");
+    }
+    return error;
+  }
+}

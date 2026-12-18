@@ -98,6 +98,10 @@ export function wakeInstruction(input: {
     checkLogsText(input.logs),
     conflict ? conflictSteps(input.branch, conflict.baseBranch) : '',
     `Fix what they say on ${input.branch} and push.`,
+    // contracts/pull-request-review.md, "Agent tools": the threads get their answer where they were asked.
+    input.events.some((event) => event.kind === 'review_comment')
+      ? 'Reply in the thread with reply_to_review_comment (say what you changed and the commit, as "Fixed in 3f2a1c9."), and resolve it with resolve_review_thread once it\'s fixed. list_review_threads names the threads.'
+      : '',
   ]
     .filter(Boolean)
     .join('\n\n');
