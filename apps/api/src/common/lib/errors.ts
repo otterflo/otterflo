@@ -46,7 +46,14 @@ export type ErrorCode =
   | 'skill_held' | 'skill_too_large'
   // Dictation (contracts/product-api.md, "Dictation"): a recording too long or too large, nothing to transcribe it with now,
   // an empty transcript, and a provider that couldn't transcribe it.
-  | 'too_large' | 'dictation_unavailable' | 'nothing_heard' | 'transcription_failed';
+  | 'too_large' | 'dictation_unavailable' | 'nothing_heard' | 'transcription_failed'
+  // Git parity, steps 2 to 4, listed once here so no two streams edit this list: a turn's changes and Undo this turn
+  // (contracts/git-changes.md, "Errors"), people's GitHub accounts (contracts/github-accounts.md, "Errors") and pull
+  // request review (contracts/pull-request-review.md, "Errors"). `not_built`: a stub's answer until its stream builds it.
+  | 'run_active' | 'already_undone' | 'nothing_to_undo' | 'undo_unavailable' | 'not_pushed'
+  | 'github_reconnect' | 'github_account_required' | 'github_no_access' | 'github_sso_required' | 'github_account_in_use'
+  | 'method_not_allowed' | 'head_moved' | 'not_mergeable' | 'fork' | 'auto_merge_off' | 'nothing_to_wait_for' | 'draft_outdated' | 'no_conversation'
+  | 'not_built';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
 export class AppError extends HttpException {

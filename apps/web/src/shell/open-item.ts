@@ -4,6 +4,7 @@ import { getNode, nodeAtPath, type TreeState } from "@/lib/tree/tree-state";
 import type { ItemRef } from "@/features/chats/item-cards/item-links";
 import { designOf } from "@/features/files/open-node";
 import { isSkillNode } from "@/features/files/display-name";
+import { changesTabId, pullTabId, type PullPageTab } from "@/features/files/page-tabs";
 
 /*
  * Where an item opens (contracts/web-addresses.md, "Where things open"): in the activity the
@@ -14,7 +15,8 @@ import { isSkillNode } from "@/features/files/display-name";
  *   tree), a file inside a design (that design), any other file; a folder or a project's folder
  *   in its tree; a chat in its chat column, beside what it shows; a database's table. A skill (a
  *   folder holding SKILL.md) opens as the skill in a tab, its page beside the chat, as a design opens
- *   its editor (contracts/skills.md, "The skill page").
+ *   its editor (contracts/skills.md, "The skill page"). A turn's changes and a pull request are
+ *   Files' own too: tabs beside the chat, wherever they are opened from.
  * - Tasks shows tasks and projects. Design shows designs.
  * - Anywhere else (Chats, Search, the Inbox, Routines, Plugins, Settings) an item opens in its own
  *   activity: a task or a project in Tasks, a design in Design, a file or a folder in Files, a
@@ -52,7 +54,14 @@ export type OpenItem =
   /** An app account's page in Plugins. */
   | { kind: "account"; account: { id: string; handle?: string | null } }
   /** A database's table, which Files shows. */
-  | { kind: "table"; source: NamedRef; tableId: string };
+  | { kind: "table"; source: NamedRef; tableId: string }
+  /** A turn's changes in one repo (contracts/git-changes.md, G1's panel): a tab in Home, beside the chat. */
+  | { kind: "changes"; runId: string; turn: number; mountId: string }
+  /**
+   * A mounted repo's pull request (contracts/pull-request-review.md): a tab in Home, beside the chat,
+   * at its own address; `tab` and `path` open its Files tab at a file. `repo` only makes the address read well.
+   */
+  | { kind: "pull"; mountId: string; number: number; tab?: PullPageTab; path?: string; repo?: string | null };
 
 /** The activities items open in. */
 export type OpenActivity = "files" | "tasks" | "design" | "chats" | "routines" | "plugins";
@@ -108,6 +117,9 @@ export function ownOpening(item: OpenItem, context: OpenContext): Opening {
       return { how: "go", activity: "plugins", to: at.pluginAccount(item.account) };
     case "table":
       return { how: "go", activity: "files", to: at.table(item.source, item.tableId), ...withChat(chat) };
+    case "changes":
+    case "pull":
+      return gitOpening(item, chat);
   }
 }
 
@@ -134,6 +146,9 @@ function inFiles(item: OpenItem, context: OpenContext): Opening | null {
       return { how: "beside", activity: "files", chat: item.chat.id };
     case "table":
       return { how: "go", activity: "files", to: at.table(item.source, item.tableId), ...withChat(chat) };
+    case "changes":
+    case "pull":
+      return gitOpening(item, chat);
     default:
       return null;
   }
@@ -160,6 +175,22 @@ function inDesign(item: OpenItem, context: OpenContext): Opening | null {
 }
 
 const withChat = (chat: string | undefined): { chat?: string } => (chat ? { chat } : {});
+
+/**
+ * A turn's changes or a pull request, in a tab in Files beside the chat. A turn's changes have no
+ * address of their own (Home's, as a repo's file at a branch); a pull request has its page's.
+ */
+function gitOpening(item: Extract<OpenItem, { kind: "changes" | "pull" }>, chat: string | undefined): Opening {
+  if (item.kind === "changes") return { how: "go", activity: "files", to: at.home(), file: changesTabId(item.runId, item.turn, item.mountId), ...withChat(chat) };
+  return {
+    how: "go",
+    activity: "files",
+    to: at.pull({ id: item.mountId, repo: item.repo }, item.number, item.tab),
+    file: pullTabId(item.mountId, item.number),
+    ...(item.path ? { search: { path: item.path } } : {}),
+    ...withChat(chat),
+  };
+}
 
 /** A skill's folder: the skill, in a tab in Files beside the chat, as a design opens its editor. Null for anything else. */
 function skillOpening(node: FileRef, tree: TreeState, chat: string | undefined): Opening | null {

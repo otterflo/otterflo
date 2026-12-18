@@ -20,16 +20,17 @@ import type { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGithu
 import { McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { type BranchConversation, CHAT_ID_CHARS, chatBranch, conversationBranchPrefix, isConversationBranch, taskBranch } from '../lib/branch-names.js';
-import { GITHUB_PROVIDER, type GithubProvider, ProviderError } from '../lib/github-provider.js';
+import { GITHUB_PROVIDER, type GithubProvider } from '../lib/github-provider.js';
 import { gitProxyToken } from '../lib/github-tokens.js';
 import { CHAT_REPOS, GITHUB_AGENT, type RunRepo } from '../lib/github-types.js';
 import { type RepoSkip, repoSkipNotice, repoSkipNote } from '../lib/repo-skips.js';
-import { type CombinedHelper, combinedLines, pushScopeRefusal, repoWritePaths } from '../lib/helper-repos.js';
+import { pushScopeRefusal, repoWritePaths } from '../lib/helper-repos.js';
 import type { MountEntry } from '../lib/mount-entries.js';
 import { providerProblem } from '../lib/provider-errors.js';
 import { GithubBranchesService } from './github-branches.service.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import { GithubWatchService } from './github-watch.service.js';
+import { PullOpenerService } from './pull-opener.service.js';
 import { RepoMirrorClient } from './repo-mirror.client.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { gitProxyUrl } from '../lib/git-proxy-url.js';
@@ -93,6 +94,7 @@ export class GithubRunsService implements OnModuleInit {
     private readonly repoResults: HelperRepoResults,
     private readonly streams: RunStreamsService,
     private readonly redis: RedisService,
+    private readonly pullOpener: PullOpenerService,
   ) {}
 
   onModuleInit(): void {
@@ -597,56 +599,7 @@ export class GithubRunsService implements OnModuleInit {
     // one pull request (contracts/github.md, "Agents a run starts").
     const run = await this.runs.findOneBy({ id: event.runId });
     if (run && (await this.helperWork(run))?.leadTaskId) return;
-    await this.openPulls(event);
-  }
-
-  /** Opens the pull requests a task run's end opens. Safe to repeat: one open already is linked, not opened again. */
-  private async openPulls(event: RunEndedEvent): Promise<void> {
-    if (!event.taskId) return;
-    const rows = await this.branches.find({ where: { workspaceId: event.workspaceId, lastRunId: event.runId }, relations: { mount: true } });
-    if (!rows.length) return;
-    const installation = await this.installations.forWorkspace(event.workspaceId);
-    if (!installation || installation.suspendedAt) return;
-    const link = linkOf(installation);
-    const title = await this.taskTitle(event.workspaceId, event.taskId);
-    for (const row of rows) {
-      if (!row.mount || !row.taskId || row.prState === 'open') continue;
-      const repo = row.mount.repo;
-      try {
-        if (!(await this.provider.branchExists(link, repo, row.branch))) continue;
-        const open = await this.provider.openPullFrom(link, repo, row.branch);
-        const pull =
-          open ??
-          (await this.provider.openPull(
-            link,
-            repo,
-            {
-              title: `${event.taskId} ${title}`.trim().slice(0, 250),
-              head: row.branch,
-              base: row.baseBranch,
-              body: await this.pullBody(event, row.mountId),
-              draft: event.status !== 'finished',
-            },
-            { userId: event.startedBy.userId },
-          ));
-        await this.conversationBranches.linkPull(row, pull, { opened: !open });
-      } catch (error) {
-        if (error instanceof ProviderError && error.transient) throw error;
-        this.logger.warn(`Run ${event.runId}: no pull request for ${repo} ${row.branch}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-  }
-
-  /**
-   * The summary, a draft's reason, the agents the task's runs combined on its branch in that repo
-   * (contracts/github.md, "Agents a run starts"), and where it came from.
-   */
-  private async pullBody(event: RunEndedEvent, mountId: string): Promise<string> {
-    const summary = event.summary?.trim() || 'The agent left no summary.';
-    const status = event.status === 'finished' ? '' : `\n\nThe run ${event.status === 'failed' ? 'failed' : 'was stopped'}, so this is a draft.`;
-    const run = await this.runs.findOneBy({ id: event.runId });
-    const helpers = combinedLines(run?.agent.name ?? 'Otterflo', await this.combinedIn(event.workspaceId, event.taskId!, mountId));
-    return `${summary.slice(0, 60_000)}${status}${helpers ? `\n\n${helpers}` : ''}\n\n---\nOtterflo task ${event.taskId}. Opened by Otterflo for ${event.startedBy.name}.`;
+    await this.pullOpener.openAtRunEnd(event);
   }
 
   // --- the agents a run starts -----------------------------------------------------------------
@@ -673,17 +626,6 @@ export class GithubRunsService implements OnModuleInit {
         return [mount.id, row ? { branch: row.branch, pushed: !!(row.pushedSha ?? row.headSha) } : { branch: named, pushed: false }];
       }),
     );
-  }
-
-  /** The agents a task's runs started that combined on its branch, with their branches in one repo, in start order. */
-  private async combinedIn(workspaceId: string, taskId: string, mountId: string): Promise<CombinedHelper[]> {
-    const helpers = await this.swarms.combinedOnTask(workspaceId, taskId);
-    if (!helpers.length) return [];
-    const rows = await this.branches.find({ where: { workspaceId, mountId, taskId: In(helpers.map((helper) => helper.taskId)) } });
-    return helpers.flatMap((helper) => {
-      const row = rows.find((candidate) => candidate.taskId === helper.taskId);
-      return row ? [{ taskId: helper.taskId, title: helper.title, agent: helper.agent.name, state: helper.state, branch: row.branch }] : [];
-    });
   }
 
   /**
@@ -721,7 +663,7 @@ export class GithubRunsService implements OnModuleInit {
     const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
     if (!run || run.kind !== 'task' || !run.taskId) return { branches: [], pullRequests: [] };
     if (run.finishedAt && !(await this.helperWork(run))?.leadTaskId && (await this.provider.isConfigured())) {
-      await this.openPulls({
+      await this.pullOpener.openAtRunEnd({
         runId: run.id,
         workspaceId: run.workspaceId,
         kind: run.kind,

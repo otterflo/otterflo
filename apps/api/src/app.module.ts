@@ -26,6 +26,9 @@ import { FilesHomeModule } from './files-home/files-home.module.js';
 import { PersonSharesModule } from './person-shares/person-shares.module.js';
 import { FixesModule } from './fixes/fixes.module.js';
 import { GithubModule } from './github/github.module.js';
+import { GitChangesModule } from './git-changes/git-changes.module.js';
+import { GithubAccountsModule } from './github-accounts/github-accounts.module.js';
+import { PullRequestsModule } from './pull-requests/pull-requests.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
@@ -178,6 +181,11 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     RoutinesModule,
     // GitHub: repos mounted in the tree, task runs' branches and pull requests, webhooks (contracts/github.md).
     GithubModule,
+    // Git parity, steps 2 to 4: a turn's changes and Undo (contracts/git-changes.md), people's own GitHub accounts
+    // (contracts/github-accounts.md), and pull requests reviewed and merged in Otterflo (contracts/pull-request-review.md).
+    GitChangesModule,
+    GithubAccountsModule,
+    PullRequestsModule,
     // Secrets: environment variables runs get in their sandboxes, values write-only (contracts/secrets.md).
     SecretsModule,
     // The generated AGENTS.md and CLAUDE.md, their notifier and the app's event stream (contracts/agents-anywhere.md).

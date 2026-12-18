@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { at, pathIn } from "@/lib/links";
 import { MAP_TAB_ID } from "@/features/workspace-map/map-tab";
-import { GUIDE_TAB_ID, teamspaceTabId } from "../page-tabs";
+import { changesTabId, GUIDE_TAB_ID, pullTabId, teamspaceTabId } from "../page-tabs";
 import { filesParams, linkedTab, showsTarget, tabTarget } from "../workbench";
 
 /*
@@ -71,5 +71,30 @@ describe("the workbench's address", () => {
     expect(showsTarget({ teamspace: `sales-team-${HEX}` }, sales)).toBe(false);
     expect(showsTarget({ teamspace: `sales-${HEX}` }, at.home())).toBe(false);
     expect(showsTarget({ teamspace: `sales-${HEX}` }, guide)).toBe(false);
+  });
+
+  it("opens a pull request's tab from its address, whichever of its tabs it shows, and gives the tab that address back", () => {
+    const pull = pullTabId(ID, 318);
+    expect(linkedTab({ repo: `acme-api-${HEX}`, number: "318" })).toBe(pull);
+    expect(linkedTab({ repo: HEX, number: "318", pullTab: "files" })).toBe(pull);
+    expect(linkedTab({ repo: `acme-api-${HEX}`, number: "0" })).toBeUndefined();
+    expect(linkedTab({ repo: "acme-api", number: "318" })).toBeUndefined();
+    const repo = (id: string) => (id === ID ? "acme/api" : undefined);
+    expect(pathIn("acme", tabTarget(pull, { ...names, repo }))).toBe(`/w/acme/repos/acme-api-${HEX}/pulls/318`);
+    // Before the repos load: the id alone, which still opens it.
+    expect(pathIn("acme", tabTarget(pull, names))).toBe(`/w/acme/repos/${HEX}/pulls/318`);
+    expect(pathIn("acme", at.pull({ id: ID, repo: "acme/api" }, 318, "files"))).toBe(`/w/acme/repos/acme-api-${HEX}/pulls/318/files`);
+  });
+
+  it("keeps a pull request's address while it shows another of its tabs, or the repo's name arrives", () => {
+    const target = tabTarget(pullTabId(ID, 318), { ...names, repo: () => "acme/api" });
+    expect(showsTarget({ repo: `acme-api-${HEX}`, number: "318", pullTab: "files" }, target)).toBe(true);
+    expect(showsTarget({ repo: HEX, number: "318" }, target)).toBe(true);
+    expect(showsTarget({ repo: `acme-api-${HEX}`, number: "319" }, target)).toBe(false);
+    expect(showsTarget({ repo: `acme-api-${HEX}`, number: "318" }, at.home())).toBe(false);
+  });
+
+  it("gives a turn's changes Home's address: it has none of its own", () => {
+    expect(tabTarget(changesTabId(ID, 2, ID), names)).toEqual(at.home());
   });
 });

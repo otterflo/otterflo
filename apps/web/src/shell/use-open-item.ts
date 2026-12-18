@@ -76,9 +76,10 @@ export function useOpenItem(): ItemOpener {
           if (next.reveal) reveal(next.reveal);
           // Within Files the address opens the tab (features/files/workbench.tsx), a new history
           // entry, and the chat beside stays unless the item names another. From elsewhere Files
-          // has the tab open, its folders opened in the tree, before it shows.
+          // has the tab open, its folders opened in the tree, before it shows. A tab with no address of
+          // its own (a turn's changes: Home's) opens here either way.
           const stays = from === "files" && next.activity === "files";
-          if (next.file && !stays) filesStore(workspace.id).openFile(next.file, { reveal: ancestorsOf(tree(), next.file).map((ancestor) => ancestor.id) });
+          if (next.file && (!stays || !next.to.params)) filesStore(workspace.id).openFile(next.file, { reveal: ancestorsOf(tree(), next.file).map((ancestor) => ancestor.id) });
           void navigate({
             ...next.to,
             search: stays

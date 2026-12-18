@@ -14,8 +14,9 @@ import { isTableTab, parseTableTab, tableTabId } from "@/features/sources/table-
 import { at, idFromSlug, type Target, workspaceRelativePath } from "@/lib/links";
 import { isMapTab } from "@/features/workspace-map/map-tab";
 import { teamsQuery } from "@/lib/api/queries";
-import { GUIDE_TAB_ID, isGuideTab, isPageTab, pageTabContext, teamspaceOfTab, teamspaceTabId } from "./page-tabs";
+import { GUIDE_TAB_ID, isChangesTab, isGuideTab, isPageTab, isPullTab, pageTabContext, parsePullTab, pullNumber, pullTabId, teamspaceOfTab, teamspaceTabId } from "./page-tabs";
 import { isCodeTab } from "@/features/github/format";
+import { mountsQuery } from "@/features/github/api";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import { useDesignFocus } from "@/features/design/design-focus";
 import { isDesignNode, isSkillNode } from "./display-name";
@@ -43,6 +44,8 @@ import { chatsListQuery } from "@/features/chats/api";
  */
 export interface FilesSearch extends AskSearch {
   chat?: string;
+  /** A pull request's address only: the file its Files tab opens at (./activity.tsx). */
+  path?: string;
 }
 
 export function validateFilesSearch(search: Record<string, unknown>): FilesSearch {
@@ -58,6 +61,10 @@ export interface FilesParams {
   source?: string;
   table?: string;
   teamspace?: string;
+  /** A pull request's address (`/repos/{repo}-{id}/pulls/{number}`, ./activity.tsx): the mount, the number and its tab's segment. */
+  repo?: string;
+  number?: string;
+  pullTab?: string;
   /** The address is the Guide's, `/w/{ws}/guide` (read from the path). */
   guide?: boolean;
   /**
@@ -85,6 +92,11 @@ export function linkedTab(params: FilesParams): string | undefined {
     const teamId = idFromSlug(params.teamspace);
     return teamId ? teamspaceTabId(teamId) : undefined;
   }
+  if (params.repo) {
+    const mountId = idFromSlug(params.repo);
+    const number = pullNumber(params.number);
+    return mountId && number !== null ? pullTabId(mountId, number) : undefined;
+  }
   const sourceId = idFromSlug(params.source);
   return sourceId && params.table ? tableTabId(sourceId, params.table) : undefined;
 }
@@ -94,14 +106,19 @@ export interface TabNames {
   file: (id: string) => string | undefined;
   source: (id: string) => string | undefined;
   team?: (id: string) => string | undefined;
+  /** A mount's repo, `acme/api`, for a pull request's address. */
+  repo?: (mountId: string) => string | undefined;
 }
 
 /** Where a tab lives: its file, its table, its page, or the workspace's home with no tab open. */
 export function tabTarget(tabId: string | null | undefined, names: TabNames): Target {
   if (!tabId) return at.home();
   // A repo's file at a branch (W114b) has no address of its own yet: the workspace's home. So has
-  // a map tab kept from before the map became the Guide (it is pruned once the tree loads).
-  if (isCodeTab(tabId) || isMapTab(tabId)) return at.home();
+  // a map tab kept from before the map became the Guide (it is pruned once the tree loads), and a
+  // turn's changes (contracts/git-changes.md).
+  if (isCodeTab(tabId) || isMapTab(tabId) || isChangesTab(tabId)) return at.home();
+  const pull = parsePullTab(tabId);
+  if (pull) return at.pull({ id: pull.mountId, repo: names.repo?.(pull.mountId) }, pull.number);
   if (isGuideTab(tabId)) return at.guide();
   const teamId = teamspaceOfTab(tabId);
   if (teamId) return at.teamspace({ id: teamId, name: names.team?.(teamId) });
@@ -116,8 +133,10 @@ export function showsTarget(params: FilesParams, target: Target): boolean {
   if (want.file) return params.file === want.file && !params.preview;
   if (want.source) return params.source === want.source && params.table === want.table;
   if (want.teamspace) return params.teamspace === want.teamspace;
+  // A pull request's page, whichever of its tabs the address shows; its name is only for reading.
+  if (want.repo) return Boolean(params.repo) && idFromSlug(params.repo) === idFromSlug(want.repo) && params.number === want.number;
   if (target.to === at.guide().to) return Boolean(params.guide);
-  return !params.file && !params.source && !params.teamspace && !params.guide;
+  return !params.file && !params.source && !params.teamspace && !params.guide && !params.repo;
 }
 
 /**
@@ -316,8 +335,8 @@ export function FilesWorkbench() {
     if (!first && linked === files.tabs.active) return;
     // A file or a design as itself: a file inside a design too, raw (the problem bar's link to a broken one).
     if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state) || isSkillNode(linkedNode, state)) actions.show(linked);
-    // A table, the Guide or a teamspace's page: a tab of its own, kept (Home keeps what you open).
-    else if (isTableTab(linked) || isPageTab(linked)) filesStore(workspace.id).openFile(linked);
+    // A table, the Guide, a teamspace's page or a pull request: a tab of its own, kept (Home keeps what you open).
+    else if (isTableTab(linked) || isPageTab(linked) || isPullTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
 
@@ -327,10 +346,13 @@ export function FilesWorkbench() {
   const activeNode = files.tabs.active ? state.nodes.get(files.tabs.active) : undefined;
   const sourceName = tableOpen ? sources.data?.find((source) => source.id === parseTableTab(files.tabs.active)?.sourceId)?.name : undefined;
   const teams = useQuery({ ...teamsQuery(workspace.id), enabled: teamspaceOfTab(files.tabs.active) !== null });
+  const pullOpen = isPullTab(files.tabs.active);
+  const mounts = useQuery({ ...mountsQuery(workspace.id), enabled: pullOpen });
   const target = tabTarget(files.tabs.active, {
     file: () => activeNode?.name,
     source: () => sourceName,
     team: (id) => teams.data?.find((team) => team.id === id)?.name,
+    repo: (id) => mounts.data?.find((mount) => mount.id === id)?.repo,
   });
   const targetKey = target.params ? `${target.to}|${Object.values(target.params).join("|")}` : target.to;
   // A teamspace's name comes with the teams: until then its address stays as it is.
@@ -339,8 +361,8 @@ export function FilesWorkbench() {
     if (!linkHandled.current || showing) return;
     // The store moved on since this render (Home took the tab out of view): the next render decides.
     if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
-    // `?ask=1` focused an ask box as its page opened: it doesn't follow to another tab.
-    void navigate({ ...target, search: (previous: FilesSearch) => ({ ...previous, ask: undefined }), replace: true });
+    // `?ask=1` focused an ask box as its page opened: it doesn't follow to another tab, nor a pull request's `?path=`.
+    void navigate({ ...target, search: (previous: FilesSearch) => ({ ...previous, ask: undefined, ...(pullOpen ? {} : { path: undefined }) }), replace: true });
   }, [targetKey, showing, navigate]);
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;

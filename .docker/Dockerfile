@@ -87,6 +87,7 @@ COPY packages/agent-registry packages/agent-registry
 COPY packages/net-policy packages/net-policy
 COPY packages/model-prices packages/model-prices
 COPY packages/policy packages/policy
+COPY packages/diff packages/diff
 COPY packages/design/package.json packages/design/
 COPY packages/cad/package.json packages/cad/
 COPY packages/pcb/package.json packages/pcb/
@@ -247,6 +248,8 @@ COPY sandbox/claude-code/package.json sandbox/claude-code/package-lock.json sand
 # the API's tool rules it falls back on (rules.rs, acp.rs), which the API's tests write.
 COPY packages/net-policy/blocked.json packages/net-policy/
 COPY packages/agent-registry/tools.json packages/agent-registry/
+# Which files a turn's changes show collapsed (contracts/git-changes.md), from the file @otterflo/diff reads too.
+COPY packages/diff/generated-files.json packages/diff/
 # The release's version (1.2.3), stamped into this build's workspace only. Empty: the
 # repository's own. Declared here, after the dependencies: a build argument changes every RUN after
 # it, and the version changes with every release.

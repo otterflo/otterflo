@@ -35,6 +35,7 @@
     "@otterflo/agent-registry": "workspace:*",
     "@otterflo/cad": "workspace:*",
     "@otterflo/design": "workspace:*",
+    "@otterflo/diff": "workspace:*",
     "@otterflo/model-prices": "workspace:*",
     "@otterflo/net-policy": "workspace:*",
     "@otterflo/pcb": "workspace:*",

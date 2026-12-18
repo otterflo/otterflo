@@ -341,6 +341,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/github",
         component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
       }),
+      // The pull request page in every state: G3, G4 and their side frames (features/github/pull/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/github-pull",
+        component: lazyRouteComponent(() => import("@/features/github/pull/dev-gallery"), "GithubPullGallery"),
+      }),
       // The chat component library: records in chat answers, every kind closed and open, their states and mentions (features/chats/item-cards/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,

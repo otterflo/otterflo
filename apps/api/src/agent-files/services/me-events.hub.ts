@@ -6,9 +6,19 @@ import { EVENT_SEQ_TTL_SECONDS, eventSeqKey, ME_EVENTS_CHANNEL } from '../lib/no
 /**
  * The events of `GET /v1/me/events` (contracts/agents-anywhere.md, "Keeping them current"), and
  * `github.branch.updated` when a conversation's branch, its pull request or its watch changes
- * (contracts/github.md, "REST for repo work").
+ * (contracts/github.md, "REST for repo work"). `github.changes.updated`: a turn's changes, an undo
+ * or a push (contracts/git-changes.md, "Events"); `github.pull.updated`: parts of a pull request's
+ * page (contracts/pull-request-review.md, "Events and caching"); `github.account.updated`: the
+ * person's own GitHub sign-in (contracts/github-accounts.md, "Events").
  */
-export type MeEventType = 'agent-files' | 'agent-connections' | 'approval' | 'github.branch.updated';
+export type MeEventType =
+  | 'agent-files'
+  | 'agent-connections'
+  | 'approval'
+  | 'github.branch.updated'
+  | 'github.changes.updated'
+  | 'github.pull.updated'
+  | 'github.account.updated';
 
 /** One event for one person, with its number in that person's sequence. */
 export interface MeEvent {

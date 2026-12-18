@@ -186,3 +186,23 @@ describe("a project's Tasks tab", () => {
     expect(openingHref("acme", { ...opening, chat: CHAT })).toBe(`/w/acme/projects/spring-launch-${PROJECT_HEX}?tab=tasks&chat=${CHAT}`);
   });
 });
+
+describe("a turn's changes and a pull request", () => {
+  const MOUNT = "1b77c0de-0000-4000-8000-0000000000aa";
+  const MOUNT_HEX = "1b77c0de0000400080000000000000aa";
+  const RUN = "6f1c0d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f";
+
+  it("open in Files beside the chat, from anywhere: the changes at Home's address, the pull request at its own", () => {
+    for (const from of ["files", "chats", "tasks", null] as ActivityId[]) {
+      const changes = openingOf(from, { kind: "changes", runId: RUN, turn: 2, mountId: MOUNT }, { tree, chat: CHAT });
+      expect(changes).toEqual({ how: "go", activity: "files", to: at.home(), file: `changes:${RUN}:2:${MOUNT}`, chat: CHAT });
+      const pull = openingOf(from, { kind: "pull", mountId: MOUNT, number: 318, repo: "acme/api" }, { tree, chat: CHAT });
+      expect(pull).toEqual({ how: "go", activity: "files", to: at.pull({ id: MOUNT, repo: "acme/api" }, 318), file: `pull:${MOUNT}:318`, chat: CHAT });
+    }
+  });
+
+  it("opens a pull request's Files tab at a file", () => {
+    const opening = ownOpening({ kind: "pull", mountId: MOUNT, number: 318, tab: "files", path: "src/app.ts" }, { tree });
+    expect(openingHref("acme", opening)).toBe(`/w/acme/repos/${MOUNT_HEX}/pulls/318/files?path=src%2Fapp.ts`);
+  });
+});

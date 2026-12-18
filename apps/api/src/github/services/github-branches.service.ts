@@ -2,12 +2,9 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, Repository } from 'typeorm';
 import { MeEventsHub } from '../../agent-files/services/me-events.hub.js';
-import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { chatUrl } from '../../common/lib/app-links.js';
-import { conflict, forbidden, notFound } from '../../common/lib/errors.js';
+import type { Actor } from '../../auth/lib/actor.js';
+import { forbidden, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
-import { InjectEnv } from '../../config/config.module.js';
-import type { Env } from '../../config/lib/env.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
 import { ChatsService } from '../../chats/services/chats.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
@@ -15,9 +12,9 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import type { ChatBranchDto, OpenChatPullRequestDto, OpenedPullRequestDto, WatchDto } from '../dto/github.dto.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { GITHUB_PROVIDER, type GithubProvider, type PullInfo } from '../lib/github-provider.js';
-import { providerProblem } from '../lib/provider-errors.js';
 import { checksState, watchView } from '../lib/watch.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
+import type { PullOpenerService } from './pull-opener.service.js';
 import { RepoReadsService } from './repo-reads.service.js';
 
 /** A branch row as `github.branch.updated` names it. */
@@ -44,7 +41,6 @@ export class GithubBranchesService {
     private readonly tasks: TasksService,
     private readonly access: WorkspaceAccessService,
     private readonly hub: MeEventsHub,
-    @InjectEnv() private readonly env: Env,
   ) {}
 
   // --- change events ---------------------------------------------------------------------------
@@ -174,63 +170,19 @@ export class GithubBranchesService {
     return new Map(rows.map((row) => [row.id, `/${row.team_name}/${row.subpath}`]));
   }
 
+  /** The chat's Open pull request: PullOpenerService's, which hands itself over when it starts (it depends on this service). */
+  private chatPullOpener: Pick<PullOpenerService, 'openForChat'> | null = null;
+
+  useChatPullOpener(opener: Pick<PullOpenerService, 'openForChat'>): void {
+    this.chatPullOpener = opener;
+  }
+
   /**
    * `POST /v1/chats/:chatId/pull-requests`: the chat's person, owners and admins. Opens the chat's
-   * branch as `open_pull_request` does, watched from then on; the one open already when there is
-   * one (`alreadyOpen`); 409 while the branch isn't on GitHub.
+   * branch as `open_pull_request` does, watched from then on (PullOpenerService.openForChat).
    */
   async openChatPull(actor: Actor, chatId: string, input: OpenChatPullRequestDto): Promise<{ status: 200 | 201; body: OpenedPullRequestDto }> {
-    await this.chatsService.get(actor, chatId);
-    const chat = await this.chats.findOneByOrFail({ id: chatId });
-    const { role } = await this.access.membership(actor, chat.workspaceId);
-    if (chat.createdBy !== actor.userId && role === 'member') throw forbidden("Only the chat's person, or an owner or admin, opens its pull requests.");
-    const row = isUuid(input.mountId) ? await this.branches.findOne({ where: { chatId, mountId: input.mountId }, relations: { mount: true } }) : null;
-    if (!row?.mount) throw notFound('This chat has no branch in that repo.');
-    const mount = row.mount;
-    const installation = await this.installations.requireConnected(chat.workspaceId);
-    if (!this.installations.connected(installation, mount.installationId)) throw conflict(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
-    const link = linkOf(installation);
-    try {
-      if (!(await this.provider.branchExists(link, mount.repo, row.branch))) throw conflict(`Push ${row.branch} first: it isn't on GitHub yet.`);
-      const open = await this.provider.openPullFrom(link, mount.repo, row.branch);
-      if (open) {
-        await this.linkPull(row, open, { opened: false });
-        return { status: 200, body: { number: open.number, url: open.url, alreadyOpen: true } };
-      }
-      const slug = await this.workspaceSlug(chat.workspaceId);
-      const pull = await this.provider.openPull(
-        link,
-        mount.repo,
-        {
-          title: (input.title?.trim() || chat.title?.trim() || 'Changes from an Otterflo chat').slice(0, 250),
-          head: row.branch,
-          base: row.baseBranch,
-          body: input.body?.trim() ? `${input.body.trim().slice(0, 60_000)}\n\n---\nOpened by Otterflo for ${displayName(actor)}.` : await this.chatPullBody(chat, slug, displayName(actor)),
-          draft: input.draft ?? false,
-        },
-        { userId: actor.userId },
-      );
-      await this.linkPull(row, pull, { opened: true });
-      return { status: 201, body: { number: pull.number, url: pull.url } };
-    } catch (error) {
-      throw providerProblem(error, `GitHub refused the pull request for ${row.branch}.`);
-    }
-  }
-
-  /** The body of a chat's pull request: the latest run's summary and a link to the chat. */
-  private async chatPullBody(chat: Chat, slug: string | null, person: string): Promise<string> {
-    const rows: Array<{ summary: string | null }> = await this.dataSource.query(
-      `SELECT "summary" FROM "runs" WHERE "chat_id" = $1 AND "summary" IS NOT NULL ORDER BY "created_at" DESC LIMIT 1`,
-      [chat.id],
-    );
-    const summary = rows[0]?.summary?.trim() || 'The agent left no summary.';
-    const link = slug ? `[${chat.title?.trim() || 'the chat'}](${chatUrl(this.env.WEB_URL, slug, chat)})` : `"${chat.title?.trim() || 'New chat'}"`;
-    return `${summary.slice(0, 60_000)}\n\n---\nFrom the Otterflo chat ${link}. Opened by Otterflo for ${person}.`;
-  }
-
-  private async workspaceSlug(workspaceId: string): Promise<string | null> {
-    const rows: Array<{ slug: string | null }> = await this.dataSource.query(`SELECT "slug" FROM "workspaces" WHERE "id" = $1`, [workspaceId]);
-    return rows[0]?.slug ?? null;
+    return this.chatPullOpener!.openForChat(actor, chatId, input);
   }
 
   // --- the watch toggle ------------------------------------------------------------------------
