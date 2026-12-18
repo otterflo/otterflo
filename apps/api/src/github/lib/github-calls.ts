@@ -294,7 +294,7 @@ export function graphqlRefusal(operation: string, first: GraphqlError, errors: r
   const type = first.type ?? '';
   const status = type === 'NOT_FOUND' ? 404 : type === 'FORBIDDEN' ? 403 : type === 'RATE_LIMITED' ? 429 : 422;
   const message = `GitHub answered ${operation}: ${first.message ?? (type || 'an error')}`;
-  return new ProviderError(status, message, null, { graphqlType: type, graphqlErrors: errors.slice(0, 20).map(({ type: kind, message: words, path }) => ({ type: kind, message: words, path })) });
+  return new ProviderError(status, message, null, { graphqlType: type, graphqlErrors: errors.slice(0, 20).map(({ type: kind, message: words, path }) => ({ type: kind, message: words, path })), operation });
 }
 
 /** What GitHub's headers say of a refusal: its wait and its rate limit. */

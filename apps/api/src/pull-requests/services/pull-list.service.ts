@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError, unavailable } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { ErrorReportsService } from '../../error-reports/services/error-reports.service.js';
 import { GithubAccountsService } from '../../github-accounts/services/github-accounts.service.js';
 import type { GithubActor } from '../../github/lib/github-actor.js';
 import { callsOf, type GithubCalls, type GraphqlError, type GraphqlOperation, graphqlRefusal } from '../../github/lib/github-calls.js';
@@ -167,6 +168,7 @@ export class PullListService {
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
     @InjectEnv() private readonly env: Env,
     private readonly redis: RedisService,
+    @Optional() private readonly reports?: ErrorReportsService,
   ) {}
 
   async list(actor: Actor, mountId: string, ask: PullListAsk): Promise<PullListDto> {
@@ -471,10 +473,14 @@ export class PullListService {
    */
   private async fallback(ctx: ListContext, error: unknown, searched: boolean): Promise<PullListDto> {
     const trouble = error instanceof HeldTrouble ? error.trouble : listTrouble(error);
-    if (trouble.kind === 'final') throw this.problem(error, ctx.mount.repo);
+    if (trouble.kind === 'final') {
+      this.report(ctx, error);
+      throw this.problem(error, ctx.mount.repo);
+    }
     const detail = detailOf(error);
     if (!(error instanceof HeldTrouble) && this.logOnce(`${ctx.mount.repo} fallback`)) {
       this.logger.warn(`${ctx.mount.repo}: the pull request list fell back to the open list (${trouble.kind}): ${detail ?? 'no words from GitHub'}`);
+      this.report(ctx, error);
     }
     const reads = readsOf(this.provider);
     if (!reads) throw troubleError(trouble, ctx.where, searched, detail);
@@ -509,7 +515,16 @@ export class PullListService {
   /** A refusal of the counts: in the list's words, with nothing to fall back to. */
   private refusal(ctx: ListContext, error: unknown, searched: boolean): unknown {
     const trouble = error instanceof HeldTrouble ? error.trouble : listTrouble(error);
+    if (trouble.kind === 'final') this.report(ctx, error);
     return trouble.kind === 'final' ? this.problem(error, ctx.mount.repo) : troubleError(trouble, ctx.where, searched, detailOf(error));
+  }
+
+  /**
+   * GitHub's (or the cloud's) refusal, for error tracking (contracts/product-api.md, "Error
+   * tracking"): its own words, status, GraphQL errors and operation, the repo and the workspace.
+   */
+  private report(ctx: ListContext, error: unknown): void {
+    if (error instanceof ProviderError) this.reports?.report('github.pull_list', error, { workspaceId: ctx.mount.workspaceId, details: { repo: ctx.mount.repo } });
   }
 
   /** GitHub's other refusals in the Reads' words (contracts/github.md, "Errors"). */

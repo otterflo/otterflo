@@ -20,6 +20,7 @@ import { DesignReviewModule } from './design-review/design-review.module.js';
 import { DesignDataModule } from './design-data/design-data.module.js';
 import { DesignExportModule } from './design-export/design-export.module.js';
 import { DesktopModule } from './desktop/desktop.module.js';
+import { ErrorReportsModule } from './error-reports/error-reports.module.js';
 import { FeedbackModule } from './feedback/feedback.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { FilesHomeModule } from './files-home/files-home.module.js';
@@ -205,6 +206,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     // The alpha's support path: the Help menu's feedback (hosted) and the server admins' scoreboard.
     FeedbackModule,
     ScoreboardModule,
+    // Opt-in error tracking with PostHog, off unless POSTHOG_PROJECT_TOKEN is set (contracts/product-api.md, "Error tracking").
+    ErrorReportsModule,
     // The kill switch for one workspace: server admins suspend and resume it (contracts/product-api.md, "Suspended workspaces").
     SuspensionsModule,
     // /health (alive) and /ready (the database, its migrations, Better Auth, Redis and storage).

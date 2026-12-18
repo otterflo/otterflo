@@ -19,10 +19,17 @@ export function routePattern(req: Pick<Request, 'route' | 'baseUrl'>): string {
 const errorClass = (exception: unknown) =>
   exception instanceof Error ? exception.constructor.name || exception.name || 'Error' : typeof exception;
 
+/** Where an unhandled 5xx is reported when error tracking is on (error-reports' ErrorReportsService). */
+export interface UnhandledErrorReports {
+  unhandled(error: unknown, req: Request, status: number): void;
+}
+
 /** Every error leaves the API as `{ "error": { "code", "message" } }` with its HTTP status. */
 @Catch()
 export class ErrorFilter implements ExceptionFilter {
   private readonly logger = new Logger('Errors');
+
+  constructor(private readonly reports: UnhandledErrorReports | null = null) {}
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
@@ -42,6 +49,8 @@ export class ErrorFilter implements ExceptionFilter {
         `${req.method} ${logPath(req)} failed`,
         exception instanceof Error ? exception.stack : String(exception),
       );
+      // Error tracking, when it is on (contracts/product-api.md, "Error tracking"): ids and the route's pattern only.
+      this.reports?.unhandled(exception, req, body.status);
     }
     if (res.headersSent) {
       res.end();

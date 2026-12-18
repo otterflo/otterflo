@@ -1,7 +1,8 @@
-import { Inject, Injectable, Logger, type OnApplicationBootstrap, type BeforeApplicationShutdown } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type BeforeApplicationShutdown, Optional } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError, notFound, unavailable } from '../../common/lib/errors.js';
+import { ErrorReportsService } from '../../error-reports/services/error-reports.service.js';
 import type { RepoMountDto } from '../../github/dto/github.dto.js';
 import type { GithubAction, GithubActor } from '../../github/lib/github-actor.js';
 import { callsOf, type GithubAnswer, type GithubCalls, type GithubRequest, type GraphqlOperation, personRefusal } from '../../github/lib/github-calls.js';
@@ -51,6 +52,7 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
     private readonly installations: GithubInstallationsService,
     private readonly mounts: RepoMountsService,
     private readonly redis: RedisService,
+    @Optional() private readonly reports?: ErrorReportsService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -101,6 +103,7 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
       const answer: GithubAnswer<T> = await this.calls().call<T>(ctx.link, actor, request);
       return answer.body;
     } catch (error) {
+      this.reportRefusal(error, ctx, actor);
       throw await this.refusal(error, actor, ctx.mount.repo, context);
     }
   }
@@ -110,6 +113,7 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
     try {
       return await this.calls().graphql<T>(ctx.link, actor, ctx.mount.repo, operation, variables);
     } catch (error) {
+      this.reportRefusal(error, ctx, actor);
       throw await this.refusal(error, actor, ctx.mount.repo, context);
     }
   }
@@ -134,6 +138,17 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
   private dropLocal(repo: string, number: number): void {
     const prefix = `${repo.toLowerCase()}#${number}#`;
     for (const key of [...this.cache.keys()]) if (key.startsWith(prefix)) this.cache.delete(key);
+  }
+
+  /**
+   * GitHub's refusal, for error tracking (contracts/product-api.md, "Error tracking"): not a
+   * person's own lack of access, nor a REST `409` or `422`, which the page shows in GitHub's words.
+   */
+  private reportRefusal(error: unknown, ctx: PullCtx, actor: GithubActor): void {
+    if (!this.reports?.enabled || !(error instanceof ProviderError)) return;
+    if (actor.kind === 'person' && [401, 403, 404].includes(error.status)) return;
+    if ([409, 422].includes(error.status) && !error.reportFacts().operation) return;
+    this.reports.report('github.pull_request', error, { userId: ctx.actor.userId, workspaceId: ctx.mount.workspaceId, details: { repo: ctx.mount.repo, number: ctx.number } });
   }
 
   /**

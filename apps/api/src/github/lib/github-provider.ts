@@ -323,6 +323,10 @@ export interface ProviderErrorDetail {
   graphqlType?: string;
   /** GitHub's GraphQL errors, as it wrote them (at most 20): what refused, where. */
   graphqlErrors?: Array<{ type?: string; message?: string; path?: Array<string | number> }>;
+  /** The GraphQL operation GitHub refused (`RepoPullRequests`), for error reports. */
+  operation?: string;
+  /** Otterflo Cloud's `Otterflo-Request-Id`, to find the same refusal on its side. */
+  requestId?: string;
 }
 
 /** A provider's call failed: `status` 0 when it couldn't be reached, else the HTTP status. */
@@ -340,6 +344,28 @@ export class ProviderError extends Error {
   /** Worth trying again later. */
   get transient(): boolean {
     return this.status === 0 || this.status === 429 || this.status >= 500;
+  }
+
+  /**
+   * What an error report carries beside the message, which holds GitHub's own words (error-reports;
+   * contracts/product-api.md, "Error tracking"): scalars only, GitHub's GraphQL errors one per line.
+   */
+  reportFacts(): Record<string, unknown> {
+    const { graphqlErrors, graphqlType, code, reason, requestId, ...rest } = this.detail;
+    const first = graphqlErrors?.[0];
+    return {
+      githubStatus: this.status,
+      problemCode: this.problem?.code ?? null,
+      ...rest,
+      ...(code ? { cloudCode: code } : {}),
+      ...(reason ? { cloudReason: reason } : {}),
+      ...(requestId ? { cloudRequestId: requestId } : {}),
+      ...(graphqlType ? { githubErrorType: graphqlType } : {}),
+      ...(first?.path ? { githubErrorPath: first.path } : {}),
+      ...(graphqlErrors?.length
+        ? { githubErrors: graphqlErrors.map((error) => `${error.type ?? 'error'}${error.path ? ` at ${error.path.join('.')}` : ''}: ${error.message ?? ''}`).join('\n') }
+        : {}),
+    };
   }
 }
 
