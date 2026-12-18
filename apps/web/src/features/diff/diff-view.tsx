@@ -632,7 +632,7 @@ function UnifiedBody(props: FileSectionProps) {
   const placed = placeAnnotations(rows, annotations, at);
   const marked = markedRows(rows, annotations, at);
   return (
-    <div className="overflow-x-auto font-mono text-[12px] leading-5" role="table" aria-label={`Changes in ${file.path}`}>
+    <div className="overflow-x-auto font-mono text-code" role="table" aria-label={`Changes in ${file.path}`}>
       <div className="flex w-max min-w-full flex-col">
         {rows.map((row, index) => (
           <RowWithAnnotations key={row.key} annotations={placed.get(index)}>
@@ -658,7 +658,7 @@ function SplitBody(props: FileSectionProps) {
   const placed = placeAnnotations(rows, annotations, at);
   const marked = markedRows(rows, annotations, at);
   return (
-    <div className="font-mono text-[12px] leading-5" role="table" aria-label={`Changes in ${file.path}`}>
+    <div className="font-mono text-code" role="table" aria-label={`Changes in ${file.path}`}>
       {rows.map((row, index) => (
         <RowWithAnnotations key={row.key} annotations={placed.get(index)}>
           {row.kind === "hunk" ? (
@@ -666,7 +666,7 @@ function SplitBody(props: FileSectionProps) {
           ) : row.kind === "gap" ? (
             <GapRow row={row} {...props} />
           ) : (
-            <div role="row" data-diff-row="pair" className={cn("flex min-h-5", marked.has(index) && "shadow-[inset_2px_0_0_var(--color-primary)]")}>
+            <div role="row" data-diff-row="pair" className={cn("flex min-h-(--code-leading)", marked.has(index) && "shadow-[inset_2px_0_0_var(--color-primary)]")}>
               <SplitHalf line={row.left} side="LEFT" index={index} selected={inDrag(props.drag, index)} {...props} />
               <SplitHalf line={row.right} side="RIGHT" index={index} selected={inDrag(props.drag, index)} {...props} />
             </div>
@@ -812,7 +812,7 @@ function UnifiedLine({
     <div
       role="row"
       data-diff-row={line.kind}
-      className={cn("group/line relative flex h-5 shrink-0 items-center", look.row, marked && "shadow-[inset_2px_0_0_var(--color-primary)]", selected && "bg-tint")}
+      className={cn("group/line relative flex h-(--code-leading) shrink-0 items-center", look.row, marked && "shadow-[inset_2px_0_0_var(--color-primary)]", selected && "bg-tint")}
       onMouseEnter={commenting ? () => onDragOver(point) : undefined}
     >
       <span aria-hidden className={cn("w-[38px] shrink-0 text-right select-none", look.gutter)}>

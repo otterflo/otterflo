@@ -89,7 +89,7 @@ function CheckLog({ check }: { check: PullCheck }) {
   return (
     <div className="ml-[26px] flex flex-col gap-1">
       {log.data.truncated ? <span className="text-[12px] leading-4 text-muted-foreground">The end of the log</span> : null}
-      <pre className="max-h-80 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-[12px] leading-[18px] whitespace-pre text-foreground">{log.data.lines.join("\n")}</pre>
+      <pre className="max-h-80 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-code whitespace-pre text-foreground">{log.data.lines.join("\n")}</pre>
     </div>
   );
 }

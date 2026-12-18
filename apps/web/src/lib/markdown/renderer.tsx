@@ -235,7 +235,7 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
       <code
         className={cn(
           "rounded-[4px] border border-border bg-muted px-1 py-px [pre_&]:border-0 [pre_&]:font-mono [pre_&]:bg-transparent [pre_&]:p-0",
-          reading ? "text-[13px] [pre_&]:text-xs" : "text-xs",
+          reading ? "text-[13px] [pre_&]:text-code" : "text-xs [pre_&]:text-code",
           className,
         )}
         {...props}
@@ -243,7 +243,7 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
     ),
     pre: ({ node: _node, className, ...props }) => (
       <pre
-        className={cn("overflow-x-auto rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-xs leading-[18px]", className)}
+        className={cn("overflow-x-auto rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-code", className)}
         {...props}
       />
     ),
