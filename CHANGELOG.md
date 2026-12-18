@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.27.1](https://github.com/otterflo/otterflo/compare/v0.27.0...v0.27.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **github:** the pull request list says why it can't load, falls back to the open list, and searches less ([#171](https://github.com/otterflo/otterflo/issues/171)) ([ef37451](https://github.com/otterflo/otterflo/commit/ef37451e3c3b1c979fb7c74c5f580d917c52d202))
+* **web:** code reads like VS Code: its fonts and sizes on each system, crisp in dark mode ([#172](https://github.com/otterflo/otterflo/issues/172)) ([faac7e7](https://github.com/otterflo/otterflo/commit/faac7e77eb01503e310629c1f9e01d6f91416e20))
+
 ## [0.27.0](https://github.com/otterflo/otterflo/compare/v0.26.0...v0.27.0) (2026-12-18)
 
 
