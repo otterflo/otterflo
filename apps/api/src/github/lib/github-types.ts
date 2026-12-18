@@ -4,6 +4,10 @@
 export const MOUNT_STATUSES = ['connected', 'disconnected'] as const;
 export type MountStatus = (typeof MOUNT_STATUSES)[number];
 
+/** Why a mount is disconnected (contracts/github.md, "Repo mounts"); null while it is connected. */
+export const MOUNT_STATUS_REASONS = ['not_connected', 'suspended', 'removed_from_app'] as const;
+export type MountStatusReason = (typeof MOUNT_STATUS_REASONS)[number];
+
 export const PR_STATES = ['open', 'closed', 'merged'] as const;
 export type PullRequestState = (typeof PR_STATES)[number];
 
@@ -11,8 +15,12 @@ export type PullRequestState = (typeof PR_STATES)[number];
 export const GITHUB_TRIGGER_EVENTS = ['pull_request.comment', 'check.failed'] as const;
 export type GithubTriggerEvent = (typeof GITHUB_TRIGGER_EVENTS)[number];
 
-/** Check conclusions that count as failed. */
-export const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['failure', 'timed_out']);
+/**
+ * Check conclusions that count as failed (contracts/github.md, "Reads", Check): a check run's
+ * `failure`, `timed_out` or `startup_failure`, and a commit status's `failure` or `error`, which
+ * read as `failure`. `cancelled` doesn't: a newer push or a person stopped it, not the code.
+ */
+export const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['failure', 'timed_out', 'startup_failure']);
 
 export const GITHUB_LIMITS = {
   /** Names in a mount's path below its team folder. */

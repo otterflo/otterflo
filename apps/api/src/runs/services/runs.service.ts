@@ -1213,8 +1213,8 @@ export class RunsService {
       kind: runShape(run.kind),
       chatId: run.chatId ?? null,
       folder: folder ? { path: folder.path, rootId: folder.rootId } : null,
-      // Every harness but the built-in agent's (`otterflo`) works on files in a sandbox.
-      coding: run.agent.harness !== 'otterflo',
+      // Every harness works on files in a sandbox, the built-in agent's (`otterflo`) too since its 0.7.0 (contracts/builtin-agent.md).
+      coding: true,
     });
     // Every run works in a sandbox, the built-in agent's too, and its agent gets one token for the
     // whole run, so approval waits fit in it. It stops working as soon as the run ends.

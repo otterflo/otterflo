@@ -127,6 +127,21 @@ export interface CheckInfo {
   completedAt?: string | null;
   /** Its output's title and summary, from outside Otterflo: at most 400 characters. */
   summary?: string | null;
+  /**
+   * Where GitHub keeps it (contracts/github.md, "Reads", Check): a check run, or a commit status
+   * read as a check. Absent: a check run.
+   */
+  source?: 'check_run' | 'status';
+  /** A check run GitHub Actions made: its job's id (the check run's own), whose log can be read. Else null or absent. */
+  jobId?: string | null;
+}
+
+/** The end of a GitHub Actions job's log, as read (contracts/github.md, "Logs of failing checks"). */
+export interface JobLog {
+  /** The log's last bytes, as GitHub keeps them (secrets masked as GitHub masks them). */
+  text: string;
+  /** The log was longer than `text`. */
+  truncated: boolean;
 }
 
 // --- reads (contracts/github.md, "Reads") ---------------------------------------------------------
@@ -278,7 +293,14 @@ export interface GithubProvider {
   branchExists(link: GithubLink, repo: string, branch: string): Promise<boolean>;
   openPullFrom(link: GithubLink, repo: string, branch: string): Promise<PullInfo | null>;
   openPull(link: GithubLink, repo: string, input: { title: string; head: string; base: string; body: string; draft: boolean }, actingFor: ActingFor): Promise<PullInfo>;
+  /** The check runs and the commit statuses on a commit, as one list ("Reads", Check). */
   checks(link: GithubLink, repo: string, ref: string): Promise<CheckInfo[]>;
+  /**
+   * The end of a GitHub Actions job's log (`GET /repos/{repo}/actions/jobs/{job_id}/logs`, with
+   * `actions: read`), or null when it can't be read (the permission not granted yet, the log gone).
+   * Optional on a provider.
+   */
+  jobLog?(link: GithubLink, repo: string, jobId: string): Promise<JobLog | null>;
   comment(link: GithubLink, repo: string, number: number, body: string, actingFor: ActingFor): Promise<void>;
 
   // --- (c) webhooks ----------------------------------------------------------------------------
@@ -344,25 +366,62 @@ export function pullDetailsFromGithub(
 /** At most this many characters of a check's output reach Otterflo (contracts/github.md, "Reads"). */
 export const CHECK_SUMMARY_CHARS = 400;
 
-/** A check run as GitHub's REST answers it. */
+/** GitHub Actions' app, whose check runs are jobs with logs. */
+export const ACTIONS_APP_SLUG = 'github-actions';
+
+const cutSummary = (text: string): string | null => (text ? (text.length > CHECK_SUMMARY_CHARS ? `${text.slice(0, CHECK_SUMMARY_CHARS - 1)}…` : text) : null);
+
+/** A check run as GitHub's REST answers it (and as `check_run` webhooks carry it). */
 export function checkFromGithub(run: {
+  id?: number | string | null;
   name: string;
   status: string;
   conclusion: string | null;
   html_url: string | null;
   completed_at?: string | null;
   output?: { title?: string | null; summary?: string | null } | null;
+  app?: { slug?: string | null } | null;
 }): CheckInfo {
   const text = [run.output?.title, run.output?.summary]
     .map((part) => (typeof part === 'string' ? part.trim() : ''))
     .filter(Boolean)
     .join('\n');
+  const id = run.id === undefined || run.id === null ? null : String(run.id);
   return {
     name: run.name,
     status: run.status,
     conclusion: run.conclusion,
     url: run.html_url,
     completedAt: run.completed_at ?? null,
-    summary: text ? (text.length > CHECK_SUMMARY_CHARS ? `${text.slice(0, CHECK_SUMMARY_CHARS - 1)}…` : text) : null,
+    summary: cutSummary(text),
+    source: 'check_run',
+    // An Actions check run is its job: the same id (contracts/github.md, "Logs of failing checks").
+    jobId: run.app?.slug === ACTIONS_APP_SLUG && id && /^[1-9][0-9]{0,18}$/.test(id) ? id : null,
+  };
+}
+
+/**
+ * A commit status (`GET /repos/{repo}/commits/{ref}/status`'s `statuses`, or a `status` webhook)
+ * read as a check (contracts/github.md, "Reads", Check): its context is the name; `pending` is
+ * `in_progress`; `success` passes; `failure` and `error` read as the conclusion `failure`.
+ */
+export function statusFromGithub(status: {
+  context: string;
+  state: string;
+  target_url?: string | null;
+  description?: string | null;
+  updated_at?: string | null;
+}): CheckInfo {
+  const pending = status.state === 'pending';
+  const conclusion = pending ? null : status.state === 'success' ? 'success' : status.state === 'failure' || status.state === 'error' ? 'failure' : status.state;
+  return {
+    name: status.context,
+    status: pending ? 'in_progress' : 'completed',
+    conclusion,
+    url: status.target_url ?? null,
+    completedAt: pending ? null : (status.updated_at ?? null),
+    summary: cutSummary(typeof status.description === 'string' ? status.description.trim() : ''),
+    source: 'status',
+    jobId: null,
   };
 }

@@ -152,7 +152,9 @@ export class AccessFactsService {
         ask: run.permissionMode === 'ask',
         mode: cappedMode(run.mode ?? DEFAULT_RUN_MODE, settings.maxRunMode),
         cap: settings.maxRunMode,
-        sandbox: run.agent.harness !== 'otterflo',
+        // Every run works in a sandbox, the built-in agent's too (contracts/builtin-agent.md): its
+        // shell, edits and pushes have rules, and "Your access" lists them.
+        sandbox: true,
       },
       instructionTeams: runInstructionTeams(run.kind, teams, reachable, folder?.rootId ?? null, input.focusRootId ?? null),
     };

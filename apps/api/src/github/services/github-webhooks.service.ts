@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, Repository } from 'typeorm';
+import { type DataSource, In, type Repository } from 'typeorm';
 import { AppError, unauthorized, unavailable } from '../../common/lib/errors.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { RoutineGithubService } from '../../routines/services/routine-github.service.js';
@@ -11,6 +11,7 @@ import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { chatPrefixFromBranch, taskIdFromBranch } from '../lib/branch-names.js';
 import { cutBody } from '../lib/watch.js';
 import { GithubBranchesService } from './github-branches.service.js';
+import { GithubConflictsService } from './github-conflicts.service.js';
 import { GithubRunsService } from './github-runs.service.js';
 import { GithubWatchService } from './github-watch.service.js';
 import { GITHUB_PROVIDER, type GithubProvider, type WebhookDelivery } from '../lib/github-provider.js';
@@ -24,6 +25,27 @@ import { RepoInfoService } from './repo-info.service.js';
 type Json = Record<string, any>;
 
 const deliveryKey = (id: string) => `otterflo:github:delivery:${id}`;
+
+/**
+ * The events Otterflo handles (contracts/github.md, "Webhooks"). An App gets every event its
+ * permissions allow once they are ticked (`workflow_job`, `create`, `deployment_status`, …): any
+ * other is answered `ignored` at once, before the delivery is remembered or read.
+ */
+export const HANDLED_EVENTS: ReadonlySet<string> = new Set([
+  'pull_request',
+  'pull_request_review',
+  'pull_request_review_comment',
+  'pull_request_review_thread',
+  'issue_comment',
+  'check_suite',
+  'check_run',
+  'status',
+  'push',
+  'issues',
+  'installation',
+  'installation_repositories',
+  'installation_target',
+]);
 
 /** A pull request as webhooks name it. */
 interface PullRef {
@@ -56,12 +78,15 @@ export class GithubWebhooksService {
     private readonly watch: GithubWatchService,
     private readonly conversationBranches: GithubBranchesService,
     private readonly githubRuns: GithubRunsService,
+    private readonly conflicts: GithubConflictsService,
   ) {}
 
   async receive(headers: IncomingHttpHeaders, body: Buffer): Promise<WebhookResultDto> {
     if (!(await this.provider.isConfigured())) throw unavailable("GitHub isn't set up on this server.");
     const delivery = this.provider.readWebhook(headers, body);
     if (!delivery) throw unauthorized('The webhook is not signed with this server\'s secret.');
+    // Events Otterflo doesn't handle: answered at once, never remembered.
+    if (!HANDLED_EVENTS.has(delivery.event)) return { status: 'ignored' };
     let fresh: string | null;
     try {
       fresh = await this.redis.client.set(deliveryKey(delivery.deliveryId), '1', 'EX', GITHUB_LIMITS.deliverySeconds, 'NX');
@@ -83,7 +108,10 @@ export class GithubWebhooksService {
     const payload = delivery.payload as Json;
     const installationId = payload.installation?.id !== undefined ? String(payload.installation.id) : null;
     if (!installationId) return false;
+    if (!HANDLED_EVENTS.has(delivery.event)) return false;
     if (delivery.event === 'installation') return this.installations.installationEvent(String(payload.action ?? ''), installationId);
+    // Repos taken from the App, or given back (contracts/github.md, "Repos removed from the App").
+    if (delivery.event === 'installation_repositories') return this.installations.repositoriesEvent(installationId, payload);
     const installation = await this.installations.byInstallationId(installationId);
     if (!installation) return false;
     const fullName = typeof payload.repository?.full_name === 'string' ? (payload.repository.full_name as string) : null;
@@ -105,6 +133,8 @@ export class GithubWebhooksService {
         return this.checkFailed(mount, payload.action, payload.check_suite, payload.check_suite?.app?.name ?? 'Checks');
       case 'check_run':
         return this.checkFailed(mount, payload.action, payload.check_run, payload.check_run?.name ?? 'Check');
+      case 'status':
+        return this.status(mount, payload);
       case 'push':
         return this.push(mount, payload);
       default:
@@ -141,13 +171,9 @@ export class GithubWebhooksService {
     if (merged && row.taskId) await this.moveToDone(mount, row);
     // Watching stops when the pull request is merged or closed (contracts/github.md, "Watching a pull request").
     if (closed) await this.watch.stop(row.id, merged ? 'merged' : 'closed');
-    // A conflict with the base branch wakes it, once per head and base commit.
+    // A conflict with the base branch wakes it, once per head and base commit (GitHub rarely says so here: GithubConflictsService reads it after a push to the base).
     else if (pull.mergeable === false && row.watch) {
-      const key = `${headSha ?? ''}:${typeof pull.base?.sha === 'string' ? pull.base.sha : ''}`;
-      if (row.watchConflict !== key) {
-        await this.branches.update({ id: row.id }, { watchConflict: key });
-        await this.watch.note(row.id, [{ kind: 'conflict', at: new Date().toISOString(), baseBranch: typeof pull.base?.ref === 'string' ? pull.base.ref : row.baseBranch, headSha }]);
-      }
+      await this.conflicts.noteConflict(row, headSha, typeof pull.base?.sha === 'string' ? pull.base.sha : '', typeof pull.base?.ref === 'string' ? pull.base.ref : row.baseBranch);
     }
     await this.conversationBranches.updatedById(row.id);
     return true;
@@ -326,6 +352,36 @@ export class GithubWebhooksService {
     return touched;
   }
 
+  /**
+   * A commit status (`status`, contracts/github.md, "Webhooks"): CI that reports statuses, not
+   * check runs. On the head of a linked branch (its pull request's head, else its pushed commit;
+   * a branch whose head isn't known yet, by the branches GitHub names), `failure` or `error` counts
+   * as a failed check: it wakes a watched pull request and fires `check.failed` triggers, as a
+   * failed check run does. Every state updates the branch's strip and Code card.
+   */
+  private async status(mount: MountEntry, payload: Json): Promise<boolean> {
+    const sha = typeof payload.sha === 'string' ? (payload.sha as string) : null;
+    const context = typeof payload.context === 'string' ? (payload.context as string).trim() : '';
+    if (!sha || !context) return false;
+    const named = (Array.isArray(payload.branches) ? (payload.branches as Json[]) : []).map((branch) => branch?.name).filter((name): name is string => typeof name === 'string');
+    const candidates = await this.branches.find({
+      where: [{ mountId: mount.id, headSha: sha }, { mountId: mount.id, pushedSha: sha }, ...(named.length ? [{ mountId: mount.id, branch: In(named.slice(0, 10)) }] : [])],
+    });
+    const rows = candidates.filter((row) => (row.headSha ?? row.pushedSha) === sha || (!row.headSha && !row.pushedSha));
+    if (!rows.length) return false;
+    const state = String(payload.state ?? '');
+    const failed = state === 'failure' || state === 'error';
+    for (const row of rows) {
+      if (failed && row.prNumber !== null && row.prState === 'open') {
+        const check = { name: context.slice(0, 200), conclusion: 'failure', url: typeof payload.target_url === 'string' ? (payload.target_url as string) : null };
+        await this.watch.note(row.id, [{ kind: 'check_failed', at: new Date().toISOString(), ...check, headSha: sha }]);
+        if (row.taskId) await this.routines.fire(mount.workspaceId, this.firing('check.failed', mount, row, { number: row.prNumber, url: row.prUrl, branch: row.branch }, { headSha: sha, check }), null);
+      }
+      await this.conversationBranches.updatedById(row.id);
+    }
+    return true;
+  }
+
   private firing(
     event: GithubFiring['event'],
     mount: MountEntry,
@@ -350,10 +406,13 @@ export class GithubWebhooksService {
     await this.mirror.stale(mount.workspaceId, mount.repo);
     const ref = typeof payload.ref === 'string' ? (payload.ref as string) : '';
     if (!ref.startsWith('refs/heads/') || typeof payload.after !== 'string') return false;
+    const pushed = ref.slice('refs/heads/'.length);
     // A push to the default branch may change its README: the repo's info is read again (contracts/github.md, "Repo info").
-    if (ref.slice('refs/heads/'.length) === mount.defaultBranch) this.info.refreshSoon(mount.id);
-    const row = await this.branches.findOneBy({ mountId: mount.id, branch: ref.slice('refs/heads/'.length) });
-    if (!row) return false;
+    if (pushed === mount.defaultBranch) this.info.refreshSoon(mount.id);
+    // The base of watched pull requests moved: GitHub works out soon whether they still merge ("Watching a pull request").
+    const based = /^0+$/.test(payload.after) ? 0 : await this.conflicts.baseMoved(mount, pushed, payload.after);
+    const row = await this.branches.findOneBy({ mountId: mount.id, branch: pushed });
+    if (!row) return based > 0;
     await this.branches.update({ id: row.id }, { headSha: payload.after });
     // New commits on a watched branch, whoever pushed them, count as progress.
     if (payload.after !== row.headSha && payload.after !== row.pushedSha && !/^0+$/.test(payload.after)) await this.watch.progress(row.id);

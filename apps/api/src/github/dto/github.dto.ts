@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { type ActsAs, GITHUB_PROVIDERS, type GithubProviderId } from '../lib/github-provider.js';
-import { MOUNT_STATUSES, type MountStatus, PR_STATES, PUSHED_FILES, type PullRequestState, WATCH_STOPS, type WatchStop } from '../lib/github-types.js';
+import { MOUNT_STATUS_REASONS, MOUNT_STATUSES, type MountStatus, type MountStatusReason, PR_STATES, PUSHED_FILES, type PullRequestState, WATCH_STOPS, type WatchStop } from '../lib/github-types.js';
 import { CheckDto } from './repo-reads.dto.js';
 
 // --- requests -----------------------------------------------------------------------------------
@@ -233,6 +233,14 @@ export class RepoMountDto {
 
   @ApiProperty({ enum: MOUNT_STATUSES })
   status: MountStatus;
+
+  @ApiProperty({
+    enum: MOUNT_STATUS_REASONS,
+    nullable: true,
+    description:
+      'Why it is disconnected: `not_connected` (the workspace has no link, or another), `suspended` (the App is suspended on GitHub) or `removed_from_app` (the repo was taken from the App\'s repositories on GitHub). Null while connected.',
+  })
+  statusReason: MountStatusReason | null;
 
   @ApiProperty({ type: PersonDto, nullable: true })
   createdBy: PersonDto | null;
@@ -529,8 +537,9 @@ export class PushApprovalDto {
 
   @ApiProperty({
     required: false,
-    enum: ['scope'],
-    description: "Otterflo refused the push itself, asking nobody: `scope`, a helper's push outside its scope (or one whose files can't be checked). `message` is the refusal in the proxy's words. Left out when a person answered or nobody did in time.",
+    enum: ['scope', 'stopped'],
+    description:
+      "Otterflo refused the push itself, asking nobody: `scope`, a helper's push outside its scope (or one whose files can't be checked); `stopped`, a push of a run someone stopped, which no card can ask about. `message` is the refusal in the proxy's words. Left out when a person answered or nobody did in time.",
   })
-  refused?: 'scope';
+  refused?: 'scope' | 'stopped';
 }

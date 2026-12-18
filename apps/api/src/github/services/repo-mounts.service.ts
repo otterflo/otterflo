@@ -15,7 +15,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import type { Run } from '../../runs/entities/run.entity.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { CreateRepoMountDto, RepoMountDto, TaskBranchDto, UpdateRepoMountDto } from '../dto/github.dto.js';
-import type { PullRequestState, WatchStop } from '../lib/github-types.js';
+import type { MountStatus, MountStatusReason, PullRequestState, WatchStop } from '../lib/github-types.js';
 import { watchView } from '../lib/watch.js';
 import { GithubInstallation } from '../entities/github-installation.entity.js';
 import { RepoMount } from '../entities/repo-mount.entity.js';
@@ -190,7 +190,7 @@ export class RepoMountsService {
       defaultBranch: mount.defaultBranch,
       installationId: mount.installationId,
       private: mount.private,
-      status: this.installations.connected(installation, mount.installationId) ? 'connected' : 'disconnected',
+      ...mountStatus(installation, mount),
       createdBy: mount.creator ? { userId: mount.creator.id, name: displayName(mount.creator) } : null,
       createdAt: mount.createdAt,
       summary: mount.summary ?? null,
@@ -407,4 +407,18 @@ export class RepoMountsService {
     await this.mounts.delete({ id: mount.id });
     await this.agentFiles.touch(mount.workspaceId, { teams: [mount.teamId] }, 'repo_unmounted');
   }
+}
+
+/**
+ * A mount's status and why (contracts/github.md, "Repo mounts"): connected while the workspace's
+ * link is the mount's installation, isn't suspended, and the repo is still shared with the App.
+ */
+export function mountStatus(
+  installation: Pick<GithubInstallation, 'installationId' | 'suspendedAt'> | null,
+  mount: Pick<RepoMount, 'installationId' | 'removedFromAppAt'>,
+): { status: MountStatus; statusReason: MountStatusReason | null } {
+  if (!installation || installation.installationId !== mount.installationId) return { status: 'disconnected', statusReason: 'not_connected' };
+  if (installation.suspendedAt) return { status: 'disconnected', statusReason: 'suspended' };
+  if (mount.removedFromAppAt) return { status: 'disconnected', statusReason: 'removed_from_app' };
+  return { status: 'connected', statusReason: null };
 }

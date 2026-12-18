@@ -1,4 +1,7 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import {
   CancelCircleIcon,
   CheckmarkCircle02Icon,
@@ -14,8 +17,12 @@ import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
 import { Switch } from "@otterflo/ui/components/switch";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
+import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
+import { canManageWorkspace } from "@/features/settings/permissions";
 import { AgentLogo } from "@/lib/agents/agent-logo";
 import { TeamFolderSquare } from "@/features/files/file-icon";
+import { githubLoadState, githubStatusQuery, isUnavailable } from "./api";
 import { madeByText, pathParts, summarizeChecks, watchFinished, watchStopText, type CheckSummary } from "./format";
 import type { Check, MadeBy, PullRequest, Watch } from "./types";
 
@@ -200,5 +207,43 @@ export function ExternalMark() {
     <svg aria-hidden viewBox="0 0 12 12" className="size-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.25">
       <path d="M4 3h5v5M9 3 3 9" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/**
+ * A task's Code card or a chat's branch strip whose GitHub read failed (`githubLoadState`), in the
+ * row its "didn't load" line uses: "GitHub isn't set up on this server." (owners and admins get
+ * Plugins › GitHub), "Couldn't reach GitHub. Try again.", or `failedText`, each of the last two
+ * with Try again. Outside a workspace (a test, a gallery) it can't read GitHub's status, so a 503
+ * reads as out of reach and nobody gets the link.
+ */
+export function GithubLoadError({ error, failedText, onRetry, className }: { error: unknown; failedText: string; onRetry: () => void; className?: string }) {
+  const active = useContext(ActiveWorkspaceContext);
+  const asks = Boolean(active) && isUnavailable(error);
+  const status = useQuery({ ...githubStatusQuery(active?.workspace.id ?? ""), enabled: asks });
+  // A 503 waits for GitHub's status to say which it is.
+  if (asks && status.isPending) return null;
+  const state = githubLoadState(error, status.data?.configured);
+  const manage = active ? canManageWorkspace(active.workspace.role) : false;
+  return (
+    <div className={cn("flex items-center justify-between gap-3 rounded-xl border border-border px-3.5 py-2.5", className)}>
+      {state === "not_set_up" ? (
+        <>
+          <p className="text-xs text-muted-foreground">GitHub isn't set up on this server.</p>
+          {manage ? (
+            <Link {...at.githubPlugin()} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              Plugins › GitHub
+            </Link>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-destructive">{state === "unreachable" ? "Couldn't reach GitHub. Try again." : failedText}</p>
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+        </>
+      )}
+    </div>
   );
 }

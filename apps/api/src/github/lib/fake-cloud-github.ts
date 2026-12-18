@@ -354,18 +354,47 @@ export class FakeCloudGithub {
         return github(merged.status, merged.body);
       }
       if (method === 'GET' && parts[0] === 'commits' && parts.length === 3 && parts[2] === 'check-runs') {
-        const checks = await this.github.checks(link, repo, parts[1]!);
+        const checks = (await this.github.checks(link, repo, parts[1]!)).filter((check) => check.source !== 'status');
+        const perPage = Number(query.get('per_page') ?? 30) || 30;
+        const page = Number(query.get('page') ?? 1) || 1;
         return github(200, {
           total_count: checks.length,
-          check_runs: checks.map((check) => ({
+          check_runs: checks.slice((page - 1) * perPage, page * perPage).map((check, index) => ({
+            id: check.jobId ? Number(check.jobId) : 9_000 + index,
             name: check.name,
             status: check.status,
             conclusion: check.conclusion,
             html_url: check.url,
             completed_at: check.completedAt ?? null,
             output: { title: check.summary ?? null, summary: null },
+            app: { slug: check.jobId ? 'github-actions' : 'fake-ci' },
           })),
         });
+      }
+      // The combined status (contracts/cloud-services.md, (b) REST): the fake's statuses are its checks seeded as `source: "status"`.
+      if (method === 'GET' && parts[0] === 'commits' && parts.length === 3 && parts[2] === 'status') {
+        const statuses = (await this.github.checks(link, repo, parts[1]!)).filter((check) => check.source === 'status');
+        const perPage = Number(query.get('per_page') ?? 30) || 30;
+        const page = Number(query.get('page') ?? 1) || 1;
+        return github(200, {
+          state: 'pending',
+          total_count: statuses.length,
+          statuses: statuses.slice((page - 1) * perPage, page * perPage).map((check) => ({
+            context: check.name,
+            state: check.status !== 'completed' ? 'pending' : check.conclusion === 'success' ? 'success' : 'failure',
+            target_url: check.url,
+            description: check.summary ?? null,
+            updated_at: check.completedAt ?? null,
+          })),
+        });
+      }
+      // A job's log: the cloud follows GitHub's redirect and answers the log's end as text.
+      if (method === 'GET' && parts[0] === 'actions' && parts[1] === 'jobs' && parts.length === 4 && parts[3] === 'logs' && /^[1-9][0-9]{0,18}$/.test(parts[2]!)) {
+        if ([...query.keys()].length) return this.notAllowlisted();
+        const log = await this.github.jobLog(link, repo, parts[2]!);
+        if (!log) return missing();
+        const answer = github(200, undefined, log.text);
+        return { ...answer, headers: { ...answer.headers, 'content-type': 'text/plain; charset=utf-8', 'otterflo-log-truncated': String(log.truncated) } };
       }
       if (method === 'GET' && parts[0] === 'commits' && parts.length === 2) {
         const sha = await this.github.commitOf(link, repo, parts[1]!);

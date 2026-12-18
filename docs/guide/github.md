@@ -1,0 +1,70 @@
+# GitHub
+
+Connect GitHub once, put your repos in Files, and agents change the code the way a teammate would: on a branch of their own, with a pull request you review.
+
+## Connect GitHub
+
+Open **Plugins › GitHub** and choose **Install on GitHub**. Only owners and admins can. GitHub asks which repos to share with the app: pick some, or all of them. You can share more later from **Share more repos from GitHub**.
+
+On hosted Otterflo, and on a server linked to Otterflo Cloud, this is Otterflo's own app: on GitHub, pushes and pull requests show as **otterflo[bot]**. Commits stay the agent's, for its person, such as "Claude Code for Alex Morgan".
+
+## Add a repo to Files
+
+Each shared repo has **Add to Files** in Plugins › GitHub. Pick where it goes, inside a team folder, such as `/Engineering/projects/acme/app`. Whoever can open that folder can use the repo.
+
+Git owns the files in a repo folder. Otterflo doesn't keep versions of them, and nobody saves files there directly: changes go through a branch. Drop a document on a repo folder and Otterflo asks whether to put it beside the repo or add it to the repo, which goes through a task's branch.
+
+## How agents work on a branch
+
+- **One branch per conversation.** Each task or chat gets its own branch in a repo the first time it changes that repo: `otterflo/DEV-12-fix-the-login-page` for a task, `otterflo/chat-4f0e1a2b-…` for a chat. Reading code, searching and answering make no branch. A task's later runs keep working on the same branch.
+- **A checkout of its own.** Every agent, Otterflo's own agent included, works in a checkout of the repo in its sandbox. A run on your Mac works in a worktree of your own clone and leaves your checkout as you left it.
+- **No GitHub token in the sandbox.** Fetches and pushes go through Otterflo, which adds the credentials on the way out.
+
+## The push rule
+
+- An agent pushes its conversation's own branch **without asking**. You review the work at the pull request.
+- **Rewriting the branch asks first:** a force push waits for your OK.
+- Nothing ever pushes to the default branch, a tag or anyone else's branch.
+
+To make pushes ask, or turn them off, change **Push to GitHub** in Settings › Agent rules. See [What agents do on their own](agent-rules.md).
+
+## Pull requests
+
+- **A task** opens its pull request when a run ends, for each repo it pushed to. When the run failed or was stopped, the work it left is pushed and the pull request opens as a draft.
+- **A chat** opens one when you press **Open pull request** on its branch strip, or when the agent asks to.
+- **The Code card** on a task, and the branch strip under a chat, show the branch, how far ahead it is, its pull request and its checks.
+- **Merged** moves the task to Done.
+
+## Watching and "Fix the failing check"
+
+Otterflo watches every pull request it opened. These wake the same task or chat, which fixes what they say and pushes:
+
+- A check that failed: GitHub's checks and commit statuses alike. A canceled check doesn't count.
+- A review or review comment from someone else.
+- A conflict with the base branch.
+
+When a failing check is a GitHub Actions job, the agent sees the end of its log, so it starts from the real error.
+
+On a task, **Fix the failing check** under a failed check does the same on demand: a new run on the same branch, told which check failed.
+
+Watching stops when the pull request is merged or closed, after 10 wakes in a row with no new commits, or when you switch **Watching** off on the Code card or branch strip.
+
+## Merging
+
+An agent never merges on its own. When the work is ready, it asks with a card: **Merge #482 …?** Press **Merge**, or **Not now**. GitHub's branch protection still applies: required checks and reviews must pass first.
+
+## When repos are missing
+
+A run that would have had repos but got none says why in the run, with a link to Plugins › GitHub:
+
+- GitHub isn't set up on this server.
+- GitHub isn't connected to this workspace.
+- The app is suspended on GitHub.
+- A repo isn't shared with the app any more.
+- The server's git proxy has no public address, so a run on your own server can't reach it.
+
+A repo removed from the app's repositories on GitHub stays in Files, marked as not shared, until it is shared again.
+
+## Self-hosting
+
+A self-hosted server either links to Otterflo Cloud with GitHub on, or registers a GitHub App of its own. See [GitHub for self-hosted servers](../self-hosting/github.md).

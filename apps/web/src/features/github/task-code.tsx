@@ -21,9 +21,9 @@ import { useAnswerApproval } from "@/features/tasks/queries";
 import { firstName, timeAgo } from "@/features/tasks/format";
 import type { RunApproval, RunView } from "@/features/tasks/run-events";
 import type { ApprovalDecision, Run } from "@/features/tasks/types";
-import { isNotBuilt, isUnavailable, taskBranchesQuery, useFixCheck, useWatchTaskBranch } from "./api";
-import { checkFailed, checkPassed, fixClaim, pathParts, plural, pushedLine, pushQuestion, readGitPush, summarizeChecks } from "./format";
-import { BranchChip, ExternalMark, GithubTile, PullChip, WatchToggle } from "./github-bits";
+import { taskBranchesQuery, useFixCheck, useWatchTaskBranch } from "./api";
+import { checkFailed, checkPassed, fixClaim, pathParts, plural, pullPlaceholder, pushedLine, pushQuestion, readGitPush, summarizeChecks } from "./format";
+import { BranchChip, ExternalMark, GithubLoadError, GithubTile, PullChip, WatchToggle } from "./github-bits";
 import { GitPushBody, isGitPush } from "./push-body";
 import type { Check, GitPushInput, TaskBranch } from "./types";
 
@@ -118,15 +118,8 @@ export function TaskCodeCard({
   const watch = useWatchTaskBranch(workspaceId, taskId);
   if (branches.isPending) return null;
   if (branches.isError) {
-    if (isUnavailable(branches.error) || isNotBuilt(branches.error)) return null;
-    return (
-      <div className="flex max-w-[640px] items-center justify-between gap-3 rounded-xl border border-border px-3.5 py-2.5">
-        <p className="text-xs text-destructive">The task's branch didn't load.</p>
-        <Button variant="outline" size="sm" onClick={() => void branches.refetch()}>
-          Try again
-        </Button>
-      </div>
-    );
+    // GitHub not set up here, out of reach, or another failure: each says so (contracts/github.md, "Errors").
+    return <GithubLoadError error={branches.error} failedText="The task's branch didn't load." onRetry={() => void branches.refetch()} className="max-w-[640px]" />;
   }
   if (branches.data.length === 0) return null;
   const onWatch = (mountId: string, on: boolean) =>
@@ -209,7 +202,7 @@ function BranchRows({ branch, waiting, now, watching }: { branch: TaskBranch; wa
           <span className="flex h-6 items-center gap-1.5 rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground">
             <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className="size-3.5" />
             {/* Pushes are Allowed unless a rule says Ask ("The push rule"): then the card waits for an OK. */}
-            {waiting ? "Opens when you OK the push" : "Opens when the run ends"}
+            {pullPlaceholder(branch, Boolean(waiting))}
           </span>
         )}
       </Row>

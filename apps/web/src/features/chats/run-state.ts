@@ -20,6 +20,7 @@ import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
 import { runMessageBlock, type DeliveryStates, type RunMessageBlock } from "./run-messages";
 import type { DoneAction } from "@/features/runs/done-actions";
+import type { RunNotice } from "@/features/runs/run-notice";
 import { stepKind } from "@otterflo/agent-registry/step-names";
 import type { RoutedModel } from "@/lib/effort";
 
@@ -144,6 +145,8 @@ export interface RunState {
   swarm?: SwarmLive;
   /** The messages people sent while it worked, by id, as its events said (`message.*`). */
   deliveries?: DeliveryStates;
+  /** Why it got no repo checkouts, as its last `run.notice` said: shown before its work. */
+  notice?: RunNotice | null;
 }
 
 export function emptyRunState(runId: string): RunState {
@@ -635,6 +638,11 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       if (block && !state.blocks.some((known) => known.key === block.key)) next.blocks = [...state.blocks, block];
       return next;
     }
+
+    case "run.notice":
+      // One line per run: the last notice says it.
+      next.notice = event.notice;
+      return next;
 
     case "model.routed": {
       const key = `routed-${event.seq}`;
