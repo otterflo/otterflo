@@ -1,8 +1,12 @@
+import { useQuery } from "@tanstack/react-query";
 import { FileTab } from "@otterflo/ui/components/file-tabs";
+import { parseChangesTab } from "@/features/files/page-tabs";
+import { repoName } from "../format";
+import { runChangesQuery } from "./api";
 
-/** A `changes:` tab in the editor's tab bar (features/files/page-tabs.ts), as a repo file's is. */
-// stream D fills this in (specs/git-changes.md)
+/** A `changes:` tab in the editor's tab bar (features/files/page-tabs.ts): "Changes · api", once the run's repos are read. */
 export function ChangesFileTab({
+  id,
   active,
   preview = false,
   onKeep,
@@ -18,5 +22,9 @@ export function ChangesFileTab({
   onSelect: () => void;
   onClose: () => void;
 }) {
-  return <FileTab active={active} preview={preview} onDoubleClick={onKeep} label="Changes" onSelect={onSelect} onClose={onClose} closeLabel="Close Changes" />;
+  const parsed = parseChangesTab(id);
+  const run = useQuery({ ...runChangesQuery(parsed?.runId ?? ""), enabled: Boolean(parsed) });
+  const repo = run.data?.turns.find((turn) => turn.turn === parsed?.turn)?.repos.find((each) => each.mountId === parsed?.mountId)?.repo;
+  const label = repo ? `Changes · ${repoName(repo)}` : "Changes";
+  return <FileTab active={active} preview={preview} onDoubleClick={onKeep} label={label} onSelect={onSelect} onClose={onClose} closeLabel={`Close ${label}`} />;
 }

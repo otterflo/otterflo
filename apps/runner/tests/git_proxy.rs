@@ -10,7 +10,7 @@ use otterflo_runner::api::{
     Api, ApiError, ExpiredApproval, GitUpstream, PushAnswer, RemoteGitRun, StorageToken,
 };
 use otterflo_runner::git_proxy::{GitProxy, GitProxyOptions};
-use otterflo_runner::git_worktree::{self, CHECK_OUT, Checkout, FINISH};
+use otterflo_runner::git_worktree::{self, CHECK_OUT, COMMIT, Checkout, PUSH};
 use otterflo_runner::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent};
 use otterflo_runner::protocol::{Decision, RunContext};
 use otterflo_runner::rules::LiveRules;
@@ -65,6 +65,21 @@ async fn sh(dir: &Path, script: &str, args: &[&str]) -> (i32, String, String) {
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).trim().to_string(),
         String::from_utf8_lossy(&out.stderr).trim().to_string(),
+    )
+}
+
+/// The run's end as the scripts run it: the commit phase, then the push phase (the turn's changes
+/// go between them), with the same arguments; what both said.
+async fn commit_and_push(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    let (code, said, err) = sh(dir, COMMIT, args).await;
+    if code != 0 {
+        return (code, said, err);
+    }
+    let (code, out, more) = sh(dir, PUSH, args).await;
+    (
+        code,
+        format!("{said}\n{out}").trim().to_string(),
+        format!("{err}\n{more}").trim().to_string(),
     )
 }
 
@@ -346,9 +361,8 @@ impl Setup {
 
     async fn finish(&self) -> (i32, String, String) {
         let dir = self.repo();
-        sh(
+        commit_and_push(
             &self.workdir,
-            FINISH,
             &[
                 dir.to_str().unwrap(),
                 BRANCH,
@@ -361,13 +375,13 @@ impl Setup {
         .await
     }
 
-    /// The run's end as the runner has it (`git_worktree::finish`): `FINISH` in the sandbox, and
+    /// The run's end as the runner has it (`git_worktree::finish`): `COMMIT` and `PUSH` in the sandbox, and
     /// the API told of a branch the run made.
     async fn end_of_run(&self) -> Vec<String> {
         self.end_of_run_refusing(None).await
     }
 
-    /// `end_of_run`, with `FINISH` told why it doesn't push (a stopped run's under Ask).
+    /// `end_of_run`, with `PUSH` told why it doesn't push (a stopped run's under Ask).
     async fn end_of_run_refusing(&self, refuse: Option<&str>) -> Vec<String> {
         git_worktree::register(&self.run, vec![self.checkout.clone()]);
         let notes = git_worktree::finish(
@@ -1300,9 +1314,8 @@ async fn takes_a_servers_runs_token_through_the_api_and_holds_its_pushes_for_the
     *api.held_answer.lock().unwrap() = answer(Decision::AlwaysAllow, None);
     std::fs::write(repo.join("README.md"), "# App, fixed\n").unwrap();
     let finish = |dir: PathBuf| async move {
-        sh(
+        commit_and_push(
             &dir.clone(),
-            FINISH,
             &[
                 dir.to_str().unwrap(),
                 BRANCH,

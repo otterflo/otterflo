@@ -523,6 +523,13 @@ export class RunEventsView {
         if (path && !canOpenPath(path, this.reader)) return { ...event, data: { tool: data.tool, hidden: true } };
         return event;
       }
+      case 'git.changes': {
+        // What a turn changed in a repo (contracts/git-changes.md, "Events"): its place is the
+        // repo's folder, all or nothing; a reader who can't open it gets the turn's number alone.
+        const path = typeof data.path === 'string' ? data.path : '';
+        if (!path || !canOpenPath(path, this.reader)) return { ...event, data: { turn: data.turn, hidden: true } };
+        return event;
+      }
       case 'view.roots': {
         // What the run's workspace view touched counts as used from here on, as a step that
         // touched those folders (contracts/chat-sharing.md, "The workspace view"). Never sent.

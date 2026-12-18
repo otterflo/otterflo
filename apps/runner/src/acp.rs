@@ -1966,10 +1966,14 @@ async fn prompts(
                 &run.model.id,
                 &run.model.provider,
             );
-            let text = std::iter::once(run.instruction.clone())
-                .chain(notes)
-                .collect::<Vec<_>>()
-                .join("\n\n");
+            // What happened to its checkouts first: drops applied, a branch that moved on GitHub.
+            let text = std::iter::once(crate::git_changes::instruction_with_notes(
+                &run.instruction,
+                &run.run_id,
+            ))
+            .chain(notes)
+            .collect::<Vec<_>>()
+            .join("\n\n");
             (images, text)
         }
     };

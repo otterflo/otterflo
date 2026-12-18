@@ -79,6 +79,9 @@ export const RUN_EVENT_TYPES = [
   'message.queued',
   'message.delivered',
   'message.removed',
+  // The API's own, when a turn's changes in one repo were saved (contracts/git-changes.md, "Events"):
+  // `{ turn, mountId, repo, path, branch, baseBranch, stats, files, moreFiles }`, for the run view's summary.
+  'git.changes',
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 

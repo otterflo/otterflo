@@ -53,11 +53,24 @@ const TONE: Record<TokenKind, string | undefined> = {
   plain: undefined,
 };
 
-export function highlight(line: string): ReactNode {
+// Diffs (contracts/git-changes.md, boards G1 to G3): keywords in violet, strings and numbers in
+// brown, calls and names in ink, comments muted, so the green and red rows stay the loudest color.
+const DIFF_TONE: Record<TokenKind, string | undefined> = {
+  keyword: "text-[#6D35C9] dark:text-[#b69cf0]",
+  string: "text-[#9A5B13] dark:text-[#e0b27a]",
+  number: "text-[#9A5B13] dark:text-[#e0b27a]",
+  call: undefined,
+  comment: "text-muted-foreground",
+  plain: undefined,
+};
+
+/** A line as colored spans: a repo's file at a branch (`code`), or a diff's line (`diff`). */
+export function highlight(line: string, palette: "code" | "diff" = "code"): ReactNode {
   if (!line) return " ";
+  const tones = palette === "diff" ? DIFF_TONE : TONE;
   return tokenize(line).map((token, index) =>
-    TONE[token.kind] ? (
-      <span key={index} className={TONE[token.kind]}>
+    tones[token.kind] ? (
+      <span key={index} className={tones[token.kind]}>
         {token.text}
       </span>
     ) : (

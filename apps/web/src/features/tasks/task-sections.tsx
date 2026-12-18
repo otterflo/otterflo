@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { cn } from "@otterflo/ui/lib/utils";
 import { Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { agentDisplayName } from "@/lib/agents";
@@ -127,6 +128,47 @@ function WritesTo({ path, onOpen }: { path: string; onOpen: () => void }) {
         </span>
         <span className="shrink-0 text-xs font-medium text-link">Open</span>
       </button>
+    </div>
+  );
+}
+
+// --- the task page's tabs (contracts/git-changes.md, G2) -------------------------------------------
+
+export type TaskPageTab = "overview" | "code" | "activity";
+
+/**
+ * Overview / Code / Activity under a task's title (board G2): Code counts the branch's files. A
+ * 2px blue line under the open tab; every label keeps its weight.
+ */
+export function TaskPageTabs({ value, onChange, codeCount }: { value: TaskPageTab; onChange: (tab: TaskPageTab) => void; codeCount: number | null }) {
+  const tabs: Array<{ value: TaskPageTab; label: string }> = [
+    { value: "overview", label: "Overview" },
+    { value: "code", label: "Code" },
+    { value: "activity", label: "Activity" },
+  ];
+  return (
+    <div role="tablist" aria-label="Task" className="flex h-9 shrink-0 items-end gap-5 border-b border-border px-6">
+      {tabs.map((tab) => {
+        const selected = tab.value === value;
+        return (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onChange(tab.value)}
+            className={cn(
+              "flex h-9 items-center gap-1.5 border-b-2 text-sm font-medium outline-none",
+              selected ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground focus-visible:text-foreground",
+            )}
+          >
+            {tab.label}
+            {tab.value === "code" && codeCount !== null ? (
+              <span className="flex h-[18px] items-center rounded-[9px] bg-accent px-1.5 text-[12px] leading-4 font-medium text-muted-foreground">{codeCount.toLocaleString("en-US")}</span>
+            ) : null}
+          </button>
+        );
+      })}
     </div>
   );
 }

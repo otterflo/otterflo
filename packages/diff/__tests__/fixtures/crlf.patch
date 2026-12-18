@@ -1,0 +1,8 @@
+diff --git a/crlf.txt b/crlf.txt
+index 4e349b5..24fe5dc 100644
+--- a/crlf.txt
++++ b/crlf.txt
+@@ -1,2 +1,2 @@
+ one
+-two
++TWO

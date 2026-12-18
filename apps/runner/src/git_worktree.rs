@@ -232,7 +232,7 @@ pub fn moved_message(from: &str) -> String {
     format!("WIP: moved from {from}")
 }
 
-/// What one checkout's save said: `FINISH`'s lines, then the commit it is at.
+/// What one checkout's save said: `COMMIT`'s and `PUSH`'s lines, then the commit it is at.
 pub fn moved_outcome(
     checkout: &Checkout,
     out: &str,
@@ -295,16 +295,40 @@ pub async fn save_moved(
         .unwrap_or_default();
     let message = moved_message(from);
     let mut report = MovedReport::default();
+    let options = || ExecOptions {
+        cwd: Some("/".into()),
+        timeout: Some(PUSH_TIMEOUT),
+        ..Default::default()
+    };
+    // The WIP commit is the turn's end commit: its changes are sent before anything is pushed
+    // (contracts/git-changes.md, "At the turn's end").
+    let mut committed = Vec::new();
     for checkout in &checkouts {
         let dir = dir_of(workdir, checkout);
-        let args = finish_args(checkout, dir.clone(), &message, &generated, None);
-        let options = || ExecOptions {
-            cwd: Some("/".into()),
-            timeout: Some(PUSH_TIMEOUT),
-            ..Default::default()
-        };
+        let args = finish_args(COMMIT, checkout, dir, &message, &generated, None);
+        match sandbox.exec(&args, options()).await {
+            Ok(out) => {
+                let out = out.stdout_text();
+                tell_made(run_id, checkout, &out).await;
+                committed.push(Some(out));
+            }
+            Err(error) => {
+                report.unpushed.push(MovedUnpushed {
+                    mount_id: checkout.mount_id.clone(),
+                    branch: checkout.branch.clone(),
+                    reason: error.message,
+                });
+                committed.push(None);
+            }
+        }
+    }
+    crate::git_changes::end_of_run(run_id).await;
+    for (checkout, committed) in checkouts.iter().zip(committed) {
+        let Some(said) = committed else { continue };
+        let dir = dir_of(workdir, checkout);
+        let args = finish_args(PUSH, checkout, dir.clone(), &message, &generated, None);
         let out = match sandbox.exec(&args, options()).await {
-            Ok(out) => out.stdout_text(),
+            Ok(out) => format!("{said}{}", out.stdout_text()),
             Err(error) => {
                 report.unpushed.push(MovedUnpushed {
                     mount_id: checkout.mount_id.clone(),
@@ -322,7 +346,6 @@ pub async fn save_moved(
             .await
             .ok()
             .map(|out| out.stdout_text().trim().to_string());
-        tell_made(run_id, checkout, &out).await;
         let (pushed, unpushed) = moved_outcome(checkout, &out, head.as_deref());
         report.pushed.extend(pushed);
         report.unpushed.extend(unpushed);
@@ -436,6 +459,11 @@ pub fn settings_path(checkout: &Checkout) -> String {
     format!("{SETTINGS_DIR}/{name}.config")
 }
 
+/// Where a checkout is in the sandbox: its path below the run's workdir.
+pub fn checkout_dir(workdir: &str, checkout: &Checkout) -> String {
+    dir_of(workdir, checkout)
+}
+
 fn dir_of(workdir: &str, checkout: &Checkout) -> String {
     let workdir = workdir.trim_end_matches('/');
     if checkout.relative.is_empty() {
@@ -490,16 +518,16 @@ else
 fi
 "#;
 
-/// At the end of a run (finished, failed or stopped): a checkout without the conversation's branch gets it
-/// (`git switch -c`, keeping the changes) when it has changes or commits off the base, and is
-/// left alone when it has neither. Then it commits what was left uncommitted, as the author in the
-/// settings file, and pushes the branch through the proxy when it is ahead of what GitHub has.
-/// Files the runner wrote (`$5`) never go into the commit. With the branch not made before the
-/// run (`$6` 0), it ends saying "branch has work" when the branch is there with commits off the
-/// base: the run made it. With a reason (`$7`), a branch ahead of GitHub isn't pushed, and the
-/// push fails with it: a stopped run's under Ask (`STOPPED_BEFORE_ANSWER`).
-pub const FINISH: &str = r#"set -u
-dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"; refuse="${7:-}"
+/// The end-of-turn commit (contracts/git-changes.md, "At the turn's end", step 1): a checkout
+/// without the conversation's branch gets it (`git switch -c`, keeping the changes) when it has
+/// changes or commits off the base, and is left alone when it has neither ("nothing to push").
+/// Then it commits what was left uncommitted, as the author in the settings file. Files the
+/// runner wrote (`$5`) never go into the commit. With the branch not made before the run (`$6`
+/// 0), it ends saying "branch has work" when the branch is there with commits off the base: the
+/// run made it. Nothing is pushed here: the turn's changes are sent first, then `PUSH` runs. It
+/// takes `PUSH`'s arguments.
+pub const COMMIT: &str = r#"set -u
+dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"
 cd "$dir" 2>/dev/null || exit 0
 [ -e .git ] || exit 0
 for name in $generated; do
@@ -524,6 +552,25 @@ fi
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
   git add -A && git commit -q -m "$message" && echo "committed"
 fi
+if [ "$made" = 0 ]; then
+  work=$(git rev-list --count "refs/remotes/origin/$base..refs/heads/$branch" 2>/dev/null || echo 0)
+  if [ "$work" -gt 0 ]; then echo "branch has work"; fi
+fi
+"#;
+
+/// The push phase, after `COMMIT` and the turn's changes: pushes the branch through the proxy
+/// when it is ahead of what GitHub has. A branch left with no commits ahead of its base (every
+/// turn of it dropped) isn't pushed, so no empty branch appears on GitHub. With a reason (`$7`),
+/// a branch ahead of GitHub isn't pushed, and the push fails with it: a stopped run's under Ask
+/// (`STOPPED_BEFORE_ANSWER`).
+pub const PUSH: &str = r#"set -u
+dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"; refuse="${7:-}"
+cd "$dir" 2>/dev/null || exit 0
+[ -e .git ] || exit 0
+if ! git show-ref -q --verify "refs/heads/$branch"; then
+  echo "nothing to push"
+  exit 0
+fi
 if git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null; then
   ahead=$(git rev-list --count "refs/remotes/origin/$branch..HEAD" 2>/dev/null || echo 0)
 else
@@ -540,9 +587,27 @@ if [ "$ahead" -gt 0 ]; then
 else
   echo "nothing to push"
 fi
-if [ "$made" = 0 ]; then
-  work=$(git rev-list --count "refs/remotes/origin/$base..refs/heads/$branch" 2>/dev/null || echo 0)
-  if [ "$work" -gt 0 ]; then echo "branch has work"; fi
+"#;
+
+/// At a run's start, after the drops (contracts/git-changes.md, "Kept checkouts catch up"): a kept
+/// checkout whose branch moved on GitHub since its last run (Undo this turn's revert, Update
+/// branch) is fast-forwarded when it has nothing GitHub doesn't and nothing uncommitted
+/// (`caught-up <n>`); otherwise it is left as it is (`diverged`), and the push can't overwrite
+/// GitHub anyway. A checkout on GitHub's tip says nothing.
+pub const CATCH_UP: &str = r#"set -u
+dir="$1"; branch="$2"; generated="$3"
+cd "$dir" 2>/dev/null || exit 0
+[ -e .git ] || exit 0
+[ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || exit 0
+git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null || exit 0
+behind=$(git rev-list --count "HEAD..refs/remotes/origin/$branch" 2>/dev/null || echo 0)
+[ "$behind" -gt 0 ] || exit 0
+ahead=$(git rev-list --count "refs/remotes/origin/$branch..HEAD" 2>/dev/null || echo 1)
+ex=""; for name in $generated; do ex="$ex :(top,exclude)$name"; done
+if [ "$ahead" -eq 0 ] && [ -z "$(git status --porcelain -- ":/" $ex)" ] && git merge -q --ff-only "refs/remotes/origin/$branch" >/dev/null 2>&1; then
+  echo "caught-up $behind"
+else
+  echo "diverged"
 fi
 "#;
 
@@ -568,18 +633,19 @@ work=$(git rev-list --count "refs/remotes/origin/$base..refs/heads/$branch" 2>/d
 if [ -n "$changed" ] || [ "$work" -gt 0 ]; then echo "branch has work"; fi
 "#;
 
-/// The line `FINISH` and `BRANCH` end with when the run made the branch.
+/// The line `COMMIT` and `BRANCH` end with when the run made the branch.
 const HAS_WORK: &str = "branch has work";
 
-/// `FINISH`'s arguments for a checkout; `refuse`: why its branch isn't pushed.
+/// `COMMIT`'s and `PUSH`'s arguments for a checkout; `refuse`: why its branch isn't pushed.
 fn finish_args(
+    script: &str,
     checkout: &Checkout,
     dir: String,
     message: &str,
     generated: &[String],
     refuse: Option<&str>,
 ) -> Vec<String> {
-    let mut args = command(&["sh", "-c", FINISH, "finish"]);
+    let mut args = command(&["sh", "-c", script, "finish"]);
     args.extend([
         dir,
         checkout.branch.clone(),
@@ -859,26 +925,52 @@ pub async fn finish(
     let generated: Vec<String> = snapshot
         .map(|snapshot| snapshot.generated.keys().cloned().collect())
         .unwrap_or_default();
+    let options = || ExecOptions {
+        cwd: Some("/".into()),
+        timeout: Some(PUSH_TIMEOUT),
+        ..Default::default()
+    };
     let mut notes = Vec::new();
+    // The commit phase, then the turn's changes, then the push phase (contracts/git-changes.md,
+    // "At the turn's end"): G1 shows the changes while a push card waits.
+    let mut committed = Vec::new();
     for checkout in &checkouts {
         let args = finish_args(
+            COMMIT,
             checkout,
             dir_of(workdir, checkout),
             &checkout.commit_message,
             &generated,
             refuse,
         );
-        let done = sandbox
-            .exec(
-                &args,
-                ExecOptions {
-                    cwd: Some("/".into()),
-                    timeout: Some(PUSH_TIMEOUT),
-                    ..Default::default()
-                },
-            )
-            .await;
-        let out = match done {
+        match sandbox.exec(&args, options()).await {
+            Ok(out) => {
+                tell_made(run_id, checkout, &out.stdout_text()).await;
+                committed.push(true);
+            }
+            Err(error) => {
+                notes.push(format!(
+                    "{}'s branch was not pushed: {}",
+                    checkout.repo, error.message
+                ));
+                committed.push(false);
+            }
+        }
+    }
+    crate::git_changes::end_of_run(run_id).await;
+    for (checkout, committed) in checkouts.iter().zip(committed) {
+        if !committed {
+            continue;
+        }
+        let args = finish_args(
+            PUSH,
+            checkout,
+            dir_of(workdir, checkout),
+            &checkout.commit_message,
+            &generated,
+            refuse,
+        );
+        let out = match sandbox.exec(&args, options()).await {
             Ok(out) => out.stdout_text(),
             Err(error) => {
                 notes.push(format!(
@@ -888,7 +980,6 @@ pub async fn finish(
                 continue;
             }
         };
-        tell_made(run_id, checkout, &out).await;
         for line in out.lines() {
             if let Some(reason) = line.strip_prefix("push failed") {
                 let reason = reason.trim().trim_start_matches('(').trim_end_matches(')');
@@ -907,6 +998,95 @@ pub async fn finish(
         }
     }
     notes
+}
+
+/// The end-of-turn commit of a turn that isn't the run's last (contracts/git-changes.md, "At the
+/// turn's end", step 1): a lead's turn that parks, or one `turn-ended` answers with the next
+/// prompt. The commit stays local: nothing is pushed until the run's end.
+pub async fn commit_turn(
+    sandbox: &dyn Sandbox,
+    run_id: &str,
+    workdir: &str,
+    checkouts: &[Checkout],
+    generated: &[String],
+) {
+    for checkout in checkouts {
+        let args = finish_args(
+            COMMIT,
+            checkout,
+            dir_of(workdir, checkout),
+            &checkout.commit_message,
+            generated,
+            None,
+        );
+        let options = ExecOptions {
+            cwd: Some("/".into()),
+            timeout: Some(PUSH_TIMEOUT),
+            ..Default::default()
+        };
+        match sandbox.exec(&args, options).await {
+            Ok(out) => tell_made(run_id, checkout, &out.stdout_text()).await,
+            Err(error) => tracing::warn!(
+                "Run {run_id}: the turn's work in {} wasn't committed: {}",
+                checkout.repo,
+                error.message
+            ),
+        }
+    }
+}
+
+/// At a run's start, after the drops: each kept checkout whose branch moved on GitHub since its
+/// last run catches up when it can (`CATCH_UP`). Returns what the agent is told.
+pub async fn catch_up(
+    sandbox: &dyn Sandbox,
+    run_id: &str,
+    workdir: &str,
+    generated: &[String],
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    for checkout in of_run(run_id) {
+        let mut args = command(&["sh", "-c", CATCH_UP, "catch-up"]);
+        args.extend([
+            dir_of(workdir, &checkout),
+            checkout.branch.clone(),
+            if checkout.relative.is_empty() {
+                generated.join(" ")
+            } else {
+                String::new()
+            },
+        ]);
+        let options = ExecOptions {
+            cwd: Some("/".into()),
+            timeout: Some(Duration::from_secs(60)),
+            ..Default::default()
+        };
+        let Ok(done) = sandbox.exec(&args, options).await else {
+            continue;
+        };
+        notes.extend(catch_up_note(&checkout.repo, &done.stdout_text()));
+    }
+    notes
+}
+
+/// What the agent is told of a branch `CATCH_UP` found moved.
+pub fn catch_up_note(repo: &str, out: &str) -> Option<String> {
+    let line = out.lines().next()?.trim();
+    if let Some(count) = line.strip_prefix("caught-up ") {
+        let count: u64 = count.trim().parse().unwrap_or(1);
+        let commits = if count == 1 {
+            "1 new commit".to_string()
+        } else {
+            format!("{count} new commits")
+        };
+        return Some(format!(
+            "{repo}'s branch moved on GitHub since your last run ({commits}); your checkout has them."
+        ));
+    }
+    (line == "diverged").then(|| {
+        format!(
+            "{repo}'s branch moved on GitHub since your last run. Run `git pull --rebase` before you push."
+        )
+    })
 }
 
 /// Whether a run's end commits and pushes its leftover work in its checkouts (contracts/github.md,

@@ -72,6 +72,13 @@ pub enum Op {
     Tree,
     File,
     Compare,
+    /// contracts/git-changes.md, "Mirror reads added": a diff with the turn report's caps.
+    Diff,
+    /// `base..head`'s commits, newest first.
+    Log,
+    /// Whether `head` merges into `base` cleanly.
+    #[serde(rename = "merge_check")]
+    MergeCheck,
 }
 
 #[derive(Clone, Deserialize)]
@@ -105,7 +112,26 @@ pub struct Request {
     pub base: Option<String>,
     #[serde(default)]
     pub heads: Option<Vec<String>>,
+    /// `diff`, `log` and `merge_check`: what `base` is compared with.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// `diff`: from the merge base of `base` and `head` (true, the default) or from `base`.
+    #[serde(default)]
+    pub three_dot: Option<bool>,
+    /// `diff`: files listed, at most `MAX_DIFF_FILES`.
+    #[serde(default)]
+    pub max_files: Option<usize>,
+    /// `log`: commits listed, 1 to `MAX_LOG`.
+    #[serde(default)]
+    pub max: Option<usize>,
 }
+
+/// Files a `diff` read lists.
+pub const MAX_DIFF_FILES: usize = 1000;
+/// Commits a `log` read lists.
+pub const MAX_LOG: usize = 250;
+/// Paths a `merge_check` read names.
+pub const MAX_CONFLICTS: usize = 50;
 
 /// Why a read wasn't answered from the mirror.
 #[derive(Debug, PartialEq, Eq)]
@@ -330,6 +356,9 @@ impl Reader {
             Op::Tree => self.tree(&mirror, request, &default_tip).await?,
             Op::File => self.file(&mirror, request, &default_tip).await?,
             Op::Compare => self.compare(&mirror, request).await?,
+            Op::Diff => self.diff(&mirror, request).await?,
+            Op::Log => self.log(&mirror, request).await?,
+            Op::MergeCheck => self.merge_check(&mirror, request).await?,
         };
         Ok((result, fetched_at(&mirror)))
     }
@@ -751,6 +780,167 @@ impl Reader {
     }
 }
 
+impl Reader {
+    /// `base` and `head` of a `diff`, `log` or `merge_check`, resolved to commits.
+    async fn base_and_head(
+        &self,
+        mirror: &Path,
+        request: &Request,
+    ) -> Result<(String, String), ReadError> {
+        let base = request.base.as_deref().unwrap_or(&request.default_branch);
+        let Some(head) = request.head.as_deref() else {
+            return Err(ReadError::Invalid("Name the head to compare.".into()));
+        };
+        let base = self.resolve(mirror, &request.repo, base).await?;
+        let head = self.resolve(mirror, &request.repo, head).await?;
+        Ok((base, head))
+    }
+
+    /// contracts/git-changes.md, "Mirror reads added": `base...head` (from their merge base) or
+    /// `base..head`, with the turn report's caps, or one file whole (`path`).
+    async fn diff(&self, mirror: &Path, request: &Request) -> Result<Value, ReadError> {
+        let (base, head) = self.base_and_head(mirror, request).await?;
+        let merge_base = self
+            .run(mirror, &["merge-base", "--end-of-options", &base, &head])
+            .await?;
+        let merge_base = merge_base
+            .ok()
+            .then(|| merge_base.text())
+            .filter(|sha| is_sha(sha));
+        let from = if request.three_dot.unwrap_or(true) {
+            merge_base
+                .clone()
+                .ok_or_else(|| ReadError::NotFound("The two have no commit in common.".into()))?
+        } else {
+            base.clone()
+        };
+        let path = match request.path.as_deref() {
+            Some(path) => Some(
+                valid_path(path)
+                    .filter(|path| !path.is_empty())
+                    .ok_or_else(|| ReadError::Invalid("That isn't a path in the repo.".into()))?,
+            ),
+            None => None,
+        };
+        let options = crate::git_changes::DiffOptions {
+            max_files: request
+                .max_files
+                .unwrap_or(MAX_DIFF_FILES)
+                .clamp(1, MAX_DIFF_FILES),
+            caps: path.is_none(),
+            path,
+            attr_source: Some(head.clone()),
+        };
+        let shell = crate::git_changes::HostShell {
+            home: self.home().to_path_buf(),
+        };
+        let set = crate::git_changes::diff_set(
+            &shell,
+            &mirror.display().to_string(),
+            &from,
+            &head,
+            &options,
+        )
+        .await
+        .map_err(ReadError::Failed)?;
+        Ok(json!({
+            "baseSha": base,
+            "headSha": head,
+            "mergeBase": merge_base,
+            "files": set.files,
+            "moreFiles": set.more_files,
+            "additions": set.additions,
+            "deletions": set.deletions,
+        }))
+    }
+
+    /// `base..head`'s commits, newest first, at most `max`, and how many there are.
+    async fn log(&self, mirror: &Path, request: &Request) -> Result<Value, ReadError> {
+        let (base, head) = self.base_and_head(mirror, request).await?;
+        let max = request.max.unwrap_or(MAX_LOG).clamp(1, MAX_LOG).to_string();
+        let range = format!("{base}..{head}");
+        let total = self
+            .run(mirror, &["rev-list", "--count", &range, "--"])
+            .await?;
+        let total: u64 = total.text().parse().unwrap_or(0);
+        let out = self
+            .run(
+                mirror,
+                &[
+                    "log",
+                    "-z",
+                    "-n",
+                    &max,
+                    "--format=%H%x1f%s%x1f%an%x1f%aI%x1f%P",
+                    &range,
+                    "--",
+                ],
+            )
+            .await?;
+        if !out.ok() {
+            return Err(ReadError::Failed(out.stderr));
+        }
+        let commits: Vec<Value> = out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|record| !record.is_empty())
+            .filter_map(|record| {
+                let text = String::from_utf8_lossy(record).into_owned();
+                let parts: Vec<&str> = text.trim_start_matches('\n').split('\x1f').collect();
+                let [sha, subject, author, date, parents] = parts[..] else {
+                    return None;
+                };
+                Some(json!({
+                    "sha": sha,
+                    "subject": subject,
+                    "author": author,
+                    "date": date,
+                    "parents": parents.split_whitespace().collect::<Vec<_>>(),
+                }))
+            })
+            .collect();
+        Ok(json!({ "commits": commits, "total": total }))
+    }
+
+    /// Whether `head` merges into `base` without conflicts, and the first paths that conflict
+    /// (`git merge-tree --write-tree`, which writes nothing a ref points at).
+    async fn merge_check(&self, mirror: &Path, request: &Request) -> Result<Value, ReadError> {
+        let (base, head) = self.base_and_head(mirror, request).await?;
+        let out = self
+            .run(
+                mirror,
+                &[
+                    "merge-tree",
+                    "--write-tree",
+                    "--name-only",
+                    "--no-messages",
+                    "-z",
+                    &base,
+                    &head,
+                ],
+            )
+            .await?;
+        match out.status {
+            0 => Ok(json!({ "clean": true, "conflicts": [], "more": 0 })),
+            1 => {
+                // <tree>\0<path>\0…
+                let mut names: Vec<String> = out
+                    .stdout
+                    .split(|b| *b == 0)
+                    .skip(1)
+                    .filter(|name| !name.is_empty())
+                    .map(|name| String::from_utf8_lossy(name).into_owned())
+                    .collect();
+                names.dedup();
+                let more = names.len().saturating_sub(MAX_CONFLICTS);
+                names.truncate(MAX_CONFLICTS);
+                Ok(json!({ "clean": false, "conflicts": names, "more": more }))
+            }
+            _ => Err(ReadError::Failed(out.stderr)),
+        }
+    }
+}
+
 /// When the mirror last fetched (FETCH_HEAD's time), ISO 8601.
 fn fetched_at(mirror: &Path) -> Option<String> {
     let modified = std::fs::metadata(mirror.join("FETCH_HEAD"))
@@ -882,6 +1072,8 @@ pub struct GitReadWorker {
     consumer: String,
     sealer: Sealer,
     reader: Reader,
+    /// Git jobs (contracts/git-changes.md, "Git jobs"): the runners that serve reads serve them.
+    jobs: Arc<crate::git_jobs::GitJobWorker>,
     client: redis::Client,
     redis: ConnectionManager,
     permits: Arc<Semaphore>,
@@ -900,10 +1092,18 @@ impl GitReadWorker {
         let manager = redis::aio::ConnectionManagerConfig::new()
             .set_response_timeout(Some(Duration::from_secs(10)));
         let redis = client.get_connection_manager_with_config(manager).await?;
+        let jobs = crate::git_jobs::GitJobWorker::connect(
+            redis_url,
+            service_token,
+            consumer,
+            mirrors.clone(),
+        )
+        .await?;
         Ok(Arc::new(GitReadWorker {
             consumer: consumer.to_string(),
             sealer: Sealer::new(service_token),
             reader: Reader::new(mirrors),
+            jobs,
             client,
             redis,
             permits: Arc::new(Semaphore::new(CONCURRENCY)),
@@ -945,11 +1145,13 @@ impl GitReadWorker {
             "Mirror reads: serving {REQUESTS_STREAM} as {} ({CONCURRENCY} at once)",
             self.consumer
         );
+        self.jobs.start().await?;
         Ok(())
     }
 
     /// Stops reading, says so, and waits a little for the reads in progress.
     pub async fn stop(&self) {
+        self.jobs.stop().await;
         self.shutdown.cancel();
         let mut redis = self.redis.clone();
         let _: redis::RedisResult<i64> = redis::cmd("ZREM")
@@ -1153,6 +1355,10 @@ mod tests {
             limit: None,
             base: None,
             heads: None,
+            head: None,
+            three_dot: None,
+            max_files: None,
+            max: None,
         }
     }
 
@@ -1382,6 +1588,95 @@ mod tests {
         assert_eq!(reply["result"]["otterflo/DEV-1-csv"]["ahead"], 1, "{reply}");
         assert_eq!(reply["result"]["otterflo/DEV-1-csv"]["behind"], 0);
         assert!(reply["result"].get("not-there").is_none());
+    }
+
+    fn between(op: Op, head: &str) -> Request {
+        let mut read = request(op, None);
+        read.head = Some(head.into());
+        read
+    }
+
+    /// contracts/git-changes.md, "Mirror reads added": a branch against the default branch from
+    /// their merge base, files as a turn's report has them; one file whole; its commits; and
+    /// whether it merges cleanly.
+    #[tokio::test]
+    async fn diffs_logs_and_merge_checks_a_branch() {
+        let (dir, bare, reader) = mirrored().await;
+        let reply = reader.serve(&between(Op::Diff, "otterflo/DEV-1-csv")).await;
+        let result = &reply["result"];
+        assert_eq!(result["mergeBase"], result["baseSha"], "{reply}");
+        assert_eq!(result["headSha"].as_str().unwrap().len(), 40);
+        let files = result["files"].as_array().unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+        assert_eq!(
+            paths,
+            [
+                "src/export/csv.ts",
+                "src/export/logo.bin",
+                "src/export/orders.ts"
+            ]
+        );
+        assert_eq!(files[1]["omitted"], "binary");
+        assert_eq!(files[2]["additions"], 2);
+        assert!(
+            files[2]["patch"]
+                .as_str()
+                .unwrap()
+                .starts_with("diff --git a/src/export/orders.ts b/src/export/orders.ts\n")
+        );
+        assert_eq!(
+            (result["additions"].as_u64(), result["deletions"].as_u64()),
+            (Some(3), Some(1))
+        );
+        // One file, whole.
+        let mut one = between(Op::Diff, "otterflo/DEV-1-csv");
+        one.path = Some("src/export/csv.ts".into());
+        let reply = reader.serve(&one).await;
+        let files = reply["result"]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{reply}");
+        assert_eq!(files[0]["status"], "added");
+        let mut outside = one.clone();
+        outside.path = Some("../etc".into());
+        assert_eq!(reader.serve(&outside).await["error"]["code"], "invalid");
+        // Its commits, newest first.
+        let reply = reader.serve(&between(Op::Log, "otterflo/DEV-1-csv")).await;
+        assert_eq!(reply["result"]["total"], 1, "{reply}");
+        let commit = &reply["result"]["commits"][0];
+        assert_eq!(commit["subject"], "Add CSV export");
+        assert_eq!(commit["author"], "Alex Morgan");
+        assert_eq!(commit["parents"].as_array().unwrap().len(), 1);
+        // Clean, then a change on main to the same line conflicts.
+        let reply = reader
+            .serve(&between(Op::MergeCheck, "otterflo/DEV-1-csv"))
+            .await;
+        assert_eq!(
+            reply["result"],
+            json!({ "clean": true, "conflicts": [], "more": 0 }),
+            "{reply}"
+        );
+        sh(&dir.0, "cd seed && git checkout -q main && printf 'one\\nDOS\\nthree\\n' > src/export/orders.ts && git commit -qam 'Two in Spanish' && git push -q ../upstream.git main").await;
+        reader
+            .mirrors
+            .refresh(
+                &reader.mirrors.path("ws", "acme/app"),
+                &file_upstream(&bare),
+                true,
+            )
+            .await
+            .unwrap();
+        let reply = reader
+            .serve(&between(Op::MergeCheck, "otterflo/DEV-1-csv"))
+            .await;
+        assert_eq!(
+            reply["result"],
+            json!({ "clean": false, "conflicts": ["src/export/orders.ts"], "more": 0 }),
+            "{reply}"
+        );
+        // A head that isn't there.
+        assert_eq!(
+            reader.serve(&between(Op::Log, "nope")).await["error"]["code"],
+            "not_found"
+        );
     }
 
     #[test]

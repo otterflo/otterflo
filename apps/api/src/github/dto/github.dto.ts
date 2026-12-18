@@ -398,6 +398,17 @@ export class ChatBranchDto {
 
   @ApiProperty({ type: WatchDto })
   watch: WatchDto;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    enum: ['passing', 'failing', 'pending'],
+    description: 'Checks on the pushed head before there is a pull request (contracts/git-changes.md, "Web surfaces"); null with a pull request (its own `checks` say), before a push, or with none.',
+  })
+  headChecks: 'passing' | 'failing' | 'pending' | null;
+
+  @ApiProperty({ description: "A run's `git_push` card for this branch waits for a person: \"Not pushed · waiting for your OK\"." })
+  waitingPush: boolean;
 }
 
 export class OpenedPullRequestDto {

@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/http/errors";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import { applyBranchUpdated, createGithubApi, githubKeys, githubLoadState, withWatch } from "../api";
 import { ChatBranches, ChatBranchStrip } from "../chat-branches";
-import { aheadLine, chatChecksSummary, openedText, watchFinished, watchStopText } from "../format";
+import { aheadLine, chatChecksSummary, openedText, stripChecks, stripStatus, watchFinished, watchStopText } from "../format";
 import { CodeCard } from "../task-code";
 import type { ChatBranch, TaskBranch, Watch } from "../types";
 
@@ -265,5 +265,26 @@ describe("the task's Code card watch (\"Watching a pull request\")", () => {
     const html = render(createElement(CodeCard, { branches: [{ ...branch, pullRequest: null, pushedAt: null, pushedSha: null }], live: null, now }));
     expect(html).toContain("Opens when a run that pushed it ends");
     expect(html).not.toContain("Opens when the run ends");
+  });
+});
+
+describe("the strip's new states (contracts/git-changes.md, G1)", () => {
+  it("says a push waits for the person's OK before it is on GitHub", () => {
+    expect(aheadLine({ ...pushedNoPull, pushedAt: null, ahead: null, waitingPush: true })).toBe("Not pushed · waiting for your OK");
+    expect(stripStatus({ ...pushedNoPull, pushedAt: null, waitingPush: true })).toEqual({ pushed: false, text: "Not pushed", detail: "waiting for your OK" });
+    expect(stripStatus({ ...pushedNoPull, pushedAt: null })).toEqual({ pushed: false, text: "Not pushed", detail: null });
+    expect(stripStatus({ ...pushedNoPull, ahead: 2 })).toEqual({ pushed: true, text: "Pushed", detail: "2 commits ahead of main" });
+  });
+
+  it("reads checks on the pushed head before there is a pull request, and the pull request's after", () => {
+    expect(stripChecks({ pullRequest: null, headChecks: "pending" })).toEqual({ state: "running", text: "Checks running" });
+    expect(stripChecks({ pullRequest: null, headChecks: "failing" })).toEqual({ state: "failed", text: "Checks failed" });
+    expect(stripChecks({ pullRequest: null, headChecks: null })).toBeNull();
+    expect(stripChecks({ pullRequest: { ...withPull.pullRequest!, checks: "passing" }, headChecks: "failing" })).toEqual({ state: "passed", text: "Checks passed" });
+  });
+
+  it("shows the head's checks in the chat's strip before there is a pull request", () => {
+    const markup = renderToStaticMarkup(createElement(ChatBranches, { branches: [{ ...pushedNoPull, headChecks: "pending" }], canAct: true }));
+    expect(markup).toContain("Checks running");
   });
 });

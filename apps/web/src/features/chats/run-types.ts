@@ -17,6 +17,8 @@ import { parseRunNotice, type RunNotice } from "@/features/runs/run-notice";
 import { readRouted, type Effort, type RoutedModel } from "@/lib/effort";
 import type { ApprovalLead } from "@/features/swarms/types";
 import { readApprovalPlan, readPlanAnswer, readRunMode, type ApprovalPlan, type PlanAnswer } from "./plan";
+import { readGitChanges } from "@/features/github/changes/read";
+import type { GitChangesEvent } from "@/features/github/changes/types";
 
 /**
  * `waiting_helpers`: a lead whose turn ended while the agents it started work (contracts/agent-swarms.md).
@@ -304,6 +306,8 @@ export type RunEvent = (
   | { type: "model.routed"; seq: number; routed: RoutedModel }
   /** The API's: why a run that would have had repo checkouts got none (features/runs/run-notice.ts). */
   | { type: "run.notice"; seq: number; notice: RunNotice }
+  /** A turn's changes in one repo were saved (contracts/git-changes.md, "Events"): G1's summary under the answer. */
+  | { type: "git.changes"; seq: number; changes: GitChangesEvent }
 ) & { at?: number };
 
 /**
@@ -626,6 +630,10 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
     case "run.notice": {
       const notice = parseRunNotice(data);
       return notice ? { type, seq, notice } : null;
+    }
+    case "git.changes": {
+      const changes = readGitChanges(data);
+      return changes ? { type, seq, changes } : null;
     }
     default:
       return parseSwarmEvent(type, seq, data);

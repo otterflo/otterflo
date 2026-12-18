@@ -1298,6 +1298,18 @@ impl Coding {
             crate::registry_proxy::register(&ctx.run.id, opened.env);
         }
         crate::git_worktree::register(&ctx.run.id, checkouts.clone());
+        // Each turn's changes in the repos whose turns the API keeps, and the turns to drop
+        // (contracts/git-changes.md). A woken lead's claim starts at its wake's turn.
+        crate::git_changes::register(
+            &ctx.run.id,
+            &ctx.repo_turns,
+            &ctx.person.name,
+            self.api.clone(),
+            ctx.swarm
+                .as_ref()
+                .and_then(|swarm| swarm.wake.as_ref())
+                .map_or(1, |wake| wake.turn.max(1)),
+        );
         // Their dependencies: a cache to start from, or an install in the sandbox
         // (contracts/agent-runs.md, "Dependency caches"). With the view, a checkout is at its
         // repo's own path under the mount, below the run's folder there. Never on a machine.
@@ -1566,6 +1578,7 @@ impl Coding {
             git.close(&ctx.run.id);
         }
         crate::git_worktree::forget(&ctx.run.id);
+        crate::git_changes::forget(&ctx.run.id);
         crate::run_hosts::forget(&ctx.run.id);
         crate::dep_cache::forget(&ctx.run.id);
         // Tokens and cost come from the proxy, which saw every call.

@@ -424,6 +424,22 @@ export class RepoReadsService {
     return answer?.result ?? null;
   }
 
+  /**
+   * A mirror read for a conversation's repo outside a person's request (contracts/git-changes.md,
+   * "Serving changes"; the pull request page's files and commits): `userId` is whom the upstream
+   * reads for. Null when no mirror answered; `404` and `400` as the mirror says.
+   */
+  async mirrorRead<T>(
+    userId: string,
+    link: GithubLink,
+    mount: { workspaceId: string; repo: string; defaultBranch: string },
+    op: MirrorOp,
+    extra: Partial<MirrorRequest>,
+  ): Promise<T | null> {
+    const actor = { userId } as Actor;
+    return this.fromMirror<T>({ actor, link, mount: { workspaceId: mount.workspaceId, repo: mount.repo, defaultBranch: mount.defaultBranch } as RepoMountDto }, op, extra);
+  }
+
   private ref(ref: string | undefined, mount: RepoMountDto): string {
     const name = ref?.trim() || mount.defaultBranch;
     if (!isGitRef(name)) throw invalid('Name a branch, a tag or a commit of the repo.');

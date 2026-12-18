@@ -1,1 +1,26 @@
-[]
+[
+  { "name": "an ordinary source file", "path": "src/middleware/rate-limit.ts", "additions": 22, "deletions": 4, "addedChars": 880, "expect": { "generated": false, "omitted": null } },
+  { "name": "a lock file at the top", "path": "pnpm-lock.yaml", "additions": 120, "deletions": 40, "expect": { "generated": true, "omitted": "lock" } },
+  { "name": "a lock file in a folder", "path": "apps/web/package-lock.json", "additions": 3, "deletions": 1, "expect": { "generated": true, "omitted": "lock" } },
+  { "name": "Cargo's lock file", "path": "Cargo.lock", "additions": 10, "deletions": 2, "expect": { "generated": true, "omitted": "lock" } },
+  { "name": "Swift's lock file keeps its capital", "path": "ios/App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "additions": 4, "deletions": 4, "expect": { "generated": true, "omitted": "lock" } },
+  { "name": "go.sum", "path": "go.sum", "additions": 2, "deletions": 0, "expect": { "generated": true, "omitted": "lock" } },
+  { "name": "Gradle's lock file", "path": "app/gradle.lockfile", "additions": 1, "deletions": 1, "expect": { "generated": true, "omitted": "lock" } },
+  { "name": "a lock file's name in another case is not a lock file", "path": "PNPM-LOCK.YAML", "additions": 1, "deletions": 0, "addedChars": 10, "expect": { "generated": false, "omitted": null } },
+  { "name": "a name that only ends like a lock file", "path": "docs/my-yarn.lock.md", "additions": 1, "deletions": 0, "addedChars": 10, "expect": { "generated": false, "omitted": null } },
+  { "name": "minified JavaScript at the top", "path": "app.min.js", "additions": 1, "deletions": 1, "addedChars": 40, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "minified CSS deep down", "path": "public/assets/css/site.min.css", "additions": 1, "deletions": 0, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "a source map", "path": "dist/index.js.map", "additions": 1, "deletions": 1, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "generated Go protobuf", "path": "api/v1/user.pb.go", "additions": 400, "deletions": 0, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "generated Python protobuf", "path": "proto/user_pb2.py", "additions": 90, "deletions": 0, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "a .generated. file", "path": "src/graphql/types.generated.ts", "additions": 30, "deletions": 2, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "inside a __generated__ folder", "path": "src/relay/__generated__/UserQuery.graphql.ts", "additions": 12, "deletions": 0, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "a __generated__ folder at the top", "path": "__generated__/schema.ts", "additions": 12, "deletions": 0, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "Dart's generated part", "path": "lib/models/user.g.dart", "additions": 8, "deletions": 1, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "a folder named like a generated file is not one", "path": "src/min.js/readme.md", "additions": 1, "deletions": 0, "addedChars": 20, "expect": { "generated": false, "omitted": null } },
+  { "name": "a file named generated without the dots", "path": "src/generated.ts", "additions": 5, "deletions": 0, "addedChars": 200, "expect": { "generated": false, "omitted": null } },
+  { "name": "minified: added lines average over 500 characters", "path": "public/vendor.js", "additions": 2, "deletions": 0, "addedChars": 1002, "expect": { "generated": true, "omitted": "generated" } },
+  { "name": "exactly 500 characters a line is not minified", "path": "public/vendor.js", "additions": 2, "deletions": 0, "addedChars": 1000, "expect": { "generated": false, "omitted": null } },
+  { "name": "only deletions are never minified", "path": "public/vendor.js", "additions": 0, "deletions": 12, "addedChars": 0, "expect": { "generated": false, "omitted": null } },
+  { "name": "no character count given", "path": "src/app.ts", "additions": 3, "deletions": 0, "expect": { "generated": false, "omitted": null } }
+]

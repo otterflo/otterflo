@@ -328,6 +328,31 @@ pub trait Api: Send + Sync {
             message: "This runner's API doesn't serve secrets.".into(),
         })
     }
+    /// One turn's changes in one of the run's checkouts (`POST /internal/runs/:runId/turns/:turn/
+    /// changes`, a server's runner's with the run's lease; contracts/git-changes.md, "Internal
+    /// routes"): the TurnChangesReport as `capture` made it. Sent again for the same turn and
+    /// mount, it replaces what the API kept. Never log it: it holds the repo's code.
+    async fn git_turn_changes(
+        &self,
+        run_id: &str,
+        turn: u64,
+        report: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let _ = (run_id, turn, report);
+        Ok(())
+    }
+    /// What became of a turn the run dropped from its checkout before its agent started
+    /// (`POST /internal/runs/:runId/github/undos/:undoId`, contracts/git-changes.md, "Drop"):
+    /// `{ state, sha?, files?, message? }`.
+    async fn git_undo_reported(
+        &self,
+        run_id: &str,
+        undo_id: &str,
+        result: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let _ = (run_id, undo_id, result);
+        Ok(())
+    }
     /// One of a lead's or a helper's turns ended (`POST /internal/runs/:runId/turn-ended`, a
     /// remote runner's with the run's lease; contracts/agent-swarms.md, "Runner protocol"): the
     /// API says what's next. The same turn again answers the same.
@@ -548,6 +573,14 @@ impl ApiClient {
     }
 }
 
+/// A turn's changes are tried again 3 times over 30 seconds (contracts/git-changes.md, "At the
+/// turn's end").
+pub const TURN_CHANGES_DELAYS: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+];
+
 impl ApiClient {
     /// Sends a JSON body, trying again while the API is down or answers 5xx. An error answer
     /// comes back with its body, for the fields beside its message.
@@ -556,8 +589,18 @@ impl ApiClient {
         path: &str,
         body: &serde_json::Value,
     ) -> Result<bytes::Bytes, (ApiError, serde_json::Value)> {
+        self.post_json_with(path, body, &self.delays).await
+    }
+
+    /// `post_json`, waiting `delays` between tries.
+    async fn post_json_with(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+        delays: &[Duration],
+    ) -> Result<bytes::Bytes, (ApiError, serde_json::Value)> {
         let url = format!("{}{path}", self.base_url);
-        let mut delays = self.delays.iter();
+        let mut delays = delays.iter();
         loop {
             let sent = self
                 .http
@@ -832,6 +875,47 @@ impl Api for ApiClient {
             .await
             .map(|_| ())
             .map_err(|(error, _)| error)
+    }
+
+    /// Tried again 3 times over 30 seconds while the API is down; a refusal isn't tried again.
+    async fn git_turn_changes(
+        &self,
+        run_id: &str,
+        turn: u64,
+        report: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let delays: Vec<Duration> = if self.delays.is_empty() {
+            Vec::new()
+        } else if self.delays.as_slice() == RETRY_DELAYS.as_slice() {
+            TURN_CHANGES_DELAYS.to_vec()
+        } else {
+            // Tests' short waits.
+            self.delays.iter().take(3).copied().collect()
+        };
+        self.post_json_with(
+            &self.path(run_id, &format!("/turns/{turn}/changes")),
+            report,
+            &delays,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|(error, _)| error)
+    }
+
+    /// Tried again while the API is down, as a push's report is.
+    async fn git_undo_reported(
+        &self,
+        run_id: &str,
+        undo_id: &str,
+        result: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        self.post_json(
+            &self.path(run_id, &format!("/github/undos/{}", urlencode(undo_id))),
+            result,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|(error, _)| error)
     }
 
     /// A server's run for the git proxy, tried again while the API is down. `scopes=1`: this
@@ -1220,6 +1304,68 @@ mod tests {
                     body.clone()
                 ),
                 ("/v1/runner/runs/r-2/github/branches".to_string(), body),
+            ]
+        );
+    }
+
+    /// contracts/git-changes.md, "Internal routes": a turn's changes and a drop's result go to
+    /// the run's own routes, a server's runner's under its lease's; a turn's changes are tried
+    /// again at most 3 times.
+    #[tokio::test]
+    async fn sends_a_turns_changes_and_a_drops_result_on_the_runs_routes() {
+        let heard: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+            let seen = seen.clone();
+            async move {
+                let mut seen = seen.lock().unwrap();
+                seen.push((
+                    uri.path().to_string(),
+                    serde_json::from_str(&body).unwrap_or_default(),
+                ));
+                if uri.path().ends_with("/turns/3/changes") {
+                    return (axum::http::StatusCode::BAD_GATEWAY, String::new());
+                }
+                (axum::http::StatusCode::NO_CONTENT, String::new())
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let report = serde_json::json!({ "mountId": "m-1", "files": [] });
+        let short = vec![Duration::from_millis(1); 9];
+        let server = ApiClient::new(&url, "t")
+            .unwrap()
+            .with_delays(short.clone());
+        server.git_turn_changes("r-1", 2, &report).await.unwrap();
+        let result = serde_json::json!({ "state": "done", "sha": "c".repeat(40) });
+        server
+            .git_undo_reported("r-1", "u-1", &result)
+            .await
+            .unwrap();
+        ApiClient::for_run(&url, "ofrl_lease")
+            .unwrap()
+            .with_delays(short)
+            .git_turn_changes("r-2", 1, &report)
+            .await
+            .unwrap();
+        let before = heard.lock().unwrap().len();
+        let error = server
+            .git_turn_changes("r-1", 3, &report)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status, 502);
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len() - before, 4, "one try and 3 more");
+        assert_eq!(
+            heard[..3],
+            [
+                (
+                    "/internal/runs/r-1/turns/2/changes".to_string(),
+                    report.clone()
+                ),
+                ("/internal/runs/r-1/github/undos/u-1".to_string(), result),
+                ("/v1/runner/runs/r-2/turns/1/changes".to_string(), report),
             ]
         );
     }

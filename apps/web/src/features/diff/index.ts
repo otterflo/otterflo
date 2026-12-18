@@ -3,7 +3,6 @@
  * DiffFileTree, DiffStat and useDiffLayout, drawn the same in G1's panel, G2's Code tab and the pull
  * request page's Files tab, over @otterflo/diff's types.
  */
-// stream D fills this in (specs/git-changes.md)
 export type {
   DiffAnchor,
   DiffFile,
@@ -15,3 +14,8 @@ export type {
   DiffStats,
   FileViewed,
 } from "@otterflo/diff";
+export { DiffView, type DiffAnnotation, type DiffViewProps } from "./diff-view";
+export { DiffFileTree, type DiffFileTreeProps } from "./diff-file-tree";
+export { DiffStat } from "./diff-stat";
+export { useDiffLayout, DIFF_LAYOUT_KEY, type DiffLayout } from "./use-diff-layout";
+export { Segmented } from "./segmented";
