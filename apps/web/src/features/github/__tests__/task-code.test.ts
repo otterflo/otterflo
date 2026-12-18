@@ -2,6 +2,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
+import { ApiError } from "@/lib/http/errors";
 import type { RunApproval, RunView } from "@/features/tasks/run-events";
 import type { Run } from "@/features/tasks/types";
 import { githubKeys } from "../api";
@@ -131,6 +132,21 @@ describe("the task's Code card (W115a, W115b)", () => {
     });
     expect(html).toContain("The task&#x27;s branch didn&#x27;t load.");
     expect(buttons(html)).toEqual(["Try again"]);
+  });
+
+  it("says GitHub isn't set up on a server without the route, and that it couldn't be reached on a 503, instead of nothing", () => {
+    const failing = (error: Error) =>
+      render(createElement(TaskCodeCard, { workspaceId: "ws_1", taskId: "ENG-12", live: null }), (client) => {
+        const query = client.getQueryCache().build(client, { queryKey: githubKeys.taskBranches("ws_1", "ENG-12") });
+        query.setState({ status: "error", error, fetchStatus: "idle" });
+      });
+    const notBuilt = failing(new ApiError("api", 405, "method_not_allowed", "Method not allowed"));
+    expect(notBuilt).toContain("GitHub isn&#x27;t set up on this server.");
+    expect(buttons(notBuilt)).toEqual([]);
+    // Outside a workspace GitHub's status can't be read: a 503 reads as out of reach.
+    const unreachable = failing(new ApiError("api", 503, "unavailable", "GitHub can't be reached right now."));
+    expect(unreachable).toContain("Couldn&#x27;t reach GitHub. Try again.");
+    expect(buttons(unreachable)).toEqual(["Try again"]);
   });
 
   it("before the push: commits not pushed, the pull request opens on the OK, checks after the push", () => {

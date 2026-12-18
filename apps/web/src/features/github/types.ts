@@ -55,6 +55,12 @@ export interface RepoMount {
   installationId?: string;
   private?: boolean;
   status?: "connected" | "disconnected";
+  /**
+   * Why it is disconnected: the workspace's link is gone or another installation's
+   * (`not_connected`), suspended on GitHub, or the repo was taken off the app's repositories on
+   * GitHub (`removed_from_app`). Null while connected; older servers leave it out.
+   */
+  statusReason?: "not_connected" | "suspended" | "removed_from_app" | null;
   createdBy?: GithubPerson | null;
   createdAt?: string;
   /** Open pull requests on the repo; null when GitHub can't be read now. */
@@ -73,7 +79,7 @@ export interface PullRequest {
   mergedAt: string | null;
 }
 
-/** A check run on GitHub ("Reads"). */
+/** A check on GitHub ("Reads"): a check run, or a commit status read as one. */
 export interface Check {
   name: string;
   status: string;

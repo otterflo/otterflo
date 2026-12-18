@@ -8,6 +8,7 @@ import type { RunLocationFields } from "@/features/run-locations/types";
 import type { Approval, Run, RunStatus } from "./types";
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 import { parseDoneAction, withDoneAction, type DoneAction } from "@/features/runs/done-actions";
+import { parseRunNotice, type RunNotice } from "@/features/runs/run-notice";
 
 /*
  * A run's server-sent events (contracts/agent-runs.md, "Events"), folded into what the run
@@ -61,6 +62,8 @@ export interface RunView {
    * since the card loaded (contracts/run-locations.md), over the Run's own fields. Null: nothing yet.
    */
   place: RunLocationFields | null;
+  /** Why it got no repo checkouts, as its last `run.notice` said (features/runs/run-notice.ts); null without one. */
+  notice: RunNotice | null;
 }
 
 export const emptyRunView: RunView = {
@@ -83,6 +86,7 @@ export const emptyRunView: RunView = {
   ended: false,
   lastSeq: 0,
   place: null,
+  notice: null,
 };
 
 export const RUN_EVENT_TYPES = [
@@ -105,6 +109,8 @@ export const RUN_EVENT_TYPES = [
   "run.woken",
   // What the agent did on its own that can be undone (features/runs/done-actions.ts).
   "action.done",
+  // The API's: why a run that would have had repo checkouts got none (features/runs/run-notice.ts).
+  "run.notice",
 ] as const;
 
 /** The agent doing something else, which ends its thinking. */
@@ -209,6 +215,11 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
     case "action.done": {
       const action = seq === null ? null : parseDoneAction(seq, data);
       return action ? { ...next, done: withDoneAction(next.done, action) } : next;
+    }
+    case "run.notice": {
+      // One line per run: the last notice says it.
+      const notice = parseRunNotice(data);
+      return notice ? { ...next, notice } : next;
     }
     case "message.delta":
       return { ...next, status: working, streaming: next.streaming + (text(data.text) ?? "") };

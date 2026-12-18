@@ -3,9 +3,9 @@ import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
 import { GitPullRequestCreateIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { FolderIcon } from "@/features/files/file-icon";
-import { chatBranchesQuery, isNotBuilt, isUnavailable, useOpenChatPullRequest, useWatchChatBranch } from "./api";
+import { chatBranchesQuery, useOpenChatPullRequest, useWatchChatBranch } from "./api";
 import { aheadLine, chatChecksSummary, openedText, pathParts } from "./format";
-import { BranchChip, ChecksBadge, PullChip, WatchToggle } from "./github-bits";
+import { BranchChip, ChecksBadge, GithubLoadError, PullChip, WatchToggle } from "./github-bits";
 import type { ChatBranch } from "./types";
 
 /*
@@ -21,15 +21,8 @@ export function ChatBranchStrip({ chatId, canAct }: { chatId: string; canAct: bo
   const watch = useWatchChatBranch(chatId);
   if (branches.isPending) return null;
   if (branches.isError) {
-    if (isUnavailable(branches.error) || isNotBuilt(branches.error)) return null;
-    return (
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-border px-3.5 py-2.5">
-        <p className="text-xs text-destructive">The chat's branches didn't load.</p>
-        <Button variant="outline" size="sm" onClick={() => void branches.refetch()}>
-          Try again
-        </Button>
-      </div>
-    );
+    // GitHub not set up here, out of reach, or another failure: each says so (contracts/github.md, "Errors").
+    return <GithubLoadError error={branches.error} failedText="The chat's branches didn't load." onRetry={() => void branches.refetch()} />;
   }
   if (branches.data.length === 0) return null;
   return (

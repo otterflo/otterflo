@@ -47,8 +47,10 @@ export function folderNameProblem(name: string): string | null {
   return null;
 }
 
-// As the API counts them (FAILED_CONCLUSIONS): the checks "Fix the failing check" may name.
-const FAILED = new Set(["failure", "timed_out"]);
+// As the API counts them (FAILED_CONCLUSIONS, contracts/github.md, "Reads"): the checks "Fix the
+// failing check" may name. A commit status that failed or errored comes as `failure`. Canceled
+// doesn't count: a newer push or a person stopped it, which leaves nothing to fix in the code.
+const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 
 export function checkFailed(check: Check): boolean {
   return check.status === "completed" && FAILED.has(check.conclusion ?? "");
@@ -56,6 +58,27 @@ export function checkFailed(check: Check): boolean {
 
 export function checkPassed(check: Check): boolean {
   return check.status === "completed" && !FAILED.has(check.conclusion ?? "");
+}
+
+/**
+ * What the Code card's pull request row says before there is one: a push waiting for an OK opens
+ * it once allowed; a helper's branch that goes into its lead's branch has none of its own; any
+ * other opens when a task run that pushed it ends, whatever its status (a failed or stopped run's
+ * is a draft: contracts/github.md, "Branches and pull requests").
+ */
+export function pullPlaceholder(branch: Pick<TaskBranch, "baseBranch">, waiting: boolean): string {
+  if (waiting) return "Opens when you OK the push";
+  if (branch.baseBranch.startsWith("otterflo/")) return `Goes into ${branch.baseBranch}: no pull request of its own`;
+  return "Opens when a run that pushed it ends";
+}
+
+/** Why a repo folder can't be read now, in its box (contracts/github.md, "Repo mounts": `statusReason`). */
+export function disconnectedText(mount: Pick<RepoMount, "repo" | "statusReason">): string {
+  if (mount.statusReason === "removed_from_app") {
+    return `The GitHub App can't see ${mount.repo} any more: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.`;
+  }
+  if (mount.statusReason === "suspended") return "The GitHub app is suspended on GitHub, so this repo can't be read. An owner or admin can unsuspend it on GitHub.";
+  return "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins.";
 }
 
 export interface CheckSummary {

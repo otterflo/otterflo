@@ -19,9 +19,10 @@ import type {
 
 /*
  * GitHub's routes (contracts/github.md, "REST" and "Reads"), under `plugins` since 2026-11-28
- * (contracts/plugins.md, "Routes: old and new"). A server without GitHub, or a repo
- * whose link is gone, answers 503 `unavailable`; a ref or path that isn't there, or a server from
- * before the reads, answers 404: the screens leave that part out instead of showing an error.
+ * (contracts/plugins.md, "Routes: old and new"). A server without GitHub, or a repo whose link is
+ * gone, answers 503 `unavailable`; a ref or path that isn't there, or a server from before the
+ * reads, answers 404. A task's Code card and a chat's branch strip say which (`githubLoadState`):
+ * GitHub isn't set up on this server, or it couldn't be reached and Try again reads it again.
  */
 
 export type Requester = <T>(method: string, path: string, body?: unknown) => Promise<T>;
@@ -95,6 +96,17 @@ export function isUnavailable(error: unknown): boolean {
 
 export function isNotBuilt(error: unknown): boolean {
   return isApiError(error) && (error.status === 404 || error.status === 405 || error.status === 501);
+}
+
+/**
+ * What a GitHub read that failed shows: `not_set_up` on a server without the route (404, 405, 501)
+ * or whose GitHub status says it isn't set up (`configured: false`, given when known), `unreachable`
+ * for any other 503 (GitHub or the link couldn't be reached), `failed` for anything else.
+ */
+export function githubLoadState(error: unknown, configured: boolean | null | undefined): "not_set_up" | "unreachable" | "failed" {
+  if (isNotBuilt(error)) return "not_set_up";
+  if (isUnavailable(error)) return configured === false ? "not_set_up" : "unreachable";
+  return "failed";
 }
 
 export const githubStatusQuery = (workspaceId: string) =>

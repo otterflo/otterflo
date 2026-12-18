@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   codeTabId,
+  checkFailed,
   commitDate,
+  disconnectedText,
   filesChip,
   fixClaim,
   folderNameProblem,
@@ -10,6 +12,7 @@ import {
   mountAt,
   mountContaining,
   parseCodeTab,
+  pullPlaceholder,
   pushedLine,
   pushQuestion,
   readGitPush,
@@ -61,6 +64,39 @@ describe("checks", () => {
     expect(summarizeChecks([check("a", "timed_out"), check("b", "failure")]).short).toBe("2 checks failed");
     // As the API counts them: a canceled run isn't a failure to fix.
     expect(summarizeChecks([check("a", "cancelled")]).state).toBe("passed"); // spelling: allow (GitHub's word)
+  });
+
+  it("counts a workflow that couldn't start as failed, as the API does", () => {
+    expect(checkFailed(check("ci", "startup_failure"))).toBe(true);
+    expect(checkFailed(check("ci", "timed_out"))).toBe(true);
+    // A commit status that failed or errored comes from the API as a failed check.
+    expect(checkFailed(check("ci/circleci", "failure"))).toBe(true);
+    expect(checkFailed(check("ci", "startup_failure", "in_progress"))).toBe(false);
+    for (const conclusion of ["success", "neutral", "skipped", "action_required", "stale", null]) expect(checkFailed(check("ci", conclusion))).toBe(false);
+    expect(summarizeChecks([check("ci", "startup_failure"), check("lint", "success")]).text).toBe("1 of 2 failed on GitHub");
+  });
+});
+
+describe("the Code card's pull request before there is one", () => {
+  it("opens on the OK of a waiting push, at the end of a run that pushed it, or never for a helper's branch", () => {
+    expect(pullPlaceholder({ baseBranch: "main" }, true)).toBe("Opens when you OK the push");
+    expect(pullPlaceholder({ baseBranch: "main" }, false)).toBe("Opens when a run that pushed it ends");
+    // A helper that combines on its lead's branch: its lead opens the pull request.
+    expect(pullPlaceholder({ baseBranch: "otterflo/DEV-12-pricing-page" }, false)).toBe("Goes into otterflo/DEV-12-pricing-page: no pull request of its own");
+    expect(pullPlaceholder({ baseBranch: "otterflo/DEV-12-pricing-page" }, true)).toBe("Opens when you OK the push");
+  });
+});
+
+describe("a repo folder that can't be read", () => {
+  it("says why: taken off the app's repositories, suspended, or not connected", () => {
+    expect(disconnectedText({ repo: "acme/web", statusReason: "removed_from_app" })).toBe(
+      "The GitHub App can't see acme/web any more: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.",
+    );
+    expect(disconnectedText({ repo: "acme/web", statusReason: "suspended" })).toContain("unsuspend it on GitHub");
+    const before = "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins.";
+    expect(disconnectedText({ repo: "acme/web", statusReason: "not_connected" })).toBe(before);
+    // An older server says no reason.
+    expect(disconnectedText({ repo: "acme/web" })).toBe(before);
   });
 });
 

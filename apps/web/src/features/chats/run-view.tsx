@@ -59,6 +59,7 @@ import { SentInRun } from "./sent-while-working";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
 import { DoneLine } from "@/features/runs/done-line";
+import { RunNoticeLine } from "@/features/runs/run-notice-line";
 import { RoutedLine } from "./routed-line";
 import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
@@ -232,6 +233,8 @@ export function RunView({
   const body = (
     <>
       {run.run && !run.run.waiting ? placeNote(run.run) : null}
+      {/* Why it has no repo checkouts, before its work (`run.notice`). */}
+      {run.notice ? <RunNoticeLine notice={run.notice} /> : null}
       {loaded ? (
         <>
           {planAt === -1 && showWork ? plan : null}

@@ -29,7 +29,7 @@ import { FileIcon, FolderIcon, TeamFolderSquare } from "@/features/files/file-ic
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { useTeamsByRoot } from "@/features/files/use-teams";
 import { branchesQuery, fileQuery, isNotBuilt, isUnavailable, mountsQuery, pullsQuery, treeQuery } from "./api";
-import { baseName, codeTabId, commitDate, madeByText, parseCodeTab, pathParts, plural, taskIdFromBranch } from "./format";
+import { baseName, codeTabId, commitDate, disconnectedText, madeByText, parseCodeTab, pathParts, plural, taskIdFromBranch } from "./format";
 import { ChecksState, ExternalMark, MadeByLabel, RepoChip, RepoFolderIcon, TaskIdChip } from "./github-bits";
 import { highlight } from "./highlight";
 import type { RepoBranch, RepoEntry, RepoMount } from "./types";
@@ -206,9 +206,7 @@ export function RepoFolderView({ node, mount }: { node: TreeNode; mount: RepoMou
           </header>
 
           {mount.status === "disconnected" ? (
-            <p className="rounded-lg border border-border bg-muted px-3.5 py-2.5 text-sm text-muted-foreground">
-              GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins.
-            </p>
+            <p className="rounded-lg border border-border bg-muted px-3.5 py-2.5 text-sm text-muted-foreground">{disconnectedText(mount)}</p>
           ) : null}
 
           {fresh ? <GettingFiles mount={mount} branch={ref} /> : null}

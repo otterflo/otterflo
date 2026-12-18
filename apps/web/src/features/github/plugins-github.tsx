@@ -192,8 +192,10 @@ const STEPS: Array<{ label: string; icon: ReactNode }> = [
   },
 ];
 
-const CAN = ["Read code and check results", "Push branches named otterflo/…", "Open pull requests and comment"];
-const NEVER = ["Pushes without a person saying yes", "Merges, or writes to main", "Sees repos you didn't pick"];
+// The push rule (contracts/github.md, "The push rule"): pushes to its own branch go without asking, people
+// review at the pull request, and rewriting a branch asks first.
+const CAN = ["Read code and check results", "Push to its own otterflo/… branches", "Open pull requests and comment"];
+const NEVER = ["Rewrites a branch without asking", "Merges without your OK, or pushes to main", "Sees repos you didn't pick"];
 
 /** W113a, or W134 through Otterflo Cloud: its badge, its line, and how it shows on GitHub. */
 function InstallCard({ cloud, manage, workspaceName, workspaceId }: { cloud: boolean; manage: boolean; workspaceName: string; workspaceId: string }) {
@@ -273,10 +275,11 @@ function BotLine() {
 }
 
 /**
- * A GitHub App of the server's own (`GITHUB_PROVIDER=direct`): the API's settings for it
- * (`GITHUB_APP_ID`, its key, webhook secret and OAuth client) in docs/development.md.
+ * A GitHub App of the server's own (`GITHUB_PROVIDER=direct`): how to register it and the API's
+ * settings for it (`GITHUB_APP_ID`, its key, webhook secret and OAuth client), in
+ * docs/self-hosting/github.md.
  */
-export const OWN_GITHUB_APP_DOCS_URL = "https://github.com/otterflo/otterflo/blob/main/docs/development.md#product-api-appsapi";
+export const OWN_GITHUB_APP_DOCS_URL = "https://github.com/otterflo/otterflo/blob/main/docs/self-hosting/github.md";
 
 /**
  * W134's dashed card: no GitHub App on this server and GitHub through Otterflo Cloud isn't on.
@@ -335,7 +338,7 @@ function PromiseList({ title, items, icon, tone }: { title: string; items: strin
 
 const FACTS: Array<{ label: string; icon: IconSvgElement }> = [
   { label: "Every change gets its own branch", icon: GitBranchIcon },
-  { label: "Pushing asks a person first", icon: Upload04Icon },
+  { label: "You review at the pull request", icon: Upload04Icon },
   { label: "Pull requests link to their task", icon: GitPullRequestIcon },
   { label: "Access follows the folder", icon: FolderLibraryIcon },
 ];
@@ -413,11 +416,19 @@ export interface RepoRow {
   mount: RepoMount | null;
 }
 
-/** The table's rows: every repo the App sees (owners and admins), else the repos in Files. */
+/**
+ * The table's rows: every repo the App sees (owners and admins), then the repos in Files it no
+ * longer sees (taken off the app's repositories on GitHub), by name; else the repos in Files.
+ */
 export function repoRows(repositories: readonly GithubRepository[] | undefined, mounts: readonly RepoMount[] | undefined): RepoRow[] {
   const byRepo = new Map((mounts ?? []).map((mount) => [mount.repo.toLowerCase(), mount]));
   if (repositories) {
-    return repositories.map((github) => ({ repo: github.repo, github, mount: byRepo.get(github.repo.toLowerCase()) ?? null }));
+    const seen = new Set(repositories.map((github) => github.repo.toLowerCase()));
+    const gone = (mounts ?? []).filter((mount) => !seen.has(mount.repo.toLowerCase())).sort((a, b) => a.repo.localeCompare(b.repo));
+    return [
+      ...repositories.map((github) => ({ repo: github.repo, github, mount: byRepo.get(github.repo.toLowerCase()) ?? null })),
+      ...gone.map((mount) => ({ repo: mount.repo, github: null, mount })),
+    ];
   }
   return (mounts ?? []).map((mount) => ({ repo: mount.repo, github: null, mount }));
 }
@@ -430,6 +441,8 @@ function RepoTable({ workspaceId, manage, manageUrl }: { workspaceId: string; ma
   const loading = (manage && repositories.isPending) || mounts.isPending;
   const error = (manage ? repositories.error : null) ?? mounts.error;
   const inFiles = rows.filter((row) => row.mount).length;
+  // The repos the app sees: a repo in Files it no longer sees isn't shared with it.
+  const shared = rows.filter((row) => row.github).length;
   return (
     <>
       <div role="table" aria-label="Repositories" className="flex flex-col">
@@ -471,7 +484,7 @@ function RepoTable({ workspaceId, manage, manageUrl }: { workspaceId: string; ma
         )}
         {!loading && rows.length > 0 ? (
           <span className="text-xs text-muted-foreground tabular-nums">
-            {manage ? `${rows.length} ${rows.length === 1 ? "repo" : "repos"} shared with Otterflo · ${inFiles} in Files` : `${inFiles} in Files`}
+            {manage ? `${shared} ${shared === 1 ? "repo" : "repos"} shared with Otterflo · ${inFiles} in Files` : `${inFiles} in Files`}
           </span>
         ) : null}
       </div>
@@ -505,10 +518,15 @@ function RepoTableRow({ row, manage, workspaceId, onAdd }: { row: RepoRow; manag
         </span>
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-sm font-medium text-foreground">{row.repo}</span>
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            {github?.language ? <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: languageColor(github.language) }} /> : null}
-            <span className="truncate">{meta || (github?.private ? "Private" : "")}</span>
-          </span>
+          {row.mount?.statusReason === "removed_from_app" ? (
+            // Taken off the app's repositories on GitHub: it stays in Files, and can't be read.
+            <span className="truncate text-xs text-warning">Not shared with the app on GitHub</span>
+          ) : (
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {github?.language ? <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: languageColor(github.language) }} /> : null}
+              <span className="truncate">{meta || (github?.private ? "Private" : "")}</span>
+            </span>
+          )}
         </div>
       </div>
       <div role="cell" className="flex w-[276px] min-w-0 items-center">

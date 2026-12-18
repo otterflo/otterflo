@@ -13,6 +13,7 @@ import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups"
 import { parseRunMessageEvent, type RunMessageEvent } from "./run-messages";
 import { parseApprovalLead } from "@/features/swarms/parse";
 import { parseDoneAction, type DoneAction } from "@/features/runs/done-actions";
+import { parseRunNotice, type RunNotice } from "@/features/runs/run-notice";
 import { readRouted, type Effort, type RoutedModel } from "@/lib/effort";
 import type { ApprovalLead } from "@/features/swarms/types";
 import { readApprovalPlan, readPlanAnswer, readRunMode, type ApprovalPlan, type PlanAnswer } from "./plan";
@@ -301,6 +302,8 @@ export type RunEvent = (
   | { type: "action.done"; seq: number; action: DoneAction }
   /** An Auto run's model call went to another model or thinking level (contracts/model-routing.md, "In the run view"). */
   | { type: "model.routed"; seq: number; routed: RoutedModel }
+  /** The API's: why a run that would have had repo checkouts got none (features/runs/run-notice.ts). */
+  | { type: "run.notice"; seq: number; notice: RunNotice }
 ) & { at?: number };
 
 /**
@@ -619,6 +622,10 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
     case "model.routed": {
       const routed = readRouted(data);
       return routed ? { type, seq, routed } : null;
+    }
+    case "run.notice": {
+      const notice = parseRunNotice(data);
+      return notice ? { type, seq, notice } : null;
     }
     default:
       return parseSwarmEvent(type, seq, data);
