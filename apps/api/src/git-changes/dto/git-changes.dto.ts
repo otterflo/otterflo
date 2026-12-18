@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, ValidateIf } from 'class-validator';
 
 // The REST shapes of code changes (contracts/git-changes.md, "Shapes", "REST"). The diff types
 // themselves are @otterflo/diff's; these classes document them for OpenAPI.
@@ -25,9 +25,10 @@ export class SetFileViewedDto {
   @IsBoolean()
   viewed: boolean;
 
-  @ApiProperty({ description: "The file's `newSha` (its `oldSha` when deleted): the blob viewed." })
+  @ApiProperty({ type: String, nullable: true, description: "The file's `newSha` (its `oldSha` when deleted): the blob viewed. Null when the diff doesn't know it (GitHub's compare)." })
+  @ValidateIf((_, value) => value !== null)
   @Matches(/^[0-9a-f]{4,64}$/)
-  blobSha: string;
+  blobSha: string | null;
 }
 
 export class SetBranchSeenDto {

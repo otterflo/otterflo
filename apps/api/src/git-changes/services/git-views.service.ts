@@ -25,8 +25,8 @@ export function viewedOf(files: readonly ViewedFile[], marks: ReadonlyMap<string
   for (const file of files) {
     const marked = marks.get(file.path);
     if (marked === undefined) continue;
-    const blob = blobOf(file);
-    out[file.path] = blob !== null && blob === marked ? { viewed: true, stale: false } : { viewed: false, stale: true };
+    // A blob the diff didn't know was marked as '': viewed while the diff still doesn't know it.
+    out[file.path] = (blobOf(file) ?? '') === marked ? { viewed: true, stale: false } : { viewed: false, stale: true };
   }
   return out;
 }
@@ -44,19 +44,19 @@ export class GitViewsService {
   ) {}
 
   /** `PUT /v1/plugins/repos/:mountId/views`: who can read the mount's folder. */
-  async setViewed(actor: Actor, mountId: string, input: { branch: string; path: string; viewed: boolean; blobSha: string }): Promise<{ path: string; viewed: FileViewed }> {
+  async setViewed(actor: Actor, mountId: string, input: { branch: string; path: string; viewed: boolean; blobSha: string | null }): Promise<{ path: string; viewed: FileViewed }> {
     await this.mounts.get(actor, mountId);
     await this.mark(actor.userId, mountId, input);
     return { path: input.path, viewed: { viewed: input.viewed, stale: false } };
   }
 
   /** The mark itself, for a caller that checked access (the pull request page's own route). */
-  async mark(userId: string, mountId: string, input: { branch: string; path: string; viewed: boolean; blobSha: string }): Promise<void> {
+  async mark(userId: string, mountId: string, input: { branch: string; path: string; viewed: boolean; blobSha: string | null }): Promise<void> {
     if (input.viewed) {
       await this.dataSource.query(
         `INSERT INTO "git_file_views" ("user_id", "mount_id", "branch", "path", "blob_sha", "viewed_at") VALUES ($1, $2, $3, $4, $5, now())
          ON CONFLICT ("user_id", "mount_id", "branch", "path") DO UPDATE SET "blob_sha" = EXCLUDED."blob_sha", "viewed_at" = now()`,
-        [userId, mountId, input.branch, input.path, input.blobSha],
+        [userId, mountId, input.branch, input.path, input.blobSha ?? ''],
       );
     } else {
       await this.dataSource.query(`DELETE FROM "git_file_views" WHERE "user_id" = $1 AND "mount_id" = $2 AND "branch" = $3 AND "path" = $4`, [userId, mountId, input.branch, input.path]);
