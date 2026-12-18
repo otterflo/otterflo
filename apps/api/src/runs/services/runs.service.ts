@@ -170,6 +170,10 @@ export const FIX_RUN_OFF: Record<string, ToolRuleValue> = {
   update_instructions: 'off',
   open_pull_request: 'off',
   comment_on_pull_request: 'off',
+  reply_to_review_comment: 'off',
+  resolve_review_thread: 'off',
+  update_pull_request: 'off',
+  update_pull_request_branch: 'off',
 };
 
 /** How often a long event stream reads its reader's access again, so access changes apply. */

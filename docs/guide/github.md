@@ -34,6 +34,7 @@ To make pushes ask, or turn them off, change **Push to GitHub** in Settings › 
 - **A chat** opens one when you press **Open pull request** on its branch strip, or when the agent asks to.
 - **The Code card** on a task, and the branch strip under a chat, show the branch, how far ahead it is, its pull request and its checks.
 - **Merged** moves the task to Done.
+- **The pull request's page** opens from any of them: review, comment, check and merge it in Otterflo. See [Pull requests in Otterflo](pull-requests.md).
 
 ## Watching and "Fix the failing check"
 
@@ -49,9 +50,13 @@ On a task, **Fix the failing check** under a failed check does the same on deman
 
 Watching stops when the pull request is merged or closed, after 10 wakes in a row with no new commits, or when you switch **Watching** off on the Code card or branch strip.
 
+## Agents and review comments
+
+Agents read a pull request's review threads (`list_review_threads`), reply in them (`reply_to_review_comment`), resolve them (`resolve_review_thread`), change the title or description (`update_pull_request`) and bring the base's new commits into the branch (`update_pull_request_branch`). On their own conversation's pull request these run without asking; on any other they ask first. Updating a branch by rebase rewrites it, so it asks, as a force push does.
+
 ## Merging
 
-An agent never merges on its own. When the work is ready, it asks with a card: **Merge #482 …?** Press **Merge**, or **Not now**. GitHub's branch protection still applies: required checks and reviews must pass first.
+An agent never merges on its own. When the work is ready, it asks with a card: **Merge #482 …?** Press **Merge**, or **Not now**. GitHub's branch protection still applies: required checks and reviews must pass first. When you've connected your own GitHub account, the merge shows as you on GitHub. You can also merge on the pull request's page.
 
 ## When repos are missing
 

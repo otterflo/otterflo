@@ -30,6 +30,23 @@ function ownsRow(run: Pick<Run, 'kind' | 'taskId' | 'chatId' | 'workspaceId'>, r
   return !!run.taskId && !!row.taskId && row.taskId.toUpperCase() === run.taskId.toUpperCase();
 }
 
+/**
+ * The review tools' implementations (contracts/pull-request-review.md, "Agent tools"), which
+ * PullRequestsModule hands over when it starts (PullReviewToolsService): this service finds the repo.
+ */
+export interface ReviewTools {
+  listThreads(caller: GithubCaller, mount: RepoMountDto, link: GithubLink, input: { number: number; state?: 'unresolved' | 'all' }): Promise<unknown>;
+  reply(caller: GithubCaller, mount: RepoMountDto, link: GithubLink, input: { number: number; threadId?: string; commentId?: string | number; body: string }): Promise<unknown>;
+  resolve(caller: GithubCaller, mount: RepoMountDto, link: GithubLink, input: { number: number; threadId: string; resolved?: boolean }): Promise<unknown>;
+  update(caller: GithubCaller, mount: RepoMountDto, link: GithubLink, input: { number: number; title?: string; body?: string }): Promise<unknown>;
+  updateBranch(caller: GithubCaller, mount: RepoMountDto, link: GithubLink, input: { number: number; method?: 'merge' | 'rebase' }): Promise<unknown>;
+  /**
+   * An ask_to_merge card's Merge as its person on GitHub, when they connected their own account
+   * (contracts/pull-request-review.md, "Merging"); null when the App merges it, as before.
+   */
+  mergeAsPerson(actor: Actor, mount: RepoMountDto, link: GithubLink, input: { number: number; sha: string; message: string }): Promise<{ merged: boolean; message: string } | null>;
+}
+
 /** Who calls the GitHub tools, and what they reach: a task run its team's folder only. */
 export interface GithubCaller {
   actor: Actor;
@@ -51,6 +68,8 @@ export interface GithubCaller {
  */
 @Injectable()
 export class GithubToolsService {
+  private reviewTools: ReviewTools | null = null;
+
   constructor(
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
     private readonly installations: GithubInstallationsService,
@@ -61,8 +80,26 @@ export class GithubToolsService {
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
+  /** PullRequestsModule's review tools, set when it starts. */
+  useReviewTools(tools: ReviewTools): void {
+    this.reviewTools = tools;
+  }
+
+  /** A review tool's call, on the repo the input names. */
+  private async reviewing<T>(caller: GithubCaller, input: RepoTarget, call: (tools: ReviewTools, mount: RepoMountDto, link: GithubLink) => Promise<T>): Promise<T> {
+    if (!this.reviewTools) throw new ToolError("This server can't review pull requests yet.");
+    const mount = await this.mountFor(caller, input);
+    const link = await this.linkFor(mount);
+    return this.calling(mount, () => call(this.reviewTools!, mount, link));
+  }
+
   for(caller: GithubCaller): GithubToolset {
     return {
+      listReviewThreads: (input) => this.reviewing(caller, input, (tools, mount, link) => tools.listThreads(caller, mount, link, input)),
+      replyToReviewComment: (input) => this.reviewing(caller, input, (tools, mount, link) => tools.reply(caller, mount, link, input)),
+      resolveReviewThread: (input) => this.reviewing(caller, input, (tools, mount, link) => tools.resolve(caller, mount, link, input)),
+      updatePullRequest: (input) => this.reviewing(caller, input, (tools, mount, link) => tools.update(caller, mount, link, input)),
+      updatePullRequestBranch: (input) => this.reviewing(caller, input, (tools, mount, link) => tools.updateBranch(caller, mount, link, input)),
       listPulls: async (input) => {
         const mount = await this.mountFor(caller, input);
         const pulls = await this.pulls(caller, mount, input.state ?? 'open');
@@ -147,6 +184,14 @@ export class GithubToolsService {
           );
           // A conversation's branch links it, watched from now on (contracts/github.md, "Watching a pull request").
           await this.conversationBranches.linkOpenedByTool(mount.id, branch, pull, true);
+          // Its description is the agent's own words (contracts/pull-request-review.md, "What is stored").
+          await this.dataSource
+            .query(
+              `INSERT INTO "github_pull_bodies" ("mount_id", "pr_number", "source", "by_user_id", "run_id", "body_sha256", "at") VALUES ($1, $2, 'agent', $3, $4, NULL, now())
+               ON CONFLICT ("mount_id", "pr_number") DO UPDATE SET "source" = 'agent', "by_user_id" = $3, "run_id" = $4, "body_sha256" = NULL, "at" = now()`,
+              [mount.id, pull.number, caller.actor.userId, run?.id ?? null],
+            )
+            .catch(() => undefined);
           return { number: pull.number, url: pull.url };
         });
       },
@@ -283,8 +328,8 @@ export class GithubToolsService {
   }
 
   /**
-   * Merges a card's pull request as the App, for its person (contracts/agent-swarms.md, "Asking the
-   * person"): only while its head is still `headSha` (GitHub refuses a moved head too) and GitHub can
+   * Merges a card's pull request as its person on GitHub when they connected their account, else as
+   * the App for them (contracts/agent-swarms.md, "Asking the person"; contracts/pull-request-review.md, "Merging"): only while its head is still `headSha` (GitHub refuses a moved head too) and GitHub can
    * merge it. Answers the pull request after, and `merged`; refused, its `blocked` says why.
    */
   async mergeAsApp(actor: Actor, mountId: string, number: number, headSha: string, base: string | null = null): Promise<{ merged: boolean; pull: MergeCardPull }> {
@@ -292,9 +337,11 @@ export class GithubToolsService {
     const before = this.view(mount.repo, pull, checks, headSha, base);
     if (before.blocked) return { merged: false, pull: before };
     const merges = mergesOf(this.provider)!;
-    const result = await this.calling(mount, () =>
-      merges.merge(link, mount.repo, number, { sha: headSha, message: `Merged by Otterflo for ${displayName(actor)}.` }, { userId: actor.userId }),
-    );
+    // As the person when they connected GitHub (actorFor(merge)), else through the App as before.
+    const asPerson = this.reviewTools ? await this.calling(mount, () => this.reviewTools!.mergeAsPerson(actor, mount, link, { number, sha: headSha, message: `Merged by ${displayName(actor)} in Otterflo.` })) : null;
+    const result =
+      asPerson ??
+      (await this.calling(mount, () => merges.merge(link, mount.repo, number, { sha: headSha, message: `Merged by Otterflo for ${displayName(actor)}.` }, { userId: actor.userId })));
     if (result.merged) return { merged: true, pull: { ...before, state: 'merged', blocked: null } };
     // GitHub said no: read it again for why, else its own words.
     const after = await this.readPull(actor, mountId, number).then((read) => this.view(mount.repo, read.pull, read.checks, headSha, base)).catch(() => before);

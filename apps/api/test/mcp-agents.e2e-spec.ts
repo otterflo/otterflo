@@ -161,7 +161,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
       // contracts/documents.md.
       'read_document',
       // contracts/agents-anywhere.md, "GitHub tools".
-      'list_pull_requests', 'get_pull_request', 'get_checks',
+      'list_pull_requests', 'get_pull_request', 'get_checks', 'list_review_threads',
     ]);
 
     for (const personal of [false, true]) {

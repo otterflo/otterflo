@@ -16,7 +16,7 @@ describe("a catalog entry's counts (contracts/plugins.md, \"The catalog\")", () 
   });
 
   it("gives GitHub's and a database's from their tools", () => {
-    expect(GITHUB_COUNTS).toEqual({ reads: 3, changes: 4, triggers: 2 });
+    expect(GITHUB_COUNTS).toEqual({ reads: 4, changes: 8, triggers: 2 });
     expect(DATABASE_COUNTS).toEqual({ reads: 3, changes: 0, triggers: 0 });
   });
 });

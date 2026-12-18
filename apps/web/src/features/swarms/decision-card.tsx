@@ -16,6 +16,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import type { Approval, ApprovalDecision, PersonRef } from "@/features/chats/run-types";
 import { toolName } from "@/features/chats/approval-text";
+import { PullTitleLink } from "@/features/github/pull/pull-link";
 import { readAskPerson, readAskToMerge } from "./parse";
 import type { AskPerson, AskToMerge } from "./types";
 import { linesText, mergeBranchesText } from "./words";
@@ -161,7 +162,11 @@ export function AskToMergeCard({ approval, merge, viewerId, deciding, onDecide }
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="text-sm font-semibold text-foreground">
-              Merge #{merge.number} {title}?
+              Merge #{merge.number}{" "}
+              <PullTitleLink repo={merge.repo} path={merge.path} number={merge.number}>
+                {title}
+              </PullTitleLink>
+              ?
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               {merge.repo ? <span className="truncate">{merge.repo}</span> : null}

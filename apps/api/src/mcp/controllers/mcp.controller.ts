@@ -743,9 +743,9 @@ export class McpController {
       asks: run.permissionMode === 'ask',
       approvals: this.approvals,
       signal,
-      // open_pull_request runs from the run's own task's or chat's branch, and comment_on_pull_request on
-      // that branch's pull request (contracts/github.md, "The push rule").
-      ownBranch: (tool, args) => (tool === 'comment_on_pull_request' ? this.githubTools.isOwnPullRequest(run, args) : this.githubTools.isOwnBranch(run, args)),
+      // open_pull_request runs from the run's own task's or chat's branch, and comment_on_pull_request and the
+      // review tools on that branch's pull request (contracts/github.md, "The push rule"; contracts/pull-request-review.md, "Agent tools").
+      ownBranch: (tool, args) => (tool === 'open_pull_request' ? this.githubTools.isOwnBranch(run, args) : this.githubTools.isOwnPullRequest(run, args)),
       ...(callRules ? { callRules } : {}),
       ...(onAnswered ? { onAnswered } : {}),
     });
@@ -761,6 +761,14 @@ export class McpController {
   private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>, imageRules?: CallRules): CallRules {
     return async (tool, args, rules): Promise<CallRule | null> => {
       if (tool === 'ask_to_merge') return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
+      // Updating a pull request's branch by rebase rewrites it: the stricter of its own rule and git_force_push's
+      // (contracts/pull-request-review.md, "Agent tools"), as a push that rewrites follows git_push and git_force_push.
+      if (tool === 'update_pull_request_branch' && args.method === 'rebase') {
+        let own = ruleForTool(tool, rules, false);
+        if (own === 'ask' && rules[tool] === undefined && rules['*'] === undefined && (await this.githubTools.isOwnPullRequest(await run(), args).catch(() => false))) own = 'allowed';
+        const rule = stricterRule(own, ruleForTool('git_force_push', rules, false));
+        return { rule, ...(rule === 'ask' ? { alwaysAsk: true } : {}) };
+      }
       // Its own chat's plan file only (keyed by the chat's id), and only for that chat's lead while the chat isn't shared;
       // anywhere else, the plan file follows write_file's rule, as any write does.
       if (tool === 'write_file' && mayBePlan(args.path)) {

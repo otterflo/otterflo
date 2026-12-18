@@ -275,6 +275,11 @@ describe('the prompt', () => {
       const task = repoSection(file('task'), box([app], 'folder', 'folder'));
       expect(task).toContain("Otterflo opens the task's pull request when the run ends; to open it sooner, use open_pull_request (find it with tool_search).");
       expect(task).not.toContain('In a chat');
+      // contracts/pull-request-review.md, "Agent tools": reviews are answered in their threads.
+      for (const section of [chat, task]) {
+        expect(section).toContain('list_review_threads names the threads, reply_to_review_comment replies (say what you changed and the commit, as "Fixed in 3f2a1c9.")');
+        expect(section).toContain('resolve_review_thread resolves one once it is fixed. update_pull_request changes the title or description, and update_pull_request_branch');
+      }
     });
   });
 

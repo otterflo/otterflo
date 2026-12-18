@@ -21,6 +21,9 @@ import { GithubInstallationsService, linkOf } from './github-installations.servi
 /** A run of the conversation that is still going: a lead waiting for the agents it started too. */
 const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_helpers'];
 
+/** How a conversation's run ran: a new one in it runs the same way. */
+type StartLike = { agent: string | null; model: Run['model'] | null; mode: Run['mode'] | null; where: RunWhere | null };
+
 /** Why a wake didn't start a run now: it waits, or it was dropped (with a note), or watching stopped. */
 type WakeOutcome = { started: string } | { waiting: 'busy' | 'not_due' | 'retry' } | { dropped: string } | { stopped: WatchStop } | { skipped: true };
 
@@ -174,7 +177,7 @@ export class GithubWatchService implements OnModuleInit {
     };
     let runId: string;
     try {
-      runId = row.taskId ? await this.wakeTask(row, person, text, fix, start) : await this.wakeChat(row, person, text, fix, start);
+      runId = await this.startIn(row, person, { message: text, instruction: text, fix, start, fromGithub: true });
     } catch (error) {
       if (error instanceof AppError && error.getStatus() === 409) {
         await this.branches.update({ id: row.id }, { watchDueAt: () => 'now()' });
@@ -218,13 +221,29 @@ export class GithubWatchService implements OnModuleInit {
     return { dropped: note };
   }
 
-  private async wakeTask(
+  /**
+   * A new run in a branch's conversation, as its last run ran (its agent, model, mode and place):
+   * a watched pull request's wake, and "Ask Otterflo to fix" (ConversationAskService, shared here,
+   * contracts/pull-request-review.md, "Asking Otterflo"). In a chat, a message whose text is
+   * `message`, from GitHub for a wake and from the person for an ask; a task's run gets
+   * `instruction` after its task's own.
+   */
+  async startIn(
     row: GithubTaskBranch,
     person: Actor,
-    text: string,
-    fix: RunFixesCheck | null,
-    start: { agent: string | null; model: Run['model'] | null; mode: Run['mode'] | null; where: RunWhere | null },
+    input: { message: string; instruction: string; fix: RunFixesCheck | null; start?: StartLike; fromGithub: boolean },
   ): Promise<string> {
+    const start = input.start ?? (await this.startOf(row));
+    return row.taskId ? this.wakeTask(row, person, input.instruction, input.fix, start) : this.wakeChat(row, person, input, start);
+  }
+
+  /** How the conversation's newest run ran: a new one runs the same way. */
+  async startOf(row: GithubTaskBranch): Promise<StartLike> {
+    const last = await this.lastRun(row);
+    return { agent: last?.agent.id ?? null, model: last?.model ?? null, mode: last?.mode ?? null, where: last ? whereOf(last.sandbox) : null };
+  }
+
+  private async wakeTask(row: GithubTaskBranch, person: Actor, text: string, fix: RunFixesCheck | null, start: StartLike): Promise<string> {
     if (!start.agent) throw new AppError('invalid', 'no run of the task to start again.', 400);
     const run = await this.taskRuns.start(
       person,
@@ -236,14 +255,14 @@ export class GithubWatchService implements OnModuleInit {
     return run.id;
   }
 
-  /** A message in the chat from GitHub, for its person, and the run that answers it: as a routine's chat message is. */
+  /** A message in the chat (from GitHub for a wake, from the person for an ask), and the run that answers it: as a routine's chat message is. */
   private async wakeChat(
     row: GithubTaskBranch,
     person: Actor,
-    text: string,
-    fix: RunFixesCheck | null,
-    start: { agent: string | null; model: Run['model'] | null; mode: Run['mode'] | null; where: RunWhere | null },
+    input: { message: string; instruction: string; fix: RunFixesCheck | null; fromGithub: boolean },
+    start: StartLike,
   ): Promise<string> {
+    const { fix } = input;
     const chatId = row.chatId!;
     // A deleted chat is gone too (contracts/product-api.md, "Pin, archive and delete").
     const chat = await this.dataSource.getRepository(Chat).findOneBy({ id: chatId, deletedAt: IsNull() });
@@ -260,11 +279,11 @@ export class GithubWatchService implements OnModuleInit {
         tx.create(ChatMessage, {
           chatId,
           role: 'user',
-          content: text,
+          content: input.message,
           attachments: [],
           authorUserId: person.userId,
           authorName: person.name || person.email,
-          authorAgent: { ...GITHUB_AGENT },
+          authorAgent: input.fromGithub ? { ...GITHUB_AGENT } : null,
         }),
       );
       const run = await this.runsService.create(
@@ -272,7 +291,7 @@ export class GithubWatchService implements OnModuleInit {
           workspaceId: row.workspaceId,
           kind: 'chat',
           startedBy: person,
-          instruction: text,
+          instruction: input.instruction,
           agent,
           model: start.model,
           mode: start.mode,
@@ -292,7 +311,7 @@ export class GithubWatchService implements OnModuleInit {
   }
 
   /** The conversation's newest run: where a wake runs, as whom, in which mode. */
-  private async lastRun(row: GithubTaskBranch): Promise<Run | null> {
+  async lastRun(row: GithubTaskBranch): Promise<Run | null> {
     return row.chatId
       ? this.runs.findOne({ where: { chatId: row.chatId }, order: { createdAt: 'DESC' } })
       : this.runs
@@ -302,7 +321,7 @@ export class GithubWatchService implements OnModuleInit {
           .getOne();
   }
 
-  private async running(row: GithubTaskBranch): Promise<boolean> {
+  async running(row: GithubTaskBranch): Promise<boolean> {
     const rows: unknown[] = row.chatId
       ? await this.dataSource.query(`SELECT 1 FROM "runs" WHERE "chat_id" = $1 AND "status" = ANY($2) AND "finished_at" IS NULL LIMIT 1`, [row.chatId, ACTIVE])
       : await this.dataSource.query(`SELECT 1 FROM "runs" WHERE "workspace_id" = $1 AND upper("task_id") = upper($2) AND "status" = ANY($3) AND "finished_at" IS NULL LIMIT 1`, [
@@ -314,7 +333,7 @@ export class GithubWatchService implements OnModuleInit {
   }
 
   /** Whether a person may still use a mount: a member who reads its team folder. */
-  private async reaches(workspaceId: string, userId: string, teamId: string): Promise<boolean> {
+  async reaches(workspaceId: string, userId: string, teamId: string): Promise<boolean> {
     const rows: unknown[] = await this.dataSource.query(
       `SELECT 1 FROM "workspace_members" m JOIN "teams" t ON t."id" = $3 AND t."workspace_id" = m."workspace_id"
        WHERE m."workspace_id" = $1 AND m."user_id" = $2
@@ -325,7 +344,7 @@ export class GithubWatchService implements OnModuleInit {
     return rows.length > 0;
   }
 
-  private async actorOf(userId: string, workspaceId: string): Promise<Actor | null> {
+  async actorOf(userId: string, workspaceId: string): Promise<Actor | null> {
     const rows: Array<{ id: string; name: string | null; email: string; image: string | null }> = await this.dataSource.query(
       `SELECT u."id", u."name", u."email", u."image" FROM "users" u JOIN "workspace_members" m ON m."user_id" = u."id" AND m."workspace_id" = $2 WHERE u."id" = $1`,
       [userId, workspaceId],

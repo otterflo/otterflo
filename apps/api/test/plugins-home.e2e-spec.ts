@@ -115,7 +115,7 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
     expect(entry('notion').counts).toEqual({ reads: 5, changes: 3, triggers: 0 });
     // sample-app.request writes only sometimes: it counts as a change.
     expect(entry('sample-app').counts).toEqual({ reads: 1, changes: 3, triggers: 0 });
-    expect(entry('github').counts).toEqual({ reads: 3, changes: 4, triggers: 2 });
+    expect(entry('github').counts).toEqual({ reads: 4, changes: 8, triggers: 2 });
     expect(entry('postgres').counts).toEqual({ reads: 3, changes: 0, triggers: 0 });
     expect(entry('imap')).toMatchObject({ via: 'direct', counts: { reads: expect.any(Number), changes: expect.any(Number), triggers: 0 } });
 

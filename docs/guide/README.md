@@ -20,6 +20,7 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [GitHub](github.md): connect GitHub, put repos in Files, and how agents work on branches, push, open pull requests and fix failing checks.
 - [Your GitHub account](github-account.md): connect your own GitHub account so the reviews, comments and merges you make in Otterflo show as you.
 - [What agents changed](code-changes.md): each turn's diff in the chat, the whole branch on a task's Code tab, Viewed files, and Undo this turn.
+- [Pull requests in Otterflo](pull-requests.md): review a pull request's files, comment as you or through Otterflo's app, rewrite its description, fix its checks and merge it.
 - [The runner](runner.md): connect a database on a private network that Otterflo can't reach from the internet.
 
 Developer docs, for running the code and how it fits together, are in [../development.md](../development.md) and [../architecture.md](../architecture.md), and self-hosting is in [../self-hosting/](../self-hosting/).

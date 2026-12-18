@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, type Repository } from 'typeorm';
 import { AppError, unauthorized, unavailable } from '../../common/lib/errors.js';
@@ -21,6 +22,8 @@ import { GithubInstallationsService } from './github-installations.service.js';
 import { RepoMirrorClient } from './repo-mirror.client.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { RepoInfoService } from './repo-info.service.js';
+import { partsOf } from '../../pull-requests/lib/pull-parts.js';
+import { pullSignals } from '../../pull-requests/lib/pull-signals.js';
 
 type Json = Record<string, any>;
 
@@ -45,6 +48,8 @@ export const HANDLED_EVENTS: ReadonlySet<string> = new Set([
   'installation',
   'installation_repositories',
   'installation_target',
+  // A person took back their authorization of the App on GitHub (contracts/github-accounts.md, "Disconnect, revoke").
+  'github_app_authorization',
 ]);
 
 /** A pull request as webhooks name it. */
@@ -79,6 +84,7 @@ export class GithubWebhooksService {
     private readonly conversationBranches: GithubBranchesService,
     private readonly githubRuns: GithubRunsService,
     private readonly conflicts: GithubConflictsService,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   async receive(headers: IncomingHttpHeaders, body: Buffer): Promise<WebhookResultDto> {
@@ -106,6 +112,8 @@ export class GithubWebhooksService {
   /** True when the event touched something Otterflo knows. */
   async handle(delivery: WebhookDelivery): Promise<boolean> {
     const payload = delivery.payload as Json;
+    // No installation in it: handed to people's GitHub accounts before any installation lookup.
+    if (delivery.event === 'github_app_authorization') return this.authorizationRevoked(payload);
     const installationId = payload.installation?.id !== undefined ? String(payload.installation.id) : null;
     if (!installationId) return false;
     if (!HANDLED_EVENTS.has(delivery.event)) return false;
@@ -120,6 +128,9 @@ export class GithubWebhooksService {
       (entry) => entry.repo.toLowerCase() === fullName.toLowerCase() && entry.installationId === installationId,
     );
     if (!mount) return false;
+    // The pull request page reads again what changed (contracts/pull-request-review.md, "Webhooks").
+    await this.signalPulls(mount, delivery.event, payload).catch((error: unknown) => this.logger.warn(`Pull request page signal: ${String(error)}`));
+    if (delivery.event === 'pull_request_review_thread') return true;
     switch (delivery.event) {
       case 'pull_request':
         return this.pullRequest(mount, payload);
@@ -288,14 +299,16 @@ export class GithubWebhooksService {
   private async review(mount: MountEntry, payload: Json): Promise<boolean> {
     const review = payload.review as Json | undefined;
     if (payload.action !== 'submitted' || !review || !payload.pull_request) return false;
-    if (isBot(payload.sender) || isBot(review.user)) return false;
+    // The App's own reviews never wake, except those Otterflo posted for a person (contracts/pull-request-review.md, "Webhooks").
+    const forPerson = isBot(payload.sender) || isBot(review.user) ? await this.postedForPerson(review.id) : null;
+    if ((isBot(payload.sender) || isBot(review.user)) && !forPerson) return false;
     const row = await this.linkedRow(mount, payload.pull_request);
     if (!row) return false;
     const state = String(review.state ?? '').toLowerCase();
     const body = typeof review.body === 'string' ? (review.body as string).trim() : '';
     if (state === 'approved' || (state === 'commented' && !body)) return true;
     await this.watch.note(row.id, [
-      { kind: 'review', at: new Date().toISOString(), author: String(review.user?.login ?? 'someone'), state, body: cutBody(body), url: review.html_url ?? null },
+      { kind: 'review', at: new Date().toISOString(), author: forPerson ?? String(review.user?.login ?? 'someone'), state, body: cutBody(body), url: review.html_url ?? null },
     ]);
     return true;
   }
@@ -304,14 +317,16 @@ export class GithubWebhooksService {
   private async reviewComment(mount: MountEntry, payload: Json): Promise<boolean> {
     const comment = payload.comment as Json | undefined;
     if (payload.action !== 'created' || !comment || !payload.pull_request) return false;
-    if (isBot(payload.sender) || isBot(comment.user)) return false;
+    // A person's comment through the App wakes as theirs (contracts/pull-request-review.md, "Webhooks").
+    const forPerson = isBot(payload.sender) || isBot(comment.user) ? await this.postedForPerson(comment.id) : null;
+    if ((isBot(payload.sender) || isBot(comment.user)) && !forPerson) return false;
     const row = await this.linkedRow(mount, payload.pull_request);
     if (!row) return false;
     await this.watch.note(row.id, [
       {
         kind: 'review_comment',
         at: new Date().toISOString(),
-        author: String(comment.user?.login ?? 'someone'),
+        author: forPerson ?? String(comment.user?.login ?? 'someone'),
         body: cutBody(comment.body),
         path: typeof comment.path === 'string' ? comment.path : null,
         line: Number.isInteger(comment.line) ? (comment.line as number) : null,
@@ -319,6 +334,84 @@ export class GithubWebhooksService {
       },
     ]);
     return true;
+  }
+
+  /**
+   * `github_app_authorization` `revoked`: a person removed the App from their authorized apps on
+   * GitHub, so their link here needs reconnecting (GithubAccountsService.authorizationRevoked, stream
+   * A's). The GitHub module can't import that module, so it is found at call time.
+   */
+  private async authorizationRevoked(payload: Json): Promise<boolean> {
+    if (payload.action !== 'revoked') return false;
+    const githubUserId = payload.sender?.id;
+    if (githubUserId === undefined || githubUserId === null) return false;
+    const { GithubAccountsService } = await import('../../github-accounts/services/github-accounts.service.js');
+    const accounts = this.moduleRef.get(GithubAccountsService, { strict: false });
+    await accounts.authorizationRevoked(String(githubUserId));
+    return true;
+  }
+
+  /** "Alex Morgan via Otterflo" when Otterflo posted this comment or review through the App for a person; else null. */
+  private async postedForPerson(id: unknown): Promise<string | null> {
+    if (id === undefined || id === null) return null;
+    const rows: Array<{ name: string | null }> = await this.dataSource
+      .query(
+        `SELECT COALESCE(NULLIF(u."name", ''), u."email") AS "name" FROM "github_posted_comments" p JOIN "users" u ON u."id" = p."user_id"
+         WHERE p."github_id" = $1 AND p."acted_as" = 'app' AND p."user_id" IS NOT NULL LIMIT 1`,
+        [String(id)],
+      )
+      .catch(() => []);
+    return rows[0]?.name ? `${rows[0].name} via Otterflo` : null;
+  }
+
+  /** The pull requests an event is about, and the parts of their page it changes. */
+  private async signalPulls(mount: MountEntry, event: string, payload: Json): Promise<void> {
+    const base = { workspaceId: mount.workspaceId, mountId: mount.id, repo: mount.repo };
+    const action = typeof payload.action === 'string' ? payload.action : null;
+    const raise = (number: unknown, parts = partsOf(event, action), extra: { body?: { text: string; editor: string | null } } = {}) =>
+      Number.isInteger(Number(number)) && Number(number) > 0 ? pullSignals.raise({ ...base, number: Number(number), parts, ...extra }) : Promise.resolve();
+    switch (event) {
+      case 'pull_request': {
+        const pull = payload.pull_request as Json | undefined;
+        const edited = action === 'edited' && payload.changes?.body && typeof pull?.body === 'string';
+        await raise(pull?.number, partsOf(event, action), edited ? { body: { text: pull!.body as string, editor: typeof payload.sender?.login === 'string' ? payload.sender.login : null } } : {});
+        return;
+      }
+      case 'pull_request_review':
+      case 'pull_request_review_comment':
+      case 'pull_request_review_thread':
+        await raise(payload.pull_request?.number);
+        return;
+      case 'issue_comment':
+        if (payload.issue?.pull_request) await raise(payload.issue.number);
+        return;
+      case 'check_run':
+      case 'check_suite': {
+        const check = (payload.check_run ?? payload.check_suite) as Json | undefined;
+        for (const ref of Array.isArray(check?.pull_requests) ? (check!.pull_requests as Json[]) : []) await raise(ref.number);
+        return;
+      }
+      case 'status': {
+        const rows: Array<{ pr_number: number }> = await this.dataSource.query(
+          `SELECT "pr_number" FROM "github_task_branches" WHERE "mount_id" = $1 AND "pr_number" IS NOT NULL AND ("head_sha" = $2 OR "pushed_sha" = $2)`,
+          [mount.id, String(payload.sha ?? '')],
+        );
+        for (const row of rows) await raise(row.pr_number);
+        return;
+      }
+      case 'push': {
+        const branch = typeof payload.ref === 'string' && payload.ref.startsWith('refs/heads/') ? payload.ref.slice('refs/heads/'.length) : null;
+        if (!branch) return;
+        const rows: Array<{ pr_number: number; head: boolean }> = await this.dataSource.query(
+          `SELECT "pr_number", "branch" = $2 AS "head" FROM "github_task_branches" WHERE "mount_id" = $1 AND "pr_number" IS NOT NULL AND "pr_state" = 'open' AND ("branch" = $2 OR "base_branch" = $2)`,
+          [mount.id, branch],
+        );
+        for (const row of rows) await raise(row.pr_number, partsOf('push', null, { base: !row.head }));
+        return;
+      }
+      default:
+        return;
+    }
   }
 
   /** The branch row a pull request in a payload is linked to: by its head branch, else its number. */

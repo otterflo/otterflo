@@ -254,6 +254,13 @@ export const GITHUB_TOOLS: readonly ToolInfo[] = [
   { tool: 'comment_on_pull_request', title: 'Comment on a pull request', source: 'otterflo', readOnly: false, group: 'git' },
   // contracts/github.md, "Watching a pull request": an agent turns watching of its own pull request on or off.
   { tool: 'watch_pull_request', title: 'Watch a pull request', source: 'otterflo', readOnly: false, group: 'git' },
+  // contracts/pull-request-review.md, "Agent tools": threads are read; replying, resolving, editing and
+  // updating the branch run on the conversation's own pull request and ask on any other (OWN_BRANCH_TOOLS).
+  { tool: 'list_review_threads', title: 'List review threads', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'reply_to_review_comment', title: 'Reply to a review comment', source: 'otterflo', readOnly: false, group: 'git' },
+  { tool: 'resolve_review_thread', title: 'Resolve a review thread', source: 'otterflo', readOnly: false, group: 'git' },
+  { tool: 'update_pull_request', title: 'Update a pull request', source: 'otterflo', readOnly: false, group: 'git' },
+  { tool: 'update_pull_request_branch', title: "Update a pull request's branch", source: 'otterflo', readOnly: false, group: 'git' },
 ];
 
 /**
@@ -388,7 +395,15 @@ export const AUTO_BY_DEFAULT: readonly string[] = [
   // Each change is a version of the skill's SKILL.md, with Undo on its line (contracts/skills.md).
   'save_skill',
   'comment_on_pull_request',
+  // The review tools: on the conversation's own pull request only, as comment_on_pull_request (contracts/pull-request-review.md, "Agent tools").
+  'reply_to_review_comment',
+  'resolve_review_thread',
+  'update_pull_request',
+  'update_pull_request_branch',
 ];
+
+/** The tools of AUTO_BY_DEFAULT that run with no rule on the conversation's own pull request only (OWN_BRANCH_TOOLS). */
+const OWN_PULL_REQUEST_TOOLS: ReadonlySet<string> = new Set(['comment_on_pull_request', 'reply_to_review_comment', 'resolve_review_thread', 'update_pull_request', 'update_pull_request_branch']);
 
 /**
  * Tools that change something but run when no rule is set: post_message writes only to the run's
@@ -397,7 +412,7 @@ export const AUTO_BY_DEFAULT: readonly string[] = [
  * person can set them to Ask or Off.
  */
 export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
-  ...AUTO_BY_DEFAULT.filter((tool) => tool !== 'comment_on_pull_request'),
+  ...AUTO_BY_DEFAULT.filter((tool) => !OWN_PULL_REQUEST_TOOLS.has(tool)),
   'post_message',
   // The button is the person's own ask (contracts/agent-runs.md, "Fix with agent").
   'fix_file',
@@ -425,7 +440,7 @@ export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
  * (contracts/github.md, "The push rule"), and commenting on that branch's pull request. The MCP
  * server's gate decides per call (RunToolGate).
  */
-export const OWN_BRANCH_TOOLS: ReadonlySet<string> = new Set(['open_pull_request', 'comment_on_pull_request']);
+export const OWN_BRANCH_TOOLS: ReadonlySet<string> = new Set(['open_pull_request', ...OWN_PULL_REQUEST_TOOLS]);
 
 /**
  * Tools whose rule can only be Allowed or Off: a sandbox can't ask before each connection. With no

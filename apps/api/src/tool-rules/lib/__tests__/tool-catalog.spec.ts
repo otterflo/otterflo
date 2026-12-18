@@ -60,6 +60,7 @@ describe('tool groups for the agent rules page', () => {
       ['list_pull_requests', 'Read files and tasks'],
       ['get_pull_request', 'Read files and tasks'],
       ['get_checks', 'Read files and tasks'],
+      ['list_review_threads', 'Read files and tasks'],
       ['write_file', 'Write files'],
       ['fix_file', 'Write files'],
       ['convert_document', 'Write files'],
@@ -109,6 +110,10 @@ describe('tool groups for the agent rules page', () => {
       ['open_pull_request', 'GitHub'],
       ['comment_on_pull_request', 'GitHub'],
       ['watch_pull_request', 'GitHub'],
+      ['reply_to_review_comment', 'GitHub'],
+      ['resolve_review_thread', 'GitHub'],
+      ['update_pull_request', 'GitHub'],
+      ['update_pull_request_branch', 'GitHub'],
       ['merge_pull_request', 'GitHub'],
       ['use_secret', 'Use secrets'],
       ['webfetch', 'Search and read the web'],
@@ -266,8 +271,10 @@ describe('tool groups for the agent rules page', () => {
   it('lets pushes and watching run with no rule; rewriting a pushed branch, opening and commenting on a pull request ask (contracts/github.md, "The push rule")', () => {
     const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, tool.default]));
     expect(shown).toMatchObject({ git_push: 'allowed', git_force_push: 'ask', watch_pull_request: 'allowed', open_pull_request: 'ask', comment_on_pull_request: 'ask' });
-    // Both run for the conversation's own branch and its pull request (the gate decides per call).
-    expect([...OWN_BRANCH_TOOLS]).toEqual(['open_pull_request', 'comment_on_pull_request']);
+    // They run for the conversation's own branch and its pull request (the gate decides per call), the review tools too
+    // (contracts/pull-request-review.md, "Agent tools"); listing threads is a read.
+    expect([...OWN_BRANCH_TOOLS]).toEqual(['open_pull_request', 'comment_on_pull_request', 'reply_to_review_comment', 'resolve_review_thread', 'update_pull_request', 'update_pull_request_branch']);
+    expect(shown).toMatchObject({ list_review_threads: 'allowed', reply_to_review_comment: 'ask', resolve_review_thread: 'ask', update_pull_request: 'ask', update_pull_request_branch: 'ask' });
     expect(toolsByGroup().find((tool) => tool.tool === 'git_force_push')).toMatchObject({ source: 'sandbox', title: 'Rewrite a pushed branch', takes: ['allowed', 'ask', 'off'] });
     expect(ruleForTool('git_push', {}, false)).toBe('allowed');
     // A rule a person or the workspace saved stays as it is.
@@ -316,11 +323,16 @@ describe('tool groups for the agent rules page', () => {
       'remember',
       'save_skill',
       'comment_on_pull_request',
+      'reply_to_review_comment',
+      'resolve_review_thread',
+      'update_pull_request',
+      'update_pull_request_branch',
     ]);
-    for (const tool of AUTO_BY_DEFAULT) if (tool !== 'comment_on_pull_request') expect(ALLOW_BY_DEFAULT.has(tool), tool).toBe(true);
+    // Those on a pull request run on the conversation's own only (OWN_BRANCH_TOOLS): elsewhere they ask.
+    for (const tool of AUTO_BY_DEFAULT) expect(ALLOW_BY_DEFAULT.has(tool), tool).toBe(!OWN_BRANCH_TOOLS.has(tool));
     // Destructive, outward, money and access stay Ask: deleting a chat, merging, secrets, other branches' pull requests,
     // rewriting a pushed branch, and any tool the catalog doesn't know (another MCP server's writes).
-    for (const tool of ['delete_chat', 'merge_pull_request', 'use_secret', 'open_pull_request', 'comment_on_pull_request', 'git_force_push', 'linear_create_issue']) {
+    for (const tool of ['delete_chat', 'merge_pull_request', 'use_secret', 'open_pull_request', 'comment_on_pull_request', 'update_pull_request_branch', 'git_force_push', 'linear_create_issue']) {
       expect(ruleForTool(tool, {}, false), tool).toBe('ask');
     }
   });
