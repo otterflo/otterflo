@@ -264,8 +264,9 @@ mod tests {
                     url=https://api.acme.example/v1?token=s3cr3t-value&page=2 password=\"correct horse\" key ofk_live0123456789xyz \
                     and ghp_0123456789abcdefghij0123 in acme/web mount=m1 code=git_failed off_reason=server offset_value_for_the_layout";
         let clean = scrub(line);
-        for secret in ["hunter2", "ofd_0123456789abcdef", "s3cr3t-value", "correct horse", "ofk_live0123456789xyz", "ghp_0123456789abcdefghij0123"] {
-            assert!(!clean.contains(secret), "{secret} in {clean}");
+        // The failure messages never print a planted value.
+        for (n, planted) in ["hunter2", "ofd_0123456789abcdef", "s3cr3t-value", "correct horse", "ofk_live0123456789xyz", "ghp_0123456789abcdefghij0123"].iter().enumerate() {
+            assert!(!clean.contains(planted), "planted value {n} reached the scrubbed line");
         }
         for kept in [
             "https://github.com/acme/web.git",
@@ -279,7 +280,7 @@ mod tests {
             "offset_value_for_the_layout",
             "in acme/web",
         ] {
-            assert!(clean.contains(kept), "{kept} missing from {clean}");
+            assert!(clean.contains(kept), "{kept} missing from the scrubbed line");
         }
         assert_eq!(scrub("nothing to hide in acme/web: fatal: early EOF"), "nothing to hide in acme/web: fatal: early EOF");
     }
@@ -332,14 +333,14 @@ mod tests {
         tracing::warn!(token = "s3cr3t-value", "pushing to https://alex:hunter2@github.com/acme/web.git with Bearer ofd_0123456789abcdef");
 
         let text = std::fs::read_to_string(file.current()).unwrap();
-        let line = text.lines().find(|line| line.contains("repo clone failed")).unwrap_or_else(|| panic!("no clone line in {text}"));
+        let line = text.lines().find(|line| line.contains("repo clone failed")).expect("a clone line in the log file");
         for part in ["WARN", "place=drive", "id=u1.w1", "mount=m7", "repo=acme/web", "failures=1", "retry_in_secs=60", "ssh: ", "https: "] {
-            assert!(line.contains(part), "{part} missing from {line}");
+            assert!(line.contains(part), "{part} missing from the clone line");
         }
-        assert!(line.contains("fatal:") || line.contains("error:"), "git's own line: {line}");
+        assert!(line.contains("fatal:") || line.contains("error:"), "git's own line in the clone line");
         assert!(!text.contains('\u{1b}'), "no colors in the file");
-        for secret in ["hunter2", "s3cr3t-value", "ofd_0123456789abcdef"] {
-            assert!(!text.contains(secret), "{secret} in {text}");
+        for (n, planted) in ["hunter2", "s3cr3t-value", "ofd_0123456789abcdef"].iter().enumerate() {
+            assert!(!text.contains(planted), "planted value {n} reached the log file");
         }
         assert!(text.contains("https://github.com/acme/web.git"));
     }
