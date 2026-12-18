@@ -187,6 +187,8 @@ export interface RepoBranch {
   /** The commits that waiting push holds: those not on GitHub yet. Null when no push waits or its card doesn't say. */
   waitingCommits?: number | null;
   task: { id: string; title: string } | null;
+  /** A chat's branch (2026-12-18): its title for the chat's owner, else null. Servers before it leave it out. */
+  chat?: { id: string; title: string | null } | null;
   by?: MadeBy | null;
   pullRequest: PullRequest | null;
 }

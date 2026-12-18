@@ -14,6 +14,23 @@ Each shared repo has **Add to Files** in Plugins › GitHub. Pick where it goes,
 
 Git owns the files in a repo folder. Otterflo doesn't keep versions of them, and nobody saves files there directly: changes go through a branch. Drop a document on a repo folder and Otterflo asks whether to put it beside the repo or add it to the repo, which goes through a task's branch.
 
+## The repo page
+
+Open a repo folder and its page has tabs, as on GitHub:
+
+- **Code**: the files at a branch (pick another in the branch menu), and the folder's README under them.
+- **Pull requests**: the repo's pull requests, 25 a page, with **Open** and **Closed** and their counts. Narrow the list by **Author**, by **Checks** (passing, failing or running) or by words in the search box, and sort it by recently updated, newest, oldest or most commented. The quick views say how many each holds:
+  - **All open**: every open pull request.
+  - **Needs your review**: those waiting for your review on GitHub. It needs your own GitHub account: without one it says **Connect GitHub**.
+  - **Yours**: those you opened on GitHub, and those Otterflo opened for your tasks and chats.
+  - **From agents**: those Otterflo's agents opened, for anyone.
+  - **Checks failing**: those whose checks failed.
+
+  Each row shows the branch, who it's for ("Otterflo for Alex Morgan") or who opened it, its checks, its review (Approved, Changes requested, Review needed or Draft) and its comments.
+- **Branches**: the branches tasks and chats made, whether each is pushed, and its pull request. Pick one to see its code.
+
+The tab is part of the page's address, so a link opens it and Back returns to the tab before.
+
 ## How agents work on a branch
 
 - **One branch per conversation.** Each task or chat gets its own branch in a repo the first time it changes that repo: `otterflo/DEV-12-fix-the-login-page` for a task, `otterflo/chat-4f0e1a2b-…` for a chat. Reading code, searching and answering make no branch. A task's later runs keep working on the same branch.

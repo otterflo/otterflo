@@ -16,6 +16,7 @@ import { isMapTab } from "@/features/workspace-map/map-tab";
 import { teamsQuery } from "@/lib/api/queries";
 import { GUIDE_TAB_ID, isChangesTab, isGuideTab, isPageTab, isPullTab, pageTabContext, parsePullTab, pullNumber, pullTabId, teamspaceOfTab, teamspaceTabId } from "./page-tabs";
 import { isCodeTab } from "@/features/github/format";
+import { repoTabParam, type RepoTab } from "@/features/github/repo-tabs";
 import { mountsQuery } from "@/features/github/api";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import { useDesignFocus } from "@/features/design/design-focus";
@@ -46,10 +47,12 @@ export interface FilesSearch extends AskSearch {
   chat?: string;
   /** A pull request's address only: the file its Files tab opens at (./activity.tsx). */
   path?: string;
+  /** A repo folder's address only: its tab other than Code (`pulls`, `branches`, `issues`; features/github/repo-tabs.ts). */
+  tab?: Exclude<RepoTab, "code">;
 }
 
 export function validateFilesSearch(search: Record<string, unknown>): FilesSearch {
-  return { chat: typeof search.chat === "string" && search.chat ? search.chat : undefined, ...validateAskSearch(search) };
+  return { chat: typeof search.chat === "string" && search.chat ? search.chat : undefined, tab: repoTabParam(search.tab), ...validateAskSearch(search) };
 }
 
 /**
@@ -357,13 +360,21 @@ export function FilesWorkbench() {
   const targetKey = target.params ? `${target.to}|${Object.values(target.params).join("|")}` : target.to;
   // A teamspace's name comes with the teams: until then its address stays as it is.
   const showing = showsTarget(params, target) || (teamspaceOfTab(files.tabs.active) !== null && teams.isPending);
+  // A repo folder's `?tab=` on an address that isn't a folder's (a pull request opened from its list) goes.
+  const strayTab = Boolean(search.tab) && !target.params?.file;
   useEffect(() => {
-    if (!linkHandled.current || showing) return;
+    if (!linkHandled.current || (showing && !strayTab)) return;
     // The store moved on since this render (Home took the tab out of view): the next render decides.
     if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
-    // `?ask=1` focused an ask box as its page opened: it doesn't follow to another tab, nor a pull request's `?path=`.
-    void navigate({ ...target, search: (previous: FilesSearch) => ({ ...previous, ask: undefined, ...(pullOpen ? {} : { path: undefined }) }), replace: true });
-  }, [targetKey, showing, navigate]);
+    // `?ask=1` focused an ask box as its page opened: it doesn't follow to another tab, nor a pull request's `?path=`,
+    // nor a repo folder's `?tab=` (it stays while the address names the same folder, renamed).
+    const sameFile = Boolean(target.params?.file) && idFromSlug(target.params?.file) === idFromSlug(params.file);
+    void navigate({
+      ...target,
+      search: (previous: FilesSearch) => ({ ...previous, ask: undefined, ...(pullOpen ? {} : { path: undefined }), ...(sameFile ? {} : { tab: undefined }) }),
+      replace: true,
+    });
+  }, [targetKey, showing, strayTab, navigate]);
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
   // A design's selected layer rides along on its chip (W105).

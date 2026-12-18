@@ -19,6 +19,7 @@ describe("the pull request page's GraphQL operations", () => {
       ['EnablePullRequestAutoMerge', '0bce27564caa7f84a13f88ffed5c52b5ee1c00ad20a4de284a3915ce11c8c417', 'allowed'],
       ['DisablePullRequestAutoMerge', '7aa8f9c168547e4cd97f1abc99282e75596e6645ecdbfce57651f8adae484ccb', 'allowed'],
       ['UpdatePullRequestBranch', '803ac8e978a2ee6b03c66c4e212128cc8bcc0e440f7d37411fb1094f53817735', 'allowed'],
+      ['RepoPullRequests', 'b47da985c8b01eb27ceae5f31916c90dcddd95d896872ce4d790d1958cff74e0', 'allowed'],
     ]);
   });
 

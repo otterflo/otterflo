@@ -2,8 +2,8 @@
  * Back from GitHub (contracts/github-accounts.md, "Web", "Coming back"): the API sends the browser
  * to `<returnTo>?github_account=connected` or `?github_account=error&code=<code>`. The page reads
  * it once, says so in a toast and drops the two parameters from the address, replacing the
- * history entry. Settings › Connected accounts and the pull request bar, the two places a connect
- * starts from, both run it; whichever runs first takes it.
+ * history entry. Settings › Connected accounts, the pull request bar and the repo page's Pull
+ * requests tab, the places a connect starts from, all run it; whichever runs first takes it.
  */
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";

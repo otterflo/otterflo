@@ -23,6 +23,7 @@ import type { GithubRequest, RawGithubRequest } from './github-calls.js';
 import { handle as handleFakeRoute } from './fake-github-api.js';
 import { basicTokenAuthorization, type GithubLink, ProviderError } from './github-provider.js';
 import { fakeRequestedBy } from '../../plugins/lib/fake-connect-client.js';
+import { REPO_PULL_REQUESTS, searchesStayIn } from '../../pull-requests/lib/pull-list-operation.js';
 
 type Json = Record<string, unknown>;
 
@@ -81,6 +82,12 @@ export const FAKE_GIT_PROXY_URL = 'https://git.otterflo.fake.invalid';
 const ulid = (): string => [...randomBytes(26)].map((byte) => '0123456789abcdefghjkmnpqrstvwxyz'[byte % 32]).join('');
 const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
 const SESSION_MS = 30 * 60_000;
+
+/** The GraphQL operations the fake cloud passes through, by name and the SHA-256 of their text. */
+const FAKE_GRAPHQL_ALLOWLIST = new Map([[REPO_PULL_REQUESTS.name, createHash('sha256').update(REPO_PULL_REQUESTS.query, 'utf8').digest('hex')]]);
+
+/** The header naming a GraphQL call's repo (services/cloud-github.provider.ts' `REPO_HEADER`). */
+const REPO_HEADER = 'otterflo-repo';
 /** A delivery over this goes as `payloadUrl` (the cloud's 256 KB). */
 const INLINE_MAX_BYTES = 256 * 1024;
 /** A pull request's number in a pass-through path, as the cloud reads it. */
@@ -554,6 +561,7 @@ export class FakeCloudGithub {
     const query = request.query;
     const method = request.method;
     this.calls.push(`${method} ${pathPart}`);
+    if (method === 'POST' && pathPart === '/graphql') return this.graphqlPassThrough(link, request);
     try {
       if (method === 'GET' && pathPart === '/installation/repositories') {
         const repos = await this.github.repositories(link, 1000);
@@ -702,6 +710,27 @@ export class FakeCloudGithub {
       if (error instanceof ProviderError && (error.status === 0 || error.status >= 500)) throw new FakeError(503, 'unavailable', 'GitHub can’t be reached right now. Try again later.', { reason: 'github_unavailable' });
       throw error;
     }
+  }
+
+  /**
+   * GraphQL through the pass-through, as the real cloud's list allows it (contracts/pull-request-review.md,
+   * "Otterflo Cloud's pass-through"): an operation by its name and the SHA-256 of its text, for the
+   * repo `Otterflo-Repo` names, the App's token narrowed to it. The fake's list holds the repo page's
+   * `RepoPullRequests` (contracts/github.md, "The repo page"), whose searches must stay in that repo.
+   */
+  private async graphqlPassThrough(link: GithubLink, request: FakeRequest): Promise<FakeAnswer> {
+    const body = (request.body ?? {}) as { operationName?: unknown; query?: unknown; variables?: unknown };
+    const query = typeof body.query === 'string' ? body.query : '';
+    const name = typeof body.operationName === 'string' ? body.operationName : (/^\s*(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? '');
+    const repo = request.headers[REPO_HEADER];
+    const variables = body.variables && typeof body.variables === 'object' ? (body.variables as Record<string, unknown>) : {};
+    const allowed = FAKE_GRAPHQL_ALLOWLIST.get(name);
+    if (!allowed || allowed !== createHash('sha256').update(query, 'utf8').digest('hex') || !repo || !searchesStayIn(variables, repo)) this.notAllowlisted();
+    const found = await this.github.repository(link, repo).catch(() => null);
+    if (!found) throw new FakeError(404, 'not_found', `${repo} isn't one of the installation's repos.`, { reason: 'repository_not_reachable' });
+    const raw: RawGithubRequest = { method: 'POST', path: '/graphql', body: { query, variables }, permissions: {}, repo: found.repo, graphql: name };
+    const answer = await this.github.calls.route(link, { kind: 'app', userId: null, name: 'Otterflo', attribution: null, runId: null }, raw);
+    return { status: answer.status, text: answer.text, headers: { [GITHUB_UPSTREAM_HEADER]: 'github' } };
   }
 
   private notAllowlisted(): never {

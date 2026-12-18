@@ -7,6 +7,7 @@ import { GithubToolsService } from '../github/services/github-tools.service.js';
 import { PullOpenerService } from '../github/services/pull-opener.service.js';
 import { SearchAnswersModule } from '../search-answers/search-answers.module.js';
 import { SpendModule } from '../spend/spend.module.js';
+import { PullListController } from './controllers/pull-list.controller.js';
 import { PullRequestsController } from './controllers/pull-requests.controller.js';
 import { GithubPostedComment } from './entities/github-posted-comment.entity.js';
 import { GithubPullBody } from './entities/github-pull-body.entity.js';
@@ -18,6 +19,7 @@ import { GitChangesPullViews } from './services/git-changes-views.service.js';
 import { PullDescriptionService } from './services/pull-description.service.js';
 import { PullEventsService } from './services/pull-events.service.js';
 import { PullGithubService } from './services/pull-github.service.js';
+import { PullListService } from './services/pull-list.service.js';
 import { PullReadsService } from './services/pull-reads.service.js';
 import { PullRecordsService } from './services/pull-records.service.js';
 import { PullReviewToolsService } from './services/pull-review-tools.service.js';
@@ -41,9 +43,11 @@ import { PullWritesService } from './services/pull-writes.service.js';
     SearchAnswersModule,
     SpendModule,
   ],
-  controllers: [PullRequestsController],
+  // The pull request page's routes, and the repo page's list (contracts/github.md, "The repo page").
+  controllers: [PullRequestsController, PullListController],
   providers: [
     PullGithubService,
+    PullListService,
     PullRecordsService,
     PullReadsService,
     PullWritesService,

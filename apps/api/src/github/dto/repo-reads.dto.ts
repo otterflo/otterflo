@@ -62,6 +62,14 @@ export class TaskRefDto {
   title: string;
 }
 
+export class ChatRefDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Tidy the styles', description: "The chat's title, for its owner; null for anyone else (chats are their own unless shared)." })
+  title: string | null;
+}
+
 class MadeByAgentDto {
   @ApiProperty({ example: 'claude-code' })
   id: string;
@@ -162,6 +170,9 @@ export class RepoBranchDto {
 
   @ApiProperty({ type: TaskRefDto, nullable: true })
   task: TaskRefDto | null;
+
+  @ApiProperty({ type: ChatRefDto, nullable: true, description: "A chat's branch (2026-12-18)." })
+  chat: ChatRefDto | null;
 
   @ApiProperty({ type: MadeByDto, nullable: true })
   by: MadeByDto | null;
