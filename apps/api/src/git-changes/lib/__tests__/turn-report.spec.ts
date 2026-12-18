@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { ReportFile } from '../change-types.js';
 import { CAPS, diffFiles, isRepoPath, keep, reportProblem, turnTitle } from '../turn-report.js';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
 const PATCH = 'diff --git a/src/app.ts b/src/app.ts\nindex 1111111..2222222 100644\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n';
 
-const file = (over: Record<string, unknown> = {}) => ({
+const file = (over: Record<string, unknown> = {}): ReportFile => ({
   path: 'src/app.ts',
   oldPath: null,
   status: 'modified',
@@ -19,7 +20,7 @@ const file = (over: Record<string, unknown> = {}) => ({
   mode: null,
   patch: PATCH,
   ...over,
-});
+}) as ReportFile;
 
 const report = (over: Record<string, unknown> = {}) => ({
   mountId: '6f1c4a2e-1b2c-4d3e-8f90-0a1b2c3d4e5f',
