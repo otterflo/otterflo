@@ -54,6 +54,17 @@ describe('parsePatch on git’s text', () => {
     expect(byPath(files, 'img.bin')).toMatchObject({ binary: true, omitted: 'binary', additions: 0, deletions: 0, hunks: [] });
   });
 
+  it('reads the names of binary files that were added, deleted or changed, spaces included', () => {
+    const binary = (line: string) => parsePatch(`diff --git a/x b/x\nindex 1111111..2222222 100644\n${line}\n`)[0]!;
+    expect(binary('Binary files a/img one.png and b/img one.png differ')).toMatchObject({ path: 'img one.png', binary: true, omitted: 'binary' });
+    expect(binary('Binary files a/old.bin and /dev/null differ')).toMatchObject({ path: 'old.bin' });
+    // A long line reads in one pass.
+    const long = `Binary files a/${'and '.repeat(20_000)}x and b/y differ`;
+    const started = Date.now();
+    expect(binary(long).path).toBe('y');
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it('reads renames with their old path', () => {
     const renamed = byPath(files, 'new-name.ts');
     expect(renamed).toMatchObject({ oldPath: 'old-name.ts', additions: 1, deletions: 0 });

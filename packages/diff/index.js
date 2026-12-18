@@ -106,6 +106,21 @@ function gitLinePaths(rest) {
   return [stripPrefix(rest.slice(0, at)), stripPrefix(rest.slice(at + 1))];
 }
 
+/**
+ * The two names of `Binary files a/x and b/y differ`, either one `/dev/null`. Read by position, not
+ * by a pattern, so a long line costs one pass.
+ */
+function binaryNames(line) {
+  const ending = ' differ';
+  if (!line.endsWith(ending)) return null;
+  const rest = line.slice('Binary files '.length, -ending.length);
+  let at = rest.indexOf(' and b/');
+  if (at < 0) at = rest.indexOf(' and "b/');
+  if (at < 0) at = rest.lastIndexOf(' and /dev/null');
+  if (at < 0) return null;
+  return [stripPrefix(rest.slice(0, at)), stripPrefix(rest.slice(at + ' and '.length))];
+}
+
 function findQuoteEnd(text, start) {
   for (let i = start + 1; i < text.length; i++) {
     if (text[i] === '\\') i++;
@@ -268,10 +283,9 @@ function parseGitFile(lines, start) {
     } else if (line.startsWith('Binary files ') || line === 'GIT binary patch') {
       file.binary = true;
       if (line.startsWith('Binary files ')) {
-        const both = /^Binary files (.+) and (.+) differ$/.exec(line);
+        const both = binaryNames(line);
         if (both && !named) {
-          const a = stripPrefix(both[1]);
-          const b = stripPrefix(both[2]);
+          const [a, b] = both;
           if (a !== null || b !== null) {
             oldName = a;
             newName = b;
