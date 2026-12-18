@@ -10,6 +10,10 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { closeTerminal, readTerminal, resizeTerminal, typeInto, wantsCode } from "./terminal-stream";
 import type { TerminalEvent } from "./types";
 import { endedLine } from "./words";
+import { codeMetrics } from "@/lib/platform";
+
+/** The code font (docs/design.md, "Type"): VS Code's, each system's own. */
+const CODE_FONT = 'Menlo, Monaco, Consolas, "Droid Sans Mono", "Courier New", monospace';
 
 /*
  * Sign in to Claude (contracts/agent-runs.md, "Signing in"): Claude Code's own `claude auth login`
@@ -56,9 +60,10 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
     const terminal = new Terminal({
       cols: 100,
       rows: 30,
-      // The system's own monospace, like --font-mono (docs/design.md, "Type").
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
-      fontSize: 13,
+      // The code font, like --font-mono (docs/design.md, "Type").
+      fontFamily: CODE_FONT,
+      // VS Code's size on this system (12 on the Mac, else 14), as its terminal uses.
+      fontSize: codeMetrics().size,
       cursorBlink: true,
       convertEol: false,
       theme: THEME,

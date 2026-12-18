@@ -3,6 +3,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { File02Icon, HugeiconsIcon, Menu01Icon, SquareLock02Icon, Table01Icon, TextAlignLeftIcon } from "@otterflo/ui/lib/icons";
 import { MAX_TABLE_BYTES, MAX_TABLE_ROWS } from "../../file-kinds";
 import { formatSize, type TableLimits } from "./limits";
+import { codeMetrics } from "@/lib/platform";
 
 /*
  * Too big to edit (W69b): over 50,000 rows or 10 MB the table opens read-only, with a banner that
@@ -39,7 +40,7 @@ export function TooBigBanner({ limits, asText, onToggleText }: { limits: TableLi
   );
 }
 
-const LINE_HEIGHT = 20;
+const LINE_HEIGHT = codeMetrics().leading;
 
 /** The raw file, read-only, with line numbers. Only the lines in view are drawn. */
 export function RawText({ text }: { text: string }) {
@@ -64,7 +65,7 @@ export function RawText({ text }: { text: string }) {
   const gutter = String(lines.length).length + 3;
 
   return (
-    <div ref={ref} tabIndex={0} aria-label="File text" className="min-h-0 flex-1 overflow-auto pt-2 font-mono text-sm leading-5 outline-none">
+    <div ref={ref} tabIndex={0} aria-label="File text" className="min-h-0 flex-1 overflow-auto pt-2 font-mono text-code outline-none">
       <div className="relative min-w-fit" style={{ height: lines.length * LINE_HEIGHT + 96 }}>
         {Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => {
           const number = first + index;

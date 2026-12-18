@@ -148,8 +148,11 @@
 
   /* One font: Inter for every word in the app (docs/design.md, "Type"). The word "Otterflo" is the outlined lockup. */
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
-  /* Only where characters must line up (code blocks, editors, the terminal): the system's own monospace, never a shipped font. */
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  /* Only where characters must line up (code blocks, editors, the terminal): the fonts VS Code uses, each system's own (docs/design.md, "Type"). */
+  --font-mono: Menlo, Monaco, Consolas, "Droid Sans Mono", "Courier New", monospace;
+  /* Code's size and line height, as VS Code's defaults: 14px on 19px lines (1.35); the Mac's below. */
+  --code-size: 14px;
+  --code-leading: 19px;
 
   --radius: 0.625rem;
 
@@ -357,6 +360,18 @@
   --segment-shadow: 0 1px 2px #00000066, 0 0 0 1px rgb(255 255 255 / 6%);
 }
 
+/* VS Code's defaults on the Mac: 12px on 18px lines (1.5). `data-platform` is set at start (apps/web/src/lib/platform.ts). */
+:root[data-platform="mac"] {
+  --code-size: 12px;
+  --code-leading: 18px;
+}
+
+/* Code where it's read as code: editors, viewers, diffs, logs and code blocks. */
+@utility text-code {
+  font-size: var(--code-size);
+  line-height: var(--code-leading);
+}
+
 @utility otterflo-blend {
   background-color: var(--otterflo-blend-fallback);
   background-image: var(--otterflo-blend);
@@ -390,6 +405,20 @@
   /* 14px body text (docs/design.md, "Sizes and density"). */
   body {
     @apply bg-background text-sm text-foreground antialiased;
+  }
+  /*
+   * Code keeps the system's own text smoothing. The body's `antialiased` turns off macOS's stem
+   * darkening, which leaves light monospace text on dark grounds thin and soft beside a code editor's.
+   */
+  .font-mono,
+  code,
+  kbd,
+  pre,
+  samp {
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
+    /* Code shows exactly what was typed: no ligatures joining => or !== into one glyph. */
+    font-variant-ligatures: none;
   }
   /*
    * No focus rings or glows anywhere (docs/design.md): the browser never draws one. Keyboard

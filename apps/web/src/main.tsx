@@ -12,6 +12,7 @@ import { installDesktopAuth } from "./features/desktop/auth-fetch";
 import { desktopBridge } from "./features/desktop/bridge";
 import { captureErrors } from "./features/feedback/console-note";
 import { startColorTheme } from "./lib/theme/color-theme";
+import { markPlatform } from "./lib/platform";
 
 // The tab's recent errors, kept here for a bug report the person may choose to attach them to (features/feedback).
 captureErrors(window, console);
@@ -25,6 +26,9 @@ configureShortcuts({ warnUnscoped: import.meta.env.DEV });
 // In the Otterflo app, the API is called with the active account's token (contracts/desktop.md).
 const desktop = desktopBridge();
 if (desktop) installDesktopAuth(desktop, env.apiUrl);
+
+// Code's size follows the system, as VS Code's does (lib/platform.ts).
+markPlatform();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

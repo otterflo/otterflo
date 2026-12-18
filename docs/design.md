@@ -179,8 +179,9 @@ The mark is the otter’s face without whiskers. The ears define its width. The 
 | Font | Use |
 |---|---|
 | Inter | All UI text. Weights 400, 500, 600 and 700 |
+| Menlo, Consolas, Droid Sans Mono | Code only (`font-mono`): the fonts VS Code uses, each system's own |
 
-Inter is the only font: every word in the app, paths, names, keys and inline code included. No serif, no display face, no shipped monospace. Where characters must line up (code blocks, the code and text editors, the terminal, diffs and commands to copy) the text uses the system's own monospace (`font-mono`: SF Mono or Menlo on the Mac, Consolas on Windows), never anywhere else.
+Inter is the font of the interface: every word in the app, paths, names, keys and inline code included. No serif, no display face, no shipped monospace. Where characters must line up (code blocks, the code and text editors, the terminal, diffs and commands to copy) the text uses the font VS Code uses on that system (`font-mono`, chosen 2026-12-18): Menlo on the Mac, Consolas on Windows, Droid Sans Mono on Linux, then the system's monospace. Never anywhere else. Code where it is read as code (editors, viewers, diffs, logs, code blocks and the terminal) uses VS Code's default size too: 12px on 18px lines on the Mac, 14px on 19px elsewhere (`text-code`, from `data-platform` on the page). It keeps the system's own text smoothing and shows no ligatures, so code reads crisp and exactly as typed.
 
 Labels are sentence case in Inter. No uppercase, letter-spaced or monospace labels.
 
