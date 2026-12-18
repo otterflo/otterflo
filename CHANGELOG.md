@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/otterflo/otterflo/compare/v0.27.1...v0.28.0) (2026-12-18)
+
+
+### Features
+
+* opt-in error tracking with PostHog (off unless a key is set) ([#173](https://github.com/otterflo/otterflo/issues/173)) ([ebb8c6c](https://github.com/otterflo/otterflo/commit/ebb8c6caf6dea11dc63242a5f6a1f932bf1d4475))
+
 ## [0.27.1](https://github.com/otterflo/otterflo/compare/v0.27.0...v0.27.1) (2026-12-18)
 
 
