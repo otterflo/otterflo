@@ -23,6 +23,8 @@ export interface MeStreamOptions {
   lastId: () => Promise<number>;
   /** The events that say "rebuild", for a reconnect that missed some: one `agent-files` per workspace. */
   missed: () => Promise<Array<Omit<MeStreamEvent, 'id'>>>;
+  /** The events this stream carries; every one without it. A browser's (`?only=github`) carries `github.*` alone. */
+  only?: (type: string) => boolean;
   pingMs?: number;
 }
 
@@ -46,7 +48,7 @@ export async function streamMeEvents(options: MeStreamOptions): Promise<void> {
   res.flushHeaders();
 
   const write = (event: MeStreamEvent) => {
-    if (!closed) res.write(sseFrame(event.id, event.type, event.data));
+    if (!closed && (!options.only || options.only(event.type))) res.write(sseFrame(event.id, event.type, event.data));
   };
   let unsubscribe = () => undefined as void;
   const ping = setInterval(() => {

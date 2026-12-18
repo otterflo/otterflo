@@ -64,6 +64,15 @@ describe('streamMeEvents', () => {
     expect(current.written).toHaveLength(1);
   });
 
+  it("carries only the events a browser's stream asks for (?only=github)", async () => {
+    const f = fakes();
+    await streamMeEvents({ req: f.req, res: f.res, subscribe: f.subscribe, lastId: async () => 3, missed: async () => [], only: (type) => type.startsWith('github.') });
+    f.emit({ id: 4, type: 'agent-files', data: { workspaceId: 'ws1', generation: 1, reasons: [] } });
+    f.emit({ id: 5, type: 'github.changes.updated', data: { workspaceId: 'ws1', mountId: 'm1', branch: 'b', what: 'turn' } });
+    expect(f.written).toEqual([': connected\nretry: 5000\nid: 3\n\n', 'id: 5\nevent: github.changes.updated\ndata: {"workspaceId":"ws1","mountId":"m1","branch":"b","what":"turn"}\n\n']);
+    f.res.emit('close');
+  });
+
   it('keeps what arrives while it starts, and sends it after the first frame', async () => {
     const f = fakes();
     let release: (value: number) => void = () => undefined;

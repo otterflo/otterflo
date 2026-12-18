@@ -65,6 +65,23 @@ interface LeadBranch {
   pushed: boolean;
 }
 
+/** A push of a conversation's branch, as `pushed` recorded it: the git-changes module marks turns pushed by it. */
+export interface BranchPush {
+  run: Pick<Run, 'id' | 'workspaceId'>;
+  row: GithubTaskBranch;
+  repo: string;
+  before: string;
+  after: string;
+  forced: boolean;
+}
+
+/**
+ * What a run's repos gain in its context from the git-changes module (contracts/git-changes.md,
+ * "Capturing a turn's changes", "Drop"): `changes: true` and the drops its session's checkout
+ * applies first, by mount id.
+ */
+export type RepoExtras = (run: Run, repos: readonly RunRepo[]) => Promise<Map<string, Record<string, unknown>>>;
+
 /**
  * GitHub in runs (contracts/github.md, "Runs" and "Repo work in every conversation"): a task's or
  * a chat's repos in its context, the upstream the runner's git proxy reaches for each, the
@@ -74,6 +91,8 @@ interface LeadBranch {
 @Injectable()
 export class GithubRunsService implements OnModuleInit {
   private readonly logger = new Logger(GithubRunsService.name);
+  private repoExtras: RepoExtras | null = null;
+  private readonly pushListeners = new Set<(push: BranchPush) => Promise<void>>();
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -107,6 +126,16 @@ export class GithubRunsService implements OnModuleInit {
     this.mounts.useRunMounts(async (run) => (await this.mountsFor(run, { remote: !!run.runnerId }))?.mounts ?? []);
   }
 
+  /** The git-changes module's fields on each repo of a run's context (it depends on this module, so it hands them over). */
+  useRepoExtras(extras: RepoExtras): void {
+    this.repoExtras = extras;
+  }
+
+  /** Called after each push of a conversation's branch is recorded: the git-changes module marks turns pushed. */
+  onPushed(listener: (push: BranchPush) => Promise<void>): void {
+    this.pushListeners.add(listener);
+  }
+
   // --- the context -----------------------------------------------------------------------------
 
   /**
@@ -138,7 +167,7 @@ export class GithubRunsService implements OnModuleInit {
     const named = this.branchName(run, title);
     // A helper that combines on its lead's branch starts from it once it is on GitHub (contracts/github.md, "Agents a run starts").
     const leads = helper?.leadTaskId ? await this.leadBranches(run.workspaceId, helper.leadTaskId, target.mounts) : null;
-    return target.mounts.map((mount) => {
+    const repos: RunRepo[] = target.mounts.map((mount) => {
       const row = made.get(mount.id);
       const lead = leads?.get(mount.id);
       const writePaths = helper ? repoWritePaths(helper.scope.write, mount.path) : null;
@@ -156,6 +185,13 @@ export class GithubRunsService implements OnModuleInit {
         ...(writePaths ? { writePaths } : {}),
       };
     });
+    // A run on a Mac sends no turn changes in v1 (contracts/git-changes.md, "Where nothing is captured").
+    if (target.mac || !this.repoExtras) return repos;
+    const extras = await this.repoExtras(run, repos).catch((error: unknown) => {
+      this.logger.warn(`Run ${run.id}: its repos' changes and drops weren't added: ${error instanceof Error ? error.message : String(error)}`);
+      return new Map<string, Record<string, unknown>>();
+    });
+    return repos.map((repo) => ({ ...repo, ...(extras.get(repo.mountId) ?? {}) }));
   }
 
   /**
@@ -571,11 +607,36 @@ export class GithubRunsService implements OnModuleInit {
     const { run, mount, branch } = await this.runRepo(runId, input.mountId);
     const row = branch ?? (await this.makeBranch(run, mount, input.branch)).row;
     if (row.branch !== input.branch) return;
-    await this.branches.update({ id: row.id }, { pushedSha: input.after, pushedAt: new Date(), lastRunId: run.id, headSha: input.after });
-    if (input.after !== row.pushedSha) await this.watch.progress(row.id);
+    await this.recordPush(run, row, mount.repo, input, { lastRun: true });
+  }
+
+  /**
+   * A push Otterflo made itself, after the run's end: Undo this turn's revert, from a server
+   * runner's mirror (contracts/git-changes.md, "Revert (pushed)"). Recorded as any push of the
+   * branch, without making the run its latest.
+   */
+  async pushedForUndo(run: Pick<Run, 'id' | 'workspaceId'>, row: GithubTaskBranch, repo: string, push: { before: string; after: string }): Promise<void> {
+    await this.recordPush(run, row, repo, { ...push, forced: false }, { lastRun: false });
+  }
+
+  private async recordPush(
+    run: Pick<Run, 'id' | 'workspaceId'>,
+    row: GithubTaskBranch,
+    repo: string,
+    push: { before: string; after: string; forced: boolean },
+    options: { lastRun: boolean },
+  ): Promise<void> {
+    await this.branches.update({ id: row.id }, { pushedSha: push.after, pushedAt: new Date(), headSha: push.after, ...(options.lastRun ? { lastRunId: run.id } : {}) });
+    if (push.after !== row.pushedSha) await this.watch.progress(row.id);
     // Other runners' mirrors fetch the push at their next read.
-    await this.mirror.stale(run.workspaceId, mount.repo);
+    await this.mirror.stale(run.workspaceId, repo);
     await this.conversationBranches.updated(row);
+    const pushed = { ...row, pushedSha: push.after, headSha: push.after };
+    for (const listener of this.pushListeners) {
+      await listener({ run, row: pushed, repo, before: push.before, after: push.after, forced: push.forced }).catch((error: unknown) => {
+        this.logger.warn(`The push of ${row.branch} in ${repo}: a listener failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
   }
 
   /** The Mac's twin of the internal pushes route: its run's lease, for that run only. */

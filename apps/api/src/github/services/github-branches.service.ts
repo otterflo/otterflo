@@ -63,6 +63,33 @@ export class GithubBranchesService {
     }
   }
 
+  /**
+   * `github.changes.updated { workspaceId, mountId, taskId?, chatId?, branch, runId?, turn?, what }`
+   * (contracts/git-changes.md, "Events"): a turn's changes were saved, an undo moved, or a push
+   * marked turns pushed. To whoever `github.branch.updated` goes to. Never throws.
+   */
+  async changesUpdated(row: BranchRef, change: { what: 'turn' | 'undo' | 'push'; runId?: string; turn?: number }): Promise<void> {
+    try {
+      const people = row.chatId ? await this.chatPeople(row.chatId) : await this.folderPeople(row.workspaceId, row.mountId);
+      const data = {
+        workspaceId: row.workspaceId,
+        mountId: row.mountId,
+        ...(row.taskId ? { taskId: row.taskId } : {}),
+        ...(row.chatId ? { chatId: row.chatId } : {}),
+        branch: row.branch,
+        ...(change.runId ? { runId: change.runId } : {}),
+        ...(change.turn !== undefined ? { turn: change.turn } : {}),
+        what: change.what,
+      };
+      await this.hub.publish(
+        'github.changes.updated',
+        people.map((userId) => ({ userId, data })),
+      );
+    } catch (error) {
+      this.logger.warn(`github.changes.updated for ${row.branch}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /** `updated` for a branch row by its id. */
   async updatedById(id: string): Promise<void> {
     const row = await this.branches.findOne({ where: { id }, select: { id: true, workspaceId: true, mountId: true, taskId: true, chatId: true, branch: true } });
@@ -128,6 +155,7 @@ export class GithubBranchesService {
     const paths = await this.mountPaths(workspaceId);
     const configured = await this.provider.isConfigured();
     const installation = configured ? await this.installations.forWorkspace(workspaceId) : null;
+    const waiting = await this.waitingPushes(chatId);
     const views = await Promise.all(
       rows
         .filter((row) => row.mount)
@@ -139,7 +167,8 @@ export class GithubBranchesService {
           const head = row.headSha ?? row.pushedSha;
           const [counts, checks] = await Promise.all([
             link && onGithub ? this.reads.aheadBehind(actor, link, { workspaceId, repo: mount.repo, defaultBranch: mount.defaultBranch }, row.baseBranch, row.branch) : Promise.resolve(null),
-            link && head && row.prNumber !== null ? this.provider.checks(link, mount.repo, head).catch(() => null) : Promise.resolve(null),
+            // With a pull request its checks; before one, the checks on the pushed head (contracts/git-changes.md, "Web surfaces").
+            link && head ? this.provider.checks(link, mount.repo, head).catch(() => null) : Promise.resolve(null),
           ]);
           return {
             mountId: row.mountId,
@@ -156,10 +185,25 @@ export class GithubBranchesService {
                 ? { number: row.prNumber, url: row.prUrl ?? '', title: row.prTitle ?? '', state: row.prState, draft: row.prDraft, checks: checksState(checks) }
                 : null,
             watch: watchView(row),
+            headChecks: row.prNumber === null ? checksState(checks) : null,
+            waitingPush: waiting.has(`${row.mountId}:${row.branch}`),
           };
         }),
     );
     return views.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /** The chat's branches a run's `git_push` card waits on, as `<mountId>:<branch>`. */
+  private async waitingPushes(chatId: string): Promise<Set<string>> {
+    const rows: Array<{ mount_id: string; branch: string }> = await this.dataSource.query(
+      `SELECT b."mount_id", b."branch" FROM "approvals" a
+       JOIN "runs" r ON r."id" = a."run_id" AND r."chat_id" = $1
+       JOIN "repo_mounts" m ON m."workspace_id" = a."workspace_id" AND lower(m."repo") = lower(a."input"->>'repo')
+       JOIN "github_task_branches" b ON b."chat_id" = $1 AND b."mount_id" = m."id" AND b."branch" = a."input"->>'branch'
+       WHERE a."tool" = 'git_push' AND a."status" = 'pending' AND (a."expires_at" IS NULL OR a."expires_at" > now())`,
+      [chatId],
+    );
+    return new Set(rows.map((row) => `${row.mount_id}:${row.branch}`));
   }
 
   private async mountPaths(workspaceId: string): Promise<Map<string, string>> {

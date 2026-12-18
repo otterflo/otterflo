@@ -36,7 +36,8 @@ export const mirrorFreshKey = (workspaceId: string, repo: string) => `otterflo:g
 export const gitRequestAad = (id: string) => `git-request:${id}`;
 export const gitReplyAad = (id: string) => `git-reply:${id}`;
 
-export type MirrorOp = 'branches' | 'tree' | 'file' | 'compare';
+/** `diff`, `log` and `merge_check`: contracts/git-changes.md, "Mirror reads added". */
+export type MirrorOp = 'branches' | 'tree' | 'file' | 'compare' | 'diff' | 'log' | 'merge_check';
 
 export interface MirrorRequest {
   op: MirrorOp;
@@ -51,6 +52,54 @@ export interface MirrorRequest {
   limit?: number;
   base?: string;
   heads?: string[];
+  /** `diff`, `log`, `merge_check`: the other side of the comparison. */
+  head?: string;
+  /** `diff`: from the merge base of `base` and `head` (default), or from `base` itself. */
+  threeDot?: boolean;
+  /** `diff`: files listed, at most (default 1,000). */
+  maxFiles?: number;
+  /** `log`: commits, 1 to 250. */
+  max?: number;
+}
+
+/** One file of a mirror's `diff`: as a turn's report sends it (contracts/git-changes.md, "TurnChangesReport"). */
+export interface MirrorDiffFile {
+  path: string;
+  oldPath: string | null;
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied';
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  generated: boolean;
+  omitted: 'binary' | 'lock' | 'generated' | 'too_large' | 'total_cap' | 'not_kept' | null;
+  oldSha: string | null;
+  newSha: string | null;
+  mode: { old: string | null; new: string | null } | null;
+  patch: string | null;
+}
+
+/** A mirror's `diff`: `base...head` (or `base..head`), with the turn report's caps. */
+export interface MirrorDiff {
+  baseSha: string;
+  headSha: string;
+  mergeBase: string | null;
+  files: MirrorDiffFile[];
+  moreFiles: { count: number; additions: number; deletions: number };
+  additions: number;
+  deletions: number;
+}
+
+/** A mirror's `log`: `base..head`, newest first. */
+export interface MirrorLog {
+  commits: Array<{ sha: string; subject: string; author: string; date: string; parents: string[] }>;
+  total: number;
+}
+
+/** A mirror's `merge_check`: whether `head` merges into `base` cleanly, at most 50 conflicting paths, and how many more. */
+export interface MirrorMergeCheck {
+  clean: boolean;
+  conflicts: string[];
+  more: number;
 }
 
 export type MirrorErrorCode = 'no_mirror' | 'not_found' | 'invalid' | 'failed';
