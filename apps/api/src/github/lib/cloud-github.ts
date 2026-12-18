@@ -3,7 +3,7 @@
 // install comes back refused. Framework-free.
 import { AppError, unavailable } from '../../common/lib/errors.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
-import { ProviderError } from './github-provider.js';
+import { ProviderError, type ProviderErrorDetail } from './github-provider.js';
 
 /** On every answer of the REST pass-through that is GitHub's own, so its 404 is told apart from the cloud's. */
 export const GITHUB_UPSTREAM_HEADER = 'otterflo-upstream';
@@ -111,20 +111,23 @@ export function cloudProviderError(error: unknown): ProviderError {
   if (error instanceof ProviderError) return error;
   if (!(error instanceof CloudError)) return new ProviderError(0, error instanceof Error ? error.message : String(error));
   const reason = typeof error.details?.reason === 'string' ? error.details.reason : null;
-  if (error.status === 0) return new ProviderError(0, error.message, unavailable(UNREACHABLE));
-  if (error.code === 'plan_limit') return new ProviderError(403, error.message, new AppError('plan_limit', PLAN_LIMIT, 403, { service: 'github', ...(error.details ?? {}) }));
-  if (error.code === 'service_off') return new ProviderError(403, error.message, new AppError('service_off', SERVICE_OFF, 403));
-  if (error.status === 401 || error.code === 'not_linked' || error.code === 'server_mismatch') return new ProviderError(409, error.message, unavailable(NOT_LINKED));
-  if (error.status === 426) return new ProviderError(409, error.message, new AppError('upgrade_required', error.message, 503));
-  if (error.status === 429) return new ProviderError(429, error.message, new AppError('rate_limited', error.message, 429));
-  if (error.status >= 500) return new ProviderError(error.status, error.message, unavailable(error.message));
+  // The cloud's code and reason, and its wait, for callers that word a refusal themselves.
+  const detail: ProviderErrorDetail = { code: error.code, ...(reason ? { reason } : {}), ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}) };
+  if (error.status === 0) return new ProviderError(0, error.message, unavailable(UNREACHABLE), detail);
+  if (error.code === 'plan_limit') return new ProviderError(403, error.message, new AppError('plan_limit', PLAN_LIMIT, 403, { service: 'github', ...(error.details ?? {}) }), detail);
+  if (error.code === 'service_off') return new ProviderError(403, error.message, new AppError('service_off', SERVICE_OFF, 403), detail);
+  if (error.status === 401 || error.code === 'not_linked' || error.code === 'server_mismatch') return new ProviderError(409, error.message, unavailable(NOT_LINKED), detail);
+  if (error.status === 426) return new ProviderError(409, error.message, new AppError('upgrade_required', error.message, 503), detail);
+  if (error.status === 429) return new ProviderError(429, error.message, new AppError('rate_limited', error.message, 429), detail);
+  if (error.status >= 500) return new ProviderError(error.status, error.message, unavailable(error.message), detail);
   if (error.status === 404) {
-    if (reason === 'repository_not_reachable' || reason === 'other_account' || reason === 'moved') return new ProviderError(404, error.message);
-    if (reason === 'not_allowlisted') return new ProviderError(501, error.message);
-    return new ProviderError(409, error.message, unavailable(LINK_GONE));
+    if (reason === 'repository_not_reachable' || reason === 'other_account' || reason === 'moved') return new ProviderError(404, error.message, null, detail);
+    if (reason === 'not_allowlisted') return new ProviderError(501, error.message, null, detail);
+    return new ProviderError(409, error.message, unavailable(LINK_GONE), detail);
   }
-  if (error.code === 'installation_in_use') return new ProviderError(409, error.message);
+  if (error.code === 'installation_in_use') return new ProviderError(409, error.message, null, detail);
   // A person's connection ended at the cloud (contracts/github-accounts.md, "Otterflo Cloud's side").
-  if (error.code === 'person_revoked') return new ProviderError(401, error.message, new AppError('github_reconnect', 'Your GitHub sign-in ended. Connect GitHub again to act as yourself.', 401));
-  return new ProviderError(error.status, error.message);
+  if (error.code === 'person_revoked') return new ProviderError(401, error.message, new AppError('github_reconnect', 'Your GitHub sign-in ended. Connect GitHub again to act as yourself.', 401), detail);
+  // The rest (`403 missing_capability`: the App's new permissions not accepted yet) are the caller's to word.
+  return new ProviderError(error.status, error.message, null, detail);
 }

@@ -1,11 +1,13 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { PullList, PullListFilters } from "./types";
+import type { PullList, PullListFilters, PullViewCounts } from "./types";
 
 /*
  * The repo page's pull request list (G12, contracts/github.md, "The repo page"): one request a
- * page of 25, which also brings the Open and Closed counts and each quick view's. Who can't read
- * the repo folder gets `404`; GitHub off or out of reach, `503`, as the other reads.
+ * page of 25, which also brings the Open and Closed counts, and the quick views' counts in a
+ * request of their own (they search, which GitHub limits most), kept a minute. Who can't read the
+ * repo folder gets `404`; GitHub off or out of reach, `503`, as the other reads. When GitHub refuses
+ * the list, it comes back as the open pull requests with `fallback` saying why.
  */
 
 /** The list with no filters: what the repo page reads as it opens, for the tab's count. */
@@ -26,12 +28,19 @@ export function pullListSearch(filters: PullListFilters): string {
   return text ? `?${text}` : "";
 }
 
+/** The query string for the quick views' counts: the state and the filters, never the view, sort or page. */
+export function pullViewsSearch(filters: PullListFilters): string {
+  return pullListSearch({ ...filters, view: "all", sort: "updated", cursor: null });
+}
+
 export type Requester = <T>(method: string, path: string, body?: unknown) => Promise<T>;
 
 export function createPullListApi(request: Requester) {
   return {
     list: (mountId: string, filters: PullListFilters) =>
       request<PullList>("GET", `/v1/plugins/repos/${encodeURIComponent(mountId)}/pull-request-list${pullListSearch(filters)}`),
+    views: (mountId: string, filters: PullListFilters) =>
+      request<PullViewCounts>("GET", `/v1/plugins/repos/${encodeURIComponent(mountId)}/pull-request-list/views${pullViewsSearch(filters)}`),
   };
 }
 
@@ -41,6 +50,7 @@ export const pullListKeys = {
   /** Under the repo's keys (features/github/api.ts), so what refreshes a repo refreshes its list. */
   all: (workspaceId: string, mountId: string) => ["workspaces", workspaceId, "repos", mountId, "pull-list"] as const,
   list: (workspaceId: string, mountId: string, filters: PullListFilters) => [...pullListKeys.all(workspaceId, mountId), pullListSearch(filters)] as const,
+  views: (workspaceId: string, mountId: string, filters: PullListFilters) => [...pullListKeys.all(workspaceId, mountId), "views", pullViewsSearch(filters)] as const,
 };
 
 /** One page of the list; the page before stays in view while the next one comes. */
@@ -50,5 +60,15 @@ export const pullListQuery = (workspaceId: string, mountId: string, filters: Pul
     queryFn: () => pullListApi.list(mountId, filters),
     retry: false,
     staleTime: 15_000,
+    placeholderData: keepPreviousData,
+  });
+
+/** The quick views' counts for the state and filters: kept a minute, as the server keeps them; a refusal leaves the views without counts. */
+export const pullViewsQuery = (workspaceId: string, mountId: string, filters: PullListFilters) =>
+  queryOptions({
+    queryKey: pullListKeys.views(workspaceId, mountId, filters),
+    queryFn: () => pullListApi.views(mountId, filters),
+    retry: false,
+    staleTime: 60_000,
     placeholderData: keepPreviousData,
   });

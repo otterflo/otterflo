@@ -5,16 +5,19 @@ import {
   checksOf,
   decodeCursor,
   encodeCursor,
+  isFiltered,
+  listOrder,
   matchesAsk,
   mergeMine,
   type RawListPull,
   reviewOf,
+  restRowOf,
   rowOf,
   searchText,
   searchWords,
   viewQualifier,
 } from '../pull-list.js';
-import { lookupVariables, REPO_PULL_REQUESTS, SEARCH_VARIABLES, searchesStayIn } from '../pull-list-operation.js';
+import { errorLines, fieldError, lookupVariables, markBlanks, REPO_PULL_REQUEST_COUNTS, REPO_PULL_REQUESTS, rowsMissing, SEARCH_VARIABLES, searchesStayIn } from '../pull-list-operation.js';
 
 const raw = (number: number, patch: Partial<RawListPull> = {}): RawListPull => ({
   number,
@@ -96,7 +99,7 @@ describe('the list’s cursors', () => {
   });
 
   it('refuses one it didn’t make', () => {
-    for (const bad of ['nope', encodeCursor({ o: 7 }), encodeCursor({ o: -25 }), encodeCursor({ o: 1000 }), encodeCursor({ o: 25, a: 'x', b: 'y' }), Buffer.from('[1]').toString('base64url')]) {
+    for (const bad of ['nope', encodeCursor({ o: 7 }), encodeCursor({ o: -25 }), encodeCursor({ o: 100_000 }), encodeCursor({ o: 25, a: 'x', b: 'y' }), Buffer.from('[1]').toString('base64url')]) {
       expect(() => decodeCursor(bad)).toThrow(AppError);
     }
   });
@@ -161,29 +164,157 @@ describe('Yours: the login’s pull requests and Otterflo’s for the viewer', (
   });
 });
 
-describe('the one GitHub call a page', () => {
-  it('declares itself under its name, reads 20 pull requests by number, and names each search', () => {
+describe('the list with no filters: the repo’s own list, no search', () => {
+  const all = { ...ask, view: 'all' as const };
+
+  it('reads the repo’s list for All with no Author, Checks or words, in the sort’s order', () => {
+    expect(listOrder(all)).toEqual({ field: 'UPDATED_AT', direction: 'DESC' });
+    expect(listOrder({ ...all, sort: 'created' })).toEqual({ field: 'CREATED_AT', direction: 'DESC' });
+    expect(listOrder({ ...all, sort: 'oldest' })).toEqual({ field: 'CREATED_AT', direction: 'ASC' });
+    // Most commented, a view, a filter or words: a search.
+    expect(listOrder({ ...all, sort: 'comments' })).toBeNull();
+    expect(listOrder({ ...all, view: 'mine' })).toBeNull();
+    expect(listOrder({ ...all, author: 'samtaylor' })).toBeNull();
+    expect(listOrder({ ...all, checks: 'failing' })).toBeNull();
+    expect(listOrder({ ...all, q: 'retry' })).toBeNull();
+    // Spaces and quotes alone aren't words.
+    expect(isFiltered({ author: null, checks: null, q: '  "" ' })).toBe(false);
+  });
+
+  it('pages the repo’s own list past GitHub’s search limit', () => {
+    expect(decodeCursor(encodeCursor({ o: 1500, a: 'Y3Vyc29yOjE1MDA=' }))).toEqual({ o: 1500, a: 'Y3Vyc29yOjE1MDA=' });
+    expect(() => decodeCursor(encodeCursor({ o: 100_000 }))).toThrow(AppError);
+  });
+});
+
+describe('the open list the page falls back to', () => {
+  it('fills the lanes REST gives and leaves checks, review and comments empty', () => {
+    const labels = { openedFor: (number: number) => (number === 12 ? { userId: 'u-alex', name: 'Alex Morgan' } : null), members: new Map([['danabrooks', { userId: 'u-dana', name: 'Dana Brooks' }]]) };
+    const pull = { number: 12, url: 'https://github.com/acme/api/pull/12', title: 'Retry jobs', state: 'open' as const, draft: true, merged: false, mergedAt: null, headRef: 'otterflo/ACME-12-retry', headSha: 'a'.repeat(40), baseRef: 'main', author: 'otterflo[bot]', createdAt: '2026-12-10T10:00:00Z', updatedAt: '2026-12-18T10:00:00Z' };
+    expect(restRowOf(pull, labels)).toEqual({
+      number: 12,
+      title: 'Retry jobs',
+      url: 'https://github.com/acme/api/pull/12',
+      state: 'open',
+      draft: true,
+      branch: 'otterflo/ACME-12-retry',
+      baseBranch: 'main',
+      author: { login: 'otterflo[bot]', name: null, avatarUrl: null, kind: 'bot' },
+      openedFor: { userId: 'u-alex', name: 'Alex Morgan' },
+      checks: { state: 'none', total: 0, passed: 0, failed: 0, running: 0 },
+      review: null,
+      comments: null,
+      createdAt: '2026-12-10T10:00:00Z',
+      updatedAt: '2026-12-18T10:00:00Z',
+    });
+    expect(restRowOf({ ...pull, number: 13, author: 'DanaBrooks' }, labels).author).toEqual({ login: 'DanaBrooks', name: 'Dana Brooks', avatarUrl: null, kind: 'person' });
+  });
+});
+
+describe('the repo page’s GitHub calls', () => {
+  it('declare themselves under their names, read 20 pull requests by number, and name each search', () => {
     expect(/^\s*query\s+(\w+)/.exec(REPO_PULL_REQUESTS.query)?.[1]).toBe('RepoPullRequests');
-    expect(REPO_PULL_REQUESTS.query.match(/: pullRequest\(number: \$p\d+\) @include\(if: \$h\d+\)/g)).toHaveLength(20);
-    for (const name of SEARCH_VARIABLES) expect(REPO_PULL_REQUESTS.query).toContain(`search(query: $${name}, type: ISSUE`);
-    expect(REPO_PULL_REQUESTS.personOnly).toBe(false);
-    expect(REPO_PULL_REQUESTS.permissions).toEqual({ pull_requests: 'read', checks: 'read', statuses: 'read', metadata: 'read' });
+    expect(/^\s*query\s+(\w+)/.exec(REPO_PULL_REQUEST_COUNTS.query)?.[1]).toBe('RepoPullRequestCounts');
+    for (const operation of [REPO_PULL_REQUESTS, REPO_PULL_REQUEST_COUNTS]) {
+      expect(operation.query.match(/: pullRequest\(number: \$p\d+\) @include\(if: \$h\d+\)/g)).toHaveLength(20);
+      for (const name of SEARCH_VARIABLES[operation.name]!) expect(operation.query).toContain(`search(query: $${name}, type: ISSUE`);
+      expect(operation.query.match(/search\(query:/g)).toHaveLength(SEARCH_VARIABLES[operation.name]!.length);
+      expect(operation.personOnly).toBe(false);
+      expect(operation.permissions).toEqual({ pull_requests: 'read', checks: 'read', statuses: 'read', metadata: 'read' });
+      // An installation that hasn't accepted these yet still lists, without the rows' checks.
+      expect(operation.optional).toEqual(['checks', 'statuses']);
+    }
+    // The list with no filters: the repo's own list and its totals, each left out when the page searches.
+    expect(REPO_PULL_REQUESTS.query).toContain('list: pullRequests(states: $states, orderBy: $orderBy, first: $first, after: $after, last: $last, before: $before) @include(if: $listed)');
+    expect(REPO_PULL_REQUESTS.query).toContain('openTotal: pullRequests(states: [OPEN]) @skip(if: $counted) { totalCount }');
+    expect(REPO_PULL_REQUESTS.query).toContain('closedTotal: pullRequests(states: [CLOSED, MERGED]) @skip(if: $counted) { totalCount }');
   });
 
   it('keeps every search in the one repo Otterflo Cloud mints the token for', () => {
     const one = searchText('acme/api', { ...ask, qualifier: '' });
-    expect(searchesStayIn({ rows: one, open: one, closed: one, review: '', failing: one }, 'Acme/API')).toBe(true);
-    expect(searchesStayIn({ rows: one, open: 'repo:acme/other is:pr is:open' }, 'acme/api')).toBe(false);
-    expect(searchesStayIn({ rows: 'repo:acme/api repo:acme/other is:pr' }, 'acme/api')).toBe(false);
-    expect(searchesStayIn({ rows: 'is:pr is:open' }, 'acme/api')).toBe(false);
-    expect(searchesStayIn({ rows: 'repo:acme/api is:issue' }, 'acme/api')).toBe(false);
+    expect(searchesStayIn('RepoPullRequests', { rows: one, open: one, closed: one }, 'Acme/API')).toBe(true);
+    expect(searchesStayIn('RepoPullRequestCounts', { review: '', mine: one, agents: one, failing: one }, 'acme/api')).toBe(true);
+    expect(searchesStayIn('RepoPullRequests', { rows: one, open: 'repo:acme/other is:pr is:open' }, 'acme/api')).toBe(false);
+    expect(searchesStayIn('RepoPullRequestCounts', { failing: 'repo:acme/other is:pr is:open' }, 'acme/api')).toBe(false);
+    expect(searchesStayIn('RepoPullRequests', { rows: 'repo:acme/api repo:acme/other is:pr' }, 'acme/api')).toBe(false);
+    expect(searchesStayIn('RepoPullRequests', { rows: 'is:pr is:open' }, 'acme/api')).toBe(false);
+    expect(searchesStayIn('RepoPullRequests', { rows: 'repo:acme/api is:issue' }, 'acme/api')).toBe(false);
     // A typed word that looks like a qualifier stays quoted, so it never names a repo.
-    expect(searchesStayIn({ rows: searchText('acme/api', { ...ask, q: 'repo:acme/other', qualifier: '' }) }, 'acme/api')).toBe(true);
+    expect(searchesStayIn('RepoPullRequests', { rows: searchText('acme/api', { ...ask, q: 'repo:acme/other', qualifier: '' }) }, 'acme/api')).toBe(true);
   });
 
   it('fills the numbers to read, and leaves the rest out', () => {
     const vars = lookupVariables([1482, 1479]);
     expect(vars).toMatchObject({ p0: 1482, h0: true, p1: 1479, h1: true, p2: 0, h2: false, p19: 0, h19: false });
     expect(Object.keys(vars)).toHaveLength(40);
+  });
+
+  it('reads only fields an installation token reads: the latest reviews are anyone’s, not writersOnly', () => {
+    for (const operation of [REPO_PULL_REQUESTS, REPO_PULL_REQUEST_COUNTS]) {
+      expect(operation.query).not.toContain('writersOnly');
+      expect(operation.query).toContain('latestOpinionatedReviews(first: 10) { nodes { state } }');
+    }
+  });
+});
+
+describe('GitHub’s errors at fields: the rest of the answer, with those lanes empty', () => {
+  const forbidden = (path: Array<string | number>) => ({ type: 'FORBIDDEN', message: 'Resource not accessible by integration', path });
+
+  it('takes any error at a field; one without a path fails the call', () => {
+    expect(fieldError(forbidden(['rows', 'nodes', 0, 'latestOpinionatedReviews']))).toBe(true);
+    expect(fieldError(forbidden(['open']))).toBe(true);
+    expect(fieldError({ type: 'RATE_LIMITED', message: 'API rate limit exceeded' })).toBe(false);
+    expect(fieldError({ type: 'FORBIDDEN', message: 'Resource not accessible by integration', path: [] })).toBe(false);
+  });
+
+  it('fails only when the rows themselves are missing', () => {
+    expect(rowsMissing({ repository: { list: { nodes: [] } } }, { listed: true })).toBeNull();
+    expect(rowsMissing({ rows: { nodes: [] }, repository: {} }, { searched: true })).toBeNull();
+    expect(rowsMissing({ rows: null, repository: {} }, { searched: true })).toBe('rows');
+    expect(rowsMissing({ repository: { list: null } }, { listed: true })).toBe('repository.list');
+    expect(rowsMissing({ repository: null }, {})).toBe('repository');
+    expect(rowsMissing(null, {})).toBe('repository');
+  });
+
+  it('marks each row with the fields refused on it; a refused rollup means the checks can’t be read', () => {
+    const data = {
+      rows: { nodes: [raw(1), raw(2), raw(3)] },
+      repository: { p0: raw(4) },
+      open: null,
+    };
+    const result = markBlanks(data, [
+      forbidden(['rows', 'nodes', 0, 'latestOpinionatedReviews']),
+      forbidden(['rows', 'nodes', 1, 'author', 'name']),
+      forbidden(['repository', 'p0', 'commits', 'nodes', 0, 'commit', 'statusCheckRollup']),
+      forbidden(['open']),
+    ]);
+    expect(result).toEqual({ checksOff: true });
+    expect(data.rows.nodes.map((node) => node.blank)).toEqual([['latestOpinionatedReviews'], ['author'], undefined]);
+    expect(data.repository.p0.blank).toEqual(['commits']);
+    expect(markBlanks({ rows: { nodes: [raw(1)] } }, [forbidden(['rows', 'nodes', 0, 'reviewDecision'])])).toEqual({ checksOff: false });
+  });
+
+  it('leaves a row’s review lane empty when one of its fields was refused, and its comments when they were', () => {
+    const labels = { openedFor: () => null, members: new Map() };
+    expect(rowOf(raw(1, { reviewDecision: 'APPROVED' }), labels).review).toBe('approved');
+    expect(rowOf(raw(1, { reviewDecision: null, latestOpinionatedReviews: null, reviewRequests: { totalCount: 1 }, blank: ['latestOpinionatedReviews'] }), labels).review).toBeNull();
+    expect(rowOf(raw(1, { reviewDecision: 'APPROVED', blank: ['reviewRequests'] }), labels).review).toBeNull();
+    expect(rowOf(raw(1, { totalCommentsCount: null, blank: ['totalCommentsCount'] }), labels).comments).toBeNull();
+    expect(rowOf(raw(1, { author: { __typename: 'User', login: 'samtaylor', avatarUrl: null, name: null }, blank: ['author'] }), labels).author).toEqual({ login: 'samtaylor', name: null, avatarUrl: null, kind: 'person' });
+  });
+
+  it('says GitHub’s errors a line each, rows alike once', () => {
+    expect(
+      errorLines([
+        forbidden(['rows', 'nodes', 0, 'latestOpinionatedReviews']),
+        forbidden(['rows', 'nodes', 1, 'latestOpinionatedReviews']),
+        { type: 'FORBIDDEN', message: 'Resource not accessible by integration', path: ['open'] },
+        { type: 'RATE_LIMITED', message: 'API rate limit exceeded' },
+      ]),
+    ).toEqual([
+      'FORBIDDEN at rows.nodes.0.latestOpinionatedReviews: Resource not accessible by integration',
+      'FORBIDDEN at open: Resource not accessible by integration',
+      'RATE_LIMITED: API rate limit exceeded',
+    ]);
   });
 });

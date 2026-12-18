@@ -308,6 +308,23 @@ export interface GithubProvider {
   readWebhook(headers: IncomingHttpHeaders, body: Buffer): WebhookDelivery | null;
 }
 
+/** What else a refusal said, for callers that word it themselves (the repo page's list). */
+export interface ProviderErrorDetail {
+  /** Otterflo Cloud's code and reason: `missing_capability` and `permission_not_granted`, `unavailable` and `installation_forbidden`. */
+  code?: string;
+  reason?: string;
+  /** How long GitHub, or the cloud, said to wait (`Retry-After`). */
+  retryAfterSeconds?: number;
+  /** GitHub's `x-ratelimit-remaining`, as it said it. */
+  rateRemaining?: string;
+  /** When GitHub's limit resets (ms), from `x-ratelimit-reset`. */
+  resetAt?: number;
+  /** A GraphQL error's type: `FORBIDDEN`, `RATE_LIMITED`. */
+  graphqlType?: string;
+  /** GitHub's GraphQL errors, as it wrote them (at most 20): what refused, where. */
+  graphqlErrors?: Array<{ type?: string; message?: string; path?: Array<string | number> }>;
+}
+
 /** A provider's call failed: `status` 0 when it couldn't be reached, else the HTTP status. */
 export class ProviderError extends Error {
   constructor(
@@ -315,6 +332,7 @@ export class ProviderError extends Error {
     message: string,
     /** The API's answer for it, when the provider knows better than the caller's words (Otterflo Cloud's refusals). */
     readonly problem: AppError | null = null,
+    readonly detail: ProviderErrorDetail = {},
   ) {
     super(message);
   }

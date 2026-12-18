@@ -1,11 +1,13 @@
 import type { CheckInfo } from './github-provider.js';
 
-// The fake GitHub's answer to the repo page's `RepoPullRequests` (contracts/github.md, "The repo
-// page"): GitHub's issue search over the fake's pull requests, with the qualifiers Otterflo sends
-// (`repo:`, `is:`, `author:` and `author:app/…`, `review-requested:`, `status:`, `sort:`, quoted
-// words), GitHub's `cursor:<n>` cursors, and pull requests read by number. lib/fake-github-api.ts
-// routes the operation here, for the fake provider and the fake cloud alike. Framework-free; never
-// in production.
+// The fake GitHub's answers to the repo page's `RepoPullRequests` and `RepoPullRequestCounts`
+// (contracts/github.md, "The repo page"): GitHub's issue search over the fake's pull requests, with
+// the qualifiers Otterflo sends (`repo:`, `is:`, `author:` and `author:app/…`, `review-requested:`,
+// `status:`, `sort:`, quoted words), the repo's own list in an order with its totals, GitHub's
+// `cursor:<n>` cursors, and pull requests read by number. Modes for tests: row fields GitHub
+// refuses the token (`refused`: each `FORBIDDEN` at its path, the rest answered, as for an
+// installation without Checks or Commit statuses), and GitHub's limits (`ListLimit`). lib/fake-github-api.ts routes the operations here, for the fake
+// provider and the fake cloud alike. Framework-free; never in production.
 
 /** A pull request as the fake keeps it. */
 export interface FakeSearchPull {
@@ -35,47 +37,134 @@ export interface FakeSearchState {
   /** GitHub's `reviewDecision`, as the fake's pull request page has it. */
   reviewDecision(repo: string, number: number): 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   comments(repo: string, number: number): number;
+  /**
+   * Row fields GitHub refuses the token, as tests set them: `statusCheckRollup` (Checks or Commit
+   * statuses not accepted), `latestOpinionatedReviews`, `reviewDecision`, `author.name`. Each is
+   * `null` in the data with a `FORBIDDEN` error at its path; the rest is answered.
+   */
+  refused?: ReadonlySet<string>;
 }
 
-type Answer = { status: number; body: unknown };
+/**
+ * GitHub's limits on the list's calls, as tests set them: `search` refuses a call that searches
+ * (a secondary limit: `403` with `Retry-After`), `graphql` every call (GraphQL's `RATE_LIMITED`, no
+ * calls left until `x-ratelimit-reset`).
+ */
+export interface ListLimit {
+  what: 'search' | 'graphql';
+  retryAfterSeconds: number;
+}
 
-const SEARCHES = ['rows', 'open', 'closed', 'review', 'mine', 'agents', 'failing'] as const;
-const WITH: Partial<Record<(typeof SEARCHES)[number], string>> = { rows: 'withRows', review: 'withReview', mine: 'withMine', agents: 'withAgents' };
+type Answer = { status: number; body: unknown; headers?: Record<string, string> };
+type Errors = Array<{ type: string; message: string; path: Array<string | number> }>;
 
-/** `RepoPullRequests`, as GitHub answers it: `{ data }`, or `{ errors }` for a number the repo hasn't. */
+const NOT_ACCESSIBLE = 'Resource not accessible by integration';
+
+/** GitHub's refusal of a call the limit holds, or null. */
+export function limitAnswer(limit: ListLimit | null, searches: boolean): Answer | null {
+  if (!limit) return null;
+  if (limit.what === 'search') {
+    if (!searches) return null;
+    return {
+      status: 403,
+      body: { message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.', documentation_url: 'https://docs.github.com/graphql' },
+      headers: { 'retry-after': String(limit.retryAfterSeconds) },
+    };
+  }
+  return {
+    status: 200,
+    body: { data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded for installation.' }] },
+    headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + limit.retryAfterSeconds) },
+  };
+}
+
+/** Whether `RepoPullRequests` or `RepoPullRequestCounts` searches with these variables. */
+export function listSearches(operation: string, variables: Record<string, unknown>): boolean {
+  if (operation === 'RepoPullRequests') return !!variables.searched || !!variables.counted;
+  return ['withReview', 'withMine', 'withAgents', 'withFailing'].some((name) => !!variables[name]);
+}
+
+/** `RepoPullRequests`, as GitHub answers it: `{ data }`, with `errors` beside it for refused rollups, or `{ errors }` for a number the repo hasn't. */
 export function repoPullRequests(state: FakeSearchState, variables: Record<string, unknown>): Answer {
   const data: Record<string, unknown> = {};
-  for (const name of SEARCHES) {
-    const gate = WITH[name];
-    if (gate && !variables[gate]) continue;
-    const found = search(state, String(variables[name] ?? ''));
-    if (name !== 'rows') {
-      data[name] = { issueCount: found.length };
-      continue;
-    }
-    const page = slice(found.length, variables);
-    data.rows = {
-      issueCount: found.length,
-      pageInfo: {
-        hasNextPage: page.end < found.length,
-        hasPreviousPage: page.start > 0,
-        startCursor: page.end > page.start ? cursorOf(page.start) : null,
-        endCursor: page.end > page.start ? cursorOf(page.end - 1) : null,
-      },
-      nodes: found.slice(page.start, page.end).map((pull) => node(state, pull)),
-    };
+  const errors: Errors = [];
+  if (variables.searched) {
+    const found = search(state, String(variables.rows ?? ''));
+    data.rows = connection(state, found, variables, ['rows'], errors, 'issueCount');
+  }
+  if (variables.counted) {
+    data.open = { issueCount: search(state, String(variables.open ?? '')).length };
+    data.closed = { issueCount: search(state, String(variables.closed ?? '')).length };
+  }
+  const repo = `${String(variables.owner)}/${String(variables.name)}`.toLowerCase();
+  const own = state.pulls.filter((pull) => pull.repo.toLowerCase() === repo);
+  const repository: Record<string, unknown> = {};
+  if (variables.listed) {
+    const states = Array.isArray(variables.states) ? (variables.states as string[]) : ['OPEN'];
+    const order = (variables.orderBy ?? { field: 'CREATED_AT', direction: 'ASC' }) as { field: string; direction: string };
+    const listed = own.filter((pull) => states.includes(stateOf(pull))).sort(listOrder(order));
+    repository.list = connection(state, listed, variables, ['repository', 'list'], errors, 'totalCount');
+  }
+  if (!variables.counted) {
+    repository.openTotal = { totalCount: own.filter((pull) => pull.state === 'open').length };
+    repository.closedTotal = { totalCount: own.filter((pull) => pull.state === 'closed').length };
+  }
+  const looked = lookups(state, own, variables, repository, errors);
+  if (looked) return looked;
+  data.repository = repository;
+  return { status: 200, body: errors.length ? { data, errors } : { data } };
+}
+
+/** `RepoPullRequestCounts`: each quick view's search count, and Yours' pull requests read by number. */
+export function repoPullRequestCounts(state: FakeSearchState, variables: Record<string, unknown>): Answer {
+  const data: Record<string, unknown> = {};
+  const errors: Errors = [];
+  for (const [name, gate] of [['review', 'withReview'], ['mine', 'withMine'], ['agents', 'withAgents'], ['failing', 'withFailing']] as const) {
+    if (variables[gate]) data[name] = { issueCount: search(state, String(variables[name] ?? '')).length };
   }
   const repo = `${String(variables.owner)}/${String(variables.name)}`.toLowerCase();
   const repository: Record<string, unknown> = {};
+  const looked = lookups(state, state.pulls.filter((pull) => pull.repo.toLowerCase() === repo), variables, repository, errors);
+  if (looked) return looked;
+  data.repository = repository;
+  return { status: 200, body: errors.length ? { data, errors } : { data } };
+}
+
+/** The pull requests read by number into `repository`; GitHub's `NOT_FOUND` answer for a number the repo hasn't. */
+function lookups(state: FakeSearchState, own: FakeSearchPull[], variables: Record<string, unknown>, repository: Record<string, unknown>, errors: Errors): Answer | null {
   for (let index = 0; variables[`p${index}`] !== undefined; index += 1) {
     if (!variables[`h${index}`]) continue;
     const number = Number(variables[`p${index}`]);
-    const pull = state.pulls.find((one) => one.repo.toLowerCase() === repo && one.number === number);
+    const pull = own.find((one) => one.number === number);
     if (!pull) return { status: 200, body: { data: null, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a PullRequest with the number of ${number}.` }] } };
-    repository[`p${index}`] = node(state, pull);
+    repository[`p${index}`] = node(state, pull, ['repository', `p${index}`], errors);
   }
-  data.repository = repository;
-  return { status: 200, body: { data } };
+  return null;
+}
+
+/** A page of `found` as a GitHub connection: `issueCount` for a search, `totalCount` for the repo's own list. */
+function connection(state: FakeSearchState, found: FakeSearchPull[], variables: Record<string, unknown>, at: string[], errors: Errors, count: 'issueCount' | 'totalCount') {
+  const page = slice(found.length, variables);
+  return {
+    [count]: found.length,
+    pageInfo: {
+      hasNextPage: page.end < found.length,
+      hasPreviousPage: page.start > 0,
+      startCursor: page.end > page.start ? cursorOf(page.start) : null,
+      endCursor: page.end > page.start ? cursorOf(page.end - 1) : null,
+    },
+    nodes: found.slice(page.start, page.end).map((pull, index) => node(state, pull, [...at, 'nodes', index], errors)),
+  };
+}
+
+const stateOf = (pull: FakeSearchPull) => (pull.merged ? 'MERGED' : pull.state === 'closed' ? 'CLOSED' : 'OPEN');
+
+/** The repo's own list's order (`IssueOrder`); ties go by number in the same direction. */
+function listOrder(order: { field: string; direction: string }): (a: FakeSearchPull, b: FakeSearchPull) => number {
+  const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : 0);
+  const key = (pull: FakeSearchPull) => (order.field === 'UPDATED_AT' ? time(pull.updatedAt) : time(pull.createdAt));
+  const sign = order.direction === 'DESC' ? -1 : 1;
+  return (a, b) => sign * (key(a) - key(b) || a.number - b.number);
 }
 
 /** GitHub's search cursors: `cursor:<n>`, 1-based, base64. */
@@ -154,7 +243,7 @@ function rollupState(check: CheckInfo): { kind: 'run' | 'status'; state: string 
   return { kind: 'run', state: (check.conclusion ?? 'neutral').toUpperCase() };
 }
 
-function node(state: FakeSearchState, pull: FakeSearchPull): Record<string, unknown> {
+function node(state: FakeSearchState, pull: FakeSearchPull, at: Array<string | number>, errors: Errors): Record<string, unknown> {
   const checks = state.checks(pull.repo, pull.headSha);
   const runs = new Map<string, number>();
   const statuses = new Map<string, number>();
@@ -168,6 +257,16 @@ function node(state: FakeSearchState, pull: FakeSearchPull): Record<string, unkn
   const decision = state.reviewDecision(pull.repo, pull.number);
   const login = pull.author ?? 'ghost';
   const rollupFailed = checksState(checks);
+  const refusing = (field: string) => !!state.refused?.has(field);
+  const rollup = checks.length
+    ? {
+        state: rollupFailed === 'failure' ? 'FAILURE' : rollupFailed === 'pending' ? 'PENDING' : 'SUCCESS',
+        contexts: {
+          checkRunCountsByState: [...runs].map(([name, count]) => ({ state: name, count })),
+          statusContextCountsByState: [...statuses].map(([name, count]) => ({ state: name, count })),
+        },
+      }
+    : null;
   return {
     number: pull.number,
     title: pull.title,
@@ -179,26 +278,26 @@ function node(state: FakeSearchState, pull: FakeSearchPull): Record<string, unkn
     headRefName: pull.headRef,
     baseRefName: pull.baseRef,
     totalCommentsCount: state.comments(pull.repo, pull.number),
-    author: /\[bot\]$/i.test(login) ? { __typename: 'Bot', login, avatarUrl: null } : { __typename: 'User', login, avatarUrl: null, name: null },
-    reviewDecision: decision,
-    latestOpinionatedReviews: { nodes: reviews.map((review) => ({ state: review.state })) },
+    author: /\[bot\]$/i.test(login)
+      ? { __typename: 'Bot', login, avatarUrl: null }
+      : { __typename: 'User', login, avatarUrl: null, name: refusing('author.name') ? refused(errors, [...at, 'author', 'name']) : null },
+    reviewDecision: refusing('reviewDecision') ? refused(errors, [...at, 'reviewDecision']) : decision,
+    latestOpinionatedReviews: refusing('latestOpinionatedReviews') ? refused(errors, [...at, 'latestOpinionatedReviews']) : { nodes: reviews.map((review) => ({ state: review.state })) },
     reviewRequests: { totalCount: requested.length },
     commits: {
       nodes: [
         {
           commit: {
-            statusCheckRollup: checks.length
-              ? {
-                  state: rollupFailed === 'failure' ? 'FAILURE' : rollupFailed === 'pending' ? 'PENDING' : 'SUCCESS',
-                  contexts: {
-                    checkRunCountsByState: [...runs].map(([name, count]) => ({ state: name, count })),
-                    statusContextCountsByState: [...statuses].map(([name, count]) => ({ state: name, count })),
-                  },
-                }
-              : null,
+            statusCheckRollup: refusing('statusCheckRollup') ? refused(errors, [...at, 'commits', 'nodes', 0, 'commit', 'statusCheckRollup']) : rollup,
           },
         },
       ],
     },
   };
+}
+
+/** A field GitHub refuses the token: null in the data, `FORBIDDEN` at its path in `errors`. */
+function refused(errors: Errors, path: Array<string | number>): null {
+  errors.push({ type: 'FORBIDDEN', message: NOT_ACCESSIBLE, path });
+  return null;
 }

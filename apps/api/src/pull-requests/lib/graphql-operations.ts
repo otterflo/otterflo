@@ -5,7 +5,7 @@
 // Repos are named by `owner` and `name`, or by node ids of that repo. Framework-free.
 import { createHash } from 'node:crypto';
 import type { GraphqlOperation } from '../../github/lib/github-calls.js';
-import { REPO_PULL_REQUESTS } from './pull-list-operation.js';
+import { REPO_PULL_REQUEST_COUNTS, REPO_PULL_REQUESTS } from './pull-list-operation.js';
 
 const PERSON = `login avatarUrl ... on User { name databaseId } ... on Bot { databaseId }`;
 
@@ -270,8 +270,9 @@ export const GRAPHQL_OPERATIONS: readonly GraphqlOperation[] = [
   ENABLE_AUTO_MERGE,
   DISABLE_AUTO_MERGE,
   UPDATE_PULL_REQUEST_BRANCH,
-  // The repo page's list (contracts/github.md, "The repo page"): ./pull-list-operation.ts.
+  // The repo page's list and its quick views' counts (contracts/github.md, "The repo page"): ./pull-list-operation.ts.
   REPO_PULL_REQUESTS,
+  REPO_PULL_REQUEST_COUNTS,
 ];
 
 /** The SHA-256 of an operation's exact text, as Otterflo Cloud allows it. */
@@ -279,12 +280,22 @@ export function operationHash(operation: Pick<GraphqlOperation, 'query'>): strin
   return createHash('sha256').update(operation.query, 'utf8').digest('hex');
 }
 
-/** What the cloud's list holds for each operation: its name, hash, token permissions and whether people may use it. */
-export function allowlistEntries(): Array<{ name: string; sha256: string; permissions: GraphqlOperation['permissions']; person: 'allowed' | 'only' }> {
+/**
+ * What the cloud's list holds for each operation: its name, hash, token permissions, those an
+ * installation may not have accepted yet (`optional`), and whether people may use it.
+ */
+export function allowlistEntries(): Array<{
+  name: string;
+  sha256: string;
+  permissions: GraphqlOperation['permissions'];
+  optional: NonNullable<GraphqlOperation['optional']>;
+  person: 'allowed' | 'only';
+}> {
   return GRAPHQL_OPERATIONS.map((operation) => ({
     name: operation.name,
     sha256: operationHash(operation),
     permissions: operation.permissions,
+    optional: operation.optional ?? [],
     person: operation.personOnly ? 'only' : 'allowed',
   }));
 }

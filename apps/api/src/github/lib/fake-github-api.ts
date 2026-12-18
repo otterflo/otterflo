@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { CheckInfo } from './github-provider.js';
 import type { GithubActor } from './github-actor.js';
 import type { GithubRequest } from './github-calls.js';
-import { type FakeSearchState, repoPullRequests } from './fake-github-search.js';
+import { type FakeSearchState, limitAnswer, listSearches, type ListLimit, repoPullRequestCounts, repoPullRequests } from './fake-github-search.js';
 
 // The fake GitHub's route table for the pull request page (contracts/pull-request-review.md,
 // "GitHub calls"): what `fake`'s GithubCalls answers, each write recorded with `by: "app"` or the
@@ -141,6 +141,16 @@ export interface FakePullsState {
   writes: FakeWrite[];
   /** The next call to this path (`/graphql:<operation>` for GraphQL) answers this, once. */
   failNext: Map<string, { status: number; message: string }>;
+  /**
+   * Permissions the installation hasn't accepted yet (`checks`, `statuses`, `pull_requests`…), for
+   * the repo page's list (`setListModes`): Checks or Commit statuses missing, its token is minted
+   * without them and each rollup is `FORBIDDEN`; another missing, the token isn't minted at all.
+   */
+  notAccepted: Set<string>;
+  /** GitHub's limit on the repo page's list, as tests set it (`setListModes`). */
+  listLimit: ListLimit | null;
+  /** Row fields GitHub refuses the list's token (`latestOpinionatedReviews`, `author.name`…), as tests set them (`setListModes`). */
+  refusedFields: Set<string>;
   nextId: number;
 }
 
@@ -165,6 +175,9 @@ export function fakePulls(state: object): FakePullsState {
       events: new Map(),
       writes: [],
       failNext: new Map(),
+      notAccepted: new Set(),
+      listLimit: null,
+      refusedFields: new Set(),
       nextId: 9000,
     };
     kept.set(state, found);
@@ -189,6 +202,21 @@ export interface PullsSeed {
     comments?: Array<{ author: string; body: string }>;
   }>;
 }
+
+/**
+ * The repo page's list's modes for a test: permissions the installation hasn't accepted, row fields
+ * GitHub refuses the token anyway, and GitHub's limit (`search`: calls that search; `graphql`:
+ * every call). Each left out stays as it was.
+ */
+export function setListModes(fake: unknown, modes: { notAccepted?: readonly string[]; refusedFields?: readonly string[]; limit?: ListLimit | null }): void {
+  const pulls = fakePulls(fake as object);
+  if (modes.notAccepted) pulls.notAccepted = new Set(modes.notAccepted);
+  if (modes.refusedFields) pulls.refusedFields = new Set(modes.refusedFields);
+  if (modes.limit !== undefined) pulls.listLimit = modes.limit;
+}
+
+/** The permissions the list's calls can't do without: missing, no token is minted (the cloud's `403 missing_capability`). */
+export const LIST_REQUIRED = ['pull_requests', 'metadata'] as const;
 
 /** Seeds the fake's pull requests, reviews, threads and checks for a test. */
 export function seedPulls(seed: unknown): void {
@@ -243,7 +271,7 @@ export function seedPulls(seed: unknown): void {
   }
 }
 
-type Answer = { status: number; body: unknown };
+type Answer = { status: number; body: unknown; headers?: Record<string, string> };
 
 /** The fake's answer to one call, or null when no route of the table handles it. */
 export function handle(state: unknown, actor: GithubActor, request: GithubRequest): Answer | null {
@@ -596,9 +624,18 @@ function graphql(fake: FakeGithubState, pulls: FakePullsState, operation: string
       pulls.behind.set(key, 0);
       return data({ updatePullRequestBranch: { pullRequest: { id: pullNodeId(pull), headRefOid: moved.sha } } });
     }
-    // The repo page's list (contracts/github.md, "The repo page"): lib/fake-github-search.ts.
+    // The repo page's list and its counts (contracts/github.md, "The repo page"): lib/fake-github-search.ts.
     case 'RepoPullRequests':
-      return repoPullRequests(searchState(fake, pulls), variables);
+    case 'RepoPullRequestCounts': {
+      // The direct provider's token: asked with Pull requests and Metadata, Checks and Commit statuses while accepted.
+      if (LIST_REQUIRED.some((name) => pulls.notAccepted.has(name))) return { status: 422, body: { message: 'The permissions requested are not granted to this installation.' } };
+      const limited = limitAnswer(pulls.listLimit, listSearches(operation, variables));
+      if (limited) return limited;
+      // Checks or Commit statuses not accepted: the token comes without them, and each rollup is refused.
+      const refused = new Set([...pulls.refusedFields, ...(pulls.notAccepted.has('checks') || pulls.notAccepted.has('statuses') ? ['statusCheckRollup'] : [])]);
+      const searchable = { ...searchState(fake, pulls), refused };
+      return operation === 'RepoPullRequests' ? repoPullRequests(searchable, variables) : repoPullRequestCounts(searchable, variables);
+    }
     default:
       return graphqlError(`Unknown operation ${operation}`, 'UNPROCESSABLE');
   }

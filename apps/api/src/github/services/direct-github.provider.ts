@@ -83,7 +83,7 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
   private readonly webUrl: string;
   /** Installation tokens without write access, until 5 minutes before they expire. */
   private readonly readTokens = new Map<string, { token: string; expiresAt: string }>();
-  /** Installations that refused optional permissions, until when (ms): their tokens are minted without them. */
+  /** Installations that refused optional permissions (`<installation>|<names>`), until when (ms): their tokens are minted without them. */
   private readonly refusedOptional = new Map<string, number>();
   /** Calls as a person (their own token) or the App (contracts/github-accounts.md, "Calls as a person or the App"). */
   readonly calls: ProviderCalls;
@@ -241,13 +241,15 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
     repo?: string,
     optional?: TokenPermissions,
   ): Promise<{ token: string; expiresAt: string }> {
-    if (optional && Object.keys(optional).length && (this.refusedOptional.get(installationId) ?? 0) <= Date.now()) {
+    // Kept by the permissions asked: a refused Workflows says nothing of Checks.
+    const refusedKey = `${installationId}|${Object.keys(optional ?? {}).sort().join(',')}`;
+    if (optional && Object.keys(optional).length && (this.refusedOptional.get(refusedKey) ?? 0) <= Date.now()) {
       try {
         return await this.mintToken(installationId, { ...optional, ...permissions }, repo);
       } catch (error) {
         if (!notGranted(error)) throw error;
         if (this.refusedOptional.size > 1000) this.refusedOptional.clear();
-        this.refusedOptional.set(installationId, Date.now() + OPTIONAL_REFUSED_MS);
+        this.refusedOptional.set(refusedKey, Date.now() + OPTIONAL_REFUSED_MS);
       }
     }
     return this.mintToken(installationId, permissions, repo);
@@ -339,6 +341,7 @@ class DirectCalls extends ProviderCalls {
       method: request.method,
       path: request.path,
       permissions: request.permissions,
+      ...(request.optional ? { optional: request.optional } : {}),
       ...(request.repo ? { repo: request.repo } : {}),
       ...(request.etag ? { ifNoneMatch: request.etag } : {}),
       ...(request.body !== undefined ? { body: request.body } : {}),

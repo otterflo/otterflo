@@ -8,7 +8,7 @@ import { ThemePanel, type GalleryTheme } from "@/routes/dev/gallery-kit";
 import { githubKeys } from "./api";
 import { DEFAULT_PULL_FILTERS, pullListKeys } from "./pull-list/api";
 import { PullListTab } from "./pull-list/pull-list-tab";
-import type { PullList, PullListFilters, PullRow } from "./pull-list/types";
+import type { PullList, PullListFilters, PullRow, PullViewCounts } from "./pull-list/types";
 import { RepoFolderView } from "./repo-view";
 import type { RepoTab } from "./repo-tabs";
 import type { RepoBranch, RepoFile, RepoMount, RepoTree } from "./types";
@@ -16,7 +16,9 @@ import type { RepoBranch, RepoFile, RepoMount, RepoTree } from "./types";
 /*
  * Development only (`/dev/github-repo-page`): the repo page's tabs (G9) and its Pull requests tab
  * (G12) on made-up data, light and dark, at the workbench's width beside the side panel (1100), for
- * review and screenshots (contracts/github.md, "The repo page"). `?board=pulls` shows one board alone.
+ * review and screenshots (contracts/github.md, "The repo page"), with GitHub refusing the list (the
+ * open list under the reason) and an installation without Checks (rows without checks). `?board=pulls`
+ * shows one board alone.
  */
 
 const NOW = Date.now();
@@ -93,9 +95,11 @@ const LIST: PullList = {
   prevCursor: null,
   nextCursor: "next",
   counts: { open: 132, closed: 1204 },
-  views: { all: 132, review: 6, mine: 9, agents: 87, failing: 4 },
   viewer: { login: "alexmorgan", needsReconnect: false },
+  fallback: null,
+  checksUnavailable: null,
 };
+const COUNTS: PullViewCounts = { review: 6, mine: 9, agents: 87, failing: 4 };
 
 const CLOSED_FILTERS: PullListFilters = { ...DEFAULT_PULL_FILTERS, state: "closed" };
 const CLOSED: PullList = {
@@ -105,14 +109,64 @@ const CLOSED: PullList = {
     row(1480, "Drop the legacy v0 endpoints", "otterflo/ACME-129-drop-v0", 3, { state: "merged", openedFor: { userId: "u-sam", name: "Sam Taylor" }, review: "approved", comments: 2 }),
     row(1477, "Try a second rate limiter", "dana/limiter-b", 30, { state: "closed", author: person("danabrooks", "Dana Brooks"), checks: FAIL, comments: 7 }),
   ],
-  views: { all: 1204, review: 0, mine: 214, agents: 902, failing: 37 },
 };
+const CLOSED_COUNTS: PullViewCounts = { review: 0, mine: 214, agents: 902, failing: 37 };
 
 const NO_ACCOUNT_FILTERS: PullListFilters = { ...DEFAULT_PULL_FILTERS, view: "review" };
-const NO_ACCOUNT: PullList = { ...LIST, views: { ...LIST.views, review: null, mine: 4 }, viewer: { login: null, needsReconnect: false } };
+const NO_ACCOUNT: PullList = { ...LIST, viewer: { login: null, needsReconnect: false } };
+const NO_ACCOUNT_COUNTS: PullViewCounts = { ...COUNTS, review: null, mine: 4 };
 
 const EMPTY_FILTERS: PullListFilters = { ...DEFAULT_PULL_FILTERS, q: "refund ledger" };
-const EMPTY: PullList = { ...LIST, items: [], total: 0, counts: { open: 0, closed: 3 }, views: { all: 0, review: 0, mine: 0, agents: 0, failing: 0 } };
+const EMPTY: PullList = { ...LIST, items: [], total: 0, counts: { open: 0, closed: 3 } };
+const EMPTY_COUNTS: PullViewCounts = { review: 0, mine: 0, agents: 0, failing: 0 };
+
+/** What the open list fallen back to knows: no checks, review or comment count. */
+const NONE = { state: "none" as const, total: 0, passed: 0, failed: 0, running: 0 };
+const bare = (pull: PullRow): PullRow => ({ ...pull, checks: NONE, review: null, comments: null });
+const SETTINGS = "https://github.com/organizations/acme/settings/installations/9001";
+
+// GitHub refused the list (the App's new permissions not accepted): the open list, under why. Asked for Yours, by Sam.
+const FALLBACK_FILTERS: PullListFilters = { ...DEFAULT_PULL_FILTERS, view: "mine", author: "samtaylor" };
+const FALLBACK: PullList = {
+  ...LIST,
+  items: [...FIRST_NINE, ...MORE.slice(0, 11)].map(bare),
+  total: 20,
+  pageSize: 100,
+  nextCursor: null,
+  counts: { open: 20, closed: null },
+  fallback: {
+    reason: "permissions",
+    message: "Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+    url: SETTINGS,
+    retryAt: null,
+    detail: "GitHub answered 403: Otterflo’s GitHub App hasn’t been granted what this call needs on this account yet. An owner of the account accepts the App’s new permissions on GitHub.",
+  },
+};
+
+// GitHub's search limit: a search fell back, with the time GitHub gave.
+const LIMITED_FILTERS: PullListFilters = { ...DEFAULT_PULL_FILTERS, q: "retry" };
+const LIMITED: PullList = {
+  ...FALLBACK,
+  fallback: {
+    reason: "rate_limited",
+    message: "GitHub's search limit is used up until 14:02 UTC. Try again then.",
+    url: null,
+    retryAt: new Date(NOW + 120_000).toISOString(),
+    detail: "GitHub answered 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+  },
+};
+
+// An installation without Checks or Commit statuses: the rows without checks, and a quiet line.
+const NO_CHECKS_FILTERS: PullListFilters = { ...DEFAULT_PULL_FILTERS, sort: "created" };
+const NO_CHECKS: PullList = {
+  ...LIST,
+  items: LIST.items.map((pull) => ({ ...pull, checks: NONE })),
+  checksUnavailable: {
+    message: "Checks aren't shown. Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+    url: SETTINGS,
+    detail: "FORBIDDEN at repository.list.nodes.0.commits.nodes.0.commit.statusCheckRollup: Resource not accessible by integration",
+  },
+};
 
 const TREE: RepoTree = {
   ref: "main",
@@ -150,10 +204,17 @@ function seeded(): QueryClient {
   client.setQueryData(githubKeys.branches(WS, MOUNT.id), BRANCHES);
   client.setQueryData(githubKeys.mounts(WS), [MOUNT]);
   client.setQueryData(["workspaces", WS, "teams"], []);
-  client.setQueryData(pullListKeys.list(WS, MOUNT.id, DEFAULT_PULL_FILTERS), LIST);
-  client.setQueryData(pullListKeys.list(WS, MOUNT.id, CLOSED_FILTERS), CLOSED);
-  client.setQueryData(pullListKeys.list(WS, MOUNT.id, NO_ACCOUNT_FILTERS), NO_ACCOUNT);
-  client.setQueryData(pullListKeys.list(WS, MOUNT.id, EMPTY_FILTERS), EMPTY);
+  const seed = (filters: PullListFilters, list: PullList, counts: PullViewCounts | null) => {
+    client.setQueryData(pullListKeys.list(WS, MOUNT.id, filters), list);
+    if (counts) client.setQueryData(pullListKeys.views(WS, MOUNT.id, filters), counts);
+  };
+  seed(DEFAULT_PULL_FILTERS, LIST, COUNTS);
+  seed(CLOSED_FILTERS, CLOSED, CLOSED_COUNTS);
+  seed(NO_ACCOUNT_FILTERS, NO_ACCOUNT, NO_ACCOUNT_COUNTS);
+  seed(EMPTY_FILTERS, EMPTY, EMPTY_COUNTS);
+  seed(FALLBACK_FILTERS, FALLBACK, null);
+  seed(LIMITED_FILTERS, LIMITED, null);
+  seed(NO_CHECKS_FILTERS, NO_CHECKS, { ...COUNTS, failing: null });
   return client;
 }
 
@@ -184,6 +245,9 @@ const BOARDS: Array<{ id: string; title: string; board: () => ReactNode }> = [
   { id: "closed", title: "Pull requests, Closed: merged and closed marks", board: () => <List filters={CLOSED_FILTERS} /> },
   { id: "no-account", title: "Needs your review, without a GitHub account", board: () => <List filters={NO_ACCOUNT_FILTERS} /> },
   { id: "empty", title: "Nothing matches the filters", board: () => <List filters={EMPTY_FILTERS} /> },
+  { id: "fallback", title: "GitHub refused the list (new permissions not accepted): the open list, under why", board: () => <List filters={FALLBACK_FILTERS} /> },
+  { id: "limited", title: "GitHub's search limit: a search falls back, with the time", board: () => <List filters={LIMITED_FILTERS} /> },
+  { id: "no-checks", title: "Checks and Commit statuses not accepted: the rows without checks", board: () => <List filters={NO_CHECKS_FILTERS} /> },
 ];
 
 export function GithubRepoPageGallery() {

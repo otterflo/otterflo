@@ -745,9 +745,9 @@ export class FakeGithubCalls extends ProviderCalls {
       ...(request.etag ? { etag: request.etag } : {}),
     };
     const handled = handleFakeRoute(this.github, actor, githubRequest);
-    const found = handled ?? this.ownRoute(link, actor, githubRequest);
+    const found: { status: number; body: unknown; headers?: Record<string, string> } = handled ?? this.ownRoute(link, actor, githubRequest);
     if (request.method !== 'GET' && found.status < 400) this.github.callLog.push({ method: request.method, path: request.path, body: request.body ?? null, by });
-    return answer(found.status, found.body);
+    return answer(found.status, found.body, found.headers ?? {});
   }
 
   private ownRoute(link: GithubLink, actor: GithubActor, request: GithubRequest): { status: number; body: unknown } {

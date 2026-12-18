@@ -1,7 +1,8 @@
 // The repo page's pull request list end to end (contracts/github.md, "The repo page"), with the
 // fake provider in place of GitHub: 40 pull requests, a page of 25 at a time, the Open and Closed
 // counts and each quick view's, Yours from the login and from Otterflo's own records, and who
-// may read it.
+// may read it. Then GitHub refusing: fields it won't read for the token, Checks not accepted,
+// Pull requests not accepted, and its limits; the page always has rows.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startTestApp, type TestApp } from './setup/test-app.js';
 
@@ -26,6 +27,19 @@ describe('The repo page’s pull request list (e2e)', () => {
     return person;
   };
   const list = (person: Person, query = '') => person.agent.get(`/v1/plugins/repos/${mount.id}/pull-request-list${query}`);
+  const views = (person: Person, query = '') => person.agent.get(`/v1/plugins/repos/${mount.id}/pull-request-list/views${query}`);
+  /** Forgets the list's answers kept in Redis, so a mode a test sets is asked of GitHub. */
+  const forget = async () => {
+    const { RedisService } = await import('../src/redis/services/redis.service.js');
+    const redis = t.app.get(RedisService).client;
+    const keys = await redis.keys(`otterflo:pull-list:*:${INSTALLATION}:*`);
+    if (keys.length) await redis.del(...keys);
+  };
+  const modes = async (input: Parameters<typeof import('../src/github/lib/fake-github-api.js').setListModes>[1]) => {
+    const { setListModes } = await import('../src/github/lib/fake-github-api.js');
+    setListModes(fake, input);
+    await forget();
+  };
   /** A person's own GitHub account, as stream A's sign-in leaves it. */
   const connect = (person: Person, login: string, githubUserId: string) =>
     t.db.query(`INSERT INTO github_person_links (user_id, provider, github_user_id, login, name, status) VALUES ($1, 'fake', $2, $3, $4, 'active')`, [person.userId, githubUserId, login, login]);
@@ -79,7 +93,7 @@ describe('The repo page’s pull request list (e2e)', () => {
     await t?.close();
   });
 
-  it('pages 25 at a time, with the Open and Closed counts and every quick view’s', async () => {
+  it('pages 25 at a time, with the Open and Closed counts, and every quick view’s apart', async () => {
     const first = (await list(alex).expect(200)).body as Json;
     expect(first).toMatchObject({
       total: 30,
@@ -87,9 +101,12 @@ describe('The repo page’s pull request list (e2e)', () => {
       pageSize: 25,
       prevCursor: null,
       counts: { open: 30, closed: 10 },
-      views: { all: 30, review: 2, mine: 3 + 3, agents: 12, failing: 2 },
+      views: { all: 30 },
       viewer: { login: 'alexmorgan', needsReconnect: false },
+      fallback: null,
+      checksUnavailable: null,
     });
+    expect((await views(alex).expect(200)).body).toEqual({ review: 2, mine: 3 + 3, agents: 12, failing: 2 });
     expect(first.items).toHaveLength(25);
     expect(first.items[0].number).toBe(30);
     const second = (await list(alex, `?cursor=${encodeURIComponent(first.nextCursor)}`).expect(200)).body as Json;
@@ -132,14 +149,104 @@ describe('The repo page’s pull request list (e2e)', () => {
 
   it('without a GitHub account: no review count, and Yours from Otterflo alone', async () => {
     const body = (await list(dana).expect(200)).body as Json;
-    expect(body).toMatchObject({ viewer: { login: null }, views: { review: null, mine: 0, agents: 12 } });
+    expect(body).toMatchObject({ viewer: { login: null } });
+    expect((await views(dana).expect(200)).body).toMatchObject({ review: null, mine: 0, agents: 12 });
     expect((await list(dana, '?view=review').expect(200)).body).toMatchObject({ items: [], total: 0 });
+  });
+
+  it('counts the quick views with the filters', async () => {
+    expect((await views(alex, '?author=samtaylor').expect(200)).body).toMatchObject({ review: 2, mine: 0, agents: 0 });
+    expect((await views(alex, '?state=closed').expect(200)).body).toMatchObject({ review: 0, agents: 0 });
+    await views(alex, '?state=everything').expect(400);
   });
 
   it('answers 404 to someone who can’t read the folder, and 400 to a bad ask', async () => {
     await list(casey).expect(404);
+    await views(casey).expect(404);
     await list(alex, '?view=everything').expect(400);
     await list(alex, '?cursor=nope').expect(400);
     await list(alex, '?author=not%20a%20login').expect(400);
+  });
+
+  it('fields GitHub won’t read for the token (the latest reviews, an author’s name): the rows still show, those lanes empty', async () => {
+    await modes({ refusedFields: ['latestOpinionatedReviews', 'author.name'] });
+    try {
+      const body = (await list(alex, '?author=samtaylor').expect(200)).body as Json;
+      expect(body).toMatchObject({ fallback: null, checksUnavailable: null, total: 15 });
+      expect(body.items[0]).toMatchObject({ author: { login: 'samtaylor', name: 'Sam Taylor' }, review: null });
+      const ten = ((await list(alex, '?view=agents').expect(200)).body.items as Json[]).find((row) => row.number === 10);
+      // Its approval came from the latest reviews GitHub refused: the lane stays empty, its checks stand.
+      expect(ten).toMatchObject({ review: null, checks: { state: 'passed' } });
+    } finally {
+      await modes({ refusedFields: [] });
+    }
+  });
+
+  it('Checks and Commit statuses not accepted: rows without checks, a note linking the installation, no Checks failing', async () => {
+    await modes({ notAccepted: ['checks', 'statuses'] });
+    try {
+      const body = (await list(alex).expect(200)).body as Json;
+      expect(body).toMatchObject({ fallback: null, total: 30, counts: { open: 30, closed: 10 } });
+      expect(body.items.every((row: Json) => row.checks.state === 'none')).toBe(true);
+      expect(body.checksUnavailable).toMatchObject({
+        message: "Checks aren't shown. Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+        url: `https://github.com/organizations/acme/settings/installations/${INSTALLATION}`,
+      });
+      expect(body.checksUnavailable.detail).toContain('FORBIDDEN at repository.list.nodes.0.commits.nodes.0.commit.statusCheckRollup: Resource not accessible by integration');
+      expect((await views(alex).expect(200)).body).toMatchObject({ failing: null, agents: 12 });
+    } finally {
+      await modes({ notAccepted: [] });
+    }
+  });
+
+  it('Pull requests not accepted: says so, links the installation, and lists the open pull requests as before', async () => {
+    await modes({ notAccepted: ['pull_requests'] });
+    try {
+      const body = (await list(alex, '?view=mine&q=change').expect(200)).body as Json;
+      expect(body).toMatchObject({
+        total: 30,
+        nextCursor: null,
+        counts: { open: 30, closed: null },
+        fallback: {
+          reason: 'permissions',
+          message: "Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+          url: `https://github.com/organizations/acme/settings/installations/${INSTALLATION}`,
+          retryAt: null,
+          detail: 'GitHub answered 422: The permissions requested are not granted to this installation.',
+        },
+      });
+      expect(body.items[0]).toMatchObject({ checks: { state: 'none' }, review: null, comments: null });
+      expect(body.items.find((row: Json) => row.number === 1)).toMatchObject({ openedFor: { name: 'Alex Morgan' } });
+      const counts = await views(alex).expect(503);
+      expect(counts.body.error).toMatchObject({ code: 'unavailable', reason: 'permissions' });
+    } finally {
+      await modes({ notAccepted: [] });
+    }
+  });
+
+  it('GitHub’s search limit: the list with no filters still reads (it doesn’t search); a search falls back with the time; the counts wait', async () => {
+    await modes({ limit: { what: 'search', retryAfterSeconds: 120 } });
+    try {
+      expect((await list(alex).expect(200)).body).toMatchObject({ fallback: null, total: 30 });
+      const searched = (await list(alex, '?q=retry').expect(200)).body as Json;
+      expect(searched.fallback).toMatchObject({ reason: 'rate_limited', url: null });
+      expect(searched.fallback.message).toMatch(/^GitHub's search limit is used up until \d\d:\d\d UTC\. Try again then\.$/);
+      expect(Date.parse(searched.fallback.retryAt) - Date.now()).toBeGreaterThan(100_000);
+      expect((await views(alex).expect(503)).body.error).toMatchObject({ reason: 'rate_limited' });
+    } finally {
+      await modes({ limit: null });
+    }
+  });
+
+  it('GitHub’s GraphQL limit: every list falls back, with when it resets', async () => {
+    await modes({ limit: { what: 'graphql', retryAfterSeconds: 300 } });
+    try {
+      const body = (await list(alex).expect(200)).body as Json;
+      expect(body.fallback).toMatchObject({ reason: 'rate_limited', detail: 'RATE_LIMITED: API rate limit exceeded for installation.' });
+      expect(body.fallback.message).toMatch(/^GitHub's rate limit for acme\/api is used up until \d\d:\d\d UTC\. Try again then\.$/);
+      expect(body.items).toHaveLength(30);
+    } finally {
+      await modes({ limit: null });
+    }
   });
 });

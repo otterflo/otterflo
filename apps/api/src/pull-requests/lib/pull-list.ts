@@ -2,6 +2,7 @@
 // behind each view and filter, the list's own cursors, a row from GitHub's fields, and Yours' merge
 // of the login's pull requests with those Otterflo opened for the viewer. Framework-free.
 import { invalid } from '../../common/lib/errors.js';
+import type { PullDetails } from '../../github/lib/github-provider.js';
 
 export const PULL_LIST_STATES = ['open', 'closed'] as const;
 export const PULL_LIST_VIEWS = ['all', 'review', 'mine', 'agents', 'failing'] as const;
@@ -21,8 +22,13 @@ export const MINE_LOOKUPS = 20;
 export const MINE_SEARCH = 100;
 /** GitHub's search stops at 1,000 results. */
 export const SEARCH_LIMIT = 1_000;
+/** The repo's own list pages past that: a cursor's offset stays under this. */
+export const MAX_OFFSET = 100_000;
 /** Words of the search box GitHub is asked for. */
 export const MAX_WORDS = 10;
+
+/** What the quick views' counts are asked for (`GET …/pull-request-list/views`): the state and the filters. */
+export type PullViewsAsk = Pick<PullListAsk, 'state' | 'author' | 'checks' | 'q'>;
 
 /** What the list was asked for (`GET …/pull-request-list`). */
 export interface PullListAsk {
@@ -89,6 +95,27 @@ export function searchText(repo: string, input: { state: PullListState; author: 
   return parts.join(' ');
 }
 
+/** Whether the Author or Checks menu or the search box narrows the list. */
+export const isFiltered = (ask: Pick<PullListAsk, 'author' | 'checks' | 'q'>): boolean => !!(ask.author || ask.checks || searchWords(ask.q).length);
+
+/** GitHub's order for the repo's own list, by sort; Most commented is a search's alone. */
+const LIST_ORDER: Partial<Record<PullListSort, { field: 'UPDATED_AT' | 'CREATED_AT'; direction: 'ASC' | 'DESC' }>> = {
+  updated: { field: 'UPDATED_AT', direction: 'DESC' },
+  created: { field: 'CREATED_AT', direction: 'DESC' },
+  oldest: { field: 'CREATED_AT', direction: 'ASC' },
+};
+/** The repo's own list's states: Closed is closed and merged, as `is:closed` finds them. */
+export const LIST_STATES: Record<PullListState, string[]> = { open: ['OPEN'], closed: ['CLOSED', 'MERGED'] };
+
+/**
+ * The repo's own list, in GitHub's order, when nothing needs a search: All, no Author, Checks or
+ * words, and a sort the list has (not Most commented). Null when the page must search.
+ */
+export function listOrder(ask: Pick<PullListAsk, 'view' | 'author' | 'checks' | 'q' | 'sort'>): { field: 'UPDATED_AT' | 'CREATED_AT'; direction: 'ASC' | 'DESC' } | null {
+  if (ask.view !== 'all' || isFiltered(ask)) return null;
+  return LIST_ORDER[ask.sort] ?? null;
+}
+
 /** The App's slug for `author:app/…`, or null when the provider can't say (contracts/github.md, "The repo page"). */
 export function appSlugOf(provider: string, setting: string | undefined): string | null {
   if (provider === 'fake') return 'otterflo-fake';
@@ -124,7 +151,7 @@ export function decodeCursor(text: string | null | undefined): PullCursor {
     typeof cursor === 'object' &&
     Number.isInteger(cursor.o) &&
     cursor.o! >= 0 &&
-    cursor.o! < SEARCH_LIMIT &&
+    cursor.o! < MAX_OFFSET &&
     cursor.o! % PULL_PAGE === 0 &&
     (cursor.a === undefined || (typeof cursor.a === 'string' && cursor.a.length > 0 && cursor.a.length <= 200)) &&
     (cursor.b === undefined || (typeof cursor.b === 'string' && cursor.b.length > 0 && cursor.b.length <= 200)) &&
@@ -151,6 +178,8 @@ export interface RawListPull {
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   latestOpinionatedReviews: { nodes: Array<{ state: string } | null> | null } | null;
   reviewRequests: { totalCount: number } | null;
+  /** Fields GitHub refused on this row (its answer's errors, `markBlanks`): their lanes stay empty. */
+  blank?: string[];
   commits: {
     nodes: Array<{
       commit: {
@@ -234,7 +263,8 @@ export interface PullRowView {
   openedFor: { userId: string; name: string } | null;
   checks: PullRowChecks;
   review: PullRowReview;
-  comments: number;
+  /** Null when it isn't known (the open list the page falls back to). */
+  comments: number | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -248,6 +278,39 @@ export interface RowLabels {
 }
 
 export const isBot = (author: RawListPull['author']): boolean => !!author && (author.__typename === 'Bot' || /\[bot\]$/i.test(author.login));
+
+/** The fields the review lane is read from. */
+const REVIEW_FIELDS = new Set(['reviewDecision', 'latestOpinionatedReviews', 'reviewRequests']);
+
+/** Whether a row's review lane must stay empty: GitHub refused one of the fields it is read from. */
+export const reviewRefused = (blank: readonly string[] | undefined): boolean => !!blank?.some((field) => REVIEW_FIELDS.has(field));
+
+/** A row whose checks aren't known: the lane stays empty. */
+export const UNKNOWN_CHECKS: PullRowChecks = { state: 'none', total: 0, passed: 0, failed: 0, running: 0 };
+
+/**
+ * A row of the open list the page falls back to (REST's `GET /repos/{repo}/pulls`, the list the
+ * tab's count comes from): the lanes REST doesn't give (checks, review, comments) stay empty.
+ */
+export function restRowOf(pull: PullDetails, labels: RowLabels): PullRowView {
+  const member = pull.author ? (labels.members.get(pull.author.toLowerCase()) ?? null) : null;
+  return {
+    number: pull.number,
+    title: pull.title,
+    url: pull.url,
+    state: pull.merged ? 'merged' : pull.state,
+    draft: pull.draft,
+    branch: pull.headRef,
+    baseBranch: pull.baseRef,
+    author: pull.author ? { login: pull.author, name: member?.name ?? null, avatarUrl: null, kind: isBot({ login: pull.author }) ? 'bot' : 'person' } : null,
+    openedFor: labels.openedFor(pull.number, pull.headRef),
+    checks: UNKNOWN_CHECKS,
+    review: null,
+    comments: null,
+    createdAt: pull.createdAt,
+    updatedAt: pull.updatedAt,
+  };
+}
 
 export function rowOf(raw: RawListPull, labels: RowLabels): PullRowView {
   const author = raw.author;
@@ -265,8 +328,9 @@ export function rowOf(raw: RawListPull, labels: RowLabels): PullRowView {
       : null,
     openedFor: labels.openedFor(raw.number, raw.headRefName),
     checks: checksOf(raw),
-    review: reviewOf(raw),
-    comments: raw.totalCommentsCount ?? 0,
+    // A lane GitHub refused a field of stays empty rather than read from what is left.
+    review: reviewRefused(raw.blank) ? null : reviewOf(raw),
+    comments: raw.blank?.includes('totalCommentsCount') ? null : (raw.totalCommentsCount ?? 0),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
