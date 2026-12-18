@@ -287,6 +287,9 @@ importers:
       '@otterflo/policy':
         specifier: workspace:*
         version: link:../../packages/policy
+      '@posthog/core':
+        specifier: 1.73.1
+        version: 1.73.1
       '@thallesp/nestjs-better-auth':
         specifier: 2.8.0
         version: 2.8.0(@nestjs/common@12.5.1(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.5.1)(better-auth@1.7.27(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))))(express@5.3.0(supports-color@7.2.0))(qs@6.17.1)(typescript@6.0.3)
@@ -335,6 +338,9 @@ importers:
       pg:
         specifier: 8.23.1
         version: 8.23.1
+      posthog-node:
+        specifier: 6.9.0
+        version: 6.9.0(rxjs@7.8.2)
       pptxgenjs:
         specifier: 4.0.1
         version: 4.0.1
@@ -2185,6 +2191,12 @@ packages:
 
   '@pm2/pm2-version-check@1.0.4':
     resolution: {integrity: sha512-SXsM27SGH3yTWKc2fKR4SYNxsmnvuBQ9dd6QHtEWmiZ/VqaOYPAIlS8+vMcn27YLtAEBGvNRSh3TPNvtjZgfqA==}
+
+  '@posthog/core@1.73.1':
+    resolution: {integrity: sha512-H2R8nVswSH2SJtWgKKcrbM8uCxTSd5TazfFeydvP2FhEqCUquB0eJ/YJRFvPFi9K3YRiRPvxuUBA+i3A+2xICg==}
+
+  '@posthog/types@1.428.2':
+    resolution: {integrity: sha512-Kq5nLcQ6BZIaDms7hvKYBePVopuCaivYCVu0OWxjRetjav0jjoiYGLMJkRYd5rNDnmYhEoeQ3GWdVdK9z3u0pw==}
 
   '@protobufjs/aspromise@1.1.2':
     resolution: {integrity: sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ==}
@@ -5236,6 +5248,21 @@ packages:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
 
+  posthog-node@6.9.0:
+    resolution: {integrity: sha512-I8q83yJofzI/dRCEO02T4oW6OTYGBfDi3psjTKOfupHzH7CaSD27oaw0Rk9BIw8d2J3U3Z0zef4xtODDZWSYZQ==}
+    engines: {node: '>=22.22.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.2.0
+      '@react-email/render': ^2.1.0
+      rxjs: ^7.0.0
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+      '@react-email/render':
+        optional: true
+      rxjs:
+        optional: true
+
   powershell-utils@0.2.1:
     resolution: {integrity: sha512-C+y9x90UElAddDZmV4qOx9W53B61PO7cIqWz2dQsWlwswuq4mr8NEwytdGKboYbQlGZ3awrkTeNvcZiZNHnQ8A==}
     engines: {node: '>=20'}
@@ -7749,6 +7776,12 @@ snapshots:
       debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
+
+  '@posthog/core@1.73.1':
+    dependencies:
+      '@posthog/types': 1.428.2
+
+  '@posthog/types@1.428.2': {}
 
   '@protobufjs/aspromise@1.1.2': {}
 
@@ -10876,6 +10909,12 @@ snapshots:
   postgres-interval@1.2.0:
     dependencies:
       xtend: 4.0.2
+
+  posthog-node@6.9.0(rxjs@7.8.2):
+    dependencies:
+      '@posthog/core': 1.73.1
+    optionalDependencies:
+      rxjs: 7.8.2
 
   powershell-utils@0.2.1: {}
 

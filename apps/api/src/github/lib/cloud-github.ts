@@ -112,7 +112,13 @@ export function cloudProviderError(error: unknown): ProviderError {
   if (!(error instanceof CloudError)) return new ProviderError(0, error instanceof Error ? error.message : String(error));
   const reason = typeof error.details?.reason === 'string' ? error.details.reason : null;
   // The cloud's code and reason, and its wait, for callers that word a refusal themselves.
-  const detail: ProviderErrorDetail = { code: error.code, ...(reason ? { reason } : {}), ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}) };
+  const detail: ProviderErrorDetail = {
+    code: error.code,
+    ...(reason ? { reason } : {}),
+    ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
+    // For error reports: the same refusal in the cloud's own reports (contracts/product-api.md, "Error tracking").
+    ...(error.requestId ? { requestId: error.requestId } : {}),
+  };
   if (error.status === 0) return new ProviderError(0, error.message, unavailable(UNREACHABLE), detail);
   if (error.code === 'plan_limit') return new ProviderError(403, error.message, new AppError('plan_limit', PLAN_LIMIT, 403, { service: 'github', ...(error.details ?? {}) }), detail);
   if (error.code === 'service_off') return new ProviderError(403, error.message, new AppError('service_off', SERVICE_OFF, 403), detail);

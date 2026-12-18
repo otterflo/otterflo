@@ -43,6 +43,21 @@ describe('ErrorFilter', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  it('hands an unhandled 5xx to error tracking, and nothing it answered on purpose', () => {
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const reports = { unhandled: vi.fn() };
+    const failure = new TypeError('boom');
+    const { host } = hostFor('/v1/files?token=secret-token', { path: '/v1/files' });
+    new ErrorFilter(reports).catch(failure, host);
+    expect(reports.unhandled).toHaveBeenCalledTimes(1);
+    expect(reports.unhandled.mock.calls[0]![0]).toBe(failure);
+    expect(reports.unhandled.mock.calls[0]![2]).toBe(500);
+    new ErrorFilter(reports).catch(new AppError('storage_unavailable', 'The file service is unreachable.', 503), hostFor('/v1/files').host);
+    new ErrorFilter(reports).catch(new AppError('not_found', 'Not found.', 404), hostFor('/v1/files').host);
+    expect(reports.unhandled).toHaveBeenCalledTimes(1);
+  });
+
   it('names a request no route matched', () => {
     expect(routePattern({ route: undefined, baseUrl: '' } as never)).toBe('(no route)');
     expect(routePattern({ route: { path: '/v1/me' }, baseUrl: '' } as never)).toBe('/v1/me');

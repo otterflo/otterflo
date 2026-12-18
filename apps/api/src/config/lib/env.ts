@@ -343,6 +343,18 @@ export const envSchema = z
     TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
     /** Where tokens are checked: Cloudflare's siteverify. Tests point it at a fake. */
     TURNSTILE_VERIFY_URL: httpUrl.default('https://challenges.cloudflare.com/turnstile/v0/siteverify'),
+    /**
+     * Error tracking (contracts/product-api.md, "Error tracking"): a PostHog project's token turns
+     * on reports of the API's unhandled errors, of handled failures that hide their cause (GitHub's
+     * refusals) and of the web app's errors, with ids and route patterns only. Unset: off, no client
+     * and no calls anywhere, as on a self-hosted server by default. The token is public by PostHog's
+     * design (it can only send events) but stays on the server: the web app's reports come here.
+     */
+    POSTHOG_PROJECT_TOKEN: z.string().trim().min(1).optional(),
+    /** Where reports go: PostHog's US cloud unless set (`https://eu.i.posthog.com`, or a PostHog of your own). */
+    POSTHOG_HOST: httpUrl.default('https://us.i.posthog.com'),
+    /** The release this server runs, on each error report. The deploy sets it; unset, Otterflo's wire release. */
+    OTTERFLO_VERSION: z.string().trim().regex(/^[A-Za-z0-9._+-]{1,64}$/, 'must be a release name such as 0.27.0').optional(),
     /** IMAP mailboxes: `direct` (Otterflo's own client), `cloud` (the connect service, hosted), `fake` (tests, development) or `off`. */
     IMAP_PLUGIN: z.enum(['direct', 'cloud', 'fake', 'off']).default('direct'),
     /** Mail hosts on private networks; set it to false on a server many workspaces share. */

@@ -6,6 +6,7 @@ import { GITHUB_LIMITS } from './github/lib/github-types.js';
 import { clientIpMiddleware } from './auth/lib/client-ip.js';
 import { MCP_BODY_PATHS, mcpBodyParser } from './mcp/lib/mcp-body.js';
 import { ErrorFilter } from './common/filters/error.filter.js';
+import { ErrorReportsService } from './error-reports/services/error-reports.service.js';
 import { createValidationPipe } from './common/lib/validation.js';
 import { type Env, trustedOrigins, trustProxySetting } from './config/lib/env.js';
 import { setupOpenApi } from './openapi.js';
@@ -39,7 +40,16 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
     maxAge: 600,
   });
   app.useGlobalPipes(createValidationPipe());
-  app.useGlobalFilters(new ErrorFilter());
+  app.useGlobalFilters(new ErrorFilter(errorReportsOf(app)));
   setupOpenApi(app, env);
   app.enableShutdownHooks();
+}
+
+/** Error tracking's service, when the app has it (contracts/product-api.md, "Error tracking"). */
+function errorReportsOf(app: NestExpressApplication): ErrorReportsService | null {
+  try {
+    return app.get(ErrorReportsService, { strict: false });
+  } catch {
+    return null;
+  }
 }

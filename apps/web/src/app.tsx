@@ -3,11 +3,14 @@ import { RouterProvider } from "@tanstack/react-router";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@otterflo/ui/components/sonner";
 import { TooltipProvider } from "@otterflo/ui/components/tooltip";
+import { errorTracking, routeFactsOf } from "@/features/error-tracking/start";
 import { createQueryClient } from "@/lib/query-client";
 import { createAppRouter } from "./router";
 
 const queryClient = createQueryClient();
 const router = createAppRouter(queryClient);
+// Error reports say where the app was: the route's pattern and the open workspace, never the path (features/error-tracking).
+errorTracking.setRoute(() => routeFactsOf(router.state.matches));
 
 export function App() {
   return (
