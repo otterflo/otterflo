@@ -112,9 +112,10 @@ class FakeGithubServer {
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(value === undefined ? '' : JSON.stringify(value));
     if (req.method === 'GET' && url.pathname === '/login/oauth/authorize') {
       const code = `code-${++this.serial}`;
-      const redirectUri = url.searchParams.get('redirect_uri') ?? '';
-      this.codes.set(code, { login: this.nextLogin, challenge: url.searchParams.get('code_challenge') ?? '', redirectUri });
-      return res.writeHead(302, { location: `${redirectUri}?code=${code}&state=${encodeURIComponent(url.searchParams.get('state') ?? '')}` }).end();
+      // As GitHub does, only to the App's registered callback.
+      if (url.searchParams.get('redirect_uri') !== CALLBACK) return send(400, { error: 'redirect_uri_mismatch' });
+      this.codes.set(code, { login: this.nextLogin, challenge: url.searchParams.get('code_challenge') ?? '', redirectUri: CALLBACK });
+      return res.writeHead(302, { location: `${CALLBACK}?code=${code}&state=${encodeURIComponent(url.searchParams.get('state') ?? '')}` }).end();
     }
     if (req.method === 'POST' && url.pathname === '/login/oauth/access_token') {
       if (body?.client_id !== 'Iv1.e2e' || body?.client_secret !== 'e2e-client-secret') return send(200, { error: 'incorrect_client_credentials' });

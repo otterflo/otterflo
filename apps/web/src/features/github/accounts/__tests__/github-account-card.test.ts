@@ -40,7 +40,7 @@ function card(value: GithubAccount, { connecting = false }: { connecting?: boole
 
 /** Each button's text, in order. */
 function buttons(html: string): string[] {
-  return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => inner!.replace(/<[^>]+>/g, "").trim());
+  return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => inner!.replace(/<[^>]+>/g, "").replace(/[<>]/g, "").trim());
 }
 
 const DESCRIPTION = "Reviews, comments and merges you make in Otterflo show as you on GitHub.";
