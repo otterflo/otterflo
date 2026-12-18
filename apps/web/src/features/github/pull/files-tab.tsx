@@ -264,7 +264,7 @@ export function DraftBox({ draft, autoFocus = !draft.saved && !draft.body }: { d
     mutationFn: ({ prefer }: { prefer?: "app" }) =>
       api.comment(where.mountId, where.number, { body: draft.body.trim(), anchor: draft.anchor as DiffAnchor, commitId: page.headSha, ...(prefer ? { prefer } : {}) }),
     onSuccess: async () => {
-      await drafts.discard(draft.id);
+      await drafts.discard(draft.id, { posted: true });
       refresh(["threads", "timeline"]);
     },
   });

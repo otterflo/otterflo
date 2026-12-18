@@ -73,8 +73,8 @@ export interface Drafts {
   start: (anchor: DiffAnchor) => string;
   /** The draft's text; saved a second after typing stops. */
   change: (id: string, body: string) => void;
-  /** Cancel: gone here and from the API. */
-  discard: (id: string) => Promise<void>;
+  /** Cancel: gone here and from the API. After a posted comment (`posted`), the API dropped it already. */
+  discard: (id: string, options?: { posted?: boolean }) => Promise<void>;
   /** Saves every draft still waiting for its second. */
   flush: () => Promise<void>;
   /** After Submit review: the API deleted them. */
@@ -86,6 +86,16 @@ export const DRAFT_SAVE_MS = 1_000;
 
 const newId = (): string =>
   globalThis.crypto?.randomUUID?.() ?? "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (Number(c) ^ (Math.random() * 16) >> (Number(c) / 4)).toString(16));
+
+/**
+ * Whether discarding a draft deletes it from the API too: a saved one, or one whose save is still
+ * on its way. Posting a line comment drops the person's drafts on that line in the API, so after a
+ * post only a save that was still on its way (and may have made the draft again) needs a delete;
+ * deleting one that's gone answers 404.
+ */
+export function deletesRemotely(input: { posted: boolean; saved: boolean; inFlight: boolean }): boolean {
+  return input.inFlight || (input.saved && !input.posted);
+}
 
 /**
  * The viewer's drafts: the API's (`GET …/threads`' `drafts`) with this browser's edits over them,
@@ -168,7 +178,7 @@ export function useDraftStore(api: PullApi, where: PullWhere, server: readonly R
         }, DRAFT_SAVE_MS),
       );
     },
-    discard: async (id) => {
+    discard: async (id, options) => {
       const timer = timers.current.get(id);
       if (timer) clearTimeout(timer);
       timers.current.delete(id);
@@ -178,7 +188,10 @@ export function useDraftStore(api: PullApi, where: PullWhere, server: readonly R
       const inFlight = pending.current.get(id);
       await inFlight;
       putInCache(null, id);
-      if (draft?.saved || latest.current[id]?.saved || inFlight) await api.deleteDraft(where.mountId, where.number, id).catch(() => undefined);
+      const saved = Boolean(draft?.saved || latest.current[id]?.saved);
+      if (deletesRemotely({ posted: options?.posted === true, saved, inFlight: Boolean(inFlight) })) {
+        await api.deleteDraft(where.mountId, where.number, id).catch(() => undefined);
+      }
     },
     flush: async () => {
       const waiting = [...timers.current.keys()];
