@@ -3,6 +3,7 @@
 //! kept for Claude Code for one release), the person's moved root files, and upgrading the old
 //! key-based Claude Code connections to the switch.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use super::{AppState, BridgeError, BridgeResult, Change};
@@ -20,9 +21,44 @@ impl AppState {
     }
 
     /// The Agents card: each agent with a pointer file, whether it is on this Mac, and its switch.
+    /// Its look for the agents' CLIs turns on the switches of any found since.
     pub async fn agents(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<AgentsView> {
         let (owner, _) = self.owner_and_slug(workspace_id, user_id)?;
-        Ok(self.folders.shared().agent_files.agents(&owner, workspace_id).await)
+        let view = self.folders.shared().agent_files.agents(&owner, workspace_id).await;
+        self.connect_by_default();
+        Ok(view)
+    }
+
+    /// Every agent's Connect on by default in each workspace's drive or folder on this Mac
+    /// (contracts/agents-anywhere.md, "Connect, per agent"; `AgentFiles::connect_by_default`), in
+    /// the background, so a client that can't be made never holds up a place. Run whenever the
+    /// places change, which every start does, and when the Agents card looks for the agents again.
+    pub(super) fn connect_by_default(&self) {
+        let agent_files = self.folders.shared().agent_files.clone();
+        let slugs: HashMap<String, String> = {
+            let accounts = self.accounts.lock().unwrap();
+            agent_files
+                .place_specs()
+                .into_iter()
+                .filter_map(|spec| {
+                    let slug = accounts.get(&spec.user_id)?.workspaces.iter().find(|ws| ws.id == spec.workspace_id)?.slug.clone();
+                    Some((spec.id, slug))
+                })
+                .collect()
+        };
+        if slugs.is_empty() {
+            return;
+        }
+        let notifier = self.notifier.lock().unwrap().clone();
+        tokio::spawn(async move {
+            if agent_files.connect_by_default(&slugs).await
+                && let Some(notifier) = notifier
+            {
+                // The drives' `claudeCode` and the Claude Code card's workspaces; the Agents card hears it from the files.
+                notifier(&Change::Drives);
+                notifier(&Change::ClaudeCode);
+            }
+        });
     }
 
     /// Turns an agent's Connect on or off for a workspace on this Mac.

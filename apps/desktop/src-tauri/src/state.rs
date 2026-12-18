@@ -779,6 +779,10 @@ impl AppState {
                 .unwrap_or_default()
         };
         self.folders.pause(on, &names)?;
+        if !on {
+            // Folders paused since the start are kept again: their agents' switches on by default.
+            self.connect_by_default();
+        }
         self.notify(Change::Sync);
         Ok(())
     }
@@ -813,6 +817,8 @@ impl AppState {
             let _ = crate::files::write_private(&dir.join(hook_protocol::ROOTS_NAME), text.as_bytes());
         }
         *self.roots.lock().unwrap() = roots;
+        // A place that came, and every place at a start: its agents' switches on by default.
+        self.connect_by_default();
     }
 
     // Claude Code ------------------------------------------------------------------------------
