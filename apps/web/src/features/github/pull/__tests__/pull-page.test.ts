@@ -97,11 +97,18 @@ describe("G3: the header, the bar and the Files tab", () => {
   });
 
   it("draws Sam's thread under line 39 and the draft under line 42", () => {
-    const line39 = html.indexOf("const retryAfter = Math.ceil(resetMs / 1000);");
-    const thread = html.indexOf("Should this round up? 0.4s would become 0.");
-    const line40 = html.indexOf("res.setHeader(&#x27;Retry-After&#x27;");
-    const draft = html.indexOf('placeholder="Add a comment on line 42"');
-    const line43 = html.indexOf("  };");
+    // The shared DiffView highlights code, so a line's text is split across spans: compare places in
+    // the markup with its tags taken out, the draft's box kept as a marker.
+    const flat = html
+      .replace(/<[^>]*placeholder="Add a comment on line 42"[^>]*>/, "[draft on line 42]")
+      .replace(/<!-- -->/g, "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&#x27;/g, "'");
+    const line39 = flat.indexOf("const retryAfter = Math.ceil(resetMs / 1000);");
+    const thread = flat.indexOf("Should this round up? 0.4s would become 0.");
+    const line40 = flat.indexOf("res.setHeader('Retry-After'");
+    const draft = flat.indexOf("[draft on line 42]");
+    const line43 = flat.indexOf("  };");
     expect(line39).toBeGreaterThan(0);
     expect(thread).toBeGreaterThan(line39);
     expect(line40).toBeGreaterThan(thread);

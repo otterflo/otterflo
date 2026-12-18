@@ -14,7 +14,7 @@ import { GithubReviewDraft } from './entities/github-review-draft.entity.js';
 import { PullRequestRewrite } from './entities/pull-request-rewrite.entity.js';
 import { PULL_ACTORS, PULL_VIEWS } from './lib/seams.js';
 import { AccountActors } from './services/account-actors.service.js';
-import { InterimPullViews } from './services/interim-views.service.js';
+import { GitChangesPullViews } from './services/git-changes-views.service.js';
 import { PullDescriptionService } from './services/pull-description.service.js';
 import { PullEventsService } from './services/pull-events.service.js';
 import { PullGithubService } from './services/pull-github.service.js';
@@ -30,7 +30,7 @@ import { PullWritesService } from './services/pull-writes.service.js';
  *
  * Two seams meet the streams built beside this one: PULL_ACTORS (who a person's write acts as:
  * stream A's GithubAccountsService, in the page's words) and PULL_VIEWS (viewed marks: stream D's
- * GitViewsService once it lands; until then InterimPullViews keeps them).
+ * GitViewsService, through GitChangesPullViews).
  */
 @Module({
   imports: [
@@ -51,9 +51,9 @@ import { PullWritesService } from './services/pull-writes.service.js';
     PullDescriptionService,
     PullReviewToolsService,
     AccountActors,
-    InterimPullViews,
+    GitChangesPullViews,
     { provide: PULL_ACTORS, useExisting: AccountActors },
-    { provide: PULL_VIEWS, useExisting: InterimPullViews },
+    { provide: PULL_VIEWS, useExisting: GitChangesPullViews },
   ],
   exports: [PullReadsService, PullWritesService, PULL_ACTORS],
 })

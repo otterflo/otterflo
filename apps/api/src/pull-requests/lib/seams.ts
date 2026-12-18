@@ -3,8 +3,8 @@
 // real service is one line in pull-requests.module.ts:
 // - PULL_ACTORS: stream A's GithubAccountsService (`actorFor`, `canAct`, `agentActor`, `peopleByLogin`
 //   and the person's account), contracts/github-accounts.md, "Choosing the actor".
-// - PULL_VIEWS: stream D's GitViewsService (viewed marks by branch), contracts/git-changes.md,
-//   "Viewed and new to you".
+// - PULL_VIEWS: stream D's GitViewsService (viewed marks by branch), through GitChangesPullViews,
+//   contracts/git-changes.md, "Viewed and new to you".
 // Framework-free.
 import type { FileViewed } from '@otterflo/diff';
 import type { ActorInput, GithubActor } from '../../github/lib/github-actor.js';
