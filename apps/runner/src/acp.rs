@@ -2275,16 +2275,14 @@ impl Harness for AcpHarness {
                     .spawn(&agent.command, Some(&session_run.workdir), &env)
                     .await
                     .map_err(|e| e.message)?;
-                // The agent's own tools only: the built-in agent's are the workspace's.
-                let branches = (!agent.tools_from_meta)
-                    .then(|| {
-                        crate::git_worktree::BranchWatch::of_run(
-                            sandbox.clone(),
-                            &session_run.run_id,
-                            &session_run.workdir,
-                        )
-                    })
-                    .flatten();
+                // The branch comes with the first change, by the agent's own sandbox tools: a
+                // coding agent's, and the built-in agent's `edit` and `shell` calls (a script's
+                // too), which name their rule key in `_meta` (contracts/builtin-agent.md, "Sandbox").
+                let branches = crate::git_worktree::BranchWatch::of_run(
+                    sandbox.clone(),
+                    &session_run.run_id,
+                    &session_run.workdir,
+                );
                 let roots = sandbox_roots(&session_run);
                 let session = Arc::new(Session {
                     run: session_run,

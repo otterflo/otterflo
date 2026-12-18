@@ -208,6 +208,12 @@ export class FileCopies {
     return Promise.all(roots.map((root) => realpath(root).catch(() => resolve(root))));
   }
 
+  /** Whether a real path is in one of the run's repo checkouts (`sandbox.repos`). */
+  async #inCheckout(real: string): Promise<boolean> {
+    const checkouts = await Promise.all(this.sandbox.repos.map((repo) => realpath(repo.path).catch(() => resolve(repo.path))));
+    return checkouts.some((checkout) => inside(real, checkout));
+  }
+
   /**
    * fetch_file: `from`, a workspace path; `to`, where in the sandbox (a folder, or a file), by
    * default the scratch folder under the file's own name.
@@ -230,7 +236,8 @@ export class FileCopies {
     const roots = await this.#roots();
     if (!roots.some((root) => inside(real, root))) return failed(`fetch_file copies into ${this.sandbox.scratch}, your working folder, your home or /tmp, not ${to}.`);
     // A working folder that is saved is the workspace: copying a file there would change the workspace without write_file.
-    if (this.sandbox.saved === 'folder' && inside(real, roots[0]!)) {
+    // A repo checkout in it is git's, never saved as versions, so a file may go there.
+    if (this.sandbox.saved === 'folder' && inside(real, roots[0]!) && !(await this.#inCheckout(real))) {
       return failed(`${this.sandbox.workspace} is saved to the workspace: fetch the file into ${this.sandbox.scratch}, and save a file there with save_file.`);
     }
     let result: ToolResult;

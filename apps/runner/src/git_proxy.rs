@@ -1872,7 +1872,7 @@ async fn gate(
     };
     waiting.abort();
     match decision {
-        None => Some("the run stopped before anyone answered".into()),
+        None => Some(crate::git_worktree::STOPPED_BEFORE_ANSWER.into()),
         Some(decision) if decision.decision == Decision::Deny => Some(match decision.message {
             Some(message) if !message.trim().is_empty() => {
                 if decision.expired {

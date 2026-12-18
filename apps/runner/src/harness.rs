@@ -638,6 +638,8 @@ pub async fn run_in_sandbox(
     let mut storage: Option<StorageClient> = None;
     let mut snapshot: Option<Snapshot> = None;
     let mut mounted: Option<Arc<crate::workspace_view::Mounted>> = None;
+    // The run's checkouts were made: what is in them now is the agent's, to push at the end.
+    let mut checked_out = false;
     let worked: Result<Outcome, String> = async {
         if let Some(view) = &view {
             mounted = Some(
@@ -730,6 +732,7 @@ pub async fn run_in_sandbox(
         // The run's repo checkouts, at their paths in the workdir (contracts/github.md, "Checkouts").
         crate::git_worktree::check_out(sandbox.as_ref(), &run.run_id, &run.workdir, snapshot.as_mut())
             .await?;
+        checked_out = true;
         // Their dependencies, restored from a cache or installed, before the agent starts. It
         // never fails the run (contracts/agent-runs.md, "Dependency caches").
         crate::dep_cache::prepare(sandbox.as_ref(), &run.run_id, stop).await;
@@ -776,15 +779,24 @@ pub async fn run_in_sandbox(
         result.summary = reason;
     }
 
-    // A finished run's leftover work in its repo checkouts is committed, and their branches pushed
-    // through the git proxy, which asks the person first (contracts/github.md, "Checkouts"). A
-    // parked lead pushes nothing: its checkouts stay in its session's sandbox for its next turn.
-    let finished = result.status == Status::Finished && !stop.is_cancelled();
+    // The run's leftover work in its repo checkouts is committed, and their branches pushed
+    // through the git proxy under `git_push`, whether the agent finished, failed or was stopped,
+    // so a task's draft pull request has it (contracts/github.md, "Checkouts"). A stopped run
+    // can't ask, whatever stopped it (a person, a budget, its time, a shutdown): under Ask its push
+    // is refused here, before any card, on this runner and through a server's git proxy alike, and
+    // the work stays committed. A parked lead pushes nothing: its checkouts stay in its session's
+    // sandbox for its next turn. A move's stop saves the code its own way (below).
+    let moved = stop.is_cancelled() && crate::git_worktree::moved_from(&run.run_id).is_some();
+    let rules = run.live_rules.as_ref().map(|live| live.rules());
     let pushed = crate::git_worktree::finish(
         sandbox.as_ref(),
         &run.run_id,
         &run.workdir,
-        finished,
+        crate::git_worktree::pushes_at_end(checked_out, result.status == Status::Parked, moved),
+        crate::git_worktree::refuses_at_end(
+            stop.is_cancelled(),
+            crate::git_proxy::push_rule(rules.as_ref().unwrap_or(&run.rules), false),
+        ),
         snapshot.as_ref(),
     )
     .await;
@@ -792,9 +804,7 @@ pub async fn run_in_sandbox(
     // A move's stop saves the code first: what is uncommitted is committed as "WIP: moved from
     // <place>", and the branches are pushed, so the next place starts from them
     // (contracts/github.md, "Moving keeps the code"). The report goes on `run.finished`.
-    if stop.is_cancelled()
-        && let Some(from) = crate::git_worktree::moved_from(&run.run_id)
-    {
+    if moved && let Some(from) = crate::git_worktree::moved_from(&run.run_id) {
         let report = crate::git_worktree::save_moved(
             sandbox.as_ref(),
             &run.run_id,
@@ -1500,6 +1510,225 @@ mod tests {
             )
         );
         assert!(provider.sandbox().is_stopped());
+    }
+
+    // --- The run's repo checkouts at its end -------------------------------------------------
+
+    /// How a run with a checkout ends, for `pushes_leftover_work_however_the_agent_ended`.
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Finished,
+        Failed,
+        /// The agent's connection broke: the run fails.
+        Broke,
+        Stopped,
+        Parked,
+        /// A move's stop: it saves as "WIP: moved from <place>" instead.
+        Moved,
+        /// The checkout itself failed, before the agent started.
+        NoCheckout,
+    }
+
+    /// A run with one checkout, ended as `end` says: its result, and the commit message of each
+    /// time the end-of-run script (`FINISH`) ran in its sandbox, in order.
+    async fn ended_with_a_checkout(
+        run_id: &str,
+        end: End,
+        push_says: &'static str,
+    ) -> (HarnessResult, Vec<String>) {
+        let (result, finishes) = ended_under(None, run_id, end, push_says).await;
+        (
+            result,
+            finishes.into_iter().map(|args| args[7].clone()).collect(),
+        )
+    }
+
+    /// `ended_with_a_checkout` with the run's live rules (`live`), and each `FINISH`'s whole
+    /// command.
+    async fn ended_under(
+        live: Option<crate::rules::LiveRules>,
+        run_id: &str,
+        end: End,
+        push_says: &'static str,
+    ) -> (HarnessResult, Vec<Vec<String>>) {
+        use crate::git_worktree::{CHECK_OUT, FINISH};
+        let provider = FakeProvider::default();
+        let refuses = matches!(end, End::NoCheckout);
+        *provider.configure.lock().unwrap() = Box::new(move |sandbox| {
+            *sandbox.on_exec.lock().unwrap() = Some(Box::new(move |command, _options| {
+                let said = |exit_code: i64, stdout: &str, stderr: &str| {
+                    Some(crate::sandbox::ExecResult {
+                        exit_code,
+                        stdout: stdout.as_bytes().to_vec(),
+                        stderr: stderr.into(),
+                        truncated: false,
+                    })
+                };
+                match command.get(2).map(String::as_str) {
+                    Some(script) if script == CHECK_OUT && refuses => {
+                        said(128, "", "fatal: the remote end hung up")
+                    }
+                    Some(script) if script == CHECK_OUT => said(0, "checked-out origin/main\n", ""),
+                    Some(script) if script == FINISH => said(0, push_says, ""),
+                    _ if command.first().map(String::as_str) == Some("git") => {
+                        said(0, "0123456789abcdef0123456789abcdef01234567\n", "")
+                    }
+                    _ => None,
+                }
+            }));
+        });
+        crate::git_worktree::register(run_id, vec![crate::git_worktree::tests::checkout("app")]);
+        if matches!(end, End::Moved) {
+            crate::git_worktree::mark_moved(run_id, "alex-server");
+        }
+        let stop = CancellationToken::new();
+        let stopping = stop.clone();
+        let mut run = run(None);
+        run.run_id = run_id.into();
+        run.live_rules = live;
+        let result = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:agent-test",
+            crate::protocol::BUILT_IN_HARNESS,
+            &run,
+            &crate::workspace_view::tests::Heard::default(),
+            &stop,
+            || Ok(()),
+            Box::new(move |_sandbox| {
+                Box::pin(async move {
+                    let outcome = |status: Status, summary: &str| {
+                        Ok(Outcome {
+                            status,
+                            summary: summary.into(),
+                            notes: Vec::new(),
+                        })
+                    };
+                    match end {
+                        End::Finished => outcome(Status::Finished, "Fixed the login page."),
+                        End::Failed => outcome(Status::Failed, "The tests still fail."),
+                        End::Broke => Err("The agent closed the connection.".to_string()),
+                        End::Stopped | End::Moved => {
+                            stopping.cancel();
+                            outcome(Status::Stopped, "Stopped.")
+                        }
+                        End::Parked => outcome(Status::Parked, "Waiting for my helpers."),
+                        End::NoCheckout => unreachable!("the agent never starts"),
+                    }
+                })
+            }),
+        )
+        .await;
+        let finishes = provider
+            .sandbox()
+            .execs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|command| command.get(2).map(String::as_str) == Some(FINISH))
+            .cloned()
+            .collect();
+        crate::git_worktree::forget(run_id);
+        crate::git_worktree::forget_moved(run_id);
+        (result, finishes)
+    }
+
+    /// contracts/github.md, "Checkouts": what the agent left in its checkout is committed with the
+    /// run's message and its branch pushed when it finished, failed or was stopped, so a task's
+    /// draft pull request has it; a push that didn't go (a stopped run can't ask) is a note. A lead
+    /// that parks keeps its work for its next turn, a move's stop saves it as its own WIP, and a
+    /// run whose checkout was never made has nothing of the agent's to push.
+    #[tokio::test]
+    async fn pushes_leftover_work_however_the_agent_ended() {
+        let pushed = "committed\npushed 1\n";
+        for (end, status) in [
+            (End::Finished, Status::Finished),
+            (End::Failed, Status::Failed),
+            (End::Broke, Status::Failed),
+            (End::Stopped, Status::Stopped),
+        ] {
+            let (result, messages) =
+                ended_with_a_checkout(&format!("run-end-{end:?}"), end, pushed).await;
+            assert_eq!(result.status, status, "{end:?}");
+            assert_eq!(messages, ["DEV-12 Fix login"], "{end:?}");
+            assert!(result.notes.is_empty(), "{end:?}: {:?}", result.notes);
+        }
+        // Under Ask, a stopped run's push is refused: the work stays committed, and the summary says so.
+        let (result, messages) = ended_with_a_checkout(
+            "run-end-stopped-asking",
+            End::Stopped,
+            "committed\npush failed (the run stopped before anyone answered)\n",
+        )
+        .await;
+        assert_eq!(result.status, Status::Stopped);
+        assert_eq!(messages, ["DEV-12 Fix login"]);
+        assert_eq!(
+            result.notes,
+            [
+                "The branch otterflo/DEV-12-fix-login was not pushed to acme/app: the run stopped before anyone answered."
+            ]
+        );
+        // A parked lead pushes nothing.
+        let (result, messages) = ended_with_a_checkout("run-end-parked", End::Parked, pushed).await;
+        assert_eq!(result.status, Status::Parked);
+        assert!(messages.is_empty());
+        // A move's stop: once, as its WIP.
+        let (_, messages) = ended_with_a_checkout("run-end-moved", End::Moved, pushed).await;
+        assert_eq!(messages, ["WIP: moved from alex-server"]);
+        // A checkout that failed: the run fails, and nothing is committed or pushed.
+        let (result, messages) =
+            ended_with_a_checkout("run-end-no-checkout", End::NoCheckout, pushed).await;
+        assert_eq!(result.status, Status::Failed);
+        assert!(
+            result.summary.contains("acme/app could not be checked out"),
+            "{}",
+            result.summary
+        );
+        assert!(messages.is_empty());
+    }
+
+    /// contracts/github.md, "Checkouts": a stopped run asks nobody, whatever stopped it. Under
+    /// Ask, its end commits and refuses the push itself (`FINISH`'s reason), so no card waits on a
+    /// server's API for a run that is over; under Allowed it pushes, and a run that finished under
+    /// Ask still asks through the proxy.
+    #[tokio::test]
+    async fn a_stopped_runs_end_refuses_its_push_under_ask_before_anyone_is_asked() {
+        use crate::rules::{LiveRules, Rule, Rules};
+        let live = |rule: Rule| {
+            let mut rules = Rules::new();
+            rules.set("git_push", rule);
+            Some(LiveRules::new(rules, None))
+        };
+        let refusal = |finishes: &[Vec<String>]| -> Vec<String> {
+            finishes.iter().map(|args| args[10].clone()).collect()
+        };
+        let refused = "committed\npush failed (the run stopped before anyone answered)\n";
+        let (result, finishes) = ended_under(
+            live(Rule::Ask),
+            "run-end-stopped-ask",
+            End::Stopped,
+            refused,
+        )
+        .await;
+        assert_eq!(
+            refusal(&finishes),
+            [crate::git_worktree::STOPPED_BEFORE_ANSWER]
+        );
+        assert_eq!(
+            result.notes,
+            [
+                "The branch otterflo/DEV-12-fix-login was not pushed to acme/app: the run stopped before anyone answered."
+            ]
+        );
+        let pushed = "committed\npushed 1\n";
+        for (rule, end, id) in [
+            (Rule::Allowed, End::Stopped, "run-end-stopped-allowed"),
+            (Rule::Off, End::Stopped, "run-end-stopped-off"),
+            (Rule::Ask, End::Finished, "run-end-finished-ask"),
+            (Rule::Ask, End::Failed, "run-end-failed-ask"),
+        ] {
+            let (_, finishes) = ended_under(live(rule), id, end, pushed).await;
+            assert_eq!(refusal(&finishes), [""], "{rule:?} {end:?}");
+        }
     }
 
     // --- Saving where others can read, once the run used its person's own account ----------

@@ -20,6 +20,7 @@ pub mod credentials;
 mod error;
 #[cfg(target_os = "linux")]
 pub mod fs;
+mod local;
 mod reader;
 mod save;
 mod stats;

@@ -5,8 +5,9 @@
 //! none. The branch is made (`git switch -c`, keeping the changes) once the run works on the code:
 //! after the agent's first edit or `git commit` there (`BranchWatch`), or at the run's end when
 //! the checkout has changes or new commits; and the API hears of it once (`BranchReport`). When
-//! the agent finished, what it left uncommitted is committed and the branch is pushed, through the
-//! same proxy and its approval.
+//! the run ends, whether its agent finished, failed or was stopped, what it left uncommitted is
+//! committed and the branch is pushed, through the same proxy and its approval (`finish`). The
+//! built-in agent's checkouts are a coding agent's, listed in its run file (`run_file_repos`).
 //!
 //! The checkouts of a run are registered here by `Coding::run` (`register`), so the harness's
 //! sandbox code finds them by run id without carrying them in its structs.
@@ -296,7 +297,7 @@ pub async fn save_moved(
     let mut report = MovedReport::default();
     for checkout in &checkouts {
         let dir = dir_of(workdir, checkout);
-        let args = finish_args(checkout, dir.clone(), &message, &generated);
+        let args = finish_args(checkout, dir.clone(), &message, &generated, None);
         let options = || ExecOptions {
             cwd: Some("/".into()),
             timeout: Some(PUSH_TIMEOUT),
@@ -489,15 +490,16 @@ else
 fi
 "#;
 
-/// At the end of a run that finished: a checkout without the conversation's branch gets it
+/// At the end of a run (finished, failed or stopped): a checkout without the conversation's branch gets it
 /// (`git switch -c`, keeping the changes) when it has changes or commits off the base, and is
 /// left alone when it has neither. Then it commits what was left uncommitted, as the author in the
 /// settings file, and pushes the branch through the proxy when it is ahead of what GitHub has.
 /// Files the runner wrote (`$5`) never go into the commit. With the branch not made before the
 /// run (`$6` 0), it ends saying "branch has work" when the branch is there with commits off the
-/// base: the run made it.
+/// base: the run made it. With a reason (`$7`), a branch ahead of GitHub isn't pushed, and the
+/// push fails with it: a stopped run's under Ask (`STOPPED_BEFORE_ANSWER`).
 pub const FINISH: &str = r#"set -u
-dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"
+dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"; refuse="${7:-}"
 cd "$dir" 2>/dev/null || exit 0
 [ -e .git ] || exit 0
 for name in $generated; do
@@ -528,7 +530,9 @@ else
   ahead=$(git rev-list --count "refs/remotes/origin/$base..HEAD" 2>/dev/null || echo 0)
 fi
 if [ "$ahead" -gt 0 ]; then
-  if out=$(git push -q origin "HEAD:refs/heads/$branch" 2>&1); then
+  if [ -n "$refuse" ]; then
+    printf 'push failed (%s)\n' "$refuse"
+  elif out=$(git push -q origin "HEAD:refs/heads/$branch" 2>&1); then
     echo "pushed $ahead"
   else
     printf 'push failed %s\n' "$(printf '%s' "$out" | grep -o '(.*)' | tail -n 1)"
@@ -567,12 +571,13 @@ if [ -n "$changed" ] || [ "$work" -gt 0 ]; then echo "branch has work"; fi
 /// The line `FINISH` and `BRANCH` end with when the run made the branch.
 const HAS_WORK: &str = "branch has work";
 
-/// `FINISH`'s arguments for a checkout.
+/// `FINISH`'s arguments for a checkout; `refuse`: why its branch isn't pushed.
 fn finish_args(
     checkout: &Checkout,
     dir: String,
     message: &str,
     generated: &[String],
+    refuse: Option<&str>,
 ) -> Vec<String> {
     let mut args = command(&["sh", "-c", FINISH, "finish"]);
     args.extend([
@@ -586,6 +591,7 @@ fn finish_args(
             String::new()
         },
         if checkout.branch_made { "1" } else { "0" }.to_string(),
+        refuse.unwrap_or_default().to_string(),
     ]);
     args
 }
@@ -832,19 +838,22 @@ pub async fn check_out(
     Ok(())
 }
 
-/// The run's end: when the agent finished, its leftover work is committed and its branch pushed
-/// (which asks the person, as every push does), the branch made first where the checkout had
-/// none; a checkout with no branch and nothing new is left alone. The API hears of each branch the
-/// run made, once. Returns notes for the run's summary.
+/// The run's end: with `push` (`pushes_at_end`), its leftover work is committed and its branch
+/// pushed (which asks the person, as every push does), the branch made first where the checkout
+/// had none; a checkout with no branch and nothing new is left alone. With `refuse` (a stopped
+/// run's under Ask, `refuses_at_end`), the work is committed but nothing is pushed, and nobody is
+/// asked. The API hears of each branch the run made, once, and of each push from the git proxy,
+/// as for any push. Returns notes for the run's summary.
 pub async fn finish(
     sandbox: &dyn Sandbox,
     run_id: &str,
     workdir: &str,
-    finished: bool,
+    push: bool,
+    refuse: Option<&str>,
     snapshot: Option<&Snapshot>,
 ) -> Vec<String> {
     let checkouts = of_run(run_id);
-    if checkouts.is_empty() || !finished {
+    if checkouts.is_empty() || !push {
         return Vec::new();
     }
     let generated: Vec<String> = snapshot
@@ -857,6 +866,7 @@ pub async fn finish(
             dir_of(workdir, checkout),
             &checkout.commit_message,
             &generated,
+            refuse,
         );
         let done = sandbox
             .exec(
@@ -897,6 +907,55 @@ pub async fn finish(
         }
     }
     notes
+}
+
+/// Whether a run's end commits and pushes its leftover work in its checkouts (contracts/github.md,
+/// "Checkouts"): whether its agent finished, failed or was stopped, so a task's draft pull request
+/// has the work. Never once the checkouts weren't made (nothing of the agent's is there), never
+/// for a lead that parks (its checkouts stay in its session's sandbox for its next turn), and
+/// never on a move's stop, which saves as "WIP: moved from <place>" itself (`save_moved`).
+pub fn pushes_at_end(checked_out: bool, parked: bool, moved: bool) -> bool {
+    checked_out && !parked && !moved
+}
+
+/// Why a stopped run's leftover push doesn't go under Ask: nobody can be asked any more. The git
+/// proxy refuses a stopped run's push in the same words, and so does the API for a server's run
+/// someone stopped (`refused: "stopped"`, contracts/github.md, "Checkouts").
+pub const STOPPED_BEFORE_ANSWER: &str = "the run stopped before anyone answered";
+
+/// Whether a run's end refuses its leftover push before it is put to anyone (contracts/github.md,
+/// "Checkouts"): the run was stopped, whatever stopped it (a person, a budget, its time, the
+/// runner's shutdown), and its push would ask (`git_push` Ask now). The git proxy refuses such a
+/// push on this runner by itself, but a server's run's push goes to the deployment's git proxy,
+/// whose API knows only a person's stop: without this, a run its budget stopped would wait there
+/// on a card for a run that is over.
+pub fn refuses_at_end(stopped: bool, push_rule: crate::rules::Rule) -> Option<&'static str> {
+    (stopped && push_rule == crate::rules::Rule::Ask).then_some(STOPPED_BEFORE_ANSWER)
+}
+
+/// The run's checkouts as the built-in agent's run file lists them (contracts/builtin-agent.md,
+/// "Run file", `sandbox.repos`): where each is in its sandbox, as `check_out` makes it, which
+/// repo, its branch and base, and the run's push rule. Never a token, the git proxy's address or
+/// the author: those are in the checkout's settings file.
+pub fn run_file_repos(
+    checkouts: &[Checkout],
+    workdir: &str,
+    push: crate::rules::Rule,
+) -> Vec<serde_json::Value> {
+    checkouts
+        .iter()
+        .map(|checkout| {
+            serde_json::json!({
+                "path": dir_of(workdir, checkout),
+                "repo": checkout.repo,
+                "branch": checkout.branch,
+                "base": checkout.base_branch,
+                "branchMade": checkout.branch_made,
+                "sparse": checkout.sparse,
+                "pushRule": push,
+            })
+        })
+        .collect()
 }
 
 /// What the run is, for what its agent is told about its repos.
@@ -1266,7 +1325,15 @@ pub(crate) mod tests {
         }
 
         async fn finish(&self) -> Vec<String> {
-            finish(self.sandbox.as_ref(), &self.run, &self.workdir, true, None).await
+            finish(
+                self.sandbox.as_ref(),
+                &self.run,
+                &self.workdir,
+                true,
+                None,
+                None,
+            )
+            .await
         }
 
         fn heard(&self) -> Vec<(String, String, String)> {
@@ -1521,7 +1588,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn checkout(relative: &str) -> Checkout {
+    pub(crate) fn checkout(relative: &str) -> Checkout {
         Checkout {
             mount_id: "4c1f8f4e-1111-4000-8000-000000000001".into(),
             relative: relative.into(),
@@ -1538,6 +1605,86 @@ pub(crate) mod tests {
             sparse: false,
             server: None,
         }
+    }
+
+    /// contracts/builtin-agent.md, "Run file": the built-in agent's `sandbox.repos` name each
+    /// checkout where `check_out` makes it (the workdir, or a folder below it), its branch, base,
+    /// whether the branch is made, sparse, and the run's push rule; never a token, the proxy or
+    /// the author.
+    #[test]
+    fn lists_the_checkouts_for_the_built_in_agent_where_they_are_made() {
+        use crate::rules::Rule;
+        let sparse = Checkout {
+            mount_id: "4c1f8f4e-1111-4000-8000-000000000002".into(),
+            repo: "acme/monorepo".into(),
+            branch_made: false,
+            sparse: true,
+            ..checkout("Engineering/monorepo")
+        };
+        let checkouts = [checkout("app"), sparse.clone()];
+        // A task's copy in /workspace: below the workdir, as check_out makes them.
+        let repos = run_file_repos(&checkouts, "/workspace/", Rule::Allowed);
+        assert_eq!(
+            repos,
+            [
+                serde_json::json!({ "path": "/workspace/app", "repo": "acme/app", "branch": "otterflo/DEV-12-fix-login",
+                                    "base": "main", "branchMade": true, "sparse": false, "pushRule": "allowed" }),
+                serde_json::json!({ "path": "/workspace/Engineering/monorepo", "repo": "acme/monorepo", "branch": "otterflo/DEV-12-fix-login",
+                                    "base": "main", "branchMade": false, "sparse": true, "pushRule": "allowed" }),
+            ]
+        );
+        for (index, checkout) in checkouts.iter().enumerate() {
+            assert_eq!(
+                repos[index]["path"].as_str().unwrap(),
+                dir_of("/workspace/", checkout)
+            );
+        }
+        // In the view, under the run's folder; a repo at the folder itself is the workdir.
+        let view = run_file_repos(
+            &[checkout("api"), checkout("")],
+            "/workspace/Engineering",
+            Rule::Ask,
+        );
+        assert_eq!(view[0]["path"], "/workspace/Engineering/api");
+        assert_eq!(view[1]["path"], "/workspace/Engineering");
+        assert_eq!(view[0]["pushRule"], "ask");
+        assert_eq!(
+            run_file_repos(&[checkout("app")], "/workspace", Rule::Off)[0]["pushRule"],
+            "off"
+        );
+        let text = serde_json::Value::Array(repos).to_string();
+        for hidden in [
+            "ofg_secret",
+            "models.otterflo.internal",
+            "agents@otterflo.invalid",
+            "Morgan",
+        ] {
+            assert!(!text.contains(hidden), "{hidden} in {text}");
+        }
+        assert!(run_file_repos(&[], "/workspace", Rule::Allowed).is_empty());
+    }
+
+    /// contracts/github.md, "Checkouts": the leftover work is pushed when the agent finished,
+    /// failed or was stopped; not once the checkouts weren't made, for a lead that parks, or on a
+    /// move's stop, which saves its own way.
+    #[test]
+    fn pushes_at_the_end_however_the_run_ended_but_for_a_park_or_a_move() {
+        assert!(pushes_at_end(true, false, false));
+        assert!(!pushes_at_end(false, false, false), "never checked out");
+        assert!(!pushes_at_end(true, true, false), "a parked lead");
+        assert!(!pushes_at_end(true, false, true), "a move's stop");
+    }
+
+    /// contracts/github.md, "Checkouts": a stopped run can't ask, whatever stopped it, so its
+    /// push under Ask is refused before anyone is asked; under Allowed it goes, and Off is the
+    /// proxy's own refusal.
+    #[test]
+    fn a_stopped_runs_end_refuses_only_a_push_that_would_ask() {
+        use crate::rules::Rule;
+        assert_eq!(refuses_at_end(true, Rule::Ask), Some(STOPPED_BEFORE_ANSWER));
+        assert_eq!(refuses_at_end(true, Rule::Allowed), None);
+        assert_eq!(refuses_at_end(true, Rule::Off), None);
+        assert_eq!(refuses_at_end(false, Rule::Ask), None);
     }
 
     #[test]

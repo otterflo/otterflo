@@ -1653,6 +1653,51 @@ pub(crate) mod tests {
         mounted.close().await;
     }
 
+    /// contracts/builtin-agent.md, "Sandbox": a chat run's view is read only (no `--write-under`,
+    /// and its token has no `write`), and the built-in agent's checkouts are repo folders in it,
+    /// passed through to their worktrees whatever the token says, at the paths its run file names.
+    #[tokio::test]
+    async fn a_built_in_chats_read_only_view_has_its_checkouts_as_repo_folders_where_its_run_file_says()
+     {
+        let daemon = Arc::new(Mutex::new(Daemon::default()));
+        let sandbox = sandbox_with(daemon.clone());
+        let (proxy, api, heard) = (proxy().await, TokenApi::new(), Arc::new(Heard::default()));
+        // A chat's checkout is relative to `/`: its repo's whole workspace path.
+        crate::git_worktree::register(
+            "run-chat-holes",
+            vec![crate::git_worktree::Checkout {
+                mount_id: "m-3".into(),
+                ..crate::git_worktree::tests::checkout("Engineering/api")
+            }],
+        );
+        let view = ViewRun {
+            run_id: "run-chat-holes".into(),
+            ..view_run(proxy, api, heard, None)
+        };
+        let run = harness_run(None, None);
+        let mounted = mount(sandbox, view, crate::protocol::BUILT_IN_HARNESS, &run).await;
+        let listed = crate::git_worktree::run_file_repos(
+            &crate::git_worktree::of_run("run-chat-holes"),
+            &run.workdir,
+            crate::rules::Rule::Allowed,
+        );
+        crate::git_worktree::forget("run-chat-holes");
+        let mounted = mounted.unwrap();
+        {
+            let d = daemon.lock().unwrap();
+            let line = d.mounted.as_ref().unwrap().join(" ");
+            assert!(
+                line.contains("--hole /Engineering/api=/var/lib/otterflo-view/repos/m-3"),
+                "{line}"
+            );
+            assert!(!line.contains("--write-under"), "{line}");
+        }
+        // Where the hole is under the mount is where the agent is told its checkout is.
+        assert_eq!(run.workdir, MOUNTPOINT);
+        assert_eq!(listed[0]["path"], format!("{MOUNTPOINT}/Engineering/api"));
+        mounted.close().await;
+    }
+
     #[tokio::test]
     async fn a_new_daemon_takes_a_caches_files_into_its_repo_folders_before_it_mounts() {
         let daemon = Arc::new(Mutex::new(Daemon::default()));

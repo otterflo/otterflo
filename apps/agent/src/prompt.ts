@@ -1,6 +1,6 @@
 // The built-in agent's prompt: its system prompt, and the run's messages. The runner passes only
 // the data (the run file).
-import type { RunFile, RunSandbox } from './run-file.js';
+import type { PushRule, RunFile, RunRepo, RunSandbox } from './run-file.js';
 
 /** The MCP tool a run with posts talks to people with (contracts/agent-runs.md, "Posts and the session"). */
 export const POST_TOOL = 'post_message';
@@ -30,6 +30,7 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
     ...(file.run.kind === 'fix' ? [] : [CHECKLIST_LINE, toolSearchLine(!!file.sandbox)]),
     ...(file.sandbox ? [sandboxSection(file.sandbox, file.model.images)] : []),
+    ...(file.sandbox?.repos.length ? [repoSection(file, file.sandbox)] : []),
     ...(options.effortLines ?? []),
     `Today is ${now.toISOString().slice(0, 10)}.`,
     ...(file.guide ? [guideSection(file)] : []),
@@ -166,6 +167,55 @@ export function sandboxFilesLine(sandbox: RunSandbox): string {
       : `It holds a copy of ${named}, and nothing you change there is saved. For any other workspace file, ${copies}.`;
   }
   return `It holds no workspace files, and nothing in it is saved. ${copies}, and save_file saves a finished file from your sandbox to the workspace, at a path in a team folder, ${example}.`;
+}
+
+/**
+ * The run's repo checkouts (contracts/builtin-agent.md, "The repo section"), as Claude Code is
+ * told about a repository: where each is and on which branch, that git owns the files there, to
+ * test before it's done, how its branch reaches GitHub, and its pull request. Only with repos.
+ */
+export function repoSection(file: RunFile, sandbox: RunSandbox): string {
+  const person = file.person.name;
+  const task = file.run.kind === 'task';
+  const repos = sandbox.repos;
+  const readOnly = sandbox.view === 'full' && sandbox.saved === 'none';
+  const rules = [...new Set(repos.map((repo) => repo.pushRule))];
+  const pushes = rules.map((rule) => pushLine(rule, person, rules.length > 1 ? repos.filter((repo) => repo.pushRule === rule).map((repo) => repo.repo) : []));
+  return [
+    ['GitHub repos checked out for you:', ...repos.map(repoLine)].join('\n'),
+    [
+      `Git owns the files in a checkout: read and change them there with read, edit, write and bash${readOnly ? ' (a checkout is writable, though the rest of the view is read only)' : ''}. Otterflo's file tools don't see inside a repo folder and write_file refuses there, and nothing there is saved as versions: commit your work on your branch.`,
+      "Before you say you're done, run the project's tests, linter or build when it has them, and fix what fails.",
+      ...pushes,
+      task
+        ? "Otterflo opens the task's pull request when the run ends; to open it sooner, use open_pull_request (find it with tool_search)."
+        : 'In a chat nothing opens a pull request on its own: when the work is ready, or when asked, open one with open_pull_request (find it with tool_search).',
+      'Follow it with get_pull_request and get_checks. A pull request Otterflo opened is watched (watch_pull_request), so failed checks and reviews come back to this conversation.',
+    ].join(' '),
+  ].join('\n');
+}
+
+/** One checkout: where it is, and the branch its work goes on. */
+function repoLine(repo: RunRepo): string {
+  const on = repo.branchMade
+    ? `on ${repo.branch} (from ${repo.base}).`
+    : `on ${repo.base}. Your work there goes on ${repo.branch}, made at your first edit or commit (or run git switch -c ${repo.branch} first).`;
+  const sparse = repo.sparse ? ' Only its top-level files are checked out: add the folders you need with git sparse-checkout add <folder>.' : '';
+  return `- ${repo.repo} at ${repo.path}, ${on}${sparse}`;
+}
+
+/** How the agent's branch reaches GitHub under the run's push rule; `names` when the repos' rules differ. */
+function pushLine(rule: PushRule, person: string, names: readonly string[]): string {
+  const where = names.length ? ` in ${words(names)}` : '';
+  if (rule === 'off') return `Pushing is turned off for you${where}: commit your work on your branch, and ${person} pushes it.`;
+  const asking = rule === 'ask' ? `, asking ${person} first` : '';
+  return [
+    `When your run ends, Otterflo commits what you left uncommitted${where} and pushes your branch${asking}.`,
+    rule === 'ask'
+      ? `You may push sooner with git push, to your branch only: each push asks ${person}, so it may wait a few minutes.`
+      : 'You may push sooner with git push, to your branch only.',
+    `Rewriting a pushed branch (a force push) asks ${person} first.`,
+  ].join(' ');
 }
 
 /**
