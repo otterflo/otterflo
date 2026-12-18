@@ -14,10 +14,11 @@ On GitHub: **Settings › Developer settings › GitHub Apps › New GitHub App*
 | Setting | Value |
 |---|---|
 | Homepage URL | The web app, `WEB_URL` |
-| Callback URL | `<API_PUBLIC_URL>/v1/github/setup`, with **Request user authorization (OAuth) during installation** on |
+| Callback URLs | `<API_PUBLIC_URL>/v1/github/setup` **first** (installs use the first one), then `<API_PUBLIC_URL>/v1/me/github/callback` (people connecting their own GitHub account), with **Request user authorization (OAuth) during installation** on. GitHub matches them exactly: no query string, the scheme and host as written |
 | Setup URL | `<API_PUBLIC_URL>/v1/github/setup`, with **Redirect on update** on |
 | Webhook | Active, URL `<API_PUBLIC_URL>/v1/github/webhooks`, a random secret of 32 bytes or more, SSL verification on |
 | Where it can be installed | Any account, or only yours |
+| Optional features | **User-to-server token expiration** on (new Apps have it on; an older App shows "Opt-in"), so people's tokens last 8 hours and are refreshed |
 
 **Repository permissions:**
 
@@ -32,7 +33,7 @@ On GitHub: **Settings › Developer settings › GitHub Apps › New GitHub App*
 | Issues | Read and write | A pull request's plain comments arrive as issue comments |
 | Metadata | Read | Required by GitHub |
 
-No organization or account permissions.
+No organization or account permissions: reading a person's own profile when they connect their GitHub account needs none.
 
 **Events:** Pull request, Push, Check suite, Check run, Status, Issue comment, Pull request review, Pull request review comment. Installation and Installation repositories come to every App.
 
@@ -46,11 +47,23 @@ Then, on the App's page, generate a private key (a `.pem` file) and note the App
 | `GITHUB_APP_SLUG` | The App's name in its URL, for the install link |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | A file holding the App's private key. Never commit it |
 | `GITHUB_WEBHOOK_SECRET` | The webhook's secret |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth client: proves the person who installs the App can open that installation. Required in production |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth client: proves the person who installs the App can open that installation, and lets people connect their own GitHub account (below). Required in production |
 | `GITHUB_API_URL`, `GITHUB_URL` | Optional: `https://api.github.com` and `https://github.com` by default |
 | `GIT_COMMIT_EMAIL` | Optional: the address on agents' commits, `agents@otterflo.invalid` by default |
 
 `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH` and `GITHUB_WEBHOOK_SECRET` go together: all three or none, else the API doesn't start. Without them, GitHub is off and its routes answer `503`. Restart the API, then an owner or admin installs the App from **Plugins › GitHub**.
+
+## People's own GitHub accounts
+
+Each person can connect their own GitHub account in **Settings › Connected accounts**, through the same App's user authorization: the reviews, comments and merges they make in Otterflo then show as them on GitHub. Agents keep working as the App. It needs the second callback URL above, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`; without the client, the page says to ask the server's admin for them.
+
+- A person's token can do only what both the App and the person may do, on repos where the App is installed.
+- The tokens are sealed in the database with the server's encryption keys ([encryption-keys.md](encryption-keys.md); `keys reseal` covers them), refreshed before they end, and never sent to a browser, a run or a log.
+- With token expiration off, the tokens never end, and the API logs once: "The GitHub App's user tokens don't expire. Turn on User-to-server token expiration in its settings."
+- Disconnect revokes that one token, never the person's authorization of the App. A person who removes the App from their authorized apps on GitHub is asked to connect again (GitHub sends the App's webhook `github_app_authorization` without any event ticked).
+- A link made under another provider than the server's now (your own App after Otterflo Cloud, or the reverse) counts as none: people connect again.
+
+Through Otterflo Cloud there is nothing to set: the cloud holds the App's client secret and the people's tokens, and shows a confirmation page before GitHub's.
 
 ## Runs and the git proxy
 

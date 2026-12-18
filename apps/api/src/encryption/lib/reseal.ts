@@ -36,6 +36,8 @@ export const SEALED_COLUMNS: readonly SealedColumn[] = [
   { table: 'plugin_connect_flows', column: 'continue_url_sealed', purpose: 'secret-value', aad: (id) => `plugin-flow:${id}` },
   { table: 'plugin_accounts', column: 'password_sealed', purpose: 'secret-value', aad: (id) => `plugin-account:${id}:mail-password` },
   { table: 'plugin_accounts', column: 'smtp_password_sealed', purpose: 'secret-value', aad: (id) => `plugin-account:${id}:smtp-password` },
+  { table: 'github_person_links', column: 'access_token_sealed', purpose: 'github-user-token', aad: (id) => `github-user-token:${id}:access` },
+  { table: 'github_person_links', column: 'refresh_token_sealed', purpose: 'github-user-token', aad: (id) => `github-user-token:${id}:refresh` },
 ];
 
 export interface ColumnCounts {

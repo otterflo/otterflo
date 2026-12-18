@@ -9,7 +9,18 @@ import type { Env } from '../../config/lib/env.js';
 import type { FakeAnswer, FakeCloud, FakeInstance, FakeRequest } from '../../cloud/lib/fake-cloud.js';
 import { FakeError } from '../../cloud/lib/fake-cloud.js';
 import { FakeGithubProvider, type FakeMergeMethod, type FakeSeed } from '../services/fake-github.provider.js';
-import { GITHUB_SETUP_PATH, GITHUB_UPSTREAM_HEADER, type InstallSession, type InstallSessionError } from './cloud-github.js';
+import {
+  type CloudPersonConnection,
+  type CloudPersonSession,
+  GITHUB_PERSON_CALLBACK_PATH,
+  GITHUB_SETUP_PATH,
+  GITHUB_UPSTREAM_HEADER,
+  type InstallSession,
+  type InstallSessionError,
+  type PersonSessionError,
+} from './cloud-github.js';
+import type { GithubRequest, RawGithubRequest } from './github-calls.js';
+import { handle as handleFakeRoute } from './fake-github-api.js';
 import { basicTokenAuthorization, type GithubLink, ProviderError } from './github-provider.js';
 import { fakeRequestedBy } from '../../plugins/lib/fake-connect-client.js';
 
@@ -25,6 +36,25 @@ interface FakeSession extends InstallSession {
   returnUrl: string;
   /** Who asked, as the cloud's confirmation page names them. */
   requestedBy?: { name?: string; email?: string };
+}
+
+/** A person session at the fake cloud (contracts/github-accounts.md, "Otterflo Cloud's side"). */
+interface FakePersonSession extends Omit<CloudPersonSession, 'connection'> {
+  instanceId: string;
+  serverUserId: string;
+  state: string;
+  returnUrl: string;
+  requestedBy?: { name?: string; email?: string };
+  connectionId: string | null;
+  expiresAt: string;
+}
+
+/** A person's connection at the fake cloud, with the tokens the real one keeps sealed: never in an answer. */
+interface FakePersonConnection extends CloudPersonConnection {
+  instanceId: string;
+  accessToken: string;
+  refreshToken: string | null;
+  accessExpiresAt: number | null;
 }
 
 interface Binding {
@@ -90,11 +120,16 @@ export class FakeCloudGithub {
   readonly gitTokens: FakeGitToken[] = [];
   /** Every pass-through call, `<method> <GitHub path>`, for tests that count them. */
   readonly calls: string[] = [];
+  /** People's sign-ins: sessions and connections (contracts/github-accounts.md, "Otterflo Cloud's side"). */
+  readonly personSessions = new Map<string, FakePersonSession>();
+  readonly personConnections = new Map<string, FakePersonConnection>();
+  /** Pass-through calls as a person, `<method> <GitHub path> <connection id>`. */
+  readonly personCalls: string[] = [];
   private readonly payloads = new Map<string, { instanceId: string; json: string }>();
 
   constructor(
     private readonly cloud: FakeCloud,
-    private readonly options: { pageUrl: string; githubUrl: string; seed?: FakeCloudGithubSeed },
+    private readonly options: { pageUrl: string; peoplePageUrl?: string; githubUrl: string; seed?: FakeCloudGithubSeed },
   ) {
     this.github = new FakeGithubProvider({ GITHUB_PROVIDER: 'fake', GITHUB_URL: options.githubUrl } as Env);
     if (options.seed) this.github.seed(options.seed);
@@ -103,11 +138,12 @@ export class FakeCloudGithub {
   /** Mounts the GitHub service's routes on the fake cloud. */
   attach(): void {
     // Not workspace routes: the floor's list and a large delivery's payload.
-    this.cloud.mount(['/v1/github/installations', '/v1/github/deliveries'], (request) => this.instanceRoutes(request), { service: 'github', workspace: false });
+    this.cloud.mount(['/v1/github/installations', '/v1/github/deliveries', '/v1/github/people'], (request) => this.instanceRoutes(request), { service: 'github', workspace: false });
     this.cloud.mount(['/v1/github'], (request) => this.workspaceRoutes(request), { service: 'github', workspace: true });
     // Unlinked or revoked: the instance's installations are free again.
     this.cloud.onUnlink((instance) => {
       for (const [id, binding] of this.bindings) if (binding.instanceId === instance.id) this.bindings.delete(id);
+      for (const [id, connection] of this.personConnections) if (connection.instanceId === instance.id) this.personConnections.delete(id);
     });
   }
 
@@ -118,6 +154,89 @@ export class FakeCloudGithub {
     this.gitTokens.length = 0;
     this.calls.length = 0;
     this.payloads.clear();
+    this.personSessions.clear();
+    this.personConnections.clear();
+    this.personCalls.length = 0;
+  }
+
+  // --- people's GitHub sign-ins ---------------------------------------------------------------
+
+  /**
+   * The cloud's confirmation page and GitHub's, played: the person continues and signs in to GitHub
+   * as `login` (the fake GitHub makes them), or says no (`deny`), or fails (`error`). The connection
+   * is saved for (instance, server user), and the browser goes back to the server's callback with
+   * `state` and `github_session`, as the cloud sends it.
+   */
+  async personSignIn(sessionId: string, choice: { login?: string; deny?: boolean; error?: PersonSessionError } = {}): Promise<string> {
+    const session = this.personSessions.get(sessionId);
+    if (!session || session.status !== 'pending') throw new Error('This link has ended. Go back to Otterflo and start again.');
+    const back = (error?: PersonSessionError) => {
+      const url = new URL(session.returnUrl);
+      url.searchParams.set('state', session.state);
+      url.searchParams.set('github_session', session.id);
+      if (error) url.searchParams.set('error', error);
+      return url.toString();
+    };
+    const fail = (error: PersonSessionError) => {
+      session.status = error === 'expired' ? 'expired' : 'failed';
+      session.error = error;
+      return back(error);
+    };
+    if (Date.parse(session.expiresAt) <= Date.now()) return fail('expired');
+    if (choice.deny) return fail('denied');
+    if (choice.error) return fail(choice.error);
+    const people = this.github.people;
+    const verifier = randomBytes(32).toString('base64url');
+    const redirectUri = 'https://cloud.otterflo.fake.invalid/v1/github/people/callback';
+    const code = people.authorize({ login: choice.login ?? 'alexmorgan', challenge: createHash('sha256').update(verifier).digest('base64url'), redirectUri });
+    const tokens = await people.exchange({ code, verifier, redirectUri });
+    const user = await people.user(tokens.accessToken);
+    const taken = [...this.personConnections.values()].find(
+      (connection) => connection.instanceId === session.instanceId && connection.githubUserId === user.id && connection.serverUserId !== session.serverUserId,
+    );
+    if (taken) {
+      await people.revoke(tokens.accessToken);
+      return fail('github_account_in_use');
+    }
+    for (const [id, connection] of this.personConnections) {
+      if (connection.instanceId === session.instanceId && connection.serverUserId === session.serverUserId) {
+        await people.revoke(connection.accessToken);
+        this.personConnections.delete(id);
+      }
+    }
+    const id = `gpc_${ulid()}`;
+    this.personConnections.set(id, {
+      id,
+      instanceId: session.instanceId,
+      serverUserId: session.serverUserId,
+      githubUserId: user.id,
+      login: user.login,
+      name: user.name,
+      avatarUrl: user.avatarUrl,
+      status: 'active',
+      connectedAt: new Date().toISOString(),
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      accessExpiresAt: tokens.accessExpiresAt ? tokens.accessExpiresAt.getTime() : null,
+    });
+    session.status = 'connected';
+    session.connectionId = id;
+    return back();
+  }
+
+  /**
+   * GitHub's `github_app_authorization` `revoked` for a person (they removed the App): each of
+   * their connections is revoked, and each instance that had one is told (`github.person_revoked`).
+   */
+  revokePerson(githubUserId: string): string[] {
+    const revoked: string[] = [];
+    for (const connection of this.personConnections.values()) {
+      if (connection.githubUserId !== githubUserId || connection.status !== 'active') continue;
+      connection.status = 'revoked';
+      revoked.push(connection.id);
+      this.cloud.emit(connection.instanceId, 'github.person_revoked', null, { connectionId: connection.id });
+    }
+    return revoked;
   }
 
   /**
@@ -182,6 +301,7 @@ export class FakeCloudGithub {
 
   private async instanceRoutes(request: FakeRequest): Promise<FakeAnswer | null> {
     const { method, path, instance } = request;
+    if (path === '/v1/github/people' || path.startsWith('/v1/github/people/')) return this.peopleRoutes(request);
     if (method === 'GET' && path === '/v1/github/installations') {
       const installations = [...this.bindings].filter(([, binding]) => binding.instanceId === instance.id).map(([id, binding]) => this.installationView(id, binding));
       return { status: 200, body: { installations } };
@@ -222,6 +342,138 @@ export class FakeCloudGithub {
     if (rest === '/git-tokens' && method === 'POST') return this.gitToken(instance, workspaceId, installationId, request.body);
     if (rest.startsWith('/api/')) return this.passThrough(installationId, workspaceId, request, rest.slice('/api'.length));
     return null;
+  }
+
+  private async peopleRoutes(request: FakeRequest): Promise<FakeAnswer | null> {
+    const { method, path, instance } = request;
+    if (method === 'POST' && path === '/v1/github/people/sessions') return this.createPersonSession(instance, request.body);
+    const session = /^\/v1\/github\/people\/sessions\/([^/]+)$/.exec(path);
+    if (method === 'GET' && session) {
+      const found = this.personSessions.get(decodeURIComponent(session[1]!));
+      if (!found || found.instanceId !== instance.id) throw new FakeError(404, 'not_found', 'No such person session.');
+      const expired = found.status === 'pending' && Date.parse(found.expiresAt) <= Date.now();
+      const connection = found.connectionId ? this.personConnections.get(found.connectionId) : undefined;
+      const view: CloudPersonSession = {
+        id: found.id,
+        status: expired ? 'expired' : found.status,
+        error: expired ? 'expired' : found.error,
+        connection: connection ? this.connectionView(connection) : null,
+      };
+      return { status: 200, body: view };
+    }
+    const connection = /^\/v1\/github\/people\/(gpc_[^/]+)$/.exec(path);
+    if (connection) {
+      const found = this.personConnections.get(decodeURIComponent(connection[1]!));
+      if (!found || found.instanceId !== instance.id) throw new FakeError(404, 'not_found', 'No such GitHub connection.');
+      if (method === 'GET') return { status: 200, body: this.connectionView(found) };
+      if (method === 'DELETE') {
+        // The token alone is revoked, never the person's grant of the App.
+        await this.github.people.revoke(found.accessToken);
+        this.personConnections.delete(found.id);
+        return { status: 204 };
+      }
+    }
+    return null;
+  }
+
+  private createPersonSession(instance: FakeInstance, body: Json): FakeAnswer {
+    const serverUserId = typeof body.serverUserId === 'string' ? body.serverUserId : '';
+    const state = typeof body.state === 'string' ? body.state : '';
+    const returnUrl = typeof body.returnUrl === 'string' ? body.returnUrl : '';
+    if (!serverUserId || serverUserId.length > 200) throw new FakeError(400, 'invalid', 'serverUserId is required.');
+    if (!state || state.length > 1024) throw new FakeError(400, 'invalid', 'state is required.');
+    const requestedBy = fakeRequestedBy(body.requestedBy);
+    let url: URL;
+    try {
+      url = new URL(returnUrl);
+    } catch {
+      throw new FakeError(400, 'invalid', 'returnUrl isn’t a URL.');
+    }
+    if (url.search || url.hash || !url.pathname.endsWith(GITHUB_PERSON_CALLBACK_PATH)) throw new FakeError(400, 'invalid', `returnUrl must be the server’s ${GITHUB_PERSON_CALLBACK_PATH}.`);
+    if (instance.kind === 'self_hosted') {
+      const apiUrl = instance.apiUrl?.replace(/\/+$/, '') ?? null;
+      if (!apiUrl || `${url.origin}${url.pathname.slice(0, -GITHUB_PERSON_CALLBACK_PATH.length)}` !== apiUrl) {
+        throw new FakeError(400, 'invalid', 'returnUrl must be under the API_PUBLIC_URL this server registered.', { apiUrl });
+      }
+    } else if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+      throw new FakeError(400, 'invalid', 'returnUrl must be an https address.');
+    }
+    const id = `gps_${ulid()}`;
+    const expiresAt = new Date(Date.now() + SESSION_MS).toISOString();
+    this.personSessions.set(id, {
+      id,
+      status: 'pending',
+      error: null,
+      instanceId: instance.id,
+      serverUserId,
+      state,
+      returnUrl,
+      ...(requestedBy ? { requestedBy } : {}),
+      connectionId: null,
+      expiresAt,
+    });
+    const page = this.options.peoplePageUrl ?? this.options.pageUrl.replace(/\/install$/, '/people');
+    return { status: 201, body: { id, url: `${page}/${id}`, expiresAt } };
+  }
+
+  private connectionView(connection: FakePersonConnection): CloudPersonConnection {
+    return {
+      id: connection.id,
+      serverUserId: connection.serverUserId,
+      githubUserId: connection.githubUserId,
+      login: connection.login,
+      name: connection.name,
+      avatarUrl: connection.avatarUrl,
+      status: connection.status,
+      connectedAt: connection.connectedAt,
+    };
+  }
+
+  /**
+   * A pass-through call with `Otterflo-As-Person`: the connection must be this instance's (404) and
+   * active, its token refreshed when it is about to end; GitHub's `401` revokes it. Either ending
+   * answers the cloud's `403 person_revoked`. GitHub's answer comes back as it is, `X-GitHub-SSO` too.
+   */
+  private async personPassThrough(installationId: string, workspaceId: string, request: FakeRequest, rest: string, connectionId: string): Promise<FakeAnswer> {
+    const connection = this.personConnections.get(connectionId);
+    if (!connection || connection.instanceId !== request.instance.id) throw new FakeError(404, 'not_found', 'No such GitHub connection.');
+    const ended = (reason: 'revoked' | 'expired') => {
+      connection.status = reason;
+      return new FakeError(403, 'person_revoked', 'This person’s GitHub sign-in ended. They connect GitHub again in Otterflo.', { reason });
+    };
+    if (connection.status !== 'active') throw ended(connection.status === 'expired' ? 'expired' : 'revoked');
+    const people = this.github.people;
+    if (connection.accessExpiresAt !== null && connection.accessExpiresAt - Date.now() < 5 * 60_000) {
+      if (!connection.refreshToken) throw ended('expired');
+      try {
+        const tokens = await people.refresh(connection.refreshToken);
+        connection.accessToken = tokens.accessToken;
+        connection.refreshToken = tokens.refreshToken;
+        connection.accessExpiresAt = tokens.accessExpiresAt ? tokens.accessExpiresAt.getTime() : null;
+      } catch {
+        throw ended('expired');
+      }
+    }
+    const login = people.loginOf(connection.accessToken);
+    if (!login) throw ended('revoked');
+    this.personCalls.push(`${request.method} ${rest} ${connection.id}`);
+    const raw: RawGithubRequest = {
+      method: request.method as RawGithubRequest['method'],
+      path: `${rest}${[...request.query.keys()].length ? `?${request.query.toString()}` : ''}`,
+      ...(request.method !== 'GET' && request.raw !== undefined ? { body: request.body } : {}),
+      permissions: {},
+      repo: null,
+    };
+    const answer = await this.github.calls.route(
+      { installationId, workspaceId },
+      { kind: 'person', userId: connection.serverUserId, name: connection.name ?? login, login, linkId: connection.id },
+      raw,
+    );
+    if (answer.status === 401) throw ended('revoked');
+    const headers: Record<string, string> = { [GITHUB_UPSTREAM_HEADER]: 'github' };
+    const sso = answer.headers.get('x-github-sso');
+    if (sso) headers['x-github-sso'] = sso;
+    return { status: answer.status, text: answer.text, headers };
   }
 
   private createSession(instance: FakeInstance, workspaceId: string, body: Json): FakeAnswer {
@@ -287,6 +539,8 @@ export class FakeCloudGithub {
   // --- the REST pass-through, in GitHub's shapes ------------------------------------------------
 
   private async passThrough(installationId: string, workspaceId: string, request: FakeRequest, rest: string): Promise<FakeAnswer> {
+    const asPerson = request.headers['otterflo-as-person'];
+    if (asPerson) return this.personPassThrough(installationId, workspaceId, request, rest, asPerson);
     const link: GithubLink = { installationId, workspaceId };
     const github = (status: number, body: unknown, text?: string): FakeAnswer => {
       const out = text ?? (body === undefined ? '' : JSON.stringify(body));
@@ -432,6 +686,15 @@ export class FakeCloudGithub {
         await this.github.comment(link, repo, Number(parts[1]), String(body.body ?? ''), { userId: '' });
         return github(201, { id: this.github.comments.length, body: body.body ?? '' });
       }
+      // The pull request page's routes (lib/fake-github-api.ts): as the App, as the real pass-through allows them.
+      const routed = handleFakeRoute(this.github, { kind: 'app', userId: null, name: 'Otterflo', attribution: null, runId: null }, {
+        method: method as GithubRequest['method'],
+        path: pathPart,
+        ...([...query.keys()].length ? { query: Object.fromEntries(query) } : {}),
+        ...(method !== 'GET' ? { body: request.body } : {}),
+        permissions: {},
+      });
+      if (routed) return github(routed.status, routed.body);
       return this.notAllowlisted();
     } catch (error) {
       if (error instanceof ProviderError && error.status === 404) return missing();

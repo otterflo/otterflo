@@ -14,6 +14,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   Key01Icon,
+  Link01Icon,
   MagicWand01Icon,
   NoteEditIcon,
   SecurityCheckIcon,
@@ -32,6 +33,7 @@ import { useRunners } from "@/features/runners/api";
 import { useDesktopSettingsNav } from "@/features/desktop/settings-nav";
 import { cloudLinkQuery } from "@/features/cloud/api";
 import { useMachinesOffered } from "@/features/machines/api";
+import { gitPreview } from "@/features/github/git-preview";
 import { canManageWorkspace } from "./permissions";
 import { hasTrafficLights, windowDragRegion } from "@/shell/window-chrome";
 
@@ -66,6 +68,8 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
     label: null,
     items: [
       { page: "account", label: "Account", icon: UserCircleIcon },
+      // G5: the person's own sign-ins (contracts/github-accounts.md, "Web"), in development until git parity ships.
+      ...(gitPreview() ? [{ page: "connected-accounts", label: "Connected accounts", icon: Link01Icon } as const] : []),
       { page: "runs", label: "Where runs go", icon: Route01Icon },
       { page: "machine", label: "Cloud machine", icon: CloudIcon, machines: true },
     ],
