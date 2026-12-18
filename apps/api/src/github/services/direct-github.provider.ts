@@ -27,6 +27,8 @@ import {
   WORKFLOWS_WRITE,
 } from '../lib/github-rest.js';
 import { SIGNATURE_HEADER, verifyGithubSignature } from '../lib/webhook-signature.js';
+import { type PersonCredential, ProviderCalls, type RawGithubAnswer, type RawGithubRequest } from '../lib/github-calls.js';
+import type { PersonActor } from '../lib/github-actor.js';
 
 /** How long an installation that refused optional permissions (Workflows, not accepted yet) is minted tokens without them. */
 const OPTIONAL_REFUSED_MS = 10 * 60_000;
@@ -83,11 +85,14 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
   private readonly readTokens = new Map<string, { token: string; expiresAt: string }>();
   /** Installations that refused optional permissions, until when (ms): their tokens are minted without them. */
   private readonly refusedOptional = new Map<string, number>();
+  /** Calls as a person (their own token) or the App (contracts/github-accounts.md, "Calls as a person or the App"). */
+  readonly calls: ProviderCalls;
 
   constructor(@InjectEnv() private readonly env: Env) {
     super();
     this.apiUrl = env.GITHUB_API_URL;
     this.webUrl = env.GITHUB_URL;
+    this.calls = new DirectCalls(this, this.apiUrl);
     if (env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY_PATH && resolveGithubProvider(env) === 'direct') {
       let pem: string;
       try {
@@ -314,6 +319,61 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
     }
     return ids;
   }
+}
+
+/**
+ * The direct provider's GithubCalls: as the App, an installation token for that repo alone with
+ * the call's permissions (as every REST call mints them); as a person, their own token, straight to
+ * `GITHUB_API_URL`.
+ */
+class DirectCalls extends ProviderCalls {
+  constructor(
+    private readonly provider: DirectGithubProvider,
+    private readonly apiUrl: string,
+  ) {
+    super();
+  }
+
+  protected async sendAsApp(link: GithubLink, request: RawGithubRequest): Promise<RawGithubAnswer> {
+    const answer = await this.provider.sendAsApp(link, {
+      method: request.method,
+      path: request.path,
+      permissions: request.permissions,
+      ...(request.repo ? { repo: request.repo } : {}),
+      ...(request.etag ? { ifNoneMatch: request.etag } : {}),
+      ...(request.body !== undefined ? { body: request.body } : {}),
+    });
+    return { status: answer.status, headers: answer.headers, text: answer.text };
+  }
+
+  protected async sendAsPerson(_link: GithubLink, _actor: PersonActor, credential: PersonCredential, request: RawGithubRequest): Promise<RawGithubAnswer> {
+    if (credential.kind !== 'token') throw new ProviderError(500, 'A direct call as a person needs their token.');
+    return sendWithUserToken(this.apiUrl, credential.token, request);
+  }
+}
+
+/** One call to GitHub's API with a person's own token (`Authorization: Bearer ghu_…`), any status. Never logs the token. */
+export async function sendWithUserToken(apiUrl: string, token: string, request: RawGithubRequest): Promise<RawGithubAnswer> {
+  const headers: Record<string, string> = {
+    accept: GITHUB_JSON,
+    'x-github-api-version': GITHUB_API_VERSION,
+    'user-agent': 'Otterflo',
+    authorization: `Bearer ${token}`,
+  };
+  if (request.etag) headers['if-none-match'] = request.etag;
+  if (request.body !== undefined) headers['content-type'] = 'application/json';
+  let res: Response;
+  try {
+    res = await fetch(`${apiUrl}${request.path}`, {
+      method: request.method,
+      headers,
+      body: request.body === undefined ? undefined : JSON.stringify(request.body),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    throw new ProviderError(0, `GitHub can't be reached (${error instanceof Error ? error.message : String(error)}).`);
+  }
+  return { status: res.status, headers: res.headers, text: await res.text() };
 }
 
 /** A body's last `keep` bytes, read to its end but never past LOG_READ_MAX. */

@@ -6,6 +6,7 @@ import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { type ServiceBlock, CloudService } from '../../cloud/services/cloud.service.js';
 import {
   type CloudInstallation,
+  type CloudPersonSession,
   cloudProviderError,
   GITHUB_SETUP_PATH,
   GITHUB_UPSTREAM_HEADER,
@@ -16,6 +17,53 @@ import { FakeCloudGithub, type FakeCloudGithubSeed } from '../lib/fake-cloud-git
 import type { RequestedBy } from '../../plugins/lib/connect-client.js';
 import { type GithubLink, type GithubProvider, type GitUpstream, type LinkInfo, ProviderError, type UpstreamRun, type WebhookDelivery } from '../lib/github-provider.js';
 import { GITHUB_API_VERSION, GITHUB_JSON, GithubRest, type RestAnswer, type RestRequest } from '../lib/github-rest.js';
+import { type PersonCredential, PersonSignInEnded, ProviderCalls, type RawGithubAnswer, type RawGithubRequest } from '../lib/github-calls.js';
+import type { PersonActor } from '../lib/github-actor.js';
+
+/** The header that sends a pass-through call as a person's own sign-in, by their connection's id. */
+export const AS_PERSON_HEADER = 'otterflo-as-person';
+/** The repo a GraphQL call's token is for. */
+export const REPO_HEADER = 'otterflo-repo';
+
+/**
+ * The cloud provider's GithubCalls: the pass-through, as the App, or with `Otterflo-As-Person:
+ * <connection id>`, where the cloud sends the person's own token (refreshed there; it never leaves
+ * the connect service). The cloud's `403 person_revoked` ends the person's link here.
+ */
+class CloudCalls extends ProviderCalls {
+  constructor(private readonly provider: CloudGithubProvider) {
+    super();
+  }
+
+  protected async sendAsApp(link: GithubLink, request: RawGithubRequest): Promise<RawGithubAnswer> {
+    try {
+      return await this.provider.passThrough(link, restOf(request), request.graphql && request.repo ? { [REPO_HEADER]: request.repo } : {});
+    } catch (error) {
+      throw cloudProviderError(error);
+    }
+  }
+
+  protected async sendAsPerson(link: GithubLink, _actor: PersonActor, credential: PersonCredential, request: RawGithubRequest): Promise<RawGithubAnswer> {
+    if (credential.kind !== 'cloud') throw new ProviderError(500, 'A call as a person through Otterflo Cloud needs their connection.');
+    const headers: Record<string, string> = { [AS_PERSON_HEADER]: credential.connectionId };
+    if (request.graphql && request.repo) headers[REPO_HEADER] = request.repo;
+    try {
+      return await this.provider.passThrough(link, restOf(request), headers);
+    } catch (error) {
+      if (error instanceof CloudError && error.code === 'person_revoked') throw new PersonSignInEnded(error.details?.reason === 'expired' ? 'expired' : 'revoked');
+      throw cloudProviderError(error);
+    }
+  }
+}
+
+const restOf = (request: RawGithubRequest): RestRequest => ({
+  method: request.method,
+  path: request.path,
+  permissions: request.permissions,
+  ...(request.repo ? { repo: request.repo } : {}),
+  ...(request.etag ? { ifNoneMatch: request.etag } : {}),
+  ...(request.body !== undefined ? { body: request.body } : {}),
+});
 
 /**
  * The cloud provider (contracts/cloud-services.md, "GitHub: the `cloud` provider"): Otterflo's
@@ -32,6 +80,8 @@ export class CloudGithubProvider extends GithubRest implements GithubProvider {
   readonly actsAs = 'app' as const;
   /** The fake GitHub service, when `OTTERFLO_CLOUD=fake`: tests and development seed and drive it. */
   readonly fake: FakeCloudGithub | null;
+  /** Calls as a person (`Otterflo-As-Person`) or the App, through the pass-through (contracts/github-accounts.md). */
+  readonly calls: ProviderCalls = new CloudCalls(this);
 
   constructor(
     private readonly cloud: CloudService,
@@ -41,6 +91,7 @@ export class CloudGithubProvider extends GithubRest implements GithubProvider {
     if (cloud.fake) {
       this.fake = new FakeCloudGithub(cloud.fake, {
         pageUrl: `${env.API_PUBLIC_URL}/v1/github/cloud/fake/install`,
+        peoplePageUrl: `${env.API_PUBLIC_URL}/v1/github/cloud/fake/people`,
         githubUrl: env.GITHUB_URL,
         seed: (cloud.seed().cloud?.github ?? {}) as FakeCloudGithubSeed,
       });
@@ -174,27 +225,77 @@ export class CloudGithubProvider extends GithubRest implements GithubProvider {
   // --- (b) REST, through the pass-through ---------------------------------------------------------
 
   protected async send(link: GithubLink, request: RestRequest): Promise<RestAnswer> {
-    const headers: Record<string, string> = { accept: request.accept ?? GITHUB_JSON, 'x-github-api-version': GITHUB_API_VERSION };
-    if (request.ifNoneMatch) headers['if-none-match'] = request.ifNoneMatch;
     try {
-      const answer = await this.cloud.client.passThrough({
-        method: request.method,
-        path: `/v1/github/installations/${encodeURIComponent(link.installationId)}/api${request.path}`,
-        workspaceId: link.workspaceId,
-        headers,
-        ...(request.body !== undefined ? { body: request.body } : {}),
-        ...(request.method !== 'GET' ? { idempotencyKey: `of-github-api-${randomUUID()}` } : {}),
-        upstreamHeader: GITHUB_UPSTREAM_HEADER,
-        ...(request.maxBytes !== undefined ? { maxBytes: request.maxBytes } : {}),
-        ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
-      });
-      return {
-        status: answer.status,
-        headers: { get: (name: string) => answer.headers[name.toLowerCase()] ?? null },
-        text: answer.text,
-        ...(answer.bytes ? { bytes: Buffer.from(answer.bytes) } : {}),
-      };
+      return await this.passThrough(link, request);
     } catch (error) {
+      throw cloudProviderError(error);
+    }
+  }
+
+  /**
+   * One call through the pass-through, any status GitHub answered; the cloud's own refusals throw
+   * CloudError as they came. `headers`: `Otterflo-As-Person` for a person's call, `Otterflo-Repo`
+   * for a GraphQL call's repo.
+   */
+  async passThrough(link: GithubLink, request: RestRequest, extra: Record<string, string> = {}): Promise<RestAnswer> {
+    const headers: Record<string, string> = { accept: request.accept ?? GITHUB_JSON, 'x-github-api-version': GITHUB_API_VERSION, ...extra };
+    if (request.ifNoneMatch) headers['if-none-match'] = request.ifNoneMatch;
+    const answer = await this.cloud.client.passThrough({
+      method: request.method,
+      path: `/v1/github/installations/${encodeURIComponent(link.installationId)}/api${request.path}`,
+      workspaceId: link.workspaceId,
+      headers,
+      ...(request.body !== undefined ? { body: request.body } : {}),
+      ...(request.method !== 'GET' ? { idempotencyKey: `of-github-api-${randomUUID()}` } : {}),
+      upstreamHeader: GITHUB_UPSTREAM_HEADER,
+      ...(request.maxBytes !== undefined ? { maxBytes: request.maxBytes } : {}),
+      ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+    });
+    return {
+      status: answer.status,
+      headers: { get: (name: string) => answer.headers[name.toLowerCase()] ?? null },
+      text: answer.text,
+      ...(answer.bytes ? { bytes: Buffer.from(answer.bytes) } : {}),
+    };
+  }
+
+  // --- people's own GitHub sign-ins (contracts/github-accounts.md, "Hosted and Otterflo Cloud servers") ---
+
+  /** A person session: the cloud's confirmation page, then GitHub's, then back to `returnUrl` (`POST /v1/github/people/sessions`). */
+  async createPersonSession(input: { serverUserId: string; state: string; returnUrl: string; requestedBy: { name?: string; email?: string } }): Promise<{ id: string; url: string; expiresAt: string }> {
+    try {
+      const { body } = await this.cloud.client.request<{ id: string; url: string; expiresAt: string }>({
+        method: 'POST',
+        path: '/v1/github/people/sessions',
+        body: {
+          serverUserId: input.serverUserId,
+          state: input.state,
+          returnUrl: input.returnUrl,
+          ...(Object.keys(input.requestedBy).length ? { requestedBy: input.requestedBy } : {}),
+        },
+        idempotencyKey: `of-github-person-${randomUUID()}`,
+      });
+      return body;
+    } catch (error) {
+      throw cloudProviderError(error);
+    }
+  }
+
+  /** `GET /v1/github/people/sessions/:id`. */
+  async personSession(id: string): Promise<CloudPersonSession> {
+    try {
+      return (await this.cloud.client.request<CloudPersonSession>({ method: 'GET', path: `/v1/github/people/sessions/${encodeURIComponent(id)}` })).body;
+    } catch (error) {
+      throw cloudProviderError(error);
+    }
+  }
+
+  /** `DELETE /v1/github/people/:id`: revoked at GitHub and deleted there. One that is gone already is fine. */
+  async deletePersonConnection(id: string): Promise<void> {
+    try {
+      await this.cloud.client.request({ method: 'DELETE', path: `/v1/github/people/${encodeURIComponent(id)}`, idempotencyKey: `of-github-person-delete-${randomUUID()}` });
+    } catch (error) {
+      if (error instanceof CloudError && error.status === 404) return;
       throw cloudProviderError(error);
     }
   }

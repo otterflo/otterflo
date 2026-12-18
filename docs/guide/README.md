@@ -18,6 +18,7 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [Plugins in a team folder](teamspace-plugins.md): one shared account, or each person's own.
 - [The desktop app](desktop-app.md): your workspaces on your Mac, Windows or Linux computer, synced both ways, with your own agents there.
 - [GitHub](github.md): connect GitHub, put repos in Files, and how agents work on branches, push, open pull requests and fix failing checks.
+- [Your GitHub account](github-account.md): connect your own GitHub account so the reviews, comments and merges you make in Otterflo show as you.
 - [The runner](runner.md): connect a database on a private network that Otterflo can't reach from the internet.
 
 Developer docs, for running the code and how it fits together, are in [../development.md](../development.md) and [../architecture.md](../architecture.md), and self-hosting is in [../self-hosting/](../self-hosting/).

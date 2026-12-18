@@ -23,6 +23,7 @@ export const GUIDE_PAGES = [
   "agent-rules",
   "connect-claude-code",
   "github",
+  "github-account",
   "desktop-app",
   "runner",
 ] as const;

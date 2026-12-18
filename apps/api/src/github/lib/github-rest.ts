@@ -47,7 +47,7 @@ export const LOG_TAIL_BYTES = 64 * 1024;
 
 /** One REST call, as both providers send it. */
 export interface RestRequest {
-  method: 'GET' | 'POST' | 'PUT';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** GitHub's path and query: `/repos/acme/app/pulls?state=open`. */
   path: string;
   /** What an installation token for it needs (the direct provider mints one; the cloud mints its own). */
@@ -154,6 +154,11 @@ export abstract class GithubRest implements GithubReads {
 
   /** One call to GitHub for the link's installation. Throws ProviderError when no answer came. */
   protected abstract send(link: GithubLink, request: RestRequest): Promise<RestAnswer>;
+
+  /** One call as the App, any status, for GithubCalls (lib/github-calls.ts): the same `send`. */
+  sendAsApp(link: GithubLink, request: RestRequest): Promise<RestAnswer> {
+    return this.send(link, request);
+  }
 
   async repositories(link: GithubLink, max: number): Promise<RepoInfo[]> {
     const found: GithubRepo[] = [];

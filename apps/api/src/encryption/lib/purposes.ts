@@ -40,6 +40,14 @@ export const PURPOSES = {
     legacy: (secret: string) =>
       Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from('otterflo-api'), Buffer.from('otterflo/cloud-owner-tag/v1'), 32)),
   },
+  /**
+   * People's own GitHub tokens (contracts/github-accounts.md, "Tokens"): `github_person_links`'
+   * access and refresh tokens, each bound to its row and field.
+   */
+  'github-user-token': {
+    legacy: (secret: string) =>
+      Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from('otterflo-api'), Buffer.from('otterflo/github-user-token/v1'), 32)),
+  },
 } satisfies Record<string, { legacy: (secret: string) => Buffer }>;
 
 export type Purpose = keyof typeof PURPOSES;

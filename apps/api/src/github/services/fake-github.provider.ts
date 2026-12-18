@@ -29,6 +29,19 @@ import {
   type WebhookDelivery,
 } from '../lib/github-provider.js';
 import { readGithubWebhook } from './direct-github.provider.js';
+import { handle as handleFakeRoute } from '../lib/fake-github-api.js';
+import type { GithubActor, PersonActor } from '../lib/github-actor.js';
+import {
+  type GithubRequest,
+  type GithubUserOAuth,
+  type GithubUserProfile,
+  type GithubUserTokens,
+  type PersonCredential,
+  ProviderCalls,
+  type RawGithubAnswer,
+  type RawGithubRequest,
+  repoOfPath,
+} from '../lib/github-calls.js';
 
 /** The fake's webhook secret when GITHUB_WEBHOOK_SECRET isn't set. */
 export const FAKE_WEBHOOK_SECRET = 'fake-github-webhook-secret';
@@ -81,6 +94,7 @@ export interface FakeSeed {
 }
 
 const sha = (...parts: string[]) => createHash('sha1').update(parts.join('\0')).digest('hex');
+const s256 = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 const notFound = () => new ProviderError(404, 'GitHub answered 404: Not Found');
 
 export type FakeMergeMethod = 'merge' | 'squash' | 'rebase';
@@ -122,10 +136,22 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   readonly jobLogs = new Map<string, string>();
   /** The next call fails with this, once. */
   failNext: ProviderError | null = null;
+  /** People's own sign-ins through the App's user authorization, in memory (contracts/github-accounts.md, "The `fake` provider"). */
+  readonly people = new FakeGithubPeople();
+  /** Calls as a person or the App (contracts/github-accounts.md, "Calls as a person or the App"). */
+  readonly calls: FakeGithubCalls = new FakeGithubCalls(this);
+  /** Writes made through `calls`, each with who made it: `app` or the person's login. */
+  readonly callLog: Array<{ method: string; path: string; body: unknown; by: string }> = [];
+  /**
+   * How GitHub refuses a person on a repo (`<login> <owner/name>`, lower case), as tests set it:
+   * `no_access` (404), `sso` (403 with `X-GitHub-SSO`).
+   */
+  readonly personRefusals = new Map<string, 'no_access' | 'sso'>();
   private tokens = 0;
   private commits = 0;
 
   constructor(@InjectEnv() private readonly env: Env) {
+    if (env.API_PUBLIC_URL) this.people.authorizePage = `${env.API_PUBLIC_URL.replace(/\/+$/, '')}/v1/github/fake/authorize`;
     if (env.GITHUB_PROVIDER === 'fake' && env.GITHUB_FAKE_SEED) {
       try {
         this.seed(JSON.parse(readFileSync(env.GITHUB_FAKE_SEED, 'utf8')) as FakeSeed);
@@ -558,6 +584,196 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
     return found;
   }
 }
+
+/**
+ * GitHub's user authorization of the App, in memory: people (by login), codes bound to their PKCE
+ * challenge, access tokens (`ghu_fake…`, 8 hours) and refresh tokens (`ghr_fake…`, 6 months) that
+ * rotate, and the tokens revoked. Tests read `revoked` (a token alone, never a grant) and may
+ * shorten the lifetimes or turn expiry off.
+ */
+export class FakeGithubPeople implements GithubUserOAuth {
+  readonly users = new Map<string, GithubUserProfile>();
+  readonly codes = new Map<string, { login: string; challenge: string; redirectUri: string }>();
+  readonly accessTokens = new Map<string, { login: string; expiresAt: number; revoked: boolean }>();
+  readonly refreshTokens = new Map<string, { login: string; expiresAt: number; used: boolean }>();
+  /** Access tokens revoked one by one (`DELETE /applications/:client_id/token`). */
+  readonly revoked: string[] = [];
+  /** Exchanges and refreshes made, for tests that count them. */
+  readonly exchanges: string[] = [];
+  readonly refreshes: string[] = [];
+  /** The App's user tokens expire (User-to-server token expiration opted in). */
+  expiring = true;
+  accessSeconds = 8 * 3600;
+  refreshSeconds = 182 * 24 * 3600;
+  /** The next refresh is refused (`bad_refresh_token`), once. */
+  refuseNextRefresh = false;
+  /** The fake's authorize page: the API's own `/v1/github/fake/authorize` (set by the provider). */
+  authorizePage: string | null = null;
+  private serial = 0;
+
+  /** A GitHub person, made the first time a login is named. */
+  person(login: string, name?: string | null): GithubUserProfile {
+    const key = login.toLowerCase();
+    let found = this.users.get(key);
+    if (!found) {
+      found = { id: String(70_000 + this.users.size), login, name: name ?? null, avatarUrl: null };
+      this.users.set(key, found);
+    }
+    return found;
+  }
+
+  /** The person authorized the App on GitHub's page: a code for the callback. */
+  authorize(input: { login: string; challenge: string; redirectUri: string }): string {
+    this.person(input.login);
+    const code = `fake-person-code-${++this.serial}-${randomPart()}`;
+    this.codes.set(code, { login: input.login, challenge: input.challenge, redirectUri: input.redirectUri });
+    return code;
+  }
+
+  authorizeUrl(input: { state: string; challenge: string; redirectUri: string; login?: string }): string {
+    const params = new URLSearchParams({ state: input.state, code_challenge: input.challenge, redirect_uri: input.redirectUri, login: input.login ?? 'alexmorgan' });
+    return `${this.authorizePage ?? 'http://github.fake.invalid/login/oauth/authorize'}?${params.toString()}`;
+  }
+
+  async exchange(input: { code: string; verifier: string; redirectUri: string }): Promise<GithubUserTokens> {
+    const found = this.codes.get(input.code);
+    this.codes.delete(input.code);
+    if (!found || found.redirectUri !== input.redirectUri || found.challenge !== s256(input.verifier)) throw new ProviderError(400, 'bad_verification_code');
+    this.exchanges.push(found.login);
+    return this.issue(found.login);
+  }
+
+  async refresh(refreshToken: string): Promise<GithubUserTokens> {
+    const found = this.refreshTokens.get(refreshToken);
+    const refuse = this.refuseNextRefresh;
+    this.refuseNextRefresh = false;
+    if (refuse || !found || found.used || found.expiresAt <= Date.now()) throw new ProviderError(400, 'bad_refresh_token');
+    found.used = true;
+    this.refreshes.push(found.login);
+    return this.issue(found.login);
+  }
+
+  async user(accessToken: string): Promise<GithubUserProfile> {
+    const login = this.loginOf(accessToken);
+    if (!login) throw new ProviderError(401, 'GitHub answered 401: Bad credentials');
+    return this.person(login);
+  }
+
+  async revoke(accessToken: string): Promise<void> {
+    const found = this.accessTokens.get(accessToken);
+    if (found) found.revoked = true;
+    this.revoked.push(accessToken);
+  }
+
+  /** The person removed the App from their authorized apps: every token of theirs ends. */
+  revokeAll(login: string): void {
+    for (const token of this.accessTokens.values()) if (token.login.toLowerCase() === login.toLowerCase()) token.revoked = true;
+    for (const token of this.refreshTokens.values()) if (token.login.toLowerCase() === login.toLowerCase()) token.used = true;
+  }
+
+  /** Ends an access token's life now, as 8 hours passing would. */
+  expire(accessToken: string): void {
+    const found = this.accessTokens.get(accessToken);
+    if (found) found.expiresAt = Date.now() - 1;
+  }
+
+  /** The login a live access token is for, or null. */
+  loginOf(accessToken: string): string | null {
+    const found = this.accessTokens.get(accessToken);
+    return found && !found.revoked && found.expiresAt > Date.now() ? found.login : null;
+  }
+
+  private issue(login: string): GithubUserTokens {
+    const accessToken = `ghu_fake${++this.serial}${randomPart()}`;
+    const now = Date.now();
+    if (!this.expiring) {
+      this.accessTokens.set(accessToken, { login, expiresAt: Number.MAX_SAFE_INTEGER, revoked: false });
+      return { accessToken, refreshToken: null, accessExpiresAt: null, refreshExpiresAt: null };
+    }
+    const refreshToken = `ghr_fake${this.serial}${randomPart()}`;
+    this.accessTokens.set(accessToken, { login, expiresAt: now + this.accessSeconds * 1000, revoked: false });
+    this.refreshTokens.set(refreshToken, { login, expiresAt: now + this.refreshSeconds * 1000, used: false });
+    return { accessToken, refreshToken, accessExpiresAt: new Date(now + this.accessSeconds * 1000), refreshExpiresAt: new Date(now + this.refreshSeconds * 1000) };
+  }
+}
+
+const randomPart = () => createHash('sha256').update(`${Date.now()}:${Math.random()}`).digest('hex').slice(0, 20);
+
+/**
+ * The fake provider's GithubCalls: the pull request page's route table (lib/fake-github-api.ts,
+ * stream R's), then the few routes the people's sign-in needs here (`GET /user`, a comment on an
+ * issue or pull request); each write recorded in `callLog` with `by: "app"` or the person's login.
+ * A person's token must be live (`401` otherwise), and `personRefusals` makes GitHub refuse them.
+ */
+export class FakeGithubCalls extends ProviderCalls {
+  constructor(private readonly github: FakeGithubProvider) {
+    super();
+  }
+
+  protected async sendAsApp(link: GithubLink, request: RawGithubRequest): Promise<RawGithubAnswer> {
+    return this.route(link, { kind: 'app', userId: null, name: 'Otterflo', attribution: null, runId: null }, request);
+  }
+
+  protected async sendAsPerson(link: GithubLink, actor: PersonActor, credential: PersonCredential, request: RawGithubRequest): Promise<RawGithubAnswer> {
+    if (credential.kind !== 'token') throw new ProviderError(500, 'A fake call as a person needs their token.');
+    const login = this.github.people.loginOf(credential.token);
+    if (!login) return answer(401, { message: 'Bad credentials' });
+    return this.route(link, { ...actor, login }, request);
+  }
+
+  /** One call to the fake GitHub as the actor (Otterflo Cloud's fake passes its people's calls here too). */
+  async route(link: GithubLink, actor: GithubActor, request: RawGithubRequest): Promise<RawGithubAnswer> {
+    const by = actor.kind === 'person' ? actor.login : 'app';
+    const repo = request.repo ?? repoOfPath(request.path);
+    if (actor.kind === 'person' && repo) {
+      const refusal = this.github.personRefusals.get(`${actor.login} ${repo}`.toLowerCase());
+      if (refusal === 'sso') {
+        const org = repo.split('/')[0]!;
+        return answer(403, { message: `Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.` }, {
+          'x-github-sso': `required; url=https://github.com/orgs/${org}/sso?authorization_request=fake`,
+        });
+      }
+      if (refusal === 'no_access') return answer(404, { message: 'Not Found' });
+    }
+    const [path, search] = request.path.split('?') as [string, string | undefined];
+    const githubRequest: GithubRequest = {
+      method: request.method,
+      path,
+      ...(search ? { query: Object.fromEntries(new URLSearchParams(search)) } : {}),
+      ...(request.body !== undefined ? { body: request.body } : {}),
+      permissions: request.permissions,
+      ...(request.etag ? { etag: request.etag } : {}),
+    };
+    const handled = handleFakeRoute(this.github, actor, githubRequest);
+    const found = handled ?? this.ownRoute(link, actor, githubRequest);
+    if (request.method !== 'GET' && found.status < 400) this.github.callLog.push({ method: request.method, path: request.path, body: request.body ?? null, by });
+    return answer(found.status, found.body);
+  }
+
+  private ownRoute(link: GithubLink, actor: GithubActor, request: GithubRequest): { status: number; body: unknown } {
+    if (request.method === 'GET' && request.path === '/user') {
+      if (actor.kind !== 'person') return { status: 403, body: { message: 'Resource not accessible by integration' } };
+      const user = this.github.people.person(actor.login);
+      return { status: 200, body: { id: Number(user.id), login: user.login, name: user.name, avatar_url: user.avatarUrl } };
+    }
+    const comment = /^\/repos\/([^/]+)\/([^/]+)\/issues\/([1-9][0-9]{0,9})\/comments$/.exec(request.path);
+    if (comment && request.method === 'POST') {
+      const repo = `${decodeURIComponent(comment[1]!)}/${decodeURIComponent(comment[2]!)}`;
+      const found = this.github.repos.get(repo.toLowerCase());
+      if (!found || found.installationId !== link.installationId) return { status: 404, body: { message: 'Not Found' } };
+      const body = String((request.body as { body?: unknown } | undefined)?.body ?? '');
+      this.github.comments.push({ repo: found.repo, number: Number(comment[3]), body, actingFor: actor.kind === 'person' ? actor.userId : (actor.userId ?? '') });
+      const login = actor.kind === 'person' ? actor.login : 'otterflo[bot]';
+      return { status: 201, body: { id: this.github.comments.length, body, user: { login } } };
+    }
+    return { status: 404, body: { message: 'Not Found', documentation_url: 'https://docs.github.com/rest' } };
+  }
+}
+
+const answer = (status: number, body: unknown, headers: Record<string, string> = {}): RawGithubAnswer => {
+  const all = new Headers({ 'content-type': 'application/json', ...headers });
+  return { status, headers: { get: (name: string) => all.get(name) }, text: body === undefined ? '' : JSON.stringify(body) };
+};
 
 /** A unified diff of two texts, line by line in place: enough for the fake's compares. */
 function fakePatch(before: string, after: string): string {

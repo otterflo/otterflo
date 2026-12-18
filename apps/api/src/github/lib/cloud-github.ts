@@ -35,6 +35,33 @@ export interface InstallSession {
   expiresAt: string;
 }
 
+/** The server's callback for people's GitHub sign-ins, under `API_PUBLIC_URL` (contracts/github-accounts.md, "Signing in"). */
+export const GITHUB_PERSON_CALLBACK_PATH = '/v1/me/github/callback';
+
+/** Why a person session failed (the connect service's), as the server's callback codes say them. */
+export const PERSON_SESSION_ERRORS = ['denied', 'expired', 'github_account_in_use', 'github_unavailable', 'failed'] as const;
+export type PersonSessionError = (typeof PERSON_SESSION_ERRORS)[number];
+
+/** A person's GitHub connection at Otterflo Cloud: never its token. */
+export interface CloudPersonConnection {
+  id: string;
+  serverUserId: string;
+  githubUserId: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+  status: 'active' | 'revoked' | 'expired';
+  connectedAt: string;
+}
+
+/** `GET /v1/github/people/sessions/:id`. */
+export interface CloudPersonSession {
+  id: string;
+  status: 'pending' | 'connected' | 'failed' | 'expired';
+  error: string | null;
+  connection: CloudPersonConnection | null;
+}
+
 /** `GET /v1/github/installations`: one installation bound to a workspace of this server. */
 export interface CloudInstallation {
   installationId: string;
@@ -97,5 +124,7 @@ export function cloudProviderError(error: unknown): ProviderError {
     return new ProviderError(409, error.message, unavailable(LINK_GONE));
   }
   if (error.code === 'installation_in_use') return new ProviderError(409, error.message);
+  // A person's connection ended at the cloud (contracts/github-accounts.md, "Otterflo Cloud's side").
+  if (error.code === 'person_revoked') return new ProviderError(401, error.message, new AppError('github_reconnect', 'Your GitHub sign-in ended. Connect GitHub again to act as yourself.', 401));
   return new ProviderError(error.status, error.message);
 }
