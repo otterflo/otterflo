@@ -125,7 +125,6 @@ const pullList: PullList = {
   prevCursor: null,
   nextCursor: "next",
   counts: { open: 132, closed: 1204 },
-  views: { all: 132, review: 6, mine: 9, agents: 87, failing: 4 },
   viewer: { login: "alexmorgan", needsReconnect: false },
 };
 const branches: RepoBranch[] = [

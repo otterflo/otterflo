@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { GITHUB_LOGIN, PULL_LIST_CHECKS, PULL_LIST_SORTS, PULL_LIST_STATES, PULL_LIST_VIEWS, type PullListChecks, type PullListSort, type PullListState, type PullListView } from '../lib/pull-list.js';
+import { FALLBACK_REASONS, type FallbackReason } from '../lib/pull-list-trouble.js';
 
 // The repo page's pull request list (contracts/github.md, "The repo page").
 
@@ -117,8 +118,8 @@ export class PullRowDto {
   @ApiProperty({ enum: ['approved', 'changes_requested', 'review_required'], nullable: true })
   review: 'approved' | 'changes_requested' | 'review_required' | null;
 
-  @ApiProperty({ description: 'Conversation and review comments.' })
-  comments: number;
+  @ApiProperty({ type: Number, nullable: true, description: 'Conversation and review comments; null when not known (the open list the page falls back to).' })
+  comments: number | null;
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   createdAt: string | null;
@@ -136,20 +137,87 @@ class PullListCountsDto {
 }
 
 class PullListViewsDto {
-  @ApiProperty()
+  @ApiProperty({ description: 'The rows of All in the state asked: `counts[state]`.' })
   all: number;
 
-  @ApiProperty({ type: Number, nullable: true, description: 'Null without a GitHub account.' })
+  @ApiProperty({ type: Number, nullable: true, description: 'Always null: the quick views’ counts are `GET …/pull-request-list/views` (2026-12-18).' })
   review: number | null;
 
-  @ApiProperty()
-  mine: number;
+  @ApiProperty({ type: Number, nullable: true, description: 'Always null, as `review`.' })
+  mine: number | null;
 
-  @ApiProperty({ type: Number, nullable: true, description: "Null when the server can't tell which App it acts as." })
+  @ApiProperty({ type: Number, nullable: true, description: 'Always null, as `review`.' })
   agents: number | null;
 
-  @ApiProperty()
-  failing: number;
+  @ApiProperty({ type: Number, nullable: true, description: 'Always null, as `review`.' })
+  failing: number | null;
+}
+
+class PullListFallbackDto {
+  @ApiProperty({ enum: FALLBACK_REASONS, description: 'Why the list fell back: the App’s new permissions not accepted, a rate limit, GitHub refusing the App, GitHub out of reach, or another refusal.' })
+  reason: FallbackReason;
+
+  @ApiProperty({ example: "Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub." })
+  message: string;
+
+  @ApiProperty({ type: String, nullable: true, description: 'The installation’s page on GitHub, where its owner accepts the permissions; null when not known.' })
+  url: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'When GitHub may be asked again, for a rate limit.' })
+  retryAt: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'FORBIDDEN at rows.nodes.0.reviewDecision: Resource not accessible by integration', description: "GitHub's own words (each GraphQL error on a line), for the notice's Details." })
+  detail: string | null;
+}
+
+class PullListNoteDto {
+  @ApiProperty({ example: "Checks aren't shown. Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub." })
+  message: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  url: string | null;
+
+  @ApiProperty({ type: String, nullable: true, description: "GitHub's own words, for the note's Details." })
+  detail: string | null;
+}
+
+/** The quick views' counts (`GET …/pull-request-list/views`). */
+export class PullViewCountsDto {
+  @ApiProperty({ type: Number, nullable: true, description: 'Needs your review; null without a GitHub account. Each count is null too when GitHub refused it.' })
+  review: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'Yours: the login’s and those Otterflo opened for the viewer; null when GitHub refused the count.' })
+  mine: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: "From agents; null when the server can't tell which App it acts as." })
+  agents: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'Checks failing; null while the installation’s checks can’t be read.' })
+  failing: number | null;
+}
+
+export class PullViewsQueryDto {
+  @ApiPropertyOptional({ enum: PULL_LIST_STATES, default: 'open' })
+  @IsOptional()
+  @IsIn(PULL_LIST_STATES)
+  state?: PullListState;
+
+  @ApiPropertyOptional({ example: 'samtaylor', description: 'Pull requests by this GitHub login.' })
+  @IsOptional()
+  @IsString()
+  @Matches(GITHUB_LOGIN, { message: 'author must be a GitHub login.' })
+  author?: string;
+
+  @ApiPropertyOptional({ enum: PULL_LIST_CHECKS })
+  @IsOptional()
+  @IsIn(PULL_LIST_CHECKS)
+  checks?: PullListChecks;
+
+  @ApiPropertyOptional({ maxLength: 256, description: 'Words to find; each is searched as a word, never a qualifier.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  q?: string;
 }
 
 class PullListViewerDto {
@@ -182,9 +250,19 @@ export class PullListDto {
   @ApiProperty({ type: PullListCountsDto, description: 'Open and closed with the filters, whatever the view.' })
   counts: PullListCountsDto;
 
-  @ApiProperty({ type: PullListViewsDto, description: "Each view's count in the state asked, with the filters." })
+  @ApiProperty({ type: PullListViewsDto, description: 'All’s count; the other views’ are `GET …/pull-request-list/views`.' })
   views: PullListViewsDto;
 
   @ApiProperty({ type: PullListViewerDto })
   viewer: PullListViewerDto;
+
+  @ApiProperty({
+    type: PullListFallbackDto,
+    nullable: true,
+    description: 'Set when GitHub refused the list: the rows are the open pull requests (REST), without checks, review or comments, and filters, views and paging are off.',
+  })
+  fallback: PullListFallbackDto | null;
+
+  @ApiProperty({ type: PullListNoteDto, nullable: true, description: 'Set when the rows’ checks can’t be read (Checks or Commit statuses not accepted): the checks lane, Checks failing and the Checks filter are off.' })
+  checksUnavailable: PullListNoteDto | null;
 }

@@ -20,10 +20,10 @@ import {
   type PersonSessionError,
 } from './cloud-github.js';
 import type { GithubRequest, RawGithubRequest } from './github-calls.js';
-import { handle as handleFakeRoute } from './fake-github-api.js';
+import { fakePulls, handle as handleFakeRoute } from './fake-github-api.js';
 import { basicTokenAuthorization, type GithubLink, ProviderError } from './github-provider.js';
 import { fakeRequestedBy } from '../../plugins/lib/fake-connect-client.js';
-import { REPO_PULL_REQUESTS, searchesStayIn } from '../../pull-requests/lib/pull-list-operation.js';
+import { REPO_PULL_REQUEST_COUNTS, REPO_PULL_REQUESTS, searchesStayIn } from '../../pull-requests/lib/pull-list-operation.js';
 
 type Json = Record<string, unknown>;
 
@@ -83,8 +83,19 @@ const ulid = (): string => [...randomBytes(26)].map((byte) => '0123456789abcdefg
 const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
 const SESSION_MS = 30 * 60_000;
 
-/** The GraphQL operations the fake cloud passes through, by name and the SHA-256 of their text. */
-const FAKE_GRAPHQL_ALLOWLIST = new Map([[REPO_PULL_REQUESTS.name, createHash('sha256').update(REPO_PULL_REQUESTS.query, 'utf8').digest('hex')]]);
+/**
+ * The GraphQL operations the fake cloud passes through, by name: the SHA-256 of their text, and the
+ * permissions an installation may not have accepted yet (`optional`), as the real list has them.
+ */
+const FAKE_GRAPHQL_ALLOWLIST = new Map(
+  [REPO_PULL_REQUESTS, REPO_PULL_REQUEST_COUNTS].map((operation) => [
+    operation.name,
+    { sha256: createHash('sha256').update(operation.query, 'utf8').digest('hex'), permissions: Object.keys(operation.permissions), optional: operation.optional ?? [] },
+  ]),
+);
+
+/** GitHub's headers a GraphQL answer keeps through the pass-through (the real one's `RESPONSE_HEADERS`). */
+const GRAPHQL_HEADERS = ['content-type', 'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'x-ratelimit-used', 'x-ratelimit-resource'];
 
 /** The header naming a GraphQL call's repo (services/cloud-github.provider.ts' `REPO_HEADER`). */
 const REPO_HEADER = 'otterflo-repo';
@@ -716,7 +727,10 @@ export class FakeCloudGithub {
    * GraphQL through the pass-through, as the real cloud's list allows it (contracts/pull-request-review.md,
    * "Otterflo Cloud's pass-through"): an operation by its name and the SHA-256 of its text, for the
    * repo `Otterflo-Repo` names, the App's token narrowed to it. The fake's list holds the repo page's
-   * `RepoPullRequests` (contracts/github.md, "The repo page"), whose searches must stay in that repo.
+   * `RepoPullRequests` and `RepoPullRequestCounts` (contracts/github.md, "The repo page"), whose
+   * searches must stay in that repo. An installation that hasn't accepted Checks or Commit statuses
+   * (`setListModes`) gets its token without them; one without another permission, the cloud's `403
+   * missing_capability`. GitHub's own refusals (its limits) come back with their headers.
    */
   private async graphqlPassThrough(link: GithubLink, request: FakeRequest): Promise<FakeAnswer> {
     const body = (request.body ?? {}) as { operationName?: unknown; query?: unknown; variables?: unknown };
@@ -725,12 +739,27 @@ export class FakeCloudGithub {
     const repo = request.headers[REPO_HEADER];
     const variables = body.variables && typeof body.variables === 'object' ? (body.variables as Record<string, unknown>) : {};
     const allowed = FAKE_GRAPHQL_ALLOWLIST.get(name);
-    if (!allowed || allowed !== createHash('sha256').update(query, 'utf8').digest('hex') || !repo || !searchesStayIn(variables, repo)) this.notAllowlisted();
+    if (!allowed || allowed.sha256 !== createHash('sha256').update(query, 'utf8').digest('hex') || !repo || !searchesStayIn(name, variables, repo)) this.notAllowlisted();
     const found = await this.github.repository(link, repo).catch(() => null);
     if (!found) throw new FakeError(404, 'not_found', `${repo} isn't one of the installation's repos.`, { reason: 'repository_not_reachable' });
+    // The token: minted without the optional permissions the installation hasn't accepted; not at all without another.
+    const notAccepted = fakePulls(this.github).notAccepted;
+    if (allowed.permissions.some((permission) => notAccepted.has(permission) && !(allowed.optional as readonly string[]).includes(permission))) {
+      throw new FakeError(
+        403,
+        'missing_capability',
+        'Otterflo’s GitHub App hasn’t been granted what this call needs on this account yet. An owner of the account accepts the App’s new permissions on GitHub.',
+        { reason: 'permission_not_granted' },
+      );
+    }
     const raw: RawGithubRequest = { method: 'POST', path: '/graphql', body: { query, variables }, permissions: {}, repo: found.repo, graphql: name };
     const answer = await this.github.calls.route(link, { kind: 'app', userId: null, name: 'Otterflo', attribution: null, runId: null }, raw);
-    return { status: answer.status, text: answer.text, headers: { [GITHUB_UPSTREAM_HEADER]: 'github' } };
+    const headers: Record<string, string> = { [GITHUB_UPSTREAM_HEADER]: 'github' };
+    for (const header of GRAPHQL_HEADERS) {
+      const value = answer.headers.get(header);
+      if (value !== null) headers[header] = value;
+    }
+    return { status: answer.status, text: answer.text, headers };
   }
 
   private notAllowlisted(): never {

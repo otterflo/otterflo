@@ -1,5 +1,6 @@
 // The repo page's pull request list (G12, contracts/github.md, "The repo page"):
-// `GET /v1/plugins/repos/:mountId/pull-request-list`.
+// `GET /v1/plugins/repos/:mountId/pull-request-list`, and the quick views' counts,
+// `GET …/pull-request-list/views`.
 
 export type PullListState = "open" | "closed";
 export type PullListView = "all" | "review" | "mine" | "agents" | "failing";
@@ -48,9 +49,12 @@ export interface PullRow {
   author: PullRowAuthor | null;
   /** Otterflo opened it for this person (its conversation's branch row): "Otterflo for Alex Morgan". */
   openedFor: { userId: string; name: string } | null;
+  /** `none` when GitHub didn't say (no checks, or the list fell back, or checks can't be read): the lane stays empty. */
   checks: PullRowChecks;
+  /** Null when there is none, or GitHub refused a field it is read from: the lane stays empty. */
   review: "approved" | "changes_requested" | "review_required" | null;
-  comments: number;
+  /** Null when not known (the open list the page falls back to). */
+  comments: number | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -64,9 +68,39 @@ export interface PullList {
   pageSize: number;
   prevCursor: string | null;
   nextCursor: string | null;
-  /** Open and closed pull requests with the filters, whatever the view. */
+  /** Open and closed pull requests with the filters, whatever the view; null when GitHub didn't say. */
   counts: { open: number | null; closed: number | null };
-  /** Each view's count in the state asked, with the filters: `review` is null without a GitHub account, `agents` when the server can't tell. */
-  views: { all: number; review: number | null; mine: number; agents: number | null; failing: number };
   viewer: { login: string | null; needsReconnect: boolean };
+  /**
+   * Set when GitHub refused the list: the rows are the open pull requests (the list the tab's count
+   * comes from), without checks, review or comments; filters, views and paging are off. Absent from
+   * a server from before 2026-12-18.
+   */
+  fallback?: PullListFallback | null;
+  /** Set when the rows' checks can't be read (Checks or Commit statuses not accepted): Checks failing and the Checks filter are off. */
+  checksUnavailable?: PullListNote | null;
+}
+
+export interface PullListFallback {
+  reason: "permissions" | "rate_limited" | "forbidden" | "unreachable" | "failed";
+  message: string;
+  /** The installation's page on GitHub, where its owner accepts the permissions. */
+  url: string | null;
+  retryAt: string | null;
+  /** GitHub's own words, for the notice's Details. */
+  detail: string | null;
+}
+
+export interface PullListNote {
+  message: string;
+  url: string | null;
+  detail: string | null;
+}
+
+/** The quick views' counts (`GET …/pull-request-list/views`): null where GitHub didn't say (or, for `review`, without a GitHub account). */
+export interface PullViewCounts {
+  review: number | null;
+  mine: number | null;
+  agents: number | null;
+  failing: number | null;
 }

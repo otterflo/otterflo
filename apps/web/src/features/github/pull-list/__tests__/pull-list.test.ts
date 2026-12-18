@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { RepoMount } from "../../types";
-import type { PullList, PullListFilters, PullRow } from "../types";
+import type { PullList, PullListFilters, PullRow, PullViewCounts } from "../types";
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -19,7 +19,7 @@ vi.mock("@/shell/use-open-item", () => ({
 const preview = { on: true };
 vi.mock("../../git-preview", () => ({ gitPreview: () => preview.on }));
 
-const { createPullListApi, DEFAULT_PULL_FILTERS, pullListKeys, pullListSearch } = await import("../api");
+const { createPullListApi, DEFAULT_PULL_FILTERS, pullListKeys, pullListSearch, pullViewsSearch } = await import("../api");
 const { checksLane, countText, emptyText, initials, rangeText, reviewLane, rowWho, updatedText, viewLabel } = await import("../format");
 const { PullListTab } = await import("../pull-list-tab");
 
@@ -63,19 +63,23 @@ const list = (patch: Partial<PullList> = {}): PullList => ({
   prevCursor: null,
   nextCursor: "c2",
   counts: { open: 132, closed: 1204 },
-  views: { all: 132, review: 6, mine: 9, agents: 87, failing: 4 },
   viewer: { login: "alexmorgan", needsReconnect: false },
+  fallback: null,
+  checksUnavailable: null,
   ...patch,
 });
 
-function render(element: ReactElement, filters: PullListFilters, data: PullList): string {
+const COUNTS: PullViewCounts = { review: 6, mine: 9, agents: 87, failing: 4 };
+
+function render(element: ReactElement, filters: PullListFilters, data: PullList, counts: PullViewCounts | null): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(pullListKeys.list("ws_1", "m1", filters), data);
+  if (counts) client.setQueryData(pullListKeys.views("ws_1", "m1", filters), counts);
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
-const tab = (data: PullList, filters: PullListFilters = DEFAULT_PULL_FILTERS) =>
-  render(createElement(PullListTab, { mount, filters, onFilters: () => undefined }), filters, data);
+const tab = (data: PullList, filters: PullListFilters = DEFAULT_PULL_FILTERS, counts: PullViewCounts | null = COUNTS) =>
+  render(createElement(PullListTab, { mount, filters, onFilters: () => undefined }), filters, data, counts);
 
 describe("the list's request", () => {
   it("asks for only what differs from the defaults", () => {
@@ -85,19 +89,22 @@ describe("the list's request", () => {
     );
   });
 
-  it("is one GET a page, on the repo's route", async () => {
+  it("is one GET a page, on the repo's route, and the quick views' counts another", async () => {
     const calls: string[] = [];
     const api = createPullListApi(async (method, path) => {
       calls.push(`${method} ${path}`);
       return list() as never;
     });
     await api.list("m1", { ...DEFAULT_PULL_FILTERS, view: "agents" });
-    expect(calls).toEqual(["GET /v1/plugins/repos/m1/pull-request-list?view=agents"]);
+    await api.views("m1", { ...DEFAULT_PULL_FILTERS, view: "agents", state: "closed", q: "retry", sort: "oldest", cursor: "c2" });
+    expect(calls).toEqual(["GET /v1/plugins/repos/m1/pull-request-list?view=agents", "GET /v1/plugins/repos/m1/pull-request-list/views?state=closed&q=retry"]);
   });
 
-  it("keeps each page of each filter apart, under the repo's keys", () => {
+  it("keeps each page of each filter apart, under the repo's keys; the counts by state and filters alone", () => {
     expect(pullListKeys.list("ws_1", "m1", DEFAULT_PULL_FILTERS)).toEqual(["workspaces", "ws_1", "repos", "m1", "pull-list", ""]);
     expect(pullListKeys.list("ws_1", "m1", { ...DEFAULT_PULL_FILTERS, cursor: "c2" })).not.toEqual(pullListKeys.list("ws_1", "m1", DEFAULT_PULL_FILTERS));
+    expect(pullListKeys.views("ws_1", "m1", { ...DEFAULT_PULL_FILTERS, view: "mine", sort: "comments", cursor: "c2" })).toEqual(pullListKeys.views("ws_1", "m1", DEFAULT_PULL_FILTERS));
+    expect(pullViewsSearch({ ...DEFAULT_PULL_FILTERS, author: "samtaylor" })).toBe("?author=samtaylor");
   });
 });
 
@@ -210,18 +217,28 @@ describe("the Pull requests tab (G12)", () => {
   });
 
   it("without a GitHub account: Needs your review says Connect GitHub instead of a count, and picked, offers it", () => {
-    const none = list({ views: { all: 132, review: null, mine: 2, agents: 87, failing: 4 }, viewer: { login: null, needsReconnect: false } });
-    const html = tab(none);
+    const none = list({ viewer: { login: null, needsReconnect: false } });
+    const counts = { review: null, mine: 2, agents: 87, failing: 4 };
+    const html = tab(none, DEFAULT_PULL_FILTERS, counts);
     expect(html).toMatch(/Needs your review<span[^>]*>Connect GitHub</);
-    const picked = tab(none, { ...DEFAULT_PULL_FILTERS, view: "review" });
+    const picked = tab(none, { ...DEFAULT_PULL_FILTERS, view: "review" }, counts);
     expect(picked).toContain("Connect GitHub to see the pull requests waiting for your review.");
     expect(picked).not.toContain("Retry-After on rate-limited pricing calls");
     expect(picked).not.toContain("Previous");
   });
 
   it("hides From agents when the server can't tell", () => {
-    const html = tab(list({ views: { all: 132, review: 6, mine: 9, agents: null, failing: 4 } }));
+    const html = tab(list(), DEFAULT_PULL_FILTERS, { ...COUNTS, agents: null });
     expect(html).not.toContain("From agents");
+  });
+
+  it("shows the rows while the quick views' counts haven't come (or were refused): the views without counts", () => {
+    const html = tab(list(), DEFAULT_PULL_FILTERS, null);
+    expect(html).toContain("Retry-After on rate-limited pricing calls");
+    expect(html).toMatch(/All open<span[^>]*>132</);
+    expect(html).toContain("Needs your review");
+    expect(html).not.toMatch(/Needs your review<span/);
+    expect(html).toContain("From agents");
   });
 
   it("says when nothing matches, with Clear filters", () => {
@@ -240,5 +257,83 @@ describe("the Pull requests tab (G12)", () => {
     expect(html).toContain('aria-label="Merged"');
     expect(html).toContain('aria-label="Closed"');
     expect(html).toContain("All closed");
+  });
+});
+
+describe("when GitHub refuses the list: never an empty tab", () => {
+  const fallen = list({
+    items: [
+      row(1402, { title: "Drop the legacy endpoints", checks: { state: "none", total: 0, passed: 0, failed: 0, running: 0 }, review: null, comments: null }),
+      row(1401, { title: "Tidy the billing module", openedFor: null, author: { login: "samtaylor", name: "Sam Taylor", avatarUrl: null, kind: "person" }, checks: { state: "none", total: 0, passed: 0, failed: 0, running: 0 }, review: null, comments: null }),
+    ],
+    total: 2,
+    pageSize: 100,
+    prevCursor: null,
+    nextCursor: null,
+    counts: { open: 2, closed: null },
+    fallback: {
+      reason: "permissions",
+      message: "Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+      url: "https://github.com/organizations/acme/settings/installations/9001",
+      retryAt: null,
+      detail: "FORBIDDEN at repository.list: Resource not accessible by integration",
+    },
+  });
+
+  it("shows the open pull requests in the same rows, under a line saying why, with the link and GitHub's words under Details", () => {
+    const html = tab(fallen, { ...DEFAULT_PULL_FILTERS, view: "mine", author: "samtaylor" }, null);
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Otterflo&#x27;s GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.");
+    expect(html).toMatch(/href="https:\/\/github.com\/organizations\/acme\/settings\/installations\/9001"[^>]*>Review on GitHub/);
+    expect(html).toContain(">Details");
+    expect(html).toContain("Drop the legacy endpoints");
+    expect(html).toContain("· Sam Taylor");
+    // The lanes the open list can't fill stay empty: no checks, review or comment count.
+    expect(html).not.toContain("check failed");
+    expect(html).not.toContain("Checks pass");
+    expect(html).not.toContain("Approved");
+    expect(html).not.toContain("comments\"");
+    // Never the search limit.
+    expect(html).not.toContain("search limit");
+  });
+
+  it("holds the filters and views while falling back: All open picked, the rest off, no paging", () => {
+    const html = tab(fallen, { ...DEFAULT_PULL_FILTERS, view: "mine", author: "samtaylor", q: "retry" }, null);
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>All open<span[^>]*>2</);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Yours/);
+    expect(html).not.toContain("Author: samtaylor");
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="Search pull requests"|<input[^>]*placeholder="Search pull requests"[^>]*disabled=""/);
+    expect(html).not.toContain("Previous");
+    expect(html).not.toContain("Next");
+  });
+
+  it("says a rate limit's time, and nothing to accept", () => {
+    const limited = list({ ...fallen, fallback: { reason: "rate_limited", message: "GitHub's search limit is used up until 14:02 UTC. Try again then.", url: null, retryAt: "2026-12-18T14:02:00Z", detail: null } });
+    const html = tab(limited, DEFAULT_PULL_FILTERS, null);
+    expect(html).toContain("GitHub&#x27;s search limit is used up until 14:02 UTC. Try again then.");
+    expect(html).not.toContain("Review on GitHub");
+    expect(html).not.toContain(">Details");
+  });
+
+  it("checks that can't be read: the rows, a quiet line with the link, and no Checks failing or Checks filter", () => {
+    const html = tab(
+      list({
+        items: [row(1500, { checks: { state: "none", total: 0, passed: 0, failed: 0, running: 0 } })],
+        checksUnavailable: {
+          message: "Checks aren't shown. Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+          url: "https://github.com/organizations/acme/settings/installations/9001",
+          detail: "FORBIDDEN at repository.list.nodes.0.commits.nodes.0.commit.statusCheckRollup: Resource not accessible by integration",
+        },
+      }),
+      DEFAULT_PULL_FILTERS,
+      { ...COUNTS, failing: null },
+    );
+    expect(html).toContain("Checks aren&#x27;t shown.");
+    expect(html).toContain("Review on GitHub");
+    expect(html).toContain("Pull request 1500");
+    expect(html).not.toContain("Checks failing");
+    expect(html).not.toMatch(/>Checks<svg/);
+    // The views and filters still work.
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Yours/);
   });
 });

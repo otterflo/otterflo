@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@otterflo/ui/components/collapsible";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import {
+  Alert02Icon,
   ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -27,6 +29,7 @@ import {
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
   HugeiconsIcon,
+  InformationCircleIcon,
   RadioButtonIcon,
   Search01Icon,
   SortingDownIcon,
@@ -38,9 +41,10 @@ import { isPlainClick } from "@/lib/markdown/app-links";
 import { useOpenItem } from "@/shell/use-open-item";
 import { useConnectGithub, useGithubComingBack } from "../accounts";
 import { isNotBuilt, isUnavailable } from "../api";
+import { ExternalMark } from "../github-bits";
 import { gitPreview } from "../git-preview";
 import type { RepoMount } from "../types";
-import { pullListQuery } from "./api";
+import { DEFAULT_PULL_FILTERS, pullListQuery, pullViewsQuery } from "./api";
 import {
   CHECKS_LABEL,
   checksLane,
@@ -57,14 +61,19 @@ import {
   viewLabel,
   VIEWS,
 } from "./format";
-import type { PullList, PullListChecks, PullListFilters, PullListSort, PullListState, PullListView, PullRow } from "./types";
+import type { PullList, PullListChecks, PullListFallback, PullListFilters, PullListNote, PullListSort, PullListState, PullListView, PullRow, PullViewCounts } from "./types";
 
 /*
  * The repo page's Pull requests tab (G12, contracts/github.md, "The repo page"): the filter bar,
  * the quick views with their counts, 25 rows a page in fixed lanes, and Previous and Next. One
- * request a page brings the rows, the Open and Closed counts and each view's count. The bars and
- * rows run the page's width; their insets sit 8px left of the header's text (12px for the views'
- * tinted chips), as G12 draws them.
+ * request a page brings the rows and the Open and Closed counts; the quick views' counts come in
+ * their own request. The bars and rows run the page's width; their insets sit 8px left of the
+ * header's text (12px for the views' tinted chips), as G12 draws them.
+ *
+ * When GitHub refuses the list, the tab is never empty: the open pull requests in the same rows
+ * (the lanes GitHub didn't give left empty) under a notice saying why, with GitHub's own words
+ * under Details; the filters and views wait meanwhile. When the rows' checks can't be read, a
+ * quiet line says so, and Checks failing and the Checks filter go.
  */
 
 /** The bars' and rows' inset: the page's (px-8, xl:px-14) less 8px. */
@@ -78,14 +87,25 @@ export function PullListTab({ mount, filters, onFilters }: { mount: RepoMount; f
   /** A change of filter starts again at the first page. */
   const change = (patch: Partial<PullListFilters>) => onFilters({ ...filters, cursor: null, ...patch });
   const data = list.data;
-  // Rows to page through: not while Needs your review waits for a GitHub account.
-  const paged = Boolean(data && data.items.length > 0 && !(filters.view === "review" && data.views.review === null));
+  const fallback = data?.fallback ?? null;
+  const checksOff = Boolean(data?.checksUnavailable);
+  // The quick views' counts: their own request, beside the rows; none while the list falls back.
+  const counts = useQuery({ ...pullViewsQuery(workspace.id, mount.id, filters), enabled: !fallback });
+  // Checks can't be read: Checks failing and the Checks filter go, so a picked one is let go.
+  useEffect(() => {
+    if (checksOff && (filters.view === "failing" || filters.checks)) onFilters({ ...filters, view: filters.view === "failing" ? "all" : filters.view, checks: null, cursor: null });
+  }, [checksOff]);
+  // While falling back, the bars show the open list they hold, and wait.
+  const shown = fallback ? DEFAULT_PULL_FILTERS : filters;
+  // Rows to page through: not while Needs your review waits for a GitHub account, nor the open list fallen back to.
+  const paged = Boolean(data && !fallback && data.items.length > 0 && !(filters.view === "review" && data.viewer.login === null));
   return (
     <section aria-label="Pull requests" className="flex flex-col">
-      <FilterBar mount={mount} filters={filters} data={data} onChange={change} />
-      <QuickViews filters={filters} data={data} onChange={change} />
+      <FilterBar mount={mount} filters={shown} data={data} disabled={Boolean(fallback)} checksOff={checksOff} onChange={change} />
+      <QuickViews filters={shown} data={data} counts={fallback ? undefined : counts.data} disabled={Boolean(fallback)} checksOff={checksOff} onChange={change} />
+      {fallback ? <FallbackNotice fallback={fallback} /> : data?.checksUnavailable ? <ChecksNote note={data.checksUnavailable} /> : null}
       {data ? (
-        <PullRows mount={mount} list={data} filters={filters} onChange={change} stale={list.isPlaceholderData} />
+        <PullRows mount={mount} list={data} filters={shown} onChange={change} stale={list.isPlaceholderData} />
       ) : list.isPending ? (
         <RowSkeletons />
       ) : (
@@ -117,11 +137,17 @@ function FilterBar({
   mount,
   filters,
   data,
+  disabled,
+  checksOff,
   onChange,
 }: {
   mount: RepoMount;
   filters: PullListFilters;
   data: PullList | undefined;
+  /** The list fell back: every control waits. */
+  disabled: boolean;
+  /** The rows' checks can't be read: no Checks filter. */
+  checksOff: boolean;
   onChange: (patch: Partial<PullListFilters>) => void;
 }) {
   return (
@@ -129,7 +155,7 @@ function FilterBar({
       <Tabs value={filters.state} onValueChange={(value) => onChange({ state: value as PullListState })}>
         <TabsList aria-label="Open or closed">
           {(["open", "closed"] as const).map((state) => (
-            <TabsTrigger key={state} value={state} className="gap-[5px] text-xs">
+            <TabsTrigger key={state} value={state} disabled={disabled} className="gap-[5px] text-xs">
               <HugeiconsIcon
                 icon={state === "open" ? GitPullRequestIcon : CheckmarkCircle02Icon}
                 strokeWidth={2}
@@ -142,26 +168,28 @@ function FilterBar({
           ))}
         </TabsList>
       </Tabs>
-      <AuthorMenu value={filters.author} rows={data?.items ?? []} onPick={(author) => onChange({ author })} />
+      <AuthorMenu value={filters.author} rows={data?.items ?? []} disabled={disabled} onPick={(author) => onChange({ author })} />
+      {checksOff ? null : (
+        <DropdownMenu>
+          <DropdownMenuTrigger disabled={disabled} render={<Button variant="ghost" className={cn("px-2 text-xs font-normal", filters.checks ? "text-foreground" : "text-muted-foreground")} />}>
+            {filters.checks ? `Checks: ${CHECKS_LABEL[filters.checks]}` : "Checks"}
+            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden className="size-3" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-44">
+            <DropdownMenuRadioGroup value={filters.checks ?? "any"} onValueChange={(value) => onChange({ checks: value === "any" ? null : (value as PullListChecks) })}>
+              <DropdownMenuRadioItem value="any">Any</DropdownMenuRadioItem>
+              {(["passing", "failing", "running"] as const).map((checks) => (
+                <DropdownMenuRadioItem key={checks} value={checks}>
+                  {CHECKS_LABEL[checks]}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <SearchBox key={mount.id} value={filters.q} disabled={disabled} onSearch={(q) => onChange({ q })} />
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" className={cn("px-2 text-xs font-normal", filters.checks ? "text-foreground" : "text-muted-foreground")} />}>
-          {filters.checks ? `Checks: ${CHECKS_LABEL[filters.checks]}` : "Checks"}
-          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden className="size-3" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-44">
-          <DropdownMenuRadioGroup value={filters.checks ?? "any"} onValueChange={(value) => onChange({ checks: value === "any" ? null : (value as PullListChecks) })}>
-            <DropdownMenuRadioItem value="any">Any</DropdownMenuRadioItem>
-            {(["passing", "failing", "running"] as const).map((checks) => (
-              <DropdownMenuRadioItem key={checks} value={checks}>
-                {CHECKS_LABEL[checks]}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <SearchBox key={mount.id} value={filters.q} onSearch={(q) => onChange({ q })} />
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" className="shrink-0 px-2 text-xs font-normal text-muted-foreground" />}>
+        <DropdownMenuTrigger disabled={disabled} render={<Button variant="ghost" className="shrink-0 px-2 text-xs font-normal text-muted-foreground" />}>
           <HugeiconsIcon icon={SortingDownIcon} strokeWidth={1.75} data-icon="inline-start" aria-hidden className="size-3.5" />
           {SORT_LABEL[filters.sort]}
           <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden className="size-3" />
@@ -181,7 +209,7 @@ function FilterBar({
 }
 
 /** The search box: the list reads again 300ms after the typing stops, or at once on Enter. */
-function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
+function SearchBox({ value, disabled, onSearch }: { value: string; disabled: boolean; onSearch: (q: string) => void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   useEffect(() => {
@@ -197,6 +225,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
       <InputGroupInput
         type="search"
         value={text}
+        disabled={disabled}
         maxLength={256}
         className="text-xs"
         placeholder="Search pull requests"
@@ -214,7 +243,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 /** Author: anyone, the authors of the rows in view, or a login typed in. */
-function AuthorMenu({ value, rows, onPick }: { value: string | null; rows: readonly PullRow[]; onPick: (author: string | null) => void }) {
+function AuthorMenu({ value, rows, disabled, onPick }: { value: string | null; rows: readonly PullRow[]; disabled: boolean; onPick: (author: string | null) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const authors = useMemo(() => {
@@ -233,7 +262,7 @@ function AuthorMenu({ value, rows, onPick }: { value: string | null; rows: reado
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" className={cn("px-2 text-xs font-normal", value ? "text-foreground" : "text-muted-foreground")} />}>
+      <PopoverTrigger disabled={disabled} render={<Button variant="ghost" className={cn("px-2 text-xs font-normal", value ? "text-foreground" : "text-muted-foreground")} />}>
         {value ? `Author: ${value}` : "Author"}
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden className="size-3" />
       </PopoverTrigger>
@@ -288,20 +317,38 @@ function MenuRow({ selected, onClick, children }: { selected: boolean; onClick: 
 
 // --- the quick views ----------------------------------------------------------------------------------
 
-function QuickViews({ filters, data, onChange }: { filters: PullListFilters; data: PullList | undefined; onChange: (patch: Partial<PullListFilters>) => void }) {
+function QuickViews({
+  filters,
+  data,
+  counts,
+  disabled,
+  checksOff,
+  onChange,
+}: {
+  filters: PullListFilters;
+  data: PullList | undefined;
+  /** The views' own counts, when they came. */
+  counts: PullViewCounts | undefined;
+  disabled: boolean;
+  checksOff: boolean;
+  onChange: (patch: Partial<PullListFilters>) => void;
+}) {
   return (
     <div role="group" aria-label="Quick views" className="flex h-10 items-center gap-1 overflow-x-auto border-y border-border px-5 xl:px-11">
       {VIEWS.map((view) => {
-        if (view === "agents" && data && data.views.agents === null) return null;
-        const count = data ? data.views[view] : undefined;
+        // From agents when the server can tell which App it acts as; Checks failing while the checks can be read.
+        if (view === "agents" && counts && counts.agents === null) return null;
+        if (view === "failing" && checksOff) return null;
+        const count = view === "all" ? (data ? (data.counts[filters.state] ?? data.total) : undefined) : counts?.[view];
         const selected = filters.view === view;
-        const noAccount = view === "review" && data && data.views.review === null;
+        const noAccount = view === "review" && data && data.viewer.login === null;
         return (
           <Button
             key={view}
             variant="ghost"
             size="sm"
             aria-pressed={selected}
+            disabled={disabled}
             onClick={() => onChange({ view })}
             className={cn(
               "h-[26px] shrink-0 gap-1.5 rounded-[6px] px-2 text-xs text-muted-foreground",
@@ -319,6 +366,74 @@ function QuickViews({ filters, data, onChange }: { filters: PullListFilters; dat
         );
       })}
     </div>
+  );
+}
+
+// --- why the list isn't what it should be ------------------------------------------------------------
+
+/** Where a notice's link goes: accepting the App's permissions, or the App's page on the account. */
+const LINK_LABEL: Partial<Record<PullListFallback["reason"], string>> = { permissions: "Review on GitHub", forbidden: "Open on GitHub" };
+
+/** The list fell back: why, in a line, where to fix it, and GitHub's own words under Details. */
+function FallbackNotice({ fallback }: { fallback: PullListFallback }) {
+  return (
+    <div role="status" className={cn("flex flex-col gap-1 border-b border-border bg-muted/50 py-2.5", INSET)}>
+      <Notice icon={Alert02Icon} iconClass="text-warning" message={fallback.message} url={fallback.url} linkLabel={LINK_LABEL[fallback.reason] ?? "Open on GitHub"} detail={fallback.detail} />
+    </div>
+  );
+}
+
+/** The rows' checks can't be read: one quiet line. */
+function ChecksNote({ note }: { note: PullListNote }) {
+  return (
+    <div role="status" className={cn("flex flex-col gap-1 py-2", INSET)}>
+      <Notice icon={InformationCircleIcon} iconClass="text-muted-foreground" message={note.message} url={note.url} linkLabel="Review on GitHub" detail={note.detail} quiet />
+    </div>
+  );
+}
+
+function Notice({
+  icon,
+  iconClass,
+  message,
+  url,
+  linkLabel,
+  detail,
+  quiet = false,
+}: {
+  icon: typeof Alert02Icon;
+  iconClass: string;
+  message: string;
+  url: string | null;
+  linkLabel: string;
+  detail: string | null;
+  quiet?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <p className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 leading-5", quiet ? "text-xs text-muted-foreground" : "text-sm text-foreground")}>
+        <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className={cn("size-3.5 shrink-0", iconClass)} />
+        <span className="min-w-0">{message}</span>
+        {url ? (
+          <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-link hover:underline">
+            {linkLabel}
+            <ExternalMark />
+          </a>
+        ) : null}
+        {detail ? (
+          <CollapsibleTrigger className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline">
+            Details
+            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className={cn("size-3 transition-transform", open && "rotate-180")} />
+          </CollapsibleTrigger>
+        ) : null}
+      </p>
+      {detail ? (
+        <CollapsibleContent>
+          <pre className="mt-1.5 max-h-40 overflow-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11px] leading-4 whitespace-pre-wrap text-muted-foreground">{detail}</pre>
+        </CollapsibleContent>
+      ) : null}
+    </Collapsible>
   );
 }
 
@@ -346,7 +461,7 @@ function PullRows({
   stale: boolean;
 }) {
   const { start } = useConnectGithub();
-  if (filters.view === "review" && list.views.review === null) {
+  if (filters.view === "review" && list.viewer.login === null && !list.fallback) {
     return (
       <div className={cn("flex flex-col items-start gap-3 py-8", INSET)}>
         <p className="text-sm text-muted-foreground">Connect GitHub to see the pull requests waiting for your review.</p>
@@ -452,10 +567,15 @@ export function PullRowContent({ row, now }: { row: PullRow; now?: Date }) {
           </>
         ) : null}
       </span>
-      <span className="flex w-8 shrink-0 items-center gap-1 text-[12px] leading-4 text-muted-foreground" aria-label={`${row.comments} comments`}>
-        <HugeiconsIcon icon={Comment01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-        <span className="tabular-nums">{row.comments}</span>
-      </span>
+      {row.comments === null ? (
+        // Not known (the open list fallen back to): the lane stays, empty.
+        <span className="w-8 shrink-0" />
+      ) : (
+        <span className="flex w-8 shrink-0 items-center gap-1 text-[12px] leading-4 text-muted-foreground" aria-label={`${row.comments} comments`}>
+          <HugeiconsIcon icon={Comment01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+          <span className="tabular-nums">{row.comments}</span>
+        </span>
+      )}
       <span className="flex w-[22px] shrink-0 justify-center">
         <Avatar className="size-[22px]" title={who}>
           {row.author?.avatarUrl && !row.openedFor ? <AvatarImage src={row.author.avatarUrl} alt="" /> : null}

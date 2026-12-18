@@ -1,6 +1,6 @@
 import { AppError, unavailable } from '../../common/lib/errors.js';
 import { ACTION_WORDS, type GithubAction, type GithubActor, type PersonActor } from './github-actor.js';
-import { type GithubLink, type GithubProvider, ProviderError } from './github-provider.js';
+import { type GithubLink, type GithubProvider, ProviderError, type ProviderErrorDetail } from './github-provider.js';
 import { githubMessage } from './github-rest.js';
 
 // Calls to GitHub as a person or as the App (contracts/github-accounts.md, "Calls as a person or
@@ -37,13 +37,38 @@ export interface GraphqlOperation {
   /** The exact text; Otterflo Cloud allows it by its SHA-256. */
   query: string;
   permissions: GithubRequest['permissions'];
+  /**
+   * Of `permissions`, those an installation may not have accepted yet: its token is minted without
+   * them, and GitHub answers the fields that need them with `FORBIDDEN` (`graphqlPartial`).
+   */
+  optional?: ReadonlyArray<keyof GithubRequest['permissions']>;
   /** markFileAsViewed and the viewer's own reads. */
   personOnly: boolean;
+}
+
+/** One of a GraphQL answer's `errors`, as GitHub writes them. */
+export interface GraphqlError {
+  type?: string;
+  message?: string;
+  /** Where in `data` it is: `["rows", "nodes", 0, "commits", "nodes", 0, "commit", "statusCheckRollup"]`. */
+  path?: Array<string | number>;
 }
 
 export interface GithubCalls {
   call<T>(link: GithubLink, actor: GithubActor, request: GithubRequest): Promise<GithubAnswer<T>>;
   graphql<T>(link: GithubLink, actor: GithubActor, repo: string, operation: GraphqlOperation, variables: Record<string, unknown>): Promise<T>;
+  /**
+   * As `graphql`, but GitHub's errors that `accept` takes come back beside the data (a field GitHub
+   * refused is null in it) instead of failing the call; any other error throws as `graphql` does.
+   */
+  graphqlPartial<T>(
+    link: GithubLink,
+    actor: GithubActor,
+    repo: string,
+    operation: GraphqlOperation,
+    variables: Record<string, unknown>,
+    accept: (error: GraphqlError) => boolean,
+  ): Promise<{ data: T; errors: GraphqlError[] }>;
 }
 
 // --- people's credentials ------------------------------------------------------------------------
@@ -116,6 +141,8 @@ export interface RawGithubRequest {
   path: string;
   body?: unknown;
   permissions: GithubRequest['permissions'];
+  /** Permissions asked with `permissions` while the installation has them (a GraphQL operation's `optional`). */
+  optional?: GithubRequest['permissions'];
   /** `owner/name`: an installation token is narrowed to it. */
   repo: string | null;
   etag?: string;
@@ -177,18 +204,37 @@ export abstract class ProviderCalls implements GithubCalls {
   }
 
   async graphql<T>(link: GithubLink, actor: GithubActor, repo: string, operation: GraphqlOperation, variables: Record<string, unknown>): Promise<T> {
+    return (await this.graphqlPartial<T>(link, actor, repo, operation, variables, () => false)).data;
+  }
+
+  async graphqlPartial<T>(
+    link: GithubLink,
+    actor: GithubActor,
+    repo: string,
+    operation: GraphqlOperation,
+    variables: Record<string, unknown>,
+    accept: (error: GraphqlError) => boolean,
+  ): Promise<{ data: T; errors: GraphqlError[] }> {
     if (operation.personOnly && actor.kind !== 'person') throw new Error(`${operation.name} is a person's own call: never as the App.`);
-    const raw: RawGithubRequest = { method: 'POST', path: '/graphql', body: { query: operation.query, variables }, permissions: operation.permissions, repo, graphql: operation.name };
-    const answer = answerOf<{ data?: T | null; errors?: Array<{ type?: string; message?: string }> }>(await this.send(link, actor, raw), actor, repo);
+    const { permissions, optional } = splitOptional(operation);
+    const raw: RawGithubRequest = {
+      method: 'POST',
+      path: '/graphql',
+      body: { query: operation.query, variables },
+      permissions,
+      ...(optional ? { optional } : {}),
+      repo,
+      graphql: operation.name,
+    };
+    const answer = answerOf<{ data?: T | null; errors?: GraphqlError[] }>(await this.send(link, actor, raw), actor, repo);
     const errors = Array.isArray(answer.body?.errors) ? answer.body.errors : [];
-    if (errors.length) {
-      // GitHub answers GraphQL's refusals with 200 and `errors`: as REST's statuses.
-      const type = errors[0]?.type ?? '';
-      const status = type === 'NOT_FOUND' ? 404 : type === 'FORBIDDEN' ? 403 : 422;
-      const message = `GitHub answered ${operation.name}: ${errors[0]?.message ?? type ?? 'an error'}`;
-      throw new ProviderError(status, message, actor.kind === 'person' && (status === 403 || status === 404) ? githubNoAccess(actor.login, repo) : null);
+    const refused = errors.find((error) => !accept(error));
+    if (refused || (errors.length && !answer.body?.data)) {
+      const error = graphqlRefusal(operation.name, refused ?? errors[0]!, errors);
+      if (actor.kind !== 'person' || (error.status !== 403 && error.status !== 404)) throw new ProviderError(error.status, error.message, null, { ...error.detail, ...rateDetail(answer.rate) });
+      throw new ProviderError(error.status, error.message, githubNoAccess(actor.login, repo), { ...error.detail, ...rateDetail(answer.rate) });
     }
-    return (answer.body?.data ?? null) as T;
+    return { data: (answer.body?.data ?? null) as T, errors };
   }
 
   private async send(link: GithubLink, actor: GithubActor, raw: RawGithubRequest): Promise<RawGithubAnswer> {
@@ -237,7 +283,44 @@ function answerOf<T>(answer: RawGithubAnswer, actor: GithubActor, repo: string |
     return { status: answer.status, body: body as T, etag: answer.headers.get('etag'), link: answer.headers.get('link'), rate: rateOf(answer.headers) };
   }
   const problem = actor.kind === 'person' ? personProblem(answer, actor, repo) : null;
-  throw new ProviderError(answer.status, githubMessage(answer.status, answer.text), problem);
+  throw new ProviderError(answer.status, githubMessage(answer.status, answer.text), problem, refusalDetail(answer.headers));
+}
+
+/**
+ * GitHub's GraphQL refusal (200 with `errors`) as REST's statuses: `NOT_FOUND` 404, `FORBIDDEN`
+ * 403, `RATE_LIMITED` 429, anything else 422. `first` names it; every error goes in its detail.
+ */
+export function graphqlRefusal(operation: string, first: GraphqlError, errors: readonly GraphqlError[]): ProviderError {
+  const type = first.type ?? '';
+  const status = type === 'NOT_FOUND' ? 404 : type === 'FORBIDDEN' ? 403 : type === 'RATE_LIMITED' ? 429 : 422;
+  const message = `GitHub answered ${operation}: ${first.message ?? (type || 'an error')}`;
+  return new ProviderError(status, message, null, { graphqlType: type, graphqlErrors: errors.slice(0, 20).map(({ type: kind, message: words, path }) => ({ type: kind, message: words, path })) });
+}
+
+/** What GitHub's headers say of a refusal: its wait and its rate limit. */
+function refusalDetail(headers: RawGithubAnswer['headers']): ProviderErrorDetail {
+  const retryAfter = Number(headers.get('retry-after'));
+  const remaining = headers.get('x-ratelimit-remaining');
+  const reset = headers.get('x-ratelimit-reset');
+  return {
+    ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterSeconds: retryAfter } : {}),
+    ...(remaining !== null ? { rateRemaining: remaining } : {}),
+    ...(reset !== null && /^\d+$/.test(reset) ? { resetAt: Number(reset) * 1000 } : {}),
+  };
+}
+
+const rateDetail = (rate: GithubAnswer<unknown>['rate']): ProviderErrorDetail => (rate ? { rateRemaining: String(rate.remaining), resetAt: Date.parse(rate.resetAt) } : {});
+
+/** An operation's permissions without its optional ones, and those apart (null without any). */
+function splitOptional(operation: GraphqlOperation): { permissions: GithubRequest['permissions']; optional: GithubRequest['permissions'] | null } {
+  if (!operation.optional?.length) return { permissions: operation.permissions, optional: null };
+  const permissions: GithubRequest['permissions'] = {};
+  const optional: GithubRequest['permissions'] = {};
+  for (const [name, access] of Object.entries(operation.permissions) as Array<[keyof GithubRequest['permissions'], 'read' | 'write']>) {
+    if (operation.optional.includes(name)) optional[name] = access;
+    else permissions[name] = access;
+  }
+  return { permissions, optional };
 }
 
 function rateOf(headers: RawGithubAnswer['headers']): GithubAnswer<unknown>['rate'] {

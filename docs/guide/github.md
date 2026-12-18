@@ -27,6 +27,8 @@ Open a repo folder and its page has tabs, as on GitHub:
   - **Checks failing**: those whose checks failed.
 
   Each row shows the branch, who it's for ("Otterflo for Alex Morgan") or who opened it, its checks, its review (Approved, Changes requested, Review needed or Draft) and its comments.
+
+  When GitHub won't give the list, the tab says why in a line above the rows: Otterflo's GitHub App needs new permissions on the account (an owner accepts them on GitHub; **Review on GitHub** opens the page), GitHub's limit is used up until a time, or GitHub refused the App. **Details** shows GitHub's own words. The rows are then the open pull requests, without their checks, review or comments, and the filters wait until the list is back. When the App can't read checks on the account yet, the rows come without them, a quiet line says so, and **Checks failing** and the **Checks** filter step aside.
 - **Branches**: the branches tasks and chats made, whether each is pushed, and its pull request. Pick one to see its code.
 
 The tab is part of the page's address, so a link opens it and Back returns to the tab before.
