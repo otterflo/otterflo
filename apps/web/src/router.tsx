@@ -341,6 +341,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/github",
         component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
       }),
+      // The repo page's tabs and its pull request list (G9, G12), light and dark (features/github/repo-page-dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/github-repo-page",
+        component: lazyRouteComponent(() => import("@/features/github/repo-page-dev-gallery"), "GithubRepoPageGallery"),
+      }),
       // The pull request page in every state: G3, G4 and their side frames (features/github/pull/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,

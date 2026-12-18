@@ -5,6 +5,7 @@
 // Repos are named by `owner` and `name`, or by node ids of that repo. Framework-free.
 import { createHash } from 'node:crypto';
 import type { GraphqlOperation } from '../../github/lib/github-calls.js';
+import { REPO_PULL_REQUESTS } from './pull-list-operation.js';
 
 const PERSON = `login avatarUrl ... on User { name databaseId } ... on Bot { databaseId }`;
 
@@ -269,6 +270,8 @@ export const GRAPHQL_OPERATIONS: readonly GraphqlOperation[] = [
   ENABLE_AUTO_MERGE,
   DISABLE_AUTO_MERGE,
   UPDATE_PULL_REQUEST_BRANCH,
+  // The repo page's list (contracts/github.md, "The repo page"): ./pull-list-operation.ts.
+  REPO_PULL_REQUESTS,
 ];
 
 /** The SHA-256 of an operation's exact text, as Otterflo Cloud allows it. */

@@ -220,9 +220,15 @@ export function madeByText(by: MadeBy | null | undefined): string {
   return by.agent ? `${by.agent.name} for ${first}` : by.name;
 }
 
-/** `ENG-12` from `otterflo/ENG-12-csv-export`, for a branch a task made. */
+/** `ENG-12` from `otterflo/ENG-12-csv-export`, for a branch a task made; null for a chat's. */
 export function taskIdFromBranch(branch: string): string | null {
+  if (chatBranchName(branch)) return null;
   return /^otterflo\/([A-Za-z][A-Za-z0-9]*-\d+)(?:-|$)/.exec(branch)?.[1] ?? null;
+}
+
+/** Whether a branch is a chat's: `otterflo/chat-4f0e2a77-tidy-the-styles` (contracts/github.md, "Chats"). */
+export function chatBranchName(branch: string): boolean {
+  return /^otterflo\/chat-[0-9a-f]{8}(?:-[a-z0-9-]*)?$/.test(branch);
 }
 
 const MINUTE = 60_000;

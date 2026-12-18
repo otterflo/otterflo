@@ -13,6 +13,7 @@ import type {
   RepoPullDto,
   RepoPullRequestDto,
   RepoTreeDto,
+  ChatRefDto,
   TaskRefDto,
 } from '../dto/repo-reads.dto.js';
 import { taskIdFromBranch } from '../lib/branch-names.js';
@@ -50,10 +51,13 @@ interface Ctx {
   link: GithubLink;
 }
 
-/** A task's branch row, with who started it and the agent of its newest run. */
+/** A task's or a chat's branch row, with who started it and the agent of its newest run. */
 interface TaskRow {
   branch: string;
-  taskId: string;
+  /** Null for a chat's. */
+  taskId: string | null;
+  /** A chat's branch: the chat, and its owner (who alone sees its title here). */
+  chat: { id: string; title: string | null; ownerId: string | null } | null;
   title: string | null;
   starter: string | null;
   agent: { id: string; name: string } | null;
@@ -128,7 +132,7 @@ export class RepoReadsService {
       });
     }
     const named = new Set(listed.map((branch) => branch.name));
-    const titles = await this.taskTitles(mount, [...rows.map((row) => row.taskId), ...listed.flatMap((branch) => taskIdFromBranch(branch.name) ?? [])]);
+    const titles = await this.taskTitles(mount, [...rows.flatMap((row) => row.taskId ?? []), ...listed.flatMap((branch) => taskIdFromBranch(branch.name) ?? [])]);
 
     const out: Array<RepoBranchDto & { order: number; at: number }> = [];
     for (const branch of listed) {
@@ -146,13 +150,14 @@ export class RepoReadsService {
         waitingPush: waiting.has(branch.name),
         waitingCommits: waiting.get(branch.name) ?? null,
         task,
+        chat: this.chatOf(row, actor),
         by: row ? this.madeBy(row) : pull?.author ? { name: pull.author, agent: null } : branch.author ? { name: branch.author, agent: null } : null,
         pullRequest: pull ? this.pullRequestOf(pull) : (row?.pr ?? null),
-        order: isDefault ? 0 : task ? 1 : 2,
+        order: isDefault ? 0 : task || row?.chat ? 1 : 2,
         at: branch.date ? Date.parse(branch.date) : (row?.createdAt.getTime() ?? 0),
       });
     }
-    // A task's branch that isn't on GitHub yet: its first push may be waiting for a person.
+    // A task's or a chat's branch that isn't on GitHub yet: its first push may be waiting for a person.
     for (const row of rows) {
       if (named.has(row.branch)) continue;
       out.push({
@@ -164,7 +169,8 @@ export class RepoReadsService {
         updatedAt: null,
         waitingPush: waiting.has(row.branch),
         waitingCommits: waiting.get(row.branch) ?? null,
-        task: { id: row.taskId, title: row.title ?? titles.get(row.taskId.toUpperCase()) ?? '' },
+        task: row.taskId ? { id: row.taskId, title: row.title ?? titles.get(row.taskId.toUpperCase()) ?? '' } : null,
+        chat: this.chatOf(row, actor),
         by: this.madeBy(row),
         pullRequest: row.pr,
         order: 1,
@@ -538,11 +544,17 @@ export class RepoReadsService {
 
   // --- what Otterflo knows about the branches ------------------------------------------------
 
-  /** The mount's task branches, with their starters, newest runs' agents and linked pull requests. */
+  /**
+   * The mount's task and chat branches, with their starters (a chat's: its owner), newest runs'
+   * agents and linked pull requests. A deleted chat's branch is left out.
+   */
   private async taskRows(mount: RepoMountDto): Promise<TaskRow[]> {
     const rows: Array<{
       branch: string;
-      task_id: string;
+      task_id: string | null;
+      chat_id: string | null;
+      chat_title: string | null;
+      chat_owner: string | null;
       created_at: Date;
       starter_name: string | null;
       starter_email: string | null;
@@ -555,22 +567,25 @@ export class RepoReadsService {
       head_sha: string | null;
       merged_at: Date | null;
     }> = await this.dataSource.query(
-      `SELECT b."branch", b."task_id", b."created_at", u."name" AS "starter_name", u."email" AS "starter_email", r."agent",
+      `SELECT b."branch", b."task_id", b."chat_id", c."title" AS "chat_title", c."created_by" AS "chat_owner", b."created_at",
+              u."name" AS "starter_name", u."email" AS "starter_email", r."agent",
               b."pr_number", b."pr_url", b."pr_title", b."pr_state", b."pr_draft", b."head_sha", b."merged_at"
        FROM "github_task_branches" b
-       LEFT JOIN "users" u ON u."id" = b."started_by"
+       LEFT JOIN "chats" c ON c."id" = b."chat_id" AND c."deleted_at" IS NULL
+       LEFT JOIN "users" u ON u."id" = COALESCE(b."started_by", c."created_by")
        LEFT JOIN "runs" r ON r."id" = b."last_run_id"
-       WHERE b."mount_id" = $1 AND b."task_id" IS NOT NULL`,
+       WHERE b."mount_id" = $1 AND (b."task_id" IS NOT NULL OR c."id" IS NOT NULL)`,
       [mount.id],
     );
     const titles = await this.taskTitles(
       mount,
-      rows.map((row) => row.task_id),
+      rows.flatMap((row) => row.task_id ?? []),
     );
     return rows.map((row) => ({
       branch: row.branch,
       taskId: row.task_id,
-      title: titles.get(row.task_id.toUpperCase()) ?? null,
+      chat: row.chat_id ? { id: row.chat_id, title: row.chat_title, ownerId: row.chat_owner } : null,
+      title: row.task_id ? (titles.get(row.task_id.toUpperCase()) ?? null) : null,
       starter: row.starter_name?.trim() || row.starter_email || null,
       agent: row.agent?.name ? { id: row.agent.id ?? row.agent.name, name: row.agent.name } : null,
       createdAt: new Date(row.created_at),
@@ -613,10 +628,17 @@ export class RepoReadsService {
   }
 
   private taskOf(row: TaskRow | undefined, branch: string, titles: Map<string, string>): TaskRefDto | null {
-    if (row) return { id: row.taskId, title: row.title ?? titles.get(row.taskId.toUpperCase()) ?? '' };
+    if (row?.chat) return null;
+    if (row?.taskId) return { id: row.taskId, title: row.title ?? titles.get(row.taskId.toUpperCase()) ?? '' };
     const id = taskIdFromBranch(branch);
     const title = id ? titles.get(id) : undefined;
     return id && title !== undefined ? { id, title } : null;
+  }
+
+  /** A chat's branch row: the chat, its title for its owner alone (chats are their own unless shared). */
+  private chatOf(row: TaskRow | undefined, actor: Actor): ChatRefDto | null {
+    if (!row?.chat) return null;
+    return { id: row.chat.id, title: row.chat.ownerId && row.chat.ownerId === actor.userId ? (row.chat.title ?? 'New chat') : null };
   }
 
   private madeBy(row: TaskRow): MadeByDto | null {

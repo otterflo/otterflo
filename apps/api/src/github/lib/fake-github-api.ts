@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { CheckInfo } from './github-provider.js';
 import type { GithubActor } from './github-actor.js';
 import type { GithubRequest } from './github-calls.js';
+import { type FakeSearchState, repoPullRequests } from './fake-github-search.js';
 
 // The fake GitHub's route table for the pull request page (contracts/pull-request-review.md,
 // "GitHub calls"): what `fake`'s GithubCalls answers, each write recorded with `by: "app"` or the
@@ -595,6 +596,9 @@ function graphql(fake: FakeGithubState, pulls: FakePullsState, operation: string
       pulls.behind.set(key, 0);
       return data({ updatePullRequestBranch: { pullRequest: { id: pullNodeId(pull), headRefOid: moved.sha } } });
     }
+    // The repo page's list (contracts/github.md, "The repo page"): lib/fake-github-search.ts.
+    case 'RepoPullRequests':
+      return repoPullRequests(searchState(fake, pulls), variables);
     default:
       return graphqlError(`Unknown operation ${operation}`, 'UNPROCESSABLE');
   }
@@ -705,6 +709,27 @@ function checkNode(check: CheckInfo, required: boolean) {
 }
 
 // --- the fake's model ------------------------------------------------------------------------------
+
+/** What the repo page's search reads of the fake: each pull request at its head, its checks, reviews, requests and comments. */
+function searchState(fake: FakeGithubState, pulls: FakePullsState): FakeSearchState {
+  const pullOf = (repo: string, number: number) => fake.pulls.find((one) => one.repo === repo && one.number === number);
+  return {
+    pulls: fake.pulls.map((pull) => ({ ...pull, headSha: headOf(fake, pull) })),
+    checks: (repo, sha) => repoOf(fake, repo)?.checks.get(sha) ?? [],
+    reviews: (repo, number) => {
+      const pull = pullOf(repo, number);
+      return pull ? latestReviews(pulls, pull).flatMap((review) => (review.state === 'APPROVED' || review.state === 'CHANGES_REQUESTED' ? [{ author: review.author, state: review.state }] : [])) : [];
+    },
+    requested: (repo, number) => [...(pulls.requested.get(`${repo}#${number}`) ?? [])],
+    reviewDecision: (repo, number) => {
+      const pull = pullOf(repo, number);
+      return pull ? (reviewDecisionOf(pulls, pull) as ReturnType<FakeSearchState['reviewDecision']>) : null;
+    },
+    comments: (repo, number) =>
+      pulls.issueComments.filter((one) => one.repo === repo && one.number === number).length +
+      pulls.threads.filter((one) => one.repo === repo && one.number === number).reduce((sum, thread) => sum + thread.comments.length, 0),
+  };
+}
 
 function repoOf(fake: FakeGithubState, repo: string) {
   return fake.repos.get(repo.toLowerCase()) ?? null;
