@@ -148,8 +148,8 @@
 
   /* One font: Inter for every word in the app (docs/design.md, "Type"). The word "Otterflo" is the outlined lockup. */
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
-  /* Only where characters must line up (code blocks, editors, the terminal): the system's own monospace, never a shipped font. */
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  /* Only where characters must line up (code blocks, editors, the terminal): the fonts VS Code uses, each system's own (docs/design.md, "Type"). */
+  --font-mono: Menlo, Monaco, Consolas, "Droid Sans Mono", "Courier New", monospace;
 
   --radius: 0.625rem;
 
@@ -402,6 +402,8 @@
   samp {
     -webkit-font-smoothing: auto;
     -moz-osx-font-smoothing: auto;
+    /* Code shows exactly what was typed: no ligatures joining => or !== into one glyph. */
+    font-variant-ligatures: none;
   }
   /*
    * No focus rings or glows anywhere (docs/design.md): the browser never draws one. Keyboard

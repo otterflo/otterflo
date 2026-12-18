@@ -11,6 +11,9 @@ import { closeTerminal, readTerminal, resizeTerminal, typeInto, wantsCode } from
 import type { TerminalEvent } from "./types";
 import { endedLine } from "./words";
 
+/** The code font (docs/design.md, "Type"): VS Code's, each system's own. */
+const CODE_FONT = 'Menlo, Monaco, Consolas, "Droid Sans Mono", "Courier New", monospace';
+
 /*
  * Sign in to Claude (contracts/agent-runs.md, "Signing in"): Claude Code's own `claude auth login`
  * in the person's cloud machine, relayed as a terminal. Its link opens claude.ai in a new tab; the
@@ -56,8 +59,8 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
     const terminal = new Terminal({
       cols: 100,
       rows: 30,
-      // The system's own monospace, like --font-mono (docs/design.md, "Type").
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
+      // The code font, like --font-mono (docs/design.md, "Type").
+      fontFamily: CODE_FONT,
       fontSize: 13,
       cursorBlink: true,
       convertEol: false,
