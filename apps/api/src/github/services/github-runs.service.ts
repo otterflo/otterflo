@@ -8,7 +8,9 @@ import { isUuid } from '../../common/lib/ids.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { RunContextParts } from '../../runs/services/run-context-parts.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
+import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
+import { RedisService } from '../../redis/services/redis.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { LeaseContext } from '../../runners/services/runners.service.js';
 import type { HelperScope } from '../../swarms/lib/swarm-types.js';
@@ -21,6 +23,7 @@ import { type BranchConversation, CHAT_ID_CHARS, chatBranch, conversationBranchP
 import { GITHUB_PROVIDER, type GithubProvider, ProviderError } from '../lib/github-provider.js';
 import { gitProxyToken } from '../lib/github-tokens.js';
 import { CHAT_REPOS, GITHUB_AGENT, type RunRepo } from '../lib/github-types.js';
+import { type RepoSkip, repoSkipNotice, repoSkipNote } from '../lib/repo-skips.js';
 import { type CombinedHelper, combinedLines, pushScopeRefusal, repoWritePaths } from '../lib/helper-repos.js';
 import type { MountEntry } from '../lib/mount-entries.js';
 import { providerProblem } from '../lib/provider-errors.js';
@@ -31,15 +34,20 @@ import { RepoMirrorClient } from './repo-mirror.client.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { gitProxyUrl } from '../lib/git-proxy-url.js';
 
-/** The built-in agent works through MCP only: it never gets a checkout. */
-const BUILT_IN_HARNESS = 'otterflo';
-
 /** The repos a run gets, and, for a chat, those it can read but didn't get. */
 interface RunMounts {
   mounts: MountEntry[];
   others: MountEntry[];
   mac: boolean;
+  /**
+   * Repos it would have had but doesn't, and why (contracts/github.md, "When a run gets no repos"):
+   * a server's setting or the workspace's link, never a person's choice. Null when nothing was left out.
+   */
+  skipped: RepoSkip | null;
 }
+
+/** A run's notice about the repos it didn't get is sent once (`run.notice`), at its first context. */
+const noticeKey = (runId: string) => `otterflo:github:repos-notice:${runId}`;
 
 /**
  * A helper run's part in its lead's repo work (contracts/github.md, "Agents a run starts"): its
@@ -83,6 +91,8 @@ export class GithubRunsService implements OnModuleInit {
     private readonly watch: GithubWatchService,
     private readonly swarms: SwarmsService,
     private readonly repoResults: HelperRepoResults,
+    private readonly streams: RunStreamsService,
+    private readonly redis: RedisService,
   ) {}
 
   onModuleInit(): void {
@@ -105,17 +115,23 @@ export class GithubRunsService implements OnModuleInit {
    * (`branchMade: false`), and `branch` is the name the runner (or the Mac app) gives it the first
    * time the agent changes the repo, then reports (`branchMade`). A run on its person's Mac gets
    * them with no proxy address or token: the app pushes with the person's own git ("On a Mac").
-   * None for the built-in agent or a workspace without a connected link. A server's run reaches the
-   * deployment's own git proxy at its public address (contracts/run-locations.md, "Repos on a
-   * server"); without one, a run with repos is refused there.
+   * Every agent gets them, the built-in agent too, which works in a sandbox like a coding agent's
+   * (contracts/builtin-agent.md). A server's run reaches the deployment's own git proxy at its
+   * public address (contracts/run-locations.md, "Repos on a server"). Repos it would have had but
+   * can't (a server's settings, the workspace's link, a repo taken from the App) are left out, and
+   * the run says why (`run.notice`, "When a run gets no repos"), once.
    */
   async reposFor(run: Run, options: { remote: boolean }): Promise<RunRepo[]> {
     const target = await this.mountsFor(run, options);
-    if (!target?.mounts.length) return [];
+    if (!target) return [];
     const proxy = target.mac ? null : options.remote ? this.env.GIT_PROXY_PUBLIC_URL : this.env.GIT_PROXY_URL;
-    if (!target.mac && !proxy) {
-      throw invalid(`${(await this.runnerName(run)) ?? 'This server'} can't check repos out: this Otterflo server's git proxy has no public address.`);
+    if (target.mounts.length && !target.mac && !proxy) {
+      // A server's runner can't reach this server's git proxy: the run goes on without its repos, and says why.
+      await this.tellSkipped(run, { reason: 'git_proxy_no_public_address', repos: target.mounts.map((mount) => mount.repo), runner: await this.runnerName(run) });
+      return [];
     }
+    if (target.skipped) await this.tellSkipped(run, target.skipped);
+    if (!target.mounts.length) return [];
     const [title, person, made, helper] = await Promise.all([this.conversationTitle(run), this.personName(run.startedBy), this.conversationRows(run), this.helperWork(run)]);
     const named = this.branchName(run, title);
     // A helper that combines on its lead's branch starts from it once it is on GitHub (contracts/github.md, "Agents a run starts").
@@ -140,25 +156,50 @@ export class GithubRunsService implements OnModuleInit {
     });
   }
 
-  /** A chat run's repos it didn't get, by path, for its instruction: "Ask for <path> to work in it." */
+  /**
+   * Lines for the run's instruction: why repos it would have had aren't checked out ("When a run
+   * gets no repos"), and a chat run's repos it didn't get, by path: "Ask for <path> to work in it."
+   */
   async notesFor(run: Run, options: { remote: boolean }): Promise<string[]> {
-    if (run.kind !== 'chat') return [];
     const target = await this.mountsFor(run, options).catch(() => null);
-    if (!target?.others.length) return [];
-    return [
-      [
-        `More GitHub repos ${run.agent.name} can work in for this chat, not checked out in this run (a chat run gets ${CHAT_REPOS} at most). If the work needs one, tell the person what to ask for:`,
-        ...target.others.map((mount) => `- ${mount.path} (${mount.repo}): "Ask for ${mount.path} to work in it."`),
-      ].join('\n'),
-    ];
+    if (!target) return [];
+    const notes: string[] = [];
+    const proxy = target.mac ? 'mac' : options.remote ? this.env.GIT_PROXY_PUBLIC_URL : this.env.GIT_PROXY_URL;
+    const skipped: RepoSkip | null =
+      target.mounts.length && !proxy
+        ? { reason: 'git_proxy_no_public_address', repos: target.mounts.map((mount) => mount.repo), runner: await this.runnerName(run) }
+        : target.skipped;
+    if (skipped) notes.push(repoSkipNote(skipped));
+    if (run.kind === 'chat' && target.others.length && proxy) {
+      notes.push(
+        [
+          `More GitHub repos ${run.agent.name} can work in for this chat, not checked out in this run (a chat run gets ${CHAT_REPOS} at most). If the work needs one, tell the person what to ask for:`,
+          ...target.others.map((mount) => `- ${mount.path} (${mount.repo}): "Ask for ${mount.path} to work in it."`),
+        ].join('\n'),
+      );
+    }
+    return notes;
+  }
+
+  /** The run's notice about the repos it didn't get (`run.notice`, "When a run gets no repos"), sent once per run. Never throws. */
+  private async tellSkipped(run: Run, skipped: RepoSkip): Promise<void> {
+    try {
+      const fresh = await this.redis.client.set(noticeKey(run.id), '1', 'EX', 7 * 24 * 3600, 'NX');
+      if (!fresh) return;
+      await this.streams.appendEvent(run.id, 'run.notice', { ...repoSkipNotice(skipped) });
+    } catch (error) {
+      this.logger.warn(`Run ${run.id}: its notice about repos wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**
-   * The mounts a run gets (and a chat run's others), or null for a run that gets no repos. The one
-   * rule for its context, its git proxy's upstream, the branches it makes and the pushes it reports.
+   * The mounts a run gets (and a chat run's others), or null for a run that never gets repos (not
+   * a task's or a chat's, or a helper on a Mac). The one rule for its context, its git proxy's
+   * upstream, the branches it makes and the pushes it reports. A run whose folder (a task's) or
+   * person (a chat's) has repos that it can't get for a reason of the server's or the workspace's
+   * gets them left out, with `skipped` saying why ("When a run gets no repos").
    */
   private async mountsFor(run: Run, options: { remote: boolean }): Promise<RunMounts | null> {
-    if (run.agent.harness === BUILT_IN_HARNESS) return null;
     if (run.kind === 'task' ? !run.taskId : run.kind !== 'chat' || !run.chatId) return null;
     const mac = options.remote && (await this.onMac(run));
     // A helper on its person's Mac gets no repos (contracts/agent-swarms.md, "Where helpers run"):
@@ -166,19 +207,31 @@ export class GithubRunsService implements OnModuleInit {
     // server it gets them: its pushes go through the deployment's git proxy, which holds them
     // (contracts/github.md, "Agents a run starts").
     if (mac && run.swarmId) return null;
-    if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return null;
-    if (!(await this.provider.isConfigured())) return null;
-    const installation = await this.installations.forWorkspace(run.workspaceId);
-    if (!installation || installation.suspendedAt) return null;
-    const linked = (mount: MountEntry) => mount.installationId === installation.installationId;
+    // The repos it would have: a task's folder's, or a chat's person's.
+    let wanted: MountEntry[];
     if (run.kind === 'task') {
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId!);
       if (!folder) return null;
-      return { mounts: (await this.mounts.inFolder(run.workspaceId, folder.rootId, folder.path)).filter(linked), others: [], mac };
+      wanted = await this.mounts.inFolder(run.workspaceId, folder.rootId, folder.path);
+    } else {
+      wanted = await this.chatOrder(run, await this.readableMounts(run.workspaceId, run.startedBy));
     }
-    const readable = (await this.readableMounts(run.workspaceId, run.startedBy)).filter(linked);
-    const ordered = await this.chatOrder(run, readable);
-    return { mounts: ordered.slice(0, CHAT_REPOS), others: ordered.slice(CHAT_REPOS), mac };
+    if (!wanted.length) return null;
+    const none = (skipped: RepoSkip): RunMounts => ({ mounts: [], others: [], mac, skipped });
+    const repos = (list: readonly MountEntry[]) => list.map((mount) => mount.repo);
+    if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return none({ reason: 'no_service_token', repos: repos(wanted) });
+    if (!(await this.provider.isConfigured())) return none({ reason: 'github_not_set_up', repos: repos(wanted) });
+    const installation = await this.installations.forWorkspace(run.workspaceId);
+    if (!installation) return none({ reason: 'github_not_connected', repos: repos(wanted) });
+    if (installation.suspendedAt) return none({ reason: 'github_suspended', repos: repos(wanted), account: installation.accountLogin });
+    const linked = wanted.filter((mount) => mount.installationId === installation.installationId);
+    // Mounts of another installation (one from before the workspace installed the App again) count as not connected.
+    if (!linked.length) return none({ reason: 'github_not_connected', repos: repos(wanted) });
+    const usable = linked.filter((mount) => !mount.removedFromApp);
+    const removed = linked.filter((mount) => mount.removedFromApp);
+    const skipped: RepoSkip | null = removed.length ? { reason: 'repos_removed', repos: repos(removed), partial: usable.length > 0 } : null;
+    if (run.kind === 'task') return { mounts: usable, others: [], mac, skipped };
+    return { mounts: usable.slice(0, CHAT_REPOS), others: usable.slice(CHAT_REPOS), mac, skipped };
   }
 
   /** Every mount whose folder the person can read, by path. */
@@ -274,6 +327,9 @@ export class GithubRunsService implements OnModuleInit {
     // The run's repos as the proxy took them: a helper's, with the `writePaths` checked below.
     const remote = await this.remoteRun(runId, { scopes: true });
     const run = (await this.runs.findOneBy({ id: remote.runId }))!;
+    // A run someone stopped pushes what it left at its end, but nobody is asked any more: a card
+    // would wait for nobody (contracts/github.md, "Checkouts"). Refused at once, as Otterflo's own.
+    if (run.status === 'stopped') return { decision: 'deny', message: 'the run stopped before anyone answered', expired: false, refused: 'stopped' };
     // A helper's push outside its repo scope never reaches its person (contracts/github.md, "Agents a run starts"):
     // checked against the files the proxy saw in the push's own commits, and refused without them.
     // An automatic refusal, not a person's answer: `refused` tells the proxy to word it so.

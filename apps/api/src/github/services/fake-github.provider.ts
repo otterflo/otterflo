@@ -17,6 +17,7 @@ import {
   type GithubProvider,
   type GithubReads,
   type GitUpstream,
+  type JobLog,
   type LinkInfo,
   type MergeResult,
   ProviderError,
@@ -117,6 +118,8 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   readonly mergeMethods = new Map<string, FakeMergeMethod[]>();
   /** A pull request's size (`<repo>#<number>`), as tests set it. */
   readonly sizes = new Map<string, { additions: number; deletions: number; changedFiles: number }>();
+  /** GitHub Actions jobs' logs (`<repo>#<job id>`), as tests set them; others answer null. */
+  readonly jobLogs = new Map<string, string>();
   /** The next call fails with this, once. */
   failNext: ProviderError | null = null;
   private tokens = 0;
@@ -230,6 +233,11 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   setChecks(repo: string, ref: string, checks: CheckInfo[]): void {
     const found = this.repoOf(repo);
     found.checks.set(found.branches.get(ref)?.sha ?? ref, checks);
+  }
+
+  /** A GitHub Actions job's log (its check run's `jobId`). */
+  setJobLog(repo: string, jobId: string, text: string): void {
+    this.jobLogs.set(`${this.repoOf(repo).repo}#${jobId}`, text);
   }
 
   /** Installations, repos, branches, pull requests and checks from a seed (GITHUB_FAKE_SEED's shape). */
@@ -363,6 +371,16 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
     this.failing();
     const found = this.visible(link, repo);
     return found.checks.get(ref) ?? found.checks.get(found.branches.get(ref)?.sha ?? '') ?? [];
+  }
+
+  /** A job's log as set, its last 64 KiB, as the providers read it. */
+  async jobLog(link: GithubLink, repo: string, jobId: string): Promise<JobLog | null> {
+    const found = this.read('jobLog', link, repo);
+    const text = this.jobLogs.get(`${found.repo}#${jobId}`);
+    if (text === undefined) return null;
+    const bytes = Buffer.from(text);
+    const max = 64 * 1024;
+    return { text: bytes.subarray(Math.max(0, bytes.length - max)).toString('utf8'), truncated: bytes.length > max };
   }
 
   async comment(link: GithubLink, repo: string, number: number, body: string, actingFor: ActingFor): Promise<void> {

@@ -152,13 +152,16 @@ export class TaskRunsService implements OnModuleInit {
       );
     }
     // "Fix the failing check": the pull request must be the task's, and the check must have failed.
-    const claimed = input.fixesCheck ? await this.checkFixes.verify({ workspaceId: target.workspaceId, taskId: task.id }, input.fixesCheck) : null;
+    const verified = input.fixesCheck ? await this.checkFixes.verify({ workspaceId: target.workspaceId, taskId: task.id }, input.fixesCheck) : null;
+    // The failing job's log goes in the instruction only; the run keeps the claim (contracts/github.md, "Logs of failing checks").
+    const { logs, ...claimedFix } = verified ?? { logs: undefined };
+    const claimed = verified ? (claimedFix as RunFixesCheck) : null;
     const fix = options.checkedFix ?? claimed;
     const prepared = await this.runs.prepare({
       workspaceId: target.workspaceId,
       kind: 'task',
       startedBy: actor,
-      instruction: [taskInstruction(task, target.folder), options.extraInstruction, claimed ? checkFixInstruction(claimed) : null].filter(Boolean).join('\n\n'),
+      instruction: [taskInstruction(task, target.folder), options.extraInstruction, claimed ? checkFixInstruction(claimed, logs) : null].filter(Boolean).join('\n\n'),
       fixesCheck: fix,
       agent: agent.id,
       model: input.model ?? null,

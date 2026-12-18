@@ -6,7 +6,7 @@ import { AppError } from '../../common/lib/errors.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
 import { Run } from '../../runs/entities/run.entity.js';
-import type { RunFixesCheck } from '../../runs/lib/check-fix.js';
+import type { CheckLog, RunFixesCheck } from '../../runs/lib/check-fix.js';
 import { type RunWhere, whereOf } from '../../runs/lib/run-types.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunsService } from '../../runs/services/runs.service.js';
@@ -15,6 +15,8 @@ import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { GITHUB_AGENT, WATCH_LIMITS, type WatchEvent, type WatchStop } from '../lib/github-types.js';
 import { failedCheckOf, macAwayNote, wakeInstruction, withEvents } from '../lib/watch.js';
 import { GithubBranchesService } from './github-branches.service.js';
+import { GithubCheckLogsService } from './github-check-logs.service.js';
+import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 
 /** A run of the conversation that is still going: a lead waiting for the agents it started too. */
 const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_helpers'];
@@ -43,6 +45,8 @@ export class GithubWatchService implements OnModuleInit {
     private readonly runsService: RunsService,
     private readonly taskRuns: TaskRunsService,
     private readonly conversationBranches: GithubBranchesService,
+    private readonly installations: GithubInstallationsService,
+    private readonly checkLogs: GithubCheckLogsService,
   ) {}
 
   onModuleInit(): void {
@@ -128,7 +132,10 @@ export class GithubWatchService implements OnModuleInit {
       await this.stop(row.id, 'no_progress');
       return { stopped: 'no_progress' };
     }
-    const mount: Array<{ repo: string; team_id: string }> = await this.dataSource.query(`SELECT "repo", "team_id" FROM "repo_mounts" WHERE "id" = $1`, [row.mountId]);
+    const mount: Array<{ repo: string; team_id: string; installation_id: string }> = await this.dataSource.query(
+      `SELECT "repo", "team_id", "installation_id" FROM "repo_mounts" WHERE "id" = $1`,
+      [row.mountId],
+    );
     if (!mount[0]) return { skipped: true };
     const last = await this.lastRun(row);
     const personId = last?.startedBy ?? row.startedBy ?? (row.chatId ? (await this.dataSource.getRepository(Chat).findOneBy({ id: row.chatId }))?.createdBy : null) ?? null;
@@ -144,8 +151,10 @@ export class GithubWatchService implements OnModuleInit {
     }
     const person = await this.actorOf(personId, row.workspaceId);
     if (!person) return this.drop(row, "A wake couldn't start: its person is no longer in the workspace.");
-    const text = wakeInstruction({ repo: mount[0].repo, number: row.prNumber ?? 0, url: row.prUrl, branch: row.branch, events });
     const failed = failedCheckOf(events);
+    // The end of each failing Actions job's log, so the agent sees the real error (contracts/github.md, "Logs of failing checks").
+    const logs = failed ? await this.failedLogs(row, mount[0], events, failed.headSha) : [];
+    const text = wakeInstruction({ repo: mount[0].repo, number: row.prNumber ?? 0, url: row.prUrl, branch: row.branch, events, logs });
     const fix: RunFixesCheck | null =
       failed && row.prNumber !== null
         ? {
@@ -190,6 +199,16 @@ export class GithubWatchService implements OnModuleInit {
       .execute();
     await this.conversationBranches.updatedById(row.id);
     return { started: runId };
+  }
+
+  /** The logs of the failed checks the events name, on their commit, while the workspace's link serves the repo; none otherwise. */
+  private async failedLogs(row: GithubTaskBranch, mount: { repo: string; installation_id: string }, events: readonly WatchEvent[], headSha: string | null): Promise<CheckLog[]> {
+    const sha = headSha ?? row.headSha ?? row.pushedSha;
+    if (!sha) return [];
+    const installation = await this.installations.forWorkspace(row.workspaceId).catch(() => null);
+    if (!this.installations.connected(installation, mount.installation_id)) return [];
+    const names = events.flatMap((event) => (event.kind === 'check_failed' ? [event.name] : []));
+    return this.checkLogs.forFailed(linkOf(installation!), mount.repo, sha, names, { orAll: true });
   }
 
   /** What waited is dropped, with a note on the strip. */

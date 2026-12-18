@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { unavailable } from '../../common/lib/errors.js';
-import type { CheckFixClaim, RunFixesCheck } from '../lib/check-fix.js';
+import type { CheckFixClaim, VerifiedCheckFix } from '../lib/check-fix.js';
 
-type Verifier = (target: { workspaceId: string; taskId: string }, claim: CheckFixClaim) => Promise<RunFixesCheck>;
+type Verifier = (target: { workspaceId: string; taskId: string }, claim: CheckFixClaim) => Promise<VerifiedCheckFix>;
 
 /**
  * Checks a "Fix the failing check" claim before a task run starts (contracts/github.md, "Fixing a
@@ -17,7 +17,7 @@ export class CheckFixes {
     this.verifier = verifier;
   }
 
-  verify(target: { workspaceId: string; taskId: string }, claim: CheckFixClaim): Promise<RunFixesCheck> {
+  verify(target: { workspaceId: string; taskId: string }, claim: CheckFixClaim): Promise<VerifiedCheckFix> {
     if (!this.verifier) return Promise.reject(unavailable("GitHub isn't set up on this server."));
     return this.verifier(target, claim);
   }

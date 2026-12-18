@@ -285,6 +285,44 @@ export class GithubInstallationsService {
     return false;
   }
 
+  /**
+   * `installation_repositories` (contracts/github.md, "Repos removed from the App"): a repo taken
+   * from the App's repositories marks its mount removed, so it shows as disconnected (in its
+   * folder and in Plugins › GitHub) and runs say they didn't get it; one given back clears the
+   * mark. The mounts stay, with their branches and pull requests. True when a mount changed.
+   */
+  async repositoriesEvent(installationId: string, payload: Record<string, unknown>): Promise<boolean> {
+    const installation = await this.byInstallationId(installationId);
+    if (!installation) return false;
+    const names = (list: unknown): string[] =>
+      Array.isArray(list)
+        ? list.flatMap((repo) => {
+            const name = (repo as { full_name?: unknown } | null)?.full_name;
+            return typeof name === 'string' && name.length <= 200 ? [name.toLowerCase()] : [];
+          })
+        : [];
+    const mark = async (repos: string[], removed: boolean): Promise<number> => {
+      if (!repos.length) return 0;
+      const result = await this.mounts
+        .createQueryBuilder()
+        .update(RepoMount)
+        .set({ removedFromAppAt: removed ? () => 'now()' : null })
+        .where(`workspace_id = :workspaceId AND installation_id = :installationId AND lower(repo) IN (:...repos) AND removed_from_app_at IS ${removed ? 'NULL' : 'NOT NULL'}`, {
+          workspaceId: installation.workspaceId,
+          installationId,
+          repos,
+        })
+        .execute();
+      return result.affected ?? 0;
+    };
+    const removed = await mark(names(payload.repositories_removed), true);
+    const added = await mark(names(payload.repositories_added), false);
+    // Agents' map and "Your access" list the repos a run reaches.
+    if (removed) await this.agentFiles.touch(installation.workspaceId, 'everyone', 'repo_unmounted');
+    if (added) await this.agentFiles.touch(installation.workspaceId, 'everyone', 'repo_mounted');
+    return removed + added > 0;
+  }
+
   /** The workspace whose link is `installationId`, for webhooks. */
   async byInstallationId(installationId: string): Promise<GithubInstallation | null> {
     const found = await this.installations.findOneBy({ installationId });

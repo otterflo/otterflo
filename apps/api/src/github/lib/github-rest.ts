@@ -9,6 +9,7 @@ import {
   type BranchInfo,
   type CheckInfo,
   checkFromGithub,
+  type JobLog,
   type CommitInfo,
   type CompareInfo,
   type FileBytes,
@@ -23,11 +24,26 @@ import {
   type PullInfo,
   pullFromGithub,
   type RepoInfo,
+  statusFromGithub,
 } from './github-provider.js';
 import { clockUtc, FIXED_MS, FRESH_MS, RateLimits, RestCache } from './rest-cache.js';
 
 /** Repository permissions an installation token asks for: only what its call needs. */
-export type TokenPermissions = Partial<Record<'contents' | 'pull_requests' | 'checks' | 'metadata' | 'issues', 'read' | 'write'>>;
+export type TokenPermissions = Partial<
+  Record<'contents' | 'pull_requests' | 'checks' | 'metadata' | 'issues' | 'statuses' | 'actions' | 'workflows', 'read' | 'write'>
+>;
+
+/**
+ * Asked with a push or a merge: changing `.github/workflows` needs it. An installation that hasn't
+ * accepted the App's Workflows permission yet gets its token without it (contracts/github.md, "Tokens").
+ */
+export const WORKFLOWS_WRITE: TokenPermissions = { workflows: 'write' };
+
+/** At most this many pages of 100 check runs, and of 100 commit statuses, on one commit. */
+export const CHECK_PAGES = 10;
+
+/** A job's log is read to its last this many bytes (contracts/github.md, "Logs of failing checks"). */
+export const LOG_TAIL_BYTES = 64 * 1024;
 
 /** One REST call, as both providers send it. */
 export interface RestRequest {
@@ -36,6 +52,16 @@ export interface RestRequest {
   path: string;
   /** What an installation token for it needs (the direct provider mints one; the cloud mints its own). */
   permissions: TokenPermissions;
+  /**
+   * Permissions asked with `permissions` when the installation has them: one that hasn't accepted
+   * them yet gets a token without (the direct provider; the cloud decides its own).
+   */
+  optional?: TokenPermissions;
+  /**
+   * A job's log: GitHub answers with a redirect to where the log is kept, which is followed without
+   * GitHub's token, and only the log's last `LOG_TAIL_BYTES` are read (`bytes`).
+   */
+  logTail?: true;
   /** The repo it is about (`owner/name`): its token is narrowed to it. */
   repo?: string;
   accept?: string;
@@ -177,15 +203,76 @@ export abstract class GithubRest implements GithubReads {
     return pullFromGithub(await this.rest(link, { method: 'POST', path: `/repos/${repo}/pulls`, permissions: { pull_requests: 'write' }, repo, body: input }));
   }
 
+  /**
+   * The checks on a commit (contracts/github.md, "Reads", Check): its check runs, every page (at
+   * most CHECK_PAGES), then its commit statuses (the combined status's latest per context) read as
+   * checks. Statuses need `statuses: read`, which an installation may not have accepted yet: then,
+   * or when they can't be read now, the check runs alone.
+   */
   async checks(link: GithubLink, repo: string, ref: string): Promise<CheckInfo[]> {
-    const answer = await this.get<{ check_runs: Array<Parameters<typeof checkFromGithub>[0]> }>(
-      link,
-      repo,
-      { checks: 'read' },
-      `/repos/${repo}/commits/${encodeURIComponent(ref)}/check-runs?per_page=100`,
-      FRESH_MS,
-    );
-    return answer.check_runs.map(checkFromGithub);
+    const runs: CheckInfo[] = [];
+    for (let page = 1; page <= CHECK_PAGES; page += 1) {
+      const answer = await this.get<{ total_count?: number; check_runs: Array<Parameters<typeof checkFromGithub>[0]> }>(
+        link,
+        repo,
+        { checks: 'read' },
+        `/repos/${repo}/commits/${encodeURIComponent(ref)}/check-runs?per_page=100${page > 1 ? `&page=${page}` : ''}`,
+        FRESH_MS,
+      );
+      runs.push(...answer.check_runs.map(checkFromGithub));
+      if (answer.check_runs.length < 100 || (typeof answer.total_count === 'number' && runs.length >= answer.total_count)) break;
+    }
+    return [...runs, ...(await this.statuses(link, repo, ref))];
+  }
+
+  /** A commit's statuses as checks; none when they can't be read (no `statuses: read` yet, or GitHub out of reach). */
+  async statuses(link: GithubLink, repo: string, ref: string): Promise<CheckInfo[]> {
+    const found: CheckInfo[] = [];
+    try {
+      for (let page = 1; page <= CHECK_PAGES; page += 1) {
+        const answer = await this.get<{ total_count?: number; statuses?: Array<Parameters<typeof statusFromGithub>[0]> }>(
+          link,
+          repo,
+          { statuses: 'read' },
+          `/repos/${repo}/commits/${encodeURIComponent(ref)}/status?per_page=100${page > 1 ? `&page=${page}` : ''}`,
+          FRESH_MS,
+        );
+        const statuses = answer.statuses ?? [];
+        found.push(...statuses.filter((status) => typeof status.context === 'string' && status.context).map(statusFromGithub));
+        if (statuses.length < 100 || (typeof answer.total_count === 'number' && found.length >= answer.total_count)) break;
+      }
+    } catch {
+      return found;
+    }
+    return found;
+  }
+
+  /**
+   * The end of a GitHub Actions job's log (contracts/github.md, "Logs of failing checks"): its last
+   * LOG_TAIL_BYTES, or null when it can't be read (no `actions: read` yet, the log expired, GitHub
+   * out of reach). Never cached: a log is read once, for a wake or a fix.
+   */
+  async jobLog(link: GithubLink, repo: string, jobId: string): Promise<JobLog | null> {
+    if (!/^[1-9][0-9]{0,18}$/.test(jobId)) return null;
+    let answer: RestAnswer;
+    try {
+      answer = await this.send(link, {
+        method: 'GET',
+        path: `/repos/${repo}/actions/jobs/${jobId}/logs`,
+        permissions: { actions: 'read' },
+        repo,
+        accept: GITHUB_JSON,
+        logTail: true,
+        timeoutMs: 30_000,
+      });
+    } catch {
+      return null;
+    }
+    this.limits.note(link.installationId, answer.status, answer.headers);
+    if (answer.status < 200 || answer.status >= 300) return null;
+    const bytes = answer.bytes ?? Buffer.from(answer.text);
+    const tail = bytes.length > LOG_TAIL_BYTES ? bytes.subarray(bytes.length - LOG_TAIL_BYTES) : bytes;
+    return { text: tail.toString('utf8'), truncated: bytes.length > LOG_TAIL_BYTES || answer.headers.get('otterflo-log-truncated') === 'true' };
   }
 
   async comment(link: GithubLink, repo: string, number: number, body: string, _actingFor: ActingFor): Promise<void> {
@@ -236,6 +323,8 @@ export abstract class GithubRest implements GithubReads {
         method: 'PUT',
         path: `/repos/${repo}/pulls/${number}/merge`,
         permissions: { contents: 'write' },
+        // A pull request that changes `.github/workflows` merges only with it.
+        optional: WORKFLOWS_WRITE,
         repo,
         body: { sha: input.sha, merge_method: method, commit_message: input.message },
         timeoutMs: 30_000,

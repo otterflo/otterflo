@@ -174,7 +174,8 @@ export class AgentFilesService implements OnModuleInit {
           kind: runShape(run.kind),
           chatId: run.chatId ?? null,
           folder: taskFolder,
-          coding: run.agent.harness !== 'otterflo',
+          // The built-in agent works in its run's folder in a sandbox too (contracts/builtin-agent.md).
+          coding: true,
         }),
         // What Otterflo remembers for this run (contracts/memory.md, "Which scopes a run reads").
         this.memories.forRun({

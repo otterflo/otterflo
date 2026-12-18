@@ -46,6 +46,8 @@ import { ChatBranchesController } from './controllers/chat-branches.controller.j
 import { GithubRemoteController } from './controllers/github-remote.controller.js';
 import { GithubBranchesService } from './services/github-branches.service.js';
 import { GithubWatchService } from './services/github-watch.service.js';
+import { GithubCheckLogsService } from './services/github-check-logs.service.js';
+import { GithubConflictsService } from './services/github-conflicts.service.js';
 import { GithubWatchSweepService } from './services/github-watch-sweep.service.js';
 
 /**
@@ -124,6 +126,10 @@ import { GithubWatchSweepService } from './services/github-watch-sweep.service.j
     GithubBranchesService,
     GithubWatchService,
     GithubWatchSweepService,
+    // The end of a failing Actions job's log, for wakes and fixes (contracts/github.md, "Logs of failing checks").
+    GithubCheckLogsService,
+    // Conflicts with a watched pull request's base, read after a push to the base (contracts/github.md, "Watching a pull request").
+    GithubConflictsService,
   ],
   exports: [RepoMountsService, GithubToolsService, RepoFileToolsService, GithubWatchService],
 })

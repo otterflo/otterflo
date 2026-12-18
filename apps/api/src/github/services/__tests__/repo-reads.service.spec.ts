@@ -21,6 +21,7 @@ const mount: RepoMountDto = {
   installationId: '9001',
   private: true,
   status: 'connected',
+  statusReason: null,
   createdBy: null,
   createdAt: new Date(),
   summary: null,

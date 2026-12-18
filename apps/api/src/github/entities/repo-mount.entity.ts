@@ -92,4 +92,11 @@ export class RepoMount {
   /** When the above was last read from GitHub. */
   @Column({ type: 'timestamptz', nullable: true })
   infoAt: Date | null;
+
+  /**
+   * When the repo was removed from the App's repositories on GitHub, or null (contracts/github.md,
+   * "Repos removed from the App"): until it is shared again the mount is disconnected.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  removedFromAppAt: Date | null;
 }
