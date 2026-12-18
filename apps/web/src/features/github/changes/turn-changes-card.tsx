@@ -69,8 +69,9 @@ export function RunChangesSummary({
 }) {
   const queryClient = useQueryClient();
   const live = useMeEventsConnected();
-  const rest = useQuery({ ...runChangesQuery(runId, { poll: !live }), enabled: events.length > 0 });
-  const branches = useQuery({ ...chatBranchesQuery(chatId ?? ""), enabled: Boolean(chatId) && events.length > 0 });
+  // The chat's branches (one read for every run in it): a run's changes are read only once the chat has one, or its events say so.
+  const branches = useQuery({ ...chatBranchesQuery(chatId ?? ""), enabled: Boolean(chatId) });
+  const rest = useQuery({ ...runChangesQuery(runId, { poll: !live }), enabled: events.length > 0 || Boolean(branches.data?.length) });
   const opener = useOpenItem();
   const openPull = useOpenChatPullRequest(chatId ?? "");
   // A new turn's event: read the run's rows again (its undo and whether it may be undone).
@@ -79,6 +80,8 @@ export function RunChangesSummary({
   }, [events.length, runId, queryClient]);
   useMeEvent<GithubChangesUpdated>("github.changes.updated", (event) => {
     if (event.runId === runId || (chatId && event.chatId === chatId)) applyChangesUpdated(queryClient, event);
+    // A chat's first turn makes its branch: read the strip again so the run's changes are read.
+    if (chatId && event.chatId === chatId && !branches.data?.length) void queryClient.invalidateQueries({ queryKey: chatBranchesQuery(chatId).queryKey });
   });
 
   const cards = useMemo(() => mergeTurnRepos(events, rest.data?.turns), [events, rest.data]);
