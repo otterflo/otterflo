@@ -9,7 +9,7 @@ import type { RunSandbox } from '../run-file.js';
 /** A sandbox of its own, its working folder unsaved (a chat on Docker). */
 function box() {
   const root = mkdtempSync(join(tmpdir(), 'otterflo-files-'));
-  const sandbox: RunSandbox = { workspace: join(root, 'workspace'), scratch: join(root, 'home', 'scratch'), view: 'none', saved: 'none', folder: null };
+  const sandbox: RunSandbox = { workspace: join(root, 'workspace'), scratch: join(root, 'home', 'scratch'), view: 'none', saved: 'none', folder: null, repos: [] };
   mkdirSync(sandbox.workspace, { recursive: true });
   mkdirSync(sandbox.scratch, { recursive: true });
   return { sandbox };
@@ -71,5 +71,36 @@ describe('save_file reads a sandbox file once, as itself', () => {
     // The real file, by its own path, saves.
     expect(await copies.save({ from: join(sandbox.scratch, 'real.csv'), to: '/General/a.csv' })).toMatchObject({ isError: false });
     expect(asked).toEqual(['/General/a.csv']);
+  });
+});
+
+describe('fetch_file into a repo checkout', () => {
+  // contracts/builtin-agent.md, "Files in and out": a checkout is git's, never saved as versions.
+  it('copies into a checkout below a saved working folder, and still never elsewhere there', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'otterflo-files-'));
+    const workspace = join(root, 'workspace');
+    const checkout = join(workspace, 'app');
+    const sandbox: RunSandbox = {
+      workspace,
+      scratch: join(root, 'home', 'scratch'),
+      view: 'folder',
+      saved: 'folder',
+      folder: '/Engineering',
+      repos: [{ path: checkout, repo: 'acme/app', branch: 'otterflo/DEV-12-fix-login', base: 'main', branchMade: true, sparse: false, pushRule: 'allowed' }],
+    };
+    mkdirSync(checkout, { recursive: true });
+    mkdirSync(sandbox.scratch, { recursive: true });
+    const logo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const copies = new FileCopies(
+      sandbox,
+      async (_tool, args) => ({ content: [{ type: 'text', text: JSON.stringify({ path: args.path, version: 3, contentBase64: logo.toString('base64') }) }] }),
+      () => true,
+    );
+    const into = await copies.fetch({ from: '/Brand/logo.png', to: 'app/public/' });
+    expect(into.isError).toBe(false);
+    expect(execFileSync('cat', [join(checkout, 'public', 'logo.png')])).toEqual(logo);
+    const elsewhere = await copies.fetch({ from: '/Brand/logo.png', to: 'public/logo.png' });
+    expect(elsewhere.isError).toBe(true);
+    expect(elsewhere.text).toContain('is saved to the workspace: fetch the file into');
   });
 });

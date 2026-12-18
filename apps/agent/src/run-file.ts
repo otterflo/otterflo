@@ -111,6 +111,30 @@ export interface RunSandbox {
   saved: 'folder' | 'none';
   /** The working folder's workspace path (`folder`), or null: a chat's, or one the run file doesn't name. */
   folder: string | null;
+  /** The run's repo checkouts in the sandbox, as a coding agent gets them; empty without any. */
+  repos: RunRepo[];
+}
+
+/** What the run's `git_push` rule lets the agent's pushes do (contracts/builtin-agent.md, "Run file"). */
+export type PushRule = 'allowed' | 'ask' | 'off';
+
+/**
+ * One repo checkout of the run (contracts/builtin-agent.md, "Run file", `sandbox.repos`): where it
+ * is in the sandbox, the conversation's branch its work goes on and the base it starts from, and
+ * how pushes go. Git owns the files there.
+ */
+export interface RunRepo {
+  /** The checkout's folder in the sandbox, absolute. */
+  path: string;
+  /** owner/name. */
+  repo: string;
+  branch: string;
+  base: string;
+  /** False: the checkout starts detached at `base`, and the branch is made at the first edit or commit. */
+  branchMade: boolean;
+  /** Only the top-level files are checked out (a huge repo). */
+  sparse: boolean;
+  pushRule: PushRule;
 }
 
 /** A run file that can't be used; its message says why, plainly. */
@@ -135,6 +159,37 @@ const folderPath = (value: unknown): string | null => {
   return trimmed ? `/${trimmed}` : null;
 };
 
+const PUSH_RULES: readonly string[] = ['allowed', 'ask', 'off'];
+
+/** A repo name, branch or base as git and GitHub spell them: one line, no spaces. */
+const gitName = (value: unknown): string | null => {
+  const name = text(value)?.trim();
+  return name && !/[\s\0]/.test(name) ? name : null;
+};
+
+/** The sandbox's `repos`: each entry with a usable path, repo and branch; the rest are left out. */
+function reposOf(value: unknown): RunRepo[] {
+  if (!Array.isArray(value)) return [];
+  const repos: RunRepo[] = [];
+  for (const item of value) {
+    const entry = object(item);
+    const path = sandboxPath(entry?.path);
+    const repo = gitName(entry?.repo);
+    const branch = gitName(entry?.branch);
+    if (!entry || !path || !repo || !branch) continue;
+    repos.push({
+      path,
+      repo,
+      branch,
+      base: gitName(entry.base) ?? 'main',
+      branchMade: entry.branchMade !== false,
+      sparse: entry.sparse === true,
+      pushRule: PUSH_RULES.includes(entry.pushRule as string) ? (entry.pushRule as PushRule) : 'allowed',
+    });
+  }
+  return repos;
+}
+
 /** The run file's `sandbox`, or null when it has none it can use. `folder` is the run file's own. */
 function sandboxOf(value: unknown, folder: unknown): RunSandbox | null {
   const sandbox = object(value);
@@ -144,7 +199,7 @@ function sandboxOf(value: unknown, folder: unknown): RunSandbox | null {
   const view = sandbox?.view === 'full' || sandbox?.view === 'folder' ? sandbox.view : 'none';
   // Saved only when the runner says so: otherwise files for people go through save_file.
   const saved = sandbox?.saved === 'folder' && view !== 'none' ? 'folder' : 'none';
-  return { workspace, scratch, view, saved, folder: folderPath(folder) };
+  return { workspace, scratch, view, saved, folder: folderPath(folder), repos: reposOf(sandbox?.repos) };
 }
 
 const paths = (value: unknown): string[] =>

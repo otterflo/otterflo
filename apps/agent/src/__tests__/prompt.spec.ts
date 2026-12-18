@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ANSWER_SHAPE, CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, RECORD_LINE, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
-import { parseRunFile } from '../run-file.js';
+import { ANSWER_SHAPE, CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, RECORD_LINE, repoSection, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
+import { parseRunFile, type RunRepo, type RunSandbox } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
   parseRunFile({
@@ -155,7 +155,7 @@ describe('the prompt', () => {
 
   it('tells an agent with a sandbox how to work there: scratch, data code, finished files it checks, codemode', () => {
     const now = new Date('2026-12-09T12:00:00Z');
-    const sandbox = { workspace: '/workspace', scratch: '/home/agent/scratch', view: 'none' as const, saved: 'none' as const, folder: null };
+    const sandbox = { workspace: '/workspace', scratch: '/home/agent/scratch', view: 'none' as const, saved: 'none' as const, folder: null, repos: [] };
     const withSandbox = { ...file('chat'), sandbox };
     const prompt = instructionsFor(withSandbox, { now });
     expect(prompt).toContain(sandboxSection(sandbox, false));
@@ -181,6 +181,7 @@ describe('the prompt', () => {
       view,
       saved,
       folder,
+      repos: [],
     });
     // A task's folder in the view: saved as it goes, the rest read only, save_file for elsewhere.
     const task = sandboxSection(box('full', 'folder', '/workspace/Marketing/Spring launch', '/Marketing/Spring launch'), false);
@@ -203,6 +204,71 @@ describe('the prompt', () => {
     expect(none).toContain('It holds no workspace files, and nothing in it is saved. fetch_file copies a workspace file into your sandbox');
     expect(none).toContain('save_file saves a finished file from your sandbox to the workspace, at a path in a team folder');
     expect(none).not.toMatch(/what you save there is saved|saved to the workspace for people/);
+  });
+
+  describe('the repo section', () => {
+    // contracts/builtin-agent.md, "The repo section".
+    const app: RunRepo = { path: '/workspace/Engineering/app', repo: 'acme/app', branch: 'otterflo/DEV-12-fix-login', base: 'main', branchMade: true, sparse: false, pushRule: 'allowed' };
+    const box = (repos: RunRepo[], view: RunSandbox['view'] = 'full', saved: RunSandbox['saved'] = 'none'): RunSandbox => ({
+      workspace: '/workspace',
+      scratch: '/home/agent/scratch',
+      view,
+      saved,
+      folder: null,
+      repos,
+    });
+    const now = new Date('2026-12-17T12:00:00Z');
+
+    it('comes only with repos, after the sandbox section and before the effort lines and the date', () => {
+      const chat = { ...file('chat'), sandbox: box([app]) };
+      const prompt = instructionsFor(chat, { now, effortLines: ['Before you answer, check your result.'] });
+      const section = repoSection(chat, chat.sandbox);
+      expect(prompt).toContain(section);
+      expect(prompt.indexOf('You have a computer')).toBeLessThan(prompt.indexOf('GitHub repos checked out for you:'));
+      expect(prompt.indexOf('GitHub repos checked out for you:')).toBeLessThan(prompt.indexOf('Before you answer, check your result.'));
+      expect(prompt.indexOf('GitHub repos checked out for you:')).toBeLessThan(prompt.indexOf('Today is 2026-12-17.'));
+      expect(instructionsFor({ ...file('chat'), sandbox: box([]) }, { now })).not.toContain('GitHub repos');
+      expect(instructionsFor(file('chat'), { now })).not.toContain('GitHub repos');
+    });
+
+    it('says where each repo is and on which branch, and that git owns its files: its own tools, not write_file', () => {
+      const made = repoSection(file('chat'), box([app]));
+      expect(made).toContain('GitHub repos checked out for you:\n- acme/app at /workspace/Engineering/app, on otterflo/DEV-12-fix-login (from main).');
+      expect(made).toContain('read and change them there with read, edit, write and bash (a checkout is writable, though the rest of the view is read only).');
+      expect(made).toContain("Otterflo's file tools don't see inside a repo folder and write_file refuses there, and nothing there is saved as versions: commit your work on your branch.");
+      expect(made).toContain("Before you say you're done, run the project's tests, linter or build when it has them, and fix what fails.");
+      // A branch not made yet, and a huge repo checked out sparse.
+      const later = repoSection(file('chat'), box([{ ...app, branchMade: false, sparse: true }], 'none'));
+      expect(later).toContain(
+        '- acme/app at /workspace/Engineering/app, on main. Your work there goes on otterflo/DEV-12-fix-login, made at your first edit or commit (or run git switch -c otterflo/DEV-12-fix-login first). Only its top-level files are checked out: add the folders you need with git sparse-checkout add <folder>.',
+      );
+      // A working folder that isn't a read-only view needs no word about it.
+      expect(later).not.toContain('the rest of the view is read only');
+    });
+
+    it('says how the branch reaches GitHub under the push rule, and that a force push asks', () => {
+      const allowed = repoSection(file('chat'), box([app]));
+      expect(allowed).toContain('When your run ends, Otterflo commits what you left uncommitted and pushes your branch. You may push sooner with git push, to your branch only. Rewriting a pushed branch (a force push) asks Alex Morgan first.');
+      const asking = repoSection(file('chat'), box([{ ...app, pushRule: 'ask' }]));
+      expect(asking).toContain('pushes your branch, asking Alex Morgan first.');
+      expect(asking).toContain('each push asks Alex Morgan, so it may wait a few minutes.');
+      const off = repoSection(file('chat'), box([{ ...app, pushRule: 'off' }]));
+      expect(off).toContain('Pushing is turned off for you: commit your work on your branch, and Alex Morgan pushes it.');
+      expect(off).not.toContain('git push');
+      // Repos with rules of their own are named.
+      const mixed = repoSection(file('chat'), box([app, { ...app, repo: 'acme/site', pushRule: 'off' }]));
+      expect(mixed).toContain('commits what you left uncommitted in acme/app and pushes your branch.');
+      expect(mixed).toContain('Pushing is turned off for you in acme/site');
+    });
+
+    it('opens and follows a pull request: on request in a chat, at the end for a task', () => {
+      const chat = repoSection(file('chat'), box([app]));
+      expect(chat).toContain('In a chat nothing opens a pull request on its own: when the work is ready, or when asked, open one with open_pull_request (find it with tool_search).');
+      expect(chat).toContain('Follow it with get_pull_request and get_checks. A pull request Otterflo opened is watched (watch_pull_request), so failed checks and reviews come back to this conversation.');
+      const task = repoSection(file('task'), box([app], 'folder', 'folder'));
+      expect(task).toContain("Otterflo opens the task's pull request when the run ends; to open it sooner, use open_pull_request (find it with tool_search).");
+      expect(task).not.toContain('In a chat');
+    });
   });
 
   it("tells a lead how to start helpers, and a helper whose it is, what it may change and where its summary goes", () => {

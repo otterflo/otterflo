@@ -60,6 +60,7 @@ describe('the run file', () => {
       view: 'none',
       saved: 'none',
       folder: null,
+      repos: [],
     });
     // What the working folder holds and whether it is saved, with the run's folder as its workspace path.
     const task = parseRunFile({ ...base, folder: 'Marketing/Spring launch/', sandbox: { workspace: '/workspace/Marketing/Spring launch', scratch: '/home/agent/scratch', view: 'full', saved: 'folder' } });
@@ -72,6 +73,35 @@ describe('the run file', () => {
     for (const sandbox of [{ workspace: '/workspace' }, { workspace: 'workspace', scratch: '/tmp' }, { workspace: '/workspace/../etc', scratch: '/tmp' }, 'yes']) {
       expect(parseRunFile({ ...base, sandbox }).sandbox).toBeNull();
     }
+  });
+
+  it("reads the sandbox's repo checkouts, with defaults for what it can't read, and leaves out an entry it can't use", () => {
+    const sandbox = { workspace: '/workspace', scratch: '/home/agent/scratch', view: 'full', saved: 'none' };
+    const app = { path: '/workspace/Engineering/app/', repo: 'acme/app', branch: 'otterflo/chat-1a2b3c4d-fix-login', base: 'develop', branchMade: false, sparse: true, pushRule: 'ask' };
+    const repos = parseRunFile({
+      ...base,
+      sandbox: {
+        ...sandbox,
+        repos: [
+          app,
+          // Defaults: on its branch, whole, base main, pushes allowed.
+          { path: '/workspace/Engineering/site', repo: 'acme/site', branch: 'otterflo/chat-1a2b3c4d-fix-login', pushRule: 'sometimes' },
+          // Left out: no usable path, repo or branch.
+          { ...app, path: 'Engineering/app' },
+          { ...app, path: '/workspace/../etc' },
+          { ...app, repo: '' },
+          { ...app, branch: 'two words' },
+          'acme/app',
+        ],
+      },
+    }).sandbox!.repos;
+    expect(repos).toEqual([
+      { path: '/workspace/Engineering/app', repo: 'acme/app', branch: 'otterflo/chat-1a2b3c4d-fix-login', base: 'develop', branchMade: false, sparse: true, pushRule: 'ask' },
+      { path: '/workspace/Engineering/site', repo: 'acme/site', branch: 'otterflo/chat-1a2b3c4d-fix-login', base: 'main', branchMade: true, sparse: false, pushRule: 'allowed' },
+    ]);
+    // A runner from before them, or a list that isn't one: no repos.
+    expect(parseRunFile({ ...base, sandbox }).sandbox!.repos).toEqual([]);
+    expect(parseRunFile({ ...base, sandbox: { ...sandbox, repos: { path: '/workspace' } } }).sandbox!.repos).toEqual([]);
   });
 
   it("reads a lead's and a helper's part (contracts/agent-swarms.md, \"Runner protocol\")", () => {
