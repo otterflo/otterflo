@@ -1212,7 +1212,8 @@ impl AgentFiles {
     /// Every agent's Connect on by default (contracts/agents-anywhere.md, "Connect, per agent",
     /// changed 2026-12-18), in each root on this Mac, with the steps a click takes: Claude Code's
     /// always, so `.mcp.json` is always written, and each other agent's once its CLI is found here.
-    /// Never a switch a person turned off there. Each root and agent is tried once a run: one whose
+    /// Never a switch a person turned off there, nor one whose pointer file's path holds a file of
+    /// the person's own: that is moved aside only by their click. Each root and agent is tried once a run: one whose
     /// client couldn't be made shows `failed`, never holds up the others, and is tried again at the
     /// next start. `slugs`: each root's workspace slug, by its id; a root without one (an account
     /// the app doesn't know) waits. True when a switch came on.
@@ -1234,6 +1235,11 @@ impl AgentFiles {
             // Signed out: its places get their switches once it signs in again.
             let Some(token) = self.secrets.get(&spec.user_id).ok().flatten() else { continue };
             let switches = self.switches_of(&spec.id);
+            // A file of the person's own where a pointer file goes: that agent stays off here, as
+            // it was, until they turn it on (which moves theirs aside). Looked at again each pass.
+            let root = spec.root.clone();
+            let files: Vec<&'static str> = pointers::AGENTS.iter().map(|entry| entry.file).collect();
+            let theirs = tokio::task::spawn_blocking(move || generated::persons_own(&root, &files)).await.unwrap_or_default();
             let wanted: Vec<&'static pointers::AgentFile> = {
                 let mut tried = self.tried.lock().unwrap();
                 let tried = tried.entry(spec.id.clone()).or_default();
@@ -1241,6 +1247,7 @@ impl AgentFiles {
                     .iter()
                     .filter(|entry| entry.agent == "claude-code" || found.get(entry.agent).is_some_and(|(here, _)| *here))
                     .filter(|entry| !switches.agents.contains_key(entry.agent) && !switches.off.contains(entry.agent))
+                    .filter(|entry| !theirs.contains(&entry.file))
                     .filter(|entry| tried.insert(entry.agent))
                     .collect()
             };
@@ -2249,15 +2256,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_persons_own_pointer_file_is_moved_aside_as_a_click_does_never_overwritten() {
+    async fn a_persons_own_pointer_file_keeps_that_switch_off_until_they_turn_it_on() {
         let dir = tempfile::tempdir().unwrap();
-        let (api_url, _) = stand_in().await;
-        let (files, _) = mac(dir.path(), &api_url, &[]);
+        let (api_url, api) = stand_in().await;
+        let (files, _) = mac(dir.path(), &api_url, &["codex", "github-copilot"]);
         let root = add_place(&files, dir.path(), "u1", "w1", Target::Folder);
         let mine = r#"{"mcpServers":{"notes":{"type":"http","url":"https://mcp.acme.example/mcp"}}}"#;
         std::fs::write(root.join(".mcp.json"), mine).unwrap();
 
-        files.connect_by_default(&slugs(&["u1.w1"])).await;
+        // Their .mcp.json stays where it is, as it is: Claude Code and VS Code, which read it, stay
+        // off, and nothing says they were turned off. Codex, with no file of theirs, comes on.
+        assert!(files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls(), ["POST w1 codex"]);
+        assert_eq!(std::fs::read_to_string(root.join(".mcp.json")).unwrap(), mine);
+        assert!(!lock::is_locked(&root.join(".mcp.json")));
+        assert!(!root.join(".otterflo/your-files").exists());
+        let switches = files.switches_of("u1.w1");
+        assert!(switches.off.is_empty());
+        assert!(!switches.agents.contains_key("claude-code") && !switches.agents.contains_key("github-copilot"));
+        let claude = row(&files, "u1", "w1", "claude-code").await;
+        assert_eq!((claude.on, claude.state, claude.message), (false, "off", None));
+        assert!(files.agents("u1", "w1").await.moved.is_empty());
+        // Not on a later pass either.
+        files.tried.lock().unwrap().clear();
+        assert!(!files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls().len(), 1);
+
+        // They turn Claude Code on: theirs is moved aside, as a click does today.
+        files.set_agent("u1", "w1", "acme-w1", "claude-code", true).await.unwrap();
         assert!(std::fs::read_to_string(root.join(".mcp.json")).unwrap().contains(HELPER));
         assert_eq!(std::fs::read_to_string(root.join(".otterflo/your-files/.mcp.json")).unwrap(), mine);
         let view = files.agents("u1", "w1").await;

@@ -150,6 +150,17 @@ pub(super) fn under(root: &Path, relative: &str) -> Option<PathBuf> {
     Some(parts.iter().fold(root.to_path_buf(), |path, part| path.join(part)))
 }
 
+/// Which of `paths` hold something of the person's at the root: there, and not in the record.
+/// Turning a switch on moves it aside; on by default, the switch stays off there instead.
+pub fn persons_own(root: &Path, paths: &[&'static str]) -> Vec<&'static str> {
+    let record = Record::load(root);
+    paths
+        .iter()
+        .copied()
+        .filter(|relative| !record.files.contains_key(*relative) && under(root, relative).is_some_and(|path| path.symlink_metadata().is_ok()))
+        .collect()
+}
+
 /// Whether the file at `path` is one the app made without recording it (the old map files).
 fn old_generated(path: &Path) -> bool {
     std::fs::read(path).is_ok_and(|bytes| bytes.starts_with(OLD_MARKER.as_bytes()) || bytes.starts_with(MARKER.as_bytes()))
