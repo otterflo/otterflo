@@ -174,7 +174,8 @@ export class AgentFilesService implements OnModuleInit {
           kind: runShape(run.kind),
           chatId: run.chatId ?? null,
           folder: taskFolder,
-          coding: run.agent.harness !== 'otterflo',
+          // The built-in agent works in its run's folder in a sandbox too (contracts/builtin-agent.md).
+          coding: true,
         }),
         // What Otterflo remembers for this run (contracts/memory.md, "Which scopes a run reads").
         this.memories.forRun({
@@ -191,16 +192,18 @@ export class AgentFilesService implements OnModuleInit {
         { run, workspaceName: row.workspace, personName: person.personName, teams: gathered.instructionTeams, shared: !!narrowing?.shared, taskFolder, rules },
         (name, error) => this.sectionFailed(name, error, `Run ${run.id}`),
       );
+      // "Your access" is the built-in agent's too: its guide starts with it (compileGuide).
+      const access = renderYourAccess(gathered.facts);
       const files = compileAgentFiles({
         workspaceName: row.workspace,
         for: { kind: 'run', personName: person.personName, agentName: run.agent.name, run: runShape(run.kind), folder: taskFolder?.path ?? null },
-        access: renderYourAccess(gathered.facts),
+        access,
         instructions,
         map,
         memories,
         sections,
       });
-      return { agentFiles: { files, generation }, guide: compileGuide(instructions, memories, sections) };
+      return { agentFiles: { files, generation }, guide: compileGuide(instructions, memories, sections, access) };
     } catch (error) {
       this.logger.warn(`Agent files for run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
       return NOTHING;

@@ -58,7 +58,7 @@ describe("GitHub through Otterflo's App (W134)", () => {
     expect(html).toContain("Put Acme’s repos in Files with Otterflo’s GitHub App. Otterflo Cloud asks you to confirm, then GitHub opens.");
     expect(html).toMatch(/<button[^>]*>Install on GitHub/);
     for (const step of ["Install Otterflo’s app", "Pick repos to share", "Put each one in a folder"]) expect(html).toContain(step);
-    expect(html).toContain("Push branches named otterflo/…");
+    expect(html).toContain("Push to its own otterflo/… branches");
     expect(html).toContain("Sees repos you didn&#x27;t pick");
     expect(html).toContain("otterflo[bot]</span>. Commits stay “Agent for Alex Morgan”.");
   });

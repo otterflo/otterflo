@@ -3,13 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/http/errors";
-import { applyBranchUpdated, createGithubApi, githubKeys, withWatch } from "../api";
+import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
+import { applyBranchUpdated, createGithubApi, githubKeys, githubLoadState, withWatch } from "../api";
 import { ChatBranches, ChatBranchStrip } from "../chat-branches";
 import { aheadLine, chatChecksSummary, openedText, watchFinished, watchStopText } from "../format";
 import { CodeCard } from "../task-code";
 import type { ChatBranch, TaskBranch, Watch } from "../types";
 
 const watching: Watch = { on: true, stoppedReason: null, wakes: 0 };
+/** A member of workspace ws_1, as the app frame gives it. */
+const member = { me: { user: { id: "u2", name: "Sam Taylor" } }, workspace: { id: "ws_1", name: "Acme", role: "member" } } as unknown as ActiveWorkspace;
 const pushedNoPull: ChatBranch = {
   mountId: "m1",
   repo: "acme/web",
@@ -177,14 +180,44 @@ describe("the chat's branch strip (\"Chats\")", () => {
     expect(switches(merged)[0]).toContain("data-disabled");
   });
 
-  it("shows nothing while it loads, without branches, or on a server without the route", () => {
+  it("shows nothing while it loads, or without branches", () => {
     expect(render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }))).toBe("");
     expect(render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) => client.setQueryData(githubKeys.chatBranches("c1"), []))).toBe("");
-    const notBuilt = render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) => {
-      const query = client.getQueryCache().build(client, { queryKey: githubKeys.chatBranches("c1") });
-      query.setState({ status: "error", error: new ApiError("api", 404, "not_found", "Not found"), fetchStatus: "idle" });
-    });
-    expect(notBuilt).toBe("");
+  });
+
+  it("says when GitHub isn't set up on this server, or couldn't be reached, instead of nothing", () => {
+    const failing = (error: Error, seed?: (client: QueryClient) => void) =>
+      render(createElement(ActiveWorkspaceContext, { value: member }, createElement(ChatBranchStrip, { chatId: "c1", canAct: true })), (client) => {
+        const query = client.getQueryCache().build(client, { queryKey: githubKeys.chatBranches("c1") });
+        query.setState({ status: "error", error, fetchStatus: "idle" });
+        seed?.(client);
+      });
+    // A server without the route.
+    const notBuilt = failing(new ApiError("api", 404, "not_found", "Not found"));
+    expect(notBuilt).toContain("GitHub isn&#x27;t set up on this server.");
+    // A member gets no link to Plugins › GitHub: owners and admins set it up.
+    expect(notBuilt).not.toContain("Plugins › GitHub");
+    expect(buttons(notBuilt)).toEqual([]);
+    const unavailable = new ApiError("api", 503, "unavailable", "GitHub isn't set up on this server.");
+    expect(failing(unavailable, (client) => client.setQueryData(githubKeys.status("ws_1"), { configured: false }))).toContain("GitHub isn&#x27;t set up on this server.");
+    // GitHub's status hasn't said yet: nothing, rather than the wrong line.
+    expect(failing(unavailable)).toBe("");
+    const unreachable = failing(unavailable, (client) => client.setQueryData(githubKeys.status("ws_1"), { configured: true }));
+    expect(unreachable).toContain("Couldn&#x27;t reach GitHub. Try again.");
+    expect(buttons(unreachable)).toEqual(["Try again"]);
+    const failed = failing(new ApiError("api", 500, "internal", "Boom"));
+    expect(failed).toContain("The chat&#x27;s branches didn&#x27;t load.");
+    expect(buttons(failed)).toEqual(["Try again"]);
+  });
+
+  it("reads which failure it is", () => {
+    expect(githubLoadState(new ApiError("api", 404, "not_found", "Not found"), true)).toBe("not_set_up");
+    expect(githubLoadState(new ApiError("api", 405, "method_not_allowed", "No"), undefined)).toBe("not_set_up");
+    expect(githubLoadState(new ApiError("api", 501, "not_implemented", "No"), undefined)).toBe("not_set_up");
+    expect(githubLoadState(new ApiError("api", 503, "unavailable", "Down"), false)).toBe("not_set_up");
+    expect(githubLoadState(new ApiError("api", 503, "unavailable", "Down"), true)).toBe("unreachable");
+    expect(githubLoadState(new ApiError("api", 503, "unavailable", "Down"), undefined)).toBe("unreachable");
+    expect(githubLoadState(new Error("boom"), true)).toBe("failed");
   });
 
   it("renders the strip from the chat's branches", () => {
@@ -228,8 +261,9 @@ describe("the task's Code card watch (\"Watching a pull request\")", () => {
     expect(render(createElement(CodeCard, { branches: [{ ...branch, pullRequest: null }], live: null, now }))).not.toContain(">Watch</span>");
   });
 
-  it("with no push waiting, the pull request opens when the run ends (pushes are Allowed by default)", () => {
+  it("with no push waiting, the pull request opens when a run that pushed it ends (pushes are Allowed by default)", () => {
     const html = render(createElement(CodeCard, { branches: [{ ...branch, pullRequest: null, pushedAt: null, pushedSha: null }], live: null, now }));
-    expect(html).toContain("Opens when the run ends");
+    expect(html).toContain("Opens when a run that pushed it ends");
+    expect(html).not.toContain("Opens when the run ends");
   });
 });

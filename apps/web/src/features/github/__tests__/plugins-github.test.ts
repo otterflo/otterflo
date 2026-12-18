@@ -48,8 +48,11 @@ describe("GitHub on Plugins, not connected (W113a)", () => {
     expect(html).toContain("Put Acme&#x27;s repos in Files. Agents work on them in branches and pull requests.");
     expect(html).toMatch(/<button[^>]*>Install on GitHub/);
     for (const step of ["Install the app", "Pick repos to share", "Put each one in a folder"]) expect(html).toContain(step);
-    expect(html).toContain("Push branches named otterflo/…");
-    expect(html).toContain("Pushes without a person saying yes");
+    expect(html).toContain("Push to its own otterflo/… branches");
+    // The push rule: pushes to its own branch go without asking; rewriting one asks.
+    expect(html).toContain("Rewrites a branch without asking");
+    expect(html).toContain("Merges without your OK, or pushes to main");
+    expect(html).not.toContain("Pushes without a person saying yes");
   });
 
   it("tells a member an owner or admin installs it, with no button", () => {
@@ -71,9 +74,10 @@ describe("GitHub on Plugins, connected (W113b)", () => {
     expect(html).toContain("Connected");
     expect(html).toContain("The Otterflo app on github.com/acme · installed by Alex Morgan on Nov 26");
     expect(html).toContain("Manage on GitHub");
-    for (const fact of ["Every change gets its own branch", "Pushing asks a person first", "Pull requests link to their task", "Access follows the folder"]) {
+    for (const fact of ["Every change gets its own branch", "You review at the pull request", "Pull requests link to their task", "Access follows the folder"]) {
       expect(html).toContain(fact);
     }
+    expect(html).not.toContain("Pushing asks a person first");
     expect(html).toContain("Repository");
     expect(html).not.toContain("acme/web");
   });
@@ -126,6 +130,29 @@ describe("repo rows and links", () => {
       ["acme/mobile", null],
     ]);
     expect(repoRows(undefined, mounts).map((row) => row.repo)).toEqual(["acme/web"]);
+  });
+
+  it("keeps the repos in Files the app no longer sees, after GitHub's list", () => {
+    const removed = { ...mounts[0]!, id: "m_api", repo: "acme/api", path: "/Development/api", name: "api", status: "disconnected" as const, statusReason: "removed_from_app" as const };
+    const rows = repoRows(repositories, [...mounts, removed]);
+    expect(rows.map((row) => [row.repo, row.github ? "github" : null, row.mount?.path ?? null])).toEqual([
+      ["acme/web", "github", "/Development/web"],
+      ["acme/mobile", "github", null],
+      ["acme/api", null, "/Development/api"],
+    ]);
+  });
+
+  it("says a repo in Files isn't shared with the app any more, and counts only the shared ones", () => {
+    const removed = { ...mounts[0]!, id: "m_api", repo: "acme/api", path: "/Development/api", name: "api", status: "disconnected" as const, statusReason: "removed_from_app" as const };
+    const html = render(connected, {
+      seed: (client) => {
+        client.setQueryData(githubKeys.repositories("ws_1"), repositories);
+        client.setQueryData(githubKeys.mounts("ws_1"), [...mounts, removed]);
+      },
+    });
+    expect(html).toContain("acme/api");
+    expect(html).toContain("Not shared with the app on GitHub");
+    expect(html).toContain("2 repos shared with Otterflo · 2 in Files");
   });
 
   it("points Manage at the installation's page", () => {

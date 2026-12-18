@@ -56,6 +56,9 @@ export const RUN_EVENT_TYPES = [
   // The API's own, from placing (contracts/run-locations.md, "Fields and events").
   'run.rerouted',
   'run.waiting',
+  // The API's own: something the person should know about the run, once (`{ kind, reason, text, link }`):
+  // repos it would have had but didn't get, and why (contracts/github.md, "When a run gets no repos").
+  'run.notice',
   // The API's own, for runs that start runs (contracts/agent-swarms.md, "Events"): a lead's helpers
   // on its events, its park and wake, and a lead's message on a helper's events.
   'helper.started',

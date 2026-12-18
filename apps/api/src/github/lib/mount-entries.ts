@@ -21,6 +21,8 @@ export interface MountEntry {
   languages?: string[];
   readme?: { file: string; lines: string[] } | null;
   infoAt?: Date | null;
+  /** The repo was removed from the App's repositories on GitHub (contracts/github.md, "Repos removed from the App"). */
+  removedFromApp?: boolean;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,10 +44,11 @@ export async function readMountEntries(db: DataSource | EntityManager, workspace
     languages: string[] | null;
     readme: { file: string; lines: string[] } | null;
     info_at: Date | null;
+    removed_from_app_at: Date | null;
   }> =
     await db.query(
       `SELECT m."id", m."team_id", t."root_id", t."name" AS "team_name", m."subpath", m."repo", m."default_branch", m."installation_id",
-         m."summary", m."description", m."languages", m."readme", m."info_at"
+         m."summary", m."description", m."languages", m."readme", m."info_at", m."removed_from_app_at"
        FROM "repo_mounts" m JOIN "teams" t ON t."id" = m."team_id"
        WHERE m."workspace_id" = $1`,
       [workspaceId],
@@ -65,6 +68,7 @@ export async function readMountEntries(db: DataSource | EntityManager, workspace
       languages: row.languages ?? [],
       readme: row.readme,
       infoAt: row.info_at,
+      removedFromApp: !!row.removed_from_app_at,
     }))
     .sort((a, b) => a.path.localeCompare(b.path));
 }

@@ -15,8 +15,30 @@ import {
   resolveGithubProvider,
   type WebhookDelivery,
 } from '../lib/github-provider.js';
-import { GITHUB_API_VERSION, GITHUB_JSON, GithubRest, githubMessage, type RestAnswer, type RestRequest, type TokenPermissions } from '../lib/github-rest.js';
+import {
+  GITHUB_API_VERSION,
+  GITHUB_JSON,
+  GithubRest,
+  githubMessage,
+  LOG_TAIL_BYTES,
+  type RestAnswer,
+  type RestRequest,
+  type TokenPermissions,
+  WORKFLOWS_WRITE,
+} from '../lib/github-rest.js';
 import { SIGNATURE_HEADER, verifyGithubSignature } from '../lib/webhook-signature.js';
+
+/** How long an installation that refused optional permissions (Workflows, not accepted yet) is minted tokens without them. */
+const OPTIONAL_REFUSED_MS = 10 * 60_000;
+
+/** Where GitHub keeps Actions logs: a job's log redirect is followed only to these (https). */
+const LOG_HOSTS = ['.actions.githubusercontent.com', '.blob.core.windows.net'];
+
+/** A log is read to its end, keeping its tail, for at most this many bytes. */
+const LOG_READ_MAX = 64 * 1024 * 1024;
+
+/** GitHub's answer when a token asks for a permission the installation hasn't accepted. */
+const notGranted = (error: unknown) => error instanceof ProviderError && error.status === 422 && /not granted/i.test(error.message);
 
 /** The header a delivery's id comes in. */
 const DELIVERY_HEADER = 'x-github-delivery';
@@ -59,6 +81,8 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
   private readonly webUrl: string;
   /** Installation tokens without write access, until 5 minutes before they expire. */
   private readonly readTokens = new Map<string, { token: string; expiresAt: string }>();
+  /** Installations that refused optional permissions, until when (ms): their tokens are minted without them. */
+  private readonly refusedOptional = new Map<string, number>();
 
   constructor(@InjectEnv() private readonly env: Env) {
     super();
@@ -111,8 +135,12 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
     };
   }
 
+  /**
+   * GitHub, with an installation token for that repo: a push's asks for Workflows too, so a push
+   * that changes `.github/workflows` goes through (contracts/github.md, "Tokens").
+   */
   async gitUpstream(link: GithubLink, repo: string, access: 'read' | 'write'): Promise<GitUpstream> {
-    const { token, expiresAt } = await this.installationToken(link.installationId, { contents: access }, repo);
+    const { token, expiresAt } = await this.installationToken(link.installationId, { contents: access }, repo, access === 'write' ? WORKFLOWS_WRITE : undefined);
     return { url: `${this.webUrl}/${repo}.git`, authorization: basicTokenAuthorization(token), expiresAt };
   }
 
@@ -124,7 +152,7 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
 
   /** One REST call straight to GitHub, with an installation token for that repo and those permissions alone. */
   protected async send(link: GithubLink, request: RestRequest): Promise<RestAnswer> {
-    const { token } = await this.installationToken(link.installationId, request.permissions, request.repo);
+    const { token } = await this.installationToken(link.installationId, request.permissions, request.repo, request.optional);
     const headers: Record<string, string> = {
       accept: request.accept ?? GITHUB_JSON,
       'x-github-api-version': GITHUB_API_VERSION,
@@ -140,13 +168,54 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
         headers,
         body: request.body === undefined ? undefined : JSON.stringify(request.body),
         signal: AbortSignal.timeout(request.timeoutMs ?? 15_000),
+        // A job's log redirects to where it is kept: followed below, without GitHub's token.
+        ...(request.logTail ? { redirect: 'manual' as const } : {}),
       });
     } catch (error) {
       throw new ProviderError(0, `GitHub can't be reached (${error instanceof Error ? error.message : String(error)}).`);
     }
+    if (request.logTail) return this.logTail(res, request.timeoutMs ?? 30_000);
     if (request.maxBytes === undefined) return { status: res.status, headers: res.headers, text: await res.text() };
     const bytes = await firstBytes(res, request.maxBytes + 1);
     return { status: res.status, headers: res.headers, text: '', bytes };
+  }
+
+  /**
+   * A job's log (contracts/github.md, "Logs of failing checks"): GitHub's redirect is followed once,
+   * only to GitHub's log hosts (or GitHub's API itself, for tests), with no credentials, asking for
+   * the last LOG_TAIL_BYTES; a server that sends the whole log is read to its end (at most
+   * LOG_READ_MAX), keeping its tail.
+   */
+  private async logTail(res: Response, timeoutMs: number): Promise<RestAnswer> {
+    if (res.status < 300 || res.status >= 400) {
+      const bytes = res.status >= 200 && res.status < 300 ? await lastBytes(res, LOG_TAIL_BYTES + 1) : (await res.body?.cancel().catch(() => undefined), Buffer.alloc(0));
+      return { status: res.status, headers: res.headers, text: '', bytes };
+    }
+    const location = res.headers.get('location');
+    await res.body?.cancel().catch(() => undefined);
+    let target: URL;
+    try {
+      target = new URL(location ?? '', this.apiUrl);
+    } catch {
+      return { status: 404, headers: res.headers, text: '' };
+    }
+    const own = target.origin === new URL(this.apiUrl).origin;
+    if (!own && (target.protocol !== 'https:' || !LOG_HOSTS.some((host) => target.hostname.endsWith(host)))) return { status: 404, headers: res.headers, text: '' };
+    let log: Response;
+    try {
+      log = await fetch(target, { headers: { range: `bytes=-${LOG_TAIL_BYTES}`, 'user-agent': 'Otterflo' }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      throw new ProviderError(0, `GitHub's log can't be reached (${error instanceof Error ? error.message : String(error)}).`);
+    }
+    if (log.status !== 200 && log.status !== 206) {
+      await log.body?.cancel().catch(() => undefined);
+      return { status: log.status, headers: res.headers, text: '' };
+    }
+    // A whole log longer than the tail, or a range that started past the log's beginning, was cut.
+    const range = /\/(\d+)$/.exec(log.headers.get('content-range') ?? '');
+    const bytes = await lastBytes(log, LOG_TAIL_BYTES + 1);
+    const cut = log.status === 206 ? !!range && Number(range[1]) > bytes.length : bytes.length > LOG_TAIL_BYTES;
+    return { status: 200, headers: new Headers({ 'otterflo-log-truncated': cut ? 'true' : 'false' }), text: '', bytes: bytes.subarray(Math.max(0, bytes.length - LOG_TAIL_BYTES)) };
   }
 
   private jwt(): string {
@@ -156,9 +225,30 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
 
   /**
    * An installation token for one repo (by its name, without the owner) or, without `repo`, for
-   * the installation's repositories, with only `permissions`. It lives an hour.
+   * the installation's repositories, with only `permissions`, and `optional` too while the
+   * installation has accepted them: GitHub refuses (422) a token that asks for a permission the
+   * App gained after the installation was made, until its owner accepts it on GitHub. Such an
+   * installation is minted tokens without them for OPTIONAL_REFUSED_MS. It lives an hour.
    */
-  private async installationToken(installationId: string, permissions: TokenPermissions, repo?: string): Promise<{ token: string; expiresAt: string }> {
+  private async installationToken(
+    installationId: string,
+    permissions: TokenPermissions,
+    repo?: string,
+    optional?: TokenPermissions,
+  ): Promise<{ token: string; expiresAt: string }> {
+    if (optional && Object.keys(optional).length && (this.refusedOptional.get(installationId) ?? 0) <= Date.now()) {
+      try {
+        return await this.mintToken(installationId, { ...optional, ...permissions }, repo);
+      } catch (error) {
+        if (!notGranted(error)) throw error;
+        if (this.refusedOptional.size > 1000) this.refusedOptional.clear();
+        this.refusedOptional.set(installationId, Date.now() + OPTIONAL_REFUSED_MS);
+      }
+    }
+    return this.mintToken(installationId, permissions, repo);
+  }
+
+  private async mintToken(installationId: string, permissions: TokenPermissions, repo?: string): Promise<{ token: string; expiresAt: string }> {
     // Tokens that only read are kept until 5 minutes before they expire: a read costs one call.
     const reads = Object.values(permissions).every((access) => access === 'read');
     const key = `${installationId}|${repo?.toLowerCase() ?? '*'}|${JSON.stringify(Object.entries(permissions).sort())}`;
@@ -224,6 +314,27 @@ export class DirectGithubProvider extends GithubRest implements GithubProvider {
     }
     return ids;
   }
+}
+
+/** A body's last `keep` bytes, read to its end but never past LOG_READ_MAX. */
+async function lastBytes(res: Response, keep: number): Promise<Buffer> {
+  if (!res.body) return Buffer.alloc(0);
+  const chunks: Buffer[] = [];
+  let kept = 0;
+  let read = 0;
+  const reader = res.body.getReader();
+  while (read < LOG_READ_MAX) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunk = Buffer.from(value);
+    read += chunk.length;
+    chunks.push(chunk);
+    kept += chunk.length;
+    while (chunks.length > 1 && kept - chunks[0]!.length >= keep) kept -= chunks.shift()!.length;
+  }
+  await reader.cancel().catch(() => undefined);
+  const all = Buffer.concat(chunks);
+  return all.subarray(Math.max(0, all.length - keep));
 }
 
 /** A body's first `limit` bytes: what is past them is never read. */

@@ -40,6 +40,43 @@ describe('the direct provider (our GitHub App)', () => {
       seen.push({ method: req.method ?? '', path, authorization: req.headers.authorization, body });
       const send = (status: number, value: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
       if (path === '/app/installations/77/access_tokens') return send(201, { token: `ghs_${seen.length}`, expires_at: '2026-11-27T11:00:00Z' });
+      // An installation that hasn't accepted the App's newer permissions (Workflows, Commit statuses, Actions) yet.
+      if (path === '/app/installations/78/access_tokens') {
+        const asked = body.permissions ?? {};
+        if (asked.workflows || asked.statuses || asked.actions) return send(422, { message: 'The permissions requested are not granted to this installation.' });
+        return send(201, { token: `ghs_${seen.length}`, expires_at: '2026-11-27T11:00:00Z' });
+      }
+      // 105 check runs on one commit, over two pages, and two commit statuses.
+      const runsPage = /^\/repos\/acme\/app\/commits\/f{40}\/check-runs\?per_page=100(?:&page=(\d+))?$/.exec(path);
+      if (runsPage) {
+        const page = Number(runsPage[1] ?? 1);
+        const all = Array.from({ length: 105 }, (_, index) => ({
+          id: 5_000_000_000 + index,
+          name: `job ${index}`,
+          status: 'completed',
+          conclusion: index === 104 ? 'failure' : 'success',
+          html_url: `https://github.example/acme/app/actions/runs/1/job/${5_000_000_000 + index}`,
+          app: { slug: 'github-actions' },
+        }));
+        return send(200, { total_count: all.length, check_runs: all.slice((page - 1) * 100, page * 100) });
+      }
+      if (path === `/repos/acme/app/commits/${'f'.repeat(40)}/status?per_page=100`) {
+        return send(200, {
+          state: 'failure',
+          total_count: 2,
+          statuses: [
+            { context: 'ci/jenkins', state: 'error', target_url: 'https://ci.acme.example/7', description: 'Build broke', updated_at: '2026-12-17T10:00:00Z' },
+            { context: 'deploy/preview', state: 'pending', target_url: null, description: null, updated_at: '2026-12-17T10:01:00Z' },
+          ],
+        });
+      }
+      // A job's log: a redirect to where it is kept, which wants no token.
+      if (path === '/repos/acme/app/actions/jobs/5000000104/logs') return res.writeHead(302, { location: `${base}/blob/job-5000000104.txt?sig=1` }).end();
+      if (path === '/repos/acme/app/actions/jobs/5000000001/logs') return res.writeHead(302, { location: 'https://evil.example/steal' }).end();
+      if (path.startsWith('/blob/job-5000000104.txt')) {
+        const lines = Array.from({ length: 5000 }, (_, index) => `2026-12-17T10:04:05.${String(index).padStart(7, '0')}Z line ${index}`);
+        return res.writeHead(200, { 'content-type': 'text/plain' }).end(`${lines.join('\n')}\n`);
+      }
       if (path === '/app/installations/77') return send(200, { id: 77, account: { login: 'acme', type: 'Organization' }, repository_selection: 'selected', suspended_at: null });
       if (path === '/app/installations/404') return send(404, { message: 'Not Found' });
       if (path === '/login/oauth/access_token') return send(200, body.code === 'good' ? { access_token: 'ghu_person' } : { error: 'bad_verification_code' });
@@ -96,7 +133,8 @@ describe('the direct provider (our GitHub App)', () => {
     expect(Buffer.from(upstream.authorization.replace('Basic ', ''), 'base64').toString()).toBe('x-access-token:ghs_1');
     expect(upstream.expiresAt).toBe('2026-11-27T11:00:00Z');
     const minted = seen[0]!;
-    expect(minted.body).toEqual({ permissions: { contents: 'write' }, repositories: ['app'] });
+    // Workflows too: a push that changes .github/workflows goes through.
+    expect(minted.body).toEqual({ permissions: { contents: 'write', workflows: 'write' }, repositories: ['app'] });
     const [header, payload, signature] = minted.authorization!.replace('Bearer ', '').split('.');
     expect(verify('sha256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature!, 'base64url'))).toBe(true);
     expect(JSON.parse(Buffer.from(payload!, 'base64url').toString()).iss).toBe('123456');
@@ -120,9 +158,10 @@ describe('the direct provider (our GitHub App)', () => {
     // The first merge in acme/app finds its method: merge commits aren't allowed there, squash merges are.
     expect(await provider.merge(link, 'acme/app', 14, { sha: head, message }, { userId: 'u1' })).toEqual({ merged: true, sha: 'd'.repeat(40), message: 'Pull Request successfully merged' });
     expect(puts()).toEqual(['/repos/acme/app/pulls/14/merge merge', '/repos/acme/app/pulls/14/merge squash']);
+    // A merge that changes .github/workflows needs Workflows too.
     expect(seen.filter((call) => call.path.endsWith('/access_tokens')).map((call) => call.body)).toEqual([
-      { permissions: { contents: 'write' }, repositories: ['app'] },
-      { permissions: { contents: 'write' }, repositories: ['app'] },
+      { permissions: { contents: 'write', workflows: 'write' }, repositories: ['app'] },
+      { permissions: { contents: 'write', workflows: 'write' }, repositories: ['app'] },
     ]);
     expect(seen.find((call) => call.method === 'PUT')!.body).toEqual({ sha: head, merge_method: 'merge', commit_message: message });
     expect(seen.some((call) => call.method === 'GET')).toBe(false);
@@ -144,6 +183,62 @@ describe('the direct provider (our GitHub App)', () => {
     expect(await provider.merge(link, 'acme/lib', 3, { sha: head, message }, { userId: 'u1' })).toMatchObject({ merged: true });
     expect(puts()).toEqual(['/repos/acme/lib/pulls/9/merge merge', '/repos/acme/lib/pulls/3/merge merge']);
     await expect(provider.merge(link, 'acme/lib', 404, { sha: head, message }, { userId: 'u1' })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("pushes without Workflows where the installation hasn't accepted it yet, and remembers that", async () => {
+    const older = { installationId: '78', workspaceId: 'w2' };
+    seen.length = 0;
+    const upstream = await provider.gitUpstream(older, 'acme/app', 'write');
+    expect(upstream.url).toBe(`${base}/acme/app.git`);
+    const asked = () => seen.filter((call) => call.path.endsWith('/access_tokens')).map((call) => call.body.permissions);
+    expect(asked()).toEqual([
+      { contents: 'write', workflows: 'write' },
+      { contents: 'write' },
+    ]);
+    // The next push asks once, without it.
+    seen.length = 0;
+    await provider.gitUpstream(older, 'acme/app', 'write');
+    expect(asked()).toEqual([{ contents: 'write' }]);
+    // A read never asks for it.
+    seen.length = 0;
+    await provider.gitUpstream(link, 'acme/app', 'read');
+    expect(asked()).toEqual([{ contents: 'read' }]);
+  });
+
+  it("reads every page of a commit's check runs, then its commit statuses as checks", async () => {
+    seen.length = 0;
+    const checks = await provider.checks(link, 'acme/app', 'f'.repeat(40));
+    expect(checks).toHaveLength(107);
+    expect(checks[104]).toMatchObject({ name: 'job 104', conclusion: 'failure', source: 'check_run', jobId: '5000000104' });
+    expect(checks.slice(105)).toEqual([
+      { name: 'ci/jenkins', status: 'completed', conclusion: 'failure', url: 'https://ci.acme.example/7', completedAt: '2026-12-17T10:00:00Z', summary: 'Build broke', source: 'status', jobId: null },
+      { name: 'deploy/preview', status: 'in_progress', conclusion: null, url: null, completedAt: null, summary: null, source: 'status', jobId: null },
+    ]);
+    const tokens = seen.filter((call) => call.path.endsWith('/access_tokens')).map((call) => call.body.permissions);
+    expect(tokens).toContainEqual({ checks: 'read' });
+    expect(tokens).toContainEqual({ statuses: 'read' });
+  });
+
+  it("leaves commit statuses out where the installation hasn't accepted Commit statuses yet", async () => {
+    const checks = await provider.checks({ installationId: '78', workspaceId: 'w2' }, 'acme/app', 'f'.repeat(40));
+    expect(checks).toHaveLength(105);
+    expect(checks.every((check) => check.source === 'check_run')).toBe(true);
+  });
+
+  it("reads the end of a job's log where GitHub keeps it, without GitHub's token, and nowhere else", async () => {
+    seen.length = 0;
+    const log = await provider.jobLog(link, 'acme/app', '5000000104');
+    expect(log?.truncated).toBe(true);
+    expect(Buffer.byteLength(log!.text)).toBeLessThanOrEqual(64 * 1024);
+    expect(log!.text.trimEnd().endsWith('line 4999')).toBe(true);
+    expect(seen.find((call) => call.path.endsWith('/access_tokens'))?.body.permissions).toEqual({ actions: 'read' });
+    const fetched = seen.find((call) => call.path.startsWith('/blob/'));
+    expect(fetched?.authorization).toBeUndefined();
+    // A redirect anywhere but GitHub's log hosts isn't followed.
+    expect(await provider.jobLog(link, 'acme/app', '5000000001')).toBeNull();
+    // Nor a job id that isn't one, nor an installation without Actions read.
+    expect(await provider.jobLog(link, 'acme/app', '../../x')).toBeNull();
+    expect(await provider.jobLog({ installationId: '78', workspaceId: 'w2' }, 'acme/app', '5000000104')).toBeNull();
   });
 
   it("proves who installed the App with their sign-in, then reads the installation", async () => {

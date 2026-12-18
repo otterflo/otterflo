@@ -50,6 +50,7 @@ import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./
 import { type PlanLimit, planLimitLine } from "@/features/machines/plan-limit";
 import { TaskAgentsCard } from "@/features/swarms/agents-card";
 import { DoneLine } from "@/features/runs/done-line";
+import { RunNoticeLine } from "@/features/runs/run-notice-line";
 import { SummaryText } from "@/features/runs/summary-text";
 
 /*
@@ -210,6 +211,8 @@ export function RunCard({
       <div className="flex flex-col px-3 pb-1.5">
         {/* Where it ran when that isn't where it was sent, and who pays now (contracts/run-locations.md). */}
         {place.waiting ? null : <RunPlaceNoteView fields={place} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="mb-1" />}
+        {/* Why it has no repo checkouts, before its work (`run.notice`). */}
+        {live?.notice ? <RunNoticeLine notice={live.notice} className="mb-1" /> : null}
         {/* The agent's plan, as the chat shows it: how far along, what it is on, the checklist. */}
         {live?.plan?.length ? <PlanLine entries={live.plan} /> : null}
         {done.length > 0 ? (

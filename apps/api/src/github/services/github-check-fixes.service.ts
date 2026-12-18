@@ -2,12 +2,13 @@ import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { invalid, unavailable } from '../../common/lib/errors.js';
-import type { CheckFixClaim, RunFixesCheck } from '../../runs/lib/check-fix.js';
+import type { CheckFixClaim, VerifiedCheckFix } from '../../runs/lib/check-fix.js';
 import { CheckFixes } from '../../runs/services/check-fixes.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { GITHUB_PROVIDER, type GithubProvider } from '../lib/github-provider.js';
 import { FAILED_CONCLUSIONS } from '../lib/github-types.js';
 import { providerProblem } from '../lib/provider-errors.js';
+import { GithubCheckLogsService } from './github-check-logs.service.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 
 /**
@@ -23,13 +24,18 @@ export class GithubCheckFixesService implements OnModuleInit {
     private readonly installations: GithubInstallationsService,
     private readonly checkFixes: CheckFixes,
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
+    private readonly logs: GithubCheckLogsService,
   ) {}
 
   onModuleInit(): void {
     this.checkFixes.set((target, claim) => this.verify(target, claim));
   }
 
-  async verify({ workspaceId, taskId }: { workspaceId: string; taskId: string }, claim: CheckFixClaim): Promise<RunFixesCheck> {
+  /**
+   * The claim, checked, with the end of the failed job's log when it is a GitHub Actions job
+   * (contracts/github.md, "Logs of failing checks"): it goes in the run's instruction, not on the run.
+   */
+  async verify({ workspaceId, taskId }: { workspaceId: string; taskId: string }, claim: CheckFixClaim): Promise<VerifiedCheckFix> {
     if (!(await this.provider.isConfigured())) throw unavailable("GitHub isn't set up on this server.");
     const number = claim.pullRequest;
     const row = await this.branches.findOne({ where: { workspaceId, taskId, prNumber: number }, relations: { mount: true } });
@@ -49,7 +55,9 @@ export class GithubCheckFixesService implements OnModuleInit {
     }
     const failed = checks.find((check) => check.name === claim.check && check.status === 'completed' && FAILED_CONCLUSIONS.has(check.conclusion ?? ''));
     if (!failed) throw invalid(`The check "${claim.check}" hasn't failed on #${number}'s latest commit, so there is nothing to fix.`);
+    const logs = await this.logs.forFailed(linkOf(installation), row.mount.repo, sha, [failed.name], { checks });
     return {
+      ...(logs.length ? { logs } : {}),
       mountId: row.mount.id,
       repo: row.mount.repo,
       branch: row.branch,

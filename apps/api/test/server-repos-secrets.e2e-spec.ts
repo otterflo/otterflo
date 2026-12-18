@@ -184,7 +184,7 @@ describe('repos and secrets on a server (e2e)', () => {
     }
   });
 
-  it("refuses a server's task with repos when the git proxy has no public address", async () => {
+  it("runs a server's task without its repos when the git proxy has no public address, and says why once", async () => {
     const { GithubRunsService } = await import('../src/github/services/github-runs.service.js');
     const service = t.app.get(GithubRunsService) as unknown as { env: Record<string, unknown> };
     const before = service.env.GIT_PROXY_PUBLIC_URL;
@@ -192,10 +192,41 @@ describe('repos and secrets on a server (e2e)', () => {
     try {
       const { runId, lease } = await claimedRun('No proxy');
       const context = await call(lease, 'GET', `/v1/runner/runs/${runId}/context`);
-      expect(context.status).toBe(400);
-      expect(context.body.error.message).toBe("build-box can't check repos out: this Otterflo server's git proxy has no public address.");
+      expect(context.status).toBe(200);
+      expect(context.body.repos).toEqual([]);
+      // The agent hears why, so it can tell the person.
+      expect(context.body.instruction).toContain("The GitHub repo acme/app isn't checked out in this run: build-box can't reach this Otterflo server's git proxy");
+      // The person sees it in the run, once, however often the context is read (contracts/github.md, "When a run gets no repos").
+      expect((await call(lease, 'GET', `/v1/runner/runs/${runId}/context`)).status).toBe(200);
+      const notices = await eventually(async () => {
+        const rows = (await t.db.query(`SELECT "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'run.notice'`, [runId])).rows as Array<{ data: Json }>;
+        return rows.length ? rows : undefined;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect((await t.db.query(`SELECT 1 FROM "run_events" WHERE "run_id" = $1 AND "type" = 'run.notice'`, [runId])).rows).toHaveLength(1);
+      expect(notices[0]!.data).toEqual({
+        kind: 'repos',
+        reason: 'git_proxy_no_public_address',
+        text: "No repo checkouts in this run: build-box can't reach this Otterflo server's git proxy, which has no public address. Its operator sets GIT_PROXY_PUBLIC_URL.",
+        link: 'plugins_github',
+      });
     } finally {
       service.env.GIT_PROXY_PUBLIC_URL = before;
     }
+  });
+
+  it("refuses a stopped server run's push at once: nobody is asked, no card waits", async () => {
+    const { runId, taskId } = await claimedRun('Stop before the push');
+    await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await eventually(async () => ((await t.db.query(`SELECT "status" FROM "runs" WHERE "id" = $1`, [runId])).rows[0]?.status === 'stopped' ? true : undefined));
+    const branch = `otterflo/${taskId}-stop-before-the-push`;
+    const res = await fetch(`${t.url}/internal/runs/${runId}/github/push-approval`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${AGENTS_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ title: `Push 1 commit to ${branch}`, details: 'OpenCode wants to push 1 commit.', input: { repo: 'acme/app', branch, commitCount: 1 } }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ decision: 'deny', message: 'the run stopped before anyone answered', expired: false, refused: 'stopped' });
+    expect((await t.db.query(`SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "tool" = 'git_push'`, [runId])).rows).toEqual([]);
   });
 });

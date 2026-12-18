@@ -758,6 +758,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'run.rerouted':
       case 'run.waiting':
         return { data };
+      // The API's own notice, written as it is kept (contracts/github.md, "When a run gets no repos").
+      case 'run.notice':
+        return { data };
       // Runs that start runs (contracts/agent-swarms.md, "Events"): the API writes them as they are
       // kept. The swarms module changes the runs' status itself (a park, a wake), under its own locks.
       case 'helper.started':
