@@ -392,6 +392,18 @@
     @apply bg-background text-sm text-foreground antialiased;
   }
   /*
+   * Code keeps the system's own text smoothing. The body's `antialiased` turns off macOS's stem
+   * darkening, which leaves light monospace text on dark grounds thin and soft beside a code editor's.
+   */
+  .font-mono,
+  code,
+  kbd,
+  pre,
+  samp {
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
+  }
+  /*
    * No focus rings or glows anywhere (docs/design.md): the browser never draws one. Keyboard
    * focus makes a control one shade darker, like hover, and each control sets that look with
    * `focus-visible:`. These catch the ones that only set a hover look, so focus never goes
