@@ -9,7 +9,10 @@ import {
   folderTarget,
   keptBy,
   leaveOutNeighbors,
+  notHereLine,
+  reposNotHere,
   reposStay,
+  retryText,
   rowState,
   treeLines,
   uploadFirst,
@@ -223,6 +226,36 @@ describe("a drive's repos (Repo folders on a drive)", () => {
       action: "retry",
       reveal: true,
     });
+  });
+
+  it("not on this computer are the ones not cloned or not in the drive yet", () => {
+    const here = row({ localPath: "/Users/alex/Otterflo/.repos/Acme Software/Development/web", linked: true });
+    const checking = row({ state: "waiting", localPath: here.localPath! });
+    const toClone = row({ name: "api", path: "/Development/api", state: "waiting" });
+    const cloning = row({ name: "app", path: "/Development/app", state: "cloning", progress: 0.4 });
+    const failed = row({ name: "site", path: "/Product/site", state: "failed", message: "fatal: early EOF" });
+    const blocked = row({ name: "docs", path: "/Product/docs", state: "blocked", linked: false, message: "~/Otterflo/Acme/Product/docs isn’t empty." });
+    const unlinked = row({ name: "ops", path: "/Product/ops", localPath: "/Users/alex/Otterflo/.repos/Acme/Product/ops", linked: false });
+    // Before the app looked at its link, a clone counts as here.
+    const unknown = row({ name: "cli", path: "/Product/cli", localPath: "/Users/alex/Otterflo/.repos/Acme/Product/cli" });
+    expect(reposNotHere([here, checking, toClone, cloning, failed, blocked, unlinked, unknown])).toEqual([toClone, cloning, failed, blocked, unlinked]);
+    expect(reposNotHere(null)).toEqual([]);
+  });
+
+  it("say why under the name, with a failed repo's next try on its own", () => {
+    const now = Date.UTC(2026, 11, 18, 15, 0);
+    expect(retryText(null, now)).toBeNull();
+    expect(retryText(now + 4 * 60_000 + 10_000, now)).toBe("Tries again in 5 min");
+    expect(retryText(now + 60 * 60_000, now)).toBe("Tries again in an hour");
+    expect(retryText(now - 1_000, now)).toBe("Tries again in a moment");
+    const reach = "Your git can’t reach acme/site on GitHub. Check that you can clone it in Terminal.";
+    expect(notHereLine(row({ state: "failed", message: reach, retryAt: now + 60_000 }), now)).toBe(`${reach} · Tries again in 1 min`);
+    // An app from before retries on its own: just git's line.
+    expect(notHereLine(row({ state: "failed", message: "fatal: early EOF" }), now)).toBe("fatal: early EOF");
+    expect(notHereLine(row({ state: "blocked", message: "~/Otterflo/Acme/Product/docs isn’t empty." }), now)).toBe("~/Otterflo/Acme/Product/docs isn’t empty.");
+    expect(notHereLine(row({ linked: false }), now)).toBe("Cloned. It appears in the drive once its folder there is free.");
+    expect(notHereLine(row({ state: "cloning", progress: 0.4 }), now)).toBeNull();
+    expect(notHereLine(row({ state: "waiting" }), now)).toBeNull();
   });
 
   it("are named in the remove warning, since their clones stay", () => {

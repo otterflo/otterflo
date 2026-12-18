@@ -164,7 +164,12 @@ impl Git {
 
     /// Whether the person's git can reach `url` (`git ls-remote <url> HEAD`).
     pub async fn reachable(&self, dir: &Path, url: &str) -> bool {
-        self.run(dir, &["ls-remote", "--quiet", url, "HEAD"], REMOTE_TIMEOUT).await.is_ok()
+        self.reach(dir, url).await.is_ok()
+    }
+
+    /// `git ls-remote <url> HEAD`: nothing when the person's git can reach `url`, else git's last line.
+    pub async fn reach(&self, dir: &Path, url: &str) -> Result<(), String> {
+        self.run(dir, &["ls-remote", "--quiet", url, "HEAD"], REMOTE_TIMEOUT).await.map(|_| ())
     }
 
     /// `git clone --progress <url> <dest>`, reporting progress from 0 to 1.
@@ -302,9 +307,16 @@ pub fn parse_status(text: &str) -> Status {
     status
 }
 
-/// Git's last line worth showing, without any address that carries a password or token.
+/// The hint git adds after a remote it can't read, which says nothing about why.
+const REMOTE_HINT: [&str; 3] =
+    ["fatal: Could not read from remote repository.", "Please make sure you have the correct access rights", "and the repository exists."];
+
+/// Git's last line worth showing (past the hint it adds after a remote it can't read: the line
+/// before it says why), without any address that carries a password or token.
 pub fn last_line(text: &str) -> String {
-    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty() && parse_progress(line).is_none()).unwrap_or("git failed.");
+    let worth = |line: &&str| !line.is_empty() && parse_progress(line).is_none();
+    let lines = || text.lines().map(str::trim).filter(worth);
+    let line = lines().rfind(|line| !REMOTE_HINT.contains(line)).or_else(|| lines().next_back()).unwrap_or("git failed.");
     redact(line).chars().take(300).collect()
 }
 
@@ -432,6 +444,10 @@ mod tests {
         );
         assert_eq!(last_line("Cloning into 'web'...\nfatal: repository not found\n\n"), "fatal: repository not found");
         assert_eq!(last_line(""), "git failed.");
+        // Past git's hint, to the line that says why.
+        let ssh = "git@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
+        assert_eq!(last_line(ssh), "git@github.com: Permission denied (publickey).");
+        assert_eq!(last_line("fatal: Could not read from remote repository.\n"), "fatal: Could not read from remote repository.");
     }
 
     use super::tests_support::{git_for_tests, origin, run};

@@ -3,12 +3,14 @@
 //! at its path inside the folder, where the sync never enters (`otterflo_sync::folder_rules`); a
 //! drive clones them outside the drive and links them in (`crate::drives::repos`). `RepoSet` is
 //! what both keep: the mounts, one clone at a time in path order, `git status` and `git fetch` on
-//! their schedule, Pull and Try again.
+//! their schedule, Pull and Try again. A failed clone tries again on its own after 1, 5, 15 and 60
+//! minutes, then hourly (sooner when the network comes back, never within a minute of the last
+//! try); a blocked one is looked at again on every pass and clones once its path is free.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use otterflo_sync::never_synced::is_never_synced_name;
 use serde::Serialize;
@@ -19,6 +21,14 @@ use crate::api::RepoMount;
 const STATUS_EVERY: Duration = Duration::from_secs(2 * 60);
 const FETCH_EVERY: Duration = Duration::from_secs(10 * 60);
 const FETCH_AT_MOST: Duration = Duration::from_secs(60);
+/// How long a failed repo waits before it tries again on its own, by failures in a row; hourly
+/// after the last.
+const RETRY_AFTER: [Duration; 4] = [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60), Duration::from_secs(60 * 60)];
+
+/// The wait before a failed repo's next try on its own, after `failures` in a row (1 or more).
+pub fn retry_after(failures: u32) -> Duration {
+    RETRY_AFTER[(failures.max(1) as usize - 1).min(RETRY_AFTER.len() - 1)]
+}
 
 /// D18b's "On this Mac" for a repo folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -55,11 +65,30 @@ pub struct Repo {
     pub message: Option<String>,
     pub checked: Option<Instant>,
     pub fetched: Option<Instant>,
+    /// Failed tries in a row, for the wait before the next one (`retry_after`).
+    pub failures: u32,
+    /// When the last try failed, and when a failed repo tries again on its own.
+    pub failed_at: Option<Instant>,
+    pub retry_at: Option<Instant>,
 }
 
 impl Repo {
     pub fn new(mount: RepoMount) -> Self {
-        Self { mount, state: RepoState::Waiting, branch: None, changed: 0, ahead: 0, behind: 0, progress: None, message: None, checked: None, fetched: None }
+        Self {
+            mount,
+            state: RepoState::Waiting,
+            branch: None,
+            changed: 0,
+            ahead: 0,
+            behind: 0,
+            progress: None,
+            message: None,
+            checked: None,
+            fetched: None,
+            failures: 0,
+            failed_at: None,
+            retry_at: None,
+        }
     }
 
     /// The state from `git status`.
@@ -72,6 +101,30 @@ impl Repo {
         self.message = None;
         self.state = state_of(status);
         self.checked = Some(Instant::now());
+        self.failures = 0;
+        self.failed_at = None;
+        self.retry_at = None;
+    }
+
+    /// Git failed: `failed` with git's line, and its next try on its own after a wait that grows
+    /// with each failure in a row. Returns the wait.
+    pub fn fail(&mut self, message: String) -> Duration {
+        let now = Instant::now();
+        self.failures += 1;
+        let wait = retry_after(self.failures);
+        self.state = RepoState::Failed;
+        self.progress = None;
+        self.message = Some(message);
+        self.failed_at = Some(now);
+        self.retry_at = Some(now + wait);
+        wait
+    }
+
+    /// A failed repo's next try on its own, in milliseconds since 1970, for the pages.
+    pub fn retry_at_ms(&self) -> Option<u64> {
+        let at = self.retry_at.filter(|_| self.state == RepoState::Failed)?;
+        let when = SystemTime::now() + at.saturating_duration_since(Instant::now());
+        when.duration_since(UNIX_EPOCH).ok().map(|since| since.as_millis() as u64)
     }
 }
 
@@ -172,19 +225,29 @@ pub async fn examine(git: &Git, dest: &Path, repo: &str) -> Spot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloneError {
     Blocked(String),
-    Failed(String),
+    /// The sentence shown, and git's own lines when the sentence isn't one (for the log).
+    Failed {
+        message: String,
+        git: Option<String>,
+    },
 }
 
-/// The sentence for a repo folder's path that isn't free.
+impl CloneError {
+    fn failed(message: impl Into<String>) -> Self {
+        Self::Failed { message: message.into(), git: None }
+    }
+}
+
+/// The sentence for a repo folder's path that isn't free: it clones once the path is.
 pub fn not_empty(shown: &str) -> String {
-    format!("{shown} isn't empty. Move what's there, then try again.")
+    format!("{shown} isn't empty. Move what's there, and it clones on its own.")
 }
 
 /// Clones `mount` at its checkout in `layout` with the person's git: into `<clones>/<mount id>`
 /// first, then moved into place, so a half-made clone never sits at the path. `shown` is the path
 /// as the person knows it, for messages.
 pub async fn clone_into(git: &Git, layout: &Layout, mount: &RepoMount, shown: &str, progress: impl Fn(f32)) -> Result<(), CloneError> {
-    let dest = layout.checkout(mount).ok_or_else(|| CloneError::Failed("That repo folder's path can't be used here.".into()))?;
+    let dest = layout.checkout(mount).ok_or_else(|| CloneError::failed("That repo folder's path can't be used here."))?;
     let blocked = || CloneError::Blocked(not_empty(shown));
     match examine(git, &dest, &mount.repo).await {
         Spot::Same => return Ok(()),
@@ -192,25 +255,30 @@ pub async fn clone_into(git: &Git, layout: &Layout, mount: &RepoMount, shown: &s
         Spot::Free | Spot::Empty => {}
     }
     if !mount.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || mount.id.is_empty() {
-        return Err(CloneError::Failed("That repo mount's id isn't one Otterflo makes.".into()));
+        return Err(CloneError::failed("That repo mount's id isn't one Otterflo makes."));
     }
     // Git runs in the clones' folder, which is made before anything else.
-    std::fs::create_dir_all(&layout.clones).map_err(|error| CloneError::Failed(error.to_string()))?;
+    std::fs::create_dir_all(&layout.clones).map_err(|error| CloneError::failed(error.to_string()))?;
     let mut url = None;
+    let mut said = Vec::new();
     for address in git::addresses(&mount.repo) {
-        if git.reachable(&layout.clones, &address).await {
-            url = Some(address);
-            break;
+        match git.reach(&layout.clones, &address).await {
+            Ok(()) => {
+                url = Some(address);
+                break;
+            }
+            Err(line) => said.push(format!("{}: {line}", if address.starts_with("https://") { "https" } else { "ssh" })),
         }
     }
-    let url = url.ok_or_else(|| {
-        CloneError::Failed(format!("Your git can't reach {} on GitHub. Check that you can clone it in Terminal, then try again.", mount.repo))
+    let url = url.ok_or_else(|| CloneError::Failed {
+        message: format!("Your git can't reach {} on GitHub. Check that you can clone it in Terminal.", mount.repo),
+        git: Some(said.join("; ")),
     })?;
     let temp = layout.clones.join(&mount.id);
     let _ = std::fs::remove_dir_all(&temp);
     if let Err(message) = git.clone(&layout.clones, &url, &temp, progress).await {
         let _ = std::fs::remove_dir_all(&temp);
-        return Err(CloneError::Failed(message));
+        return Err(CloneError::failed(message));
     }
     place(git, &temp, &dest, &mount.repo).await.map_err(|_| {
         let _ = std::fs::remove_dir_all(&temp);
@@ -243,12 +311,16 @@ pub type Changed<'a> = &'a (dyn Fn() + Sync);
 /// The repos of one workspace folder or drive, by mount id, as this Mac has them.
 #[derive(Debug, Default)]
 pub struct RepoSet {
+    /// Whose repos, for the log: `folder` or `drive`, and its id (`<userId>.<workspaceId>`).
+    kind: &'static str,
+    id: String,
     repos: Mutex<BTreeMap<String, Repo>>,
 }
 
 impl RepoSet {
-    pub fn new(mounts: impl IntoIterator<Item = RepoMount>) -> Self {
-        Self { repos: Mutex::new(mounts.into_iter().map(|mount| (mount.id.clone(), Repo::new(mount))).collect()) }
+    /// A workspace folder's (`kind` "folder") or a drive's ("drive") repos.
+    pub fn new(kind: &'static str, id: &str, mounts: impl IntoIterator<Item = RepoMount>) -> Self {
+        Self { kind, id: id.to_string(), repos: Mutex::new(mounts.into_iter().map(|mount| (mount.id.clone(), Repo::new(mount))).collect()) }
     }
 
     pub fn mounts(&self) -> Vec<RepoMount> {
@@ -284,12 +356,32 @@ impl RepoSet {
         (before != after, gone)
     }
 
-    /// "Try again" on a repo that is blocked or failed: it waits for the next pass.
+    /// "Try again" on a repo that is blocked or failed: it goes on the next pass, without waiting
+    /// for its next try on its own.
     pub fn retry(&self, id: &str) {
         self.update(id, |repo| {
-            repo.state = RepoState::Waiting;
-            repo.message = None;
+            if matches!(repo.state, RepoState::Blocked | RepoState::Failed) {
+                repo.state = RepoState::Waiting;
+                repo.message = None;
+                repo.retry_at = None;
+            }
         });
+    }
+
+    /// The network is back: each failed repo tries again on the next pass, though never within
+    /// a minute of its last try. Returns whether one is sooner now.
+    pub fn online_again(&self) -> bool {
+        let now = Instant::now();
+        let mut sooner = false;
+        for repo in self.repos.lock().unwrap().values_mut() {
+            let (RepoState::Failed, Some(at)) = (repo.state, repo.retry_at) else { continue };
+            let soonest = repo.failed_at.map_or(now, |failed| failed + RETRY_AFTER[0]).max(now);
+            if soonest < at {
+                repo.retry_at = Some(soonest);
+                sooner = true;
+            }
+        }
+        sooner
     }
 
     pub fn update(&self, id: &str, change: impl FnOnce(&mut Repo)) {
@@ -300,8 +392,9 @@ impl RepoSet {
 
     /// Clones what isn't cloned (one at a time, in path order) and checks each repo's state:
     /// `git status` every 2 minutes, `git fetch` every 10 (and, with `now`, a status now and a
-    /// fetch when the last is over a minute old). Blocked and failed repos wait for Try again
-    /// (`retry` lists their ids). Returns whether a clone finished.
+    /// fetch when the last is over a minute old). A failed repo tries again on its own once its
+    /// wait is over (`retry_after`), a blocked one as soon as its path is free, and either at once
+    /// with Try again (`retry` lists their ids). Returns whether a clone finished.
     pub async fn keep(&self, git: &Git, layout: &Layout, now: bool, retry: &[String], stopped: &(dyn Fn() -> bool + Sync), changed: Changed<'_>) -> bool {
         let mut mounts = self.mounts();
         mounts.sort_by(|a, b| a.path.cmp(&b.path));
@@ -311,12 +404,20 @@ impl RepoSet {
                 break;
             }
             let Some(dest) = layout.checkout(&mount) else { continue };
-            let (state, checked, fetched) = match self.repos.lock().unwrap().get(&mount.id) {
-                Some(repo) => (repo.state, repo.checked, repo.fetched),
+            let (state, checked, fetched, retry_at) = match self.repos.lock().unwrap().get(&mount.id) {
+                Some(repo) => (repo.state, repo.checked, repo.fetched, repo.retry_at),
                 None => continue,
             };
-            let stuck = matches!(state, RepoState::Blocked | RepoState::Failed) && !retry.contains(&mount.id);
-            if stuck {
+            let asked = retry.contains(&mount.id);
+            let waits = match state {
+                // Its next try on its own isn't due yet (none: it waits for Try again).
+                RepoState::Failed => !asked && !retry_at.is_some_and(|at| at <= Instant::now()),
+                // Its path is looked at on every pass, without git's network: it goes on once the
+                // path is free, or holds this repo.
+                RepoState::Blocked => !asked && examine(git, &dest, &mount.repo).await == Spot::Taken,
+                _ => false,
+            };
+            if waits {
                 continue;
             }
             if !dest.join(".git").exists() {
@@ -328,7 +429,8 @@ impl RepoSet {
                 let _ = git.fetch(&dest).await;
                 self.update(&mount.id, |repo| repo.fetched = Some(Instant::now()));
             }
-            if now || fetch_due || checked.is_none_or(|at| at.elapsed() > STATUS_EVERY) || matches!(state, RepoState::Waiting) {
+            let stale = checked.is_none_or(|at| at.elapsed() > STATUS_EVERY);
+            if now || fetch_due || stale || matches!(state, RepoState::Waiting | RepoState::Failed | RepoState::Blocked) {
                 self.check(git, layout, &mount, changed).await;
             }
         }
@@ -339,6 +441,7 @@ impl RepoSet {
     pub async fn check(&self, git: &Git, layout: &Layout, mount: &RepoMount, changed: Changed<'_>) {
         let Some(dest) = layout.checkout(mount) else { return };
         let status = git.status(&dest).await;
+        let mut failed = None;
         let moved = {
             let mut repos = self.repos.lock().unwrap();
             let Some(repo) = repos.get_mut(&mount.id) else { return };
@@ -346,12 +449,15 @@ impl RepoSet {
             match status {
                 Ok(status) => repo.apply(&status),
                 Err(message) => {
-                    repo.state = RepoState::Failed;
-                    repo.message = Some(message);
+                    let wait = repo.fail(message.clone());
+                    failed = Some((message, repo.failures, wait));
                 }
             }
             before != (repo.state, repo.branch.clone(), repo.changed, repo.ahead, repo.behind)
         };
+        if let Some((line, failures, wait)) = failed {
+            tracing::warn!(place = %self.kind, id = %self.id, mount = %mount.id, repo = %mount.repo, failures, retry_in_secs = wait.as_secs(), "git status failed: {line}");
+        }
         if moved {
             changed();
         }
@@ -366,7 +472,8 @@ impl RepoSet {
         });
         changed();
         let last = Mutex::new(0.0f32);
-        let result = clone_into(git, layout, mount, &layout.shown(mount), |done| {
+        let shown = layout.shown(mount);
+        let result = clone_into(git, layout, mount, &shown, |done| {
             let mut last = last.lock().unwrap();
             if done - *last >= 0.02 || done >= 1.0 {
                 *last = done;
@@ -375,23 +482,34 @@ impl RepoSet {
             }
         })
         .await;
-        let done = result.is_ok();
-        let (state, message) = match result {
+        match result {
             Ok(()) => {
+                let failures = self.repos.lock().unwrap().get(&mount.id).map_or(0, |repo| repo.failures);
+                if failures > 0 {
+                    tracing::info!(place = %self.kind, id = %self.id, mount = %mount.id, repo = %mount.repo, failures, "repo cloned after failing");
+                }
                 self.check(git, layout, mount, changed).await;
                 changed();
-                return done;
+                return true;
             }
-            Err(CloneError::Blocked(message)) => (RepoState::Blocked, message),
-            Err(CloneError::Failed(message)) => (RepoState::Failed, message),
-        };
-        self.update(&mount.id, |repo| {
-            repo.state = state;
-            repo.progress = None;
-            repo.message = Some(message);
-        });
+            Err(CloneError::Blocked(message)) => {
+                tracing::warn!(place = %self.kind, id = %self.id, mount = %mount.id, repo = %mount.repo, path = %shown, "repo not cloned: its path isn't free");
+                self.update(&mount.id, |repo| {
+                    repo.state = RepoState::Blocked;
+                    repo.progress = None;
+                    repo.message = Some(message);
+                });
+            }
+            Err(CloneError::Failed { message, git: said }) => {
+                let line = said.unwrap_or_else(|| message.clone());
+                let mut tried = None;
+                self.update(&mount.id, |repo| tried = Some((repo.fail(message), repo.failures)));
+                let (wait, failures) = tried.unwrap_or_default();
+                tracing::warn!(place = %self.kind, id = %self.id, mount = %mount.id, repo = %mount.repo, failures, retry_in_secs = wait.as_secs(), "repo clone failed: {line}");
+            }
+        }
         changed();
-        done
+        false
     }
 
     /// `git pull --ff-only` in a repo, then its state again.
@@ -399,6 +517,9 @@ impl RepoSet {
         let mount = self.repos.lock().unwrap().get(id).map(|repo| repo.mount.clone()).ok_or("That repo isn't here.")?;
         let dest = layout.checkout(&mount).ok_or("That repo folder's path can't be used here.")?;
         let result = git.pull(&dest).await;
+        if let Err(line) = &result {
+            tracing::warn!(place = %self.kind, id = %self.id, mount = %mount.id, repo = %mount.repo, "git pull failed: {line}");
+        }
         self.check(git, layout, &mount, changed).await;
         changed();
         result
@@ -446,15 +567,62 @@ mod tests {
 
     #[test]
     fn mounts_come_and_go() {
-        let set = RepoSet::new([mount("m1", "/Development/web", "acme/web")]);
+        let set = RepoSet::new("folder", "u1.w1", [mount("m1", "/Development/web", "acme/web")]);
         assert_eq!(set.set_mounts(&[mount("m1", "/Development/web", "acme/web")]), (false, vec![]));
         let (changed, gone) = set.set_mounts(&[mount("m2", "/Development/api", "acme/api")]);
         assert!(changed);
         assert_eq!(gone, [mount("m1", "/Development/web", "acme/web")]);
         assert_eq!(set.by_path("/development/API/").unwrap().state, RepoState::Waiting);
-        set.update("m2", |repo| repo.state = RepoState::Failed);
+        set.update("m2", |repo| {
+            repo.fail("fatal: repository not found".into());
+        });
         set.retry("m2");
-        assert_eq!(set.list()[0].state, RepoState::Waiting);
+        let repo = &set.list()[0];
+        assert_eq!((repo.state, repo.retry_at), (RepoState::Waiting, None));
+        // Try again changes nothing on a repo that is fine.
+        set.update("m2", |repo| repo.state = RepoState::UpToDate);
+        set.retry("m2");
+        assert_eq!(set.list()[0].state, RepoState::UpToDate);
+    }
+
+    #[test]
+    fn a_failed_repo_waits_longer_after_each_failure() {
+        let waits: Vec<u64> = (1..=6).map(|failures| retry_after(failures).as_secs() / 60).collect();
+        assert_eq!(waits, [1, 5, 15, 60, 60, 60]);
+        let mut repo = Repo::new(mount("m1", "/Development/web", "acme/web"));
+        assert_eq!(repo.fail("fatal: early EOF".into()), Duration::from_secs(60));
+        assert_eq!(repo.fail("fatal: early EOF".into()), Duration::from_secs(5 * 60));
+        assert_eq!((repo.state, repo.failures, repo.message.as_deref()), (RepoState::Failed, 2, Some("fatal: early EOF")));
+        // The pages get the next try as a time.
+        let shown = repo.retry_at_ms().unwrap();
+        let expected = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 + 5 * 60 * 1000;
+        assert!(shown.abs_diff(expected) < 2_000, "{shown} vs {expected}");
+        // Git working again clears it all.
+        repo.apply(&Status { branch: Some("main".into()), ..Status::default() });
+        assert_eq!((repo.state, repo.failures, repo.retry_at, repo.retry_at_ms()), (RepoState::UpToDate, 0, None, None));
+    }
+
+    #[test]
+    fn the_network_back_brings_a_failed_repos_next_try_forward_but_never_within_a_minute() {
+        let set = RepoSet::new("drive", "u1.w1", [mount("m1", "/Development/web", "acme/web"), mount("m2", "/Development/api", "acme/api")]);
+        let now = Instant::now();
+        // Failed twice, the last 2 minutes ago: its next try was 3 minutes away.
+        set.update("m1", |repo| {
+            repo.state = RepoState::Failed;
+            repo.failures = 2;
+            repo.failed_at = Some(now - Duration::from_secs(120));
+            repo.retry_at = Some(now + Duration::from_secs(180));
+        });
+        // Failed just now: it still waits its minute.
+        set.update("m2", |repo| {
+            repo.fail("fatal: unable to access".into());
+        });
+        assert!(set.online_again());
+        let m1 = set.by_path("/Development/web").unwrap();
+        assert!(m1.retry_at.unwrap() <= Instant::now());
+        let m2 = set.by_path("/Development/api").unwrap();
+        assert!(m2.retry_at.unwrap() >= m2.failed_at.unwrap() + Duration::from_secs(59));
+        assert!(!set.online_again(), "nothing sooner the second time");
     }
 
     #[tokio::test]
@@ -479,14 +647,18 @@ mod tests {
         let api = mount("m2", "/Development/api", "acme/web");
         assert_eq!(
             clone_into(&git, &layout, &api, "~/Code/acme/Development/api", |_| {}).await,
-            Err(CloneError::Blocked("~/Code/acme/Development/api isn't empty. Move what's there, then try again.".into()))
+            Err(CloneError::Blocked("~/Code/acme/Development/api isn't empty. Move what's there, and it clones on its own.".into()))
         );
         assert_eq!(std::fs::read(root.join("Development/api/mine.md")).unwrap(), b"mine");
 
-        // A repo git can't reach fails with a sentence, and leaves nothing behind.
+        // A repo git can't reach fails with a sentence, and git's own lines for the log, and
+        // leaves nothing behind.
         let missing = mount("m3", "/Development/mobile", "acme/missing");
         match clone_into(&git, &layout, &missing, "~/Code/acme/Development/mobile", |_| {}).await {
-            Err(CloneError::Failed(message)) => assert!(message.contains("acme/missing"), "{message}"),
+            Err(CloneError::Failed { message, git: Some(said) }) => {
+                assert!(message.contains("acme/missing"), "{message}");
+                assert!(said.starts_with("ssh: ") && said.contains("; https: "), "{said}");
+            }
             other => panic!("{other:?}"),
         }
         assert!(!root.join("Development/mobile").exists());
@@ -494,14 +666,14 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_set_clones_checks_and_waits_for_try_again() {
+    async fn a_set_clones_checks_and_clones_a_blocked_repo_once_its_path_is_free() {
         let dir = tempfile::tempdir().unwrap();
         let Some(git) = super::super::git::tests_support::local_github(dir.path()) else { return };
         super::super::git::tests_support::origin_at(dir.path(), &dir.path().join("github/acme/web.git"));
         let layout = Layout { root: dir.path().join("repos/Acme"), clones: dir.path().join("repos/.clones"), home: dir.path().to_path_buf() };
         std::fs::create_dir_all(dir.path().join("repos/Acme/Development/api")).unwrap();
         std::fs::write(dir.path().join("repos/Acme/Development/api/mine.md"), b"mine").unwrap();
-        let set = RepoSet::new([mount("m1", "/Development/web", "acme/web"), mount("m2", "/Development/api", "acme/web")]);
+        let set = RepoSet::new("folder", "u1.w1", [mount("m1", "/Development/web", "acme/web"), mount("m2", "/Development/api", "acme/web")]);
         let told = std::sync::atomic::AtomicUsize::new(0);
         let changed = || {
             told.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -512,15 +684,74 @@ mod tests {
         assert_eq!((web.state, web.branch.as_deref()), (RepoState::UpToDate, Some("main")));
         let api = set.by_path("/Development/api").unwrap();
         assert_eq!(api.state, RepoState::Blocked);
-        assert_eq!(api.message.as_deref(), Some("~/repos/Acme/Development/api isn't empty. Move what's there, then try again."));
+        assert_eq!(api.message.as_deref(), Some("~/repos/Acme/Development/api isn't empty. Move what's there, and it clones on its own."));
 
-        // Blocked stays blocked until Try again, which clones once the path is free.
-        std::fs::remove_file(dir.path().join("repos/Acme/Development/api/mine.md")).unwrap();
+        // Still taken: it stays blocked, quietly (nothing changes, so the pages aren't told).
+        let before = told.load(std::sync::atomic::Ordering::Relaxed);
         set.keep(&git, &layout, false, &[], &|| false, &changed).await;
         assert_eq!(set.by_path("/Development/api").unwrap().state, RepoState::Blocked);
-        set.retry("m2");
-        set.keep(&git, &layout, false, &["m2".into()], &|| false, &changed).await;
+        assert_eq!(told.load(std::sync::atomic::Ordering::Relaxed), before);
+        assert_eq!(std::fs::read(dir.path().join("repos/Acme/Development/api/mine.md")).unwrap(), b"mine");
+
+        // The path free: the next pass clones it, without Try again.
+        std::fs::remove_file(dir.path().join("repos/Acme/Development/api/mine.md")).unwrap();
+        set.keep(&git, &layout, false, &[], &|| false, &changed).await;
         assert_eq!(set.by_path("/Development/api").unwrap().state, RepoState::UpToDate);
+        assert!(dir.path().join("repos/Acme/Development/api/README.md").is_file());
         assert!(set.pull(&git, &layout, "m1", &changed).await.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_clone_tries_again_on_its_own_after_its_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(git) = super::super::git::tests_support::local_github(dir.path()) else { return };
+        let layout = Layout { root: dir.path().join("repos/Acme"), clones: dir.path().join("repos/.clones"), home: dir.path().to_path_buf() };
+        // acme/web isn't on "GitHub" yet: the clone fails.
+        let set = RepoSet::new("drive", "u1.w1", [mount("m1", "/Development/web", "acme/web")]);
+        let changed = || {};
+        assert!(!set.keep(&git, &layout, false, &[], &|| false, &changed).await);
+        let web = set.by_path("/Development/web").unwrap();
+        assert_eq!((web.state, web.failures), (RepoState::Failed, 1));
+        assert!(web.message.as_deref().unwrap().contains("acme/web"));
+        let first_try = web.retry_at.unwrap();
+        assert!(first_try > Instant::now() + Duration::from_secs(55), "about a minute away");
+
+        // Reachable now, but its wait isn't over: passes (and the page opening) leave it alone.
+        super::super::git::tests_support::origin_at(dir.path(), &dir.path().join("github/acme/web.git"));
+        set.keep(&git, &layout, false, &[], &|| false, &changed).await;
+        set.keep(&git, &layout, true, &[], &|| false, &changed).await;
+        let web = set.by_path("/Development/web").unwrap();
+        assert_eq!((web.state, web.failures, web.retry_at), (RepoState::Failed, 1, Some(first_try)), "no try before its time");
+
+        // The wait over: the next pass clones it, with no click.
+        set.update("m1", |repo| repo.retry_at = Some(Instant::now()));
+        assert!(set.keep(&git, &layout, false, &[], &|| false, &changed).await);
+        let web = set.by_path("/Development/web").unwrap();
+        assert_eq!((web.state, web.failures, web.retry_at, web.message), (RepoState::UpToDate, 0, None, None));
+        assert!(dir.path().join("repos/Acme/Development/web/README.md").is_file());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn try_again_goes_at_once_and_a_second_failure_waits_longer() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(git) = super::super::git::tests_support::local_github(dir.path()) else { return };
+        let layout = Layout { root: dir.path().join("repos/Acme"), clones: dir.path().join("repos/.clones"), home: dir.path().to_path_buf() };
+        let set = RepoSet::new("folder", "u1.w1", [mount("m1", "/Development/web", "acme/web")]);
+        let changed = || {};
+        set.keep(&git, &layout, false, &[], &|| false, &changed).await;
+        // Due again, still unreachable: failed twice, and the wait is 5 minutes.
+        set.update("m1", |repo| repo.retry_at = Some(Instant::now()));
+        set.keep(&git, &layout, false, &[], &|| false, &changed).await;
+        let web = set.by_path("/Development/web").unwrap();
+        assert_eq!((web.state, web.failures), (RepoState::Failed, 2));
+        assert!(web.retry_at.unwrap() > Instant::now() + Duration::from_secs(4 * 60));
+
+        // Try again doesn't wait for it.
+        super::super::git::tests_support::origin_at(dir.path(), &dir.path().join("github/acme/web.git"));
+        set.retry("m1");
+        assert!(set.keep(&git, &layout, false, &["m1".into()], &|| false, &changed).await);
+        assert_eq!(set.by_path("/Development/web").unwrap().state, RepoState::UpToDate);
     }
 }

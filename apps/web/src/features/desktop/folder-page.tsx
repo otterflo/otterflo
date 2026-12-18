@@ -34,7 +34,7 @@ import { teamsQuery } from "@/lib/api/queries";
 import { at } from "@/lib/links";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { bridgeErrorMessage, desktopFolders, type DesktopDrive, type FolderClash, type FolderRow } from "./bridge";
-import { DRIVE_CLONES, folderName, folderSummary, keptBy, rowState, treeLines } from "./folder";
+import { DRIVE_CLONES, folderName, folderSummary, keptBy, retryText, rowState, treeLines } from "./folder";
 import { DashedRing, Done, FinderFolder } from "./folder-glyphs";
 import { formatBytes } from "./format";
 import { LeaveOutDialog, type TeamLook } from "./leave-out-dialog";
@@ -791,7 +791,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
 }
 
 /** A ring with the busy part in indigo: cloning, or waiting to. */
-function Ring({ spinning }: { spinning: boolean }) {
+export function Ring({ spinning }: { spinning: boolean }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden className={cn("size-3.5 shrink-0", spinning && "animate-spin motion-reduce:animate-none")}>
       <circle cx="12" cy="12" r="9" fill="none" className="stroke-tint" strokeWidth={3} />
@@ -802,7 +802,7 @@ function Ring({ spinning }: { spinning: boolean }) {
 
 function SmallButton({ onClick, busy, children }: { onClick: () => void; busy: boolean; children: ReactNode }) {
   return (
-    <Button variant="outline" size="sm" className="h-[22px] shrink-0 rounded-[5px] bg-background px-2 text-xs font-medium" disabled={busy} onClick={onClick}>
+    <Button variant="outline" size="sm" className="h-6 shrink-0 rounded-[5px] bg-background px-2 text-xs font-medium" disabled={busy} onClick={onClick}>
       {children}
     </Button>
   );
@@ -917,15 +917,18 @@ export function RowStatus({
       return (
         <>
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-warning" />
-          {/* The short state stays whole beside its two buttons, as D24b draws it. */}
-          <span className={cn("text-xs", state.reveal ? "grow whitespace-nowrap" : "min-w-0 grow truncate")} title={state.detail ?? state.text}>
+          {/* The short state stays whole beside its two buttons, as D24b draws it; the tooltip has the whole story and the next try. */}
+          <span
+            className={cn("text-xs", state.reveal ? "grow whitespace-nowrap" : "min-w-0 grow truncate")}
+            title={[state.detail ?? state.text, retryText(row.retryAt, Date.now())].filter(Boolean).join(" · ")}
+          >
             {state.text}
           </span>
           {state.reveal && onReveal ? (
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button variant="outline" size="sm" aria-label={revealLabel} className="h-[22px] w-6 shrink-0 rounded-[5px] bg-background px-0" onClick={onReveal} />
+                  <Button variant="outline" size="sm" aria-label={revealLabel} className="size-6 shrink-0 rounded-[5px] bg-background px-0" onClick={onReveal} />
                 }
               >
                 <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} className="size-3" />

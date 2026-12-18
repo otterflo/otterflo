@@ -186,6 +186,37 @@ export function driveRepos(statuses: readonly DriveSyncStatus[] | undefined, dri
   return status?.repos ?? null;
 }
 
+/**
+ * A drive's repos that aren't on this computer yet, for the Drives page: not cloned (waiting,
+ * cloning, failed or blocked) or cloned and not in the drive yet. A clone the app hasn't checked
+ * yet (waiting, with its folder already here) is on this computer.
+ */
+export function reposNotHere(rows: readonly FolderRow[] | null | undefined): FolderRow[] {
+  return (rows ?? []).filter((row) => {
+    if (row.kind !== "repo") return false;
+    if (row.state === "cloning" || row.state === "failed" || row.state === "blocked") return true;
+    if (row.state === "waiting") return !row.localPath;
+    return row.linked === false;
+  });
+}
+
+/** "Tries again in 5 min": a failed repo's next try on its own, from `now` (milliseconds since 1970). */
+export function retryText(retryAt: number | null | undefined, now: number): string | null {
+  if (retryAt == null) return null;
+  const minutes = Math.ceil((retryAt - now) / 60_000);
+  if (minutes <= 0) return "Tries again in a moment";
+  if (minutes >= 60) return "Tries again in an hour";
+  return `Tries again in ${minutes} min`;
+}
+
+/** The Drives page's line under a repo not on this computer: why, and what happens next. Null when its state says it all. */
+export function notHereLine(row: FolderRow, now: number): string | null {
+  if (row.state === "failed") return [row.message ?? "Git couldn’t clone it.", retryText(row.retryAt, now)].filter(Boolean).join(" · ");
+  if (row.state === "blocked") return row.message;
+  if (row.linked === false && !["waiting", "cloning"].includes(row.state)) return "Cloned. It appears in the drive once its folder there is free.";
+  return null;
+}
+
 /** The remove warning's line for a drive's clones, which stay: "2 repos stay in ~/Otterflo/.repos: they may hold work that isn't pushed." */
 export function reposStay(count: number): string | null {
   if (count === 0) return null;

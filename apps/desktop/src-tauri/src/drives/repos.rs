@@ -7,12 +7,14 @@
 //!
 //! - Clones follow a workspace folder's rules (`folders::repos::RepoSet`): SSH then HTTPS, never a
 //!   prompt, one at a time per drive, made in `~/Otterflo/.repos/.clones/<mount id>` and moved into
-//!   place, the same Spot rules, state, Pull and Try again.
+//!   place, the same Spot rules, state, Pull and Try again, and the same tries on their own after a
+//!   failure (sooner once the drive's mounts can be read again after they couldn't: the network
+//!   is back).
 //! - The link is made only once the path is free in the drive: missing, or an empty folder the
-//!   system hasn't removed yet (wait, and try again on the next pass). Anything else is `blocked`.
-//!   It is checked when the drive starts, every 5 minutes and when the drive's page asks, and made
-//!   again when missing. Nothing but our own link (a symbolic link into `~/Otterflo/.repos`) is
-//!   ever replaced or removed.
+//!   system hasn't removed yet (wait, and try again on the next pass). Anything else is `blocked`,
+//!   looked at again on every pass, and linked once it is free. A link in place is checked when the
+//!   drive starts, every 5 minutes and when the drive's page asks, and made again when missing.
+//!   Nothing but our own link (a symbolic link into `~/Otterflo/.repos`) is ever replaced or removed.
 //! - Unmounted: the link goes, the clone stays. The drive removed: its links go with it, the clones
 //!   stay. The drive's link renamed: `~/Otterflo/.repos/<old>` moves to the new name between passes.
 //! - Agents started in a clone work in `~/Otterflo/.repos/…`: the clones' folder gets the drive's
@@ -39,7 +41,7 @@ use crate::favorites::FavoritesKeeper;
 use crate::folders::RowView;
 use crate::folders::Shared;
 use crate::folders::git::Git;
-use crate::folders::repos::{self, Layout, Repo, RepoSet, RepoState};
+use crate::folders::repos::{self, Layout, Repo, RepoSet};
 use crate::folders::tree::RowKind;
 
 /// `~/Otterflo/.repos`: every drive's clones, by the drive's link name.
@@ -105,37 +107,40 @@ pub fn ours(link: &Path, repos_root: &Path) -> bool {
 /// (pointed at the clone again), an empty folder the system hasn't removed yet (wait). Anything
 /// else is someone's, and stays as it is.
 pub fn keep_link(link: &Path, clone: &Path, repos_root: &Path) -> Link {
+    make_link(link, clone, repos_root).0
+}
+
+/// `keep_link`, with the system's error when making the link failed (for the log).
+fn make_link(link: &Path, clone: &Path, repos_root: &Path) -> (Link, Option<String>) {
+    let made = |result: std::io::Result<()>| match result {
+        Ok(()) => (Link::Linked, None),
+        Err(error) => (Link::Waiting, Some(error.to_string())),
+    };
     match std::fs::symlink_metadata(link) {
         Err(error) if error.kind() == ErrorKind::NotFound => {
             // The folders above are the drive's: never made here.
             if !link.parent().is_some_and(Path::is_dir) {
-                return Link::Waiting;
+                return (Link::Waiting, None);
             }
-            match crate::platform::link_folder(clone, link) {
-                Ok(()) => Link::Linked,
-                Err(_) => Link::Waiting,
-            }
+            made(crate::platform::link_folder(clone, link))
         }
-        Err(_) => Link::Waiting,
+        Err(error) => (Link::Waiting, Some(error.to_string())),
         Ok(meta) if meta.file_type().is_symlink() => match std::fs::read_link(link) {
-            Ok(to) if to == clone => Link::Linked,
+            Ok(to) if to == clone => (Link::Linked, None),
             Ok(to) if to.starts_with(repos_root) => {
                 // Ours, from before a rename: point it at the clone.
-                if std::fs::remove_file(link).is_err() {
-                    return Link::Waiting;
+                if let Err(error) = std::fs::remove_file(link) {
+                    return (Link::Waiting, Some(error.to_string()));
                 }
-                match crate::platform::link_folder(clone, link) {
-                    Ok(()) => Link::Linked,
-                    Err(_) => Link::Waiting,
-                }
+                made(crate::platform::link_folder(clone, link))
             }
-            _ => Link::Blocked,
+            _ => (Link::Blocked, None),
         },
         Ok(meta) if meta.is_dir() => {
             let empty = std::fs::read_dir(link)
                 .is_ok_and(|mut entries| entries.all(|entry| entry.is_ok_and(|entry| is_never_synced_name(&entry.file_name().to_string_lossy()))));
             if !empty {
-                return Link::Blocked;
+                return (Link::Blocked, None);
             }
             // Finder's leftovers (`.DS_Store` and the like) never sync and stay on this Mac, so
             // the system can't drop a folder that holds them: they go, so it can.
@@ -146,10 +151,15 @@ pub fn keep_link(link: &Path, clone: &Path, repos_root: &Path) -> Link {
                     }
                 }
             }
-            Link::Waiting
+            (Link::Waiting, None)
         }
-        Ok(_) => Link::Blocked,
+        Ok(_) => (Link::Blocked, None),
     }
+}
+
+/// The sentence for a repo's path in the drive that isn't free: the repo appears there once it is.
+pub fn link_not_empty(shown: &str) -> String {
+    format!("{shown} isn't empty. Move what's there, and the repo appears there on its own.")
 }
 
 /// Removes our link at `link`; anything else there stays. Returns whether it went.
@@ -198,8 +208,8 @@ impl DriveKeeper {
             shared,
             repos_root: repos_root.to_path_buf(),
             wanted: Mutex::new(spec.clone()),
+            set: RepoSet::new("drive", &spec.id, Vec::new()),
             current: Mutex::new(spec),
-            set: RepoSet::default(),
             links: Mutex::new(HashMap::new()),
             clone_folders: Mutex::new(None),
             folder_files_at: Mutex::new(None),
@@ -241,7 +251,7 @@ impl DriveKeeper {
         self.poke.notify_one();
     }
 
-    /// "Try again" on a repo that is blocked or failed.
+    /// "Try again" on a repo that is blocked or failed (its clone, or its link in the drive).
     pub fn retry(&self, mount_id: &str) {
         self.set.retry(mount_id);
         self.asked.lock().unwrap().retry.push(mount_id.to_string());
@@ -377,8 +387,9 @@ impl DriveKeeper {
         }
     }
 
-    /// Each cloned repo's link in the drive. A link that is blocked makes its repo `blocked`
-    /// (Try again looks again); one that waits is tried again on the next pass.
+    /// Each cloned repo's link in the drive. One in place is looked at again on a full pass or Try
+    /// again; one that isn't (waiting, or blocked by something at its path) on every pass, so it is
+    /// made once the path is free.
     fn keep_links(&self, spec: &DriveSpec, layout: &Layout, full: bool, retry: &[String]) {
         let mut told = false;
         for repo in self.set.list() {
@@ -388,21 +399,21 @@ impl DriveKeeper {
                 continue;
             }
             let last = self.links.lock().unwrap().get(&repo.mount.id).copied();
-            let stuck = matches!(repo.state, RepoState::Blocked | RepoState::Failed) && !retry.contains(&repo.mount.id);
-            if stuck || (last == Some(Link::Linked) && !full) {
+            if last == Some(Link::Linked) && !full && !retry.contains(&repo.mount.id) {
                 continue;
             }
-            let now = keep_link(&link, &clone, &self.repos_root);
-            if now == Link::Blocked {
-                let shown = repos::tilde(&self.home(), &self.links_folder().join(&spec.name).join(repo.mount.path.trim_start_matches('/')));
-                self.set.update(&repo.mount.id, |repo| {
-                    repo.state = RepoState::Blocked;
-                    repo.progress = None;
-                    repo.message = Some(repos::not_empty(&shown));
-                });
-            }
+            let (now, error) = make_link(&link, &clone, &self.repos_root);
             if last != Some(now) {
                 told = true;
+                let (place, id, mount, name) = ("drive", &self.id, &repo.mount.id, &repo.mount.repo);
+                match (now, error) {
+                    (Link::Blocked, _) => {
+                        tracing::warn!(place = %place, id = %id, mount = %mount, repo = %name, "repo not linked: something else is at its path in the drive")
+                    }
+                    (Link::Waiting, Some(error)) => tracing::warn!(place = %place, id = %id, mount = %mount, repo = %name, "repo link not made: {error}"),
+                    (Link::Linked, _) if last.is_some() => tracing::info!(place = %place, id = %id, mount = %mount, repo = %name, "repo linked"),
+                    _ => {}
+                }
             }
             self.links.lock().unwrap().insert(repo.mount.id.clone(), now);
         }
@@ -435,12 +446,21 @@ impl DriveKeeper {
                 let name = repo.mount.path.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
                 let mut row = RowView::for_repo(name, repo.mount.path.clone(), 0, repo);
                 let link = links.get(&repo.mount.id).copied();
+                let in_drive = self.links_folder().join(&spec.name).join(repo.mount.path.trim_start_matches('/'));
                 row.local_path = match link {
-                    Some(Link::Blocked) => Some(self.links_folder().join(&spec.name).join(repo.mount.path.trim_start_matches('/')).display().to_string()),
+                    Some(Link::Blocked) => Some(in_drive.display().to_string()),
                     // Nothing to show before the clone is there.
                     _ => layout.checkout(&repo.mount).filter(|path| path.exists()).map(|path| path.display().to_string()),
                 };
-                row.linked = Some(link == Some(Link::Linked));
+                // Something else at its path in the drive: the repo is blocked there, whatever git says.
+                if link == Some(Link::Blocked) {
+                    row.state = "blocked".into();
+                    row.progress = None;
+                    row.retry_at = None;
+                    row.message = Some(link_not_empty(&repos::tilde(&self.home(), &in_drive)));
+                }
+                // Unknown until the link is first looked at.
+                row.linked = link.map(|link| link == Link::Linked);
                 debug_assert_eq!(row.kind, RowKind::Repo);
                 row
             })
@@ -459,6 +479,8 @@ impl DriveKeeper {
     async fn run(self: Arc<Self>) {
         let mut stopped = self.stop.subscribe();
         let mut mounts_read: Option<Instant> = None;
+        // The mounts couldn't be read (offline, or signed out): read again on every pass until they can.
+        let mut unread = false;
         loop {
             if *stopped.borrow() {
                 break;
@@ -469,6 +491,13 @@ impl DriveKeeper {
                 if asked.refresh || mounts_read.is_none_or(|at| at.elapsed() > MOUNTS_EVERY) {
                     if self.read_mounts().await {
                         mounts_read = Some(Instant::now());
+                        // Read again after they couldn't be: the network is back, so failed clones try again now.
+                        if unread && self.set.online_again() {
+                            tracing::info!("drive {}: back online, so failed repos try again", self.id);
+                        }
+                        unread = false;
+                    } else {
+                        unread = true;
                     }
                     full = true;
                 }
@@ -576,6 +605,7 @@ impl DriveRepos {
 mod tests {
     use super::*;
     use crate::folders::git::tests_support::{local_github, origin_at};
+    use crate::folders::repos::RepoState;
 
     fn mount(id: &str, path: &str, repo: &str) -> RepoMount {
         RepoMount { id: id.into(), path: path.into(), repo: repo.into(), default_branch: "main".into(), status: "connected".into() }
@@ -759,30 +789,70 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn something_else_at_the_path_blocks_the_link_until_try_again() {
+    async fn something_else_at_the_path_blocks_the_link_until_it_is_free() {
         let Some(drive) = Drive::new() else { return };
         let link = drive.path("CloudStorage/Otterflo-u1.w1/Development/web");
         std::fs::write(&link, b"notes").unwrap();
         drive.keeper.apply_mounts(&[mount("m1", "/Development/web", "acme/web")]);
         drive.pass(true).await;
         let row = &drive.keeper.rows()[0];
-        assert_eq!(row.state, "blocked");
-        assert_eq!(row.message.as_deref(), Some("~/Otterflo/Acme Software/Development/web isn't empty. Move what's there, then try again."));
+        assert_eq!((row.state.as_str(), row.linked), ("blocked", Some(false)));
+        assert_eq!(
+            row.message.as_deref(),
+            Some("~/Otterflo/Acme Software/Development/web isn't empty. Move what's there, and the repo appears there on its own.")
+        );
         assert_eq!(
             row.local_path.as_deref(),
             Some(drive.path("Otterflo/Acme Software/Development/web").to_str().unwrap()),
             "Show in Finder shows what's in the way"
         );
         assert_eq!(std::fs::read(&link).unwrap(), b"notes");
+        // The clone itself is fine.
+        assert_eq!(drive.keeper.set.by_path("/Development/web").unwrap().state, RepoState::UpToDate);
 
-        // Still there: stays blocked. Moved away, then Try again: linked.
-        drive.pass(true).await;
+        // Still there: stays blocked, untouched. Moved away: the next pass links it, with no click.
+        drive.pass(false).await;
         assert_eq!(drive.keeper.rows()[0].state, "blocked");
+        assert_eq!(std::fs::read(&link).unwrap(), b"notes");
         std::fs::remove_file(&link).unwrap();
+        drive.pass(false).await;
+        let row = &drive.keeper.rows()[0];
+        assert_eq!((row.state.as_str(), row.linked, row.message.as_deref()), ("upToDate", Some(true), None));
+        assert!(std::fs::read_link(&link).is_ok());
+
+        // Try again looks at a link in place at once, between full passes.
+        std::fs::remove_file(&link).unwrap();
+        drive.pass(false).await;
+        assert!(std::fs::symlink_metadata(&link).is_err(), "a link in place waits for a full pass");
         drive.keeper.retry("m1");
         drive.keeper.pass(Some(&drive.git), false, &["m1".into()], false).await;
-        assert_eq!(drive.keeper.rows()[0].state, "upToDate");
         assert!(std::fs::read_link(&link).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_failed_clone_shows_its_message_and_next_try_then_clones_on_its_own() {
+        let Some(drive) = Drive::new() else { return };
+        drive.keeper.apply_mounts(&[mount("m1", "/Development/web", "acme/web"), mount("m2", "/Development/api", "acme/api")]);
+        drive.pass(true).await;
+        let rows = drive.keeper.rows();
+        let api = rows.iter().find(|row| row.path == "/Development/api").unwrap();
+        assert_eq!((api.state.as_str(), api.linked, api.local_path.as_deref()), ("failed", None, None));
+        assert!(api.message.as_deref().unwrap().contains("Your git can't reach acme/api on GitHub"), "{:?}", api.message);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert!(api.retry_at.unwrap().abs_diff(now + 60_000) < 5_000, "the next try, about a minute away");
+        let json = serde_json::to_value(api).unwrap();
+        assert!(json["retryAt"].is_u64());
+        // The other repo carries on.
+        assert_eq!(rows.iter().find(|row| row.path == "/Development/web").unwrap().state, "upToDate");
+
+        // GitHub reachable again and the wait over: the next pass clones and links it.
+        origin_at(drive.dir.path(), &drive.path("github/acme/api.git"));
+        drive.keeper.set.update("m2", |repo| repo.retry_at = Some(Instant::now()));
+        drive.pass(false).await;
+        let rows = drive.keeper.rows();
+        let api = rows.iter().find(|row| row.path == "/Development/api").unwrap();
+        assert_eq!((api.state.as_str(), api.retry_at, api.message.as_deref()), ("upToDate", None, None));
+        assert!(std::fs::read_link(drive.path("CloudStorage/Otterflo-u1.w1/Development/api")).is_ok());
     }
 
     #[tokio::test]
