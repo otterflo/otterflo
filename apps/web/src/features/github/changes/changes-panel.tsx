@@ -172,7 +172,15 @@ export function ChangesPanelView(props: ChangesPanelViewProps) {
   const repo = repos.find((each) => each.mountId === mountId) ?? null;
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-slot="changes-panel">
-      <div className="flex h-10 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-b border-border bg-sidebar px-2">
+      {/*
+        One 40px row in a pane as wide as G1's (600px). A narrower pane (the workbench opens it
+        at 500px beside a chat at 1440px) puts the right-hand group on a second row, right-aligned,
+        rather than cutting Undo this turn and Close off.
+      */}
+      <div
+        data-slot="changes-panel-toolbar"
+        className="flex min-h-10 min-w-0 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border bg-sidebar px-2 py-1.5"
+      >
         <Segmented
           label="What to show"
           value={scope}
@@ -183,38 +191,39 @@ export function ChangesPanelView(props: ChangesPanelViewProps) {
             { value: "commits", label: "Commits" },
           ]}
         />
-        <span className="min-w-0 flex-1" />
-        {repos.length > 1 && repo ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label="Pick a repo" className="max-w-40 min-w-16 shrink" />}>
-              <span className="min-w-0 truncate">{repo.repo}</span>
-              <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {repos.map((other) => (
-                <DropdownMenuItem key={other.mountId} onClick={() => props.onPickRepo(other.mountId)}>
-                  {other.repo}
-                  <span className="ml-auto pl-4 text-muted-foreground">{count(other.stats.files)} files</span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-        <Segmented
-          label="Layout"
-          size="sm"
-          value={layout}
-          onChange={props.onLayout}
-          options={[
-            { value: "unified", label: "Unified" },
-            { value: "split", label: "Split" },
-          ]}
-        />
-        {/* This turn only; hidden on someone else's run; disabled with why when it can't be undone now. */}
-        {scope === "turn" && ability && !undo ? <UndoTurnButton target={props.target} ability={ability} hidden={props.othersRun} /> : null}
-        <Button variant="ghost" size="icon" aria-label="Close" onClick={props.onClose}>
-          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} aria-hidden className="size-[13px]" />
-        </Button>
+        <div data-slot="changes-panel-actions" className="ml-auto flex min-w-0 items-center gap-1.5">
+          {repos.length > 1 && repo ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label="Pick a repo" className="max-w-40 min-w-16 shrink" />}>
+                <span className="min-w-0 truncate">{repo.repo}</span>
+                <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {repos.map((other) => (
+                  <DropdownMenuItem key={other.mountId} onClick={() => props.onPickRepo(other.mountId)}>
+                    {other.repo}
+                    <span className="ml-auto pl-4 text-muted-foreground">{count(other.stats.files)} files</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          <Segmented
+            label="Layout"
+            size="sm"
+            value={layout}
+            onChange={props.onLayout}
+            options={[
+              { value: "unified", label: "Unified" },
+              { value: "split", label: "Split" },
+            ]}
+          />
+          {/* This turn only; hidden on someone else's run; disabled with why when it can't be undone now. */}
+          {scope === "turn" && ability && !undo ? <UndoTurnButton target={props.target} ability={ability} hidden={props.othersRun} /> : null}
+          <Button variant="ghost" size="icon" aria-label="Close" onClick={props.onClose}>
+            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} aria-hidden className="size-[13px]" />
+          </Button>
+        </div>
       </div>
 
       {scope === "turn" && undo ? (

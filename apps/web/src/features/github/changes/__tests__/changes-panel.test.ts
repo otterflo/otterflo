@@ -77,6 +77,17 @@ describe("the panel's header (G1)", () => {
     expect(panel({})).not.toContain("Pick a repo");
     expect(panel({ repos: [TURN_REPO, { ...TURN_REPO, mountId: "m-web", repo: "acme/web" }] })).toContain("Pick a repo");
   });
+
+  it("wraps its right-hand group in a narrow pane rather than cutting Undo this turn off", () => {
+    const markup = panel({ repos: [TURN_REPO, { ...TURN_REPO, mountId: "m-web", repo: "acme/web" }] });
+    const toolbar = /<div data-slot="changes-panel-toolbar" class="([^"]*)"/.exec(markup)?.[1] ?? "";
+    expect(toolbar.split(" ")).toEqual(expect.arrayContaining(["flex-wrap", "min-h-10"]));
+    expect(toolbar).not.toContain("overflow-hidden");
+    // The repo menu, the layout, Undo this turn and Close move together, after the scopes.
+    const actions = markup.slice(markup.indexOf('data-slot="changes-panel-actions"'));
+    expect(markup.indexOf('data-slot="changes-panel-actions"')).toBeGreaterThan(markup.indexOf(">Commits<"));
+    for (const part of ["Pick a repo", ">Unified<", "Undo this turn", 'aria-label="Close"']) expect(actions).toContain(part);
+  });
 });
 
 describe("the panel's scopes", () => {
