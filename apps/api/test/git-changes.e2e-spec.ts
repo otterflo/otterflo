@@ -479,6 +479,23 @@ describe('code changes: what agents changed, and Undo this turn (e2e)', () => {
     const refused = await alex.agent.post(`/v1/runs/${runId}/turns/1/undo`).send({ mountId: app.id }).expect(409);
     expect(refused.body.error).toMatchObject({ code: 'run_active', message: 'Wait for the run to finish, or stop it, then undo.' });
     await finish(runId);
+    // The run view's summary: the run's `git.changes`, whole for Alex, hidden from Sam, who can't open the repo's folder.
+    const gitEvents = async (who: typeof alex) => {
+      const key = (await who.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Events' }).expect(201)).body.key as string;
+      const text = await (await fetch(`${t.url}/v1/runs/${runId}/events`, { headers: { authorization: `Bearer ${key}` } })).text();
+      return text
+        .split('\n\n')
+        .filter((frame) => frame.includes('event: git.changes'))
+        .map((frame) => JSON.parse(frame.split('\n').find((line) => line.startsWith('data: '))!.slice(6)) as Json);
+    };
+    const seen = await gitEvents(alex);
+    expect(seen).toHaveLength(2);
+    expect(seen.at(-1)).toMatchObject({ turn: 1, mountId: app.id, repo: 'acme/api', path: '/Engineering/api', branch, stats: { files: 2, additions: 2, deletions: 1 }, moreFiles: { count: 0 } });
+    expect(seen.at(-1)!.files.map((file: Json) => file.path)).toEqual(['app.ts', 'limits.ts']);
+    expect((await gitEvents(sam)).map(({ seq: _seq, ...rest }) => rest)).toEqual([
+      { turn: 1, hidden: true },
+      { turn: 1, hidden: true },
+    ]);
     // A report after the run's last event: refused.
     expect((await internal(`/${runId}/turns/2/changes`, first.report)).status).toBe(409);
     // Only the run's person undoes.
