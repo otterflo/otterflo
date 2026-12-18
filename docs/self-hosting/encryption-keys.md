@@ -12,6 +12,7 @@ Sealed in the database (AES-256-GCM, each value bound to its row):
 - routines' webhook secrets
 - the Otterflo Cloud link's key and events secret, and a link in progress
 - mail accounts' passwords, and connect flows in progress
+- people's own GitHub accounts' access and refresh tokens
 - the private keys of the storage tokens' signing keys
 
 Signed (HMAC): run tokens (`ofr_…`), the GitHub install link's state, and the MCP server's approval cards. The design data cache in Redis is sealed with it too.
