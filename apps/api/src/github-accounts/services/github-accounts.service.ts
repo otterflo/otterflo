@@ -16,7 +16,7 @@ import { CloudGithubProvider } from '../../github/services/cloud-github.provider
 import { Member } from '../../members/entities/member.entity.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
-import type { GithubAccountDto, GithubConnectionDto } from '../dto/github-accounts.dto.js';
+import type { GithubConnectionDto, MyGithubAccountDto } from '../dto/github-accounts.dto.js';
 import { GithubPersonLink } from '../entities/github-person-link.entity.js';
 import { decide, type LinkState } from '../lib/actor-rules.js';
 import { backTo, isReturnTo } from '../lib/return-to.js';
@@ -43,7 +43,7 @@ export interface CallbackQuery {
   github_session?: string;
 }
 
-type Unavailable = Exclude<GithubAccountDto['reason'], null>;
+type Unavailable = Exclude<MyGithubAccountDto['reason'], null>;
 
 const UNAVAILABLE: Record<Unavailable, string> = {
   github_not_set_up: "GitHub isn't set up on this server.",
@@ -92,7 +92,7 @@ export class GithubAccountsService implements OnModuleInit {
   // --- the person's account ------------------------------------------------------------------------
 
   /** `GET /v1/me/github`. */
-  async account(actor: Actor): Promise<GithubAccountDto> {
+  async account(actor: Actor): Promise<MyGithubAccountDto> {
     this.signedInPerson(actor);
     const reason = await this.unavailableReason();
     const link = await this.linkOf(actor.userId);

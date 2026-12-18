@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
-import { ConnectGithubAnswerDto, ConnectGithubDto, GithubAccountDto } from '../dto/github-accounts.dto.js';
+import { ConnectGithubAnswerDto, ConnectGithubDto, MyGithubAccountDto } from '../dto/github-accounts.dto.js';
 import { GithubAccountsService } from '../services/github-accounts.service.js';
 
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
@@ -23,9 +23,9 @@ export class GithubAccountsController {
 
   @Get()
   @ApiOperation({ summary: 'Your GitHub account', description: 'Whether you can connect one here, and the one you connected. Never a token. Signed-in people only.' })
-  @ApiOkResponse({ type: GithubAccountDto })
+  @ApiOkResponse({ type: MyGithubAccountDto })
   @ApiForbiddenResponse({ type: ErrorResponse, description: 'Called with an API key, a run or an agent.' })
-  account(@CurrentActor() actor: Actor): Promise<GithubAccountDto> {
+  account(@CurrentActor() actor: Actor): Promise<MyGithubAccountDto> {
     return this.accounts.account(actor);
   }
 

@@ -25,7 +25,8 @@ export class GithubConnectionDto {
   statusReason: 'revoked' | 'expired' | 'refresh_failed' | null;
 }
 
-export class GithubAccountDto {
+/** `GET /v1/me/github`: the person's own GitHub account. Named apart from the installation's `GithubAccountDto` (github.dto.ts), whose OpenAPI schema it would otherwise share. */
+export class MyGithubAccountDto {
   @ApiProperty({ description: 'Whether people can connect their GitHub account on this server now.' })
   available: boolean;
 
