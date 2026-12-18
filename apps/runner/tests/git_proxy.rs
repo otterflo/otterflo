@@ -364,12 +364,18 @@ impl Setup {
     /// The run's end as the runner has it (`git_worktree::finish`): `FINISH` in the sandbox, and
     /// the API told of a branch the run made.
     async fn end_of_run(&self) -> Vec<String> {
+        self.end_of_run_refusing(None).await
+    }
+
+    /// `end_of_run`, with `FINISH` told why it doesn't push (a stopped run's under Ask).
+    async fn end_of_run_refusing(&self, refuse: Option<&str>) -> Vec<String> {
         git_worktree::register(&self.run, vec![self.checkout.clone()]);
         let notes = git_worktree::finish(
             &HostSandbox,
             &self.run,
             self.workdir.to_str().unwrap(),
             true,
+            refuse,
             None,
         )
         .await;
@@ -633,6 +639,38 @@ async fn the_runs_end_makes_the_branch_where_there_is_work_commits_pushes_and_te
     assert!(s.end_of_run().await.is_empty());
     assert_eq!(s.api.pushes.lock().unwrap().len(), 2);
     assert_eq!(s.branches_heard().len(), 1);
+}
+
+/// contracts/github.md, "Checkouts": a stopped run under Ask asks nobody. Its end commits what
+/// the agent left, makes the branch and tells the API so, but pushes nothing and puts no card to
+/// the person; the work stays committed in the checkout.
+#[tokio::test]
+async fn a_stopped_runs_end_under_ask_commits_and_asks_nobody() {
+    let s = setup_for(json!({ "git_push": "ask" }), &new_run(), Some(false)).await;
+    assert_eq!(s.check_out().await.0, 0);
+    let repo = s.repo();
+    std::fs::write(repo.join("src/login.ts"), "login, half fixed\n").unwrap();
+    let refused = git_worktree::refuses_at_end(true, otterflo_runner::rules::Rule::Ask);
+    let notes = s.end_of_run_refusing(refused).await;
+    assert_eq!(
+        notes,
+        [format!(
+            "The branch {BRANCH} was not pushed to acme/app: the run stopped before anyone answered."
+        )]
+    );
+    assert!(s.person.asked.lock().unwrap().is_empty(), "nobody is asked");
+    assert_eq!(s.upstream_tip(BRANCH).await, None);
+    assert!(s.api.pushes.lock().unwrap().is_empty());
+    assert_eq!(ok(&repo, "git rev-parse --abbrev-ref HEAD").await, BRANCH);
+    assert_eq!(
+        ok(&repo, "git log -1 --format=%s").await,
+        "DEV-12 Fix the login page"
+    );
+    assert_eq!(ok(&repo, "git status --porcelain").await, "");
+    assert_eq!(
+        s.branches_heard(),
+        [(s.run.clone(), MOUNT.to_string(), BRANCH.to_string())]
+    );
 }
 
 /// A branch the run made but couldn't push (pushes Off): the run's end still tells the API it
@@ -1395,8 +1433,15 @@ async fn a_servers_run_without_its_branch_made_starts_detached_and_its_runner_te
 
     std::fs::write(repo.join("README.md"), "# App, fixed\n").unwrap();
     git_worktree::register(&run, vec![checkout]);
-    let notes =
-        git_worktree::finish(&HostSandbox, &run, workdir.to_str().unwrap(), true, None).await;
+    let notes = git_worktree::finish(
+        &HostSandbox,
+        &run,
+        workdir.to_str().unwrap(),
+        true,
+        None,
+        None,
+    )
+    .await;
     git_worktree::forget(&run);
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(ok(&repo, "git rev-parse --abbrev-ref HEAD").await, BRANCH);
