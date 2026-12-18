@@ -68,7 +68,7 @@ export function FilesTab({ path, threads }: { path: string | null; threads: Pull
 
   if (files.isPending) {
     return (
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex w-[248px] shrink-0 flex-col gap-3 border-r border-border px-4 pt-4">
           <Skeleton className="h-3 w-24" />
           <Skeleton className="h-8 w-full" />
@@ -92,7 +92,7 @@ export function FilesTab({ path, threads }: { path: string | null; threads: Pull
   }
   const data = files.data;
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <div className="flex w-[248px] shrink-0 flex-col overflow-y-auto border-r border-border px-2.5 pt-3.5">
         <DiffFileTree
           variant="list"

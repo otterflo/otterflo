@@ -68,6 +68,11 @@ describe("G3: the header, the bar and the Files tab", () => {
   const html = render(page("files", "src/middleware/rate-limit.ts"), seeded(PAGE_G3));
   const text = textOf(html);
 
+  it("lets the file list and the diff shrink to the page, so long lines scroll and the rail stays", () => {
+    // Without min-w-0 the row grows to the diff's widest header and pushes Viewed and the rail off.
+    expect(html).toMatch(/<div class="flex min-h-0 min-w-0 flex-1"><div class="flex w-\[248px\] shrink-0/);
+  });
+
   it("draws the header: title, number, state, repo, Review changes as the viewer, branches and who opened it", () => {
     expect(text).toContain("Return Retry-After on rate-limited responses #318 Open");
     expect(text).toContain("acme/api · Open in GitHub");
