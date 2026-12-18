@@ -772,6 +772,51 @@ async fn the_workspace_map_comes_as_read_only_files() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A chat run's view token has no `write` (contracts/workspace-view.md, "Runs"), yet the agent
+/// changes the repo checked out in it: a repo folder passes through to its worktree, and the
+/// token's gate never covers it (the built-in agent's checkouts, contracts/builtin-agent.md).
+#[tokio::test]
+async fn a_repo_folder_is_writable_in_a_view_whose_token_writes_nothing() {
+    let dir = crate::testing::scratch();
+    let worktree = dir.join("worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join("README.md"), "# api\n").unwrap();
+    let h = Harness::new(|s| {
+        s.file("/Engineering/notes.md", b"notes");
+    })
+    .await;
+    h.credentials
+        .set_roots(Some(json!({ "*": ["list", "read"] })));
+    let view = h.remount().await;
+    view.add_hole(Hole {
+        path: "/Engineering/api".into(),
+        local: Some(worktree.clone()),
+    })
+    .unwrap();
+    // The rest of the view is read only.
+    let engineering = view.resolve("/Engineering").await.unwrap();
+    assert_eq!(
+        view.create(engineering, "new.md", 0o644)
+            .await
+            .unwrap_err()
+            .errno(),
+        libc::EACCES
+    );
+    // The repo folder is the worktree's: written straight there, and never saved back.
+    view.write_path("/Engineering/api/README.md", b"# api\n\nFixed.\n")
+        .await
+        .unwrap();
+    let api = view.resolve("/Engineering/api").await.unwrap();
+    view.create(api, "CHANGELOG.md", 0o644).await.unwrap();
+    assert_eq!(
+        std::fs::read(worktree.join("README.md")).unwrap(),
+        b"# api\n\nFixed.\n"
+    );
+    assert!(worktree.join("CHANGELOG.md").exists());
+    assert!(view.changes().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn repo_folders_are_holes() {
     let dir = crate::testing::scratch();

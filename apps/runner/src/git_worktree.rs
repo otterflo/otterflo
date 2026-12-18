@@ -5,8 +5,9 @@
 //! none. The branch is made (`git switch -c`, keeping the changes) once the run works on the code:
 //! after the agent's first edit or `git commit` there (`BranchWatch`), or at the run's end when
 //! the checkout has changes or new commits; and the API hears of it once (`BranchReport`). When
-//! the agent finished, what it left uncommitted is committed and the branch is pushed, through the
-//! same proxy and its approval.
+//! the run ends, whether its agent finished, failed or was stopped, what it left uncommitted is
+//! committed and the branch is pushed, through the same proxy and its approval (`finish`). The
+//! built-in agent's checkouts are a coding agent's, listed in its run file (`run_file_repos`).
 //!
 //! The checkouts of a run are registered here by `Coding::run` (`register`), so the harness's
 //! sandbox code finds them by run id without carrying them in its structs.
@@ -489,7 +490,7 @@ else
 fi
 "#;
 
-/// At the end of a run that finished: a checkout without the conversation's branch gets it
+/// At the end of a run (finished, failed or stopped): a checkout without the conversation's branch gets it
 /// (`git switch -c`, keeping the changes) when it has changes or commits off the base, and is
 /// left alone when it has neither. Then it commits what was left uncommitted, as the author in the
 /// settings file, and pushes the branch through the proxy when it is ahead of what GitHub has.
@@ -832,19 +833,20 @@ pub async fn check_out(
     Ok(())
 }
 
-/// The run's end: when the agent finished, its leftover work is committed and its branch pushed
-/// (which asks the person, as every push does), the branch made first where the checkout had
-/// none; a checkout with no branch and nothing new is left alone. The API hears of each branch the
-/// run made, once. Returns notes for the run's summary.
+/// The run's end: with `push` (`pushes_at_end`), its leftover work is committed and its branch
+/// pushed (which asks the person, as every push does), the branch made first where the checkout
+/// had none; a checkout with no branch and nothing new is left alone. The API hears of each branch
+/// the run made, once, and of each push from the git proxy, as for any push. Returns notes for the
+/// run's summary.
 pub async fn finish(
     sandbox: &dyn Sandbox,
     run_id: &str,
     workdir: &str,
-    finished: bool,
+    push: bool,
     snapshot: Option<&Snapshot>,
 ) -> Vec<String> {
     let checkouts = of_run(run_id);
-    if checkouts.is_empty() || !finished {
+    if checkouts.is_empty() || !push {
         return Vec::new();
     }
     let generated: Vec<String> = snapshot
@@ -897,6 +899,40 @@ pub async fn finish(
         }
     }
     notes
+}
+
+/// Whether a run's end commits and pushes its leftover work in its checkouts (contracts/github.md,
+/// "Checkouts"): whether its agent finished, failed or was stopped, so a task's draft pull request
+/// has the work. Never once the checkouts weren't made (nothing of the agent's is there), never
+/// for a lead that parks (its checkouts stay in its session's sandbox for its next turn), and
+/// never on a move's stop, which saves as "WIP: moved from <place>" itself (`save_moved`).
+pub fn pushes_at_end(checked_out: bool, parked: bool, moved: bool) -> bool {
+    checked_out && !parked && !moved
+}
+
+/// The run's checkouts as the built-in agent's run file lists them (contracts/builtin-agent.md,
+/// "Run file", `sandbox.repos`): where each is in its sandbox, as `check_out` makes it, which
+/// repo, its branch and base, and the run's push rule. Never a token, the git proxy's address or
+/// the author: those are in the checkout's settings file.
+pub fn run_file_repos(
+    checkouts: &[Checkout],
+    workdir: &str,
+    push: crate::rules::Rule,
+) -> Vec<serde_json::Value> {
+    checkouts
+        .iter()
+        .map(|checkout| {
+            serde_json::json!({
+                "path": dir_of(workdir, checkout),
+                "repo": checkout.repo,
+                "branch": checkout.branch,
+                "base": checkout.base_branch,
+                "branchMade": checkout.branch_made,
+                "sparse": checkout.sparse,
+                "pushRule": push,
+            })
+        })
+        .collect()
 }
 
 /// What the run is, for what its agent is told about its repos.
@@ -1521,7 +1557,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn checkout(relative: &str) -> Checkout {
+    pub(crate) fn checkout(relative: &str) -> Checkout {
         Checkout {
             mount_id: "4c1f8f4e-1111-4000-8000-000000000001".into(),
             relative: relative.into(),
@@ -1538,6 +1574,74 @@ pub(crate) mod tests {
             sparse: false,
             server: None,
         }
+    }
+
+    /// contracts/builtin-agent.md, "Run file": the built-in agent's `sandbox.repos` name each
+    /// checkout where `check_out` makes it (the workdir, or a folder below it), its branch, base,
+    /// whether the branch is made, sparse, and the run's push rule; never a token, the proxy or
+    /// the author.
+    #[test]
+    fn lists_the_checkouts_for_the_built_in_agent_where_they_are_made() {
+        use crate::rules::Rule;
+        let sparse = Checkout {
+            mount_id: "4c1f8f4e-1111-4000-8000-000000000002".into(),
+            repo: "acme/monorepo".into(),
+            branch_made: false,
+            sparse: true,
+            ..checkout("Engineering/monorepo")
+        };
+        let checkouts = [checkout("app"), sparse.clone()];
+        // A task's copy in /workspace: below the workdir, as check_out makes them.
+        let repos = run_file_repos(&checkouts, "/workspace/", Rule::Allowed);
+        assert_eq!(
+            repos,
+            [
+                serde_json::json!({ "path": "/workspace/app", "repo": "acme/app", "branch": "otterflo/DEV-12-fix-login",
+                                    "base": "main", "branchMade": true, "sparse": false, "pushRule": "allowed" }),
+                serde_json::json!({ "path": "/workspace/Engineering/monorepo", "repo": "acme/monorepo", "branch": "otterflo/DEV-12-fix-login",
+                                    "base": "main", "branchMade": false, "sparse": true, "pushRule": "allowed" }),
+            ]
+        );
+        for (index, checkout) in checkouts.iter().enumerate() {
+            assert_eq!(
+                repos[index]["path"].as_str().unwrap(),
+                dir_of("/workspace/", checkout)
+            );
+        }
+        // In the view, under the run's folder; a repo at the folder itself is the workdir.
+        let view = run_file_repos(
+            &[checkout("api"), checkout("")],
+            "/workspace/Engineering",
+            Rule::Ask,
+        );
+        assert_eq!(view[0]["path"], "/workspace/Engineering/api");
+        assert_eq!(view[1]["path"], "/workspace/Engineering");
+        assert_eq!(view[0]["pushRule"], "ask");
+        assert_eq!(
+            run_file_repos(&[checkout("app")], "/workspace", Rule::Off)[0]["pushRule"],
+            "off"
+        );
+        let text = serde_json::Value::Array(repos).to_string();
+        for hidden in [
+            "ofg_secret",
+            "models.otterflo.internal",
+            "agents@otterflo.invalid",
+            "Morgan",
+        ] {
+            assert!(!text.contains(hidden), "{hidden} in {text}");
+        }
+        assert!(run_file_repos(&[], "/workspace", Rule::Allowed).is_empty());
+    }
+
+    /// contracts/github.md, "Checkouts": the leftover work is pushed when the agent finished,
+    /// failed or was stopped; not once the checkouts weren't made, for a lead that parks, or on a
+    /// move's stop, which saves its own way.
+    #[test]
+    fn pushes_at_the_end_however_the_run_ended_but_for_a_park_or_a_move() {
+        assert!(pushes_at_end(true, false, false));
+        assert!(!pushes_at_end(false, false, false), "never checked out");
+        assert!(!pushes_at_end(true, true, false), "a parked lead");
+        assert!(!pushes_at_end(true, false, true), "a move's stop");
     }
 
     #[test]
