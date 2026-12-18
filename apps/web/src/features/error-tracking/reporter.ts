@@ -76,10 +76,13 @@ function describe(value: unknown): string {
   }
 }
 
-/** Sends with the session's cookie, and survives the page closing. Failures are dropped: a report never makes another error. */
+/**
+ * Sends with the session's cookie. Not `keepalive`: a JSON post to the API's origin needs a CORS preflight, which some
+ * browsers refuse for keepalive requests. Failures are dropped: a report never makes another error.
+ */
 async function send(url: string, body: string): Promise<void> {
   try {
-    await fetch(url, { method: "POST", credentials: "include", keepalive: true, headers: { "content-type": "application/json" }, body });
+    await fetch(url, { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body });
   } catch {
     // Offline, or the server is away: the report is lost.
   }
