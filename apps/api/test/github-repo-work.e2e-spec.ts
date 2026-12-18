@@ -153,6 +153,8 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
       gitToken: expect.stringMatching(/^ofg_/),
       author: { name: 'OpenCode for Alex Morgan', email: 'agents@otterflo.invalid' },
       commitMessage: 'Tidy the styles',
+      // The runner sends each turn's changes (contracts/git-changes.md, "Capturing a turn's changes").
+      changes: true,
     });
     expect(ctx.repos.every((repo: Json) => repo.branchMade === false && repo.branch === chatBranch)).toBe(true);
     expect(ctx.instruction).toContain('- /Engineering/r7 (acme/r7): "Ask for /Engineering/r7 to work in it."');
@@ -271,6 +273,9 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
       pushedAt: expect.any(String),
       pullRequest: null,
       watch: { on: false, stoppedReason: null, wakes: 0, note: null },
+      // No checks on the pushed head yet, and no push card waiting (contracts/git-changes.md, "Web surfaces").
+      headChecks: null,
+      waitingPush: false,
     });
     // Sam can't read Alex's chat.
     expect([403, 404]).toContain((await sam.agent.get(`/v1/chats/${chatId}/branches`)).status);

@@ -234,6 +234,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
         gitToken: expect.stringMatching(/^ofg_[A-Za-z0-9_-]{43}$/),
         author: { name: 'OpenCode for Alex Morgan', email: 'agents@otterflo.invalid' },
         commitMessage: 'ENG-1 Fix the login page',
+        // The runner sends each turn's changes (contracts/git-changes.md, "Capturing a turn's changes").
+        changes: true,
       },
     ]);
     // The same token when the context is read again; no rule for git_push: the default, Allowed, written out
