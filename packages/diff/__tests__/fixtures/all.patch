@@ -1,0 +1,71 @@
+diff --git a/app.ts b/app.ts
+index 6dfea0f667d1e00f86aec4d9e75e9fffbaa9f740..ea8b4aeb0e454a7f55e5fcf1ad38949ea066f06d 100644
+--- a/app.ts
++++ b/app.ts
+@@ -1,5 +1,5 @@
+ one
+-two
++TWO
+ three
+ four
+ five
+@@ -16,5 +16,5 @@ fifteen
+ sixteen
+ seventeen
+ eighteen
+-nineteen
++NINETEEN
+ twenty
+diff --git a/copy.md b/copy.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..795b97f52dc1c70833846e294d008257c2ca6d91
+--- /dev/null
++++ b/copy.md
+@@ -0,0 +1,6 @@
++copy me
++line 2
++line 3
++line 4
++line 5
++line 6
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index b023018cabc396e7692c70bbf5784a93d3f738ab..0000000000000000000000000000000000000000
+--- a/gone.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-bye
+diff --git a/img.bin b/img.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..8352675d67aed6625ece79af41c27fdb4ee2e867
+Binary files /dev/null and b/img.bin differ
+diff --git a/old-name.ts b/new-name.ts
+similarity index 80%
+rename from old-name.ts
+rename to new-name.ts
+index 66d165fad0b74167360bfd3b8efb2bae1561c3eb..eb90a269f43048fffcf98a09d7cda8fdf038f1e0 100644
+--- a/old-name.ts
++++ b/new-name.ts
+@@ -2,3 +2,4 @@ export const a = 1;
+ export const b = 2;
+ export const c = 3;
+ export const d = 4;
++export const e = 5;
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/tail.txt b/tail.txt
+index eeed12383100e4d4eaa01ea4375a1dab0ffd9fe7..3a79d90441c30f81cff84b5c984d5ca4c52fd8b9 100644
+--- a/tail.txt
++++ b/tail.txt
+@@ -1 +1 @@
+-tail
+\ No newline at end of file
++tail2
+diff --git "a/t\303\251st file.txt" "b/t\303\251st file.txt"
+index 587be6b4c3f93f93c489c0111bba5596147a26cb..975fbec8256d3e8a3797e7a3611380f27c49f4ac 100644
+--- "a/t\303\251st file.txt"	
++++ "b/t\303\251st file.txt"	
+@@ -1 +1 @@
+-x
++y

@@ -1,5 +1,5 @@
 // Types for index.js (contracts/git-changes.md, "Shapes"). The product API builds DiffFiles with
-// it; the web app draws them (features/diff). Stream D fills in the functions.
+// it; the web app draws them (features/diff).
 
 export type DiffFileStatus = "added" | "modified" | "deleted" | "renamed" | "copied";
 export type DiffOmitted = "binary" | "lock" | "generated" | "too_large" | "total_cap" | "not_kept";
@@ -84,5 +84,41 @@ export function parsePatch(text: string, file?: { path: string; oldPath?: string
  */
 export function classify(path: string, stats: { additions: number; deletions: number; addedChars?: number }): { generated: boolean; omitted: "lock" | "generated" | null };
 
-/** The hidden lines between hunks, and above the first and below the last ("Show N more lines"). */
+/**
+ * The hidden lines between hunks, and above the first and below the last ("Show N more lines"), in
+ * the new side's line numbers. Below the last hunk the file's length isn't in the diff: `to` is
+ * `Infinity` there, and there is no such gap when the last hunk reaches the file's end (fewer than
+ * 3 lines of context after its last change). Added, deleted and binary files have none.
+ */
 export function gaps(file: DiffFile): Array<{ side: "RIGHT"; from: number; to: number; afterHunk: number | null }>;
+
+/** A file without its hunks: lists, G1's summary, events. */
+export function summarize(file: DiffFile): DiffFileSummary;
+
+/** Files, additions and deletions of a list, the files left out of it (`moreFiles`) included. */
+export function statsOf(files: readonly Pick<DiffFile, "additions" | "deletions">[], more?: { count: number; additions: number; deletions: number } | null): DiffStats;
+
+/** A path as git writes it in a header: plain, or quoted with C escapes. */
+export function unquotePath(text: string): string;
+
+/** A glob of `generatedGlobs` as a regular expression over a repo-relative path. */
+export function globToRegExp(glob: string): RegExp;
+
+/** generated-files.json: the lists `classify` reads, and the caps on what a turn's report sends. */
+export const generatedFiles: {
+  lockFiles: string[];
+  generatedGlobs: string[];
+  minifiedLineChars: number;
+  caps: {
+    /** One file's patch over this many bytes: counts only, `omitted: "too_large"`. */
+    filePatchBytes: number;
+    /** One file's patch over this many changed lines: counts only, `omitted: "too_large"`. */
+    fileChangedLines: number;
+    /** All patches of one repo together: the rest `omitted: "total_cap"`, smallest kept first. */
+    totalPatchBytes: number;
+    /** Files listed; the rest are `moreFiles`. */
+    files: number;
+    /** Commits listed; `commitCount` says how many. */
+    commits: number;
+  };
+};

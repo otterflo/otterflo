@@ -1,0 +1,12 @@
+diff --git a/base.md b/copy.md
+similarity index 83%
+copy from base.md
+copy to copy.md
+index 999969690dfcbbef1108efe9d913f0741199d1d4..795b97f52dc1c70833846e294d008257c2ca6d91 100644
+--- a/base.md
++++ b/copy.md
+@@ -3,3 +3,4 @@ line 2
+ line 3
+ line 4
+ line 5
++line 6

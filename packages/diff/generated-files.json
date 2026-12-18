@@ -1,5 +1,41 @@
 {
-  "lockFiles": [],
-  "generatedGlobs": [],
-  "minifiedLineChars": 500
+  "lockFiles": [
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "Cargo.lock",
+    "Gemfile.lock",
+    "poetry.lock",
+    "uv.lock",
+    "Pipfile.lock",
+    "composer.lock",
+    "go.sum",
+    "pubspec.lock",
+    "mix.lock",
+    "flake.lock",
+    "Package.resolved",
+    "packages.lock.json",
+    "gradle.lockfile"
+  ],
+  "generatedGlobs": [
+    "**/*.min.js",
+    "**/*.min.css",
+    "**/*.map",
+    "**/*.pb.go",
+    "**/*_pb2.py",
+    "**/*.generated.*",
+    "**/__generated__/**",
+    "**/*.g.dart"
+  ],
+  "minifiedLineChars": 500,
+  "caps": {
+    "filePatchBytes": 262144,
+    "fileChangedLines": 5000,
+    "totalPatchBytes": 1048576,
+    "files": 1000,
+    "commits": 100
+  }
 }
