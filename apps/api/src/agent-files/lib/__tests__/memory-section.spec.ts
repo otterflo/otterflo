@@ -77,6 +77,7 @@ describe('compileAgentFiles with memories', () => {
     const agents = fileOf(files, 'AGENTS.md');
     expect(headings(agents).filter((line) => line.startsWith('## '))).toEqual([
       '## How this folder works',
+      '## Use Otterflo for the work',
       '## Your access',
       '## Instructions for every agent',
       '## Your own instructions',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANSWER_SHAPE, CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, RECORD_LINE, repoSection, sandboxFilesLine, sandboxSection, toolSearchLine } from '../prompt.js';
+import { ANSWER_SHAPE, CHECKLIST_LINE, FIX_LINE, guideLine, historyOf, instructionsFor, LEAD_LINE, LINK_LINE, personText, RECORD_LINE, repoSection, sandboxFilesLine, sandboxSection, toolSearchLine, WORK_LINE } from '../prompt.js';
 import { parseRunFile, type RunRepo, type RunSandbox } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -68,6 +68,13 @@ describe('the prompt', () => {
     expect(prompt).toContain("End with one short, plain sentence: what you fixed, or why it can't be fixed.");
     expect(prompt).not.toContain('post_message');
     expect(prompt).not.toContain('Answer in the chat.');
+  });
+
+  it('tells chat and task runs which Otterflo tool each kind of work goes to; a fix run only fixes its file', () => {
+    const now = new Date('2026-12-18T12:00:00Z');
+    for (const kind of ['chat', 'task'] as const) expect(instructionsFor(file(kind), { now })).toContain(WORK_LINE);
+    expect(instructionsFor(file('fix'), { now })).not.toContain(WORK_LINE);
+    for (const tool of ['design_create', 'create_task', 'update_task', 'search_files', 'ask_person', 'remember', 'save_skill', 'create_routine', 'generate_image']) expect(WORK_LINE).toContain(tool);
   });
 
   it('tells chat and task runs to link what they mention with the url its tool gave; a fix run talks to nobody', () => {
