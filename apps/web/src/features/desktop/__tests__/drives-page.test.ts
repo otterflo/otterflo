@@ -46,6 +46,10 @@ describe("a drive's repos not on this computer, on the Drives page", () => {
     expect(html).toContain(message);
     expect(html).toContain('aria-label="Show in Finder"');
     expect(html).toContain(">Try again<");
+    // A fixed lane: the state's words shrink rather than push the buttons out; Show in Finder, then Try again, last.
+    expect(html).toMatch(/class="[^"]*\bw-\[252px\][^"]*"/);
+    expect(html).toMatch(/<span class="text-xs min-w-0 grow truncate"[^>]*>Folder isn’t empty<\/span>/);
+    expect(html.indexOf('aria-label="Show in Finder"')).toBeLessThan(html.indexOf(">Try again<"));
   });
 
   it("shows cloning with its bar, waiting, and a clone not in the drive yet, without Try again", () => {

@@ -577,7 +577,8 @@ export function ReposNotHere({
                 {line ? <span className="text-xs text-muted-foreground">{line}</span> : null}
               </span>
             </span>
-            <span role="cell" className={cn("flex w-[236px] shrink-0 items-center", row.state === "cloning" ? "gap-2" : "gap-1.5")}>
+            {/* A fixed lane: the state's words, then Show in Finder, then Try again at its end, at the same place in every row. */}
+            <span role="cell" className={cn("flex w-[252px] shrink-0 items-center", row.state === "cloning" ? "gap-2" : "gap-1.5")}>
               {unlinked ? (
                 <>
                   <Ring spinning={false} />
@@ -593,6 +594,7 @@ export function ReposNotHere({
                   revealLabel={revealLabel}
                   onAdd={() => undefined}
                   onCancelLeaving={() => undefined}
+                  fit
                 />
               )}
             </span>

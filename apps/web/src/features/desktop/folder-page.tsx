@@ -817,6 +817,7 @@ export function RowStatus({
   revealLabel = "Show in Finder",
   onAdd,
   onCancelLeaving,
+  fit = false,
 }: {
   row: FolderRow;
   busy: boolean;
@@ -828,6 +829,8 @@ export function RowStatus({
   onAdd: () => void;
   /** A team folder being left out stays: its Cancel. */
   onCancelLeaving: () => void;
+  /** In a fixed lane: the state's words shrink (whole in their tooltip), so the buttons keep their place at its end. */
+  fit?: boolean;
 }) {
   const state = rowState(row);
   switch (state.kind) {
@@ -917,9 +920,9 @@ export function RowStatus({
       return (
         <>
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-warning" />
-          {/* The short state stays whole beside its two buttons, as D24b draws it; the tooltip has the whole story and the next try. */}
+          {/* The short state stays whole beside its two buttons, as D24b draws it (in a fixed lane it shrinks instead); the tooltip has the whole story and the next try. */}
           <span
-            className={cn("text-xs", state.reveal ? "grow whitespace-nowrap" : "min-w-0 grow truncate")}
+            className={cn("text-xs", state.reveal && !fit ? "grow whitespace-nowrap" : "min-w-0 grow truncate")}
             title={[state.detail ?? state.text, retryText(row.retryAt, Date.now())].filter(Boolean).join(" · ")}
           >
             {state.text}
