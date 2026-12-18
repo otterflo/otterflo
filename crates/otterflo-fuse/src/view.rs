@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::OpenOptions;
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,6 +32,7 @@ use tokio::time::Instant;
 use crate::access::Gate;
 use crate::config::{Hole, MAX_FILE_BYTES, ViewConfig, VirtualSource, in_scope, normalize_path};
 use crate::error::{Result, ViewError};
+use crate::local::{LocalPath, is_entry_name};
 use crate::reader::{FileRef, Reader};
 use crate::stats::{Counters, Stats};
 
@@ -393,8 +394,9 @@ impl Tree {
         }
     }
 
-    /// The local path behind a repo folder's inode (`None` for an empty mount point).
-    fn local_path(&self, ino: Ino) -> Result<Option<PathBuf>> {
+    /// The local entry behind a repo folder's inode (`None` for an empty mount point): its
+    /// folder's root and the names below it, reached without following a link (`local.rs`).
+    fn local_path(&self, ino: Ino) -> Result<Option<LocalPath>> {
         let mut names = Vec::new();
         let mut at = ino;
         loop {
@@ -404,11 +406,8 @@ impl Tree {
                     let Some(local) = &inode.hole_local else {
                         return Ok(None);
                     };
-                    let mut path = PathBuf::clone(local);
-                    for name in names.iter().rev() {
-                        path.push(name);
-                    }
-                    return Ok(Some(path));
+                    names.reverse();
+                    return Ok(Some(LocalPath::new(PathBuf::clone(local), names)));
                 }
                 Origin::Local if inode.parent != 0 => {
                     names.push(inode.name.clone());
@@ -660,13 +659,13 @@ impl View {
             }
             Origin::Hole | Origin::Local => match tree.local_path(ino)? {
                 None => attr.perm = 0o555,
-                Some(path) => {
-                    let meta = std::fs::symlink_metadata(&path)?;
-                    attr.kind = kind_of(&meta);
-                    attr.size = meta.len();
-                    attr.perm = (meta.mode() & 0o7777) as u16;
-                    attr.mtime = meta.modified().unwrap_or(UNIX_EPOCH);
-                    attr.nlink = meta.nlink() as u32;
+                Some(local) => {
+                    let meta = local.metadata()?;
+                    attr.kind = meta.kind;
+                    attr.size = meta.size;
+                    attr.perm = meta.perm;
+                    attr.mtime = meta.mtime;
+                    attr.nlink = meta.nlink;
                 }
             },
             Origin::Storage | Origin::New => match inode.kind {
@@ -847,11 +846,17 @@ impl View {
     }
 
     /// Folders and files directly in a repo folder's local folder, read from disk each time.
+    /// Never `.`, `..` or a name with `/`: one entry of this folder, its link not followed.
     fn local_child(&self, tree: &mut Tree, parent: Ino, name: &str) -> Result<Ino> {
-        let Some(dir_path) = tree.local_path(parent)? else {
+        if !is_entry_name(name) {
+            return Err(ViewError::Invalid(format!(
+                "{name:?} isn't a name in a repo folder"
+            )));
+        }
+        let Some(dir) = tree.local_path(parent)? else {
             return Err(ViewError::NotFound);
         };
-        let meta = match std::fs::symlink_metadata(dir_path.join(name)) {
+        let meta = match dir.join(name).and_then(|entry| entry.metadata()) {
             Ok(meta) => meta,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 if let Some(old) = tree.dir_mut(parent)?.children.remove(name) {
@@ -861,7 +866,7 @@ impl View {
             }
             Err(err) => return Err(err.into()),
         };
-        let kind = kind_of(&meta);
+        let kind = meta.kind;
         if let Some(ino) = tree.child(parent, name) {
             if tree.get(ino)?.kind == kind {
                 return Ok(ino);
@@ -914,15 +919,10 @@ impl View {
     /// What is in a folder, sorted by name (without `.` and `..`).
     pub async fn readdir(&self, ino: Ino) -> Result<Vec<DirEntry>> {
         if self.is_local(ino)? {
-            let Some(path) = self.tree().local_path(ino)? else {
+            let Some(dir) = self.tree().local_path(ino)? else {
                 return Ok(Vec::new());
             };
-            let mut names = Vec::new();
-            for entry in std::fs::read_dir(&path)? {
-                if let Ok(name) = entry?.file_name().into_string() {
-                    names.push(name);
-                }
-            }
+            let mut names = dir.read_dir()?;
             let mut tree = self.tree();
             let gone: Vec<String> = tree
                 .dir_mut(ino)?
@@ -1111,10 +1111,7 @@ impl View {
             Origin::Virtual(_) => {}
             Origin::Local => {
                 let path = self.tree().local_path(ino)?.ok_or(ViewError::NotFound)?;
-                let file = OpenOptions::new()
-                    .read(mode.reads())
-                    .write(mode.writes())
-                    .open(path)?;
+                let file = path.open(mode.reads(), mode.writes())?;
                 local = Some(Arc::new(file));
             }
             Origin::Root | Origin::Hole => return Err(ViewError::IsDir),
@@ -1375,25 +1372,19 @@ impl View {
         Ok(origin)
     }
 
-    fn local_new_path(&self, parent: Ino, name: &str) -> Result<PathBuf> {
+    fn local_new_path(&self, parent: Ino, name: &str) -> Result<LocalPath> {
         Ok(self
             .tree()
             .local_path(parent)?
             .ok_or(ViewError::NotFound)?
-            .join(name))
+            .join(name)?)
     }
 
     /// A new file, open to read and write.
     pub async fn create(&self, parent: Ino, name: &str, mode: u32) -> Result<(Attr, Opened)> {
         let origin = self.prepare_new(parent, name).await?;
         if matches!(origin, Origin::Hole | Origin::Local) {
-            let path = self.local_new_path(parent, name)?;
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .mode(mode & 0o7777)
-                .open(&path)?;
+            self.local_new_path(parent, name)?.create_new(mode)?;
             let ino = {
                 let mut tree = self.tree();
                 self.local_child(&mut tree, parent, name)?
@@ -1426,10 +1417,7 @@ impl View {
     pub async fn mkdir(&self, parent: Ino, name: &str, mode: u32) -> Result<Attr> {
         let origin = self.prepare_new(parent, name).await?;
         if matches!(origin, Origin::Hole | Origin::Local) {
-            let path = self.local_new_path(parent, name)?;
-            std::fs::DirBuilder::new()
-                .mode(mode & 0o7777)
-                .create(&path)?;
+            self.local_new_path(parent, name)?.mkdir(mode)?;
             let mut tree = self.tree();
             let ino = self.local_child(&mut tree, parent, name)?;
             return self.attr_of(&tree, ino);
@@ -1483,7 +1471,7 @@ impl View {
     pub async fn symlink(&self, parent: Ino, name: &str, target: &str) -> Result<Attr> {
         let origin = self.prepare_new(parent, name).await?;
         if matches!(origin, Origin::Hole | Origin::Local) {
-            std::os::unix::fs::symlink(target, self.local_new_path(parent, name)?)?;
+            self.local_new_path(parent, name)?.symlink(target)?;
             let mut tree = self.tree();
             let ino = self.local_child(&mut tree, parent, name)?;
             return self.attr_of(&tree, ino);
@@ -1503,10 +1491,7 @@ impl View {
         let inode = tree.get(ino)?;
         if inode.origin == Origin::Local {
             let path = tree.local_path(ino)?.ok_or(ViewError::NotFound)?;
-            let target = std::fs::read_link(path)?;
-            return target
-                .into_os_string()
-                .into_string()
+            return String::from_utf8(path.read_link()?)
                 .map_err(|_| ViewError::Invalid("the link isn't UTF-8".into()));
         }
         inode
@@ -1557,8 +1542,9 @@ impl View {
         self.may_change(ino).await?;
         let mut tree = self.tree();
         if tree.get(ino)?.origin == Origin::Local {
-            let path = tree.local_path(ino)?.ok_or(ViewError::NotFound)?;
-            std::fs::remove_file(path)?;
+            tree.local_path(ino)?
+                .ok_or(ViewError::NotFound)?
+                .remove_file()?;
             tree.dir_mut(parent)?.children.remove(name);
             tree.get_mut(ino)?.parent = 0;
             return Ok(());
@@ -1580,8 +1566,9 @@ impl View {
         self.may_change(ino).await?;
         if self.is_local(ino)? {
             let mut tree = self.tree();
-            let path = tree.local_path(ino)?.ok_or(ViewError::NotFound)?;
-            std::fs::remove_dir(path)?;
+            tree.local_path(ino)?
+                .ok_or(ViewError::NotFound)?
+                .remove_dir()?;
             tree.dir_mut(parent)?.children.remove(name);
             tree.get_mut(ino)?.parent = 0;
             return Ok(());
@@ -1700,8 +1687,8 @@ impl View {
         let to = tree
             .local_path(new_parent)?
             .ok_or(ViewError::NotFound)?
-            .join(new_name);
-        std::fs::rename(&from, &to)?;
+            .join(new_name)?;
+        from.rename(&to)?;
         if let Some(target) = target {
             tree.get_mut(target)?.parent = 0;
         }
@@ -1722,18 +1709,16 @@ impl View {
     pub async fn setattr(&self, ino: Ino, change: SetAttr) -> Result<Attr> {
         let origin = self.tree().get(ino)?.origin;
         if matches!(origin, Origin::Hole | Origin::Local) {
+            // Each change is the entry's own: a link's never reaches its target (`local.rs`).
             if let Some(path) = self.tree().local_path(ino)? {
                 if let Some(size) = change.size {
-                    OpenOptions::new().write(true).open(&path)?.set_len(size)?;
+                    path.set_len(size)?;
                 }
                 if let Some(mode) = change.mode {
-                    std::fs::set_permissions(
-                        &path,
-                        std::fs::Permissions::from_mode(mode & 0o7777),
-                    )?;
+                    path.set_mode(mode)?;
                 }
                 if let Some(mtime) = change.mtime {
-                    std::fs::File::open(&path)?.set_modified(mtime)?;
+                    path.set_mtime(mtime)?;
                 }
             } else if change != SetAttr::default() {
                 return Err(ViewError::denied("a repo folder's mount point"));
@@ -1977,17 +1962,6 @@ pub(crate) fn check_name(name: &str) -> Result<()> {
         return Err(ViewError::Invalid(format!("{name:?} isn't a valid name")));
     }
     Ok(())
-}
-
-fn kind_of(meta: &std::fs::Metadata) -> Kind {
-    let kind = meta.file_type();
-    if kind.is_dir() {
-        Kind::Dir
-    } else if kind.is_symlink() {
-        Kind::Symlink
-    } else {
-        Kind::File
-    }
 }
 
 /// Up to `len` bytes at `offset`, fewer at the end of the file.

@@ -905,6 +905,201 @@ async fn repo_folders_are_holes() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A repo folder in a view with `outside` beside its worktree, for the escape tests below: the
+/// worktree holds `README.md` and `sub/f.txt`, and `outside/secret.txt` is what must stay out of
+/// reach. Returns the harness, the scratch folder, the worktree and the outside folder.
+async fn repo_folder_beside_outside() -> (Harness, PathBuf, PathBuf, PathBuf) {
+    let dir = crate::testing::scratch();
+    let (worktree, outside) = (dir.join("worktree"), dir.join("outside"));
+    std::fs::create_dir_all(worktree.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(worktree.join("README.md"), "# api\n").unwrap();
+    std::fs::write(worktree.join("sub/f.txt"), "f\n").unwrap();
+    std::fs::write(outside.join("secret.txt"), "token\n").unwrap();
+    let local = worktree.clone();
+    let h = Harness::with(
+        |s| {
+            s.file("/Engineering/notes.md", b"notes");
+        },
+        move |c| {
+            c.holes = vec![Hole {
+                path: "/Engineering/api".into(),
+                local: Some(local),
+            }];
+        },
+    )
+    .await;
+    (h, dir, worktree, outside)
+}
+
+/// The errno of an operation that tried to go through a link: refused, never followed.
+fn refused_at_a_link(err: ViewError) {
+    assert!(
+        [libc::ELOOP, libc::ENOTDIR].contains(&err.errno()),
+        "{err:?}"
+    );
+}
+
+/// A repo folder's names are its entries' own: `.`, `..` and a path are no names there, so a
+/// lookup never climbs out of the worktree (`contracts/workspace-view.md`, "Repo folders").
+#[tokio::test]
+async fn a_repo_folder_never_looks_up_dot_dot_or_a_path() {
+    let (h, dir, _worktree, _outside) = repo_folder_beside_outside().await;
+    let api = h.view.resolve("/Engineering/api").await.unwrap();
+    for name in ["..", ".", "sub/f.txt", "../outside", ""] {
+        assert_eq!(
+            h.view.lookup(api, name).await.unwrap_err().errno(),
+            libc::EINVAL,
+            "{name:?}"
+        );
+    }
+    let sub = h.view.resolve("/Engineering/api/sub").await.unwrap();
+    assert_eq!(
+        h.view.lookup(sub, "..").await.unwrap_err().errno(),
+        libc::EINVAL
+    );
+    assert_eq!(
+        h.view
+            .read_path("/Engineering/api/sub/f.txt")
+            .await
+            .unwrap(),
+        b"f\n"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A link in a worktree is the agent's to follow, in its own sandbox: the daemon never follows
+/// one, so it never opens, changes or lists what is outside the worktree for it, even when an
+/// entry it knows as a file or a folder became a link since (`contracts/workspace-view.md`,
+/// "Repo folders").
+#[tokio::test]
+async fn a_repo_folder_never_follows_a_link_out_of_its_worktree() {
+    let (h, dir, worktree, outside) = repo_folder_beside_outside().await;
+    let secret = outside.join("secret.txt");
+    let api = h.view.resolve("/Engineering/api").await.unwrap();
+
+    // A link the agent makes is a link: looked up as one, never as what it points at.
+    h.view
+        .symlink(api, "out", outside.to_str().unwrap())
+        .await
+        .unwrap();
+    let out = h.view.lookup(api, "out").await.unwrap();
+    assert_eq!(out.kind, Kind::Symlink);
+    assert_eq!(
+        h.view
+            .lookup(out.ino, "secret.txt")
+            .await
+            .unwrap_err()
+            .errno(),
+        libc::ENOTDIR
+    );
+    assert_eq!(h.view.readlink(out.ino).unwrap(), outside.to_str().unwrap());
+
+    // A file the view knows, swapped for a link behind its back: not opened, cut or retimed.
+    let readme = h.view.lookup(api, "README.md").await.unwrap().ino;
+    std::fs::remove_file(worktree.join("README.md")).unwrap();
+    std::os::unix::fs::symlink(&secret, worktree.join("README.md")).unwrap();
+    for mode in [OpenMode::Read, OpenMode::Write, OpenMode::ReadWrite] {
+        refused_at_a_link(h.view.open_file(readme, mode).await.unwrap_err());
+    }
+    refused_at_a_link(
+        h.view
+            .setattr(
+                readme,
+                SetAttr {
+                    size: Some(0),
+                    ..SetAttr::default()
+                },
+            )
+            .await
+            .unwrap_err(),
+    );
+    let before = std::fs::metadata(&secret).unwrap();
+    let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000);
+    // A link's own time and mode may change (where the system has them), never its target's.
+    let _ = h
+        .view
+        .setattr(
+            readme,
+            SetAttr {
+                mtime: Some(long_ago),
+                ..SetAttr::default()
+            },
+        )
+        .await;
+    let _ = h
+        .view
+        .setattr(
+            readme,
+            SetAttr {
+                mode: Some(0o600),
+                ..SetAttr::default()
+            },
+        )
+        .await;
+    let after = std::fs::metadata(&secret).unwrap();
+    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+    assert_eq!(after.permissions(), before.permissions());
+    assert_eq!(std::fs::read(&secret).unwrap(), b"token\n");
+
+    // A folder the view knows, swapped for a link to the outside: nothing in it is reached.
+    let sub = h.view.lookup(api, "sub").await.unwrap().ino;
+    let f = h.view.lookup(sub, "f.txt").await.unwrap().ino;
+    std::fs::rename(worktree.join("sub"), worktree.join("sub-moved")).unwrap();
+    std::os::unix::fs::symlink(&outside, worktree.join("sub")).unwrap();
+    std::fs::write(outside.join("f.txt"), "outside\n").unwrap();
+    refused_at_a_link(h.view.open_file(f, OpenMode::Read).await.unwrap_err());
+    refused_at_a_link(h.view.lookup(sub, "secret.txt").await.unwrap_err());
+    refused_at_a_link(h.view.readdir(sub).await.unwrap_err());
+    refused_at_a_link(h.view.create(sub, "new.txt", 0o644).await.unwrap_err());
+    refused_at_a_link(h.view.mkdir(sub, "new", 0o755).await.unwrap_err());
+    refused_at_a_link(h.view.symlink(sub, "new-link", "x").await.unwrap_err());
+    refused_at_a_link(h.view.unlink(sub, "secret.txt").await.unwrap_err());
+    refused_at_a_link(
+        h.view
+            .setattr(
+                f,
+                SetAttr {
+                    mtime: Some(long_ago),
+                    ..SetAttr::default()
+                },
+            )
+            .await
+            .unwrap_err(),
+    );
+    refused_at_a_link(
+        h.view
+            .rename(api, "README.md", sub, "moved.md", false)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(std::fs::read(&secret).unwrap(), b"token\n");
+    assert_eq!(
+        std::fs::read_dir(&outside)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["f.txt".to_string(), "secret.txt".to_string()])
+    );
+    assert_ne!(
+        std::fs::metadata(outside.join("f.txt"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        long_ago
+    );
+    // The view still works where nothing was swapped.
+    h.view
+        .write_path("/Engineering/api/sub-moved/g.txt", b"g\n")
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(worktree.join("sub-moved/g.txt")).unwrap(),
+        b"g\n"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn hidden_and_never_saved_names() {
     let h = Harness::with(
