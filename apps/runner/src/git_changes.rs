@@ -1358,7 +1358,7 @@ pub async fn apply_drops(sandbox: &dyn Sandbox, run_id: &str, workdir: &str, gen
             continue;
         };
         let mut drops = repo.drops.clone();
-        drops.sort_by(|a, b| a.turn.cmp(&b.turn));
+        drops.sort_by_key(|drop| drop.turn);
         let dir = crate::git_worktree::checkout_dir(workdir, &checkout);
         let own = own_files(&checkout, generated);
         for drop in &drops {
@@ -1973,6 +1973,417 @@ pub(crate) mod tests {
             drop_turn(&shell, &dir, &a_drop(&start, &"f".repeat(40)), &[]).await,
             Dropped::Moot
         );
+    }
+
+    /// The API as far as turns go: each turn's report and each undo's result, in order, and
+    /// whether GitHub had the branch's tip when a report came (`pushed_when`).
+    #[derive(Default)]
+    pub(crate) struct Heard {
+        pub reports: Mutex<Vec<(String, u64, Value)>>,
+        pub undos: Mutex<Vec<(String, String, Value)>>,
+        /// A bare repo standing in for GitHub, and the branch: its tip when each report came.
+        pub github: Mutex<Option<(std::path::PathBuf, String)>>,
+        pub tips: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl Api for Heard {
+        async fn context(
+            &self,
+            _run_id: &str,
+        ) -> Result<crate::protocol::RunContext, crate::api::ApiError> {
+            unreachable!()
+        }
+        async fn storage_token(
+            &self,
+            _run_id: &str,
+        ) -> Result<crate::api::StorageToken, crate::api::ApiError> {
+            unreachable!()
+        }
+        async fn expire_approval(
+            &self,
+            _run_id: &str,
+            _approval_id: &str,
+        ) -> Result<crate::api::ExpiredApproval, crate::api::ApiError> {
+            unreachable!()
+        }
+        async fn git_turn_changes(
+            &self,
+            run_id: &str,
+            turn: u64,
+            report: &Value,
+        ) -> Result<(), crate::api::ApiError> {
+            let github = self.github.lock().unwrap().clone();
+            if let Some((bare, branch)) = github {
+                let tip = std::process::Command::new("git")
+                    .args([
+                        "rev-parse",
+                        "-q",
+                        "--verify",
+                        &format!("refs/heads/{branch}"),
+                    ])
+                    .current_dir(bare)
+                    .output()
+                    .unwrap();
+                self.tips
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&tip.stdout).trim().to_string());
+            }
+            self.reports
+                .lock()
+                .unwrap()
+                .push((run_id.into(), turn, report.clone()));
+            Ok(())
+        }
+        async fn git_undo_reported(
+            &self,
+            run_id: &str,
+            undo_id: &str,
+            result: &Value,
+        ) -> Result<(), crate::api::ApiError> {
+            self.undos
+                .lock()
+                .unwrap()
+                .push((run_id.into(), undo_id.into(), result.clone()));
+            Ok(())
+        }
+    }
+
+    /// A sandbox whose commands run on this machine, stdin included: the scripts' real git.
+    pub(crate) fn host_sandbox(workdir: &str) -> Arc<crate::sandbox::testing::FakeSandbox> {
+        let sandbox = crate::sandbox::testing::FakeSandbox::new(workdir);
+        *sandbox.on_exec.lock().unwrap() = Some(Box::new(|command, options| {
+            use std::io::Write;
+            let mut child = std::process::Command::new(&command[0])
+                .args(&command[1..])
+                .current_dir(options.cwd.as_deref().unwrap_or("/"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let input = options.stdin.clone().unwrap_or_default();
+            let mut pipe = child.stdin.take().unwrap();
+            let writer = std::thread::spawn(move || {
+                let _ = pipe.write_all(&input);
+            });
+            let out = child.wait_with_output().unwrap();
+            writer.join().unwrap();
+            Some(crate::sandbox::ExecResult {
+                exit_code: out.status.code().unwrap_or(-1) as i64,
+                stdout: out.stdout,
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                truncated: false,
+            })
+        }));
+        sandbox
+    }
+
+    /// A run with one checkout at `<workdir>/app`, pushing to a bare `origin.git` beside it,
+    /// whose turns the API keeps.
+    struct Run {
+        _tmp: TempDir,
+        root: std::path::PathBuf,
+        workdir: String,
+        dir: String,
+        id: String,
+        api: Arc<Heard>,
+        sandbox: Arc<crate::sandbox::testing::FakeSandbox>,
+    }
+
+    impl Run {
+        async fn new(label: &str, drops: Vec<crate::protocol::TurnDrop>) -> Run {
+            let tmp = TempDir::new(label);
+            let root = tmp.0.clone();
+            let workdir = root.join("workspace");
+            std::fs::create_dir_all(&workdir).unwrap();
+            repo(&workdir).await;
+            sh(&workdir, "mv origin.git ../origin.git && cd app && git remote set-url origin ../../origin.git && git fetch -q origin").await;
+            let id = format!("run-{label}");
+            let api = Arc::new(Heard::default());
+            *api.github.lock().unwrap() =
+                Some((root.join("origin.git"), the_checkout().branch.clone()));
+            crate::git_worktree::register(&id, vec![the_checkout()]);
+            let repos = HashMap::from([(
+                the_checkout().mount_id.clone(),
+                crate::protocol::RepoTurns {
+                    changes: true,
+                    drops,
+                },
+            )]);
+            register(&id, &repos, "Alex Morgan", api.clone(), 1);
+            let workdir = workdir.display().to_string();
+            Run {
+                dir: format!("{workdir}/app"),
+                sandbox: host_sandbox(&workdir),
+                _tmp: tmp,
+                root,
+                workdir,
+                id,
+                api,
+            }
+        }
+
+        async fn begin(&self) {
+            begin(self.sandbox.clone(), &self.id, &self.workdir, Vec::new()).await;
+        }
+
+        async fn edit(&self, script: &str) -> String {
+            sh(
+                Path::new(&self.dir),
+                &format!("{script} && git rev-parse HEAD"),
+            )
+            .await
+        }
+
+        fn reports(&self) -> Vec<(u64, Value)> {
+            self.api
+                .reports
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, turn, report)| (*turn, report.clone()))
+                .collect()
+        }
+
+        fn paths(report: &Value) -> Vec<String> {
+            report["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["path"].as_str().unwrap().to_string())
+                .collect()
+        }
+    }
+
+    impl Drop for Run {
+        fn drop(&mut self) {
+            forget(&self.id);
+            crate::git_worktree::forget(&self.id);
+        }
+    }
+
+    /// contracts/git-changes.md, "At the turn's end": a lead's turn that `turn-ended` answers with
+    /// the next prompt commits locally (nothing is pushed) and sends its changes; the next turn
+    /// starts where it ended; the run's end commits, sends the last turn's changes before the
+    /// push, then pushes.
+    #[tokio::test]
+    async fn each_turn_commits_and_sends_its_own_changes_before_the_push() {
+        let run = Run::new("turns", Vec::new()).await;
+        run.begin().await;
+        run.edit("printf 'one\\nTWO\\nthree\\n' > a.txt").await;
+        turn_ended(&run.id, 1).await;
+        let first_end = sh(Path::new(&run.dir), "git rev-parse HEAD").await;
+        assert_eq!(
+            sh(Path::new(&run.dir), "git log -1 --format=%s").await,
+            "DEV-12 Fix login"
+        );
+        assert_eq!(sh(Path::new(&run.dir), "git status --porcelain").await, "");
+        // The same turn's end said twice sends once.
+        turn_ended(&run.id, 1).await;
+        turn_began(&run.id, 2).await;
+        run.edit("printf 'new\\n' > c.txt").await;
+        let pushed = crate::git_worktree::finish(
+            run.sandbox.as_ref(),
+            &run.id,
+            &run.workdir,
+            true,
+            None,
+            None,
+        )
+        .await;
+        assert!(pushed.is_empty(), "{pushed:?}");
+        let reports = run.reports();
+        assert_eq!(reports.len(), 2, "{reports:?}");
+        let (turn, first) = &reports[0];
+        assert_eq!(*turn, 1);
+        assert_eq!(Run::paths(first), ["a.txt"]);
+        assert_eq!(first["endSha"], first_end);
+        assert_eq!(first["commitCount"], 1);
+        let (turn, second) = &reports[1];
+        assert_eq!(*turn, 2);
+        assert_eq!(second["startSha"], first_end);
+        assert_eq!(Run::paths(second), ["c.txt"]);
+        // The branch snapshot is the whole branch: both turns.
+        let whole: Vec<&str> = second["snapshot"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(whole, ["a.txt", "c.txt"]);
+        // Neither report found the work on GitHub: each came before its push.
+        assert_eq!(*run.api.tips.lock().unwrap(), ["", ""]);
+        let github = sh(
+            &run.root.join("origin.git"),
+            &format!("git rev-parse refs/heads/{}", the_checkout().branch),
+        )
+        .await;
+        assert_eq!(github, second["endSha"].as_str().unwrap());
+    }
+
+    /// A lead that parks commits its turn and sends its changes, and pushes nothing.
+    #[tokio::test]
+    async fn a_parked_leads_turn_commits_and_sends_without_a_push() {
+        let run = Run::new("parked", Vec::new()).await;
+        run.begin().await;
+        run.edit("printf 'mine\\n' > mine.txt").await;
+        turn_ended(&run.id, 1).await;
+        let pushed = crate::git_worktree::finish(
+            run.sandbox.as_ref(),
+            &run.id,
+            &run.workdir,
+            false,
+            None,
+            None,
+        )
+        .await;
+        assert!(pushed.is_empty());
+        assert_eq!(run.reports().len(), 1);
+        assert_eq!(sh(Path::new(&run.dir), "git status --porcelain").await, "");
+        assert_eq!(
+            sh(
+                &run.root.join("origin.git"),
+                "git for-each-ref --format='%(refname)' refs/heads"
+            )
+            .await,
+            "refs/heads/main"
+        );
+    }
+
+    /// A move's stop: its "WIP: moved from …" commit is the turn's end commit, and the turn's
+    /// changes are sent before it is pushed.
+    #[tokio::test]
+    async fn a_moves_stop_sends_its_turn_after_the_wip_commit() {
+        let run = Run::new("moved", Vec::new()).await;
+        run.begin().await;
+        run.edit("printf 'wip\\n' > wip.txt").await;
+        let report = crate::git_worktree::save_moved(
+            run.sandbox.as_ref(),
+            &run.id,
+            &run.workdir,
+            "alex-server",
+            None,
+        )
+        .await;
+        assert_eq!(report.pushed.len(), 1, "{report:?}");
+        let reports = run.reports();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(
+            reports[0].1["commits"][0]["subject"],
+            "WIP: moved from alex-server"
+        );
+        assert_eq!(reports[0].1["endSha"], report.pushed[0].sha);
+        assert_eq!(*run.api.tips.lock().unwrap(), [""]);
+    }
+
+    /// Drops at a run's start: the API hears each, oldest first, and the agent is told.
+    #[tokio::test]
+    async fn drops_turns_at_the_runs_start_and_tells_the_agent() {
+        let tmp_label = "drop-start";
+        let run = Run::new(tmp_label, Vec::new()).await;
+        let start = sh(Path::new(&run.dir), "git rev-parse HEAD").await;
+        let end = run
+            .edit("printf 'turn\\n' > turn.txt && git add -A && git commit -qm Turn")
+            .await;
+        let drops = vec![
+            crate::protocol::TurnDrop {
+                undo_id: "u-2".into(),
+                run_id: "run-earlier".into(),
+                turn: 3,
+                start_sha: start.clone(),
+                end_sha: "e".repeat(40),
+                title: "Something GitHub never had".into(),
+            },
+            crate::protocol::TurnDrop {
+                undo_id: "u-1".into(),
+                run_id: "run-earlier".into(),
+                turn: 2,
+                start_sha: start.clone(),
+                end_sha: end.clone(),
+                title: "Add a Retry-After header".into(),
+            },
+        ];
+        let repos = HashMap::from([(
+            the_checkout().mount_id.clone(),
+            crate::protocol::RepoTurns {
+                changes: true,
+                drops,
+            },
+        )]);
+        register(&run.id, &repos, "Alex Morgan", run.api.clone(), 1);
+        apply_drops(run.sandbox.as_ref(), &run.id, &run.workdir, &[]).await;
+        let undos: Vec<(String, Value)> = run
+            .api
+            .undos
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, id, body)| (id.clone(), body.clone()))
+            .collect();
+        assert_eq!(
+            undos,
+            [
+                ("u-1".to_string(), json!({ "state": "done", "sha": start })),
+                ("u-2".to_string(), json!({ "state": "moot" })),
+            ]
+        );
+        assert!(!Path::new(&run.dir).join("turn.txt").exists());
+        assert_eq!(
+            take_notes(&run.id),
+            [
+                "Alex Morgan undid your changes from \"Add a Retry-After header\" in acme/app: they're gone from your checkout."
+            ]
+        );
+        assert!(take_notes(&run.id).is_empty());
+        assert_eq!(instruction_with_notes("Fix it.", "run-no-notes"), "Fix it.");
+    }
+
+    /// contracts/git-changes.md, "Kept checkouts catch up": a kept checkout fast-forwards to its
+    /// branch on GitHub when it has nothing more and nothing uncommitted, and is told so;
+    /// otherwise it stays, and is told to pull first.
+    #[tokio::test]
+    async fn kept_checkouts_catch_up_or_are_told_to_pull() {
+        let run = Run::new("catch-up", Vec::new()).await;
+        let branch = the_checkout().branch;
+        sh(Path::new(&run.dir), &format!("git push -q origin HEAD:refs/heads/{branch} && git config branch.{branch}.remote origin")).await;
+        // GitHub's branch moves by two commits (an undo, an update), from another clone.
+        sh(&run.root, &format!("git clone -q -b {branch} origin.git other && cd other && printf 'x\\n' > x.txt && git add -A && git commit -qm X && printf 'y\\n' > y.txt && git add -A && git commit -qm Y && git push -q origin {branch}")).await;
+        sh(
+            Path::new(&run.dir),
+            &format!("git fetch -q origin +refs/heads/{branch}:refs/remotes/origin/{branch}"),
+        )
+        .await;
+        let notes =
+            crate::git_worktree::catch_up(run.sandbox.as_ref(), &run.id, &run.workdir, &[]).await;
+        assert_eq!(
+            notes,
+            [
+                "acme/app's branch moved on GitHub since your last run (2 new commits); your checkout has them."
+            ]
+        );
+        assert!(Path::new(&run.dir).join("y.txt").exists());
+        // Again: nothing new, nothing said.
+        assert!(
+            crate::git_worktree::catch_up(run.sandbox.as_ref(), &run.id, &run.workdir, &[])
+                .await
+                .is_empty()
+        );
+        // Diverged: a local commit GitHub doesn't have, and GitHub moved too.
+        sh(&run.root, &format!("cd other && printf 'z\\n' > z.txt && git add -A && git commit -qm Z && git push -q origin {branch}")).await;
+        sh(Path::new(&run.dir), &format!("printf 'local\\n' > local.txt && git add -A && git commit -qm Local && git fetch -q origin +refs/heads/{branch}:refs/remotes/origin/{branch}")).await;
+        let notes =
+            crate::git_worktree::catch_up(run.sandbox.as_ref(), &run.id, &run.workdir, &[]).await;
+        assert_eq!(
+            notes,
+            [
+                "acme/app's branch moved on GitHub since your last run. Run `git pull --rebase` before you push."
+            ]
+        );
+        assert!(!Path::new(&run.dir).join("z.txt").exists());
     }
 
     #[test]
