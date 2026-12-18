@@ -158,7 +158,8 @@ impl Jobs {
 
     /// contracts/git-changes.md, "Revert (pushed)": reverses what GitHub has of a turn, on its
     /// branch, as one new commit. `{ state: "done", sha, partial }`, `{ state: "conflict", files }`
-    /// or `{ state: "not_pushed" }`.
+    /// or `{ state: "not_pushed" }`. A turn none of which is left on the branch is `done` at the
+    /// branch's tip, with nothing pushed.
     pub async fn revert_turn(&self, job: &Job) -> Result<Value, JobError> {
         if !valid_ref(&job.branch) || !valid_ref(&job.default_branch) {
             return Err(JobError::new("invalid", "That isn't a branch name."));
@@ -309,6 +310,15 @@ impl Jobs {
         to: &str,
     ) -> Result<Reversed, JobError> {
         if !patch.is_empty() {
+            // The turn applies as it is at the tip: none of it is left on the branch, undone
+            // already (by an undo whose reply the API didn't get, say). Reversed, it would only
+            // meet its own files and say they conflict.
+            let undone = self
+                .run(tree, &["apply", "--check", "--index"], Some(patch))
+                .await?;
+            if undone.ok() {
+                return Ok(Reversed::Done(tip.to_string()));
+            }
             let applied = self
                 .run(tree, &["apply", "--3way", "--index", "-R"], Some(patch))
                 .await?;
@@ -856,6 +866,39 @@ mod tests {
                 .on_github(&format!("git ls-tree -r --name-only {sha}"))
                 .await
                 .contains("src/limit.ts")
+        );
+    }
+
+    /// The same undo again (its first reply never reached the API, and the person tried again):
+    /// none of the turn is left on the branch, so it is done at the tip, and nothing is pushed.
+    #[tokio::test]
+    async fn a_turn_undone_already_is_done_without_a_push() {
+        let setup = Setup::new().await;
+        let start = setup.head().await;
+        setup.commit("src/limit.ts", "limit", false).await;
+        let end = setup.commit("README.md", "# App, retried", true).await;
+        let first = setup.jobs.serve(&setup.job(&start, &end)).await;
+        assert_eq!(first["result"]["state"], "done", "{first}");
+        let sha = first["result"]["sha"].as_str().unwrap().to_string();
+        let done =
+            json!({ "ok": true, "result": { "state": "done", "sha": sha, "partial": false } });
+        assert_eq!(setup.jobs.serve(&setup.job(&start, &end)).await, done);
+        // From the turn's kept patch, the same.
+        let mut job = setup.job(&start, &end);
+        job.patch = Some(
+            sh(
+                &setup.dir.0,
+                &format!("cd seed && git diff --full-index {start} {end}"),
+            )
+            .await
+                + "\n",
+        );
+        assert_eq!(setup.jobs.serve(&job).await, done);
+        assert_eq!(
+            setup
+                .on_github(&format!("git rev-parse refs/heads/{BRANCH}"))
+                .await,
+            sha
         );
     }
 
