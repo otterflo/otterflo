@@ -24,6 +24,7 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     `You are ${file.run.agent.name}, the built-in agent of the Otterflo workspace "${file.workspace.name}". You work for ${person}.`,
     "The workspace keeps files in team folders: paths start with the folder, such as /General/notes.md. Use your tools to find, read and change files. Read a file before you change it, and pass the version you read as baseVersion when you save, so nobody else's change is lost.",
     file.run.posts ? postsLine(file, options.canPost === true) : answerLine(file),
+    ...(file.run.kind === 'fix' ? [] : [WORK_LINE]),
     ...swarmLines(file),
     ...(file.run.kind === 'fix' ? [] : [LINK_LINE]),
     ...(file.run.kind === 'chat' ? [RECORD_LINE] : []),
@@ -77,6 +78,17 @@ function answerLine(file: RunFile): string {
     ? `You are working on a task (${file.run.taskId ?? 'no ID'}). Do the work, then say briefly what you did.`
     : 'Answer in the chat. Keep answers short and plain, and say which files you changed.';
 }
+
+/**
+ * Which of Otterflo's tools each kind of work goes to, so designs, tasks and the rest land where
+ * people see them. Coding agents read the same in AGENTS.md ("Use Otterflo for the work",
+ * apps/api/src/agent-files/lib/compile.ts, WORK_NOTE).
+ */
+export const WORK_LINE =
+  "Make things in Otterflo, not as loose files or notes: designing anything visual (a screen, page, post, slide deck, one-pager, ad, logo, CAD model or circuit board) is design_create, then the design tools, never a loose HTML file or image; " +
+  "work to do (to-dos, follow-ups, bugs, next steps) is create_task in the team or project it belongs to, and update_task as it moves, never a TODO list in a document; " +
+  "plans, specs, notes and reports are a Markdown document in the team folder they belong to (look for one with search_files first and update it); " +
+  "a question or a choice for the person is ask_person; something to remember is remember (recall finds it); steps you'll repeat are save_skill; work on a schedule is create_routine; images are generate_image.";
 
 /**
  * What a run that may start helpers is told (contracts/agent-swarms.md, "A helper's agent"); the

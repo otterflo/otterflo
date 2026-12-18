@@ -15,6 +15,7 @@ export const MAP_PATH = '.otterflo/MAP.md';
 export const FILE_CHARS = 32_000;
 export const BUDGETS = {
   note: 1_600,
+  work: 1_600,
   access: 3_000,
   workspace: 8_000,
   team: 4_000,
@@ -115,6 +116,23 @@ export const FAVORITES_NOTE =
 export const RECORDS_NOTE =
   '- Plugin records go in a ```record block of JSON: {source:{plugin,account,url},kind,title,subtitle,when,person,amount,meta,fields:[{label,value,tone}],body,attachments,note}; ' +
   'several of a kind: columns and rows:[{cells,tones,body,url}]. Asked-about fields first; no secrets.';
+
+/**
+ * "Use Otterflo for the work" (contracts/agents-anywhere.md, "AGENTS.md"): which of Otterflo's
+ * tools each kind of work goes to, so designs, tasks and the rest land where people see them, not
+ * as loose files. The same everywhere AGENTS.md is read; the built-in agent's prompt says the same
+ * (apps/agent/src/prompt.ts, WORK_LINE).
+ */
+export const WORK_NOTE = [
+  "Make things in Otterflo, not as loose files or notes, so people can see them, review them and pick them up. These tools are on the otterflo MCP server; one you don't have is turned off for you.",
+  '',
+  '- **Designing** anything visual (a screen, page, social post, slide deck, one-pager, ad, logo, CAD model or circuit board): design_create, then the design tools (design_get_info, design_write_html, design_check). Never a loose HTML file or image.',
+  '- **Work to do** (to-dos, follow-ups, bugs, next steps): create_task in the team or project it belongs to, and update_task as it moves. Never a TODO list in a document.',
+  '- **Plans, specs, notes and reports:** a Markdown document in the team folder it belongs to. Look for one first (search_files) and update it rather than starting another.',
+  '- **A question or a choice for the person:** ask_person, not a question at the end of a message.',
+  '- **Something to remember** (a preference, a fact, a decision): remember; look things up with recall.',
+  "- **Steps you'll repeat:** save_skill. **Work on a schedule:** create_routine. **Images:** generate_image.",
+].join('\n');
 
 /** "How this folder works": the folder's or drive's rules on a Mac, or the run's sandbox. */
 export function folderNote(workspaceName: string, who: FilesFor): string {
@@ -237,6 +255,7 @@ export function compileAgentFiles(input: CompileInput): AgentFile[] {
   const parts = [
     top,
     section('How this folder works', cut(folderNote(input.workspaceName, input.for), BUDGETS.note, '…')),
+    section('Use Otterflo for the work', cut(WORK_NOTE, BUDGETS.work, '…')),
     section('Your access', cut(input.access, BUDGETS.access, '… (more with workspace_map, list_sources and list_plugins)')),
     ...instructionSections(input.instructions),
   ];
