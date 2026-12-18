@@ -3,7 +3,9 @@
 //! locked, with the record that says which files are Otterflo's (`.otterflo-sync/generated.json`,
 //! in the engine's own folder, never synced). A file at a generated path that the record doesn't
 //! name is the person's own: it moves to `.otterflo/your-files/` first ("Upgrading a folder"),
-//! never deleted. Each file is rewritten only when its text changed.
+//! never deleted. Each file is rewritten only when its text changed. The root's AGENTS.md and
+//! CLAUDE.md are also hidden on a Mac (`chflags hidden`, changed 2026-12-18), so they stay out of
+//! Finder; agents open them by name.
 //!
 //! The person's skills copied beside them (`skills.rs`, kind `skill`) share the record, but `apply`
 //! here leaves them alone: `skills::apply` keeps them.
@@ -49,6 +51,10 @@ pub struct Entry {
     /// it is as written without reading it again (a root can have thousands).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<Stamp>,
+    /// Hidden as written (`chflags hidden`): put back when someone shows it. A drive's extension
+    /// gives the item the hidden flag (`GeneratedItems.swift`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// A file's size and modification time.
@@ -107,6 +113,8 @@ pub struct Planned {
     pub path: String,
     pub content: String,
     pub kind: Kind,
+    /// Hidden in Finder: the root's AGENTS.md and CLAUDE.md.
+    pub hidden: bool,
 }
 
 /// What `apply` did.
@@ -190,8 +198,12 @@ pub fn write_locked_bytes(path: &Path, content: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Removes a generated file: its flag off, then gone. Missing is fine.
+/// Removes a generated file: shown and its flag off, then gone, so one that can't go is left as
+/// the person's to see and change. Missing is fine.
 pub fn remove_locked(path: &Path) -> anyhow::Result<()> {
+    if path.symlink_metadata().is_ok() {
+        lock::set_hidden(path, false)?;
+    }
     lock::unlock(path)?;
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -221,7 +233,15 @@ pub fn apply(root: &Path, planned: &[Planned]) -> anyhow::Result<Applied> {
                 applied.written.push(file.path.clone());
             }
         }
-        record.files.insert(file.path.clone(), Entry { sha256: hash, kind: file.kind, stamp: None });
+        // Hidden or not as planned. A volume that can't hide it shows it, and the record says so,
+        // so it is never put back over and over.
+        if lock::is_hidden(&path) != file.hidden
+            && let Err(error) = lock::set_hidden(&path, file.hidden)
+        {
+            tracing::debug!("{}: {error}", file.path);
+        }
+        let hidden = file.hidden && lock::is_hidden(&path);
+        record.files.insert(file.path.clone(), Entry { sha256: hash, kind: file.kind, stamp: None, hidden });
     }
     let gone: Vec<String> = record
         .files
@@ -312,6 +332,8 @@ pub enum Drift {
     Missing,
     Changed,
     Unlocked,
+    /// Hidden as written, shown now.
+    Shown,
 }
 
 /// The recorded files that aren't as the app left them: gone, changed, or their lock taken off.
@@ -332,6 +354,8 @@ pub fn drifted_where(root: &Path, include: impl Fn(&Entry) -> bool) -> Vec<(Stri
         if entry.stamp.is_some_and(|stamp| Stamp::of(&path) == Some(stamp)) {
             if !lock::is_locked(&path) {
                 out.push((relative.clone(), Drift::Unlocked));
+            } else if entry.hidden && !lock::is_hidden(&path) {
+                out.push((relative.clone(), Drift::Shown));
             }
             continue;
         }
@@ -339,6 +363,7 @@ pub fn drifted_where(root: &Path, include: impl Fn(&Entry) -> bool) -> Vec<(Stri
             Err(_) => Some(Drift::Missing),
             Ok(bytes) if sha256_bytes(&bytes) != entry.sha256 => Some(Drift::Changed),
             Ok(_) if !lock::is_locked(&path) => Some(Drift::Unlocked),
+            Ok(_) if entry.hidden && !lock::is_hidden(&path) => Some(Drift::Shown),
             Ok(_) => None,
         };
         if let Some(drift) = drift {
@@ -357,7 +382,7 @@ mod tests {
     use super::*;
 
     fn plan(files: &[(&str, &str, Kind)]) -> Vec<Planned> {
-        files.iter().map(|(path, content, kind)| Planned { path: path.to_string(), content: content.to_string(), kind: *kind }).collect()
+        files.iter().map(|(path, content, kind)| Planned { path: path.to_string(), content: content.to_string(), kind: *kind, hidden: false }).collect()
     }
 
     fn agents(text: &str) -> String {
@@ -376,7 +401,7 @@ mod tests {
         assert!(lock::is_locked(&root.join(".codex/config.toml")));
         let record = Record::load(root);
         assert_eq!(record.version, 1);
-        assert_eq!(record.files["AGENTS.md"], Entry { sha256: sha256(&agents("one")), kind: Kind::Agents, stamp: None });
+        assert_eq!(record.files["AGENTS.md"], Entry { sha256: sha256(&agents("one")), kind: Kind::Agents, stamp: None, hidden: false });
         // Nothing changed: nothing written.
         assert_eq!(apply(root, &first).unwrap(), Applied::default());
 
@@ -409,6 +434,64 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join(".otterflo/your-files/AGENTS (2).md")).unwrap(), "# My own notes\n");
         assert_eq!(std::fs::read_to_string(root.join(".otterflo/your-files/AGENTS.md")).unwrap(), "older");
         assert_eq!(std::fs::read_to_string(root.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n", "the old generated one is replaced, not kept");
+    }
+
+    #[test]
+    fn hides_the_files_planned_hidden_and_shows_them_again_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mac = cfg!(target_os = "macos");
+        let mut planned = plan(&[("AGENTS.md", &agents("one"), Kind::Agents), ("CLAUDE.md", "x\n", Kind::Claude), (".mcp.json", "{}", Kind::Pointer)]);
+        planned[0].hidden = true;
+        planned[1].hidden = true;
+        apply(root, &planned).unwrap();
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            assert_eq!(lock::is_hidden(&root.join(name)), mac, "{name}");
+            assert!(lock::is_locked(&root.join(name)), "{name}");
+            assert_eq!(Record::load(root).files[name].hidden, mac, "the record says what to put back");
+        }
+        assert!(!lock::is_hidden(&root.join(".mcp.json")));
+        assert_eq!(drifted(root), []);
+
+        // Shown by someone: it drifted, and the next write hides it again without writing it.
+        lock::set_hidden(&root.join("AGENTS.md"), false).unwrap();
+        assert_eq!(drifted(root), if mac { vec![("AGENTS.md".to_string(), Drift::Shown)] } else { vec![] });
+        assert_eq!(apply(root, &planned).unwrap(), Applied::default());
+        assert_eq!(lock::is_hidden(&root.join("AGENTS.md")), mac);
+        // Rewritten: still hidden.
+        planned[0].content = agents("two");
+        apply(root, &planned).unwrap();
+        assert_eq!(lock::is_hidden(&root.join("AGENTS.md")), mac);
+
+        // No longer planned hidden: shown, and the record stops putting it back.
+        planned[0].hidden = false;
+        apply(root, &planned).unwrap();
+        assert!(!lock::is_hidden(&root.join("AGENTS.md")));
+        assert!(!Record::load(root).files["AGENTS.md"].hidden);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_it_cant_remove_is_left_shown_and_unlocked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Acme");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut planned = plan(&[("AGENTS.md", &agents("one"), Kind::Agents)]);
+        planned[0].hidden = true;
+        apply(&root, &planned).unwrap();
+        // Its folder can't change (as for anyone but root): the file stays, as the person's.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let kept = remove_all(&root).is_err();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(kept || !cfg!(target_os = "macos"));
+        if kept {
+            assert!(!lock::is_hidden(&root.join("AGENTS.md")));
+            assert!(!lock::is_locked(&root.join("AGENTS.md")));
+        }
+        // Turned off where it can go: gone.
+        remove_all(&root).unwrap();
+        assert!(!root.join("AGENTS.md").exists());
     }
 
     #[test]

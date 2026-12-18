@@ -444,6 +444,7 @@ fn put(
             sha256: hash,
             kind: Kind::Skill,
             stamp: Stamp::of(&path),
+            hidden: false,
         },
     );
     Ok(true)
@@ -1283,6 +1284,7 @@ mod tests {
                 path: "AGENTS.md".into(),
                 content: agents,
                 kind: Kind::Agents,
+                hidden: false,
             }],
         )
         .unwrap();

@@ -389,10 +389,18 @@ fn kind_of(path: &str) -> Kind {
     }
 }
 
-/// Every file a root has now: the API's, then each pointer file with a switch on and its client
-/// made, starting `helper` for the person, the workspace and the file's client agent.
+/// The files hidden in Finder at a root (changed 2026-12-18): AGENTS.md and CLAUDE.md, which agents
+/// open by name. The rest are dot-named already; a team folder's own AGENTS.md is the person's.
+pub const HIDDEN: &[&str] = &["AGENTS.md", "CLAUDE.md"];
+
+/// Every file a root has now: the API's, AGENTS.md and CLAUDE.md hidden, then each pointer file
+/// with a switch on and its client made, starting `helper` for the person, the workspace and the
+/// file's client agent.
 pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str, workspace_id: &str) -> Vec<Planned> {
-    let mut planned: Vec<Planned> = files.iter().map(|file| Planned { path: file.path.clone(), content: file.content.clone(), kind: kind_of(&file.path) }).collect();
+    let mut planned: Vec<Planned> = files
+        .iter()
+        .map(|file| Planned { path: file.path.clone(), content: file.content.clone(), kind: kind_of(&file.path), hidden: HIDDEN.contains(&file.path.as_str()) })
+        .collect();
     let mut files_on: Vec<&'static str> = Vec::new();
     for agent in switches.agents.keys() {
         if let Some(entry) = pointers::find(agent)
@@ -415,7 +423,7 @@ pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str
             slug: switches.slug.clone(),
         };
         if let Some(content) = pointers::content(file, &pointer) {
-            planned.push(Planned { path: file.to_string(), content, kind: Kind::Pointer });
+            planned.push(Planned { path: file.to_string(), content, kind: Kind::Pointer, hidden: false });
         }
     }
     planned
@@ -1297,10 +1305,10 @@ impl AgentFiles {
     }
 
     /// The root's files, without the pointer files (the clones get Claude Code's entry instead),
-    /// at the drive's clones' folder.
+    /// at the drive's clones' folder, none of them hidden.
     async fn write_clone_root(&self, id: &str, planned: &[Planned]) {
         let Some(root) = self.clone_roots.lock().unwrap().get(id).cloned() else { return };
-        let planned: Vec<Planned> = planned.iter().filter(|file| file.kind != Kind::Pointer).cloned().collect();
+        let planned: Vec<Planned> = planned.iter().filter(|file| file.kind != Kind::Pointer).map(|file| Planned { hidden: false, ..file.clone() }).collect();
         if planned.is_empty() {
             return;
         }
@@ -2269,5 +2277,43 @@ mod tests {
         assert!(api.calls().is_empty());
         assert!(files.connect_by_default(&slugs(&["u1.w1", "u3.w9"])).await);
         assert_eq!(api.calls(), ["POST w1 claude-code"]);
+    }
+
+    #[tokio::test]
+    async fn the_roots_agents_and_claude_files_are_hidden_but_not_the_clones_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let on_a_mac = cfg!(target_os = "macos");
+        let (api_url, _) = stand_in().await;
+        let (files, _) = mac(dir.path(), &api_url, &[]);
+        let root = add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        files.connect_by_default(&slugs(&["u1.w1"])).await;
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            assert_eq!(lock::is_hidden(&root.join(name)), on_a_mac, "{name}");
+            assert!(lock::is_locked(&root.join(name)), "{name}");
+        }
+        assert!(!lock::is_hidden(&root.join(".mcp.json")), "dot-named already");
+
+        // Shown by someone: the next check hides it again.
+        lock::set_hidden(&root.join("CLAUDE.md"), false).unwrap();
+        files.check("u1.w1").await;
+        assert_eq!(lock::is_hidden(&root.join("CLAUDE.md")), on_a_mac);
+
+        // The folder turned off: the files go.
+        files.forget("u1.w1");
+        assert!(!root.join("AGENTS.md").exists() && !root.join("CLAUDE.md").exists());
+
+        // A drive: its root's are hidden (the record tells its extension), its clones' copies aren't.
+        let dir = tempfile::tempdir().unwrap();
+        let (files, _) = drive_files(dir.path(), true);
+        let spec = files.spec("u1.w1").unwrap();
+        files.write("u1.w1", &spec).await.unwrap();
+        assert_eq!(generated::Record::load(&spec.root).files["AGENTS.md"].hidden, on_a_mac);
+        assert!(!generated::Record::load(&spec.root).files[".otterflo/MAP.md"].hidden);
+        let clones = dir.path().join("Otterflo/.repos/Acme");
+        std::fs::create_dir_all(&clones).unwrap();
+        files.set_clone_root("u1.w1", Some(clones.clone())).await;
+        assert!(lock::is_locked(&clones.join("AGENTS.md")));
+        assert!(!lock::is_hidden(&clones.join("AGENTS.md")));
+        assert!(!lock::is_hidden(&clones.join("CLAUDE.md")));
     }
 }

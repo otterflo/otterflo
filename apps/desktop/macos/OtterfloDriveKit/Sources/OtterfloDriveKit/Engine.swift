@@ -50,13 +50,16 @@ public struct EngineItem: Equatable, Sendable {
     /// Otterflo's own: `capabilities` leave out what it can't do, and a change that reaches the
     /// extension anyway is put back.
     public var lock: ItemLock?
+    /// Left out of Finder (`NSFileProviderFileSystemFlags.hidden`): the generated AGENTS.md and
+    /// CLAUDE.md at the drive's top, which agents open by name.
+    public var hidden: Bool
 
     public init(
         id: String, parentId: String?, name: String, kind: Kind, size: Int64? = nil,
         version: String, metadataVersion: String? = nil, created: Date? = nil, modified: Date? = nil,
         childCount: Int? = nil, syncState: SyncState = .upToDate, canWrite: Bool = true,
         capabilities: EngineCapabilities? = nil, lastEditor: String? = nil, mark: FolderMark? = nil,
-        lock: ItemLock? = nil
+        lock: ItemLock? = nil, hidden: Bool = false
     ) {
         self.id = id
         self.parentId = parentId
@@ -74,6 +77,7 @@ public struct EngineItem: Equatable, Sendable {
         self.lastEditor = lastEditor
         self.mark = mark
         self.lock = lock
+        self.hidden = hidden
     }
 
     public var fullVersion: EngineVersion { EngineVersion(content: version, metadata: metadataVersion) }

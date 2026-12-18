@@ -10,7 +10,8 @@ import Foundation
 // drive's root with no write, rename, move or delete capability, so Finder and every app refuse
 // to change them. A change that still reaches the extension is put back: a modify answers with
 // the item as it is and its content fetched again, a delete is rejected (the system puts the item
-// back). They never reach the sync engine or Otterflo.
+// back). They never reach the sync engine or Otterflo. The ones the record marks `hidden` (the
+// top's AGENTS.md and CLAUDE.md, changed 2026-12-18) are hidden in Finder; agents open them by name.
 //
 // The person's skills are copied there too (`.claude/skills/<name>/`, `.agents/skills/<name>/`, and
 // the workspace's own in `Skills/<title>/`; contracts/skills.md, "On a Mac"). Their paths change
@@ -73,7 +74,11 @@ public struct GeneratedFiles: Sendable {
     }
 
     private struct Record: Decodable {
-        struct Entry: Decodable { var sha256: String }
+        struct Entry: Decodable {
+            var sha256: String
+            /// Hidden in Finder; missing before 2026-12-18.
+            var hidden: Bool?
+        }
         var files: [String: Entry]
         /// Skill copies removed lately (`skills.rs`); missing before skills.
         var gone: [String]?
@@ -93,14 +98,14 @@ public struct GeneratedFiles: Sendable {
             return .empty
         }
         let gone = (record.gone ?? []).filter(Self.isPlain).map(GeneratedIds.id)
-        var files: [(path: String, sha: String, url: URL, size: Int64, modified: Date?)] = []
+        var files: [(path: String, sha: String, url: URL, size: Int64, modified: Date?, hidden: Bool)] = []
         for (path, entry) in record.files.sorted(by: { $0.key < $1.key }) {
             guard Self.isPlain(path) else { continue }
             let url = directory.appendingPathComponent(path)
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
                   values.isRegularFile == true
             else { continue }
-            files.append((path, entry.sha256, url, Int64(values.fileSize ?? 0), values.contentModificationDate))
+            files.append((path, entry.sha256, url, Int64(values.fileSize ?? 0), values.contentModificationDate, entry.hidden ?? false))
         }
         if files.isEmpty { return GeneratedSnapshot(items: [], files: [:], fingerprint: "", gone: gone) }
 
@@ -110,10 +115,11 @@ public struct GeneratedFiles: Sendable {
         for file in files {
             let id = GeneratedIds.id(file.path)
             let parent = (file.path as NSString).deletingLastPathComponent
+            // A hidden item's metadata version differs, so one listed before it was hidden takes the flag.
             fileItems.append(EngineItem(
                 id: id, parentId: parent.isEmpty ? rootId : GeneratedIds.id(parent), name: (file.path as NSString).lastPathComponent,
-                kind: .file, size: file.size, version: file.sha, metadataVersion: "1", created: file.modified,
-                modified: file.modified, canWrite: false, capabilities: Self.readOnly, lastEditor: "Otterflo"
+                kind: .file, size: file.size, version: file.sha, metadataVersion: file.hidden ? "1h" : "1", created: file.modified,
+                modified: file.modified, canWrite: false, capabilities: Self.readOnly, lastEditor: "Otterflo", hidden: file.hidden
             ))
             contents[id] = file.url
             // Each folder on the way, with what is in it, for its version.
@@ -139,7 +145,7 @@ public struct GeneratedFiles: Sendable {
                 canWrite: false, capabilities: Self.readOnly, lastEditor: "Otterflo"
             )
         }
-        let fingerprint = Self.digest(files.map { "\($0.path):\($0.sha)" }.joined(separator: "\n"))
+        let fingerprint = Self.digest(files.map { "\($0.path):\($0.sha)\($0.hidden ? ":hidden" : "")" }.joined(separator: "\n"))
         return GeneratedSnapshot(items: folderItems + fileItems, files: contents, fingerprint: fingerprint, gone: gone)
     }
 

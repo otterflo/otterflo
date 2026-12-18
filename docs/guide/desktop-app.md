@@ -121,7 +121,7 @@ A workspace folder also never syncs:
 - `node_modules` and other generated folders, such as `.next`, `.venv` and `__pycache__`;
 - build output beside its project file, such as `target`, `dist` and `build`, and virtual environments;
 - anything a `.gitignore` covers;
-- team folders you leave out on this computer, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents;
+- team folders you leave out on this computer, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents (hidden in Finder on a Mac, in a drive too: agents still read them);
 - the **Favorites** folder (on a drive too).
 
 **Names Windows can't hold.** A name with `< > : " \ | ? *` in it, one that ends in a dot or a space, or a name Windows keeps for itself, such as `CON` or `aux.txt`, shows on Windows with a look-alike character: `Q1: plan.md` is `Q1꞉ plan.md`, `CON.txt` is `ＣON.txt`. It keeps its own name in Otterflo and on other computers. Two files whose names differ only in capital letters, such as `Plan.md` and `plan.md`, can't share a folder on Windows (or on most Macs): the second shows as `Plan (2).md` here, and keeps its own name in Otterflo. Nothing is overwritten.

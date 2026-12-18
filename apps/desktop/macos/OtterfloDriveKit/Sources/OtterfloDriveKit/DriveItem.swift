@@ -86,6 +86,21 @@ public final class DriveItem: NSObject, NSFileProviderItemProtocol, NSFileProvid
         return caps
     }
 
+    /// A hidden item's flags: the system's own for any item (read and write; execute, to open a
+    /// folder), and hidden. Only a hidden item answers (`responds(to:)`): every other item keeps
+    /// the system's defaults, as before. Its capabilities are as they were.
+    public var fileSystemFlags: NSFileProviderFileSystemFlags {
+        var flags: NSFileProviderFileSystemFlags = [.userReadable, .userWritable]
+        if item.kind == .folder || isRoot { flags.insert(.userExecutable) }
+        if item.hidden { flags.insert(.hidden) }
+        return flags
+    }
+
+    override public func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(getter: NSFileProviderItemProtocol.fileSystemFlags) { return item.hidden }
+        return super.responds(to: aSelector)
+    }
+
     public var documentSize: NSNumber? { item.kind == .file ? item.size.map { NSNumber(value: $0) } : nil }
     public var childItemCount: NSNumber? { item.childCount.map { NSNumber(value: $0) } }
     /// Otterflo doesn't always know when a file was made; its last change stands in.

@@ -260,7 +260,7 @@ mod tests {
         use crate::agent_files::generated::{Kind, Planned, apply};
         let (_home, container) = container();
         let generated = container.domain_dir("u.w").join("generated");
-        apply(&generated, &[Planned { path: ".codex/config.toml".into(), content: "x".into(), kind: Kind::Pointer }]).unwrap();
+        apply(&generated, &[Planned { path: ".codex/config.toml".into(), content: "x".into(), kind: Kind::Pointer, hidden: false }]).unwrap();
         assert!(crate::agent_files::lock::is_locked(&generated.join(".codex/config.toml")));
         container.forget("u.w").unwrap();
         assert!(!container.domain_dir("u.w").exists());

@@ -4,12 +4,20 @@
 //! delete it. Whoever locked it clears its own flag to rewrite or remove it: the desktop app for
 //! the generated files, the mirror for a design's `design.json` and `index.html` in a workspace
 //! folder. Off macOS there is no flag: only the mode.
+//!
+//! The desktop app also hides the generated `AGENTS.md` and `CLAUDE.md` at a workspace folder's
+//! top (`set_hidden`, `chflags hidden`), so they stay out of Finder; agents open them by name.
+//! Off macOS nothing is hidden: Windows has no seam for its hidden attribute here yet, and on
+//! Linux the names can't take a leading dot.
 
 use std::path::Path;
 
 /// `UF_IMMUTABLE` in `<sys/stat.h>`.
 #[cfg(target_os = "macos")]
 const UF_IMMUTABLE: u32 = 0x0000_0002;
+/// `UF_HIDDEN` in `<sys/stat.h>`.
+#[cfg(target_os = "macos")]
+const UF_HIDDEN: u32 = 0x0000_8000;
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
@@ -110,6 +118,41 @@ pub fn lock(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether the file has the hidden flag (`chflags hidden`). Always false off macOS.
+pub fn is_hidden(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        flags_of(path).is_ok_and(|flags| flags & UF_HIDDEN != 0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// `chflags hidden` (or `nohidden`), whether or not the file is locked: the owner may change a
+/// user flag of an immutable file. Off macOS nothing happens.
+pub fn set_hidden(path: &Path, hidden: bool) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let flags = flags_of(path)?;
+        let next = if hidden {
+            flags | UF_HIDDEN
+        } else {
+            flags & !UF_HIDDEN
+        };
+        if next != flags {
+            set_flags(path, next)?;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, hidden);
+    }
+    Ok(())
+}
+
 /// Whether a file is locked as [`lock`] leaves it: `0444`, and on macOS the flag.
 pub fn is_locked(path: &Path) -> bool {
     let Ok(meta) = path.symlink_metadata() else {
@@ -156,6 +199,26 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         // Unlocking what isn't there is fine.
         unlock(&file).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hides_a_locked_file_and_shows_it_again() {
+        let dir = crate::test_dir().join(format!("hide-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("CLAUDE.md");
+        std::fs::write(&file, "x").unwrap();
+        lock(&file).unwrap();
+        set_hidden(&file, true).unwrap();
+        // Hidden on a Mac only; the lock stays as it was.
+        assert_eq!(is_hidden(&file), cfg!(target_os = "macos"));
+        assert!(is_locked(&file));
+        set_hidden(&file, true).unwrap();
+        set_hidden(&file, false).unwrap();
+        assert!(!is_hidden(&file));
+        assert!(is_locked(&file));
+        unlock(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 }
