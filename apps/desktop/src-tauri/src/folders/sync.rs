@@ -2,7 +2,8 @@
 //! and their git, and the generated workspace map (contracts/desktop.md, "Workspace folder").
 //! The mirror runs on its own task (`Mirror::run_with`); a second task keeps the repos and the
 //! map: the mounts every 5 minutes, one clone at a time, `git status` every 2 minutes, `git
-//! fetch` every 10, the map when folders change.
+//! fetch` every 10, the map when folders change. A failed clone tries again on its own, sooner
+//! when the folder's sync is back online.
 //!
 //! Leaving a team folder out (D26–D28) goes through the mirror's rules: the folder syncs until
 //! its changes here have uploaded, then the mirror leaves it out and the listener records it,
@@ -280,7 +281,7 @@ impl FolderSync {
             shared: shared.clone(),
             mirror: mirror.clone(),
             live: live.clone(),
-            repos: RepoSet::new(record.repos.iter().cloned()),
+            repos: RepoSet::new("folder", &record.id, record.repos.iter().cloned()),
             layout: Layout::for_folder(&record.path, shared.home()),
             map: Mutex::new(None),
             stop,
@@ -402,11 +403,18 @@ impl FolderSync {
     async fn housekeeping(self: Arc<Self>, mut stopped: watch::Receiver<bool>) {
         let mut mounts_read: Option<Instant> = None;
         let mut map_written: Option<Instant> = None;
+        let mut offline = false;
         loop {
             if *stopped.borrow() {
                 break;
             }
             let asked = std::mem::take(&mut *self.asked.lock().unwrap());
+            // Back online (the sync's feed reconnected): failed clones try again now.
+            let now_offline = self.live.lock().unwrap().offline;
+            if offline && !now_offline && self.repos.online_again() {
+                tracing::info!("folder {}: back online, so failed repos try again", self.id);
+            }
+            offline = now_offline;
             if asked.refresh || mounts_read.is_none_or(|at| at.elapsed() > MOUNTS_EVERY) {
                 if self.read_mounts().await {
                     self.live.lock().unwrap().map_due = true;

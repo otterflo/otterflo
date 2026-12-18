@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
@@ -32,6 +32,7 @@ import {
   CloudIcon,
   Delete02Icon,
   FolderCodeIcon,
+  FolderGitIcon,
   FolderOpenIcon,
   HugeiconsIcon,
   InformationCircleIcon,
@@ -44,8 +45,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { SettingsPage } from "@/features/settings/settings-page";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { accountInitials, afterSignOut, staysSignedIn } from "./accounts";
-import { bridgeErrorMessage, desktopFolders, type DesktopAccount, type DesktopDrive, type DriveSyncStatus } from "./bridge";
-import { driveRepos, folderTarget, reposStay } from "./folder";
+import { bridgeErrorMessage, desktopFolders, type DesktopAccount, type DesktopDrive, type DriveSyncStatus, type FolderRow } from "./bridge";
+import { driveRepos, folderTarget, notHereLine, reposNotHere, reposStay } from "./folder";
+import { Ring, RowStatus } from "./folder-page";
 import { useClaudeCodeActions } from "./claude-code-actions";
 import { drivesByAccount, formatBytes, spaceShares } from "./format";
 import { revealLabel, signOutLine } from "./platform";
@@ -158,6 +160,10 @@ export function DrivesPage() {
                 onDisconnect={(drive) => void claude.actions.disconnect(drive)}
                 onFolder={folders ? (drive) => void navigate(folderTarget(drive.id)) : null}
                 connectDisabled={!claude.status.data?.installed}
+                onRetryRepo={(drive, row) =>
+                  folders && void act(repoKey(drive, row), () => folders.cloneRepo(drive.workspace.id, row.path, { userId: drive.userId }))
+                }
+                onRevealRepo={(drive, row) => row.localPath && void act(repoKey(drive, row), () => bridge.revealInFinder(row.localPath!))}
               />
             );
           })
@@ -274,7 +280,8 @@ function SpaceCard({ drives, online }: { drives: readonly DesktopDrive[]; online
 
 const ACCOUNT_TINTS = ["bg-tint text-tint-foreground", "bg-success/15 text-success", "bg-agent-tint text-agent-foreground", "bg-muted text-muted-foreground"];
 
-function AccountCard({
+/** One signed-in account and its workspaces: each drive's row, and under a drive its repos not on this computer yet. */
+export function AccountCard({
   account,
   email,
   index,
@@ -292,6 +299,8 @@ function AccountCard({
   onConnect,
   onDisconnect,
   onFolder,
+  onRetryRepo,
+  onRevealRepo,
 }: {
   account: DesktopAccount | undefined;
   email: string;
@@ -312,6 +321,9 @@ function AccountCard({
   onDisconnect: (drive: DesktopDrive) => void;
   /** Opens the workspace's page on this computer (D18a, D18b); null when this app has no workspace folders. */
   onFolder: ((drive: DesktopDrive) => void) | null;
+  /** A drive's repo not on this computer: Try again, and Show in Finder (what's in the way, for a blocked one). */
+  onRetryRepo: (drive: DesktopDrive, row: FolderRow) => void;
+  onRevealRepo: (drive: DesktopDrive, row: FolderRow) => void;
 }) {
   const facts = [account?.name, `${drives.length} ${drives.length === 1 ? "workspace" : "workspaces"}`, current ? "this window’s account" : null].filter(Boolean);
   return (
@@ -351,21 +363,32 @@ function AccountCard({
           </span>
         </div>
         {drives.map((drive) => (
-          <DriveRow
-            key={drive.id}
-            drive={drive}
-            sync={sync?.find((status) => status.driveId === drive.id)}
-            working={working === drive.id}
-            connectDisabled={connectDisabled}
-            onSetDrive={(on) => onSetDrive(drive, on)}
-            onKeep={(keep) => onKeep(drive, keep)}
-            onReveal={() => onReveal(drive)}
-            revealLabel={revealLabel}
-            canDrive={canDrive}
-            onConnect={() => onConnect(drive)}
-            onDisconnect={() => onDisconnect(drive)}
-            onFolder={onFolder ? () => onFolder(drive) : null}
-          />
+          <Fragment key={drive.id}>
+            <DriveRow
+              drive={drive}
+              sync={sync?.find((status) => status.driveId === drive.id)}
+              working={working === drive.id}
+              connectDisabled={connectDisabled}
+              onSetDrive={(on) => onSetDrive(drive, on)}
+              onKeep={(keep) => onKeep(drive, keep)}
+              onReveal={() => onReveal(drive)}
+              revealLabel={revealLabel}
+              canDrive={canDrive}
+              onConnect={() => onConnect(drive)}
+              onDisconnect={() => onDisconnect(drive)}
+              onFolder={onFolder ? () => onFolder(drive) : null}
+            />
+            {drive.on && drive.mode !== "folder" ? (
+              <ReposNotHere
+                rows={reposNotHere(driveRepos(sync, drive.id))}
+                now={Date.now()}
+                working={working?.startsWith(`${drive.id}:`) ? working.slice(drive.id.length + 1) : null}
+                onRetry={(row) => onRetryRepo(drive, row)}
+                onReveal={(row) => onRevealRepo(drive, row)}
+                revealLabel={revealLabel}
+              />
+            ) : null}
+          </Fragment>
         ))}
       </div>
     </section>
@@ -502,6 +525,83 @@ function DriveRow({
         ) : null}
       </span>
     </div>
+  );
+}
+
+/** What `working` holds while a drive's repo is acted on. */
+const repoKey = (drive: DesktopDrive, row: FolderRow) => `${drive.id}:${row.path}`;
+
+/**
+ * Under a drive, its repos that aren't on this computer yet (contracts/desktop.md, "Repo folders on
+ * a drive"), as D18b's repo rows with a line under each saying why: cloning with its bar, waiting,
+ * failed with git's line and its next try on its own, blocked with what's in the way, or cloned
+ * and not in the drive yet. Try again goes at once. Nothing shows once every repo is here.
+ */
+export function ReposNotHere({
+  rows,
+  now,
+  working,
+  onRetry,
+  onReveal,
+  revealLabel = "Show in Finder",
+}: {
+  rows: readonly FolderRow[];
+  /** Milliseconds since 1970, for the next try. */
+  now: number;
+  /** The path of the repo being acted on. */
+  working: string | null;
+  onRetry: (row: FolderRow) => void;
+  onReveal: (row: FolderRow) => void;
+  revealLabel?: string;
+}) {
+  return (
+    <>
+      {rows.map((row) => {
+        const line = notHereLine(row, now);
+        // The state's own words on the right; the whole sentence is the line under the name.
+        const unlinked = line !== null && !["failed", "blocked"].includes(row.state);
+        return (
+          <div
+            key={row.path}
+            role="row"
+            aria-label={`${row.name}, not on this computer yet`}
+            className="flex min-h-[38px] shrink-0 items-center gap-3 border-b border-border bg-[#FBFAFF] py-1.5 pr-3 pl-12 last:border-b-0 dark:bg-tint/40"
+          >
+            <span role="cell" className="flex min-w-0 grow items-center gap-2">
+              <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
+              <span className="flex min-w-0 flex-col">
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="truncate text-sm font-medium">{row.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">{row.path}</span>
+                </span>
+                {line ? <span className="text-xs text-muted-foreground">{line}</span> : null}
+              </span>
+            </span>
+            {/* A fixed lane: the state's words, then Show in Finder, then Try again at its end, at the same place in every row. */}
+            <span role="cell" className={cn("flex w-[252px] shrink-0 items-center", row.state === "cloning" ? "gap-2" : "gap-1.5")}>
+              {unlinked ? (
+                <>
+                  <Ring spinning={false} />
+                  <span className="text-xs text-muted-foreground">Not in the drive yet</span>
+                </>
+              ) : (
+                <RowStatus
+                  row={row.state === "failed" ? { ...row, message: null } : row}
+                  busy={working === row.path}
+                  onPull={() => undefined}
+                  onRetry={() => onRetry(row)}
+                  onReveal={row.localPath ? () => onReveal(row) : null}
+                  revealLabel={revealLabel}
+                  onAdd={() => undefined}
+                  onCancelLeaving={() => undefined}
+                  fit
+                />
+              )}
+            </span>
+          </div>
+        );
+      })}
+    </>
   );
 }
 

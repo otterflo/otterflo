@@ -101,6 +101,21 @@ pub fn data_dir_with(home: &Path, bundle_id: &str, var: impl Fn(&str) -> Option<
     }
 }
 
+/// Where the app's log goes (`crate::logs`): `~/Library/Logs/Otterflo` on a Mac, as Console lists
+/// it; `%LOCALAPPDATA%\com.otterflo.desktop\logs` on Windows; `~/.local/state/com.otterflo.desktop/logs`
+/// on Linux (`$XDG_STATE_HOME` when set), where the XDG folders keep logs.
+pub fn log_dir(home: &Path, bundle_id: &str) -> PathBuf {
+    log_dir_with(home, bundle_id, |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from))
+}
+
+pub fn log_dir_with(home: &Path, bundle_id: &str, var: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
+    match OS {
+        Os::Macos => home.join("Library/Logs/Otterflo"),
+        Os::Windows => data_dir_with(home, bundle_id, var).join("logs"),
+        Os::Linux => var("XDG_STATE_HOME").filter(|dir| dir.is_absolute()).unwrap_or_else(|| home.join(".local").join("state")).join(bundle_id).join("logs"),
+    }
+}
+
 /// A path as people read it: `~/Otterflo/Acme` under the home folder on macOS and Linux; the whole
 /// path on Windows (`C:\Users\alex\Otterflo\acme`), where `~` means nothing.
 pub fn display_path(home: &Path, path: &Path) -> String {
@@ -513,6 +528,22 @@ mod tests {
             assert_eq!(data_dir_with(home, "com.otterflo.desktop", none), PathBuf::from("/home/alex/.local/share/com.otterflo.desktop"));
             let set = |name: &str| (name == "XDG_DATA_HOME").then(|| PathBuf::from("/data/alex"));
             assert_eq!(data_dir_with(home, "com.otterflo.desktop", set), PathBuf::from("/data/alex/com.otterflo.desktop"));
+        }
+    }
+
+    #[test]
+    fn the_log_is_where_each_os_keeps_logs() {
+        let none = |_: &str| None;
+        if cfg!(target_os = "macos") {
+            assert_eq!(log_dir_with(Path::new("/Users/alex"), "com.otterflo.desktop", none), PathBuf::from("/Users/alex/Library/Logs/Otterflo"));
+        } else if cfg!(windows) {
+            let home = Path::new(r"C:\Users\alex");
+            assert_eq!(log_dir_with(home, "com.otterflo.desktop", none), PathBuf::from(r"C:\Users\alex\AppData\Local\com.otterflo.desktop\logs"));
+        } else {
+            let home = Path::new("/home/alex");
+            assert_eq!(log_dir_with(home, "com.otterflo.desktop", none), PathBuf::from("/home/alex/.local/state/com.otterflo.desktop/logs"));
+            let set = |name: &str| (name == "XDG_STATE_HOME").then(|| PathBuf::from("/state/alex"));
+            assert_eq!(log_dir_with(home, "com.otterflo.desktop", set), PathBuf::from("/state/alex/com.otterflo.desktop/logs"));
         }
     }
 

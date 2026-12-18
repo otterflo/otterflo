@@ -432,6 +432,7 @@ impl Folders {
                     cant_sync: Vec::new(),
                     local_path: None,
                     linked: None,
+                    retry_at: None,
                 };
                 if row.kind == RowKind::Team {
                     let team = space.as_ref().and_then(|space| space.get(&row.path.to_lowercase()));
@@ -450,6 +451,7 @@ impl Folders {
                         view.behind = repo.behind;
                         view.progress = repo.progress;
                         view.message = repo.message.clone();
+                        view.retry_at = repo.retry_at_ms();
                     }
                     return view;
                 }
@@ -582,6 +584,9 @@ pub struct RowView {
     /// A drive's repo: its link is in the drive (false while the path there isn't free yet).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked: Option<bool>,
+    /// A failed repo's next try on its own, in milliseconds since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<u64>,
 }
 
 impl RowView {
@@ -607,6 +612,7 @@ impl RowView {
             cant_sync: Vec::new(),
             local_path: None,
             linked: None,
+            retry_at: repo.retry_at_ms(),
         }
     }
 }

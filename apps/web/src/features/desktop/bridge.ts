@@ -187,8 +187,10 @@ export interface FolderRow {
   repoInside?: boolean;
   /** A drive's repo: where Show in Finder goes, the clone (or what is in the way of its link, when that is blocked). */
   localPath?: string | null;
-  /** A drive's repo: its link is in the drive (false while the path there isn't free yet). */
+  /** A drive's repo: its link is in the drive (false while the path there isn't free yet; left out until it is first looked at). */
   linked?: boolean;
+  /** A failed repo's next try on its own, in milliseconds since 1970. Older apps leave it out (they wait for Try again). */
+  retryAt?: number | null;
 }
 
 /** D18b: a workspace folder on this computer. */

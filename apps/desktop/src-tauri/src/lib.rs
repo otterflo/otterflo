@@ -22,6 +22,7 @@ pub mod folders;
 /// What the app and the `otterflo-hook` helper agree on (apps/desktop/hook).
 pub use otterflo_hook as hook_protocol;
 pub mod hook_socket;
+pub mod logs;
 pub mod mac_runs;
 pub mod mcp_socket;
 pub mod notifications;
@@ -100,10 +101,11 @@ fn handle_args(app: &tauri::AppHandle, args: &[String]) {
     }
 }
 
-/// The Mac's default menu bar, with Zoom In, Zoom Out and Actual Size in its View menu.
+/// The Mac's default menu bar, with Zoom In, Zoom Out and Actual Size in its View menu, and Show
+/// Log in its Help menu (which is empty otherwise) when the app keeps a log file.
 #[cfg(target_os = "macos")]
-fn zoom_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{HELP_SUBMENU_ID, Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
     let menu = Menu::default(app)?;
     let items = [
         MenuItem::with_id(app, zoom::MENU_ACTUAL, "Actual Size", true, Some("CmdOrCtrl+0"))?,
@@ -111,22 +113,22 @@ fn zoom_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::W
         MenuItem::with_id(app, zoom::MENU_OUT, "Zoom Out", true, Some("CmdOrCtrl+-"))?,
     ];
     for item in menu.items()? {
-        if let MenuItemKind::Submenu(submenu) = item
-            && submenu.text()? == "View"
-        {
+        let MenuItemKind::Submenu(submenu) = item else { continue };
+        if submenu.text()? == "View" {
             submenu.append(&PredefinedMenuItem::separator(app)?)?;
             for zoom in &items {
                 submenu.append(zoom)?;
             }
+        } else if submenu.id() == HELP_SUBMENU_ID && logs::path().is_some() {
+            submenu.append(&MenuItem::with_id(app, logs::MENU_SHOW, "Show Log", true, None::<&str>)?)?;
         }
     }
     Ok(menu)
 }
 
 pub fn run() {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("OTTERFLO_LOG").unwrap_or_else(|_| "info".into()))
-        .init();
+    // The console, and a log file that rotates (src/logs.rs): an app opened from Finder keeps one too.
+    logs::init(std::env::home_dir().as_deref());
 
     let mut config = Config::load().expect("the app's settings");
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -260,11 +262,20 @@ pub fn run() {
             updates::start(app.handle());
             // Zoom (src/zoom.rs): View's items in the Mac's menu bar (the tray's menu elsewhere),
             // heard here from wherever they are chosen; every window at this computer's level.
+            // Help › Show Log shows the log file in Finder (src/logs.rs).
             #[cfg(target_os = "macos")]
-            app.set_menu(zoom_menu(app.handle())?)?;
+            app.set_menu(app_menu(app.handle())?)?;
             app.on_menu_event(|app, event| {
                 if let Some(step) = zoom::Step::from_menu(event.id().as_ref()) {
                     zoom::take(app, step);
+                } else if event.id() == logs::MENU_SHOW
+                    && let Some(path) = logs::path()
+                {
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = platform::reveal(path).await {
+                            tracing::warn!("Show Log: {error}");
+                        }
+                    });
                 }
             });
             zoom::apply(app.handle());

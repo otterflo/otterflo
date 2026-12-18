@@ -78,7 +78,9 @@ Right-click a file or folder for:
 | **Remove download** | Frees the space. It stays in Otterflo |
 | **Copy Otterflo link** | Copies its link |
 
-Beside your team folders, **Private** holds your own files: only you see it (it was called My files before December 2026). A team's `Tasks` and `Projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive.
+Beside your team folders, **Private** holds your own files: only you see it (it was called My files before December 2026). A team's `Tasks` and `Projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive. Until it is there, Settings › This computer › Drives lists it under its drive, with why: cloning, waiting for another repo, git's message when the clone failed, or what's in the way at its path.
+
+A clone that fails tries again on its own after 1, 5, 15 and 60 minutes, then every hour, and soon after your computer is back online. One blocked by files at its path clones, or appears in the drive, as soon as you move them. **Try again** doesn't wait. This is the same in a workspace folder.
 
 ## Favorites
 
@@ -109,7 +111,7 @@ A workspace can be a real folder: every file downloaded, documents syncing both 
 2. Pick **A workspace folder**, then the folder. Otterflo suggests `~/Code/<workspace address>` on a Mac, `C:\Users\<you>\Otterflo\<workspace address>` on Windows and `~/Otterflo/<workspace address>` on Linux. It must be empty, or this workspace's folder from before, and outside iCloud Drive, OneDrive, Dropbox, Google Drive, Box, Nextcloud, other synced folders and git repos: another app syncing it a second time can break git repos.
 3. Choose **Use this folder**. On a Mac with the drive on, the drive turns off first, and its last changes upload.
 
-On one computer a workspace is a drive or a folder, never both. **Stop syncing this folder** leaves every file where it is. Repo folders need git: on Windows, install [Git for Windows](https://git-scm.com/download/win); on Linux, `sudo apt install git` or `sudo dnf install git`.
+On one computer a workspace is a drive or a folder, never both. **Stop syncing this folder** leaves every file where it is. A repo folder that couldn't be cloned tries again on its own, as on a drive. Repo folders need git: on Windows, install [Git for Windows](https://git-scm.com/download/win); on Linux, `sudo apt install git` or `sudo dnf install git`.
 
 ## What syncs
 
