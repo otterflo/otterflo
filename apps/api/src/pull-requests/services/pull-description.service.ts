@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
-import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
@@ -85,12 +83,9 @@ class CallFailed extends Error {
  * The AI-written pull request description (contracts/pull-request-review.md, "Rewrite with AI" and
  * "The title and description at open"): one call the API makes on the workspace's fast model,
  * billed like a search answer — the worst case held from the person's, the workspace's (and at
- * open the task team's) monthly budgets first, then charged what it used — and kept in
- * `pull_request_rewrites` without its text.
- *
- * Until the ledger keeps `pull_request_rewrites` as one of its held-call tables, the hold goes
- * through the ledger's priced-call hold (LedgerService.pluginHold), which charges those budgets
- * but not the deployment's included caps.
+ * open the task team's) monthly budgets and, on the deployment's included models, the included
+ * caps first, then charged what it used — and kept in `pull_request_rewrites` without its text,
+ * one of the ledger's held-call tables (LedgerService.holdAnswer).
  */
 @Injectable()
 export class PullDescriptionService implements PullDescriptionWriter {
@@ -100,7 +95,6 @@ export class PullDescriptionService implements PullDescriptionWriter {
   readonly timeouts = { open: OPEN_TIMEOUT_MS, rewrite: REWRITE_TIMEOUT_MS };
 
   constructor(
-    @InjectDataSource() private readonly dataSource: DataSource,
     private readonly models: AnswerModelsService,
     private readonly ledger: LedgerService,
     private readonly github: PullGithubService,
@@ -255,14 +249,14 @@ export class PullDescriptionService implements PullDescriptionWriter {
     const now = new Date();
     const { worstCents, priced } = worstOf(model, input.prompt, now);
     const id = randomUUID();
-    const month = await this.hold({ ...input, id, model, worstCents, priced, now });
+    await this.hold({ ...input, id, model, worstCents, priced, now });
     let target: ModelTarget | null = model.target;
     let release: (() => Promise<void>) | null = null;
     if (model.cloud) {
       try {
         ({ target, release } = await this.models.mintCloud({ id, workspaceId: input.workspaceId, userId: input.userId }, model, worstCents));
       } catch (error) {
-        await this.settle(id, { status: 'failed', chargeCents: 0, costCents: null, inputTokens: 0, outputTokens: 0 }, month);
+        await this.settle(id, { status: 'failed', chargeCents: 0, costCents: null, inputTokens: 0, outputTokens: 0 });
         throw error;
       }
     }
@@ -307,11 +301,7 @@ export class PullDescriptionService implements PullDescriptionWriter {
     const usage = reader.usage;
     // A cut call is charged its worst case, as an answer's is.
     const charged = timedOut ? { chargeCents: worstCents, costCents: null } : chargeFor(model, { called, refused, usage, worstCents }, now);
-    await this.settle(
-      id,
-      { status: failure ? 'failed' : 'finished', ...charged, inputTokens: usage?.inputTokens ?? 0, outputTokens: usage?.outputTokens ?? 0 },
-      month,
-    );
+    await this.settle(id, { status: failure ? 'failed' : 'finished', ...charged, inputTokens: usage?.inputTokens ?? 0, outputTokens: usage?.outputTokens ?? 0 });
     if (failure) {
       if (input.mode === 'open') throw failure;
       if (failure.code === 'timeout') throw new AppError('unavailable', failure.message, 504);
@@ -320,7 +310,10 @@ export class PullDescriptionService implements PullDescriptionWriter {
     return { text, model, inputTokens: usage?.inputTokens ?? 0, outputTokens: usage?.outputTokens ?? 0, costCents: charged.costCents };
   }
 
-  /** Holds the worst case from the budgets that charge it and records the call. Answers its month. */
+  /**
+   * Holds the worst case from the budgets and, on the included models, the included caps that
+   * charge it, and records the call, as an answer is held.
+   */
   private async hold(input: {
     id: string;
     mode: 'open' | 'rewrite';
@@ -334,59 +327,25 @@ export class PullDescriptionService implements PullDescriptionWriter {
     worstCents: number;
     priced: boolean;
     now: Date;
-  }): Promise<string> {
-    const month = monthOf(input.now);
-    if (!input.priced) {
-      if (input.model.included) {
-        throw new AppError('model_unpriced', `${input.model.model.id} is one of this deployment's included models but has no price, so Otterflo can't keep Rewrite with AI inside the included allowance.`, 400);
-      }
-      if ((await this.ledger.budgetsFor(input.workspaceId, month, { userId: input.userId, teamId: input.teamId })).length) {
-        throw new AppError('model_unpriced', `${input.model.model.id} has no price, and a spending budget charges you, so Otterflo can't keep Rewrite with AI inside it. An owner or admin can set its price under model providers.`, 400);
-      }
-    }
-    try {
-      await this.ledger.pluginHold({ runId: null, workspaceId: input.workspaceId, userId: input.userId, teamId: input.teamId, cents: input.worstCents, ownPlanToo: true });
-    } catch (error) {
-      if (error instanceof AppError && error.code === 'budget_spent') {
-        throw new AppError('budget_spent', `Rewrite with AI is paused: ${error.message.replace(/ The call did not run\..*$/s, '').trim()}`, 403, error.details);
-      }
-      throw error;
-    }
-    await this.dataSource.query(
-      `INSERT INTO "pull_request_rewrites" ("id", "workspace_id", "user_id", "team_id", "mode", "run_id", "mount_id", "pr_number", "model", "status", "month", "included", "priced", "worst_cents", "held_cents")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'rewriting', $10, $11, $12, $13, $13)`,
-      [input.id, input.workspaceId, input.userId, input.teamId, input.mode, input.runId, input.mountId, input.number, JSON.stringify({ provider: input.model.model.provider, id: input.model.model.id }), month, input.model.included, input.priced, input.worstCents],
-    );
-    return month;
+  }): Promise<void> {
+    await this.ledger.holdAnswer({
+      answerId: input.id,
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      parentId: null,
+      model: input.model.model,
+      month: monthOf(input.now),
+      included: input.model.included,
+      worstCents: input.worstCents,
+      priced: input.priced,
+      pullRequest: { teamId: input.teamId, mode: input.mode, runId: input.runId, mountId: input.mountId, number: input.number },
+    });
   }
 
   /** Charges what the call used, lets go of its hold, and records its counts, once. */
-  private async settle(id: string, outcome: { status: 'finished' | 'failed' | 'canceled'; chargeCents: number; costCents: number | null; inputTokens: number; outputTokens: number }, month: string): Promise<void> {
+  private async settle(id: string, outcome: { status: 'finished' | 'failed' | 'canceled'; chargeCents: number; costCents: number | null; inputTokens: number; outputTokens: number }): Promise<void> {
     try {
-      const settled = await this.dataSource.transaction(async (tx) => {
-        const rows: Array<{ workspace_id: string; user_id: string; team_id: string | null; held_cents: string; settled_at: Date | null }> = await tx.query(
-          `SELECT "workspace_id", "user_id", "team_id", "held_cents", "settled_at" FROM "pull_request_rewrites" WHERE "id" = $1 FOR UPDATE`,
-          [id],
-        );
-        const row = rows[0];
-        if (!row || row.settled_at) return null;
-        await tx.query(
-          `UPDATE "pull_request_rewrites" SET "status" = $2, "spent_cents" = $3, "held_cents" = 0, "cost_cents" = $4, "input_tokens" = $5, "output_tokens" = $6, "settled_at" = now() WHERE "id" = $1`,
-          [id, outcome.status, Math.max(0, outcome.chargeCents), outcome.costCents, Math.max(0, Math.round(outcome.inputTokens)), Math.max(0, Math.round(outcome.outputTokens))],
-        );
-        return row;
-      });
-      if (!settled) return;
-      await this.ledger.pluginSettle({
-        runId: null,
-        workspaceId: settled.workspace_id,
-        userId: settled.user_id,
-        teamId: settled.team_id,
-        month,
-        heldCents: Number(settled.held_cents),
-        spentCents: Math.max(0, outcome.chargeCents),
-        ownPlanToo: true,
-      });
+      await this.ledger.settleAnswer(id, outcome, 'pull_request_rewrites');
     } catch (error) {
       this.logger.warn(`Rewrite ${id} was not settled: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -394,13 +353,7 @@ export class PullDescriptionService implements PullDescriptionWriter {
 
   /** Rewrites whose instance stopped while they ran: settled at their worst case after 10 minutes. */
   async settleStale(workspaceId: string): Promise<number> {
-    const rows: Array<{ id: string; worst_cents: string; month: string }> = await this.dataSource.query(
-      `SELECT "id", "worst_cents", "month"::text AS "month" FROM "pull_request_rewrites"
-       WHERE "workspace_id" = $1 AND "settled_at" IS NULL AND "created_at" < now() - make_interval(mins => $2) ORDER BY "created_at" LIMIT 50`,
-      [workspaceId, STALE_MINUTES],
-    );
-    for (const row of rows) await this.settle(row.id, { status: 'failed', chargeCents: Number(row.worst_cents), costCents: null, inputTokens: 0, outputTokens: 0 }, row.month);
-    return rows.length;
+    return this.ledger.settleStaleAnswers(workspaceId, STALE_MINUTES, 'pull_request_rewrites');
   }
 
   private async conversationOf(conversation: Awaited<ReturnType<PullRecordsService['conversation']>>): Promise<DescriptionInputs['conversation']> {

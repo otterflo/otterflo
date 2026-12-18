@@ -8,8 +8,8 @@ export type RewriteStatus = (typeof REWRITE_STATUSES)[number];
 /**
  * One AI-written pull request description (contracts/pull-request-review.md, "Rewrite with AI" and
  * "The title and description at open"): who it charged, the model, its tokens and cost and its
- * hold, as a search answer is kept. Never its text. One left unsettled 10 minutes is settled at
- * its worst case by the next rewrite in the workspace.
+ * hold, as a search answer is kept (one of the ledger's held-call tables). Never its text. One
+ * left unsettled 10 minutes is settled at its worst case by the next rewrite in the workspace.
  */
 @Entity({ name: 'pull_request_rewrites' })
 @Index(['workspaceId', 'month'])
@@ -55,6 +55,10 @@ export class PullRequestRewrite {
 
   @Column({ type: 'boolean', default: false })
   included: boolean;
+
+  /** On the included models: the day it counts in for the daily cap. */
+  @Column({ type: 'date', nullable: true })
+  includedDay: string | null;
 
   @Column({ type: 'boolean', default: true })
   priced: boolean;
