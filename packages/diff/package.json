@@ -1,0 +1,30 @@
+{
+  "name": "@otterflo/diff",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "What a change looks like (contracts/git-changes.md, \"Shapes\"): the diff types the product API builds and the web app draws, git's patch text read into them, and which files show collapsed (generated-files.json, which the runner reads as it builds).",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "generated-files.json",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@otterflo/typescript-config": "workspace:*",
+    "@types/node": "26.6.6",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

@@ -8,6 +8,7 @@ import { validateSecretsSearch } from "@/features/secrets/search";
 import { validateMachineSearch } from "@/features/machines/search";
 import { validateCloudSearch, validateStorageSearch } from "@/features/cloud/banners";
 import { validateBillingSearch } from "@/features/billing/format";
+import { gitPreview } from "@/features/github/git-preview";
 import { SettingsLayout } from "./settings-layout";
 
 const workspaceOf = (params: unknown): string => (params as { workspace: string }).workspace;
@@ -59,6 +60,9 @@ export const settingsActivity = defineActivity({
           },
         }),
         page("account", lazyRouteComponent(() => import("./account-page"), "AccountPage")),
+        // Connected accounts: the person's own GitHub sign-in (contracts/github-accounts.md, "Web"), in development
+        // until it ships (features/github/git-preview.ts).
+        ...(gitPreview() ? [page("connected-accounts", lazyRouteComponent(() => import("./connected-accounts-page"), "ConnectedAccountsPage"))] : []),
         page("workspace", lazyRouteComponent(() => import("./general-page"), "GeneralPage")),
         page("members", lazyRouteComponent(() => import("./members-page"), "MembersPage")),
         createRoute({

@@ -2,7 +2,23 @@ import { describe, expect, it } from "vitest";
 import { tableTabId } from "@/features/sources/table-tab";
 import { FilesStore } from "../files-store";
 import { HOME_ID } from "../home/home-tab";
-import { GUIDE_TAB_ID, isGuideTab, isPageTab, pageTabContext, tabStays, teamspaceOfTab, teamspaceTabId } from "../page-tabs";
+import {
+  changesTabId,
+  GUIDE_TAB_ID,
+  isChangesTab,
+  isGuideTab,
+  isPageTab,
+  isPullTab,
+  pageTabContext,
+  parseChangesTab,
+  parsePullTab,
+  pullPageAt,
+  pullPageTab,
+  pullTabId,
+  tabStays,
+  teamspaceOfTab,
+  teamspaceTabId,
+} from "../page-tabs";
 
 /*
  * The Guide and a teamspace's page open as tabs in Home's workbench, so the chat stays beside
@@ -42,5 +58,44 @@ describe("page tabs", () => {
     expect(store.getSnapshot().tabs.tabs).toEqual([GUIDE_TAB_ID, file, teamspaceTabId(TEAM)]);
     // The map's old tab goes: the Guide replaced it.
     expect(tabStays("map:workspace", () => false)).toBe(false);
+  });
+});
+
+describe("a turn's changes and a pull request's tabs", () => {
+  const RUN = "6f1c0d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f";
+  const MOUNT = "1b77c0de-0000-4000-8000-0000000000aa";
+  const MOUNT_HEX = "1b77c0de0000400080000000000000aa";
+
+  it("names a turn's changes in a repo and reads the ids back; anything else is none", () => {
+    const id = changesTabId(RUN, 3, MOUNT);
+    expect(isChangesTab(id)).toBe(true);
+    expect(parseChangesTab(id)).toEqual({ runId: RUN, turn: 3, mountId: MOUNT });
+    for (const other of [`changes:${RUN}:0:${MOUNT}`, `changes:${RUN}:x:${MOUNT}`, `changes:${RUN}:3`, `changes:${RUN}:3:${MOUNT}:more`, MOUNT, null]) {
+      expect(parseChangesTab(other)).toBeNull();
+    }
+    expect(isPageTab(id)).toBe(false);
+  });
+
+  it("names a pull request's page and reads its mount and number back", () => {
+    const id = pullTabId(MOUNT, 318);
+    expect(isPullTab(id)).toBe(true);
+    expect(parsePullTab(id)).toEqual({ mountId: MOUNT, number: 318 });
+    for (const other of [`pull:${MOUNT}:0`, `pull:${MOUNT}:31a`, `pull:${MOUNT}`, `pull::318`, changesTabId(RUN, 1, MOUNT)]) {
+      expect(parsePullTab(other)).toBeNull();
+    }
+    expect([undefined, "files", "checks", "commits", "reviews"].map(pullPageTab)).toEqual(["conversation", "files", "checks", "commits", null]);
+  });
+
+  it("shows the tab and file a pull request's own address names, and Conversation for any other address", () => {
+    const pull = { mountId: MOUNT, number: 318 };
+    expect(pullPageAt(pull, { repo: `acme-api-${MOUNT_HEX}`, number: "318", pullTab: "files", path: "src/app.ts" })).toEqual({ tab: "files", path: "src/app.ts" });
+    expect(pullPageAt(pull, { repo: MOUNT_HEX, number: "318" })).toEqual({ tab: "conversation", path: null });
+    expect(pullPageAt(pull, { repo: `acme-api-${MOUNT_HEX}`, number: "319", pullTab: "files" })).toEqual({ tab: "conversation", path: null });
+    expect(pullPageAt(pull, {})).toEqual({ tab: "conversation", path: null });
+  });
+
+  it("keeps them when the tree prunes while they are built (development)", () => {
+    expect(tabStays(changesTabId(RUN, 1, MOUNT), () => false)).toBe(true);
+    expect(tabStays(pullTabId(MOUNT, 318), () => false)).toBe(true);
   });
 });

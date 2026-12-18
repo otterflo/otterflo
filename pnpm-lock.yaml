@@ -272,6 +272,9 @@ importers:
       '@otterflo/design':
         specifier: workspace:*
         version: link:../../packages/design
+      '@otterflo/diff':
+        specifier: workspace:*
+        version: link:../../packages/diff
       '@otterflo/model-prices':
         specifier: workspace:*
         version: link:../../packages/model-prices
@@ -457,6 +460,9 @@ importers:
       '@otterflo/design':
         specifier: workspace:*
         version: link:../../packages/design
+      '@otterflo/diff':
+        specifier: workspace:*
+        version: link:../../packages/diff
       '@otterflo/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -638,6 +644,21 @@ importers:
       '@otterflo/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.1.1
+        version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/diff:
+    devDependencies:
+      '@otterflo/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      '@types/node':
+        specifier: 26.6.6
+        version: 26.6.6
       typescript:
         specifier: 6.0.3
         version: 6.0.3

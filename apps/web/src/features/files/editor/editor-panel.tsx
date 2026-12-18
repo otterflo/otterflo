@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
@@ -39,7 +39,10 @@ import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
 import { isCodeTab } from "@/features/github/format";
-import { isPageTab } from "../page-tabs";
+import { isChangesTab, isPageTab, isPullTab, parseChangesTab, parsePullTab, pullPageAt } from "../page-tabs";
+import { gitPreview } from "@/features/github/git-preview";
+import { ChangesFileTab } from "@/features/github/changes/changes-file-tab";
+import { PullFileTab } from "@/features/github/pull/pull-file-tab";
 import { PageFileTab, PageTabView } from "./page-tab";
 import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
@@ -97,6 +100,12 @@ import { LeadingPanelToggle } from "@/shell/side-panel-header";
 
 /** A skill's page in its tab (features/skills), loaded when one opens. */
 const SkillTab = lazy(() => import("@/features/skills/skill-tab").then((module) => ({ default: module.SkillTab })));
+/** A turn's changes (contracts/git-changes.md, G1's panel) and a pull request's page (contracts/pull-request-review.md), loaded when one opens. */
+const ChangesTab = lazy(() => import("@/features/github/changes/changes-tab").then((module) => ({ default: module.ChangesTab })));
+const PullTab = lazy(() => import("@/features/github/pull/pull-tab").then((module) => ({ default: module.PullTab })));
+
+/** A turn's changes or a pull request: tabs of their own, while they are built in development only (features/github/git-preview.ts). */
+const isGitTab = (id: string): boolean => (isChangesTab(id) || isPullTab(id)) && gitPreview();
 
 // Autosave's timing lives in ./autosave, which the design canvas shares.
 export { retryDelay } from "./autosave";
@@ -244,6 +253,11 @@ export function EditorPanel({
           // A repo's file at a branch (W114b, features/github).
           if (isCodeTab(id))
             return wrap(<CodeFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
+          // A turn's changes and a pull request (features/github/changes, features/github/pull).
+          if (isGitTab(id)) {
+            const GitFileTab = isPullTab(id) ? PullFileTab : ChangesFileTab;
+            return wrap(<GitFileTab id={id} active={id === activeId} preview={files.tabs.preview === id} onKeep={() => store.keepTab(id)} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
+          }
           const tab = getNode(state, id);
           if (!tab) return null;
           const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
@@ -316,6 +330,9 @@ export function EditorPanel({
             <TableTabView key={activeId} id={activeId} />
           ) : activeId && isCodeTab(activeId) ? (
             <RepoCodeView key={activeId} id={activeId} />
+          ) : activeId && isGitTab(activeId) ? (
+            // A turn's changes or a pull request's page, beside the chat (../page-tabs.ts).
+            <GitTabView key={activeId} id={activeId} />
           ) : activeId && isPageTab(activeId) ? (
             // The Guide or a teamspace's page, beside the chat (../page-tabs.ts).
             <PageTabView key={activeId} id={activeId} />
@@ -930,6 +947,21 @@ export function FileEditor({
 function BodyScope({ scoped, children }: { scoped: boolean; children: ReactNode }) {
   if (!scoped) return <>{children}</>;
   return <ShortcutScope className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</ShortcutScope>;
+}
+
+/** A `changes:` tab's ChangesTab or a `pull:` tab's PullTab, given its ids, and a pull request the tab and file its address names. */
+function GitTabView({ id }: { id: string }) {
+  const params = useParams({ strict: false }) as { repo?: string; number?: string; pullTab?: string };
+  const search = useSearch({ strict: false }) as { path?: string };
+  const changes = parseChangesTab(id);
+  const pull = parsePullTab(id);
+  const page = pull ? pullPageAt(pull, { ...params, path: search.path }) : null;
+  return (
+    <Suspense fallback={<ContentSkeleton />}>
+      {changes ? <ChangesTab runId={changes.runId} turn={changes.turn} mountId={changes.mountId} /> : null}
+      {pull && page ? <PullTab mountId={pull.mountId} number={pull.number} tab={page.tab} path={page.path} /> : null}
+    </Suspense>
+  );
 }
 
 function ContentSkeleton() {

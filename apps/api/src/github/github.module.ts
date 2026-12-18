@@ -49,6 +49,8 @@ import { GithubWatchService } from './services/github-watch.service.js';
 import { GithubCheckLogsService } from './services/github-check-logs.service.js';
 import { GithubConflictsService } from './services/github-conflicts.service.js';
 import { GithubWatchSweepService } from './services/github-watch-sweep.service.js';
+import { ConversationAskService } from './services/conversation-ask.service.js';
+import { PullOpenerService } from './services/pull-opener.service.js';
 
 /**
  * GitHub (contracts/github.md): a workspace's link to GitHub, repos mounted at paths in team
@@ -130,7 +132,29 @@ import { GithubWatchSweepService } from './services/github-watch-sweep.service.j
     GithubCheckLogsService,
     // Conflicts with a watched pull request's base, read after a push to the base (contracts/github.md, "Watching a pull request").
     GithubConflictsService,
+    // The pull requests Otterflo opens for a conversation: at a task run's end, and a chat's Open pull request
+    // (contracts/pull-request-review.md, "The title and description at open").
+    PullOpenerService,
+    // Asking Otterflo in a pull request's conversation: fix conflicts, a failed check, or an undo's conflict
+    // (contracts/pull-request-review.md, "Asking Otterflo").
+    ConversationAskService,
   ],
-  exports: [RepoMountsService, GithubToolsService, RepoFileToolsService, GithubWatchService],
+  // For the MCP server's tools, and what git parity's GitChangesModule, GithubAccountsModule and PullRequestsModule build on.
+  exports: [
+    GITHUB_PROVIDER,
+    GithubInstallationsService,
+    GithubBranchesService,
+    RepoReadsService,
+    RepoMountsService,
+    GithubRunsService,
+    GithubWatchService,
+    GithubCheckLogsService,
+    GithubCheckFixesService,
+    RepoMirrorClient,
+    GithubToolsService,
+    RepoFileToolsService,
+    PullOpenerService,
+    ConversationAskService,
+  ],
 })
 export class GithubModule {}

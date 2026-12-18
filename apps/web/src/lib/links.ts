@@ -114,6 +114,8 @@ export interface Target {
 /** Settings pages (`/w/{ws}/settings/{page}`). */
 export type SettingsPage =
   | "account"
+  // Connected accounts: the person's own GitHub sign-in (contracts/github-accounts.md, "Web"): features/settings.
+  | "connected-accounts"
   | "workspace"
   | "members"
   | "teams"
@@ -220,6 +222,15 @@ export const at = {
   /** An app account's page in the Plugins activity (W122, W142b): `/plugins/accounts/hello-acme-example-4f0e…`. */
   pluginAccount: (account: { id: string; handle?: string | null }) =>
     page("/plugins/accounts/$account", { account: slugWithId(account.handle, account.id) }),
+  /**
+   * A mounted repo's pull request, open in Home (contracts/pull-request-review.md, "Where the page
+   * lives"): `/repos/acme-api-4f0e…/pulls/318`, and `…/files`, `…/checks` or `…/commits` for its
+   * other tabs. The repo's name is only for reading; the mount's id finds it.
+   */
+  pull: (mount: { id: string; repo?: string | null }, number: number, tab?: "conversation" | "files" | "checks" | "commits") =>
+    tab && tab !== "conversation"
+      ? page("/repos/$repo/pulls/$number/$pullTab", { repo: slugWithId(mount.repo, mount.id), number: String(number), pullTab: tab })
+      : page("/repos/$repo/pulls/$number", { repo: slugWithId(mount.repo, mount.id), number: String(number) }),
   /** GitHub's page in the Plugins activity (W113a, W113b, W142b). */
   githubPlugin: () => page("/plugins/github"),
   /** Connect Postgres (W37), in the Plugins activity. */
