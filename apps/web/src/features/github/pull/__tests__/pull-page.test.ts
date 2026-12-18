@@ -68,6 +68,14 @@ describe("G3: the header, the bar and the Files tab", () => {
   const html = render(page("files", "src/middleware/rate-limit.ts"), seeded(PAGE_G3));
   const text = textOf(html);
 
+  it("puts the repo link and Review changes under the title in a narrow pane, never over it", () => {
+    const header = /<header data-slot="pull-header" class="([^"]*)"><div class="([^"]*)">/.exec(html);
+    expect(header?.[1].split(" ")).toEqual(expect.arrayContaining(["flex-wrap", "justify-between"]));
+    // The title's column takes the room left and shrinks to 16rem before the right column wraps.
+    expect(header?.[2].split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "basis-64"]));
+    expect(html).toMatch(/<div class="ml-auto flex shrink-0 flex-col items-end[^"]*">[^]*?Open in GitHub/);
+  });
+
   it("lets the file list and the diff shrink to the page, so long lines scroll and the rail stays", () => {
     // Without min-w-0 the row grows to the diff's widest header and pushes Viewed and the rail off.
     expect(html).toMatch(/<div class="flex min-h-0 min-w-0 flex-1"><div class="flex w-\[248px\] shrink-0/);

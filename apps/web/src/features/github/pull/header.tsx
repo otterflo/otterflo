@@ -49,8 +49,10 @@ export function PullHeader({ loginFallback }: { loginFallback?: string | null })
   const made = madeByLine(page, now);
   const reviewAs = reviewAsText(page.viewer, loginFallback);
   return (
-    <header className="flex shrink-0 items-start justify-between gap-6 px-6 pt-5 pb-3.5">
-      <div className="flex min-w-0 flex-col gap-2">
+    // One row as G3 and G4 draw it; in a narrow pane (beside a chat) the repo link and Review changes
+    // wrap under the title instead of drawing over it.
+    <header data-slot="pull-header" className="flex shrink-0 flex-wrap items-start justify-between gap-x-6 gap-y-2.5 px-6 pt-5 pb-3.5">
+      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <HugeiconsIcon icon={tone.icon} strokeWidth={1.7} aria-hidden className={cn("size-5 shrink-0", tone.mark)} />
           <PullTitle />
@@ -73,7 +75,7 @@ export function PullHeader({ loginFallback }: { loginFallback?: string | null })
           </span>
         </div>
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-[5px]">
+      <div className="ml-auto flex shrink-0 flex-col items-end gap-[5px]">
         <div className="flex items-center gap-1.5">
           <a href={page.url} target="_blank" rel="noreferrer" className={cn(buttonVariants({ variant: "ghost" }), "gap-1.5 px-2 text-xs font-normal")}>
             <GithubMark />
