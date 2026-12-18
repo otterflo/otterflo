@@ -85,6 +85,24 @@ describe('the routing hook', () => {
     await expect(routedModel(runtime, file, null)).resolves.toBeNull();
     expect(efforts).toEqual(['low']);
   });
+
+  it('tells the router a run with repos is code work, and one without is not', async () => {
+    const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+    const base = {
+      version: 1,
+      run: { id: 'r', kind: 'chat', agent: { name: 'Otterflo' } },
+      model: { provider: 'anthropic', id: 'claude-sonnet-5-5', api: 'anthropic', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x' },
+      routing: { classes: ['quick'], table: {}, default: null },
+    };
+    const sandbox = { workspace: '/workspace', scratch: '/home/agent/scratch' };
+    const repo = { path: '/workspace/Engineering/app', repo: 'acme/app', branch: 'otterflo/chat-1a2b3c4d-fix-login', base: 'main' };
+    const seen: unknown[] = [];
+    const router = { createRouter: (_routing: Record<string, unknown>, _effort: string, options?: unknown) => (seen.push(options), null) };
+    await routedModel(runtime, parseRunFile({ ...base, sandbox: { ...sandbox, repos: [repo] } }), router as never);
+    await routedModel(runtime, parseRunFile({ ...base, sandbox }), router as never);
+    await routedModel(runtime, parseRunFile(base), router as never);
+    expect(seen).toEqual([{ code: true }, { code: false }, { code: false }]);
+  });
 });
 
 describe("the routing hook with this build's router (./routing)", () => {

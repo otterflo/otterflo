@@ -538,7 +538,8 @@ impl SandboxFiles {
 
 /// The built-in agent's run file (contracts/builtin-agent.md): the context's own values, and the
 /// model as the agent calls it, through the proxy with the run's token. No real key, no MCP token.
-/// A run on Auto gets `routing` too (`run_file_routing`).
+/// A run on Auto gets `routing` too (`run_file_routing`), and a run with repos their checkouts in
+/// `sandbox.repos` (`git_worktree::run_file_repos`).
 pub fn built_in_run_file(
     ctx: &RunContext,
     route: &ProxyRoute,
@@ -546,6 +547,7 @@ pub fn built_in_run_file(
     proxy_base: &str,
     workdir: &str,
     files: SandboxFiles,
+    repos: Vec<Value>,
 ) -> Value {
     let api = route.api;
     let fast_id = route.fast_model.as_deref();
@@ -586,7 +588,7 @@ pub fn built_in_run_file(
         json!(((timeout + 60.0) * 1000.0).round() as u64),
     );
     // Its sandbox, as a coding agent's: its working folder, what that holds and whether it is
-    // saved, and its own scratch folder.
+    // saved, its own scratch folder, and the run's repo checkouts in it.
     file.insert(
         "sandbox".into(),
         json!({
@@ -594,6 +596,7 @@ pub fn built_in_run_file(
             "scratch": BUILT_IN_SCRATCH,
             "view": files.view,
             "saved": if files.saved { "folder" } else { "none" },
+            "repos": repos,
         }),
     );
     Value::Object(file)
@@ -1194,8 +1197,9 @@ impl Coding {
             None => None,
         };
         // The built-in agent gets the sandbox a coding agent gets (contracts/builtin-agent.md,
-        // "Sandbox"): the workspace's files, its home, the registry proxy and the run's network.
-        // It has no secrets, repos or dependency caches, and its run file holds its context.
+        // "Sandbox"): the workspace's files, its home, the registry proxy, the run's network, and
+        // the run's repo checkouts with their dependency caches. It has no secrets, and its run
+        // file holds its context, its checkouts included.
         let built_in = !ctx.is_coding();
         // A run on Auto: the other models its router may pick, and on this server's runners its
         // classifier (contracts/model-routing.md, "Model proxy").
@@ -1237,7 +1241,7 @@ impl Coding {
         // deployment's git proxy. A task needs its repos; a chat goes on without them, as it
         // may not need them at all.
         let chat = ctx.run.kind == "chat";
-        let opened = match (&self.git, built_in || ctx.repos.is_empty()) {
+        let opened = match (&self.git, ctx.repos.is_empty()) {
             (_, true) => Ok(Vec::new()),
             // This server's runner tells the API itself of the branches its run makes.
             (None, false) if self.server_repos => {
@@ -1297,7 +1301,7 @@ impl Coding {
         // Their dependencies: a cache to start from, or an install in the sandbox
         // (contracts/agent-runs.md, "Dependency caches"). With the view, a checkout is at its
         // repo's own path under the mount, below the run's folder there. Never on a machine.
-        if !built_in && !machine {
+        if !machine {
             let checkouts_in = if view_on {
                 crate::workspace_view::workdir_for(ctx.folder.as_deref())
             } else {
@@ -1405,15 +1409,23 @@ impl Coding {
                 &opened.base_url,
                 &workdir,
                 SandboxFiles::of(&ctx, view),
+                crate::git_worktree::run_file_repos(
+                    &checkouts,
+                    &workdir,
+                    crate::git_worktree::RepoRun::of(&ctx).push,
+                ),
             )),
             _ => None,
         };
         let run = HarnessRun {
             run_id: ctx.run.id.clone(),
+            // A coding agent is told about its checkouts after its instruction; the built-in
+            // agent's prompt says it from its run file's `sandbox.repos` (contracts/builtin-agent.md,
+            // "The repo section").
             instruction: crate::secrets::instruction_notes(
                 &crate::git_worktree::instruction_notes(
                     &ctx.instruction,
-                    &checkouts,
+                    if built_in { &[] } else { checkouts.as_slice() },
                     crate::git_worktree::RepoRun::of(&ctx),
                 ),
                 &secrets,
@@ -2266,6 +2278,7 @@ mod tests {
                     "http://p",
                     SANDBOX_WORKDIR,
                     SandboxFiles::of(ctx, false),
+                    Vec::new(),
                 );
                 let listed: Vec<String> = file["routing"]["table"]["analysis"]["high"]
                     .as_array()
@@ -2419,6 +2432,7 @@ mod tests {
             "http://models.otterflo.internal:4310",
             SANDBOX_WORKDIR,
             SandboxFiles::of(&ctx, false),
+            Vec::new(),
         );
         assert_eq!(file["effort"], "xhigh");
         let entry = |provider: &str, id: &str, api: &str, thinking: Value| {
@@ -2463,7 +2477,8 @@ mod tests {
                 "ofp_token",
                 "http://p",
                 SANDBOX_WORKDIR,
-                SandboxFiles::of(&ctx, false)
+                SandboxFiles::of(&ctx, false),
+                Vec::new(),
             )
             .get("routing")
             .is_none()
@@ -3354,10 +3369,10 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         );
         assert_eq!(run.network, SandboxNetwork::Internal);
         // The run file says where: its working folder, a copy of the task's folder saved when
-        // the run ends, and its scratch folder.
+        // the run ends, its scratch folder, and no repos.
         assert_eq!(
             run.run_file.as_ref().unwrap()["sandbox"],
-            json!({ "workspace": "/workspace", "scratch": "/home/agent/scratch", "view": "folder", "saved": "folder" })
+            json!({ "workspace": "/workspace", "scratch": "/home/agent/scratch", "view": "folder", "saved": "folder", "repos": [] })
         );
         // No copies of skills: its guide lists them (contracts/skills.md, "Delivery").
         assert!(run.skills.is_none());
@@ -4076,6 +4091,75 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         assert!(matches!(ended, Ended::Finished(_)), "{ended:?}");
         assert!(crate::git_worktree::of_run(SERVER_RUN).is_empty());
         assert!(!crate::registry_proxy::has(SERVER_RUN));
+    }
+
+    /// contracts/builtin-agent.md, "Sandbox" and "Run file": the built-in agent gets the run's repo
+    /// checkouts as a coding agent does, listed in its run file's `sandbox.repos` where the
+    /// checkout is made, and no repo lines after its instruction (its prompt says it). Still no
+    /// secrets.
+    #[tokio::test]
+    async fn gives_the_built_in_agent_the_runs_checkouts_in_its_run_file_not_its_instruction() {
+        const REPO_RUN: &str = "6f0c1a2b-0000-4000-8000-0000000000ac";
+        let setup = setup(Box::new(|run, _callbacks, _stop| {
+            Box::pin(async move {
+                // Registered for the sandbox code, as a coding agent's: checked out at app.
+                let checkouts = crate::git_worktree::of_run(&run.run_id);
+                assert_eq!(checkouts.len(), 1);
+                assert_eq!(checkouts[0].relative, "app");
+                assert_eq!(run.workdir, SANDBOX_WORKDIR);
+                // Its prompt says where the repos are, from the run file: not its instruction.
+                assert_eq!(run.instruction, "Fix the login page.");
+                let file = run.run_file.as_ref().unwrap();
+                assert_eq!(
+                    file["sandbox"]["repos"],
+                    json!([{ "path": "/workspace/app", "repo": "acme/app", "branch": "otterflo/MKT-1-fix-login",
+                             "base": "main", "branchMade": false, "sparse": false, "pushRule": "ask" }])
+                );
+                // Never the repo's token, its git proxy address or the author.
+                let text = file.to_string();
+                assert!(
+                    !text.contains("ofg_") && !text.contains("git.otterflo.example") && !text.contains("agents@otterflo.invalid"),
+                    "{text}"
+                );
+                HarnessResult::new(Status::Finished, "Fixed the login page.")
+            })
+        }))
+        .await;
+        setup.coding.harnesses.lock().unwrap().insert(
+            crate::protocol::BUILT_IN_HARNESS.into(),
+            setup.harness.clone() as Arc<dyn Harness>,
+        );
+        let coding = Coding {
+            server_repos: true,
+            ..setup.coding
+        };
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let body = json!({
+            "run": { "id": REPO_RUN, "workspaceId": "w", "kind": "task", "taskId": "MKT-1", "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Fix the login page.",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-ant-real-key", "baseUrl": null },
+            "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{REPO_RUN}") },
+            "rules": { "git_push": "ask", "*": "ask" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
+            "workspace": { "id": "w", "name": "Acme" },
+            "folder": "/Engineering", "storageUrl": "http://storage.test",
+            "repos": [{
+                "mountId": "m1", "path": "/Engineering/app", "repo": "acme/app", "baseBranch": "main",
+                "branch": "otterflo/MKT-1-fix-login", "branchMade": false,
+                "gitProxyUrl": "https://git.otterflo.example/acme/app.git", "gitToken": "ofg_x",
+                "author": { "name": "Otterflo for Alex Morgan", "email": "agents@otterflo.invalid" },
+            }],
+            "secrets": [],
+        });
+        let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
+        let ended = coding.run(ctx, approvals, |_| {}).await;
+        assert_eq!(ended, Ended::Finished("Fixed the login page.".into()));
+        assert!(setup.harness.seen.lock().unwrap().is_some(), "it ran");
+        assert!(crate::git_worktree::of_run(REPO_RUN).is_empty());
     }
 
     // --- Secrets (contracts/secrets.md) ----------------------------------------------------------

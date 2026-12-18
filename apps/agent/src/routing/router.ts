@@ -36,6 +36,11 @@ export interface RouterOptions<M extends RoutedModel> {
   onRoute?: (decision: RouteDecision) => void;
   /** How long to wait for the decision model. Default 5 seconds. */
   classifierTimeoutMs?: number;
+  /**
+   * The run works in repos (its run file has `sandbox.repos`): its work is code, so `quick` and
+   * `writing` route as `analysis` (contracts/model-routing.md, "Repos are code work").
+   */
+  code?: boolean;
 }
 
 /** Auto as Pi's `registerVirtualModel` takes it (its `VirtualModelDefinition`). */
@@ -103,6 +108,11 @@ export function createRouter<M extends RoutedModel = RoutedModel>(routingValue: 
   const effort = parseEffort(effortValue);
   const candidates = allCandidates(routing);
   const defaultClass: RouteClass | null = routing.classes.includes('writing') ? 'writing' : (routing.classes[0] ?? null);
+  // Repos are code work: a quick question or a bit of writing in a repo still goes to the code
+  // models of the run's effort, never the cheapest. Reasoning, design and vision stay as found.
+  const codeWork = options.code === true && routing.classes.includes('analysis');
+  const asWork = (state: RouterState): RouterState =>
+    codeWork && (state.class === 'quick' || state.class === 'writing') ? { class: 'analysis', by: state.by } : state;
 
   const registryOf = (ctx?: { modelRegistry: RouterRegistry<M> }): RouterRegistry<M> => {
     const registry = ctx?.modelRegistry ?? options.registry;
@@ -163,7 +173,7 @@ export function createRouter<M extends RoutedModel = RoutedModel>(routingValue: 
   };
 
   const fallbackState = (request: RouteRequest<M>): RouterState =>
-    request.state ?? { class: defaultClass ?? 'writing', by: 'default' };
+    request.state ?? asWork({ class: defaultClass ?? 'writing', by: 'default' });
 
   return {
     provider: AUTO_PROVIDER,
@@ -191,7 +201,7 @@ export function createRouter<M extends RoutedModel = RoutedModel>(routingValue: 
             const found = heuristicClass(facts, routing.classes);
             state = found ? { class: found, by: 'heuristic' } : fallbackState(request);
           }
-          return pick(request, registry, state);
+          return pick(request, registry, asWork(state));
         }
         case 'retry': {
           const state = fallbackState(request);

@@ -2,8 +2,8 @@
 // `routing`, the session runs on a Pi virtual model whose router picks a model for each request.
 // The router lives in ./routing/index.ts, a module of its own, loaded at run time so this file
 // needs nothing of it to build:
-// - `createRouter(routing, effort)` returns Pi's virtual model definition, or null when the table
-//   has no usable default: the run then uses `model`;
+// - `createRouter(routing, effort, { code })` returns Pi's virtual model definition, or null when
+//   the table has no usable default: the run then uses `model`; `code` says the run has repos;
 // - `effortPromptLines(effort)` returns the system prompt's lines for the effort (Ultra's).
 // Without that module, a run with `routing` runs on `model`, and no effort adds a line.
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,8 @@ export type RouterDefinition = Omit<Definition, 'route'> & {
  * returns is checked where it is used.
  */
 export interface RouterModule {
-  createRouter(routing: Record<string, unknown>, effort: Effort): RouterDefinition | null | undefined;
+  /** `options.code`: the run works in repos, so Auto treats its work as code (an older router ignores it). */
+  createRouter(routing: Record<string, unknown>, effort: Effort, options?: { code?: boolean }): RouterDefinition | null | undefined;
   effortPromptLines?(effort: Effort): unknown;
 }
 
@@ -128,7 +129,8 @@ export function routingCandidates(routing: Record<string, unknown>): ProxyModel[
  */
 export async function routedModel(runtime: ModelRuntime, file: RunFile, router: RouterModule | null): Promise<PiModel | null> {
   if (!file.routing || !router) return null;
-  const definition = router.createRouter(file.routing, file.effort ?? 'medium');
+  // A run with repos is code work (contracts/model-routing.md, "Repos are code work").
+  const definition = router.createRouter(file.routing, file.effort ?? 'medium', { code: (file.sandbox?.repos.length ?? 0) > 0 });
   // A table with no usable default: the run stays on `model`.
   if (!definition) return null;
   registerProxyModels(runtime, [file.model, ...routingCandidates(file.routing)]);

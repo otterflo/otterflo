@@ -118,6 +118,39 @@ describe('a message from a person', () => {
   });
 });
 
+describe('a run with repos', () => {
+  // contracts/model-routing.md, "Repos are code work".
+  it('routes quick questions and writing as analysis, the code models of its effort', async () => {
+    const auto = createRouter(routingFile(), 'medium', { code: true })!;
+    const quick = await auto.route(ask('Is the login page done?'), { modelRegistry: registry() });
+    expect(quick).toEqual({ model: carbon, thinkingLevel: 'medium', state: { class: 'analysis', by: 'heuristic' } });
+    const writing = await auto.route(ask('Write a README for the new endpoint, with an example and a short summary of the options'), { modelRegistry: registry() });
+    expect(writing.state).toEqual({ class: 'analysis', by: 'heuristic' });
+    // Without repos, the same message is quick: the cheapest models.
+    const plain = await createRouter(routingFile(), 'medium')!.route(ask('Is the login page done?'), { modelRegistry: registry() });
+    expect(plain).toMatchObject({ model: { provider: 'anthropic', id: 'claude-haiku-5-5' }, state: { class: 'quick' } });
+  });
+
+  it('keeps reasoning, design and vision, and what the decision model said of them', async () => {
+    const auto = createRouter(routingFile({ classifier: JEV }), 'high', { code: true })!;
+    const says = (choice: string) => registry({ classify: vi.fn(async () => ({ stopReason: 'stop', answers: { work: { type: 'choice', choice, probabilities: { [choice]: 0.9 } } } })) });
+    expect((await auto.route(ask('Should we split the service?'), { modelRegistry: says('reasoning') })).state).toEqual({ class: 'reasoning', by: 'classifier' });
+    expect((await auto.route(ask('A new hero for the landing page'), { modelRegistry: says('design') })).state).toEqual({ class: 'design', by: 'classifier' });
+    expect((await auto.route(ask('Hi there'), { modelRegistry: says('quick') })).state).toEqual({ class: 'analysis', by: 'classifier' });
+    const image = await auto.route(ask([{ type: 'text', text: 'This error?' }, { type: 'image', data: 'x', mimeType: 'image/png' }]), { modelRegistry: registry() });
+    expect(image.state).toEqual({ class: 'vision', by: 'heuristic' });
+  });
+
+  it('starts as analysis before any message is classified, and changes nothing when the table has no analysis', async () => {
+    const auto = createRouter(routingFile(), 'medium', { code: true })!;
+    const direct = await auto.route({ reason: 'continuation', messages: [] }, { modelRegistry: registry() });
+    expect(direct).toEqual({ model: carbon, thinkingLevel: 'medium', state: { class: 'analysis', by: 'default' } });
+    const noAnalysis = routingFile({ classes: ['quick', 'writing'] });
+    const route = await createRouter(noAnalysis, 'medium', { code: true })!.route(ask('Is the login page done?'), { modelRegistry: registry() });
+    expect(route.state).toEqual({ class: 'quick', by: 'heuristic' });
+  });
+});
+
 describe('the rest of a turn', () => {
   const auto = createRouter(routingFile(), 'medium')!;
   const state = { class: 'analysis' as const, by: 'heuristic' as const };
