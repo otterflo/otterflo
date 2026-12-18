@@ -24,6 +24,7 @@ export const GUIDE_PAGES = [
   "connect-claude-code",
   "github",
   "github-account",
+  "code-changes",
   "desktop-app",
   "runner",
 ] as const;
