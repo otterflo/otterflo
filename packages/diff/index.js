@@ -341,11 +341,14 @@ export function gaps(file) {
   const hunks = file.hunks;
   if (!hunks.length || file.status === 'added' || file.status === 'deleted' || file.binary) return [];
   const out = [];
+  // A hunk with no new lines (only deletions) names the line before it: `+4,0` sits after line 4.
+  const startOf = (hunk) => (hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart);
+  const endOf = (hunk) => (hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart + hunk.newLines);
   const first = hunks[0];
-  if (first.newStart > 1) out.push({ side: 'RIGHT', from: 1, to: first.newStart - 1, afterHunk: null });
+  if (startOf(first) > 1) out.push({ side: 'RIGHT', from: 1, to: startOf(first) - 1, afterHunk: null });
   for (let h = 0; h + 1 < hunks.length; h++) {
-    const from = hunks[h].newStart + hunks[h].newLines;
-    const to = hunks[h + 1].newStart - 1;
+    const from = endOf(hunks[h]);
+    const to = startOf(hunks[h + 1]) - 1;
     if (to >= from) out.push({ side: 'RIGHT', from, to, afterHunk: h });
   }
   const last = hunks[hunks.length - 1];
@@ -353,7 +356,7 @@ export function gaps(file) {
   let trailing = 0;
   for (let l = last.lines.length - 1; l >= 0 && last.lines[l].kind === 'context'; l--) trailing++;
   const endsFile = trailing < CONTEXT || (lastLine && lastLine.noNewline && lastLine.kind !== 'del');
-  if (!endsFile) out.push({ side: 'RIGHT', from: last.newStart + last.newLines, to: Infinity, afterHunk: hunks.length - 1 });
+  if (!endsFile) out.push({ side: 'RIGHT', from: endOf(last), to: Infinity, afterHunk: hunks.length - 1 });
   return out;
 }
 

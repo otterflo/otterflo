@@ -163,6 +163,15 @@ describe('gaps', () => {
     ]);
   });
 
+  it('counts a hunk of deletions only as sitting after the line it names', () => {
+    // `+4,0`: the deleted lines were after new line 4; `+20,0`: after new line 20.
+    const [file] = parsePatch('@@ -5,1 +4,0 @@\n-x\n@@ -22,1 +20,0 @@\n-y\n', { path: 'x.ts' });
+    expect(gaps(file)).toEqual([
+      { side: 'RIGHT', from: 1, to: 4, afterHunk: null },
+      { side: 'RIGHT', from: 5, to: 20, afterHunk: 0 },
+    ]);
+  });
+
   it('has none for added, deleted and binary files', () => {
     expect(gaps(byPath(files, 'copy.md'))).toEqual([]);
     expect(gaps(byPath(files, 'gone.txt'))).toEqual([]);
