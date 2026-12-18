@@ -121,7 +121,7 @@ A workspace folder also never syncs:
 - `node_modules` and other generated folders, such as `.next`, `.venv` and `__pycache__`;
 - build output beside its project file, such as `target`, `dist` and `build`, and virtual environments;
 - anything a `.gitignore` covers;
-- team folders you leave out on this computer, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents;
+- team folders you leave out on this computer, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents (hidden in Finder on a Mac, in a drive too: agents still read them);
 - the **Favorites** folder (on a drive too).
 
 **Names Windows can't hold.** A name with `< > : " \ | ? *` in it, one that ends in a dot or a space, or a name Windows keeps for itself, such as `CON` or `aux.txt`, shows on Windows with a look-alike character: `Q1: plan.md` is `Q1꞉ plan.md`, `CON.txt` is `ＣON.txt`. It keeps its own name in Otterflo and on other computers. Two files whose names differ only in capital letters, such as `Plan.md` and `plan.md`, can't share a folder on Windows (or on most Macs): the second shows as `Plan (2).md` here, and keeps its own name in Otterflo. Nothing is overwritten.
@@ -130,7 +130,7 @@ A workspace folder also never syncs:
 
 ## Agents on this computer
 
-- **Agents**, in Settings › This computer: a switch for each agent, such as Claude Code, Codex and Cursor. On, Otterflo writes the agent's settings file in the drive or folder, read only, and the agent reaches Otterflo through the app with your account, with nothing to sign in to. The row says what to do once, such as "Start claude in ~/Code/acme and allow otterflo".
+- **Agents**, in Settings › This computer: a switch for each agent, such as Claude Code, Codex and Cursor. They're on by default in every workspace's drive or folder: Claude Code's always, and each other agent's once it's installed on this computer. Where you keep your own settings file for an agent, such as your own `.mcp.json`, its switch stays off until you turn it on; Otterflo then keeps yours in `.otterflo/your-files`. On, Otterflo writes the agent's settings file in the drive or folder, read only, and the agent reaches Otterflo through the app with your account, with nothing to sign in to. The row says what to do once, such as "Start claude in ~/Code/acme and allow otterflo". A switch you turn off stays off for that workspace.
 - **Run my tasks on this computer**, in Settings › This computer: tasks and chats you start yourself can run here, in your own Claude Code or Codex, on your own plan. Only you can send work here: routines and teammates' requests never come. Otterflo never sees your Claude login. It needs the workspace on this computer, and offers **Install** when an agent's adapter is missing. With no sandbox here, commands and edits outside the drive or folder ask you first; edits in it, or in the conversation's own copy of a repo, run on their own ([What agents do on their own](agent-rules.md#on-your-own-computer)). Your own Claude Code allow rules and hooks don't apply to these runs. Antigravity is on the Mac only.
 - Runs that Otterflo starts itself, such as routines and teammates' requests, use the workspace's model keys, never your Claude Code.
 

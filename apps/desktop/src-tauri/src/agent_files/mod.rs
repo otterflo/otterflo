@@ -30,7 +30,7 @@ pub mod pointers;
 pub mod skills;
 pub mod upgrade;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -206,6 +206,10 @@ pub struct Switches {
     /// one whose helper moved with the app.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub local_mcp_command: BTreeMap<String, Vec<String>>,
+    /// The agents a person turned off here: never turned on by default again
+    /// (`connect_by_default`), until a person turns one on. Kept when the place goes and comes back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub off: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -308,6 +312,19 @@ pub struct AgentFiles {
     /// One write of the roots' files at a time: a restore, a rebuild and a skill's copying again
     /// never interleave over one record.
     writing: tokio::sync::Mutex<()>,
+    /// One switch turned on at a time per root, so a default and a click never make two clients
+    /// for one file.
+    switching: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// One pass of `connect_by_default` at a time.
+    defaults: tokio::sync::Mutex<()>,
+    /// The agents each root's defaults pass has tried this run, by its id: one whose client
+    /// couldn't be made is tried again at the next start.
+    tried: Mutex<HashMap<String, HashSet<&'static str>>>,
+}
+
+/// A root's own turn at something, from `gates`.
+fn gate_of(gates: &Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    gates.lock().unwrap().entry(id.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
 }
 
 type DriveSignal = Arc<dyn Fn(&str) + Send + Sync>;
@@ -372,10 +389,18 @@ fn kind_of(path: &str) -> Kind {
     }
 }
 
-/// Every file a root has now: the API's, then each pointer file with a switch on and its client
-/// made, starting `helper` for the person, the workspace and the file's client agent.
+/// The files hidden in Finder at a root (changed 2026-12-18): AGENTS.md and CLAUDE.md, which agents
+/// open by name. The rest are dot-named already; a team folder's own AGENTS.md is the person's.
+pub const HIDDEN: &[&str] = &["AGENTS.md", "CLAUDE.md"];
+
+/// Every file a root has now: the API's, AGENTS.md and CLAUDE.md hidden, then each pointer file
+/// with a switch on and its client made, starting `helper` for the person, the workspace and the
+/// file's client agent.
 pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str, workspace_id: &str) -> Vec<Planned> {
-    let mut planned: Vec<Planned> = files.iter().map(|file| Planned { path: file.path.clone(), content: file.content.clone(), kind: kind_of(&file.path) }).collect();
+    let mut planned: Vec<Planned> = files
+        .iter()
+        .map(|file| Planned { path: file.path.clone(), content: file.content.clone(), kind: kind_of(&file.path), hidden: HIDDEN.contains(&file.path.as_str()) })
+        .collect();
     let mut files_on: Vec<&'static str> = Vec::new();
     for agent in switches.agents.keys() {
         if let Some(entry) = pointers::find(agent)
@@ -398,7 +423,7 @@ pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str
             slug: switches.slug.clone(),
         };
         if let Some(content) = pointers::content(file, &pointer) {
-            planned.push(Planned { path: file.to_string(), content, kind: Kind::Pointer });
+            planned.push(Planned { path: file.to_string(), content, kind: Kind::Pointer, hidden: false });
         }
     }
     planned
@@ -436,6 +461,9 @@ impl AgentFiles {
             writing: tokio::sync::Mutex::new(()),
             mcp_helper: Mutex::new(mcp_helper_path()),
             tokens: Mutex::new(HashMap::new()),
+            switching: Mutex::new(HashMap::new()),
+            defaults: tokio::sync::Mutex::new(()),
+            tried: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -458,6 +486,15 @@ impl AgentFiles {
     #[cfg(test)]
     pub fn set_local_mcp(&self, runner: Arc<dyn LocalMcp>) {
         *self.local_mcp.lock().unwrap() = runner;
+    }
+
+    /// Tests: the agents' CLIs "found" on this Mac, as if just looked for, so no test looks at
+    /// the computer it runs on.
+    #[cfg(test)]
+    pub fn set_found(&self, here: &[&str]) {
+        let mut found = self.found.lock().unwrap();
+        found.at = Some(Instant::now());
+        found.agents = pointers::AGENTS.iter().map(|entry| (entry.agent, (here.contains(&entry.agent), None))).collect();
     }
 
     pub fn set_notifier(&self, notifier: impl Fn() + Send + Sync + 'static) {
@@ -503,6 +540,13 @@ impl AgentFiles {
     /// The root of a workspace on this Mac, by its id.
     pub fn place_for(&self, user_id: &str, workspace_id: &str) -> Option<PlaceSpec> {
         self.places.lock().unwrap().values().filter_map(|place| place.spec.clone()).find(|spec| spec.user_id == user_id && spec.workspace_id == workspace_id)
+    }
+
+    /// Every root kept on this Mac now, by id.
+    pub fn place_specs(&self) -> Vec<PlaceSpec> {
+        let mut specs: Vec<PlaceSpec> = self.places.lock().unwrap().values().filter_map(|place| place.spec.clone()).collect();
+        specs.sort_by(|a, b| a.id.cmp(&b.id));
+        specs
     }
 
     /// A root starts being kept: its files are read now, and the account's event stream runs.
@@ -555,12 +599,17 @@ impl AgentFiles {
 
     /// A root stops being kept (the folder was turned off, the account signed out): every
     /// generated file goes, every switch turns off, and the app's clients for it are deleted,
-    /// which ends their connections.
+    /// which ends their connections. The switches a person turned off stay recorded: back on this
+    /// Mac, the workspace gets its defaults without them.
     pub fn forget(self: &Arc<Self>, id: &str) {
         let spec = self.places.lock().unwrap().remove(id).and_then(|place| place.spec);
+        self.tried.lock().unwrap().remove(id);
         let switches = {
             let mut file = self.switches.lock().unwrap();
             let taken = file.places.remove(id).unwrap_or_default();
+            if !taken.off.is_empty() {
+                file.places.insert(id.to_string(), Switches { off: taken.off.clone(), ..Switches::default() });
+            }
             if let Ok(bytes) = serde_json::to_vec_pretty(&*file) {
                 let _ = crate::files::write_private(&self.switches_file, &bytes);
             }
@@ -652,7 +701,7 @@ impl AgentFiles {
 
     /// The read and the write, one at a time per root.
     async fn rebuild(&self, id: &str) -> anyhow::Result<()> {
-        let gate = self.refreshing.lock().unwrap().entry(id.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone();
+        let gate = gate_of(&self.refreshing, id);
         let _turn = gate.lock().await;
         let Some(spec) = self.spec(id) else { return Ok(()) };
         let token = self.secrets.get(&spec.user_id).ok().flatten().ok_or_else(|| anyhow::anyhow!("signed out"))?;
@@ -1058,9 +1107,10 @@ impl AgentFiles {
         }
     }
 
-    /// Turns an agent's Connect on or off. On: the client for its pointer file (made once per
-    /// file and device), then the file, locked. Off: the file goes once no agent reading it is on,
-    /// then its client, which ends its connections.
+    /// Turns an agent's Connect on or off, as a person does on the Agents card. On: the client for
+    /// its pointer file (made once per file and device), then the file, locked. Off: the file goes
+    /// once no agent reading it is on, then its client, which ends its connections; the switch is
+    /// recorded as turned off, so it never comes on by default again (`connect_by_default`).
     pub async fn set_agent(self: &Arc<Self>, user_id: &str, workspace_id: &str, slug: &str, agent: &str, on: bool) -> Result<(), ApiError> {
         let entry = pointers::find(agent).ok_or_else(|| ApiError::Status { status: 400, code: "invalid".into(), message: format!("{agent} has no pointer file Otterflo writes.") })?;
         let spec = self.place_for(user_id, workspace_id).ok_or_else(|| ApiError::Status {
@@ -1069,65 +1119,160 @@ impl AgentFiles {
             message: "Turn this workspace on as a drive or a folder first.".into(),
         })?;
         let token = self.secrets.get(user_id).ok().flatten().ok_or(ApiError::Unauthorized)?;
-        let switches = self.switches_of(&spec.id);
         if on {
-            if !switches.clients.contains_key(entry.file) {
-                let made = self.client.create_client(&token, workspace_id, entry.client_agent, &self.device).await;
-                let made = match made {
-                    Ok(made) => made,
-                    Err(error) => {
-                        let _ = self.update_switches(&spec.id, |entry_switches| {
-                            entry_switches.failed.insert(agent.to_string(), format!("The connection couldn't be set up: {error}"));
-                        });
-                        self.changed();
-                        return Err(error);
-                    }
-                };
-                let _ = self.update_switches(&spec.id, |entry_switches| {
-                    entry_switches.clients.insert(entry.file.to_string(), ClientRef { client_id: made.client_id, callback_port: made.callback_port, state: made.state, last_used: None });
-                });
-            }
             let _ = self.update_switches(&spec.id, |entry_switches| {
-                entry_switches.slug = slug.to_string();
-                entry_switches.failed.remove(agent);
-                entry_switches.agents.entry(agent.to_string()).or_insert_with(now_rfc3339);
+                entry_switches.off.remove(agent);
             });
-        } else {
+            self.switch_on(&spec, &token, slug, entry, false).await?;
+            self.written_on(&spec, &[entry.agent]).await;
+            return Ok(());
+        }
+        let (switches, still_read) = {
+            let gate = gate_of(&self.switching, &spec.id);
+            let _turn = gate.lock().await;
+            let switches = self.switches_of(&spec.id);
             let still_read = pointers::readers(entry.file).any(|reader| reader.agent != agent && switches.agents.contains_key(reader.agent));
             let _ = self.update_switches(&spec.id, |entry_switches| {
                 entry_switches.agents.remove(agent);
                 entry_switches.failed.remove(agent);
+                entry_switches.off.insert(agent.to_string());
                 if !still_read {
                     entry_switches.clients.remove(entry.file);
                 }
             });
-            // The file goes first, so the agent's saved sign-in stops at once.
-            if let Err(error) = self.write(&spec.id, &spec).await {
-                tracing::warn!("agent files of {}: {error}", spec.id);
-            }
-            if !still_read
-                && let Some(client_ref) = switches.clients.get(entry.file)
-            {
-                self.tokens.lock().unwrap().remove(&client_ref.client_id);
-                self.client.delete_client(&token, workspace_id, &client_ref.client_id).await?;
-            }
-            if agent == "claude-code" {
-                self.sync_local_mcp(&spec.id).await;
-            }
-            self.changed();
-            return Ok(());
+            (switches, still_read)
+        };
+        // The file goes first, so the agent's saved sign-in stops at once.
+        if let Err(error) = self.write(&spec.id, &spec).await {
+            tracing::warn!("agent files of {}: {error}", spec.id);
+        }
+        if !still_read
+            && let Some(client_ref) = switches.clients.get(entry.file)
+        {
+            self.tokens.lock().unwrap().remove(&client_ref.client_id);
+            self.client.delete_client(&token, workspace_id, &client_ref.client_id).await?;
         }
         if agent == "claude-code" {
             self.sync_local_mcp(&spec.id).await;
         }
-        let result = self.refresh(&spec.id, true).await;
-        if let Err(error) = result {
+        self.changed();
+        Ok(())
+    }
+
+    /// One switch on: the client for its pointer file, made once per file and device, then the
+    /// switch. A client that can't be made leaves the switch off, with why on the card (`failed`).
+    /// The file is written by `written_on`. `by_default`: not when a person turned it off
+    /// meanwhile (false then).
+    async fn switch_on(&self, spec: &PlaceSpec, token: &str, slug: &str, entry: &pointers::AgentFile, by_default: bool) -> Result<bool, ApiError> {
+        let gate = gate_of(&self.switching, &spec.id);
+        let _turn = gate.lock().await;
+        let switches = self.switches_of(&spec.id);
+        if by_default && (switches.off.contains(entry.agent) || switches.agents.contains_key(entry.agent)) {
+            return Ok(false);
+        }
+        if !switches.clients.contains_key(entry.file) {
+            let made = match self.client.create_client(token, &spec.workspace_id, entry.client_agent, &self.device).await {
+                Ok(made) => made,
+                Err(error) => {
+                    let _ = self.update_switches(&spec.id, |entry_switches| {
+                        entry_switches.failed.insert(entry.agent.to_string(), format!("The connection couldn't be set up: {error}"));
+                    });
+                    self.changed();
+                    return Err(error);
+                }
+            };
             let _ = self.update_switches(&spec.id, |entry_switches| {
-                entry_switches.failed.insert(agent.to_string(), format!("The file couldn't be written: {error}"));
+                entry_switches.clients.insert(entry.file.to_string(), ClientRef { client_id: made.client_id, callback_port: made.callback_port, state: made.state, last_used: None });
+            });
+        }
+        let _ = self.update_switches(&spec.id, |entry_switches| {
+            entry_switches.slug = slug.to_string();
+            entry_switches.failed.remove(entry.agent);
+            entry_switches.agents.entry(entry.agent.to_string()).or_insert_with(now_rfc3339);
+        });
+        Ok(true)
+    }
+
+    /// After switches came on: Claude Code's entries in a drive's clones, then the root's files,
+    /// read and written now. A file that couldn't be written says so on the card.
+    async fn written_on(self: &Arc<Self>, spec: &PlaceSpec, agents: &[&str]) {
+        if agents.contains(&"claude-code") {
+            self.sync_local_mcp(&spec.id).await;
+        }
+        if let Err(error) = self.refresh(&spec.id, true).await {
+            let _ = self.update_switches(&spec.id, |entry_switches| {
+                for agent in agents {
+                    entry_switches.failed.insert(agent.to_string(), format!("The file couldn't be written: {error}"));
+                }
             });
         }
         self.changed();
-        Ok(())
+    }
+
+    /// Every agent's Connect on by default (contracts/agents-anywhere.md, "Connect, per agent",
+    /// changed 2026-12-18), in each root on this Mac, with the steps a click takes: Claude Code's
+    /// always, so `.mcp.json` is always written, and each other agent's once its CLI is found here.
+    /// Never a switch a person turned off there, nor one whose pointer file's path holds a file of
+    /// the person's own: that is moved aside only by their click. Each root and agent is tried once a run: one whose
+    /// client couldn't be made shows `failed`, never holds up the others, and is tried again at the
+    /// next start. `slugs`: each root's workspace slug, by its id; a root without one (an account
+    /// the app doesn't know) waits. True when a switch came on.
+    pub async fn connect_by_default(self: &Arc<Self>, slugs: &HashMap<String, String>) -> bool {
+        let _turn = self.defaults.lock().await;
+        let specs: Vec<PlaceSpec> = {
+            let places = self.places.lock().unwrap();
+            let mut specs: Vec<PlaceSpec> = places.values().filter(|place| !place.gone).filter_map(|place| place.spec.clone()).collect();
+            specs.sort_by(|a, b| a.id.cmp(&b.id));
+            specs
+        };
+        if specs.is_empty() {
+            return false;
+        }
+        let found = self.found().await;
+        let mut any = false;
+        for spec in specs {
+            let Some(slug) = slugs.get(&spec.id) else { continue };
+            // Signed out: its places get their switches once it signs in again.
+            let Some(token) = self.secrets.get(&spec.user_id).ok().flatten() else { continue };
+            let switches = self.switches_of(&spec.id);
+            // A file of the person's own where a pointer file goes: that agent stays off here, as
+            // it was, until they turn it on (which moves theirs aside). Looked at again each pass.
+            let root = spec.root.clone();
+            let files: Vec<&'static str> = pointers::AGENTS.iter().map(|entry| entry.file).collect();
+            let theirs = tokio::task::spawn_blocking(move || generated::persons_own(&root, &files)).await.unwrap_or_default();
+            let wanted: Vec<&'static pointers::AgentFile> = {
+                let mut tried = self.tried.lock().unwrap();
+                let tried = tried.entry(spec.id.clone()).or_default();
+                pointers::AGENTS
+                    .iter()
+                    .filter(|entry| entry.agent == "claude-code" || found.get(entry.agent).is_some_and(|(here, _)| *here))
+                    .filter(|entry| !switches.agents.contains_key(entry.agent) && !switches.off.contains(entry.agent))
+                    .filter(|entry| !theirs.contains(&entry.file))
+                    .filter(|entry| tried.insert(entry.agent))
+                    .collect()
+            };
+            let mut on: Vec<&str> = Vec::new();
+            for entry in wanted {
+                match self.switch_on(&spec, &token, slug, entry, true).await {
+                    Ok(true) => on.push(entry.agent),
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!("{}'s switch for {}: {error}", entry.name, spec.id);
+                        // A session that ended: tried again once the account signs in again.
+                        if matches!(error, ApiError::Unauthorized)
+                            && let Some(tried) = self.tried.lock().unwrap().get_mut(&spec.id)
+                        {
+                            tried.remove(entry.agent);
+                        }
+                    }
+                }
+            }
+            if !on.is_empty() {
+                self.written_on(&spec, &on).await;
+                any = true;
+            }
+        }
+        any
     }
 
     /// Whether Claude Code's switch is on, and since when: the drives' `claudeCode` field.
@@ -1167,10 +1312,10 @@ impl AgentFiles {
     }
 
     /// The root's files, without the pointer files (the clones get Claude Code's entry instead),
-    /// at the drive's clones' folder.
+    /// at the drive's clones' folder, none of them hidden.
     async fn write_clone_root(&self, id: &str, planned: &[Planned]) {
         let Some(root) = self.clone_roots.lock().unwrap().get(id).cloned() else { return };
-        let planned: Vec<Planned> = planned.iter().filter(|file| file.kind != Kind::Pointer).cloned().collect();
+        let planned: Vec<Planned> = planned.iter().filter(|file| file.kind != Kind::Pointer).map(|file| Planned { hidden: false, ..file.clone() }).collect();
         if planned.is_empty() {
             return;
         }
@@ -1449,6 +1594,7 @@ mod tests {
             failed: BTreeMap::new(),
             local_mcp: [("/Users/alex/Otterflo/.repos/Acme/Development/web".to_string(), "otterflo".to_string())].into(),
             local_mcp_command: [("/Users/alex/Otterflo/.repos/Acme/Development/web".to_string(), vec![HELPER.to_string(), "--user".into(), "u1".into()])].into(),
+            off: ["codex".to_string()].into(),
         };
         let file = SwitchFile { places: [("u1.w1".to_string(), switches.clone())].into() };
         let back: SwitchFile = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -1458,6 +1604,8 @@ mod tests {
         assert!(old.local_mcp.is_empty());
         assert!(old.local_mcp_command.is_empty());
         assert_eq!(old.clients[".mcp.json"].last_used, None);
+        // Nothing recorded as turned off before 2026-12-18: every switch comes on by default.
+        assert!(old.off.is_empty());
     }
 
     /// A drive's place with the API's files read, and Claude Code's switch as given.
@@ -1824,5 +1972,374 @@ mod tests {
         std::fs::create_dir_all(&web).unwrap();
         files.set_clone_folders("u1.w1", vec![web]).await;
         assert!(recorded.calls.lock().unwrap().is_empty());
+    }
+
+    // --- on by default (contracts/agents-anywhere.md, "Connect, per agent", changed 2026-12-18) ---
+
+    /// A stand-in for the API's agent-files routes on localhost: two files for any workspace, a
+    /// client `<workspace>-<agent>` for each `POST …/agent-clients` (`503` for the workspaces in
+    /// `down`), `204` for a `DELETE`, no repo folders (`503`). It keeps the client calls, as
+    /// "POST w1 claude-code" and "DELETE w1 w1-codex".
+    #[derive(Default)]
+    struct StandIn {
+        calls: Mutex<Vec<String>>,
+        down: Mutex<HashSet<String>>,
+    }
+
+    impl StandIn {
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        fn answer(&self, method: &str, path: &str, body: &str) -> (u16, String) {
+            let path = path.split('?').next().unwrap_or_default();
+            let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+            match (method, parts.as_slice()) {
+                ("GET", ["v1", "workspaces", ws, "agent-files"]) => {
+                    let files = serde_json::json!({
+                        "generation": 1,
+                        "files": [
+                            { "path": "AGENTS.md", "content": format!("{}\n# {ws}\n", generated::MARKER) },
+                            { "path": "CLAUDE.md", "content": format!("{}\n@AGENTS.md\n", generated::MARKER) },
+                        ],
+                    });
+                    (200, files.to_string())
+                }
+                ("POST", ["v1", "workspaces", ws, "agent-clients"]) => {
+                    let asked: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let agent = asked["agent"].as_str().unwrap_or_default().to_string();
+                    self.calls.lock().unwrap().push(format!("POST {ws} {agent}"));
+                    if self.down.lock().unwrap().contains(*ws) {
+                        return (503, r#"{"error":{"code":"unavailable","message":"Otterflo is down for a moment."}}"#.into());
+                    }
+                    (201, serde_json::json!({ "clientId": format!("{ws}-{agent}"), "agent": agent, "device": asked["device"], "callbackPort": null, "state": "waiting" }).to_string())
+                }
+                ("DELETE", ["v1", "workspaces", ws, "agent-clients", id]) => {
+                    self.calls.lock().unwrap().push(format!("DELETE {ws} {id}"));
+                    (204, String::new())
+                }
+                _ => (503, r#"{"error":{"code":"unavailable","message":"Not here."}}"#.into()),
+            }
+        }
+    }
+
+    async fn stand_in() -> (url::Url, Arc<StandIn>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = url::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let api = Arc::new(StandIn::default());
+        let serving = api.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let api = serving.clone();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let (head, body) = loop {
+                        let Ok(n) = socket.read(&mut buf).await else { return };
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&request).to_string();
+                        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                            let length = head
+                                .lines()
+                                .find_map(|line| line.to_lowercase().strip_prefix("content-length:").map(|value| value.trim().parse::<usize>().unwrap_or(0)))
+                                .unwrap_or(0);
+                            if body.len() >= length {
+                                break (head.to_string(), body.to_string());
+                            }
+                        }
+                    };
+                    let mut first = head.lines().next().unwrap_or_default().split(' ');
+                    let (method, path) = (first.next().unwrap_or_default(), first.next().unwrap_or_default());
+                    let (status, answer) = api.answer(method, path, &body);
+                    let _ = socket
+                        .write_all(format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len()).as_bytes())
+                        .await;
+                });
+            }
+        });
+        (url, api)
+    }
+
+    /// The app on a Mac, its data in `<dir>/data`, against the stand-in: Alex (u1) and Sam (u2)
+    /// signed in, the CLIs in `found` found, the clones' Claude Code entries recorded. Made again
+    /// on the same folder, it is the app's next start.
+    fn mac(dir: &Path, api: &url::Url, found: &[&str]) -> (Arc<AgentFiles>, Arc<local_mcp::Recorded>) {
+        let secrets = Arc::new(crate::accounts::keychain::MemoryStore::default());
+        secrets.set("u1", "Alex Morgan", "session-1").unwrap();
+        secrets.set("u2", "Sam Taylor", "session-2").unwrap();
+        let files = AgentFiles::new(api, "test", "Alex’s Mac", dir, &dir.join("data"), secrets).unwrap();
+        files.set_mcp_helper(PathBuf::from(HELPER));
+        files.set_found(found);
+        let recorded = Arc::new(local_mcp::Recorded::default());
+        files.set_local_mcp(recorded.clone());
+        (files, recorded)
+    }
+
+    /// A workspace's folder (`~/Otterflo <workspace>`) or drive (its staging folder) kept by the app.
+    fn add_place(files: &AgentFiles, dir: &Path, user_id: &str, workspace_id: &str, target: Target) -> PathBuf {
+        let id = format!("{user_id}.{workspace_id}");
+        let root = match target {
+            Target::Folder => dir.join(format!("Otterflo {workspace_id}")),
+            Target::Drive => dir.join(format!("Drives/{id}/generated")),
+        };
+        std::fs::create_dir_all(&root).unwrap();
+        let spec = PlaceSpec { id: id.clone(), user_id: user_id.into(), workspace_id: workspace_id.into(), root: root.clone(), target, source: None };
+        files.places.lock().unwrap().insert(id, Place { spec: Some(spec), ..Place::default() });
+        root
+    }
+
+    fn slugs(ids: &[&str]) -> HashMap<String, String> {
+        ids.iter().map(|id| (id.to_string(), format!("acme-{}", id.rsplit('.').next().unwrap()))).collect()
+    }
+
+    async fn row(files: &AgentFiles, user_id: &str, workspace_id: &str, agent: &str) -> AgentRow {
+        files.agents(user_id, workspace_id).await.agents.into_iter().find(|row| row.id == agent).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_new_mac_gets_claude_codes_file_in_its_first_workspace_with_no_click() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api_url, api) = stand_in().await;
+        // No agent's CLI found on this Mac, nothing ever turned on.
+        let (files, _) = mac(dir.path(), &api_url, &[]);
+        let root = add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+
+        assert!(files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls(), ["POST w1 claude-code"]);
+        let pointer = std::fs::read_to_string(root.join(".mcp.json")).unwrap();
+        assert!(pointer.contains(HELPER) && pointer.contains("\"w1\"") && pointer.contains("\"claude-code\""), "{pointer}");
+        assert!(lock::is_locked(&root.join(".mcp.json")));
+        assert!(root.join("AGENTS.md").is_file());
+        let claude = row(&files, "u1", "w1", "claude-code").await;
+        assert_eq!((claude.on, claude.state), (true, "waiting"));
+        // An agent not found here stays off, and the next pass asks for nothing more.
+        assert!(!row(&files, "u1", "w1", "codex").await.on);
+        assert!(!files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn agents_found_here_come_on_and_one_found_later_at_the_next_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api_url, api) = stand_in().await;
+        let (files, _) = mac(dir.path(), &api_url, &["codex", "github-copilot"]);
+        let root = add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+
+        assert!(files.connect_by_default(&slugs(&["u1.w1"])).await);
+        // VS Code reads Claude Code's .mcp.json: one client for the file.
+        assert_eq!(api.calls(), ["POST w1 claude-code", "POST w1 codex"]);
+        assert_eq!(files.switches_of("u1.w1").agents.keys().cloned().collect::<Vec<_>>(), ["claude-code", "codex", "github-copilot"]);
+        assert!(root.join(".codex/config.toml").is_file());
+        assert!(!root.join(".cursor").exists());
+
+        // Cursor installed since: the next look turns it on, and only it.
+        files.set_found(&["codex", "github-copilot", "cursor"]);
+        assert!(files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls().last().unwrap(), "POST w1 cursor");
+        assert_eq!(api.calls().len(), 3);
+        assert!(lock::is_locked(&root.join(".cursor/mcp.json")));
+    }
+
+    #[tokio::test]
+    async fn a_switch_a_person_turns_off_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api_url, api) = stand_in().await;
+        let (files, _) = mac(dir.path(), &api_url, &["codex"]);
+        let root = add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        files.connect_by_default(&slugs(&["u1.w1"])).await;
+        assert!(root.join(".codex/config.toml").is_file());
+
+        files.set_agent("u1", "w1", "acme-w1", "codex", false).await.unwrap();
+        files.set_agent("u1", "w1", "acme-w1", "claude-code", false).await.unwrap();
+        assert!(!root.join(".codex").exists());
+        assert!(!root.join(".mcp.json").exists());
+        assert_eq!(api.calls()[2..], ["DELETE w1 w1-codex", "DELETE w1 w1-claude-code"]);
+        assert_eq!(files.switches_of("u1.w1").off.iter().cloned().collect::<Vec<_>>(), ["claude-code", "codex"]);
+        assert!(!files.connect_by_default(&slugs(&["u1.w1"])).await, "not in this run");
+
+        // The next start: still off.
+        let (files, _) = mac(dir.path(), &api_url, &["codex"]);
+        add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        assert!(!files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert!(!root.join(".mcp.json").exists());
+
+        // The folder turned off and on again: still off.
+        files.forget("u1.w1");
+        add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        assert!(!files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls().len(), 4, "no client asked for since");
+
+        // On again by hand: no longer recorded as off.
+        files.set_agent("u1", "w1", "acme-w1", "claude-code", true).await.unwrap();
+        assert!(root.join(".mcp.json").is_file());
+        assert_eq!(files.switches_of("u1.w1").off.iter().cloned().collect::<Vec<_>>(), ["codex"]);
+    }
+
+    #[tokio::test]
+    async fn the_first_start_after_the_update_turns_the_defaults_on_in_every_place_already_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api_url, api) = stand_in().await;
+        // As 0.26.0 left it: Claude Code on in the first workspace's folder only (the upgraded
+        // key connection), nothing in the second, nor in Sam's drive.
+        let (before, _) = mac(dir.path(), &api_url, &[]);
+        before
+            .update_switches("u1.w1", |switches| {
+                switches.slug = "acme-w1".into();
+                switches.agents.insert("claude-code".into(), "2026-12-14T10:00:00Z".into());
+                switches.clients.insert(".mcp.json".into(), client("c1"));
+                switches.notice = Some(upgrade::UPGRADED.into());
+            })
+            .unwrap();
+
+        let (files, recorded) = mac(dir.path(), &api_url, &[]);
+        add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        let second = add_place(&files, dir.path(), "u1", "w2", Target::Folder);
+        let drive = add_place(&files, dir.path(), "u2", "w3", Target::Drive);
+        let web = dir.path().join("Otterflo/.repos/w3/Development/web");
+        std::fs::create_dir_all(&web).unwrap();
+        files.set_clone_folders("u2.w3", vec![web.clone()]).await;
+        assert!(recorded.calls.lock().unwrap().is_empty(), "no entry while the switch is off");
+
+        assert!(files.connect_by_default(&slugs(&["u1.w1", "u1.w2", "u2.w3"])).await);
+        assert_eq!(api.calls(), ["POST w2 claude-code", "POST w3 claude-code"], "the first workspace keeps its client");
+        assert!(second.join(".mcp.json").is_file());
+        assert!(drive.join(".mcp.json").is_file());
+        // The drive's clone gets Claude Code's entry, as a click gives it.
+        assert_eq!(recorded.calls.lock().unwrap().clone(), [format!("add {} otterflo {HELPER} --user u2 --workspace w3 --agent claude-code", web.display())]);
+        assert!(files.claude_code_since("u2.w3").is_some());
+        assert_eq!(files.switches_of("u1.w1").clients[".mcp.json"].client_id, "c1");
+
+        // The start after: nothing more to do.
+        let (files, _) = mac(dir.path(), &api_url, &[]);
+        for (user_id, workspace_id, target) in [("u1", "w1", Target::Folder), ("u1", "w2", Target::Folder), ("u2", "w3", Target::Drive)] {
+            add_place(&files, dir.path(), user_id, workspace_id, target);
+        }
+        assert!(!files.connect_by_default(&slugs(&["u1.w1", "u1.w2", "u2.w3"])).await);
+        assert_eq!(api.calls().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_cant_be_made_leaves_that_switch_failed_and_the_rest_go_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api_url, api) = stand_in().await;
+        api.down.lock().unwrap().insert("w2".into());
+        let (files, _) = mac(dir.path(), &api_url, &[]);
+        let roots: Vec<PathBuf> = ["w1", "w2", "w3"].iter().map(|ws| add_place(&files, dir.path(), "u1", ws, Target::Folder)).collect();
+        let all = slugs(&["u1.w1", "u1.w2", "u1.w3"]);
+
+        assert!(files.connect_by_default(&all).await);
+        assert!(roots[0].join(".mcp.json").is_file());
+        assert!(!roots[1].join(".mcp.json").exists());
+        assert!(roots[2].join(".mcp.json").is_file());
+        let failed = row(&files, "u1", "w2", "claude-code").await;
+        assert_eq!((failed.on, failed.state), (false, "failed"));
+        assert!(failed.message.unwrap().starts_with("The connection couldn't be set up: Otterflo is down for a moment."));
+        // Not again in this run.
+        assert!(!files.connect_by_default(&all).await);
+        assert_eq!(api.calls().len(), 3);
+
+        // The next start, with the API back: tried again, and only it.
+        api.down.lock().unwrap().clear();
+        let (files, _) = mac(dir.path(), &api_url, &[]);
+        for ws in ["w1", "w2", "w3"] {
+            add_place(&files, dir.path(), "u1", ws, Target::Folder);
+        }
+        assert!(files.connect_by_default(&all).await);
+        assert_eq!(api.calls()[3..], ["POST w2 claude-code"]);
+        assert!(roots[1].join(".mcp.json").is_file());
+        let back = row(&files, "u1", "w2", "claude-code").await;
+        assert_eq!((back.on, back.state, back.message), (true, "waiting", None));
+    }
+
+    #[tokio::test]
+    async fn a_persons_own_pointer_file_keeps_that_switch_off_until_they_turn_it_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api_url, api) = stand_in().await;
+        let (files, _) = mac(dir.path(), &api_url, &["codex", "github-copilot"]);
+        let root = add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        let mine = r#"{"mcpServers":{"notes":{"type":"http","url":"https://mcp.acme.example/mcp"}}}"#;
+        std::fs::write(root.join(".mcp.json"), mine).unwrap();
+
+        // Their .mcp.json stays where it is, as it is: Claude Code and VS Code, which read it, stay
+        // off, and nothing says they were turned off. Codex, with no file of theirs, comes on.
+        assert!(files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls(), ["POST w1 codex"]);
+        assert_eq!(std::fs::read_to_string(root.join(".mcp.json")).unwrap(), mine);
+        assert!(!lock::is_locked(&root.join(".mcp.json")));
+        assert!(!root.join(".otterflo/your-files").exists());
+        let switches = files.switches_of("u1.w1");
+        assert!(switches.off.is_empty());
+        assert!(!switches.agents.contains_key("claude-code") && !switches.agents.contains_key("github-copilot"));
+        let claude = row(&files, "u1", "w1", "claude-code").await;
+        assert_eq!((claude.on, claude.state, claude.message), (false, "off", None));
+        assert!(files.agents("u1", "w1").await.moved.is_empty());
+        // Not on a later pass either.
+        files.tried.lock().unwrap().clear();
+        assert!(!files.connect_by_default(&slugs(&["u1.w1"])).await);
+        assert_eq!(api.calls().len(), 1);
+
+        // They turn Claude Code on: theirs is moved aside, as a click does today.
+        files.set_agent("u1", "w1", "acme-w1", "claude-code", true).await.unwrap();
+        assert!(std::fs::read_to_string(root.join(".mcp.json")).unwrap().contains(HELPER));
+        assert_eq!(std::fs::read_to_string(root.join(".otterflo/your-files/.mcp.json")).unwrap(), mine);
+        let view = files.agents("u1", "w1").await;
+        let moved = view.moved.iter().find(|moved| moved.path == ".mcp.json").unwrap();
+        assert!(moved.message.contains("Your .mcp.json is kept in .otterflo/your-files"), "{}", moved.message);
+    }
+
+    #[tokio::test]
+    async fn waits_for_an_account_it_has_no_slug_or_session_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api_url, api) = stand_in().await;
+        let (files, _) = mac(dir.path(), &api_url, &[]);
+        add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        add_place(&files, dir.path(), "u3", "w9", Target::Drive);
+        // No slug for w1 yet; u3 has no session on this Mac.
+        assert!(!files.connect_by_default(&slugs(&["u3.w9"])).await);
+        assert!(api.calls().is_empty());
+        assert!(files.connect_by_default(&slugs(&["u1.w1", "u3.w9"])).await);
+        assert_eq!(api.calls(), ["POST w1 claude-code"]);
+    }
+
+    #[tokio::test]
+    async fn the_roots_agents_and_claude_files_are_hidden_but_not_the_clones_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let on_a_mac = cfg!(target_os = "macos");
+        let (api_url, _) = stand_in().await;
+        let (files, _) = mac(dir.path(), &api_url, &[]);
+        let root = add_place(&files, dir.path(), "u1", "w1", Target::Folder);
+        files.connect_by_default(&slugs(&["u1.w1"])).await;
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            assert_eq!(lock::is_hidden(&root.join(name)), on_a_mac, "{name}");
+            assert!(lock::is_locked(&root.join(name)), "{name}");
+        }
+        assert!(!lock::is_hidden(&root.join(".mcp.json")), "dot-named already");
+
+        // Shown by someone: the next check hides it again.
+        lock::set_hidden(&root.join("CLAUDE.md"), false).unwrap();
+        files.check("u1.w1").await;
+        assert_eq!(lock::is_hidden(&root.join("CLAUDE.md")), on_a_mac);
+
+        // The folder turned off: the files go.
+        files.forget("u1.w1");
+        assert!(!root.join("AGENTS.md").exists() && !root.join("CLAUDE.md").exists());
+
+        // A drive: its root's are hidden (the record tells its extension), its clones' copies aren't.
+        let dir = tempfile::tempdir().unwrap();
+        let (files, _) = drive_files(dir.path(), true);
+        let spec = files.spec("u1.w1").unwrap();
+        files.write("u1.w1", &spec).await.unwrap();
+        assert_eq!(generated::Record::load(&spec.root).files["AGENTS.md"].hidden, on_a_mac);
+        assert!(!generated::Record::load(&spec.root).files[".otterflo/MAP.md"].hidden);
+        let clones = dir.path().join("Otterflo/.repos/Acme");
+        std::fs::create_dir_all(&clones).unwrap();
+        files.set_clone_root("u1.w1", Some(clones.clone())).await;
+        assert!(lock::is_locked(&clones.join("AGENTS.md")));
+        assert!(!lock::is_hidden(&clones.join("AGENTS.md")));
+        assert!(!lock::is_hidden(&clones.join("CLAUDE.md")));
     }
 }
