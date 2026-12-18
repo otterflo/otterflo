@@ -110,6 +110,8 @@ impl RollingFile {
         let mut open = self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let full = open.as_ref().is_some_and(|(_, size)| *size > 0 && size + line.len() as u64 > self.max_bytes);
         if full {
+            // Closed first, so the move works wherever an open file can't be renamed.
+            *open = None;
             *open = Some(self.rotate()?);
         } else if open.is_none() {
             *open = Some(self.open_current()?);
