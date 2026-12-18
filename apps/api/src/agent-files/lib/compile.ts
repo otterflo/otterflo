@@ -199,7 +199,7 @@ const mapBody = (map: string) => map.replace(/^# Workspace map\n+/, '').trim();
 /**
  * The instruction layers as AGENTS.md carries them, in order, each within its budget: the
  * workspace's, the teams', the person's own. Empty layers are left out. The built-in agent's
- * `guide` is these same sections (compileGuide).
+ * `guide` has these same sections, after Your access (compileGuide).
  */
 export function instructionSections(instructions: InstructionSet): string[] {
   const { workspace, teams, personal } = instructions;
@@ -212,15 +212,22 @@ export function instructionSections(instructions: InstructionSet): string[] {
 }
 
 /**
- * The built-in agent's `guide` (contracts/builtin-agent.md, "Run file"): the instruction sections
- * of the run's AGENTS.md, by the same code, without the folder note and Your access, which
- * describe a sandbox the built-in agent doesn't have, then memory's own section (memorySection:
- * "What Otterflo remembers", contracts/memory.md, "The built-in agent"), then the other modules'
- * (skills' "Skills", contracts/skills.md, "The list"). Null when every one is empty.
+ * The built-in agent's `guide` (contracts/builtin-agent.md, "Run file"): "Your access" (`access`,
+ * renderYourAccess's body), as its run's AGENTS.md has it, since it works in a sandbox as a coding
+ * agent does and its shell, edits and pushes follow the rules listed there; then the instruction
+ * sections, by the same code; then memory's own section (memorySection: "What Otterflo
+ * remembers", contracts/memory.md, "The built-in agent"), then the other modules' (skills'
+ * "Skills", contracts/skills.md, "The list"). Never the header, the folder note or the map: its
+ * prompt says those its own way. Null when every one is empty.
  */
-export function compileGuide(instructions: InstructionSet, memories?: LoadedMemories | null, extra: GuideSections = {}): string | null {
+export function compileGuide(instructions: InstructionSet, memories?: LoadedMemories | null, extra: GuideSections = {}, access?: string | null): string | null {
   const memory = memorySection(memories, BUDGETS.memories);
-  const sections = [...instructionSections(instructions), ...(memory ? [memory.trim()] : []), ...extraSections(extra)];
+  const sections = [
+    ...(access?.trim() ? [section('Your access', cut(access, BUDGETS.access, '… (more with workspace_map, list_sources and list_plugins)'))] : []),
+    ...instructionSections(instructions),
+    ...(memory ? [memory.trim()] : []),
+    ...extraSections(extra),
+  ];
   return sections.length ? `${sections.join('\n\n')}\n` : null;
 }
 

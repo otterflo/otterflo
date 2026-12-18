@@ -10,9 +10,10 @@ export interface RunContextExtras {
   /** The generated AGENTS.md and CLAUDE.md for the run's person and reach (contracts/agents-anywhere.md, "In a run"), or null. */
   agentFiles: { files: Array<{ path: string; content: string }>; generation: number } | null;
   /**
-   * The built-in agent's guide: the instruction sections of the same AGENTS.md (the workspace's,
-   * the run's teams', its person's own), as Markdown, or null when there are none
-   * (contracts/builtin-agent.md, "Run file"). The runner puts it in the built-in agent's run file.
+   * The built-in agent's guide: "Your access" and the instruction sections of the same AGENTS.md
+   * (the workspace's, the run's teams', its person's own), then its memories and skills, as
+   * Markdown, or null when there are none (contracts/builtin-agent.md, "Run file"). The runner puts
+   * it in the built-in agent's run file.
    */
   guide: string | null;
   /**
