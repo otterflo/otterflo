@@ -122,6 +122,23 @@ describe('compileGuide', () => {
     for (const left of ['How this folder works', 'Your access', 'workspace map', MARKER]) expect(guide).not.toContain(left);
   });
 
+  it("starts with Your access, as the run's AGENTS.md has it: the built-in agent works in a sandbox, with rules for its shell, edits and pushes", () => {
+    const access = 'Alex Morgan · member of Acme · in General only.\n\n- Rules: shell commands ask first, editing code asks first, pushing to GitHub asks first';
+    const guide = compileGuide(layers, null, {}, access)!;
+    expect(headings(guide)).toEqual(['## Your access', '## Instructions for every agent', "## Your teams' instructions", '### General', '### Marketing', '## Your own instructions']);
+    expect(guide).toBe(`## Your access\n\n${access}\n\n${instructionSections(layers).join('\n\n')}\n`);
+    // The very text of its AGENTS.md, without the header, the folder note or the map.
+    const agents = fileOf(compileAgentFiles(input({ for: { kind: 'run', personName: 'Alex Morgan', agentName: 'Otterflo', run: 'chat', folder: null }, access, instructions: layers })), 'AGENTS.md');
+    expect(agents).toContain(guide.trim());
+    for (const left of ['How this folder works', 'workspace map', MARKER]) expect(guide).not.toContain(left);
+    // Alone when nobody wrote anything; within AGENTS.md's budget for it.
+    expect(compileGuide(NO_INSTRUCTIONS, null, {}, access)).toBe(`## Your access\n\n${access}\n`);
+    expect(compileGuide(NO_INSTRUCTIONS, null, {}, ' \n')).toBeNull();
+    const cutGuide = compileGuide(NO_INSTRUCTIONS, null, {}, long(80, 'a'))!;
+    expect(cutGuide.length).toBeLessThanOrEqual(BUDGETS.access + '## Your access\n\n'.length + 1);
+    expect(cutGuide).toContain('… (more with workspace_map, list_sources and list_plugins)');
+  });
+
   it('carries each layer alone, and is null when every layer is empty', () => {
     expect(compileGuide({ ...NO_INSTRUCTIONS, workspace: 'Cite sources.' })).toBe('## Instructions for every agent\n\nCite sources.\n');
     expect(compileGuide({ ...NO_INSTRUCTIONS, teams: [layers.teams[1]!] })).toBe("## Your teams' instructions\n\n### Marketing\n\nWrite for people, not search engines.\n");

@@ -111,6 +111,10 @@ describe('GitHub: the path that exists works every time (e2e)', () => {
     const agentsMd = (ctx.agentFiles?.files ?? []).find((file: Json) => file.path === 'AGENTS.md')?.content ?? '';
     expect(agentsMd).toContain('Pushes go through Otterflo (git_push');
     expect(agentsMd).toContain('shell commands');
+    // The built-in agent reads no AGENTS.md: its guide carries the same section, first.
+    expect(ctx.guide).toMatch(/^## Your access\n/);
+    expect(ctx.guide).toContain('Pushes go through Otterflo (git_push');
+    expect(ctx.guide).toContain('shell commands');
     // Nothing to say: it got every repo.
     expect(await notices(runId)).toEqual([]);
     await finish(runId);
