@@ -297,7 +297,7 @@ pub async fn save_moved(
     let mut report = MovedReport::default();
     for checkout in &checkouts {
         let dir = dir_of(workdir, checkout);
-        let args = finish_args(checkout, dir.clone(), &message, &generated);
+        let args = finish_args(checkout, dir.clone(), &message, &generated, None);
         let options = || ExecOptions {
             cwd: Some("/".into()),
             timeout: Some(PUSH_TIMEOUT),
@@ -496,9 +496,10 @@ fi
 /// settings file, and pushes the branch through the proxy when it is ahead of what GitHub has.
 /// Files the runner wrote (`$5`) never go into the commit. With the branch not made before the
 /// run (`$6` 0), it ends saying "branch has work" when the branch is there with commits off the
-/// base: the run made it.
+/// base: the run made it. With a reason (`$7`), a branch ahead of GitHub isn't pushed, and the
+/// push fails with it: a stopped run's under Ask (`STOPPED_BEFORE_ANSWER`).
 pub const FINISH: &str = r#"set -u
-dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"
+dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"; refuse="${7:-}"
 cd "$dir" 2>/dev/null || exit 0
 [ -e .git ] || exit 0
 for name in $generated; do
@@ -529,7 +530,9 @@ else
   ahead=$(git rev-list --count "refs/remotes/origin/$base..HEAD" 2>/dev/null || echo 0)
 fi
 if [ "$ahead" -gt 0 ]; then
-  if out=$(git push -q origin "HEAD:refs/heads/$branch" 2>&1); then
+  if [ -n "$refuse" ]; then
+    printf 'push failed (%s)\n' "$refuse"
+  elif out=$(git push -q origin "HEAD:refs/heads/$branch" 2>&1); then
     echo "pushed $ahead"
   else
     printf 'push failed %s\n' "$(printf '%s' "$out" | grep -o '(.*)' | tail -n 1)"
@@ -568,12 +571,13 @@ if [ -n "$changed" ] || [ "$work" -gt 0 ]; then echo "branch has work"; fi
 /// The line `FINISH` and `BRANCH` end with when the run made the branch.
 const HAS_WORK: &str = "branch has work";
 
-/// `FINISH`'s arguments for a checkout.
+/// `FINISH`'s arguments for a checkout; `refuse`: why its branch isn't pushed.
 fn finish_args(
     checkout: &Checkout,
     dir: String,
     message: &str,
     generated: &[String],
+    refuse: Option<&str>,
 ) -> Vec<String> {
     let mut args = command(&["sh", "-c", FINISH, "finish"]);
     args.extend([
@@ -587,6 +591,7 @@ fn finish_args(
             String::new()
         },
         if checkout.branch_made { "1" } else { "0" }.to_string(),
+        refuse.unwrap_or_default().to_string(),
     ]);
     args
 }
@@ -835,14 +840,16 @@ pub async fn check_out(
 
 /// The run's end: with `push` (`pushes_at_end`), its leftover work is committed and its branch
 /// pushed (which asks the person, as every push does), the branch made first where the checkout
-/// had none; a checkout with no branch and nothing new is left alone. The API hears of each branch
-/// the run made, once, and of each push from the git proxy, as for any push. Returns notes for the
-/// run's summary.
+/// had none; a checkout with no branch and nothing new is left alone. With `refuse` (a stopped
+/// run's under Ask, `refuses_at_end`), the work is committed but nothing is pushed, and nobody is
+/// asked. The API hears of each branch the run made, once, and of each push from the git proxy,
+/// as for any push. Returns notes for the run's summary.
 pub async fn finish(
     sandbox: &dyn Sandbox,
     run_id: &str,
     workdir: &str,
     push: bool,
+    refuse: Option<&str>,
     snapshot: Option<&Snapshot>,
 ) -> Vec<String> {
     let checkouts = of_run(run_id);
@@ -859,6 +866,7 @@ pub async fn finish(
             dir_of(workdir, checkout),
             &checkout.commit_message,
             &generated,
+            refuse,
         );
         let done = sandbox
             .exec(
@@ -908,6 +916,21 @@ pub async fn finish(
 /// never on a move's stop, which saves as "WIP: moved from <place>" itself (`save_moved`).
 pub fn pushes_at_end(checked_out: bool, parked: bool, moved: bool) -> bool {
     checked_out && !parked && !moved
+}
+
+/// Why a stopped run's leftover push doesn't go under Ask: nobody can be asked any more. The git
+/// proxy refuses a stopped run's push in the same words, and so does the API for a server's run
+/// someone stopped (`refused: "stopped"`, contracts/github.md, "Checkouts").
+pub const STOPPED_BEFORE_ANSWER: &str = "the run stopped before anyone answered";
+
+/// Whether a run's end refuses its leftover push before it is put to anyone (contracts/github.md,
+/// "Checkouts"): the run was stopped, whatever stopped it (a person, a budget, its time, the
+/// runner's shutdown), and its push would ask (`git_push` Ask now). The git proxy refuses such a
+/// push on this runner by itself, but a server's run's push goes to the deployment's git proxy,
+/// whose API knows only a person's stop: without this, a run its budget stopped would wait there
+/// on a card for a run that is over.
+pub fn refuses_at_end(stopped: bool, push_rule: crate::rules::Rule) -> Option<&'static str> {
+    (stopped && push_rule == crate::rules::Rule::Ask).then_some(STOPPED_BEFORE_ANSWER)
 }
 
 /// The run's checkouts as the built-in agent's run file lists them (contracts/builtin-agent.md,
@@ -1302,7 +1325,15 @@ pub(crate) mod tests {
         }
 
         async fn finish(&self) -> Vec<String> {
-            finish(self.sandbox.as_ref(), &self.run, &self.workdir, true, None).await
+            finish(
+                self.sandbox.as_ref(),
+                &self.run,
+                &self.workdir,
+                true,
+                None,
+                None,
+            )
+            .await
         }
 
         fn heard(&self) -> Vec<(String, String, String)> {
@@ -1642,6 +1673,18 @@ pub(crate) mod tests {
         assert!(!pushes_at_end(false, false, false), "never checked out");
         assert!(!pushes_at_end(true, true, false), "a parked lead");
         assert!(!pushes_at_end(true, false, true), "a move's stop");
+    }
+
+    /// contracts/github.md, "Checkouts": a stopped run can't ask, whatever stopped it, so its
+    /// push under Ask is refused before anyone is asked; under Allowed it goes, and Off is the
+    /// proxy's own refusal.
+    #[test]
+    fn a_stopped_runs_end_refuses_only_a_push_that_would_ask() {
+        use crate::rules::Rule;
+        assert_eq!(refuses_at_end(true, Rule::Ask), Some(STOPPED_BEFORE_ANSWER));
+        assert_eq!(refuses_at_end(true, Rule::Allowed), None);
+        assert_eq!(refuses_at_end(true, Rule::Off), None);
+        assert_eq!(refuses_at_end(false, Rule::Ask), None);
     }
 
     #[test]

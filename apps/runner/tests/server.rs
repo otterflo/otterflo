@@ -702,7 +702,8 @@ async fn a_servers_sandbox_checks_out_and_pushes_through_the_deployments_git_pro
             "printf 'Fixed.\\n' >> /workspace/app/README.md",
         )
         .await;
-        let notes = git_worktree::finish(sandbox.as_ref(), &run_id, "/workspace", true, None).await;
+        let notes =
+            git_worktree::finish(sandbox.as_ref(), &run_id, "/workspace", true, None, None).await;
         println!("SERVER {runtime}: the push: {notes:?}");
         assert!(notes.is_empty(), "{runtime}: {notes:?}");
         let subject = sh_on_host(&format!(
