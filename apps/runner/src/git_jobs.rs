@@ -902,6 +902,64 @@ mod tests {
         );
     }
 
+    /// The envelopes the API's tests open too (apps/api/src/git-changes/lib/__tests__/git-jobs.spec.ts):
+    /// a job sealed by the API and a reply sealed by this runner. Both sides open both, with their
+    /// own additional data for the id, so neither side's seal can drift from the other's.
+    #[test]
+    fn opens_the_envelopes_shared_with_the_api() {
+        let cases: Value =
+            serde_json::from_str(include_str!("testdata/git-job-envelopes.json")).unwrap();
+        let sealer = Sealer::new(cases["token"].as_str().unwrap());
+        let id = cases["id"].as_str().unwrap();
+        let (job, reply) = (&cases["job"], &cases["reply"]);
+        assert_eq!(job["aad"], job_aad(id));
+        assert_eq!(reply["aad"], reply_aad(id));
+        for case in [job, reply] {
+            assert_eq!(
+                sealer
+                    .open(
+                        case["aad"].as_str().unwrap(),
+                        case["sealed"].as_str().unwrap()
+                    )
+                    .as_deref(),
+                Some(case["plain"].as_str().unwrap().as_bytes()),
+                "{case}"
+            );
+        }
+        // Each opens for its own direction only.
+        assert!(
+            sealer
+                .open(&reply_aad(id), job["sealed"].as_str().unwrap())
+                .is_none()
+        );
+        assert!(
+            sealer
+                .open(&job_aad(id), reply["sealed"].as_str().unwrap())
+                .is_none()
+        );
+        // The API's job reads as this runner's Job.
+        let opened = open_job(&sealer, id, job["sealed"].as_str().unwrap()).expect("a job");
+        assert_eq!(opened.op, "revert_turn");
+        assert_eq!(opened.branch, BRANCH);
+        assert_eq!(opened.upstream.authorization, "Basic dGVzdA==");
+        assert_eq!(opened.expires_at.to_rfc3339(), "2030-01-01T00:00:00+00:00");
+    }
+
+    /// Prints a reply envelope for testdata/git-job-envelopes.json:
+    /// `cargo test -p otterflo-runner --lib -- --ignored --nocapture seals_a_reply_for_the_api`.
+    #[test]
+    #[ignore]
+    fn seals_a_reply_for_the_api() {
+        let cases: Value =
+            serde_json::from_str(include_str!("testdata/git-job-envelopes.json")).unwrap();
+        let sealer = Sealer::new(cases["token"].as_str().unwrap());
+        let plain = cases["reply"]["plain"].as_str().unwrap();
+        println!(
+            "{}",
+            sealer.seal(&reply_aad(cases["id"].as_str().unwrap()), plain.as_bytes())
+        );
+    }
+
     /// The branch moved between the fetch and the push: GitHub refuses the lease, and the job
     /// fetches and tries once more from the new tip.
     #[tokio::test]

@@ -1,0 +1,17 @@
+{
+  "about": "Git jobs and their replies as they travel through Redis, sealed (contracts/git-changes.md, \"Git jobs\"). The job was sealed by the API (apps/api/src/sources/lib/envelope.ts, with gitJobAad from apps/api/src/git-changes/lib/git-jobs.ts), the reply by the runner (src/sources/protocol.rs, with job_aad and reply_aad from src/git_jobs.rs). Both sides' tests open both (src/git_jobs.rs, apps/api/src/git-changes/lib/__tests__/git-jobs.spec.ts), so the key, the envelope and the additional data can't drift apart. The token and the job are made up for the tests. A new reply envelope: `cargo test -p otterflo-runner --lib -- --ignored --nocapture seals_a_reply_for_the_api`.",
+  "token": "e2e-agents-service-token",
+  "id": "fixed-id",
+  "job": {
+    "sealedBy": "api",
+    "aad": "git-job:fixed-id",
+    "plain": "{\"id\":\"fixed-id\",\"expiresAt\":\"2030-01-01T00:00:00.000Z\",\"op\":\"revert_turn\",\"runId\":\"6a1b2c3d-0000-4000-8000-0000000000a1\",\"workspaceId\":\"w1\",\"repo\":\"acme/app\",\"defaultBranch\":\"main\",\"branch\":\"otterflo/chat-4f0e2a77-rate-limit\",\"upstream\":{\"url\":\"https://git.example/acme/app.git\",\"authorization\":\"Basic dGVzdA==\"},\"startSha\":\"1111111111111111111111111111111111111111\",\"endSha\":\"2222222222222222222222222222222222222222\",\"author\":{\"name\":\"Otterflo for Alex Morgan\",\"email\":\"agents@otterflo.invalid\"},\"message\":\"Undo \\\"Add a Retry-After header\\\"\"}",
+    "sealed": "v1.cf0rxsX83_0gX11z._2Rp9R8eNMLeftSGGkJcsXJ4-eYPrHqVb-beCCBnILWhTQ_-HiX-7bMUssVzs56q0wr_6IrsGXo5HcYDvTFjOJCswkbdMSptTp0V_fIXNSPIlfgnGnLjWC7idp9GetT9EwNZkgBw6PwNsMWcFVgRGW_bgxfqrj5juUj_TSf8SJr1dTsL0u8FJzA9x90P60HUgyMNXHHjtxlv8eoGwnFqlTAg-MtQzb8ZAJSlX9QC5zU1HJmkfDlorlToOlOuLIso6feJmIb87qvShAwpXc5cq88IYa_KOoPiBEUm-7c7O0tsT_08sJ4Lq8IFmxxxrN4nJ8zESmvLfCqSWCPhHoNIomKi7OLKJy9283eb0T8bqm_ew-a_rxyLHwWgUxqd_PMoB3N-J9rjPrfcoPOuNvw_0EbghvXB7m9lVASvOGfmzpRYf7W_HWMpRCew39yCqkQSk7tcrYOsq1XJcPbjONMIgqvZsjVpZnNltzObLc6INBCt8l6s_EAPwT2dr8whwDENoxO698VsINY5ClZ29xO8LcAVgMT036g_uzBp0X8WlFJ0wi65cOZ97mT7xOj6l9EI-K239PBV6WftvxPpqNoPvicuHhcfGtwogarZ80d1_LInjBdkGfkMwjuhLHPj_bktuPNaBAG_LSpfFNijZk1sbQ7HPlWXHkleaQwslcGr3oWswtiLzwQsVCROyYPIbzSM4uVyM8xrXc4bYeACu8NHrEmk8x05eNQf2KneA5PJrA-G"
+  },
+  "reply": {
+    "sealedBy": "runner",
+    "aad": "git-job-reply:fixed-id",
+    "plain": "{\"ok\":true,\"result\":{\"partial\":false,\"sha\":\"3333333333333333333333333333333333333333\",\"state\":\"done\"}}",
+    "sealed": "v1.1LFw9kYtVN505zFO.IrXtptGuIdzu0tGd-G_lEJ7LPtt9UKczrSy9KPRZSqKPslxIuTSL71kd25Do8YmVbFSZWfe2RdZ6pIgq9qGvEDZxVGpDjirLM-p_u-R-bg3skd99l5DC04qBj1oX0OYLOuJGtUUaVrr2ZYBzqy4mdy2N0II10Q"
+  }
+}
