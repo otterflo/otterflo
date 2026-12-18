@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.27.0](https://github.com/otterflo/otterflo/compare/v0.26.0...v0.27.0) (2026-12-18)
+
+
+### Features
+
+* **agent-files:** AGENTS.md says which Otterflo tool each kind of work goes to ([#167](https://github.com/otterflo/otterflo/issues/167)) ([e8d4bc5](https://github.com/otterflo/otterflo/commit/e8d4bc59c2ed725493bdd2c96acf1c310021c4f9))
+* **github:** make the existing git path work every time ([#160](https://github.com/otterflo/otterflo/issues/160)) ([0845380](https://github.com/otterflo/otterflo/commit/0845380c94f6b2438d3816dc0622551b8f744d9b))
+* **github:** people connect their own GitHub accounts ([#163](https://github.com/otterflo/otterflo/issues/163)) ([5696149](https://github.com/otterflo/otterflo/commit/56961493871628efce2bc66b30261e5f4ac9abb0))
+* **github:** review and merge pull requests in Otterflo ([#165](https://github.com/otterflo/otterflo/issues/165)) ([b8175ff](https://github.com/otterflo/otterflo/commit/b8175ffefb2f9a131cf1b54ba7d1d54573e04f31))
+* **github:** see what agents changed: per-turn diffs, whole branch, undo ([#164](https://github.com/otterflo/otterflo/issues/164)) ([d0d0348](https://github.com/otterflo/otterflo/commit/d0d034864546aff9d91f1dce73f3401344361e95))
+* **github:** the repo page has tabs, and a pull request list that scales ([#169](https://github.com/otterflo/otterflo/issues/169)) ([72c8cc9](https://github.com/otterflo/otterflo/commit/72c8cc93755574c7a3c2e8192804067502b6300e))
+* Otterflo's agent works in the run's repos, and failed or stopped runs push their work ([#159](https://github.com/otterflo/otterflo/issues/159)) ([dfa087f](https://github.com/otterflo/otterflo/commit/dfa087fac9fd583a00e5b02b32f494a326ed4a98))
+
+
+### Bug Fixes
+
+* **desktop:** agents connected on this Mac connect in every workspace ([#166](https://github.com/otterflo/otterflo/issues/166)) ([40a1aeb](https://github.com/otterflo/otterflo/commit/40a1aeba9740bd69fb37f815bd1f44bbc293ce2b))
+* **desktop:** repo folders retry failed clones, show on drives, and keep a log ([#168](https://github.com/otterflo/otterflo/issues/168)) ([9c322a2](https://github.com/otterflo/otterflo/commit/9c322a27968130ba704dfc22f639df5a3a6b5c99))
+* **sandbox:** raise the built-in agent's image to 0.8.1 for its new prompt lines ([#170](https://github.com/otterflo/otterflo/issues/170)) ([21561b2](https://github.com/otterflo/otterflo/commit/21561b21299772f10034ccc49a446068e5f8b290))
+
 ## [0.26.0](https://github.com/otterflo/otterflo/compare/v0.25.0...v0.26.0) (2026-12-14)
 
 
