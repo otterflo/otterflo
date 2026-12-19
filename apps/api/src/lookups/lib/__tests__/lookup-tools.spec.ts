@@ -36,6 +36,13 @@ describe('the catalog as zod (contracts/lookups.md, "The input schema subset")',
     expect(anyOfProblem(entry('company_lookup'), {})).toBeNull();
   });
 
+  it("refuses unknown inputs on an entry with \"at least one of\" groups too (z.fromJSONSchema alone would let them through)", () => {
+    expect(entry('person_lookup').input.anyOf).toBeDefined();
+    expect(checkLookupInput(entry('person_lookup'), { email: 'alex@acme.example', extra: true })).toMatchObject({ problem: expect.any(String) });
+    expect(lookupInputSchema(entry('person_lookup')).safeParse({ name: 'Alex Morgan' }).success).toBe(true);
+    expect(checkLookupInput(entry('person_lookup'), { name: 'Alex Morgan' })).toEqual({ problem: 'Give at least one of: email, profileUrl or name with company.' });
+  });
+
   it('serves every lookup but the web tools', () => {
     expect(LOOKUP_ENTRIES).toHaveLength(48);
     expect(LOOKUP_TOOL_NAMES).not.toContain('web_search');

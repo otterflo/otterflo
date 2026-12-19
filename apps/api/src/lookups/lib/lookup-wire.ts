@@ -148,17 +148,21 @@ function readString(key: string, value: string, state: ReadState): string | null
   return value.length > SNIPPET_MAX ? `${cutText(value, SNIPPET_MAX - 1).text}…` : value;
 }
 
+/** A value the reader drops: an address that isn't http(s), a key too deep, something that isn't JSON. */
+const DROP = Symbol('drop');
+
+/** Null stays null (a field the service knows is empty: `founded: null`); what can't be trusted is dropped. */
 function readValue(key: string, value: unknown, depth: number, state: ReadState, listMax: number): unknown {
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') return readString(key, value, state);
-  if (depth >= DEPTH_MAX) return null;
+  if (typeof value === 'string') return readString(key, value, state) ?? DROP;
+  if (depth >= DEPTH_MAX) return DROP;
   if (Array.isArray(value)) {
     const out: unknown[] = [];
     for (const item of value) {
       if (out.length >= listMax) break;
       const read = readValue(key, item, depth + 1, state, OTHER_LIST_MAX);
-      if (read !== null && read !== undefined) out.push(read);
+      if (read !== DROP && read !== null) out.push(read);
     }
     return out;
   }
@@ -167,11 +171,11 @@ function readValue(key: string, value: unknown, depth: number, state: ReadState,
     for (const [inner, innerValue] of Object.entries(value as Record<string, unknown>)) {
       if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(inner)) continue;
       const read = readValue(inner, innerValue, depth + 1, state, OTHER_LIST_MAX);
-      if (read !== null && read !== undefined) out[inner] = read;
+      if (read !== DROP) out[inner] = read;
     }
     return out;
   }
-  return null;
+  return DROP;
 }
 
 /** The most items the answer's own list holds: the call's `limit`, else the entry's maximum. */
@@ -195,7 +199,7 @@ export function readLookupAnswer(entry: LookupEntry, input: Record<string, unkno
     if (key === 'found' || key === 'nextCursor' || key === 'costCents' || key === 'note') continue;
     if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key)) continue;
     const read = readValue(key, value, 0, state, key === entry.answerList ? max : OTHER_LIST_MAX);
-    if (read !== null && read !== undefined) own[key] = read;
+    if (read !== DROP) own[key] = read;
   }
   if (state.truncated) own.truncated = true;
   const cursor = typeof answer.nextCursor === 'string' && answer.nextCursor.length > 0 && answer.nextCursor.length <= CURSOR_MAX ? answer.nextCursor : null;

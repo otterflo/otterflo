@@ -51,6 +51,23 @@ describe('a call\'s answer (Appendix B)', () => {
     expect(read).toEqual({ answer: { company: { name: 'Acme', domain: 'acme.example', logoUrl: 'https://acme.example/logo.svg' }, found: true, nextCursor: null }, costMicros: 20000, units: 1, cached: false });
   });
 
+  it("reads the lookup service's shapes as they come: nulls kept, cursors passed through", () => {
+    const company = readLookupAnswer(entry('company_lookup'), {}, {
+      answer: { company: { name: 'Acme', founded: null, funding: null, employees: 120, socials: { linkedin: 'https://www.linkedin.example/company/acme' }, fonts: ['Inter'] }, found: true, nextCursor: null },
+      costMicros: 20000,
+    });
+    expect(company.answer.company).toEqual({ name: 'Acme', founded: null, funding: null, employees: 120, socials: { linkedin: 'https://www.linkedin.example/company/acme' }, fonts: ['Inter'] });
+    const person = readLookupAnswer(entry('person_lookup'), {}, {
+      answer: { person: { name: 'Alex Morgan', education: [{ school: 'University of Texas', degree: 'BA', field: 'Marketing', start: '2010', end: '2014' }] }, match: { level: 'exact', score: 96 }, found: true, nextCursor: null },
+    });
+    expect(person.answer.match).toEqual({ level: 'exact', score: 96 });
+    expect((person.answer.person as Record<string, unknown>).education).toEqual([{ school: 'University of Texas', degree: 'BA', field: 'Marketing', start: '2010', end: '2014' }]);
+    const web = readLookupAnswer(entry('web_answer'), {}, { answer: { answer: 'Founded in 2016.', sources: [{ title: null, url: 'https://acme.example/about' }], found: true, nextCursor: null } });
+    expect(web.answer.sources).toEqual([{ title: null, url: 'https://acme.example/about' }]);
+    const people = readLookupAnswer(entry('people_search'), {}, { answer: { people: [], total: null, found: true, nextCursor: 'lc_eyJ2IjoxLCJzIjowLCJjIjoiYWJjIn0' } });
+    expect(people.answer).toEqual({ people: [], total: null, found: true, nextCursor: 'lc_eyJ2IjoxLCJzIjowLCJjIjoiYWJjIn0' });
+  });
+
   it('cuts names, snippets and texts, drops addresses that are not http(s), and keeps lists to the limit', () => {
     const long = 'x'.repeat(3000);
     const read = readLookupAnswer(entry('news_search'), { query: 'acme', limit: 2 }, {

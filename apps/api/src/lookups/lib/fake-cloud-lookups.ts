@@ -69,10 +69,10 @@ function fixture(entry: LookupEntry, input: Record<string, unknown>, cursor: str
           company: { name: 'Acme', domain: 'acme.example' },
           location: 'Austin, Texas',
           experience: [{ title: 'Head of marketing', company: 'Acme', start: '2022-03', end: null }],
-          education: [],
+          education: [{ school: 'University of Texas', degree: 'BA', field: 'Marketing', start: '2010', end: '2014' }],
           profiles: { linkedin: 'https://www.linkedin.example/in/alex-morgan' },
         },
-        match: { kind: 'exact', score: 96 },
+        match: { level: 'exact', score: 96 },
       };
     case 'people_search':
       return {
