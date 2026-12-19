@@ -100,7 +100,31 @@ export interface CatalogEntry {
   connected: number;
   /** How many of its APIs read and change, and its triggers (the home's cards); null when the connect service can't be asked. */
   counts?: AbilityCounts | null;
+  /** Discover's category (contracts/lookups.md, "The catalog's additions"). */
+  category?: MarketplaceCategory;
+  /** Reads and changes together; null without counts. */
+  toolCount?: number | null;
+  /** Built-in lookups its account can answer instead. */
+  canAnswer?: string[];
+  /** Open requests the caller can see. */
+  requested?: { open: number; teams: Array<{ teamId: string; name: string }>; mine: boolean; by?: Array<{ userId: string; name: string }> };
 }
+
+/** Discover's categories (contracts/lookups.md, "Marketplace categories"). */
+export type MarketplaceCategory =
+  | "communication"
+  | "sales_crm"
+  | "marketing"
+  | "projects_tasks"
+  | "files_documents"
+  | "customer_support"
+  | "payments"
+  | "finance_accounting"
+  | "developer_tools"
+  | "data_analytics"
+  | "design"
+  | "hr_recruiting"
+  | "other";
 
 export interface AbilityCounts {
   reads: number;
@@ -113,6 +137,57 @@ export interface PluginCatalog {
   /** The server's Otterflo Cloud link: `canLink` when the caller is a server admin (the not-linked line's Link this server). */
   cloud: { mode: "hosted" | "self_hosted" | "off"; ready: boolean; canLink: boolean };
   entries: CatalogEntry[];
+  /** Discover's categories with how many entries each; `lookups` counts the built-in lookups. */
+  categories?: Array<{ id: MarketplaceCategory | "lookups"; title: string; count: number }>;
+  /** At most six providers: connected or requested, by plugin calls in the last 30 days. */
+  popular?: string[];
+}
+
+// Discover (contracts/lookups.md, "5. Discover") ---------------------------------------------------
+
+export type ConnectMode = "shared" | "each_person";
+
+/** An API on an app's page, with the rule it has by default. */
+export interface AppApi {
+  api: string;
+  title: string;
+  rule: Rule;
+}
+
+export interface AppApiGroup {
+  total: number;
+  rule: Rule;
+  items: AppApi[];
+}
+
+/** `GET …/plugins/catalog/:provider` (P13). */
+export interface AppPage {
+  entry: CatalogEntry;
+  summary: string;
+  madeBy: string | null;
+  connect: { modes: ConnectMode[]; signIn: "provider" | "key" | "form" | "install" };
+  apis: { reads: AppApiGroup; changes: AppApiGroup };
+  canAnswer: Array<{ lookup: string; title: string; category: string }>;
+  requests: PluginRequest[];
+  connectedSummary: ConnectedRow | null;
+}
+
+export type ConnectedStatus = "connected" | "needs_attention" | "unused";
+
+/** A row of `GET …/plugins/connected` (P15). */
+export interface ConnectedRow {
+  provider: string;
+  providerName: string;
+  kind?: PluginKind;
+  who:
+    | { mode: "each_person"; signedIn: number; needSignIn: number }
+    | { mode: "shared"; account: { accountId: string; name: string; ownerName: string | null } };
+  teams: Array<{ teamId: string; name: string }>;
+  allTeams: boolean;
+  weekCalls: number;
+  status: ConnectedStatus;
+  answers: Array<{ lookup: string; title: string }>;
+  accountIds: string[];
 }
 
 // Accounts --------------------------------------------------------------------------------------
@@ -452,6 +527,13 @@ export interface PluginRequest {
   createdAt: string;
   connectedAt: string | null;
   doneAt: string | null;
+  /** The team folder it is for (Discover). */
+  team?: { teamId: string; name: string } | null;
+  /** Why they ask, at most 280 characters. */
+  reason?: string | null;
+  /** An owner or admin declined it. */
+  declinedAt?: string | null;
+  declinedBy?: { userId: string; name: string } | null;
 }
 
 // Teamspace plugins (contracts/plugins.md, "Teamspace plugins") ------------------------------------
@@ -491,6 +573,10 @@ export interface TeamPluginNudge {
   providerName: string;
   teamId: string;
   teamName: string;
+  /** Your own account of it that needs signing in again, when an owner or admin reminded you. */
+  accountId?: string | null;
+  /** Who reminded you to sign in again (Discover's Connected tab, Remind). */
+  reminder?: { by: { userId: string; name: string } | null; at: string } | null;
 }
 
 export interface TeamPlugins {

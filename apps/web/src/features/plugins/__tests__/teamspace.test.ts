@@ -16,6 +16,10 @@ describe("a teamspace's Plugins (contracts/plugins.md, \"Teamspace plugins\")", 
       title: "Sales uses Gmail. Connect yours?",
       body: "Each person uses their own here, so agents can work as you. Only you see what they read.",
     });
+    expect(nudgeWords({ teamName: "Engineering", providerName: "Google Drive", reminder: { by: { userId: "u-dana", name: "Dana Brooks" }, at: "2026-12-18T09:00:00Z" } })).toEqual({
+      title: "Sign in to Google Drive again",
+      body: "Dana Brooks asked you to. Your account here needs it, so agents in Engineering can keep working as you.",
+    });
   });
 
   it("says what the teamspace's agents can use, under its ask box", () => {

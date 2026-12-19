@@ -153,6 +153,25 @@ export class RequestPluginDto {
   @IsString()
   @Matches(/^[a-z0-9][a-z0-9-]{0,39}$/, { message: 'provider is a provider id, such as notion' })
   provider: string;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true, description: 'The team folder it is for: a team the caller is in (Discover, P13).' })
+  @IsOptional()
+  @IsUUID()
+  teamId?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 280, example: 'So the weekly report agent can pull deal stages and campaign results.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(280)
+  reason?: string | null;
+}
+
+/** GET …/plugins/catalog/:provider (P13). */
+export class AppPageQueryDto {
+  @ApiPropertyOptional({ enum: ['all'], description: '`all`: every API of each group, not the first 20.' })
+  @IsOptional()
+  @IsIn(['all'])
+  apis?: 'all';
 }
 
 export const PLUGIN_REQUEST_FILTERS = ['open', 'handled', 'all'] as const;

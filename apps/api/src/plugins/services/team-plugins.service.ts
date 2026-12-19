@@ -48,7 +48,14 @@ export interface TeamPluginNudge {
   providerName: string;
   teamId: string;
   teamName: string;
+  /** Your own account of it that needs signing in again, when an owner or admin reminded you (P15's Remind); left out otherwise. */
+  accountId?: string | null;
+  /** Who reminded you to sign in again, and when (contracts/lookups.md, "The Connected tab"). */
+  reminder?: { by: { userId: string; name: string } | null; at: string } | null;
 }
+
+/** How long a reminder to sign in again shows as a nudge. */
+const REMINDER_DAYS = 7;
 
 export interface TeamPluginsView {
   teamId: string;
@@ -272,6 +279,37 @@ export class TeamPluginsService {
       if (seen.has(row.provider)) continue;
       seen.add(row.provider);
       nudges.push({ provider: row.provider, providerName: providerName(row.provider), teamId: row.team_id, teamName: row.team_name });
+    }
+    // Reminders to sign in again (P15's Remind): the newest of each provider whose own account still needs it.
+    const reminders: Array<{ provider: string; account_id: string; reminded_by: string | null; by_name: string | null; by_email: string | null; reminded_at: Date; team_id: string | null; team_name: string | null }> =
+      await this.db.query(
+        `SELECT DISTINCT ON (r."provider") r."provider", a."id" AS "account_id", r."reminded_by", u."name" AS "by_name", u."email" AS "by_email", r."reminded_at",
+                tm."id" AS "team_id", tm."name" AS "team_name"
+           FROM "plugin_reminders" r
+           JOIN "plugin_accounts" a ON a."workspace_id" = r."workspace_id" AND a."owner_kind" = 'person' AND a."owner_user_id" = r."user_id"
+                                   AND a."provider" = r."provider" AND a."status" = 'needs_reconnect'
+           LEFT JOIN "users" u ON u."id" = r."reminded_by"
+           LEFT JOIN LATERAL (
+             SELECT t."id", t."name" FROM "team_plugins" tp JOIN "teams" t ON t."id" = tp."team_id"
+              WHERE tp."workspace_id" = r."workspace_id" AND tp."provider" = r."provider" AND tp."mode" = 'each_person'
+                AND (t."is_general" OR EXISTS (SELECT 1 FROM "team_members" m WHERE m."team_id" = t."id" AND m."user_id" = r."user_id"))
+              ORDER BY t."is_general" DESC, lower(t."name") LIMIT 1
+           ) tm ON TRUE
+          WHERE r."workspace_id" = $1 AND r."user_id" = $2 AND r."reminded_at" > now() - make_interval(days => $3)
+          ORDER BY r."provider", r."reminded_at" DESC`,
+        [workspace.id, actor.userId, REMINDER_DAYS],
+      );
+    for (const row of reminders) {
+      if (!row.team_id || seen.has(row.provider)) continue;
+      seen.add(row.provider);
+      nudges.push({
+        provider: row.provider,
+        providerName: providerName(row.provider),
+        teamId: row.team_id,
+        teamName: row.team_name ?? '',
+        accountId: row.account_id,
+        reminder: { by: row.reminded_by ? { userId: row.reminded_by, name: nameOf(row.by_name, row.by_email) } : null, at: new Date(row.reminded_at).toISOString() },
+      });
     }
     return { nudges };
   }

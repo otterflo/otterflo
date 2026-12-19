@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
@@ -20,6 +20,7 @@ import {
   ViewOffSlashIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
@@ -33,6 +34,7 @@ import { ProviderTile } from "./provider-tile";
 import { AbilitiesHeading, AbilityRows } from "./rules";
 import { TeamChip, toggleEntry, UsedByField, UsedByMenu, useUsedByChoices } from "./used-by";
 import type { Account, CatalogEntry, ConnectFlow, OwnerChoice, UsedByEntry } from "./types";
+import { type ConnectRequest, WhoSignsIn, type WhoSignsInChoice } from "./discover/connect-dialog";
 
 /*
  * Connecting an account (W121a to W121c): whose account it is and who can use it, the hand-off
@@ -52,6 +54,8 @@ export type ConnectStart =
       usedBy?: UsedByEntry[];
       /** The only choice there is: "me" for a teamspace's each-person plugin, where nobody connects one for the team. */
       only?: OwnerChoice;
+      /** The request it answers (Discover's Approve): its folder starts on (P14). */
+      request?: ConnectRequest;
     }
   | { kind: "reconnect"; account: Account; tab: Window | null };
 
@@ -101,9 +105,13 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   const provider = start.kind === "connect" ? { provider: start.entry.provider, name: start.entry.name, group: start.entry.group } : { provider: start.account.provider, name: start.account.providerName, group: start.account.group };
   const [phase, setPhase] = useState<Phase>({ step: "choose" });
   const refresh = useRefreshAfterConnect(workspace.id);
+  const queryClient = useQueryClient();
+  const teams = useQuery(teamsQuery(workspace.id));
   const tab = useRef<Window | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // P14's Change: open the account's rules once it connects.
+  const rulesNext = useRef(false);
 
   // A Reconnect goes straight to the provider, in the tab its click opened.
   const reconnecting = useRef(false);
@@ -132,6 +140,13 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   }
 
   function finished(flow: ConnectFlow) {
+    if (flow.status === "connected" && flow.account && rulesNext.current) {
+      refresh(flow.account.id);
+      onConnected?.(flow.account.id, flow.refreshed);
+      onClose();
+      void navigate(at.pluginAccount({ id: flow.account.id }));
+      return;
+    }
     if (flow.status === "connected" && flow.account) {
       refresh(flow.account.id);
       onConnected?.(flow.account.id, flow.refreshed);
@@ -214,6 +229,70 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * P14's choice: one shared account for the folders switched on, or each person's own, set on each
+   * folder, then the caller's own when they are in one of them.
+   */
+  async function continueWith(entry: CatalogEntry, choice: WhoSignsInChoice) {
+    rulesNext.current = choice.rulesNext;
+    const nameOf = (teamId: string) => teams.data?.find((team) => team.id === teamId)?.name ?? "";
+    const usedBy: UsedByEntry[] = choice.teamIds.map((teamId) => ({ teamId, name: nameOf(teamId), folder: null }));
+    if (choice.mode === "shared") {
+      if (choice.apiKey !== null) {
+        await connectKey(entry, "workspace", usedBy, choice.apiKey);
+        return;
+      }
+      tab.current = openBlankTab();
+      void begin(() => pluginsApi.connect(workspace.id, { provider: entry.provider, owner: "workspace", usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })) }));
+      return;
+    }
+    const ownNext = choice.teamIds.some((teamId) => {
+      const team = teams.data?.find((candidate) => candidate.id === teamId);
+      return !!team && (team.isMember || team.isGeneral);
+    });
+    // Open the tab on the click: browsers block one opened after the requests return.
+    if (ownNext && choice.apiKey === null) tab.current = openBlankTab();
+    setBusy(true);
+    setProblem(null);
+    try {
+      for (const teamId of choice.teamIds) await pluginsApi.setTeamPlugin(workspace.id, teamId, entry.provider, "each_person");
+    } catch (error) {
+      tab.current?.close();
+      tab.current = null;
+      setProblem(error instanceof Error ? error.message : "Couldn't turn it on. Try again.");
+      setBusy(false);
+      return;
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["workspaces", workspace.id, "plugins"] });
+    }
+    setBusy(false);
+    if (!ownNext) {
+      toast.success(`${entry.name} is on for ${usedBy.map((entry) => entry.name).filter(Boolean).join(", ") || "those folders"}`, { description: "Each person signs in from their Plugins home." });
+      onClose();
+      return;
+    }
+    if (choice.apiKey !== null) {
+      await connectKey(entry, "me", [], choice.apiKey);
+      return;
+    }
+    void begin(() => pluginsApi.connect(workspace.id, { provider: entry.provider, owner: "me" }));
+  }
+
+  const wholeFolders = (start.usedBy ?? []).every((entry) => !entry.folder);
+  if (workspace.role !== "member" && !start.only && start.owner !== "me" && start.entry.kind === "account" && wholeFolders) {
+    return (
+      <WhoSignsIn
+        entry={start.entry}
+        request={start.request ?? null}
+        presetTeams={(start.usedBy ?? []).map((entry) => entry.teamId)}
+        keyed={isKeyProvider(start.entry)}
+        busy={busy}
+        problem={problem}
+        onContinue={(choice) => void continueWith(start.entry, choice)}
+      />
+    );
   }
 
   return (
