@@ -77,9 +77,10 @@ describe('the built-in lookups (e2e)', () => {
     expect(page.lookups).toHaveLength(50);
   });
 
-  it('lists the first wave once the server is linked with models on', async () => {
+  it('lists the lookups it answers once the server is linked with models on', async () => {
     await linkWithKey(admin, KEY);
-    expect((await listed()).sort()).toEqual([...FIRST_WAVE].sort());
+    // The fake cloud answers every lookup with a list price, the first wave and flight_search among them.
+    expect((await listed()).sort()).toEqual([...FIRST_WAVE, 'flight_search'].sort());
     const tools = (await (await connect()).listTools()).tools;
     const company = tools.find((tool) => tool.name === 'company_lookup')!;
     expect(company).toMatchObject({ title: 'Look up a company', annotations: { readOnlyHint: true, openWorldHint: true } });
