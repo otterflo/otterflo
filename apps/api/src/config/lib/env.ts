@@ -317,9 +317,12 @@ export const envSchema = z
      */
     WEB_SERVICE_URL: httpUrl.optional(),
     WEB_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
-    /** What one web_search and one web_fetch cost in the budgets, in cents (contracts/web-tools.md, "Spend"). */
-    WEB_SEARCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(1),
-    WEB_FETCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.5),
+    /**
+     * What the web tools cost in the budgets, in cents, at cost (contracts/web-tools.md, "Spend"):
+     * web_search per 10 results, blocks rounded up from the call's limit; web_fetch per page.
+     */
+    WEB_SEARCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.2),
+    WEB_FETCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.2),
     /** Who manages the server's link: verified emails, comma-separated. Unset: the owners of the oldest workspace. */
     SERVER_ADMIN_EMAILS: list,
     /**

@@ -25,8 +25,8 @@ const COUNTS: Record<string, number> = { search_seo: 10, social: 8, lead_gen: 8,
 
 /** The lookups the lookup service can answer in its first wave, with their binding list prices (one service credit = 2,000 micros). */
 const WAVE_1: Record<string, unknown> = {
-  web_search: { unit: 'call', micros: 10_000, fromMicros: 10_000, missesCharged: false },
-  web_fetch: { unit: 'call', micros: 5_000, fromMicros: 5_000, missesCharged: false },
+  web_search: { unit: 'results', micros: 2_000, fromMicros: 2_000, per: 10, unitsFrom: 'limit', missesCharged: false },
+  web_fetch: { unit: 'call', micros: 2_000, fromMicros: 2_000, missesCharged: false },
   site_crawl: { unit: 'call', micros: 2_000, fromMicros: 2_000, missesCharged: false, variants: [{ when: { mode: 'pages' }, unit: 'page', micros: 2_000, fromMicros: 2_000, unitsFrom: 'maxPages' }] },
   web_answer: { unit: 'call', micros: 20_000, fromMicros: 20_000, missesCharged: false, variants: [{ when: { depth: 'deep' }, unit: 'call', micros: 200_000, fromMicros: 200_000 }] },
   company_lookup: { unit: 'call', micros: 20_000, fromMicros: 20_000, missesCharged: false },
@@ -228,7 +228,10 @@ describe('prices', () => {
     expect(hold('site_crawl', { url: 'https://acme.example', mode: 'pages', maxPages: 3 })).toBe(6_000);
     expect(hold('web_answer', { question: 'q' })).toBe(20_000);
     expect(hold('web_answer', { question: 'q', depth: 'deep' })).toBe(200_000);
-    expect(hold('web_search', { query: 'q' })).toBe(10_000);
+    // web_search: limit defaults to 10 → one block; at most 20 → two.
+    expect(hold('web_search', { query: 'q' })).toBe(2_000);
+    expect(hold('web_search', { query: 'q', limit: 20 })).toBe(4_000);
+    expect(hold('web_fetch', { url: 'https://acme.example' })).toBe(2_000);
   });
 
   it('counts units from an applied price', () => {

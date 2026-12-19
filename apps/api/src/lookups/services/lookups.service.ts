@@ -12,6 +12,7 @@ import { type AccessEntry, providerName, seesWhole } from '../../plugins/service
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { fakeWebResolve } from '../../web-tools/lib/fake-cloud-web.js';
 import { resolveAll } from '../../web-tools/lib/web-address.js';
+import { SEARCH_PRICE_PER } from '../../web-tools/lib/web-wire.js';
 import { WebToolsService } from '../../web-tools/services/web-tools.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type {
@@ -133,10 +134,13 @@ export class LookupsService {
     return states;
   }
 
-  /** web_search's and web_fetch's prices, as the web tools charge them. */
+  /** web_search's and web_fetch's prices, as the web tools charge them: a search per 10 results (from its limit), a page per call. */
   private webPrice(id: string): LookupPrice {
-    const cents = id === 'web_search' ? this.env.WEB_SEARCH_PRICE_CENTS : this.env.WEB_FETCH_PRICE_CENTS;
-    const micros = Math.round(cents * 10_000);
+    if (id === 'web_search') {
+      const micros = Math.round(this.env.WEB_SEARCH_PRICE_CENTS * 10_000);
+      return { unit: 'results', micros, fromMicros: micros, per: SEARCH_PRICE_PER, unitsFrom: 'limit', missesCharged: false };
+    }
+    const micros = Math.round(this.env.WEB_FETCH_PRICE_CENTS * 10_000);
     return { unit: 'call', micros, fromMicros: micros, missesCharged: false };
   }
 

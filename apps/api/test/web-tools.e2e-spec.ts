@@ -100,11 +100,13 @@ describe('the web tools on the MCP server (e2e)', () => {
     // The workspace route carried the workspace; a self-hosted server names no person.
     expect(web.fake!.calls.at(-1)).toMatchObject({ tool: 'search', workspaceId: ws, body: { query: 'acme spring launch', limit: 3 }, status: 200 });
     expect(web.fake!.calls.at(-1)!.body).not.toHaveProperty('userId');
-    // A search costs a cent in the budgets, charged once it answered; nothing stays held.
-    expect(await totals()).toEqual({ spent: before.spent + 1, held: before.held });
+    // A search of up to 10 results costs 0.2¢ in the budgets, charged once it answered; nothing stays held.
+    const after = await totals();
+    expect(after.spent).toBeCloseTo(before.spent + 0.2, 4);
+    expect(after.held).toBeCloseTo(before.held, 4);
   });
 
-  it('reads a page as markdown or text, cut at 50,000 characters, and charges half a cent', async () => {
+  it('reads a page as markdown or text, cut at 50,000 characters, and charges 0.2¢ a page', async () => {
     const before = await totals();
     const page = await call('web_fetch', { url: 'https://www.acme.example/pricing' });
     expect(page.isError, page.content[0]?.text).toBeFalsy();
@@ -115,7 +117,9 @@ describe('the web tools on the MCP server (e2e)', () => {
     const huge = await call('web_fetch', { url: 'https://huge.acme.example/' });
     expect(JSON.parse(huge.content[0]!.text)).toMatchObject({ chars: 50_000, truncated: true });
     expect(huge.content[1]!.text.endsWith('[Truncated: the page is longer than 50,000 characters.]')).toBe(true);
-    expect(await totals()).toEqual({ spent: before.spent + 1.5, held: before.held });
+    const after = await totals();
+    expect(after.spent).toBeCloseTo(before.spent + 0.6, 4);
+    expect(after.held).toBeCloseTo(before.held, 4);
   });
 
   it('refuses private, internal and local addresses before the call, and a page that redirected to one after it, at no cost', async () => {
