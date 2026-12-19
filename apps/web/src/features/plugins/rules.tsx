@@ -78,7 +78,7 @@ function RuleMenu({ ability, onChange, disabled }: { ability: Ability; onChange:
       <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuRadioGroup value={ability.rule} onValueChange={(value) => onChange(value as Rule)}>
           {RULES.filter((rule) => ability.takes.includes(rule)).map((rule) => (
-            <DropdownMenuRadioItem key={rule} value={rule}>
+            <DropdownMenuRadioItem key={rule} value={rule} className={RULE_ITEM}>
               <RuleOption rule={rule} isDefault={rule === ability.default} />
             </DropdownMenuRadioItem>
           ))}
@@ -87,6 +87,9 @@ function RuleMenu({ ability, onChange, disabled }: { ability: Ability; onChange:
     </DropdownMenu>
   );
 }
+
+/** A menu item two lines high: a rule and what it does, or an account and whose it is. */
+export const RULE_ITEM = "h-auto min-h-[30px] items-start py-1.5";
 
 /** A rule in a rule menu: its icon, its name ("Default" beside the default) and what it does, in a line under it. */
 export function RuleOption({ rule, isDefault = false }: { rule: Rule; isDefault?: boolean }) {

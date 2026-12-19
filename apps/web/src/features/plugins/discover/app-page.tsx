@@ -14,7 +14,7 @@ import { isApiError } from "@/lib/http/errors";
 import { accountQuery, appPageQuery, pluginsQuery, useDeclineRequest, useUpdateAccount } from "../api";
 import { accountRulesPatch } from "../abilities";
 import { RuleMenu } from "../plugin-page";
-import { RuleChip } from "../rules";
+import { RULE_ITEM, RuleChip } from "../rules";
 import { useConnecting } from "../connecting";
 import { connectAction, ruleLabel, type Role } from "../format";
 import { entryOffer } from "../home";
@@ -237,7 +237,7 @@ function RulesFor({ accounts, shown, onPick }: { accounts: readonly Plugin[]; sh
                 <DropdownMenuLabel>Each account has its own rules</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={shown.id} onValueChange={(value) => onPick(value as string)}>
                   {accounts.map((plugin) => (
-                    <DropdownMenuRadioItem key={plugin.id} value={plugin.id}>
+                    <DropdownMenuRadioItem key={plugin.id} value={plugin.id} className={RULE_ITEM}>
                       <span className="flex min-w-0 flex-col">
                         <span className="truncate">{plugin.name}</span>
                         <span className="truncate text-xs text-muted-foreground">{plugin.owner.kind === "workspace" ? `Shared · ${plugin.handle ?? ""}` : `Yours · ${plugin.handle ?? ""}`}</span>

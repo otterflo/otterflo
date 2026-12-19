@@ -45,7 +45,7 @@ import { groupRuleChanges, groupTakes, RULES, type AbilityGroup, type GroupItem,
 import { ruleLabel } from "./format";
 import { barHeights, latelyOutcome, latelyPlace, type LatelyTone } from "./lately";
 import { pluginActivityQuery } from "./api";
-import { ABILITY_ICONS, RuleChip, RuleOption } from "./rules";
+import { ABILITY_ICONS, RULE_ITEM, RuleChip, RuleOption } from "./rules";
 import { starterRoutine, type Starter, type StarterIcon } from "./starters";
 import type { LatelyItem, PluginLately, Rule } from "./types";
 
@@ -318,7 +318,7 @@ export function RuleMenu({
           <DropdownMenuLabel className="truncate">{heading}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={rule} onValueChange={(value) => onPick(value as Rule)}>
             {RULES.filter((candidate) => takes.includes(candidate)).map((candidate) => (
-              <DropdownMenuRadioItem key={candidate} value={candidate}>
+              <DropdownMenuRadioItem key={candidate} value={candidate} className={RULE_ITEM}>
                 <RuleOption rule={candidate} />
               </DropdownMenuRadioItem>
             ))}
