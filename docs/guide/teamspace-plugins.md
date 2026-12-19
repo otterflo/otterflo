@@ -6,7 +6,9 @@ Open an app to see what agents can do with it and to connect it. If you see **As
 
 ## What agents may do with an account
 
-Each connected account has its own rules, one for each kind of thing it can do (reading, sending, deleting and so on), and you can set any single tool apart from its kind. An owner or admin, or you for your own account, can change them on the account's page, or on the app's page under **What agents can do**. Each tool has four icons, one per rule, and one click picks one; the same four at the top of **Reads** or **Changes** set the whole section at once. Every tool is listed. With more than one account, **Rules for** picks which one; **Open account** goes to its page.
+Each connected account has its own rules, one for each kind of thing it can do (reading, sending, deleting and so on), and you can set any single tool apart from its kind. An owner or admin, or you for your own account, can change them on the app's page, under **What agents can do**. Each tool has four icons, one per rule, and one click picks one; the same four at the top of **Reads** or **Changes** set the whole section at once. Every tool is listed.
+
+An app's page is also where its connected accounts live. With more than one, a tab for each sits above the account: its name and details, **Use in a chat**, **···** (rename, reconnect, disconnect), its rules, what agents did with it lately, and who can use it. Opening an account anywhere else, such as a team folder or the **Connected** tab, brings you here with that account picked.
 
 | Rule | What happens |
 |---|---|
@@ -49,10 +51,10 @@ When an owner or admin reminds you to sign in again, the reminder appears in **P
 Every account has a name of its own, such as **Sam's LinkedIn** or **Acme support inbox**. Plugins lists accounts by their name, with the account at the service (such as `hello@acme.example`) under it. Names help most when a team has more than one account of a service.
 
 - **When you connect it**, the **Name** field starts with a name made for you: your first name and the service for your own account (**Sam's LinkedIn**), the workspace's name and the service for a shared one (**Acme LinkedIn**). Change it before you connect, or keep it. If that name is already taken, the account's handle is added, such as **Sam's LinkedIn (@sam)**.
-- **To rename it**, open the account, choose **···** and then **Rename**. You can rename your own accounts; owners and admins can rename the workspace's.
+- **To rename it**, open the account (on its app's page), choose **···** and then **Rename**. You can rename your own accounts; owners and admins can rename the workspace's.
 - A name is one line of up to 60 characters. Two accounts of the same service in a workspace can't share a name, in any mix of capitals.
 
-Agents find accounts by these names too. Ask an agent to “post this from Acme LinkedIn” and it uses that account; **Use in a chat** on an account's page names it for you.
+Agents find accounts by these names too. Ask an agent to “post this from Acme LinkedIn” and it uses that account; **Use in a chat** beside an account on its app's page names it for you.
 
 ## Ask for an app
 

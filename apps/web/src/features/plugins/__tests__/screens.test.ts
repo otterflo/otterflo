@@ -27,7 +27,7 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
 
 const { PluginsHomePage } = await import("../home-page");
 const { PluginsPage } = await import("../plugins-page");
-const { AccountView } = await import("../account-page");
+const { AccountSections } = await import("../account-page");
 const { SourcePage } = await import("@/features/sources/source-page");
 const { sourceKeys } = await import("@/features/sources/api");
 const { cardImageSrc, PluginApprovalCard } = await import("../approval-card");
@@ -259,41 +259,28 @@ describe("Settings › Plugins: the owner parts (Q1)", () => {
   });
 });
 
-/** The rule a toggle has chosen: its checked segment's value; null with none checked. */
-function chosen(html: string, label: string): string | null {
-  const at = html.indexOf(`role="radiogroup" aria-label="${label}"`);
-  if (at < 0) throw new Error(`No toggle ${label}`);
-  const group = html.slice(at, html.indexOf("</div>", at));
-  const input = [...group.matchAll(/<input[^>]*>/g)].map((match) => match[0]).find((tag) => tag.includes('checked=""'));
-  return input ? (/value="([a-z_]+)"/.exec(input)?.[1] ?? null) : null;
-}
-
-describe("An account's page (W142b, W122)", () => {
+describe("An account on its app's page (W142b, W122; one page since 2026-12-19)", () => {
+  const RULES = createElement("section", { "data-rules": "" }, "What agents can do");
   const page = (account = HELLO_ACCOUNT, items = LATELY) =>
-    render(createElement(AccountView, { account }), (client) => {
+    render(createElement(AccountSections, { account, rules: RULES }), (client) => {
       client.setQueryData(pluginKeys.activity("ws-1", account.id), {
         pages: [{ plugins: [{ ...ACTIVITY.plugins[0]!, id: account.id }], items, next: null }],
         pageParams: [null],
       });
     });
 
-  it("shows its header, what it can do in groups with their exceptions, Lately, who can use it and Disconnect", () => {
+  it("shows its name and facts, the page's rules for it, Lately, who can use it and Disconnect", () => {
     role = "owner";
     const html = page();
-    // Its own name heads the page, the account at the provider beside its provider.
-    expect(html).toContain(">Acme support inbox</h1>");
+    // Its own name heads its part of the page, the account at the provider beside its provider.
+    expect(html).toMatch(/>\s*Acme support inbox\s*<\/h2>/);
     expect(html).toContain("Email (IMAP) · hello@acme.example");
     expect(html).toContain("Connected");
     for (const text of ["Email (IMAP)", "Support and Sales can use it", "Every agent, same rules", "Added by Dana Brooks · Nov 20"]) expect(html).toContain(text);
     expect(html).toContain("Use in a chat");
-    // Reads run; changes ask, but drafts run and deleting is off.
-    for (const text of [">Reads<", ">Changes<", ">Triggers<", "Search mail", "Read an email", "Save a draft", "Send an email", "Reply", "Move to a folder", "Delete email"]) expect(html).toContain(text);
-    // A toggle per section sets it all at once; one per row; the rule chosen is the checked segment.
-    expect(chosen(html, "Every read")).toBe("allowed");
-    expect(chosen(html, "Every change")).toBeNull();
-    expect(chosen(html, "Save a draft")).toBe("allowed");
-    expect(chosen(html, "Delete email")).toBe("off");
-    expect(html).not.toContain(" more<");
+    // The rules come from the page, after the account's header and before Lately.
+    expect(html.indexOf("data-rules")).toBeGreaterThan(html.indexOf("Use in a chat"));
+    expect(html.indexOf("data-rules")).toBeLessThan(html.indexOf("10 this week"));
     expect(html).toContain("2 routines");
     expect(html).toContain("10 this week");
     expect(html).toContain("Sent a reply to riley@globex.example");
@@ -312,7 +299,7 @@ describe("An account's page (W142b, W122)", () => {
     role = "owner";
     const message = "Otterflo Cloud changed how it connects Slack, so this sign-in ended. Reconnect Slack when it’s back in Plugins.";
     const gone = { ...HELLO_ACCOUNT, provider: "slack", providerName: "Slack", status: "needs_reconnect" as const, statusMessage: message };
-    const html = render(createElement(AccountView, { account: gone }), (client) => {
+    const html = render(createElement(AccountSections, { account: gone, rules: null }), (client) => {
       client.setQueryData(pluginKeys.catalog("ws-1"), CATALOG);
     });
     expect(html).toContain("Needs reconnecting");
@@ -322,12 +309,11 @@ describe("An account's page (W142b, W122)", () => {
     expect(html).not.toContain("Use in a chat");
   });
 
-  it("shows the rules without menus, and no Disconnect, to someone who can't manage it", () => {
+  it("shows no Disconnect, and no way to change who can use it, to someone who can't manage it", () => {
     role = "member";
     const html = page({ ...HELLO_ACCOUNT, canManage: false }, []);
     expect(html).not.toContain("Disconnect Acme support inbox");
     expect(html).not.toContain("Add a team or folder");
-    expect(html).not.toContain('aria-label="Changes: Asks first"');
     expect(html).toContain("No agent has used it yet.");
     role = "owner";
   });

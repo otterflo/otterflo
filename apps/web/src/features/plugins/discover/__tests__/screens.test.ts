@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { OVERVIEW } from "@/features/lookups/__tests__/fixtures";
 import { CATALOG, CONNECTED, HUBSPOT_PAGE, HUBSPOT_REQUEST, PEOPLE, TEAMS } from "../fixtures";
+import { HELLO_ACCOUNT } from "../../__tests__/fixtures";
+import type { Account, Plugin } from "../../types";
 
 let role: "owner" | "admin" | "member" = "owner";
 let search: Record<string, unknown> = {};
@@ -113,6 +115,15 @@ describe("the Plugins page (P16; Discover renamed, P12)", () => {
   });
 });
 
+/** The rule a toggle has chosen: its checked segment's value; null with none checked. */
+function chosen(html: string, label: string): string | null {
+  const at = html.indexOf(`role="radiogroup" aria-label="${label}"`);
+  if (at < 0) throw new Error(`No toggle ${label}`);
+  const group = html.slice(at, html.indexOf("</div>", at));
+  const input = [...group.matchAll(/<input[^>]*>/g)].map((match) => match[0]).find((tag) => tag.includes('checked=""'));
+  return input ? (/value="([a-z_]+)"/.exec(input)?.[1] ?? null) : null;
+}
+
 describe("an app's page (P13)", () => {
   const seed = (client: QueryClient) => client.setQueryData(pluginKeys.app("ws-1", "hubspot", true), HUBSPOT_PAGE);
 
@@ -155,5 +166,72 @@ describe("an app's page (P13)", () => {
     expect(html).toContain(">You<");
     expect(html).toContain("Declined");
     expect(html).not.toContain(">Approve<");
+  });
+});
+
+describe("an app's page with its accounts (one page since 2026-12-19)", () => {
+  const four = ["allowed", "needs_approval", "ask", "off"] as const;
+  const ACME: Account = {
+    ...HELLO_ACCOUNT,
+    id: "0d5c1c1e-1111-4222-8333-944455556666",
+    provider: "hubspot",
+    providerName: "HubSpot",
+    via: "cloud",
+    name: "Acme HubSpot",
+    handle: "acme.example",
+    accountKind: null,
+    mail: null,
+    triggers: [],
+    abilities: [
+      { id: "read", label: "Read", effect: "read", rule: "allowed", default: "allowed", takes: [...four], apis: 4 },
+      { id: "change", label: "Make changes", effect: "write", rule: "ask", default: "ask", takes: [...four], apis: 4 },
+    ],
+    apis: [
+      ...HUBSPOT_PAGE.apis.reads.items.map((item) => ({ api: item.api, title: item.title, ability: "read", writes: "never" as const, rule: "allowed" as const, own: false })),
+      ...HUBSPOT_PAGE.apis.changes.items.map((item) => ({
+        api: item.api,
+        title: item.title,
+        ability: "change",
+        writes: "always" as const,
+        rule: item.api === "hubspot.emails.send" ? ("off" as const) : ("ask" as const),
+        own: item.api === "hubspot.emails.send",
+      })),
+    ],
+  };
+  const SALES: Plugin = { ...ACME, id: "0d5c1c1e-2222-4222-8333-944455556666", name: "Acme Sales HubSpot", handle: "sales.acme.example" };
+  const seed = (client: QueryClient) => {
+    client.setQueryData(pluginKeys.app("ws-1", "hubspot", true), { ...HUBSPOT_PAGE, requests: [] });
+    client.setQueryData(pluginKeys.list("ws-1"), [ACME, SALES]);
+    client.setQueryData(pluginKeys.account(ACME.id), ACME);
+  };
+
+  it("shows a tab per account, the one picked with its name, menu and rules, a rule per tool, and Lately", () => {
+    role = "owner";
+    search = {};
+    const html = render(createElement(AppPage), seed);
+    expect(html).toContain('role="tablist" aria-label="Accounts"');
+    expect(html.match(/role="tab"/g)).toHaveLength(2);
+    expect(html).toMatch(/aria-selected="true"[^>]*>(?:(?!<\/button>).)*Acme HubSpot/);
+    expect(html).toMatch(/>\s*Acme HubSpot\s*<\/h2>/);
+    expect(html).toContain("Use in a chat");
+    expect(html).toContain("What agents can do");
+    // One tool off on its own: the others keep their ability's rule, and the section's toggle shows none.
+    expect(chosen(html, "Send a marketing email")).toBe("off");
+    expect(chosen(html, "Move a deal to another stage")).toBe("ask");
+    expect(chosen(html, "Every change")).toBeNull();
+    expect(chosen(html, "Every read")).toBe("allowed");
+    expect(html).toContain("Who can use it");
+    expect(html).toContain("Disconnect Acme HubSpot");
+  });
+
+  it("opens on the account an old address names", () => {
+    role = "owner";
+    search = { account: SALES.id };
+    const html = render(createElement(AppPage), (client) => {
+      seed(client);
+      client.setQueryData(pluginKeys.account(SALES.id), { ...ACME, ...SALES });
+    });
+    expect(html).toMatch(/>\s*Acme Sales HubSpot\s*<\/h2>/);
+    search = {};
   });
 });

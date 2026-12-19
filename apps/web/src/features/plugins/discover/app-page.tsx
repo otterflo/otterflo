@@ -5,15 +5,15 @@ import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { ArrowDown01Icon, ArrowRight01Icon, HugeiconsIcon, LockIcon, PencilEdit02Icon, UserMultipleIcon, ViewIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, LockIcon, PencilEdit02Icon, UserMultipleIcon, ViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { isApiError } from "@/lib/http/errors";
 import { accountQuery, appPageQuery, pluginsQuery, useDeclineRequest, useUpdateAccount } from "../api";
+import { AccountSections } from "../account-page";
 import { accountPatch, RULES, sectionChanges, sectionRule, type RuleChange } from "../abilities";
-import { RULE_ITEM, RuleChip, RuleToggle } from "../rules";
+import { RuleChip, RuleToggle } from "../rules";
 import { useConnecting } from "../connecting";
 import { connectAction, type Role } from "../format";
 import { entryOffer } from "../home";
@@ -55,7 +55,12 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
   // The accounts whose rules the page can show, and the one it shows (the workspace's first).
   const plugins = useQuery(pluginsQuery(workspace.id));
   const accounts = rulesAccounts(plugins.data ?? [], provider, me.user.id);
-  const [picked, setPicked] = useState<string | null>(null);
+  // `?account=` (an account's old address comes here with it) picks one; a tab picks another.
+  const [picked, setPicked] = useState<string | null>(search.account ?? null);
+  const pickAccount = (id: string) => {
+    setPicked(id);
+    void navigate({ to: ".", search: (previous: AppSearch) => ({ ...previous, account: id }), replace: true });
+  };
   const shown = accounts.find((plugin) => plugin.id === picked) ?? accounts[0] ?? null;
   const account = useQuery({ ...accountQuery(shown?.id ?? ""), enabled: !!shown });
   const ruled = account.data && account.data.id === shown?.id ? account.data : null;
@@ -146,18 +151,17 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
               />
             ) : null}
             <div className="flex min-w-0 flex-col items-start gap-8 @4xl:flex-row">
-              <section aria-label="What agents can do" className="flex w-full min-w-0 flex-1 flex-col gap-5">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                  <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">What agents can do</h2>
-                  <span className="flex-1" />
-                  {shown ? <RulesFor accounts={accounts} shown={shown} onPick={setPicked} /> : null}
-                </div>
-                {!shown && data.entry.kind === "account" ? (
-                  <p className="-mt-3 text-[12px] leading-4 text-muted-foreground">The rules every new {data.entry.name} account starts with. Connect one to change them.</p>
-                ) : null}
-                <ApiGroupCard title="Reads" icon="reads" group={data.apis.reads} account={ruled} busy={update.isPending} onPick={pick} />
-                <ApiGroupCard title="Changes" icon="changes" group={data.apis.changes} account={ruled} busy={update.isPending} onPick={pick} />
-              </section>
+              <div className="flex w-full min-w-0 flex-1 flex-col gap-5">
+                {accounts.length > 1 && shown ? <AccountTabs accounts={accounts} shown={shown} onPick={pickAccount} /> : null}
+                {ruled ? (
+                  <AccountSections
+                    account={ruled}
+                    rules={<WhatAgentsCanDo data={data} account={ruled} busy={update.isPending} onPick={pick} />}
+                  />
+                ) : (
+                  <WhatAgentsCanDo data={data} account={null} busy={update.isPending} onPick={pick} />
+                )}
+              </div>
               <SideColumn data={data} />
             </div>
           </>
@@ -218,43 +222,48 @@ function HeaderAction({ data, role, onConnect, onAsk }: { data: AppPageData; rol
   return <span className="shrink-0 text-xs text-muted-foreground">{offer.why}</span>;
 }
 
-/** "Rules for Acme HubSpot ▾" (a menu with more than one account), then "Open account ›". */
-function RulesFor({ accounts, shown, onPick }: { accounts: readonly Plugin[]; shown: Plugin; onPick: (id: string) => void }) {
+/**
+ * The app's connected accounts as tabs, when there is more than one: each has its own rules,
+ * Lately and who can use it, below. A tab's text keeps its weight when picked.
+ */
+function AccountTabs({ accounts, shown, onPick }: { accounts: readonly Plugin[]; shown: Plugin; onPick: (id: string) => void }) {
   return (
-    <span className="flex min-w-0 items-center gap-3 text-xs">
-      <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
-        Rules for
-        {accounts.length > 1 ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger aria-label={`Rules for ${shown.name}`} className="flex min-w-0 items-center gap-1 rounded-sm font-medium text-foreground outline-none hover:text-foreground focus-visible:bg-accent">
-              <span className="truncate">{shown.name}</span>
-              <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2.2} aria-hidden className="size-3 shrink-0" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Each account has its own rules</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={shown.id} onValueChange={(value) => onPick(value as string)}>
-                  {accounts.map((plugin) => (
-                    <DropdownMenuRadioItem key={plugin.id} value={plugin.id} className={RULE_ITEM} closeOnClick>
-                      <span className="flex min-w-0 flex-col">
-                        <span className="truncate">{plugin.name}</span>
-                        <span className="truncate text-xs text-muted-foreground">{plugin.owner.kind === "workspace" ? `Shared · ${plugin.handle ?? ""}` : `Yours · ${plugin.handle ?? ""}`}</span>
-                      </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <span className="truncate font-medium text-foreground">{shown.name}</span>
-        )}
-      </span>
-      <Link {...at.pluginAccount(shown)} className="flex shrink-0 items-center gap-0.5 rounded-sm font-medium text-primary outline-none hover:text-primary-hover focus-visible:bg-accent">
-        Open account
-        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-      </Link>
-    </span>
+    <div role="tablist" aria-label="Accounts" className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {accounts.map((plugin) => {
+        const selected = plugin.id === shown.id;
+        return (
+          <button
+            key={plugin.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onPick(plugin.id)}
+            className={cn(
+              "flex h-8 min-w-0 max-w-64 items-center gap-2 rounded-md border px-3 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-focus",
+              selected ? "border-border bg-accent text-foreground" : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            )}
+          >
+            {plugin.status === "needs_reconnect" ? <span aria-label="Needs reconnecting" className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
+            <span className="truncate font-medium">{plugin.name}</span>
+            <span className="truncate text-muted-foreground">{plugin.owner.kind === "workspace" ? (plugin.handle ?? "") : "yours"}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** What agents can do: Reads and Changes, the account's rules when one is shown, else the ones a new account starts with. */
+function WhatAgentsCanDo({ data, account, busy, onPick }: { data: AppPageData; account: Account | null; busy: boolean; onPick: (account: Account, changes: RuleChange[]) => void }) {
+  return (
+    <section aria-label="What agents can do" className="flex w-full min-w-0 flex-col gap-5">
+      <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">What agents can do</h2>
+      {!account && data.entry.kind === "account" ? (
+        <p className="-mt-3 text-[12px] leading-4 text-muted-foreground">The rules every new {data.entry.name} account starts with. Connect one to change them.</p>
+      ) : null}
+      <ApiGroupCard title="Reads" icon="reads" group={data.apis.reads} account={account} busy={busy} onPick={onPick} />
+      <ApiGroupCard title="Changes" icon="changes" group={data.apis.changes} account={account} busy={busy} onPick={onPick} />
+    </section>
   );
 }
 

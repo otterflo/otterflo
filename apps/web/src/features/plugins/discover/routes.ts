@@ -32,6 +32,8 @@ export interface AppSearch {
   request?: string;
   /** Opens the connect dialog once the page loads (the Inbox's Approve). */
   connect?: 1;
+  /** The connected account the page opens on: an account's old address comes here with it. */
+  account?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,6 +42,7 @@ export function validateAppSearch(search: Record<string, unknown>): AppSearch {
   return {
     ...(typeof search.request === "string" && UUID.test(search.request) ? { request: search.request } : {}),
     ...(search.connect === 1 || search.connect === "1" || search.connect === true ? { connect: 1 as const } : {}),
+    ...(typeof search.account === "string" && UUID.test(search.account) ? { account: search.account } : {}),
   };
 }
 

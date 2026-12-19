@@ -141,9 +141,6 @@ export function RuleToggle({
   );
 }
 
-/** A menu item two lines high: a rule and what it does, or an account and whose it is. */
-export const RULE_ITEM = "h-auto min-h-[30px] items-start py-1.5";
-
 /** "What agents may do" with "Agent rules ›" at its right. */
 export function AbilitiesHeading({ className, strong = false }: { className?: string; strong?: boolean }) {
   return (
