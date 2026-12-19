@@ -114,7 +114,7 @@ describe("the Plugins page (P16; Discover renamed, P12)", () => {
 });
 
 describe("an app's page (P13)", () => {
-  const seed = (client: QueryClient) => client.setQueryData(pluginKeys.app("ws-1", "hubspot"), HUBSPOT_PAGE);
+  const seed = (client: QueryClient) => client.setQueryData(pluginKeys.app("ws-1", "hubspot", true), HUBSPOT_PAGE);
 
   it("shows the request with Decline and Approve, what agents can do, and the side column", () => {
     role = "owner";
@@ -130,9 +130,11 @@ describe("an app's page (P13)", () => {
     expect(html).toContain(">Approve<");
     expect(html).toContain("184 tools · run on their own by default");
     expect(html).toContain("171 tools · ask a person first by default");
+    // Every tool shows, none folded away.
     expect(html).toContain("Find contacts and companies");
-    expect(html).not.toContain("Read lists");
-    expect(html).toContain("See all 184");
+    expect(html).toContain("Read lists");
+    expect(html).not.toContain("See all");
+    expect(html).not.toContain("Show fewer");
     expect(html).toContain("Ask first");
     expect(html).toContain(">Off<");
     expect(html).toContain("One shared account, or each person signs in");
@@ -147,7 +149,7 @@ describe("an app's page (P13)", () => {
     viewer = PEOPLE.sam;
     const declined = { ...HUBSPOT_REQUEST, declinedAt: new Date().toISOString(), declinedBy: PEOPLE.alex };
     const html = render(createElement(AppPage), (client) =>
-      client.setQueryData(pluginKeys.app("ws-1", "hubspot"), { ...HUBSPOT_PAGE, entry: { ...HUBSPOT_PAGE.entry, requested: { open: 0, teams: [], mine: false, by: [] } }, requests: [declined] }),
+      client.setQueryData(pluginKeys.app("ws-1", "hubspot", true), { ...HUBSPOT_PAGE, entry: { ...HUBSPOT_PAGE.entry, requested: { open: 0, teams: [], mine: false, by: [] } }, requests: [declined] }),
     );
     expect(html).toContain("Ask an admin");
     expect(html).toContain(">You<");

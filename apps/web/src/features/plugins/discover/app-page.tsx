@@ -12,15 +12,14 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { isApiError } from "@/lib/http/errors";
 import { accountQuery, appPageQuery, pluginsQuery, useDeclineRequest, useUpdateAccount } from "../api";
-import { accountRulesPatch } from "../abilities";
-import { RuleMenu } from "../plugin-page";
-import { RULE_ITEM, RuleChip } from "../rules";
+import { accountRulesPatch, RULES, sectionChanges, sectionRule } from "../abilities";
+import { RULE_ITEM, RuleChip, RuleToggle } from "../rules";
 import { useConnecting } from "../connecting";
-import { connectAction, ruleLabel, type Role } from "../format";
+import { connectAction, type Role } from "../format";
 import { entryOffer } from "../home";
 import { ProviderTile } from "../provider-tile";
 import type { Account, AppApiGroup, AppPage as AppPageData, Plugin, PluginRequest, Rule } from "../types";
-import { ruleHeading, rulesAccounts, toolRule } from "./app-rules";
+import { ruleHeading, rulesAccounts, sectionAbilities, toolRule } from "./app-rules";
 import { NativeChip, StatusDot } from "./app-card";
 import { KindBadge } from "../kind-badge";
 import { DiscoverBody, PluginsCrumbs } from "./page-bits";
@@ -29,9 +28,6 @@ import { appHeaderLine, categoryInfo, cardStatus, connectLines, entryCategory, g
 import { AskForAppDialog } from "./request-app-dialog";
 import { RequestBanner } from "./request-banner";
 import { type AppSearch, discoverAt } from "./routes";
-
-/** How many of each group the page shows before See all. */
-const SHOWN = 3;
 
 /** The request the page answers: `?request=`'s, else the newest open one. */
 export function pageRequest(requests: readonly PluginRequest[], wanted: string | undefined): PluginRequest | null {
@@ -50,7 +46,8 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
   const params = useParams({ strict: false }) as { provider?: string };
   const search = useSearch({ strict: false }) as AppSearch;
   const provider = given ?? params.provider ?? "";
-  const page = useQuery(appPageQuery(workspace.id, provider));
+  // Every tool, none folded away: `?apis=all`.
+  const page = useQuery(appPageQuery(workspace.id, provider, true));
   const { start, dialogs } = useConnecting();
   const decline = useDeclineRequest(workspace.id);
   const [asking, setAsking] = useState(false);
@@ -63,9 +60,10 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
   const account = useQuery({ ...accountQuery(shown?.id ?? ""), enabled: !!shown });
   const ruled = account.data && account.data.id === shown?.id ? account.data : null;
   const update = useUpdateAccount(workspace.id);
-  const pick = (target: Account, abilityId: string, rule: Rule) =>
+  const pick = (target: Account, changes: Array<{ id: string; rule: Rule }>) =>
+    changes.length &&
     update.mutate(
-      { accountId: target.id, patch: { rules: accountRulesPatch([{ id: abilityId, rule }], target) } },
+      { accountId: target.id, patch: { rules: accountRulesPatch(changes, target) } },
       { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
     );
   const data = page.data;
@@ -157,8 +155,8 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
                 {!shown && data.entry.kind === "account" ? (
                   <p className="-mt-3 text-[12px] leading-4 text-muted-foreground">The rules every new {data.entry.name} account starts with. Connect one to change them.</p>
                 ) : null}
-                <ApiGroupCard provider={provider} title="Reads" icon="reads" group={data.apis.reads} account={ruled} busy={update.isPending} onPick={pick} />
-                <ApiGroupCard provider={provider} title="Changes" icon="changes" group={data.apis.changes} account={ruled} busy={update.isPending} onPick={pick} />
+                <ApiGroupCard title="Reads" icon="reads" group={data.apis.reads} account={ruled} busy={update.isPending} onPick={pick} />
+                <ApiGroupCard title="Changes" icon="changes" group={data.apis.changes} account={ruled} busy={update.isPending} onPick={pick} />
               </section>
               <SideColumn data={data} />
             </div>
@@ -261,11 +259,10 @@ function RulesFor({ accounts, shown, onPick }: { accounts: readonly Plugin[]; sh
 }
 
 /**
- * A group of what agents can do: three rows, See all. With an account shown, each row is the
+ * A group of what agents can do: every tool, none hidden. With an account shown, each row is the
  * account's rule, a menu for who manages it; without one, the rule every new account starts with.
  */
 function ApiGroupCard({
-  provider,
   title,
   icon,
   group,
@@ -273,27 +270,37 @@ function ApiGroupCard({
   busy,
   onPick,
 }: {
-  provider: string;
   title: string;
   icon: "reads" | "changes";
   group: AppApiGroup;
   account: Account | null;
   busy: boolean;
-  onPick: (account: Account, ability: string, rule: Rule) => void;
+  onPick: (account: Account, changes: Array<{ id: string; rule: Rule }>) => void;
 }) {
-  const { workspace } = useActiveWorkspace();
-  const [all, setAll] = useState(false);
-  const full = useQuery({ ...appPageQuery(workspace.id, provider, true), enabled: all && group.total > group.items.length });
-  const items = all ? ((icon === "reads" ? full.data?.apis.reads.items : full.data?.apis.changes.items) ?? group.items) : group.items.slice(0, SHOWN);
+  const items = group.items;
+  // The whole section, one click: every ability its tools have in the account.
+  const section = account?.canManage ? sectionAbilities(account, icon) : [];
   if (group.total === 0) return null;
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
+      <div className="flex min-h-6.5 items-center gap-2 pr-[15px]">
         <HugeiconsIcon icon={icon === "reads" ? ViewIcon : PencilEdit02Icon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-foreground" />
         <h3 className="text-xs font-semibold text-foreground">{title}</h3>
-        <span className="text-[12px] leading-4 text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-[12px] leading-4 text-muted-foreground">
           {account ? `${group.total.toLocaleString("en-US")} ${group.total === 1 ? "tool" : "tools"} · ${account.name}’s rules` : groupLine(group.total, group.rule)}
         </span>
+        {account && section.length ? (
+          <>
+            <span className="shrink-0 text-[12px] leading-4 text-muted-foreground">All {title.toLowerCase()}</span>
+            <RuleToggle
+              value={sectionRule(section)}
+              takes={RULES.filter((rule) => section.some((ability) => ability.takes.includes(rule)))}
+              label={`Every ${title.toLowerCase().replace(/s$/, "")}`}
+              disabled={busy}
+              onPick={(rule) => onPick(account, sectionChanges(section, rule))}
+            />
+          </>
+        ) : null}
       </div>
       <ul className="flex flex-col overflow-hidden rounded-[10px] border border-border bg-background">
         {items.map((item) => {
@@ -306,16 +313,12 @@ function ApiGroupCard({
               </span>
               {account && own ? (
                 account.canManage ? (
-                  <RuleMenu
-                    rule={own.rule}
+                  <RuleToggle
+                    value={own.rule}
                     takes={own.ability.takes}
-                    label={`${item.title}: ${ruleLabel(own.rule)}`}
-                    heading={ruleHeading(own)}
+                    label={ruleHeading(own)}
                     disabled={busy}
-                    compact
-                    onPick={(rule) => {
-                      if (rule !== own.rule) onPick(account, own.ability.id, rule);
-                    }}
+                    onPick={(rule) => onPick(account, rule === own.rule ? [] : [{ id: own.ability.id, rule }])}
                   />
                 ) : (
                   <RuleChip rule={own.rule} className="h-5.5 px-1.5" />
@@ -333,13 +336,6 @@ function ApiGroupCard({
             </li>
           );
         })}
-        {group.total > SHOWN ? (
-          <li className="flex h-9 shrink-0 items-center px-3.5">
-            <button type="button" onClick={() => setAll((value) => !value)} className="rounded-sm text-[12px] leading-4 font-medium text-primary outline-none hover:text-primary-hover focus-visible:bg-accent">
-              {all ? "Show fewer" : `See all ${group.total.toLocaleString("en-US")}`}
-            </button>
-          </li>
-        ) : null}
       </ul>
     </div>
   );

@@ -36,3 +36,9 @@ export function toolRule(account: Pick<Account, "abilities" | "apis">, api: stri
 export function ruleHeading(rule: Pick<ToolRule, "ability" | "shares">): string {
   return rule.shares > 1 ? `${rule.ability.label} · ${rule.shares} tools share this rule` : rule.ability.label;
 }
+
+/** A section of the page (Reads: the APIs that never write; Changes: the rest) as the abilities its tools have in the account. */
+export function sectionAbilities(account: Pick<Account, "abilities" | "apis">, section: "reads" | "changes"): Ability[] {
+  const ids = new Set((account.apis ?? []).filter((api) => (api.writes === "never") === (section === "reads")).map((api) => api.ability));
+  return account.abilities.filter((ability) => ids.has(ability.id));
+}

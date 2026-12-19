@@ -5,12 +5,14 @@ import {
   accountRulesPatch,
   DATABASE_READ_TOOLS,
   GITHUB_CHANGE_TOOLS,
+  type GroupItem,
   groupOf,
   groupRule,
   groupRuleChanges,
   groupTakes,
+  sectionChanges,
+  sectionRule,
   toolItems,
-  type GroupItem,
 } from "../abilities";
 import type { Rule } from "../types";
 import { HELLO_ACCOUNT } from "./fixtures";
@@ -93,5 +95,30 @@ describe("a plugin's abilities in groups (contracts/plugins.md, \"A plugin's pag
     expect(reads.rule).toBe("allowed");
     expect(reads.exceptions.map((one) => one.id)).toEqual(["query_source"]);
     expect(toolItems(GITHUB_CHANGE_TOOLS, undefined)).toEqual([]);
+  });
+});
+
+describe("a section's toggle sets it all at once", () => {
+  const four = ["allowed", "needs_approval", "ask", "off"] as const;
+  const items = [
+    { id: "send", rule: "ask" as const, takes: [...four] },
+    { id: "delete", rule: "off" as const, takes: [...four] },
+    { id: "spend", rule: "ask" as const, takes: ["ask", "off"] as Array<(typeof four)[number]> },
+  ];
+
+  it("shows a rule only when every item has it", () => {
+    expect(sectionRule(items)).toBeNull();
+    expect(sectionRule(items.filter((item) => item.rule === "ask"))).toBe("ask");
+  });
+
+  it("gives every item that takes it the rule, exceptions included; spend keeps its own", () => {
+    expect(sectionChanges(items, "needs_approval")).toEqual([
+      { id: "send", rule: "needs_approval" },
+      { id: "delete", rule: "needs_approval" },
+    ]);
+    expect(sectionChanges(items, "off")).toEqual([
+      { id: "send", rule: "off" },
+      { id: "spend", rule: "off" },
+    ]);
   });
 });

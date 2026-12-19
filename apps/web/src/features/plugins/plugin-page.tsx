@@ -2,15 +2,6 @@ import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@otterflo/ui/components/dropdown-menu";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
@@ -41,11 +32,10 @@ import { routinesApi, useStoreRoutine } from "@/features/routines/api";
 import { PageHeader, TaskTeamSquare, useTaskTeams } from "@/features/tasks/task-bits";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { groupRuleChanges, groupTakes, RULES, type AbilityGroup, type GroupItem, type GroupKind } from "./abilities";
-import { ruleLabel } from "./format";
+import { groupTakes, sectionChanges, sectionRule, type AbilityGroup, type GroupItem, type GroupKind } from "./abilities";
 import { barHeights, latelyOutcome, latelyPlace, type LatelyTone } from "./lately";
 import { pluginActivityQuery } from "./api";
-import { ABILITY_ICONS, RULE_ITEM, RuleChip, RuleOption } from "./rules";
+import { ABILITY_ICONS, RuleChip, RuleToggle } from "./rules";
 import { starterRoutine, type Starter, type StarterIcon } from "./starters";
 import type { LatelyItem, PluginLately, Rule } from "./types";
 
@@ -170,11 +160,10 @@ export function abilityRow(key: string, label: string, item: GroupItem): ColumnR
   return { key, label, icon: ABILITY_ICONS[item.id] ?? Settings02Icon, item };
 }
 
-const MAX_ROWS = 6;
-
 /**
- * W142b's three columns: each with its kind, how many, and one rule for the group in its header;
- * an item whose rule isn't the group's shows its own. Who rules it changes either from its menu.
+ * W142b's three columns: each with its kind, how many, and a toggle in its header that sets every
+ * item at once (blank when they differ); each row has its own toggle. Who can't change them sees
+ * the group's rule, and an item's when it differs.
  */
 export function AbilityColumns({
   columns,
@@ -185,7 +174,7 @@ export function AbilityColumns({
   columns: AbilityColumn[];
   canManage: boolean;
   busy: boolean;
-  /** The items to change, and to what: a group's rule (Q3: exceptions stay) or one item's. */
+  /** The items to change, and to what: a whole section's (every item that takes the rule) or one item's. */
   onChange: (changes: Array<{ id: string; rule: Rule }>) => void;
 }) {
   return (
@@ -198,11 +187,10 @@ export function AbilityColumns({
 }
 
 function AbilityColumnCard({ column, canManage, busy, onChange }: { column: AbilityColumn; canManage: boolean; busy: boolean; onChange: (changes: Array<{ id: string; rule: Rule }>) => void }) {
-  const [open, setOpen] = useState(false);
   const kind = KIND[column.kind];
   const group = column.group;
-  const rows = open ? column.rows : column.rows.slice(0, MAX_ROWS);
-  const more = column.rows.length - rows.length;
+  // Every row, none folded away.
+  const rows = column.rows;
   return (
     <section aria-label={kind.title} className="flex min-w-0 flex-col">
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border py-2">
@@ -213,13 +201,12 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
         {column.aside ??
           (group?.rule ? (
             canManage ? (
-              <RuleMenu
-                rule={group.rule}
+              <RuleToggle
+                value={sectionRule(group.items)}
                 takes={groupTakes(group)}
-                label={`${kind.title}: ${ruleLabel(group.rule)}`}
-                heading={`Every ${kind.title.toLowerCase().replace(/s$/, "")}${group.exceptions.length ? ", but the exceptions" : ""}`}
+                label={`Every ${kind.title.toLowerCase().replace(/s$/, "")}`}
                 disabled={busy}
-                onPick={(rule) => onChange(groupRuleChanges(group, rule))}
+                onPick={(rule) => onChange(sectionChanges(group.items, rule))}
               />
             ) : (
               <RuleChip rule={group.rule} />
@@ -236,96 +223,24 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
               <li key={row.key} className="group/row flex h-10 shrink-0 items-center gap-2.5 border-b border-border last:border-b-0" title={row.hint ?? row.label}>
                 <HugeiconsIcon icon={row.icon} strokeWidth={1.6} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{row.label}</span>
-                {exception ? (
-                  canManage ? (
-                    <RuleMenu
-                      rule={exception.rule}
-                      takes={exception.takes}
-                      label={`${row.label}: ${ruleLabel(exception.rule)}`}
-                      heading={exception.label}
-                      disabled={busy}
-                      compact
-                      onPick={(rule) => onChange(rule === exception.rule ? [] : [{ id: exception.id, rule }])}
-                    />
-                  ) : (
-                    <RuleChip rule={exception.rule} className="h-5.5 px-1.5" />
-                  )
-                ) : row.item && canManage && group?.rule ? (
-                  <RuleMenu
-                    rule={row.item.rule}
+                {row.item && canManage && group?.rule ? (
+                  <RuleToggle
+                    value={row.item.rule}
                     takes={row.item.takes}
-                    label={`${row.label}: ${ruleLabel(row.item.rule)}`}
-                    heading={row.item.label}
+                    label={row.label}
                     disabled={busy}
-                    hidden
                     onPick={(rule) => onChange(rule === row.item!.rule ? [] : [{ id: row.item!.id, rule }])}
                   />
+                ) : exception ? (
+                  <RuleChip rule={exception.rule} className="h-5.5 px-1.5" />
                 ) : null}
               </li>
             );
           })}
-          {more > 0 ? (
-            <li className="flex h-10 shrink-0 items-center">
-              <button type="button" onClick={() => setOpen(true)} className="text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-                {more} more
-              </button>
-            </li>
-          ) : null}
         </ul>
       )}
       {column.note ? <p className="border-t border-border py-2 text-xs text-muted-foreground">{column.note}</p> : null}
     </section>
-  );
-}
-
-/**
- * A rule as a chip that opens a menu of the rules it takes. `hidden`: an item that follows its
- * group's rule, whose menu shows on hover or focus, so each item can become an exception.
- */
-export function RuleMenu({
-  rule,
-  takes,
-  label,
-  heading,
-  disabled,
-  compact = false,
-  hidden = false,
-  onPick,
-}: {
-  rule: Rule;
-  takes: readonly Rule[];
-  label: string;
-  heading: string;
-  disabled: boolean;
-  compact?: boolean;
-  hidden?: boolean;
-  onPick: (rule: Rule) => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        disabled={disabled}
-        aria-label={label}
-        className={cn(
-          "shrink-0 rounded-sm outline-none disabled:opacity-60",
-          hidden && "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100",
-        )}
-      >
-        <RuleChip rule={rule} menu className={compact || hidden ? "h-5.5 px-1.5" : undefined} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="truncate">{heading}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={rule} onValueChange={(value) => onPick(value as Rule)}>
-            {RULES.filter((candidate) => takes.includes(candidate)).map((candidate) => (
-              <DropdownMenuRadioItem key={candidate} value={candidate} className={RULE_ITEM}>
-                <RuleOption rule={candidate} />
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

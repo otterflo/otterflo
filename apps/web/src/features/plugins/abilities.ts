@@ -61,6 +61,17 @@ export function groupRuleChanges(group: Pick<AbilityGroup, "items" | "rule">, to
   return group.items.filter((item) => item.rule === group.rule && item.takes.includes(to)).map((item) => ({ id: item.id, rule: to }));
 }
 
+/** A section's rule when every item has the same one; null when they differ (the toggle then shows none). */
+export function sectionRule(items: readonly Pick<GroupItem, "rule">[]): Rule | null {
+  const first = items[0]?.rule ?? null;
+  return first !== null && items.every((item) => item.rule === first) ? first : null;
+}
+
+/** One click on a section's toggle: every item that takes the rule gets it; one that can't keeps its own. */
+export function sectionChanges(items: readonly Pick<GroupItem, "id" | "rule" | "takes">[], to: Rule): Array<{ id: string; rule: Rule }> {
+  return items.filter((item) => item.rule !== to && item.takes.includes(to)).map((item) => ({ id: item.id, rule: to }));
+}
+
 /** The rules the group's menu offers: what any of its items takes. */
 export function groupTakes(group: Pick<AbilityGroup, "items">): Rule[] {
   return RULES.filter((rule) => group.items.some((item) => item.takes.includes(rule)));

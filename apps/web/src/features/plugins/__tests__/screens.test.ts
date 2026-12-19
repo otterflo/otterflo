@@ -259,6 +259,15 @@ describe("Settings › Plugins: the owner parts (Q1)", () => {
   });
 });
 
+/** The rule a toggle has chosen: its checked segment's value; null with none checked. */
+function chosen(html: string, label: string): string | null {
+  const at = html.indexOf(`role="radiogroup" aria-label="${label}"`);
+  if (at < 0) throw new Error(`No toggle ${label}`);
+  const group = html.slice(at, html.indexOf("</div>", at));
+  const input = [...group.matchAll(/<input[^>]*>/g)].map((match) => match[0]).find((tag) => tag.includes('checked=""'));
+  return input ? (/value="([a-z_]+)"/.exec(input)?.[1] ?? null) : null;
+}
+
 describe("An account's page (W142b, W122)", () => {
   const page = (account = HELLO_ACCOUNT, items = LATELY) =>
     render(createElement(AccountView, { account }), (client) => {
@@ -279,10 +288,12 @@ describe("An account's page (W142b, W122)", () => {
     expect(html).toContain("Use in a chat");
     // Reads run; changes ask, but drafts run and deleting is off.
     for (const text of [">Reads<", ">Changes<", ">Triggers<", "Search mail", "Read an email", "Save a draft", "Send an email", "Reply", "Move to a folder", "Delete email"]) expect(html).toContain(text);
-    expect(html).toContain('aria-label="Reads: Runs"');
-    expect(html).toContain('aria-label="Changes: Asks first"');
-    expect(html).toContain('aria-label="Save a draft: Runs"');
-    expect(html).toContain('aria-label="Delete email: Off"');
+    // A toggle per section sets it all at once; one per row; the rule chosen is the checked segment.
+    expect(chosen(html, "Every read")).toBe("allowed");
+    expect(chosen(html, "Every change")).toBeNull();
+    expect(chosen(html, "Save a draft")).toBe("allowed");
+    expect(chosen(html, "Delete email")).toBe("off");
+    expect(html).not.toContain(" more<");
     expect(html).toContain("2 routines");
     expect(html).toContain("10 this week");
     expect(html).toContain("Sent a reply to riley@globex.example");
