@@ -234,6 +234,15 @@ export function popularProviders(rows: ReadonlyArray<{ provider: string; name: s
 
 export type ConnectedStatus = 'connected' | 'needs_attention' | 'unused';
 
+/**
+ * Whether a plugin counts as connected on Discover (its Connected tab, the catalog's counts, an
+ * app's Connected state): a disconnected account doesn't, as the umbrella list's "Disconnected"
+ * rows say; one that needs reconnecting still does, with its own state.
+ */
+export function countsAsConnected(plugin: { status: string }): boolean {
+  return plugin.status !== 'disconnected';
+}
+
 /** Days without a call before a connected app counts as unused. */
 export const UNUSED_DAYS = 30;
 
