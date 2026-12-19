@@ -25,7 +25,7 @@ import { useId } from "react";
 import { at } from "@/lib/links";
 import { useUpdateAccount } from "./api";
 import { RULES } from "./abilities";
-import { ruleHint, ruleLabel } from "./format";
+import { ruleLabel } from "./format";
 import type { Ability, Account, Rule } from "./types";
 
 /*
@@ -65,6 +65,14 @@ export function RuleChip({ rule, menu = false, className }: { rule: Rule; menu?:
     </span>
   );
 }
+
+/** A segment's tooltip after its rule's name: short enough for one line. */
+const RULE_TIP: Record<Rule, string> = {
+  allowed: "never asks",
+  needs_approval: "asks, except in Auto",
+  ask: "asks, even in Auto",
+  off: "agents can’t use it",
+};
 
 /** A chosen segment's tint, by rule: green runs, agent blue asks, gray off. */
 const RULE_SEGMENT: Record<Rule, string> = {
@@ -124,7 +132,7 @@ export function RuleToggle({
               <HugeiconsIcon icon={RULE_STYLE[rule].icon} strokeWidth={2} aria-hidden className={cn("size-3.5", checked && RULE_STYLE[rule].iconClass)} />
             </TooltipTrigger>
             <TooltipContent>
-              {ruleLabel(rule)} · {ruleHint(rule).replace(/^Agents /, "agents ").replace(/^Asks /, "asks ")}
+              {ruleLabel(rule)} · {RULE_TIP[rule]}
             </TooltipContent>
           </Tooltip>
         );
