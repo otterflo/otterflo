@@ -40,7 +40,7 @@ export interface DiscoverEntry extends CatalogEntry {
   /** Built-in lookups its account can answer instead. */
   canAnswer: string[];
   /** Open requests the caller can see. */
-  requested: { open: number; teams: Array<{ teamId: string; name: string }>; mine: boolean };
+  requested: { open: number; teams: Array<{ teamId: string; name: string }>; mine: boolean; by: Array<{ userId: string; name: string }> };
 }
 
 export interface DiscoverCatalog {
@@ -118,7 +118,12 @@ export class DiscoverService {
         category: marketplaceCategoryOf(entry.provider),
         toolCount: entry.counts ? entry.counts.reads + entry.counts.changes : null,
         canAnswer: lookupsAnsweredBy(entry.provider),
-        requested: { open: mine.length, teams: [...teams].map(([teamId, name]) => ({ teamId, name })), mine: mine.some((request) => request.requestedBy.userId === actor.userId) },
+        requested: {
+          open: mine.length,
+          teams: [...teams].map(([teamId, name]) => ({ teamId, name })),
+          mine: mine.some((request) => request.requestedBy.userId === actor.userId),
+          by: mine.map((request) => request.requestedBy),
+        },
       };
     });
     const categories = [
