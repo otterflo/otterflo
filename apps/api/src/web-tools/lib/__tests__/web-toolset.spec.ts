@@ -43,7 +43,7 @@ function budgets(refuse = false) {
 }
 
 const options = (service: WebBackend, spend: WebSpend, hosted = false) =>
-  createWebToolset({ backend: service, workspaceId: 'ws-1', userId: 'user-1', hosted, prices: { searchCents: 1, fetchCents: 0.5 }, spend, resolve });
+  createWebToolset({ backend: service, workspaceId: 'ws-1', userId: 'user-1', hosted, prices: { searchCents: 0.2, fetchCents: 0.2 }, spend, resolve });
 
 describe('web_search', () => {
   it('searches through the web service, holds the price first and charges it for an answer', async () => {
@@ -55,7 +55,21 @@ describe('web_search', () => {
     });
     // The limit is kept to 20; a self-hosted server never names its person.
     expect(sent).toEqual([{ tool: 'search', body: { query: 'acme spring launch', limit: 20 }, workspaceId: 'ws-1' }]);
-    expect(log).toEqual(['hold web_search 1', 'settle web_search 1']);
+    // Priced per 10 results: 20 is two blocks.
+    expect(log).toEqual(['hold web_search 0.4', 'settle web_search 0.4']);
+  });
+
+  it('prices a search per 10 results, from its limit', async () => {
+    const charges = async (limit?: number) => {
+      const { spend, log } = budgets();
+      await options(backend().service, spend).search({ query: 'acme', ...(limit === undefined ? {} : { limit }) });
+      return log;
+    };
+    expect(await charges()).toEqual(['hold web_search 0.2', 'settle web_search 0.2']);
+    expect(await charges(1)).toEqual(['hold web_search 0.2', 'settle web_search 0.2']);
+    expect(await charges(10)).toEqual(['hold web_search 0.2', 'settle web_search 0.2']);
+    expect(await charges(11)).toEqual(['hold web_search 0.4', 'settle web_search 0.4']);
+    expect(await charges(20)).toEqual(['hold web_search 0.4', 'settle web_search 0.4']);
   });
 
   it('names the person only on hosted Otterflo, and defaults to 10 results', async () => {
@@ -70,7 +84,7 @@ describe('web_search', () => {
     const error = await options(service, spend).search({ query: 'acme' }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ToolError);
     expect(error).toMatchObject({ message: 'The web service can’t be reached right now. Try again in a few minutes.', code: 'unavailable' });
-    expect(log).toEqual(['hold web_search 1', 'settle web_search 0']);
+    expect(log).toEqual(['hold web_search 0.2', 'settle web_search 0']);
   });
 
   it("says the plan's words when the allowance is used up", async () => {
@@ -89,9 +103,9 @@ describe('web_search', () => {
       fetch: async () => ({}),
     };
     const { spend, log } = budgets();
-    const toolset = createWebToolset({ backend: service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 1, fetchCents: 0.5 }, spend, resolve, signal: hangUp.signal });
+    const toolset = createWebToolset({ backend: service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 0.2, fetchCents: 0.2 }, spend, resolve, signal: hangUp.signal });
     await expect(toolset.search({ query: 'acme' })).rejects.toMatchObject({ message: 'The call stopped: the agent hung up.', code: 'canceled' });
-    expect(log).toEqual(['hold web_search 1', 'settle web_search 0']);
+    expect(log).toEqual(['hold web_search 0.2', 'settle web_search 0']);
   });
 
   it("stops before the call when a budget has no room, with the budget's own words", async () => {
@@ -107,7 +121,7 @@ describe('web_fetch', () => {
     const { spend, log } = budgets();
     expect(await options(service, spend).fetch({ url: 'https://acme.example/pricing' })).toMatchObject({ url: 'https://acme.example/pricing', finalUrl: 'https://acme.example/pricing', title: 'Acme', format: 'markdown', content: '# Acme', truncated: false });
     expect(sent).toEqual([{ tool: 'fetch', body: { url: 'https://acme.example/pricing', format: 'markdown', maxChars: FETCH_MAX_CHARS }, workspaceId: 'ws-1' }]);
-    expect(log).toEqual(['hold web_fetch 0.5', 'settle web_fetch 0.5']);
+    expect(log).toEqual(['hold web_fetch 0.2', 'settle web_fetch 0.2']);
   });
 
   it('refuses private, internal and local addresses before anything is held or sent', async () => {
@@ -129,7 +143,7 @@ describe('web_fetch', () => {
     const error = await options(service, spend).fetch({ url: 'https://redirect.acme.example/' }).catch((caught: unknown) => caught);
     expect(error).toMatchObject({ message: "redirect.acme.example redirected to 10.0.0.7, which is on a private network, so the page isn't read.", code: 'private_address' });
     expect(JSON.stringify(error)).not.toContain('secret');
-    expect(log).toEqual(['hold web_fetch 0.5', 'settle web_fetch 0']);
+    expect(log).toEqual(['hold web_fetch 0.2', 'settle web_fetch 0']);
     // A hop on the way counts as much as where it ended up.
     const hop = backend({ fetch: (body) => ({ url: body.url, finalUrl: 'https://acme.example/end', redirects: ['http://localhost/start'], content: 'x' }) });
     await expect(options(hop.service, budgets().spend).fetch({ url: 'https://acme.example/' })).rejects.toThrow('which is an internal address');
@@ -158,7 +172,7 @@ describe('web_fetch', () => {
   it("holds a server's own web service to every hop resolving here, and Otterflo Cloud's not", async () => {
     const hop = (kind: 'own' | 'cloud') => {
       const { service } = backend({ fetch: (body) => ({ url: body.url, finalUrl: 'https://nowhere.unknown-name.test/', redirects: [], content: 'x' }) });
-      return createWebToolset({ backend: { ...service, kind }, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 1, fetchCents: 0.5 }, spend: budgets().spend, resolve });
+      return createWebToolset({ backend: { ...service, kind }, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 0.2, fetchCents: 0.2 }, spend: budgets().spend, resolve });
     };
     await expect(hop('own').fetch({ url: 'https://acme.example/' })).rejects.toThrow("acme.example redirected to nowhere.unknown-name.test, which is an address this server could not look up, so the page isn't read.");
     await expect(hop('cloud').fetch({ url: 'https://acme.example/' })).resolves.toMatchObject({ finalUrl: 'https://nowhere.unknown-name.test/' });
@@ -177,7 +191,7 @@ describe('web_fetch', () => {
       workspaceId: 'ws-1',
       userId: 'user-1',
       hosted: false,
-      prices: { searchCents: 1, fetchCents: 0.5 },
+      prices: { searchCents: 0.2, fetchCents: 0.2 },
       spend: budgets().spend,
       resolve: counting,
       refusals: { over: () => refused >= 2, note: () => void refused++ },
@@ -197,12 +211,12 @@ describe('web_fetch', () => {
   it('logs a call the service refused as invalid as a bug, without its input', async () => {
     const problems: string[] = [];
     const { service } = backend({ fetch: () => Promise.reject(new WebServiceError(400, 'invalid', 'url: Invalid URL https://acme.example/secret', null, 'req_01')) });
-    const toolset = createWebToolset({ backend: service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 1, fetchCents: 0.5 }, spend: budgets().spend, resolve, onProblem: (message) => problems.push(message) });
+    const toolset = createWebToolset({ backend: service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 0.2, fetchCents: 0.2 }, spend: budgets().spend, resolve, onProblem: (message) => problems.push(message) });
     await expect(toolset.fetch({ url: 'https://acme.example/secret' })).rejects.toThrow('Something went wrong. Try again.');
     expect(problems).toEqual(['The web service refused a web_fetch call as invalid (request req_01): a bug in the API or the service.']);
     // A search it couldn't run is the query's, not a bug.
     const query = backend({ search: () => Promise.reject(new WebServiceError(400, 'invalid', 'x', { reason: 'query_refused' })) });
-    const words = await createWebToolset({ backend: query.service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 1, fetchCents: 0.5 }, spend: budgets().spend, resolve, onProblem: (message) => problems.push(message) })
+    const words = await createWebToolset({ backend: query.service, workspaceId: 'ws-1', userId: 'user-1', hosted: false, prices: { searchCents: 0.2, fetchCents: 0.2 }, spend: budgets().spend, resolve, onProblem: (message) => problems.push(message) })
       .search({ query: 'acme' })
       .catch((caught: unknown) => caught);
     expect(words).toMatchObject({ message: "The web service couldn't run that search. Try other words." });

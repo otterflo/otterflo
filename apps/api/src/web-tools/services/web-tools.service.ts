@@ -4,6 +4,8 @@ import type { Env } from '../../config/lib/env.js';
 import { fetchTransport } from '../../cloud/lib/cloud-transport.js';
 import { CloudService } from '../../cloud/services/cloud.service.js';
 import type { Resolve } from '../../model-providers/lib/private-endpoints.js';
+import { cloudLookupBackend, type LookupBackend, ownLookupBackend } from '../../lookups/lib/lookup-client.js';
+import { LookupSpendService } from '../../lookups/services/lookup-spend.service.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { FakeCloudWeb, type FakeCloudWebSeed, fakeWebResolve } from '../lib/fake-cloud-web.js';
 import { RefusedCalls } from '../lib/refused-calls.js';
@@ -36,12 +38,15 @@ export class WebToolsService {
   private readonly resolve: Resolve;
   private readonly own: WebBackend | null;
   private readonly cloudBackend: WebBackend;
+  private readonly ownLookups: LookupBackend | null;
+  private readonly cloudLookups: LookupBackend;
   /** Each person's refused calls in a workspace (lib/refused-calls.ts): many refusals turn their next calls away at once. */
   readonly refused = new RefusedCalls();
 
   constructor(
     private readonly cloud: CloudService,
     private readonly ledger: LedgerService,
+    private readonly lookupSpend: LookupSpendService,
     @InjectEnv() private readonly env: Env,
   ) {
     if (cloud.fake) {
@@ -52,8 +57,12 @@ export class WebToolsService {
     }
     // With the fake, `*.example` names resolve as the fake web means them, so the address checks run offline.
     this.resolve = cloud.fake ? fakeWebResolve(resolveAll) : resolveAll;
-    this.own = env.WEB_SERVICE_URL && env.WEB_SERVICE_TOKEN ? ownWebBackend({ baseUrl: env.WEB_SERVICE_URL, token: env.WEB_SERVICE_TOKEN, transport: fetchTransport }) : null;
+    const own = env.WEB_SERVICE_URL && env.WEB_SERVICE_TOKEN ? { baseUrl: env.WEB_SERVICE_URL, token: env.WEB_SERVICE_TOKEN, transport: fetchTransport } : null;
+    this.own = own ? ownWebBackend(own) : null;
     this.cloudBackend = cloudWebBackend(cloud.client);
+    // The lookup service is the web service's (contracts/lookups.md, "Which lookup service"): the same choice, credentials and transport.
+    this.ownLookups = own ? ownLookupBackend(own) : null;
+    this.cloudLookups = cloudLookupBackend(cloud.client);
   }
 
   /**
@@ -68,6 +77,13 @@ export class WebToolsService {
     return block === null || block === 'plan_limit' || block === 'cloud_unreachable' ? this.cloudBackend : null;
   }
 
+  /** The lookup service that serves this server now, or null: chosen as the web service is (`backend`). */
+  async lookupBackend(): Promise<LookupBackend | null> {
+    const web = await this.backend();
+    if (!web) return null;
+    return web.kind === 'own' ? this.ownLookups : this.cloudLookups;
+  }
+
   /** Whether web_search and web_fetch are listed on this server now. */
   async listed(): Promise<boolean> {
     return (await this.backend()) !== null;
@@ -76,12 +92,29 @@ export class WebToolsService {
   /** The tools for one caller, on `backend` (from `backend()`, read once for the request). */
   for(caller: WebCaller, backend: WebBackend): WebToolset {
     const spend: WebSpend = {
-      hold: async (_tool, cents) => {
+      hold: async (tool, cents) => {
         const runId = caller.runId ? await caller.runId() : null;
+        // The web tools count toward the lookups' monthly cap and the Search & SEO numbers (contracts/lookups.md, "Spend and the cap").
+        const teamId = await this.lookupSpend.teamOfRun(runId);
+        const usage = { workspaceId: caller.workspaceId, lookup: tool, teamId };
+        const capMonth = await this.lookupSpend.hold({ ...usage, holdCents: cents });
         // A run on its person's own plan pays for its model, not for the web: its web calls still count.
         const charge = { runId, workspaceId: caller.workspaceId, userId: caller.userId, teamId: null, ownPlanToo: true };
-        const month = await this.ledger.pluginHold({ ...charge, cents });
-        return { settle: (answered) => this.ledger.pluginSettle({ ...charge, month, heldCents: cents, spentCents: answered ? cents : 0 }) };
+        let month: string;
+        try {
+          month = await this.ledger.pluginHold({ ...charge, cents });
+        } catch (error) {
+          await this.lookupSpend.settle({ ...usage, month: capMonth, heldCents: cents, spentCents: 0, answered: false }).catch(() => undefined);
+          throw error;
+        }
+        return {
+          settle: async (answered) => {
+            await this.lookupSpend
+              .settle({ ...usage, month: capMonth, heldCents: cents, spentCents: answered ? cents : 0, answered })
+              .catch((error: unknown) => this.logger.warn(`A ${tool} call's lookup usage wasn't settled: ${error instanceof Error ? error.message : String(error)}`));
+            await this.ledger.pluginSettle({ ...charge, month, heldCents: cents, spentCents: answered ? cents : 0 });
+          },
+        };
       },
     };
     const key = `${caller.workspaceId}:${caller.userId}`;

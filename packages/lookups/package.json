@@ -1,0 +1,30 @@
+{
+  "name": "@otterflo/lookups",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Otterflo's built-in lookups, in one file (lookups.json): their categories, platforms, tool names, input schemas, answer shapes and list prices. The product API registers them as MCP tools; the lookup service reads the same file from a pinned release.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./lookups.json": "./lookups.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "lookups.json"
+  ],
+  "scripts": {
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@otterflo/typescript-config": "workspace:*",
+    "@types/node": "26.6.6",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

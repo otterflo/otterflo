@@ -74,7 +74,7 @@ import { RunFields } from './run-fields.js';
 import { type ContextRouting, RunRoutingService } from './run-routing.service.js';
 import { DEFAULT_EFFORT, type Effort, resolveEffort } from '../lib/effort.js';
 import { autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
-import { ruleForTool, webToolRules } from '../../tool-rules/lib/tool-catalog.js';
+import { LOOKUP_TOOLS, ruleForTool, webToolRules } from '../../tool-rules/lib/tool-catalog.js';
 import { askRules, cappedMode, macRules, modeRank, planningRules, runRules } from '../lib/run-modes.js';
 import { PLAN_FIRST_NOTE, PLAN_FIRST_NOT_HERE, PLAN_FIRST_NOT_HERE_REASON, PLAN_TOOL, planFirstRefusedAt } from '../../plans/lib/plan-words.js';
 import { ASK_NOTE, permissionModeFor } from '../lib/permission-mode.js';
@@ -143,7 +143,10 @@ export interface RunView {
   taskRun: boolean;
 }
 
-/** Tools a run kept to one folder (`writeScope`) never gets: they write elsewhere, or reach the web. */
+/**
+ * Tools a run kept to one folder (`writeScope`) never gets: they write elsewhere, or reach the web,
+ * the built-in lookups included (contracts/lookups.md, "Rules": it spends nothing outside its folder).
+ */
 export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   create_task: 'off',
   update_task: 'off',
@@ -152,6 +155,7 @@ export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   webfetch: 'off',
   web_search: 'off',
   web_fetch: 'off',
+  ...Object.fromEntries(LOOKUP_TOOLS.map((tool) => [tool.tool, 'off' as ToolRuleValue])),
 };
 
 /**

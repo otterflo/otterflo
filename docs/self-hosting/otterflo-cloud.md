@@ -1,6 +1,6 @@
 # Otterflo Cloud on a self-hosted server
 
-Otterflo Cloud is four optional services a self-hosted Otterflo server can use with one link: **plugins** (app accounts through Otterflo's own verified apps), **models** (Otterflo Cloud models with your plan's usage, and agents' web search and pages, [web-tools.md](web-tools.md)), **github** (Otterflo's GitHub App) and **storage** (file contents in Otterflo Cloud instead of your own bucket). Each one is optional, and your server works without any of them. The design is in [contracts/cloud-services.md](../../contracts/cloud-services.md).
+Otterflo Cloud is four optional services a self-hosted Otterflo server can use with one link: **plugins** (app accounts through Otterflo's own verified apps), **models** (Otterflo Cloud models with your plan's usage, and agents' built-in lookups, web search and pages included, [lookups.md](lookups.md)), **github** (Otterflo's GitHub App) and **storage** (file contents in Otterflo Cloud instead of your own bucket). Each one is optional, and your server works without any of them. The design is in [contracts/cloud-services.md](../../contracts/cloud-services.md).
 
 A server admin links the server in **Settings › Otterflo Cloud** and picks the services. This page covers linking, then each service's setup on the server as it ships.
 

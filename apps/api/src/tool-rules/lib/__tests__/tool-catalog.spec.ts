@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { LOOKUPS } from '@otterflo/lookups';
 import { planningRules, rulesForMode } from '../../../runs/lib/run-modes.js';
+import { SCOPED_RUN_OFF } from '../../../runs/services/runs.service.js';
 import {
   ALLOW_BY_DEFAULT,
   ASK_ONLY_TOOLS,
@@ -8,6 +10,7 @@ import {
   DECISION_TOOLS,
   defaultRule,
   HELPER_TOOLS,
+  LOOKUP_TOOLS,
   NO_ASK_TOOLS,
   offeredToRuns,
   OWN_BRANCH_TOOLS,
@@ -32,7 +35,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'images', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect(groups).toEqual(['read', 'write', 'design', 'images', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'lookups', 'post', 'helpers']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -119,6 +122,7 @@ describe('tool groups for the agent rules page', () => {
       ['webfetch', 'Search and read the web'],
       ['web_search', 'Search and read the web'],
       ['web_fetch', 'Search and read the web'],
+      ...LOOKUP_TOOLS.map((tool) => [tool.tool, 'Use built-in lookups']),
       ['post_message', 'Post to people'],
       ['ask_person', 'Post to people'],
       ['close_card', 'Post to people'],
@@ -153,12 +157,13 @@ describe('tool groups for the agent rules page', () => {
       'GitHub',
       'Use secrets',
       'Search and read the web',
+      'Use built-in lookups',
       'Post to people',
       'Start and manage subagents',
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'images', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'images', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'lookups', 'post', 'helpers']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -176,6 +181,23 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('web_fetch', { web_fetch: 'ask' }, true)).toBe('ask');
     // Read-only: Ask before changes leaves them running.
     expect(ruleForTool('web_search', rulesForMode('ask_before_changes', {}), true)).toBe('allowed');
+  });
+
+  it('lists the built-in lookups in a group of their own, each Allowed with no rule, untouched by webfetch (contracts/lookups.md, "Rules")', () => {
+    // Every lookup but the web tools, from the catalog, with its category for the page's subheads.
+    expect(LOOKUP_TOOLS.map((tool) => tool.tool)).toEqual(LOOKUPS.filter((entry) => !entry.webTool).map((entry) => entry.id));
+    expect(LOOKUP_TOOLS).toHaveLength(48);
+    const shown = toolsByGroup().find((tool) => tool.tool === 'company_lookup');
+    expect(shown).toMatchObject({ title: 'Look up a company', readOnly: true, category: 'Lead gen', group: { id: 'lookups', title: 'Use built-in lookups' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] });
+    expect(ruleForTool('news_search', {}, true)).toBe('allowed');
+    expect(ruleForTool('news_search', { news_search: 'ask' }, true)).toBe('ask');
+    // A stored webfetch rule of Off turns the web tools Off, never the lookups.
+    expect(Object.keys(webToolRules({ webfetch: 'off' }))).toEqual(['web_search', 'web_fetch']);
+    // Read-only: plan first and Ask before changes keep them.
+    expect(planLocks('company_lookup', true)).toBe(false);
+    expect(ruleForTool('company_lookup', rulesForMode('ask_before_changes', {}), true)).toBe('allowed');
+    // A run kept to one folder spends nothing outside it.
+    for (const tool of LOOKUP_TOOLS) expect(SCOPED_RUN_OFF[tool.tool]).toBe('off');
   });
 
   it('runs generate_image by default and can turn it Off; Ask before changes and Accept edits ask first (contracts/model-routing.md, "Images")', () => {

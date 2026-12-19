@@ -16,6 +16,9 @@
     },
     "./tools.json": "./tools.json"
   },
+  "dependencies": {
+    "@otterflo/lookups": "workspace:*"
+  },
   "files": [
     "index.js",
     "index.d.ts",
