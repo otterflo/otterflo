@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountLabel, folderOrder, fraction, groupTitle, iconStrip, pluginOwners, sharedWithEveryone, STRIP_MAX, stripTitle, teamPluginRows } from "../panel-groups";
+import { accountLabel, folderOrder, fraction, groupTitle, iconStrip, isConnected, pluginOwners, sharedWithEveryone, STRIP_MAX, stripTitle, teamPluginRows } from "../panel-groups";
 import type { Plugin, TeamPlugins } from "../types";
 
 const plugin = (id: string, extra: Partial<Plugin>): Plugin =>
@@ -108,5 +108,38 @@ describe("the panel's rows (P16)", () => {
     expect(fraction(0, 4)).toBe("0 / 4");
     expect(fraction(null, 4)).toBeNull();
     expect(fraction(3, undefined)).toBeNull();
+  });
+
+  it("leaves disconnected accounts out of the strips, and keeps one that needs reconnecting", () => {
+    expect([isConnected({ status: "connected" }), isConnected({ status: "needs_reconnect" }), isConnected({ status: "disconnected" }), isConnected({ status: "untested" })]).toEqual([true, true, false, true]);
+    const studio = { teamId: "studio", name: "Studio", folder: null };
+    const plugins = [
+      plugin("old-hubspot", { provider: "hubspot", providerName: "HubSpot", name: "Acme Studio (demo) HubSpot", handle: "Acme Studio", status: "disconnected", usedBy: [studio] }),
+      plugin("new-hubspot", { provider: "hubspot", providerName: "HubSpot", name: "Acme HubSpot", handle: "acme.example", status: "connected", usedBy: [studio] }),
+      plugin("old-hootsuite", { provider: "hootsuite", providerName: "Hootsuite", name: "Acme Studio (demo) Hootsuite", status: "disconnected", usedBy: [studio] }),
+      plugin("slack", { provider: "slack", providerName: "Slack", status: "needs_reconnect", usedBy: [studio] }),
+    ];
+    expect(sharedWithEveryone(plugins).map((item) => [item.provider, item.accounts])).toEqual([
+      ["hubspot", ["Acme HubSpot · acme.example"]],
+      ["slack", ["slack@acme.example"]],
+    ]);
+    expect(teamPluginRows("studio", undefined, plugins).map((row) => row.accountId)).toEqual(["new-hubspot", "slack"]);
+
+    const account = (id: string, name: string, status: string) => ({ id, name, handle: id, status, folder: null, connectedBy: null });
+    const team = {
+      teamId: "studio",
+      memberCount: 3,
+      canManage: true,
+      nudges: [],
+      plugins: [
+        { provider: "hubspot", providerName: "HubSpot", mode: "shared", available: true, yourStatus: null, accounts: [account("old-hubspot", "Acme Studio (demo) HubSpot", "disconnected"), account("new-hubspot", "Acme HubSpot", "connected")] },
+        { provider: "hootsuite", providerName: "Hootsuite", mode: "shared", available: true, yourStatus: null, accounts: [account("old-hootsuite", "Acme Studio (demo) Hootsuite", "disconnected")] },
+        { provider: "notion", providerName: "Notion", mode: "shared", available: true, yourStatus: null, accounts: [account("notion-1", "Acme wiki", "needs_reconnect")] },
+      ],
+    } as unknown as TeamPlugins;
+    expect(teamPluginRows("studio", team, []).map((row) => [row.provider, row.accountId, row.accounts])).toEqual([
+      ["hubspot", "new-hubspot", ["Acme HubSpot · new-hubspot"]],
+      ["notion", "notion-1", ["Acme wiki · notion-1"]],
+    ]);
   });
 });
