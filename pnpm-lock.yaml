@@ -275,6 +275,9 @@ importers:
       '@otterflo/diff':
         specifier: workspace:*
         version: link:../../packages/diff
+      '@otterflo/lookups':
+        specifier: workspace:*
+        version: link:../../packages/lookups
       '@otterflo/model-prices':
         specifier: workspace:*
         version: link:../../packages/model-prices
@@ -615,7 +618,11 @@ importers:
         specifier: 5.1.1
         version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
-  packages/agent-registry: {}
+  packages/agent-registry:
+    dependencies:
+      '@otterflo/lookups':
+        specifier: workspace:*
+        version: link:../lookups
 
   packages/cad:
     devDependencies:

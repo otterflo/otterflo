@@ -210,16 +210,21 @@ export function fetchFailedWords(reason: string, url: string): string {
   }
 }
 
-/** A used-up allowance, as the plan's words say it for the web tools: the same allowance as cloud models. */
-export function planLimitWords(details: PlanLimitDetails, hosted: boolean): string {
-  if (details.scope === 'deployment') return "Otterflo's included AI, web searches included, has reached today's limit for everyone. It resets at midnight UTC.";
+/**
+ * A used-up allowance, as the plan's words say it for the web tools: the same allowance as cloud
+ * models. `what` is what the allowance covers besides models, for the agent's words: web searches
+ * for the web tools, lookups for the built-in lookups.
+ */
+export function planLimitWords(details: PlanLimitDetails, hosted: boolean, what = 'web searches'): string {
+  const included = `${what} included`;
+  if (details.scope === 'deployment') return `Otterflo's included AI, ${included}, has reached today's limit for everyone. It resets at midnight UTC.`;
   if (details.mode === 'billing') {
     return hosted
-      ? "This workspace's included AI, web searches included, is used up for this period. Add AI credit to keep going."
-      : "This server's Otterflo account has used its included AI, web searches included, for this period. A server admin can add AI credit or change the plan on app.otterflo.com.";
+      ? `This workspace's included AI, ${included}, is used up for this period. Add AI credit to keep going.`
+      : `This server's Otterflo account has used its included AI, ${included}, for this period. A server admin can add AI credit or change the plan on app.otterflo.com.`;
   }
   const on = details.resetsAt ? `on ${resetsOn(details.resetsAt)}` : 'on the 1st';
-  if (details.scope === 'person') return `You've used this month's included AI, web searches included, across your workspaces. It resets ${on}.`;
-  if (details.scope === 'share') return `${hosted ? 'This workspace has' : "This server's Otterflo account has"} used its share of today's included AI, web searches included. It resets at midnight UTC.`;
-  return `${hosted ? 'This workspace has' : "This server's Otterflo account has"} used this month's included AI, web searches included. It resets ${on}.`;
+  if (details.scope === 'person') return `You've used this month's included AI, ${included}, across your workspaces. It resets ${on}.`;
+  if (details.scope === 'share') return `${hosted ? 'This workspace has' : "This server's Otterflo account has"} used its share of today's included AI, ${included}. It resets at midnight UTC.`;
+  return `${hosted ? 'This workspace has' : "This server's Otterflo account has"} used this month's included AI, ${included}. It resets ${on}.`;
 }

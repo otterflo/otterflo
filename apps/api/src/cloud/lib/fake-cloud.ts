@@ -114,6 +114,8 @@ export interface FakeCloudSeed {
   github?: Record<string, unknown>;
   /** The web service's results and pages (web-tools/lib/fake-cloud-web.ts). */
   web?: Record<string, unknown>;
+  /** The lookup service's available and paused lookups and their answers (lookups/lib/fake-cloud-lookups.ts). */
+  lookups?: Record<string, unknown>;
 }
 
 export class FakeError extends Error {

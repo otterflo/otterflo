@@ -8,12 +8,14 @@
 //
 // Plain JavaScript with types next to it (step-names.d.ts), like index.js: the web app's run view
 // and the product API's Running list (`currentStep`) read the same names without a build step.
-// No dependencies.
+// Its one dependency is the built-in lookups' catalog (@otterflo/lookups), for their step names.
 //
 // What a step acted on comes, in order, from its `paths` (workspace paths, mapped by the runner),
 // its tool input when a server sends one, and else its title as the runners and the built-in agent
 // write them ("Read /Marketing/brand.md", "Search the web for \"q\""). A file, a folder or a task
 // in a name is a part of its own (`{ text, path }`, `{ text, taskId }`), so the run view can open it.
+
+import { LOOKUPS } from '@otterflo/lookups';
 
 const str = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : null);
@@ -177,7 +179,30 @@ const OTTERFLO_TOOLS = {
   use_skill: 'skill',
   save_skill: 'save_skill',
   delete_skill: 'delete_skill',
+  // The built-in lookups (contracts/lookups.md, "MCP tools"): one kind, each named from its catalog entry.
+  ...Object.fromEntries(LOOKUPS.filter((entry) => !entry.webTool).map((entry) => [entry.id, 'lookup'])),
 };
+
+/** The built-in lookups by tool name: their step names (`doing`, `done`) and inputs. */
+const LOOKUP_ENTRIES = new Map(LOOKUPS.filter((entry) => !entry.webTool).map((entry) => [entry.id, entry]));
+
+/** Inputs a lookup searches for: named `for "…"`. Others are what it looked up: named after a colon. */
+const SEARCH_INPUTS = new Set(['query', 'question', 'topic', 'keywords', 'terms']);
+/** The inputs that name what a lookup acted on, most telling first. */
+const MAIN_INPUTS = ['query', 'question', 'company', 'url', 'handle', 'domain', 'email', 'name', 'profileUrl', 'symbol', 'symbols', 'terms', 'keywords', 'topic', 'place', 'location', 'store', 'app', 'title', 'condition', 'sponsor', 'advertiser', 'inventor', 'assignee', 'member'];
+
+/** A lookup's step: "Looking up a company: acme.example", "Searched the news for "acme launch"". */
+function lookupWords(f, tense) {
+  const entry = LOOKUP_ENTRIES.get(f.tool.lower);
+  const base = entry ? (tense === 'live' ? entry.doing : entry.done) : tense === 'live' ? 'Running a lookup' : 'Ran a lookup';
+  for (const key of MAIN_INPUTS) {
+    const raw = f.input[key];
+    const value = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string' && item.trim()).join(', ') : str(raw);
+    if (!value) continue;
+    return SEARCH_INPUTS.has(key) ? `${base} for "${clip(value, 50)}"` : `${base}: ${clip(key === 'url' ? hostOf(value) : value, 50)}`;
+  }
+  return base;
+}
 
 /**
  * `mcp__<server>__<name>`'s parts: the server up to its first `__` (it doesn't start with `_`), and
@@ -612,6 +637,11 @@ const NAMES = {
     live: (f) => [f.tool.lower === 'design_unbind' ? 'Unlinking data' : 'Linking data'],
     done: (f) => [f.tool.lower === 'design_unbind' ? 'Unlinked data' : 'Linked data'],
     many: (n) => `Linked data ${times(n)}`,
+  },
+  lookup: {
+    live: (f) => [lookupWords(f, 'live')],
+    done: (f) => [lookupWords(f, 'done')],
+    many: (n) => `Ran ${plural(n, 'lookup', 'lookups')}`,
   },
   websearch: {
     live: (f) => {

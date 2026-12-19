@@ -1,6 +1,10 @@
 // What a run had read from the outside world before it changed a skill (contracts/skills.md,
 // "Decided" R7 and B7): a web page, a search, an app account's data. Framework-free: callers pass
 // their own query function.
+import { LOOKUPS } from '@otterflo/lookups';
+
+/** The built-in lookups (contracts/lookups.md): every one reads the public web or a data source. */
+const LOOKUP_IDS = LOOKUPS.filter((entry) => !entry.webTool).map((entry) => entry.id);
 
 /** Steps that bring the outside world into a run, by tool name (lower case). */
 export const OUTSIDE_TOOLS = [
@@ -16,13 +20,19 @@ export const OUTSIDE_TOOLS = [
   'fetch',
   'run_plugin_api',
   'get_plugin_result',
+  // The built-in lookups, as agents name them: plain, with the MCP prefix, and OpenCode's.
+  ...LOOKUP_IDS,
+  ...LOOKUP_IDS.map((id) => `mcp__otterflo__${id}`),
+  ...LOOKUP_IDS.map((id) => `otterflo_${id}`),
 ];
 
 type Query = (sql: string, params: unknown[]) => Promise<unknown>;
 
 /** The words for what was read, for a card or a hold: "reading a web page". */
 export function outsideWords(tool: string): string {
-  return tool.includes('plugin') ? 'reading an app account' : tool.includes('search') ? 'searching the web' : 'reading a web page';
+  if (tool.includes('plugin')) return 'reading an app account';
+  if (LOOKUP_IDS.some((id) => tool === id || tool.endsWith(`_${id}`))) return 'using a built-in lookup';
+  return tool.includes('search') ? 'searching the web' : 'reading a web page';
 }
 
 /**

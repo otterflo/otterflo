@@ -6,6 +6,7 @@ import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notif
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { iconToSave, requirePerson } from '../../item-icons/lib/icon-rules.js';
+import { startNewTeamFolder } from '../../lookups/lib/new-team-folders.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { isReservedRootName, RESERVED_ROOT_NAME_MESSAGE } from '../../my-files/lib/my-files.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
@@ -96,6 +97,8 @@ export class TeamsService {
           const id = identifiers[0]!.id as string;
           // The creator joins the team they made.
           await this.addMemberRow(tx, id, actor.userId);
+          // Lookups start off in it when the workspace says new team folders do (contracts/lookups.md).
+          await startNewTeamFolder(tx, workspaceId, id);
           return id;
         });
       } catch (error) {

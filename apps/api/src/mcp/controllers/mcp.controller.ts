@@ -110,6 +110,8 @@ import { DecisionCardsService } from '../../decision-cards/services/decision-car
 import { PlansService } from '../../plans/services/plans.service.js';
 import { WEB_TOOL_NAMES } from '../../web-tools/lib/web-tools.js';
 import { WebToolsService } from '../../web-tools/services/web-tools.service.js';
+import { LOOKUP_TOOL_NAMES } from '../../lookups/lib/lookup-tools.js';
+import { LookupsService } from '../../lookups/services/lookups.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -119,6 +121,12 @@ function usesTools(body: unknown): boolean {
   if (Array.isArray(body)) return true;
   const method = body && typeof body === 'object' ? (body as { method?: unknown }).method : undefined;
   return typeof method === 'string' && method.startsWith('tools/');
+}
+
+/** An `initialize` request: its answer carries the server's instructions. */
+function initializes(body: unknown): boolean {
+  const message = body && typeof body === 'object' && !Array.isArray(body) ? (body as { method?: unknown }) : null;
+  return message?.method === 'initialize';
 }
 
 /** The `tools/call` requests in a message or a batch, by their JSON-RPC ids. */
@@ -277,6 +285,8 @@ export class McpController {
     private readonly skillSettings: SkillsService,
     // web_search and web_fetch through the web service (contracts/web-tools.md).
     private readonly webTools: WebToolsService,
+    // The built-in lookups (contracts/lookups.md, "MCP tools").
+    private readonly lookups: LookupsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -412,6 +422,17 @@ export class McpController {
     // The web service that serves the web tools (contracts/web-tools.md, "Which web service"): read only for a request
     // that lists or calls them, so another tool's call costs nothing more. None: the tools aren't listed.
     const webBackend = usesTools(body) && listsOrCalls(body, WEB_TOOL_NAMES) ? await this.webTools.backend() : null;
+    // The built-in lookups this caller has (contracts/lookups.md, "Which lookups a caller has"): read for a request that
+    // lists or calls them, and for `initialize`, whose instructions say which are off or answered by a plugin.
+    const lookupsListed =
+      (usesTools(body) && listsOrCalls(body, LOOKUP_TOOL_NAMES)) || initializes(body)
+        ? await this.lookups
+            .listedFor({ workspaceId: actor.apiKey!.workspaceId, userId: actor.userId, runId: run ? async () => (await run()).id : null, signal: hangUp.signal })
+            .catch((error: unknown) => {
+              logger.warn(`The built-in lookups couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
+              return null;
+            })
+        : null;
     // The design tools' context for this request: the same storage token as the file tools, so a task run reaches its team only.
     const designOpen = this.designTools.for({
       actor,
@@ -597,6 +618,8 @@ export class McpController {
               signal: hangUp.signal,
             })
         : undefined,
+      // The built-in lookups: each listed one a tool of its own, charged to the run or the person.
+      lookupsListed ? { toolset: lookupsListed.toolset, listed: lookupsListed.listed, instructions: lookupsListed.instructions } : undefined,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
