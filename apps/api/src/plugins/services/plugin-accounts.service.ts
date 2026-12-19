@@ -45,6 +45,8 @@ export interface AccountRow {
   status: AccountStatus;
   status_message: string | null;
   rules: Record<string, string>;
+  /** Rules for single tools, by API id, over their abilities' (contracts/plugins.md, "Rules"). */
+  api_rules: Record<string, string>;
   mail: AccountMail | null;
   password_sealed: string | null;
   smtp_password_sealed: string | null;
@@ -111,7 +113,8 @@ export interface AccountView extends PluginView {
   accountKind: string | null;
   abilities: AbilityView[];
   /** What it can do, for who sees it whole (contracts/plugins.md, "Accounts"): its provider's APIs, as a call of each counts. */
-  apis: Array<{ api: string; title: string; ability: AbilityId; writes: 'never' | 'always' | 'sometimes' }>;
+  /** `rule`: the tool's own rule when someone set one, else its ability's. `own`: someone set it for this tool. */
+  apis: Array<{ api: string; title: string; ability: AbilityId; writes: 'never' | 'always' | 'sometimes'; rule: PluginRule; own: boolean }>;
   /** The events it can start a routine on, for who sees it whole; none on this server's own mail client. */
   triggers: Array<{ event: string; label: string; hint: string }>;
   canManage: boolean;
@@ -338,6 +341,16 @@ export class PluginAccountsService {
     return defaultAbilityRule(ability, strict);
   }
 
+  /**
+   * A tool's rule on an account: its own, if someone set one its ability takes, else its ability's
+   * (ruleOf). Needs approval is still to be settled by the caller's mode.
+   */
+  ruleOfApi(account: Pick<AccountRow, 'rules' | 'api_rules'>, api: string, ability: AbilityId, strict = false): PluginRule {
+    const set = account.api_rules?.[api];
+    if (isPluginRule(set) && abilityTakes(ability).includes(set)) return set;
+    return this.ruleOf(account, ability, strict);
+  }
+
   abilities(account: AccountRow, apis: readonly ConnectApi[] | null): AbilityView[] {
     const counts = new Map<AbilityId, number>();
     for (const api of apis ?? []) {
@@ -406,7 +419,12 @@ export class PluginAccountsService {
       rules: this.summary(account, abilities),
       accountKind: account.account_kind,
       abilities: whole ? abilities : [],
-      apis: whole ? (apis ?? []).map((api) => ({ api: api.api, title: api.title, ability: abilityOf(api), writes: api.writes })) : [],
+      apis: whole
+        ? (apis ?? []).map((api) => {
+            const ability = abilityOf(api);
+            return { api: api.api, title: api.title, ability, writes: api.writes, rule: this.ruleOfApi(account, api.api, ability), own: isPluginRule(account.api_rules?.[api.api]) };
+          })
+        : [],
       triggers: whole ? triggersOf(account) : [],
       canManage,
       cantSee,
@@ -482,15 +500,17 @@ export class PluginAccountsService {
   }
 
   /** Changes its name, rules and who can use it (PATCH; a direct mailbox's password and hosts go through MailboxesService). */
-  async update(actor: Actor, accountId: string, input: { name?: unknown; rules?: unknown; usedBy?: unknown }): Promise<AccountView> {
+  async update(actor: Actor, accountId: string, input: { name?: unknown; rules?: unknown; apiRules?: unknown; usedBy?: unknown }): Promise<AccountView> {
     const { account, reach } = await this.readable(actor, accountId);
     if (!this.manages(account, reach)) {
       throw forbidden(account.owner_kind === 'person' ? 'Only its person can change this account.' : 'Only owners and admins can change the workspace’s accounts.');
     }
     const rules = { ...(account.rules ?? {}) };
+    const apiRules: Record<string, string> = { ...(account.api_rules ?? {}) };
+    const catalog = input.rules !== undefined || input.apiRules !== undefined ? await this.apisOf(account) : [];
     if (input.rules !== undefined) {
       if (!input.rules || typeof input.rules !== 'object' || Array.isArray(input.rules)) throw invalid('rules is an object of ability and rule.', { field: 'rules' });
-      const known = new Set(this.abilities(account, await this.apisOf(account)).map((ability) => ability.id));
+      const known = new Set(this.abilities(account, catalog).map((ability) => ability.id));
       for (const [ability, rule] of Object.entries(input.rules as Record<string, unknown>)) {
         if (!isAbility(ability) || !known.has(ability)) throw invalid(`${providerName(account.provider)} has no ability ${ability}.`, { field: 'rules' });
         if (rule === null) {
@@ -503,6 +523,28 @@ export class PluginAccountsService {
         rules[ability] = rule;
       }
     }
+    // One tool's rule, over its ability's (contracts/plugins.md, "Rules"); null puts it back to its ability's.
+    if (input.apiRules !== undefined) {
+      if (!input.apiRules || typeof input.apiRules !== 'object' || Array.isArray(input.apiRules)) throw invalid('apiRules is an object of API and rule.', { field: 'apiRules' });
+      for (const [sku, rule] of Object.entries(input.apiRules as Record<string, unknown>)) {
+        const api = catalog.find((candidate) => candidate.api === sku);
+        if (!api) throw invalid(`${providerName(account.provider)} has no API ${sku}.`, { field: 'apiRules' });
+        if (rule === null) {
+          delete apiRules[sku];
+          continue;
+        }
+        const ability = abilityOf(api);
+        if (!isPluginRule(rule) || !abilityTakes(ability).includes(rule)) {
+          throw invalid(`${api.title} takes ${abilityTakes(ability).join(' or ')}.`, { field: 'apiRules' });
+        }
+        apiRules[sku] = rule;
+      }
+    }
+    // A tool's rule that is its ability's anyway is dropped, so it follows its ability from now on.
+    for (const [sku, rule] of Object.entries(apiRules)) {
+      const api = catalog.find((candidate) => candidate.api === sku);
+      if (api && rule === this.ruleOf({ rules }, abilityOf(api))) delete apiRules[sku];
+    }
     const name = input.name === undefined ? null : parseAccountName(input.name);
     if (name !== null && name !== account.name) await this.requireFreeName(this.db.manager, account, name);
     let usedBy: Array<{ teamId: string; subpath: string | null }> | null = null;
@@ -512,11 +554,12 @@ export class PluginAccountsService {
     }
     await this.db
       .transaction(async (manager) => {
-        await manager.query(`UPDATE "plugin_accounts" SET "name" = COALESCE($4, "name"), "rules" = $2, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [
+        await manager.query(`UPDATE "plugin_accounts" SET "name" = COALESCE($4, "name"), "rules" = $2, "api_rules" = $5, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [
           account.id,
           JSON.stringify(rules),
           actor.userId,
           name,
+          JSON.stringify(apiRules),
         ]);
         if (usedBy) await this.replaceUsedBy(manager, account.id, usedBy);
       })

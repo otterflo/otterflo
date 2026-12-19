@@ -21,6 +21,15 @@ export interface GroupItem {
   takes: readonly Rule[];
   /** What it covers, in words: an ability's APIs ("Search Notion", "Read a page"). */
   covers: string[];
+  /** An account ability's tools, each with its rule (its own, or the ability's). */
+  apis?: Array<{ api: string; title: string; rule: Rule; own: boolean }>;
+}
+
+/** A rule picked: for an ability or a tool rule (`id`), or for one of an ability's tools (`api`). */
+export interface RuleChange {
+  id: string;
+  rule: Rule;
+  api?: string;
 }
 
 export interface AbilityGroup {
@@ -67,9 +76,14 @@ export function sectionRule(items: readonly Pick<GroupItem, "rule">[]): Rule | n
   return first !== null && items.every((item) => item.rule === first) ? first : null;
 }
 
-/** One click on a section's toggle: every item that takes the rule gets it; one that can't keeps its own. */
-export function sectionChanges(items: readonly Pick<GroupItem, "id" | "rule" | "takes">[], to: Rule): Array<{ id: string; rule: Rule }> {
-  return items.filter((item) => item.rule !== to && item.takes.includes(to)).map((item) => ({ id: item.id, rule: to }));
+/**
+ * One click on a section's toggle: every item that takes the rule gets it, its tools with rules of
+ * their own included (accountPatch puts them back to the ability's); one that can't keeps its own.
+ */
+export function sectionChanges(items: readonly Pick<GroupItem, "id" | "rule" | "takes" | "apis">[], to: Rule): RuleChange[] {
+  return items
+    .filter((item) => item.takes.includes(to) && (item.rule !== to || (item.apis ?? []).some((api) => api.own && api.rule !== to)))
+    .map((item) => ({ id: item.id, rule: to }));
 }
 
 /** The rules the group's menu offers: what any of its items takes. */
@@ -90,6 +104,9 @@ export function accountGroups(account: Pick<Account, "abilities" | "apis">): { r
       default: ability.default,
       takes: ability.takes,
       covers: (account.apis ?? []).filter((api) => api.ability === ability.id).map((api) => api.title),
+      apis: (account.apis ?? [])
+        .filter((api) => api.ability === ability.id)
+        .map((api) => ({ api: api.api, title: api.title, rule: api.rule ?? ability.rule, own: api.own ?? false })),
       effect: ability.effect,
     }),
   );
@@ -100,15 +117,25 @@ export function accountGroups(account: Pick<Account, "abilities" | "apis">): { r
   };
 }
 
-/** What `PATCH /v1/plugins/accounts/:id` takes for rule changes: a rule back at its default goes as null. */
-export function accountRulesPatch(changes: ReadonlyArray<{ id: string; rule: Rule }>, account: Pick<Account, "abilities">): Record<string, Rule | null> {
-  const patch: Record<string, Rule | null> = {};
+/**
+ * What `PATCH /v1/plugins/accounts/:id` takes for rule changes. An ability's rule back at its
+ * default goes as null, and its tools with rules of their own follow it again (apiRules null). A
+ * tool's rule goes as it is: the API drops one that is its ability's anyway.
+ */
+export function accountPatch(changes: readonly RuleChange[], account: Pick<Account, "abilities" | "apis">): { rules?: Record<string, Rule | null>; apiRules?: Record<string, Rule | null> } {
+  const rules: Record<string, Rule | null> = {};
+  const apiRules: Record<string, Rule | null> = {};
   for (const change of changes) {
     const ability = account.abilities.find((candidate) => candidate.id === change.id);
     if (!ability) continue;
-    patch[change.id] = change.rule === ability.default ? null : change.rule;
+    if (change.api) {
+      apiRules[change.api] = change.rule;
+      continue;
+    }
+    rules[change.id] = change.rule === ability.default ? null : change.rule;
+    for (const api of account.apis ?? []) if (api.ability === ability.id && api.own) apiRules[api.api] = null;
   }
-  return patch;
+  return { ...(Object.keys(rules).length ? { rules } : {}), ...(Object.keys(apiRules).length ? { apiRules } : {}) };
 }
 
 // GitHub and databases: the workspace's tool rules -----------------------------------------------

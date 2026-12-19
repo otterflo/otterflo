@@ -136,3 +136,24 @@ describe('renaming an account (PATCH name)', () => {
     expect((await error(service.update(actor(DANA), ACMES, { name: 'x'.repeat(61) }))).getStatus()).toBe(400);
   });
 });
+
+describe('a rule for one tool (contracts/plugins.md, "Rules")', () => {
+  const service = new PluginAccountsService({} as DataSource, {} as WorkspaceAccessService, {} as ConnectService, {} as AgentFilesNotifier);
+
+  it('wins over its ability’s rule; any other tool of the ability keeps the ability’s', () => {
+    const account = { rules: { change: 'needs_approval' }, api_rules: { 'hubspot.deals.update': 'ask' } };
+    expect(service.ruleOfApi(account, 'hubspot.deals.update', 'change')).toBe('ask');
+    expect(service.ruleOfApi(account, 'hubspot.contacts.update', 'change')).toBe('needs_approval');
+  });
+
+  it('is left out when its ability can’t take it: spend never runs on its own', () => {
+    const account = { rules: {}, api_rules: { 'google-ads.budget.update': 'allowed' } };
+    expect(service.ruleOfApi(account, 'google-ads.budget.update', 'spend')).toBe('ask');
+  });
+
+  it('follows its ability, and the strict modes’ defaults, when none is set', () => {
+    const account = { rules: {}, api_rules: {} };
+    expect(service.ruleOfApi(account, 'imap.draft', 'draft')).toBe('allowed');
+    expect(service.ruleOfApi(account, 'imap.draft', 'draft', true)).toBe('ask');
+  });
+});

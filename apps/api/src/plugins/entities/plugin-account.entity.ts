@@ -81,6 +81,10 @@ export class PluginAccount {
   @Column({ type: 'jsonb', default: () => "'{}'" })
   rules: Record<string, string>;
 
+  /** Only the rules someone set for one tool, by the API's id, over its ability's: `{ "hubspot.contacts.update": "ask" }`. */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  apiRules: Record<string, string>;
+
   @Column({ type: 'jsonb', nullable: true })
   mail: AccountMail | null;
 

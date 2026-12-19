@@ -35,7 +35,7 @@ import { at, idFromSlug } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { WindowDragRow } from "@/shell/window-chrome";
 import { firstName, plural } from "@/features/chats/format";
-import { accountGroups, accountRulesPatch, type AbilityGroup } from "./abilities";
+import { accountGroups, accountPatch, type AbilityGroup } from "./abilities";
 import { RenameAccountDialog } from "./account-name";
 import { accountQuery, catalogQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
@@ -110,10 +110,12 @@ export function AccountPage() {
   return <AccountView account={account.data} />;
 }
 
-/** A column's rows: the APIs each ability covers, or the ability itself when none are known, so every rule shows. */
+/** A column's rows: each ability's tools, each with its own rule, or the ability itself when none are known, so every rule shows. */
 function rowsOf(group: AbilityGroup): ColumnRow[] {
   return group.items.flatMap((item) =>
-    item.covers.length ? item.covers.map((title, index) => abilityRow(`${item.id}:${index}`, title, item)) : [abilityRow(item.id, item.label, item)],
+    item.apis?.length
+      ? item.apis.map((api) => ({ ...abilityRow(`${item.id}:${api.api}`, api.title, item), api: { api: api.api, rule: api.rule } }))
+      : [abilityRow(item.id, item.label, item)],
   );
 }
 
@@ -230,7 +232,7 @@ export function AccountView({ account }: { account: Account }) {
           onChange={(changes) => {
             if (!changes.length) return;
             update.mutate(
-              { accountId: account.id, patch: { rules: accountRulesPatch(changes, account) } },
+              { accountId: account.id, patch: accountPatch(changes, account) },
               { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
             );
           }}

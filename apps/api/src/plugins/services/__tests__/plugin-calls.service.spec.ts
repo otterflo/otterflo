@@ -34,6 +34,7 @@ function service(rows: object[] = [mailbox]) {
     abilities: () => [],
     apisOf: async () => [],
     ruleOf: () => 'allowed',
+    ruleOfApi: () => 'allowed',
   } as unknown as PluginAccountsService;
   const db = {
     query: async () => [{ id: DATABASE, name: 'Prod database', kind: 'postgres', root_id: 'root-1', team_id: 'team-1', status: 'connected' }],

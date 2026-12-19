@@ -253,6 +253,10 @@ export interface AccountApi {
   title: string;
   ability: string;
   writes: "never" | "always" | "sometimes";
+  /** Its rule: its own when someone set one, else its ability's. */
+  rule?: Rule;
+  /** Someone set a rule for this tool alone. */
+  own?: boolean;
 }
 
 export interface AccountTrigger {
@@ -268,6 +272,8 @@ export interface AccountPatch {
   /** Its new name: one line, 1 to 60 characters, unique for the provider in the workspace (409 when taken). */
   name?: string;
   rules?: Record<string, Rule | null>;
+  /** One tool's rule, by API id, over its ability's; null: it follows its ability again. */
+  apiRules?: Record<string, Rule | null>;
   usedBy?: UsedByInput[];
   password?: string;
   mail?: { imap?: MailServer; smtp?: MailServer | null; displayName?: string | null };

@@ -12,14 +12,14 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { isApiError } from "@/lib/http/errors";
 import { accountQuery, appPageQuery, pluginsQuery, useDeclineRequest, useUpdateAccount } from "../api";
-import { accountRulesPatch, RULES, sectionChanges, sectionRule } from "../abilities";
+import { accountPatch, RULES, sectionChanges, sectionRule, type RuleChange } from "../abilities";
 import { RULE_ITEM, RuleChip, RuleToggle } from "../rules";
 import { useConnecting } from "../connecting";
 import { connectAction, type Role } from "../format";
 import { entryOffer } from "../home";
 import { ProviderTile } from "../provider-tile";
-import type { Account, AppApiGroup, AppPage as AppPageData, Plugin, PluginRequest, Rule } from "../types";
-import { ruleHeading, rulesAccounts, sectionAbilities, toolRule } from "./app-rules";
+import type { Account, AppApiGroup, AppPage as AppPageData, Plugin, PluginRequest } from "../types";
+import { rulesAccounts, sectionOf, toolRule } from "./app-rules";
 import { NativeChip, StatusDot } from "./app-card";
 import { KindBadge } from "../kind-badge";
 import { DiscoverBody, PluginsCrumbs } from "./page-bits";
@@ -60,10 +60,10 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
   const account = useQuery({ ...accountQuery(shown?.id ?? ""), enabled: !!shown });
   const ruled = account.data && account.data.id === shown?.id ? account.data : null;
   const update = useUpdateAccount(workspace.id);
-  const pick = (target: Account, changes: Array<{ id: string; rule: Rule }>) =>
+  const pick = (target: Account, changes: RuleChange[]) =>
     changes.length &&
     update.mutate(
-      { accountId: target.id, patch: { rules: accountRulesPatch(changes, target) } },
+      { accountId: target.id, patch: accountPatch(changes, target) },
       { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
     );
   const data = page.data;
@@ -275,11 +275,11 @@ function ApiGroupCard({
   group: AppApiGroup;
   account: Account | null;
   busy: boolean;
-  onPick: (account: Account, changes: Array<{ id: string; rule: Rule }>) => void;
+  onPick: (account: Account, changes: RuleChange[]) => void;
 }) {
   const items = group.items;
   // The whole section, one click: every ability its tools have in the account.
-  const section = account?.canManage ? sectionAbilities(account, icon) : [];
+  const section = account?.canManage ? sectionOf(account, icon) : null;
   if (group.total === 0) return null;
   return (
     <div className="flex flex-col gap-2">
@@ -289,15 +289,15 @@ function ApiGroupCard({
         <span className="min-w-0 flex-1 truncate text-[12px] leading-4 text-muted-foreground">
           {account ? `${group.total.toLocaleString("en-US")} ${group.total === 1 ? "tool" : "tools"} · ${account.name}’s rules` : groupLine(group.total, group.rule)}
         </span>
-        {account && section.length ? (
+        {account && section?.items.length ? (
           <>
             <span className="shrink-0 text-[12px] leading-4 text-muted-foreground">All {title.toLowerCase()}</span>
             <RuleToggle
-              value={sectionRule(section)}
-              takes={RULES.filter((rule) => section.some((ability) => ability.takes.includes(rule)))}
+              value={sectionRule(section.rules)}
+              takes={RULES.filter((rule) => section.items.some((item) => item.takes.includes(rule)))}
               label={`Every ${title.toLowerCase().replace(/s$/, "")}`}
               disabled={busy}
-              onPick={(rule) => onPick(account, sectionChanges(section, rule))}
+              onPick={(rule) => onPick(account, sectionChanges(section.items, rule))}
             />
           </>
         ) : null}
@@ -316,9 +316,9 @@ function ApiGroupCard({
                   <RuleToggle
                     value={own.rule}
                     takes={own.ability.takes}
-                    label={ruleHeading(own)}
+                    label={item.title}
                     disabled={busy}
-                    onPick={(rule) => onPick(account, rule === own.rule ? [] : [{ id: own.ability.id, rule }])}
+                    onPick={(rule) => onPick(account, rule === own.rule ? [] : [{ id: own.ability.id, rule, api: item.api }])}
                   />
                 ) : (
                   <RuleChip rule={own.rule} className="h-5.5 px-1.5" />

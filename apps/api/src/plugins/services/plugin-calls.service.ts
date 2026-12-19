@@ -18,7 +18,7 @@ import { LedgerService } from '../../spend/services/ledger.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
-import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, type PluginRule, settleRule, stricter } from '../lib/abilities.js';
+import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, isPluginRule, type PluginRule, settleRule, stricter } from '../lib/abilities.js';
 import { accountsNamed, quotedNames } from '../lib/account-names.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
@@ -345,6 +345,10 @@ export class PluginCallsService implements OnModuleInit {
           id: account.id,
           status: account.status,
           abilities: abilities.map((ability) => ({ id: ability.id, label: ability.label, rule: settleRule(ability.rule, strict) })),
+          // Tools whose own rule differs from their ability's, settled the same way (contracts/plugins.md, "Rules").
+          ...(Object.keys(account.api_rules ?? {}).length
+            ? { tools: Object.entries(account.api_rules).flatMap(([api, rule]) => (isPluginRule(rule) ? [{ api, rule: settleRule(rule, strict) }] : [])) }
+            : {}),
           use: 'run_plugin_api',
           ...(links ? { url: links.pluginAccount(account) } : {}),
         });
@@ -397,7 +401,7 @@ export class PluginCallsService implements OnModuleInit {
     for (const { account } of accounts) {
       for (const api of await this.catalogOf(account)) {
         const ability = abilityOf(api);
-        if (this.accounts.ruleOf(account, ability) === 'off') continue;
+        if (this.accounts.ruleOfApi(account, api.api, ability) === 'off') continue;
         const s = score(api);
         if (!s) continue;
         const known = found.get(api.api) ?? { api, plugins: [], ability, score: s };
@@ -554,7 +558,7 @@ export class PluginCallsService implements OnModuleInit {
     if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.name));
     const strict = (await caller.strict?.()) ?? false;
     // Needs approval runs in Auto and asks in the other modes (contracts/plugins.md, "Rules").
-    const accountRule = settleRule(this.accounts.ruleOf(account, ability, strict), strict);
+    const accountRule = settleRule(this.accounts.ruleOfApi(account, api.api, ability, strict), strict);
     const toolRule = settleRule(await caller.toolRule(), strict);
     const ruled = stricter(accountRule, toolRule);
     // Ask: a write that would run asks first (contracts/agent-runs.md, "Ask").
@@ -564,7 +568,9 @@ export class PluginCallsService implements OnModuleInit {
       await this.record(ctx, account, api, ability, writes, inputs, 'refused', { approvalId: null, ran: false, errorCode: accountRule === 'off' ? 'off' : 'tool_off' }).catch((error: unknown) =>
         this.logger.warn(`Account ${account.id}: could not record a refused call: ${error instanceof Error ? error.message : String(error)}`),
       );
-      throw new ToolError(`${abilityLabel} is turned off for ${account.name}${accountRule === 'off' ? '' : ' in this run'}. Carry on without it.`);
+      // A tool turned off on its own is named itself; else its ability is.
+      const offLabel = accountRule === 'off' && account.api_rules?.[api.api] === 'off' ? api.title : abilityLabel;
+      throw new ToolError(`${offLabel} is turned off for ${account.name}${accountRule === 'off' ? '' : ' in this run'}. Carry on without it.`);
     }
     if (inputs.length > 1 && !writes) {
       // A batch of reads runs call by call; no card.
@@ -1113,7 +1119,7 @@ export class PluginCallsService implements OnModuleInit {
     const sku = (plugin.api as Json | undefined)?.sku;
     const api = (await this.catalogOf(account)).find((candidate) => candidate.api === sku);
     const reaches = account.status !== 'disconnected' && accountReaches(account, entries, reach);
-    let canceled: CanceledCode | null = !api || !reaches || this.accounts.ruleOf(account, ability) === 'off' ? 'no_longer_allowed' : null;
+    let canceled: CanceledCode | null = !api || !reaches || this.accounts.ruleOfApi(account, api.api, ability) === 'off' ? 'no_longer_allowed' : null;
     if (!canceled && run?.kind === 'task') {
       // A task run's card runs only while every member of its team, as it is now, could still use the account ("Task runs").
       const [kept, now] = await Promise.all([this.runStorage.pluginScopeFor(run), this.runStorage.pluginAccountsNow(run)]);

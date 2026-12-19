@@ -6,7 +6,7 @@ Open an app to see what agents can do with it and to connect it. If you see **As
 
 ## What agents may do with an account
 
-Each connected account has its own rules, one for each kind of thing it can do: reading, sending, deleting and so on. Tools of the same kind share a rule. An owner or admin, or you for your own account, can change them on the account's page, or on the app's page under **What agents can do**. Each tool has four icons, one per rule, and one click picks one; the same four at the top of **Reads** or **Changes** set the whole section at once. Every tool is listed. With more than one account, **Rules for** picks which one; **Open account** goes to its page.
+Each connected account has its own rules, one for each kind of thing it can do (reading, sending, deleting and so on), and you can set any single tool apart from its kind. An owner or admin, or you for your own account, can change them on the account's page, or on the app's page under **What agents can do**. Each tool has four icons, one per rule, and one click picks one; the same four at the top of **Reads** or **Changes** set the whole section at once. Every tool is listed. With more than one account, **Rules for** picks which one; **Open account** goes to its page.
 
 | Rule | What happens |
 |---|---|

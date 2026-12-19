@@ -475,6 +475,20 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(approval.abilities.find((ability: Json) => ability.id === 'change')).toMatchObject({ rule: 'needs_approval', takes: ['allowed', 'needs_approval', 'ask', 'off'] });
       const inAuto = (await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page })).body!;
       expect(inAuto).toMatchObject({ status: 'done', results: [{ output: { found: true } }] });
+      // One tool's own rule wins over its ability's; the ability's other tools keep the ability's (contracts/plugins.md, "Rules").
+      const one = (await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ apiRules: { 'notion.pages.create': 'off' } }).expect(200)).body;
+      expect(one.apis.find((api: Json) => api.api === 'notion.pages.create')).toMatchObject({ rule: 'off', own: true });
+      const others = (one.apis as Json[]).filter((api) => api.ability === 'change' && api.api !== 'notion.pages.create');
+      expect(others.length).toBeGreaterThan(0);
+      for (const api of others) expect(api).toMatchObject({ rule: 'needs_approval', own: false });
+      const offOne = await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page });
+      expect(offOne.result.content[0]!.text).toBe("Create a page is turned off for Sam's Notion. Carry on without it.");
+      const listed = (await tool(client, 'list_plugins', { kind: 'account' })).body!.plugins as Json[];
+      expect(listed.find((plugin) => plugin.id === accountId)!.tools).toEqual([{ api: 'notion.pages.create', rule: 'off' }]);
+      // A tool's rule that is its ability's anyway is dropped: it follows its ability again.
+      const same = (await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ apiRules: { 'notion.pages.create': 'needs_approval' } }).expect(200)).body;
+      expect(same.apis.find((api: Json) => api.api === 'notion.pages.create')).toMatchObject({ rule: 'needs_approval', own: false });
+      await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ apiRules: { 'notion.nope': 'off' } }).expect(400);
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { change: 'off' } }).expect(200);
       const off = await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page });
       expect(off.result.content[0]!.text).toBe("Create and edit pages is turned off for Sam's Notion. Carry on without it.");

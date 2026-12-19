@@ -1,7 +1,7 @@
 /*
  * An app's page with an account connected (P13; contracts/plugins.md, "Rules"): which account's
- * rules the page shows, and each listed tool's rule in it. A rule belongs to an ability, so the
- * tools of one ability share it: changing one changes them all.
+ * rules the page shows, and each listed tool's rule in it: its own when someone set one, else its
+ * ability's.
  */
 import type { Ability, Account, Plugin, Rule } from "../types";
 
@@ -18,27 +18,33 @@ export function rulesAccounts(plugins: readonly Plugin[], provider: string, view
 
 export interface ToolRule {
   ability: Ability;
+  /** Its own rule when someone set one, else its ability's. */
   rule: Rule;
-  /** How many of the account's tools share the ability's rule. */
-  shares: number;
+  own: boolean;
 }
 
-/** A listed tool's rule in the account: its ability's. Null for a tool the account doesn't list. */
+/** A listed tool's rule in the account. Null for a tool the account doesn't list. */
 export function toolRule(account: Pick<Account, "abilities" | "apis">, api: string): ToolRule | null {
   const listed = (account.apis ?? []).find((candidate) => candidate.api === api);
   if (!listed) return null;
   const ability = account.abilities.find((candidate) => candidate.id === listed.ability);
   if (!ability) return null;
-  return { ability, rule: ability.rule, shares: (account.apis ?? []).filter((candidate) => candidate.ability === ability.id).length };
+  return { ability, rule: listed.rule ?? ability.rule, own: listed.own ?? false };
 }
 
-/** The rule menu's heading: "Send email and replies · 3 tools share this rule". */
-export function ruleHeading(rule: Pick<ToolRule, "ability" | "shares">): string {
-  return rule.shares > 1 ? `${rule.ability.label} · ${rule.shares} tools share this rule` : rule.ability.label;
-}
-
-/** A section of the page (Reads: the APIs that never write; Changes: the rest) as the abilities its tools have in the account. */
-export function sectionAbilities(account: Pick<Account, "abilities" | "apis">, section: "reads" | "changes"): Ability[] {
-  const ids = new Set((account.apis ?? []).filter((api) => (api.writes === "never") === (section === "reads")).map((api) => api.ability));
-  return account.abilities.filter((ability) => ids.has(ability.id));
+/**
+ * A section of the page (Reads: the APIs that never write; Changes: the rest): the abilities its
+ * tools have in the account, each with those tools, and every tool's rule, for the section's toggle.
+ */
+export function sectionOf(account: Pick<Account, "abilities" | "apis">, section: "reads" | "changes") {
+  const apis = (account.apis ?? []).filter((api) => (api.writes === "never") === (section === "reads"));
+  const items = account.abilities
+    .filter((ability) => apis.some((api) => api.ability === ability.id))
+    .map((ability) => ({
+      id: ability.id,
+      rule: ability.rule,
+      takes: ability.takes,
+      apis: apis.filter((api) => api.ability === ability.id).map((api) => ({ api: api.api, title: api.title, rule: api.rule ?? ability.rule, own: api.own ?? false })),
+    }));
+  return { items, rules: items.flatMap((item) => item.apis.map((api) => ({ rule: api.rule }))) };
 }

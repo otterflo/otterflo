@@ -32,7 +32,7 @@ import { routinesApi, useStoreRoutine } from "@/features/routines/api";
 import { PageHeader, TaskTeamSquare, useTaskTeams } from "@/features/tasks/task-bits";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { groupTakes, sectionChanges, sectionRule, type AbilityGroup, type GroupItem, type GroupKind } from "./abilities";
+import { groupTakes, sectionChanges, sectionRule, type AbilityGroup, type GroupItem, type GroupKind, type RuleChange } from "./abilities";
 import { barHeights, latelyOutcome, latelyPlace, type LatelyTone } from "./lately";
 import { pluginActivityQuery } from "./api";
 import { ABILITY_ICONS, RuleChip, RuleToggle } from "./rules";
@@ -140,6 +140,8 @@ export interface ColumnRow {
   icon: IconSvgElement;
   /** Null for a trigger: its rule is the routine's. */
   item: GroupItem | null;
+  /** One of an account ability's tools, with its own rule (or the ability's): a row changes it alone. */
+  api?: { api: string; rule: Rule } | null;
   hint?: string | null;
 }
 
@@ -175,7 +177,7 @@ export function AbilityColumns({
   canManage: boolean;
   busy: boolean;
   /** The items to change, and to what: a whole section's (every item that takes the rule) or one item's. */
-  onChange: (changes: Array<{ id: string; rule: Rule }>) => void;
+  onChange: (changes: RuleChange[]) => void;
 }) {
   return (
     <section aria-label="What it can do" className="grid min-w-0 grid-cols-1 gap-6 @4xl:grid-cols-3">
@@ -186,7 +188,10 @@ export function AbilityColumns({
   );
 }
 
-function AbilityColumnCard({ column, canManage, busy, onChange }: { column: AbilityColumn; canManage: boolean; busy: boolean; onChange: (changes: Array<{ id: string; rule: Rule }>) => void }) {
+/** A row's rule: its tool's, else its item's. */
+const rowRule = (row: ColumnRow): Rule | null => row.api?.rule ?? row.item?.rule ?? null;
+
+function AbilityColumnCard({ column, canManage, busy, onChange }: { column: AbilityColumn; canManage: boolean; busy: boolean; onChange: (changes: RuleChange[]) => void }) {
   const kind = KIND[column.kind];
   const group = column.group;
   // Every row, none folded away.
@@ -202,7 +207,7 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
           (group?.rule ? (
             canManage ? (
               <RuleToggle
-                value={sectionRule(group.items)}
+                value={sectionRule(column.rows.flatMap((row) => (rowRule(row) ? [{ rule: rowRule(row)! }] : [])))}
                 takes={groupTakes(group)}
                 label={`Every ${kind.title.toLowerCase().replace(/s$/, "")}`}
                 disabled={busy}
@@ -218,21 +223,22 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
       ) : (
         <ul className="flex flex-col">
           {rows.map((row) => {
-            const exception = row.item && group?.rule && row.item.rule !== group.rule ? row.item : null;
+            const rule = rowRule(row);
+            const exception = rule && group?.rule && rule !== group.rule ? rule : null;
             return (
               <li key={row.key} className="group/row flex h-10 shrink-0 items-center gap-2.5 border-b border-border last:border-b-0" title={row.hint ?? row.label}>
                 <HugeiconsIcon icon={row.icon} strokeWidth={1.6} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{row.label}</span>
                 {row.item && canManage && group?.rule ? (
                   <RuleToggle
-                    value={row.item.rule}
+                    value={rule}
                     takes={row.item.takes}
                     label={row.label}
                     disabled={busy}
-                    onPick={(rule) => onChange(rule === row.item!.rule ? [] : [{ id: row.item!.id, rule }])}
+                    onPick={(picked) => onChange(picked === rule ? [] : [{ id: row.item!.id, rule: picked, ...(row.api ? { api: row.api.api } : {}) }])}
                   />
                 ) : exception ? (
-                  <RuleChip rule={exception.rule} className="h-5.5 px-1.5" />
+                  <RuleChip rule={exception} className="h-5.5 px-1.5" />
                 ) : null}
               </li>
             );

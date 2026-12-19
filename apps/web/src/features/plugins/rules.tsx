@@ -24,7 +24,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useId } from "react";
 import { at } from "@/lib/links";
 import { useUpdateAccount } from "./api";
-import { RULES } from "./abilities";
+import { accountPatch, RULES } from "./abilities";
 import { ruleLabel } from "./format";
 import type { Ability, Account, Rule } from "./types";
 
@@ -166,7 +166,7 @@ export function AbilityRows({ account, workspaceId }: { account: Account; worksp
   const change = (ability: Ability, rule: Rule) => {
     if (rule === ability.rule) return;
     update.mutate(
-      { accountId: account.id, patch: { rules: { [ability.id]: rule === ability.default ? null : rule } } },
+      { accountId: account.id, patch: accountPatch([{ id: ability.id, rule }], account) },
       { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
     );
   };

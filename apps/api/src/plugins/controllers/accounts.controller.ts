@@ -98,7 +98,7 @@ export class AccountsController {
   @ApiOkResponse({ schema: { type: 'object' } })
   async update(@CurrentActor() actor: Actor, @Param('accountId') accountId: string, @Body() body: UpdateAccountDto) {
     if (body.password !== undefined || body.mail !== undefined) await this.flows.updateMailbox(actor, accountId, body);
-    if (body.name !== undefined || body.rules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
+    if (body.name !== undefined || body.rules !== undefined || body.apiRules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
     return this.accounts.get(actor, accountId);
   }
 

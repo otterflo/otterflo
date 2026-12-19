@@ -104,6 +104,16 @@ export class UpdateAccountDto {
   @IsObject()
   rules?: Record<string, unknown>;
 
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string', nullable: true },
+    description: 'One tool’s rule, by API id, over its ability’s; null puts it back to its ability’s.',
+    example: { 'hubspot.contacts.update': 'ask' },
+  })
+  @IsOptional()
+  @IsObject()
+  apiRules?: Record<string, unknown>;
+
   @ApiPropertyOptional({ type: [UsedByEntryDto] })
   @IsOptional()
   @IsArray()
