@@ -327,9 +327,11 @@
         "open_web"
       ],
       "price": {
-        "unit": "call",
-        "micros": 10000,
-        "fromMicros": 10000,
+        "unit": "results",
+        "micros": 2000,
+        "fromMicros": 2000,
+        "per": 10,
+        "unitsFrom": "limit",
         "missesCharged": false
       },
       "doing": "Searching the web",
@@ -374,8 +376,8 @@
       ],
       "price": {
         "unit": "call",
-        "micros": 5000,
-        "fromMicros": 5000,
+        "micros": 2000,
+        "fromMicros": 2000,
         "missesCharged": false
       },
       "doing": "Reading a web page",

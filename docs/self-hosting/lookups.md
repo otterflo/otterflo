@@ -18,8 +18,8 @@ A lookup the service can't answer yet shows as "Coming soon" and isn't listed to
 |---|---|
 | `WEB_SERVICE_URL` | Your service's base address. The API posts to `<WEB_SERVICE_URL>/search`, `/fetch` and `/lookups/<lookup>`, and reads `/lookups/availability` |
 | `WEB_SERVICE_TOKEN` | Sent as `Authorization: Bearer <token>`, at least 16 characters. Never stored, returned or logged |
-| `WEB_SEARCH_PRICE_CENTS` | What one search costs in the budgets, in cents. Default `1` |
-| `WEB_FETCH_PRICE_CENTS` | What one page costs in the budgets, in cents. Default `0.5`. `0` counts calls at nothing |
+| `WEB_SEARCH_PRICE_CENTS` | What a search costs in the budgets per 10 results, in cents, counted from the call's `limit` and rounded up (11 to 20 results are two blocks). Default `0.2`, at cost |
+| `WEB_FETCH_PRICE_CENTS` | What one page costs in the budgets, in cents. Default `0.2`, at cost. `0` counts calls at nothing |
 
 ## Switches, rules and spend
 

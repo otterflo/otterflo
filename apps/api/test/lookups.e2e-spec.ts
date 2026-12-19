@@ -162,17 +162,17 @@ describe('the built-in lookups (e2e)', () => {
     await admin.agent.patch(`${base()}/settings`).send({ monthlyCapCents: 50 }).expect(400);
     const settings = (await admin.agent.patch(`${base()}/settings`).send({ monthlyCapCents: 100 }).expect(200)).body as Json;
     expect(settings).toEqual({ monthlyCapCents: 100, newTeamFoldersOn: true });
-    // Fill the month to a cent under the cap.
+    // Fill the month to 0.3¢ under the cap: room for one search (0.2¢), not two.
     const month = new Date().toISOString().slice(0, 7);
     const used = Number((await t.db.query(`SELECT COALESCE(SUM("spent_cents" + "held_cents"), 0)::float AS used FROM "lookup_usage" WHERE "workspace_id" = $1 AND "month" = $2`, [ws, month])).rows[0].used);
-    await t.db.query(`INSERT INTO "lookup_usage" ("workspace_id", "month", "lookup", "calls", "spent_cents") VALUES ($1, $2, 'web_answer', 1, $3)`, [ws, month, 99 - used]);
+    await t.db.query(`INSERT INTO "lookup_usage" ("workspace_id", "month", "lookup", "calls", "spent_cents") VALUES ($1, $2, 'web_answer', 1, $3)`, [ws, month, 99.7 - used]);
     const capped = await call('company_lookup', { company: 'acme.example' });
     expect(capped).toMatchObject({ isError: true, _meta: { otterflo: { error: 'budget' } } });
     expect(capped.content[0]!.text).toMatch(/^This workspace's lookups reached their \$1\.00 monthly cap\. They start again on [A-Z][a-z]{2} 1\.$/);
-    // web_search (a cent) still fits, and counts in the month's usage.
+    // web_search (0.2¢ for up to 10 results) still fits, and counts in the month's usage.
     const search = await call('web_search', { query: 'acme' });
     expect(search.isError, search.content[0]?.text).toBeFalsy();
-    expect(await usage('web_search')).toEqual({ calls: 1, spent: 1, held: 0 });
+    expect(await usage('web_search')).toEqual({ calls: 1, spent: 0.2, held: 0 });
     // Now the cap is reached for it too.
     expect(await call('web_search', { query: 'acme' })).toMatchObject({ isError: true, _meta: { otterflo: { error: 'budget' } } });
     await admin.agent.patch(`${base()}/settings`).send({ monthlyCapCents: null }).expect(200);
@@ -199,6 +199,10 @@ describe('the built-in lookups (e2e)', () => {
     expect(category.teams.find((row: Json) => row.teamId === team.id)).toMatchObject({ on: false });
     expect(category.lookups.find((row: Json) => row.id === 'email_find')).toMatchObject({ available: false, reason: 'not_offered', price: null });
     expect(category.lookups.find((row: Json) => row.id === 'company_lookup')).toMatchObject({ available: true, price: { unit: 'call', micros: 20000 }, monthCalls: expect.any(Number) });
+    // The web tools' prices are the API's own, at cost: a search per 10 results from its limit, a page per call.
+    const search = ((await admin.agent.get(`${base()}/categories/search_seo`).expect(200)).body as Json).lookups as Json[];
+    expect(search.find((row) => row.id === 'web_search')!.price).toEqual({ unit: 'results', micros: 2000, fromMicros: 2000, per: 10, unitsFrom: 'limit', missesCharged: false });
+    expect(search.find((row) => row.id === 'web_fetch')!.price).toEqual({ unit: 'call', micros: 2000, fromMicros: 2000, missesCharged: false });
     await admin.agent.delete(`/v1/workspaces/${ws}/teams/${team.id}/lookups/category:lead_gen`).expect(200);
     await admin.agent.delete(`/v1/workspaces/${ws}/teams/${team.id}/lookups/nonsense`).expect(400);
     await admin.agent.get(`${base()}/categories/nope`).expect(404);

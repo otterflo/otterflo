@@ -7,6 +7,8 @@ import { shownHost } from './web-address.js';
 /** The most results a search answers, and how many when the agent doesn't say. */
 export const SEARCH_LIMIT_MAX = 20;
 export const SEARCH_LIMIT_DEFAULT = 10;
+/** A search is priced per this many results, blocks rounded up from its limit (contracts/web-tools.md, "Spend"). */
+export const SEARCH_PRICE_PER = 10;
 /** A query's length. */
 export const QUERY_MAX = 400;
 /** A result's title, snippet and address, at most. */
