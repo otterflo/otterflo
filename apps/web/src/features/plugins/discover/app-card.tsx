@@ -40,7 +40,7 @@ export function AppCard({ entry, row }: { entry: CatalogEntry; row?: ConnectedRo
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-semibold text-foreground">{entry.name}</span>
             {entry.via === "direct" ? <NativeChip /> : null}
-            <KindBadge kind="verified" />
+            <KindBadge kind="verified" compact />
           </span>
           <span className="truncate text-[12px] leading-4 text-muted-foreground">{toolsLine(entry)}</span>
         </span>
@@ -63,7 +63,7 @@ export function AppTile({ entry }: { entry: CatalogEntry }) {
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-xs font-medium text-foreground">{entry.name}</span>
           {entry.via === "direct" ? <NativeChip /> : null}
-          <KindBadge kind="verified" />
+          <KindBadge kind="verified" compact />
         </span>
         <span className="truncate text-[12px] leading-4 text-muted-foreground">{toolsLine(entry)}</span>
       </span>

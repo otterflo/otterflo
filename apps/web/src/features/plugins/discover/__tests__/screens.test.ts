@@ -53,8 +53,8 @@ describe("the Plugins page (P16; Discover renamed, P12)", () => {
     expect(html).not.toContain("Add custom MCP");
     // The breadcrumb is just "Plugins", the page itself.
     expect(html).toMatch(/<span class="truncate text-sm text-foreground" aria-current="page">Plugins<\/span><\/div><\/header>/);
-    // Every catalog app is Verified: Otterflo adds and checks them.
-    expect(html).toContain(">Verified<");
+    // Every catalog app is Verified (Otterflo adds and checks them): the check alone on the cards.
+    expect(html).toContain('aria-label="Verified"');
     expect(html).not.toContain(">Custom<");
     for (const title of ["All apps", "Built-in Lookups", "Communication", "Sales/CRM", "Projects/Tasks", "Files/Documents", "Finance/Accounting", "Data/Analytics", "HR/Recruiting"]) expect(html).toContain(title);
     expect(html.match(/data-category-icon=/g)?.length).toBeGreaterThanOrEqual(14);
