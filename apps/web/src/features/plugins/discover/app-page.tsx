@@ -235,7 +235,7 @@ function RulesFor({ accounts, shown, onPick }: { accounts: readonly Plugin[]; sh
                 <DropdownMenuLabel>Each account has its own rules</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={shown.id} onValueChange={(value) => onPick(value as string)}>
                   {accounts.map((plugin) => (
-                    <DropdownMenuRadioItem key={plugin.id} value={plugin.id} className={RULE_ITEM}>
+                    <DropdownMenuRadioItem key={plugin.id} value={plugin.id} className={RULE_ITEM} closeOnClick>
                       <span className="flex min-w-0 flex-col">
                         <span className="truncate">{plugin.name}</span>
                         <span className="truncate text-xs text-muted-foreground">{plugin.owner.kind === "workspace" ? `Shared · ${plugin.handle ?? ""}` : `Yours · ${plugin.handle ?? ""}`}</span>
