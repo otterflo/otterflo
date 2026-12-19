@@ -472,7 +472,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(sent).toMatchObject({ status: 'done', results: [{ output: { found: true } }] });
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { change: 'off' } }).expect(200);
       const off = await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page });
-      expect(off.result.content[0]!.text).toBe('Create and edit pages is turned off for sam@acme.example. Carry on without it.');
+      expect(off.result.content[0]!.text).toBe("Create and edit pages is turned off for Sam's Notion. Carry on without it.");
       expect(((await tool(client, 'find_plugin_apis', { query: 'page', plugin: 'sam@acme.example' })).body!.apis as Json[]).map((api) => api.api)).not.toContain('notion.pages.create');
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { change: null } }).expect(200);
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { change: 'sometimes' } }).expect(400);
@@ -584,7 +584,8 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
         title: 'Create a page as alex@acme.example?',
         input: { api: 'notion.pages.create', inputs: batch },
         plugin: {
-          account: { id: alexNotion, provider: 'notion', name: 'alex@acme.example' },
+          // The card names the account by its own name, and the account at Notion.
+          account: { id: alexNotion, provider: 'notion', name: "Alex's Notion", handle: 'alex@acme.example' },
           api: { sku: 'notion.pages.create' },
           ability: { id: 'change', label: 'Create and edit pages' },
           items: 2,
@@ -691,7 +692,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
 
     it('connects it with its password sealed, never shown, and agents read it with the same tools', async () => {
       const account = (await dana.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send({ ...form, usedBy: [{ teamId: sales.id }] }).expect(201)).body;
-      expect(account).toMatchObject({ provider: 'imap', via: 'direct', name: 'sales@acme.example', owner: { kind: 'workspace' }, mail: { email: 'sales@acme.example', hasPassword: true } });
+      expect(account).toMatchObject({ provider: 'imap', via: 'direct', name: 'Acme Email', handle: 'sales@acme.example', owner: { kind: 'workspace' }, mail: { email: 'sales@acme.example', hasPassword: true } });
       expect(JSON.stringify(account)).not.toContain('correct-app-password');
       const row = (await t.db.query(`SELECT password_sealed, via FROM plugin_accounts WHERE id = $1`, [account.id])).rows[0];
       expect(row.password_sealed).not.toContain('correct-app-password');
@@ -744,7 +745,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       const client = await keyClient(sam);
       const refused = await tool(client, 'run_plugin_api', { api: 'notion.search', plugin: 'Acme', input: { query: 'launch' } });
       expect(refused.result.isError).toBe(true);
-      expect(refused.result.content[0]!.text).toBe('Acme needs to be connected again. An owner or admin can reconnect it in Plugins.');
+      expect(refused.result.content[0]!.text).toBe('Acme Notion needs to be connected again. An owner or admin can reconnect it in Plugins.');
 
       // Back, then changed again with no event: the hourly sync (the floor) reads it from the connect service.
       fake.setStatus(accountId, 'active');
@@ -822,7 +823,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(gone).toEqual({ pausedRoutines: [{ id: routine.id, name: 'Announce each release' }] });
       expect((await dana.agent.get(`/v1/routines/${routine.id}`).expect(200)).body).toMatchObject({ state: 'paused', pausedReason: 'plugin_disconnected' });
       const inbox = (await dana.agent.get(`/v1/workspaces/${ws}/inbox/routines`).expect(200)).body as Json[];
-      expect(inbox[0]).toMatchObject({ reason: 'plugin_disconnected', message: 'Paused: Acme was disconnected. Connect it again, or change the routine.' });
+      expect(inbox[0]).toMatchObject({ reason: 'plugin_disconnected', message: 'Paused: Acme Notion was disconnected. Connect it again, or change the routine.' });
       expect(fake.accounts.get(row.id)?.status).toBe('revoked');
       await dana.agent.get(`/v1/plugins/accounts/${row.id}`).expect(404);
     });
