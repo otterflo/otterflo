@@ -141,7 +141,7 @@ describe('the built-in lookups (e2e)', () => {
     const accountId = randomUUID();
     await t.db.query(`INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "handle", "created_by") VALUES ($1, $2, 'hubspot', 'cloud', 'workspace', 'Acme', $3)`, [accountId, ws, admin.userId]);
     const answerers = (await admin.agent.get(`${base()}/company_lookup/answerers`).expect(200)).body as Json;
-    expect(answerers.suggested).toEqual([{ accountId, provider: 'hubspot', providerName: 'Hubspot', name: 'Acme', owner: { kind: 'workspace' }, createdBy: { userId: admin.userId, name: 'Alex Morgan' } }]);
+    expect(answerers.suggested).toEqual([{ accountId, provider: 'hubspot', providerName: 'HubSpot', name: 'Acme', owner: { kind: 'workspace' }, createdBy: { userId: admin.userId, name: 'Alex Morgan' } }]);
     expect(answerers.connectProviders).toEqual(['salesforce']);
     // Only with the lookup off.
     await admin.agent.put(`${base()}/company_lookup`).send({ on: true, answeredBy: { accountId } }).expect(400);
@@ -149,7 +149,7 @@ describe('the built-in lookups (e2e)', () => {
     expect(row).toMatchObject({ id: 'company_lookup', on: false, answeredBy: { accountId, provider: 'hubspot', name: 'Acme', setBy: { userId: admin.userId } } });
     expect(await listed()).not.toContain('company_lookup');
     const client = await connect();
-    expect(client.getInstructions()).toContain('Look up a company (company_lookup) is answered by the Hubspot plugin here (account "Acme"): use find_plugin_apis and run_plugin_api with it instead.');
+    expect(client.getInstructions()).toContain('Look up a company (company_lookup) is answered by the HubSpot plugin here (account "Acme"): use find_plugin_apis and run_plugin_api with it instead.');
     // Turning it on clears what answered it.
     const on = (await admin.agent.put(`${base()}/company_lookup`).send({ on: true }).expect(200)).body as Json;
     expect(on).toMatchObject({ on: true, answeredBy: null });
