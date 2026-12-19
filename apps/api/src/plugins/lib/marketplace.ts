@@ -2,6 +2,7 @@
 // categories, which category each provider is in, the words on an app's page, which built-in
 // lookups a provider's account can answer instead, and the pure rules behind Popular and the
 // Connected tab. Framework-free.
+import { LOOKUPS, lookupById, lookupsAnsweredBy as packageLookupsAnsweredBy } from '@otterflo/lookups';
 import { DATABASE_READ_TOOLS, GITHUB_CHANGE_TOOLS, GITHUB_READ_TOOLS } from './catalog-counts.js';
 
 export const MARKETPLACE_CATEGORIES = [
@@ -106,44 +107,23 @@ export const providerSummary = (provider: string, category: MarketplaceCategory)
 export const providerMadeBy = (provider: string, name: string): string | null => (provider in PROVIDERS ? PROVIDERS[provider]!.madeBy : name);
 
 // --- built-in lookups a provider's account answers instead ---------------------------------------
-// A copy of `answerProviders` in contracts/lookups.md §1 (and the titles of those lookups) until
-// `@otterflo/lookups` is on main: then `lookupsAnsweredBy` and the titles come from the package.
+// From `@otterflo/lookups`: each lookup's `answerProviders`, its title and its category.
 
 /** How many built-in lookups the catalog has (contracts/lookups.md, "The 50 lookups"). */
-export const LOOKUP_COUNT = 50;
+export const LOOKUP_COUNT = LOOKUPS.length;
 
-const LOOKUPS: Record<string, { title: string; category: string }> = {
-  company_lookup: { title: 'Look up a company', category: 'lead_gen' },
-  person_lookup: { title: 'Look up a person', category: 'lead_gen' },
-  people_search: { title: 'Find people', category: 'lead_gen' },
-  company_search: { title: 'Find companies', category: 'lead_gen' },
-  social_profile: { title: 'Look up a profile', category: 'social' },
-  social_posts: { title: "Read a profile's posts", category: 'social' },
-  social_search: { title: 'Search social posts', category: 'social' },
-  domain_seo: { title: "Check a site's SEO", category: 'search_seo' },
-  keyword_research: { title: 'Research keywords', category: 'search_seo' },
-  ai_visibility: { title: 'Check AI visibility', category: 'search_seo' },
-  store_catalog: { title: "List a store's products", category: 'ecommerce' },
-  product_lookup: { title: 'Look up a product', category: 'ecommerce' },
-  place_reviews: { title: 'Read place reviews', category: 'travel' },
-};
+/** Lookups a provider's account can answer instead, in catalog order. */
+export const lookupsAnsweredBy = (provider: string): string[] => packageLookupsAnsweredBy(provider);
 
-const ANSWERED_BY: Record<string, string[]> = {
-  hubspot: ['company_lookup', 'person_lookup', 'people_search', 'company_search'],
-  salesforce: ['company_lookup', 'person_lookup', 'people_search', 'company_search'],
-  hootsuite: ['social_profile', 'social_posts', 'social_search'],
-  'search-console': ['domain_seo', 'keyword_research'],
-  'google-analytics': ['ai_visibility'],
-  shopify: ['store_catalog', 'product_lookup'],
-  'google-business': ['place_reviews'],
-};
-
-/** Lookups a provider's account can answer instead. */
-export const lookupsAnsweredBy = (provider: string): string[] => [...(ANSWERED_BY[provider] ?? [])];
+/** A lookup's title, else its id. */
+export const lookupTitle = (lookup: string): string => lookupById(lookup)?.title ?? lookup;
 
 /** P13's "Can answer lookups instead": each lookup with its title and category. */
 export const answerableLookups = (provider: string): Array<{ lookup: string; title: string; category: string }> =>
-  lookupsAnsweredBy(provider).map((lookup) => ({ lookup, ...(LOOKUPS[lookup] ?? { title: lookup, category: 'search_seo' }) }));
+  lookupsAnsweredBy(provider).flatMap((lookup) => {
+    const entry = lookupById(lookup);
+    return entry ? [{ lookup, title: entry.title, category: entry.category }] : [];
+  });
 
 // --- how people connect ----------------------------------------------------------------------------
 
