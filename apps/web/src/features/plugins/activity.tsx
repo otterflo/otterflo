@@ -5,6 +5,7 @@ import { validateSourceSearch } from "@/features/sources/search";
 import { isCategory } from "./home";
 import { lookupsRoutes } from "@/features/lookups/routes";
 import { skillsRoutes } from "@/features/skills/routes";
+import { runnersRoutes } from "@/features/runners/routes";
 import { validateAppSearch, validateDiscoverSearch } from "./discover/routes";
 import { PluginsSidePanel } from "./side-panel";
 import type { PluginGroup } from "./types";
@@ -31,7 +32,7 @@ export function validatePluginsHomeSearch(search: Record<string, unknown>): Plug
 
 /**
  * Plugins (W142, W142b, P16, P17; contracts/plugins.md, "The Plugins activity"): the Plugins page
- * (Discover, renamed), Built-in Lookups, Skills, each app's and each plugin's page, and Connect
+ * (Discover, renamed), Built-in Lookups, Skills, Runners, each app's and each plugin's page, and Connect
  * Postgres. The old home stays at `/plugins/home`. Settings › Plugins keeps the owner parts.
  */
 export const pluginsActivity = defineActivity({
@@ -76,6 +77,8 @@ export const pluginsActivity = defineActivity({
     }),
     // Skills (P17), the skills feature's page.
     ...skillsRoutes(parent),
+    // Runners (W99 to W101), the same pages as Settings › Runners, opened from the side panel.
+    ...runnersRoutes(parent),
     // Lookups (P9 to P11), the lookups feature's pages.
     ...lookupsRoutes(parent),
     createRoute({

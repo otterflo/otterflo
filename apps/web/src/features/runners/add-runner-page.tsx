@@ -22,7 +22,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
 import { agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { useRunnersAt } from "./routes";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { useCreateRunner, useRunners } from "./api";
 import { AgentLogo } from "@/lib/agents";
@@ -75,14 +75,15 @@ export function AddRunnerPage() {
     }
   }
 
-  const finishLater = () => void navigate(at.settings("runners"));
-  const done = () => void navigate(live ? at.runner(live) : at.settings("runners"));
+  const runnersAt = useRunnersAt();
+  const finishLater = () => void navigate(runnersAt.list());
+  const done = () => void navigate(live ? runnersAt.runner(live) : runnersAt.list());
 
   return (
     <Column>
       <header className="flex flex-col gap-1">
         <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm text-muted-foreground">
-          <Link {...at.settings("runners")} className="rounded-sm outline-none hover:text-foreground focus-visible:text-foreground">
+          <Link {...runnersAt.list()} className="rounded-sm outline-none hover:text-foreground focus-visible:text-foreground">
             Runners
           </Link>
           <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3" />

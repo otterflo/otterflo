@@ -10,6 +10,7 @@ import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useLookupsNavCount } from "@/features/lookups/api";
 import { lookupsAt } from "@/features/lookups/routes";
 import { useRunners } from "@/features/runners/api";
+import { runnersAt, runnersPlaceOf } from "@/features/runners/routes";
 import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import type { SidePanelSection } from "@/features/side-panel/registry";
 import { NOTHING_YET } from "@/features/side-panel/teamspace-tree";
@@ -82,7 +83,13 @@ export function PluginsSidePanel() {
             onOpen={() => void navigate({ ...skillsAt.page(), search: {} })}
           />
           {counts.runners !== undefined ? (
-            <PinnedRow label="Runners" icon={ServerStack01Icon} selected={false} trailing={<MetaCount value={counts.runners} />} onOpen={() => void navigate(at.settings("runners"))} />
+            <PinnedRow
+              label="Runners"
+              icon={ServerStack01Icon}
+              selected={runnersPlaceOf(rest) === "plugins"}
+              trailing={<MetaCount value={counts.runners} />}
+              onOpen={() => void navigate(runnersAt("plugins").list())}
+            />
           ) : null}
         </PinnedRows>
       }

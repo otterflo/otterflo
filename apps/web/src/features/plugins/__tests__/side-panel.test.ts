@@ -153,6 +153,16 @@ describe("the Plugins side panel (P16)", () => {
     role = "owner";
   });
 
+  it("selects Runners on its pages in the Plugins activity, not on Settings › Runners", () => {
+    role = "owner";
+    const runnersRow = (html: string) => html.slice(html.lastIndexOf("<div", html.indexOf(">Runners<")), html.indexOf(">Runners<"));
+    path = "/w/acme/plugins/runners/alexs-mac-r1";
+    expect(runnersRow(render())).toContain('aria-current="page"');
+    path = "/w/acme/settings/runners";
+    expect(runnersRow(render())).not.toContain('aria-current="page"');
+    path = "/w/acme/plugins";
+  });
+
   it("selects Plugins on the Plugins page and an app's page, and on Discover's old address", () => {
     expect(isPluginsPage("/plugins")).toBe(true);
     expect(isPluginsPage("/plugins/discover")).toBe(true);
