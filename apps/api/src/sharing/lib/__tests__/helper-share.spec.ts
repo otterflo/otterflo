@@ -14,8 +14,8 @@ const teams: TeamRoot[] = [
   { id: 't-finance', name: 'Finance', key: 'FIN', rootId: FINANCE },
 ];
 const accounts: AccountFacts[] = [
-  { id: 'acc-sam', handle: 'sam@acme.example', ownerKind: 'person', ownerUserId: 'u-sam', teamIds: [], general: false },
-  { id: 'acc-slack', handle: 'Acme', ownerKind: 'workspace', ownerUserId: null, teamIds: ['t-general'], general: true },
+  { id: 'acc-sam', name: "Sam's Email", handle: 'sam@acme.example', ownerKind: 'person', ownerUserId: 'u-sam', teamIds: [], general: false },
+  { id: 'acc-slack', name: 'Acme Slack', handle: 'Acme', ownerKind: 'workspace', ownerUserId: null, teamIds: ['t-general'], general: true },
 ];
 /** A reader of data sources who may see the Customers source as it was seen, or not. */
 const sourcesSeen = (canSee: boolean): SourceReader => ({ canSee: () => canSee, nameOf: () => 'Customers' });
@@ -48,10 +48,10 @@ describe('the share-check before a chat run starts agents', () => {
       folders: ['/Finance', "Alex Morgan's files"],
       listed: [],
       dataSources: [],
-      plugins: ['sam@acme.example'],
+      plugins: ["Sam's Email"],
     });
     // An admin opens every team folder, but not someone's My files or own account, nor a source more openly than their audience.
-    expect(person('u-jordan', { all: true, seesSources: false }, used)).toEqual({ folders: ["Alex Morgan's files"], listed: [], dataSources: ['Customers'], plugins: ['sam@acme.example'] });
+    expect(person('u-jordan', { all: true, seesSources: false }, used)).toEqual({ folders: ["Alex Morgan's files"], listed: [], dataSources: ['Customers'], plugins: ["Sam's Email"] });
     // Sam can open Finance; Alex's files are Alex's alone.
     expect(person('u-sam', { roots: [GENERAL, SALES, FINANCE], teamIds: ['t-general', 't-sales'] }, used)).toEqual({ folders: ["Alex Morgan's files"], listed: [], dataSources: [], plugins: [] });
   });
@@ -59,13 +59,13 @@ describe('the share-check before a chat run starts agents', () => {
   it('always asks when anything is hidden from anyone on a team, and says what and to whom', () => {
     const sales = teamShare({ teamId: 't-sales', name: 'Sales', tasks: 3 }, [
       { folders: [], dataSources: [], plugins: [] },
-      { folders: ['/Finance'], dataSources: [], plugins: ['sam@acme.example'] },
+      { folders: ['/Finance'], dataSources: [], plugins: ["Sam's Email"] },
       { folders: ['/Finance'], dataSources: [], plugins: [] },
     ]);
-    expect(sales).toEqual({ teamId: 't-sales', name: 'Sales', tasks: 3, people: 2, folders: ['/Finance'], listed: [], dataSources: [], plugins: ['sam@acme.example'] });
+    expect(sales).toEqual({ teamId: 't-sales', name: 'Sales', tasks: 3, people: 2, folders: ['/Finance'], listed: [], dataSources: [], plugins: ["Sam's Email"] });
     const check = shareCheckOf([sales]);
     expect(check.ask).toBe(true);
-    expect(check.words).toBe('This chat used /Finance and sam@acme.example, which some of Sales can\'t open. Everyone on Sales will see these 3 tasks and what the subagents do on them.');
+    expect(check.words).toBe('This chat used /Finance and Sam\'s Email, which some of Sales can\'t open. Everyone on Sales will see these 3 tasks and what the subagents do on them.');
   });
 
   it('follows the call\'s rule when nothing is hidden from anyone', () => {

@@ -18,6 +18,7 @@ const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
   databases: [{ name: 'Orders', folder: '/General', kind: 'postgres', audience: 'Everyone', masked: true }],
   plugins: [
     {
+      name: 'Acme support inbox',
       handle: 'hello@acme.example',
       providerName: 'Email (IMAP)',
       whose: 'workspace',
@@ -47,7 +48,7 @@ describe('renderYourAccess', () => {
       '- Folders: /General (can edit), /Development (can edit), /Marketing (can edit)',
       '- Repos: /Development/web · acme/web (main). Push with your own git; pull requests through open_pull_request (asks first)',
       '- Databases: Orders in /General (postgres, as Everyone; some columns are masked)',
-      "- Plugins: hello@acme.example (Email (IMAP), the workspace's): read Allowed, send Asks first, delete Off",
+      "- Plugins: Acme support inbox (Email (IMAP) · hello@acme.example, the workspace's): read Allowed, send Asks first, delete Off",
       '- Secrets Otterflo runs may use: SENTRY_DSN, STRIPE_TEST_KEY (names only; never in this folder)',
       '- Budgets: a run for you may spend up to $5.00; monthly: Acme $500.00',
       expect.stringMatching(
@@ -73,7 +74,7 @@ describe('renderYourAccess', () => {
   it('lists the first 12 folders and 10 databases, then a count; past 10 plugin accounts, a count per provider', () => {
     const folders = Array.from({ length: 20 }, (_, i) => ({ path: `/Team ${String(i + 1).padStart(2, '0')}`, canEdit: i % 2 === 0 }));
     const databases = Array.from({ length: 14 }, (_, i) => ({ name: `DB${i + 1}`, folder: '/General', kind: 'postgres', audience: null, masked: false }));
-    const plugins = Array.from({ length: 12 }, (_, i) => ({ handle: `box${i}@acme.example`, providerName: i < 8 ? 'Email (IMAP)' : 'Notion', whose: 'yours' as const, abilities: [] }));
+    const plugins = Array.from({ length: 12 }, (_, i) => ({ name: `Box ${i}`, handle: `box${i}@acme.example`, providerName: i < 8 ? 'Email (IMAP)' : 'Notion', whose: 'yours' as const, abilities: [] }));
     const text = renderYourAccess(facts({ folders, databases, plugins }));
     expect(text).toContain('/Team 12 (read only), … and 8 more (workspace_map)');
     expect(text).not.toContain('/Team 13');
@@ -124,6 +125,7 @@ describe('renderYourAccess', () => {
 
   it('keeps the section within its budget, cutting the longest lines at a separator', () => {
     const plugins = Array.from({ length: 10 }, (_, i) => ({
+      name: `A very long mailbox name ${i}`,
       handle: `a-very-long-mailbox-name-${i}@acme.example`,
       providerName: 'Email (IMAP)',
       whose: 'workspace' as const,

@@ -4,6 +4,7 @@
 // workspace account, the readers a whole-team entry reaches (General everyone, owners and admins
 // every team). Worked out at every read. Framework-free.
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
+import { accountsNamed as namedAccounts } from '../../plugins/lib/account-names.js';
 import { type EachPerson, eachPersonAllows } from '../../plugins/lib/team-plugins.js';
 import { OTTERFLO_SERVER } from './step-places.js';
 
@@ -40,6 +41,8 @@ export const isPluginCallTool = (tool: { name: string; server: string }) => tool
 /** An account as the rule needs it: its handle, whose it is, and the teams its whole-team entries name. */
 export interface AccountFacts {
   id: string;
+  /** Its own name ("Sam's LinkedIn"): what people see, and what agents name it by first. */
+  name: string;
   handle: string;
   ownerKind: 'workspace' | 'person';
   ownerUserId: string | null;
@@ -78,7 +81,7 @@ export function pluginReaderFor(accounts: readonly AccountFacts[], person: Plugi
       const account = byId.get(accountId);
       return !!account && !!person && personCanUse(account, person);
     },
-    nameOf: (accountId) => byId.get(accountId)?.handle ?? GONE_ACCOUNT,
+    nameOf: (accountId) => byId.get(accountId)?.name ?? GONE_ACCOUNT,
   };
 }
 
@@ -138,7 +141,7 @@ export function taskRunPluginReader(accounts: readonly AccountFacts[], readerId:
       if (!account) return readerId === runPersonId;
       return account.ownerKind === 'workspace' || account.ownerUserId === readerId;
     },
-    nameOf: (accountId) => byId.get(accountId)?.handle ?? GONE_ACCOUNT,
+    nameOf: (accountId) => byId.get(accountId)?.name ?? GONE_ACCOUNT,
   };
 }
 
@@ -156,7 +159,7 @@ export function ownAccountsAmong(accounts: readonly Pick<AccountFacts, 'id' | 'o
  * own account of the set, `unplaced`.
  */
 export function taskStepAccounts(
-  accounts: readonly Pick<AccountFacts, 'id' | 'handle' | 'ownerKind'>[],
+  accounts: readonly Pick<AccountFacts, 'id' | 'name' | 'handle' | 'ownerKind'>[],
   setIds: readonly string[],
   target: PluginStepTarget,
   requestAccount: string | null,
@@ -219,11 +222,9 @@ export function pluginStepTarget(tool: { name: string }, input: unknown): Plugin
   return name ? { kind: 'plugin', name } : { kind: 'unknown' };
 }
 
-/** The accounts among `accounts` a `plugin` argument names: by id, or by handle in any case with `@` optional. */
-export function accountsNamed(accounts: readonly Pick<AccountFacts, 'id' | 'handle'>[], name: string): string[] {
-  const given = name.trim();
-  const wanted = given.replace(/^@/, '').toLowerCase();
-  return accounts.filter((account) => account.id === given || account.handle.replace(/^@/, '').toLowerCase() === wanted).map((account) => account.id);
+/** The accounts among `accounts` a `plugin` argument names, as run_plugin_api picks them: by name, then handle, then id. */
+export function accountsNamed(accounts: readonly Pick<AccountFacts, 'id' | 'name' | 'handle'>[], name: string): string[] {
+  return namedAccounts(accounts, name).map((account) => account.id);
 }
 
 /** A query on the database: a DataSource's or an EntityManager's `query`. */
@@ -250,7 +251,7 @@ export async function taskRunsHiddenFrom(query: RunQuery, readerId: string, runs
   const hidden = new Set<string>();
   for (const row of rows) {
     const facts: AccountFacts[] = row.owner_kind
-      ? [{ id: row.account, handle: '', ownerKind: row.owner_kind === 'person' ? 'person' : 'workspace', ownerUserId: row.owner_user_id, teamIds: [], general: false }]
+      ? [{ id: row.account, name: '', handle: '', ownerKind: row.owner_kind === 'person' ? 'person' : 'workspace', ownerUserId: row.owner_user_id, teamIds: [], general: false }]
       : [];
     if (!taskRunPluginReader(facts, readerId, person.get(row.run_id) ?? '').canUse(row.account)) hidden.add(row.run_id);
   }
