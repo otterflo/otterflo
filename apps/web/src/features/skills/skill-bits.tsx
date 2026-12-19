@@ -3,7 +3,7 @@ import { AgentLogo } from "@/lib/agents";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Badge } from "@otterflo/ui/components/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { GithubIcon, HugeiconsIcon, LockIcon, Upload04Icon } from "@otterflo/ui/lib/icons";
+import { CheckmarkBadge01Icon, GithubIcon, HugeiconsIcon, LockIcon, Upload04Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -34,7 +34,7 @@ export function SourceMark({ source, className }: { source: SkillSource; classNa
   const from = source.importedFrom;
   const mark =
     source.kind === "import" ? (
-      <HugeiconsIcon icon={from?.kind === "upload" ? Upload04Icon : GithubIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+      <HugeiconsIcon icon={from?.kind === "upload" ? Upload04Icon : from?.kind === "catalog" ? CheckmarkBadge01Icon : GithubIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
     ) : (
       <AuthorMark by={source.by} />
     );

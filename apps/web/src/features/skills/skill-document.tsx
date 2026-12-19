@@ -11,6 +11,7 @@ import {
   Alert02Icon,
   ArrowDown01Icon,
   Attachment01Icon,
+  CheckmarkBadge01Icon,
   Clock01Icon,
   FolderTransferIcon,
   GithubIcon,
@@ -501,7 +502,7 @@ function MadeByValue({ skill }: { skill: SkillDetail }) {
   const from = skill.source.importedFrom;
   const mark =
     skill.source.kind === "import" ? (
-      <HugeiconsIcon icon={from?.kind === "upload" ? Upload04Icon : GithubIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+      <HugeiconsIcon icon={from?.kind === "upload" ? Upload04Icon : from?.kind === "catalog" ? CheckmarkBadge01Icon : GithubIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
     ) : (
       <AuthorMark by={skill.source.by} />
     );

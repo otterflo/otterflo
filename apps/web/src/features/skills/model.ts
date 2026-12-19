@@ -98,7 +98,7 @@ export function authorName(by: SkillAuthor | null | undefined, short = false): s
 
 /** The source as a row's small word: "Sam Taylor", "Claude Code for Alex", "GitHub", "Uploaded". */
 export function sourceWord(source: SkillSource): string {
-  if (source.kind === "import") return source.importedFrom?.kind === "upload" ? "Uploaded" : "GitHub";
+  if (source.kind === "import") return source.importedFrom?.kind === "upload" ? "Uploaded" : source.importedFrom?.kind === "catalog" ? "Otterflo" : "GitHub";
   return authorName(source.by, true);
 }
 
@@ -112,6 +112,9 @@ export function sourceLine(source: SkillSource): string {
   const from = source.importedFrom;
   if (source.kind === "import" && from?.kind === "github") {
     return [`Imported from github.com/${from.repo ?? ""}`, from.sha ? from.sha.slice(0, 7) : null].filter(Boolean).join(" · ");
+  }
+  if (source.kind === "import" && from?.kind === "catalog") {
+    return [`Added from Otterflo's verified skills by ${source.by?.name ?? "someone"}`, day(source.at)].filter(Boolean).join(" · ");
   }
   if (source.kind === "import" && from?.kind === "upload") {
     return [`Uploaded by ${source.by?.name ?? "someone"}`, from.fileName].filter(Boolean).join(" · ");
