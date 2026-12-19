@@ -208,33 +208,33 @@ export function AccountSections({ account, rules }: { account: Account; rules: R
             Use in a chat
           </Button>
         ) : null}
-      account.canManage ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
-            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onClick={() => setRenaming(true)}>Rename</DropdownMenuItem>
-            {direct ? (
-              <DropdownMenuItem disabled={testing} onClick={() => void testAgain()}>
-                Test again
+        {account.canManage ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
+              <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem onClick={() => setRenaming(true)}>Rename</DropdownMenuItem>
+              {direct ? (
+                <DropdownMenuItem disabled={testing} onClick={() => void testAgain()}>
+                  Test again
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={!!blocked}
+                  // The tab opens on the click; the dialog points it at the provider.
+                  onClick={() => setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })}
+                >
+                  Reconnect
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={() => setDisconnecting(true)}>
+                Disconnect
               </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem
-                disabled={!!blocked}
-                // The tab opens on the click; the dialog points it at the provider.
-                onClick={() => setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })}
-              >
-                Reconnect
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={() => setDisconnecting(true)}>
-              Disconnect
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </section>
 
       {rules}

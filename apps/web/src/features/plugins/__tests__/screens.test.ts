@@ -279,6 +279,9 @@ describe("An account on its app's page (W142b, W122; one page since 2026-12-19)"
     for (const text of ["Email (IMAP)", "Support and Sales can use it", "Every agent, same rules", "Added by Dana Brooks · Nov 20"]) expect(html).toContain(text);
     expect(html).toContain("Use in a chat");
     // The rules come from the page, after the account's header and before Lately.
+    // Its menu (Rename, Reconnect, Disconnect) beside Use in a chat; no stray text.
+    expect(html).toContain('aria-label="More"');
+    expect(html).not.toContain("canManage");
     expect(html.indexOf("data-rules")).toBeGreaterThan(html.indexOf("Use in a chat"));
     expect(html.indexOf("data-rules")).toBeLessThan(html.indexOf("10 this week"));
     expect(html).toContain("2 routines");

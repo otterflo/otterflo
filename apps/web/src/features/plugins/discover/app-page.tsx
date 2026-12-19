@@ -239,7 +239,7 @@ function AccountTabs({ accounts, shown, onPick }: { accounts: readonly Plugin[];
             aria-selected={selected}
             onClick={() => onPick(plugin.id)}
             className={cn(
-              "flex h-8 min-w-0 max-w-64 items-center gap-2 rounded-md border px-3 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-focus",
+              "flex h-8 min-w-0 max-w-96 items-center gap-2 rounded-md border px-3 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-focus",
               selected ? "border-border bg-accent text-foreground" : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
             )}
           >
