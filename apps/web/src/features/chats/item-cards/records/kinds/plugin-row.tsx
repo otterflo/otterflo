@@ -87,7 +87,7 @@ export function AccountRecord({ accountId, rowId, note, fallback }: RecordKindPr
   const data = account.data;
   const go = opening({ kind: "account", account: { id: data.id, handle: data.handle } });
   const status = accountStatus(data.status);
-  const name = data.handle || data.name;
+  const name = data.name || data.handle;
   const connected = formatDay(data.connectedAt, items.now);
   return (
     <RecordRow

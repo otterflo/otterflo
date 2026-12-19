@@ -26,7 +26,7 @@ In a category, **Team folders** turns the category on or off for each team folde
 
 ## A plugin that answers instead
 
-When a lookup is off, you can say which connected plugin answers it instead: for example, your CRM for **Look up a company**, or your social media tool for **Search social posts**. Open the lookup's menu and pick a shared account; the suggestions come first. Agents are then told to use that plugin for it. Choose **Nothing** and agents say the lookup is off when they need it. **Connect another plugin** opens the Plugins page.
+When a lookup is off, you can say which connected plugin answers it instead: for example, your CRM for **Look up a company**, or your social media tool for **Search social posts**. Open the lookup's menu and pick a shared account, listed by its name; the suggestions come first. Agents are then told to use that plugin for it. Choose **Nothing** and agents say the lookup is off when they need it. **Connect another plugin** opens the Plugins page.
 
 ## The monthly cap
 

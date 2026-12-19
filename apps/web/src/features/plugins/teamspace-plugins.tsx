@@ -200,12 +200,12 @@ function TeamPluginCard({
           {you?.status === "connected" ? (
             <>
               <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-3.5 shrink-0 text-success" />
-              <span className="truncate">You: {you.handle}</span>
+              <span className="truncate">You: {you.name ?? you.handle}</span>
             </>
           ) : (
             <>
               <HugeiconsIcon icon={DashedLineCircleIcon} strokeWidth={2} className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate text-muted-foreground">You: {you?.status === "needs_reconnect" ? `${you.handle} needs reconnecting` : "not connected"}</span>
+              <span className="truncate text-muted-foreground">You: {you?.status === "needs_reconnect" ? `${you.name ?? you.handle} needs reconnecting` : "not connected"}</span>
               <span aria-hidden className="text-muted-foreground">·</span>
               <Button variant="link" size="sm" className="h-auto p-0 text-[13px]" onClick={onConnect} disabled={!plugin.available}>
                 {you?.status === "needs_reconnect" ? "Reconnect" : "Connect"}
@@ -217,7 +217,7 @@ function TeamPluginCard({
         <p className="flex min-w-0 items-center gap-1.5 text-[13px] leading-[19px] text-foreground">
           <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-3.5 shrink-0 text-success" />
           <span className="truncate">
-            {shared.handle} · {placeLine(teamName, shared.folder)}
+            {shared.name ?? shared.handle} · {placeLine(teamName, shared.folder)}
             {plugin.accounts.length > 1 ? ` and ${plugin.accounts.length - 1} more` : ""}
           </span>
         </p>

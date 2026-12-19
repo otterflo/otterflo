@@ -92,6 +92,9 @@ describe("the Plugins page (P16; Discover renamed, P12)", () => {
     expect(html).toContain(">Remove<");
     expect(html).toContain("Answers Search social posts");
     expect(html).toContain("Dana&#x27;s account");
+    // A shared account goes by its own name, its provider and handle under it.
+    expect(html).toContain(">Acme workspace</span>");
+    expect(html).toContain("Slack · acme.slack.example");
     role = "member";
     const member = render(createElement(DiscoverPage));
     expect(member).not.toContain(">Remind<");

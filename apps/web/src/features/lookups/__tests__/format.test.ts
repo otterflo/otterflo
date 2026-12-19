@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { answererLine, capLabel, categoryLine, centsLabel, lookupsCount, moneyLabel, offLine, onLine, priceLabel, unitLabel, usageLine } from "../format";
-import { DANA, HOOTSUITE } from "./fixtures";
+import { answererLine, answererName, capLabel, categoryLine, centsLabel, lookupsCount, moneyLabel, offLine, onLine, priceLabel, unitLabel, usageLine } from "../format";
+import { DANA, HOOTSUITE, HUBSPOT } from "./fixtures";
 
 describe("Lookup prices", () => {
   it("writes under a cent with at most two significant digits", () => {
@@ -55,7 +55,13 @@ describe("Lookup counts and money", () => {
   });
 
   it("describes an answerer as P11 does", () => {
-    expect(answererLine(HOOTSUITE)).toBe("Your plugin · shared account, added by Dana");
-    expect(answererLine({ owner: { kind: "person", userId: DANA.userId, name: DANA.name }, createdBy: null })).toBe("Your plugin · Dana's account");
+    expect(answererLine(HOOTSUITE)).toBe("Hootsuite · shared account, added by Dana");
+    expect(answererLine({ providerName: "Gmail", owner: { kind: "person", userId: DANA.userId, name: DANA.name }, createdBy: null })).toBe("Gmail · Dana's account");
+  });
+
+  it("names an answering account by its own name, its handle second", () => {
+    expect(answererName(HUBSPOT)).toBe("Acme sales · acme.example");
+    expect(answererName({ name: "Acme", handle: "acme" })).toBe("Acme");
+    expect(answererName({ name: "Acme" })).toBe("Acme");
   });
 });

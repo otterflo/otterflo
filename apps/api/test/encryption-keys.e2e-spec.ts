@@ -86,7 +86,7 @@ describe('encryption keys (e2e)', () => {
     const jwks = await kidOfJwks();
     expect((await sealedSecrets(ws)).map((r) => r.value_sealed.split('.')[0])).toEqual(['v1']);
     // Alex connected an account before owner tags were kept: Otterflo Cloud knows it by the old tag.
-    await query(`INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "owner_user_id", "handle") VALUES ($1, $2, 'gmail', 'cloud', 'person', $3, 'alex@acme.example')`, [
+    await query(`INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "owner_user_id", "handle", "name") VALUES ($1, $2, 'gmail', 'cloud', 'person', $3, 'alex@acme.example', 'Alex''s Gmail')`, [
       randomUUID(),
       ws,
       alex.userId,

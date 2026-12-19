@@ -104,6 +104,9 @@ function Row({ row, entry, known, manage }: { row: ConnectedRow; entry: CatalogE
   const status = rowStatus(row, manage);
   const answers = answersLine(row);
   const attention = row.status === "needs_attention";
+  // A shared account goes by its own name, its provider and handle under it.
+  const account = row.kind === "account" && row.who.mode === "shared" ? row.who.account : null;
+  const second = answers ?? (account ? [row.providerName, account.handle].filter(Boolean).join(" · ") : null);
   const target = row.kind === "github" ? at.githubPlugin() : row.kind === "database" && row.who.mode === "shared" ? at.database({ id: row.who.account.accountId, name: row.who.account.name }) : discoverAt.app(row.provider);
   return (
     <div role="row" data-provider={row.provider} data-status={row.status} className={cn("flex h-14 shrink-0 items-center gap-4 border-b border-border px-3.5 last:border-b-0", attention && "bg-warning/5")}>
@@ -111,11 +114,11 @@ function Row({ row, entry, known, manage }: { row: ConnectedRow; entry: CatalogE
         <ProviderTile provider={row.provider} name={row.providerName} group={entry?.group} connectedDatabase={row.kind === "database"} size={28} />
         <span className="flex min-w-0 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-foreground">{row.providerName}</span>
+            <span className="truncate text-sm font-medium text-foreground">{account ? account.name : row.providerName}</span>
             {entry?.via === "direct" ? <NativeChip /> : null}
             {entry ? <KindBadge kind="verified" /> : known ? <KindBadge kind="custom" /> : null}
           </span>
-          {answers ? <span className="truncate text-[12px] leading-4 text-muted-foreground">{answers}</span> : null}
+          {second ? <span className="truncate text-[12px] leading-4 text-muted-foreground">{second}</span> : null}
         </span>
       </Link>
       <span role="cell" className="hidden w-[190px] shrink-0 truncate text-xs text-foreground @3xl:block">
@@ -155,7 +158,7 @@ function Row({ row, entry, known, manage }: { row: ConnectedRow; entry: CatalogE
           <button
             type="button"
             className="shrink-0 rounded-sm font-medium text-primary outline-none hover:text-primary-hover focus-visible:bg-accent"
-            onClick={() => row.who.mode === "shared" && void navigate(at.pluginAccount({ id: row.who.account.accountId, handle: row.who.account.name }))}
+            onClick={() => row.who.mode === "shared" && void navigate(at.pluginAccount({ id: row.who.account.accountId, handle: row.who.account.handle ?? row.who.account.name }))}
           >
             Open
           </button>

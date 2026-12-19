@@ -10,7 +10,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { appPageQuery } from "../api";
+import { AccountNameField, chosenName } from "../account-name";
+import { appPageQuery, defaultNameQuery } from "../api";
 import { keyCopy, keyProblem } from "../api-key";
 import { ProviderTile } from "../provider-tile";
 import type { CatalogEntry, ConnectMode } from "../types";
@@ -31,6 +32,8 @@ export interface WhoSignsInChoice {
   apiKey: string | null;
   /** Change, in the rules box: open the account's rules once it connects. */
   rulesNext: boolean;
+  /** The name the person gave the account connected now; undefined: the default. */
+  name?: string;
 }
 
 /** The team folders P14 starts with on: the request's, then any picked ahead (a team's Plugins). */
@@ -64,7 +67,9 @@ export function WhoSignsIn({
   keyed,
   busy,
   problem,
+  nameProblem = null,
   onContinue,
+  onNameChange,
 }: {
   entry: CatalogEntry;
   request?: ConnectRequest | null;
@@ -72,7 +77,10 @@ export function WhoSignsIn({
   keyed: boolean;
   busy: boolean;
   problem: string | null;
+  /** The API's words about the name, under its field. */
+  nameProblem?: string | null;
   onContinue: (choice: WhoSignsInChoice) => void;
+  onNameChange?: () => void;
 }) {
   const { workspace } = useActiveWorkspace();
   const teams = useQuery(teamsQuery(workspace.id));
@@ -83,11 +91,16 @@ export function WhoSignsIn({
   const [apiKey, setApiKey] = useState("");
   const [keyMessage, setKeyMessage] = useState<string | null>(null);
   const [rulesNext, setRulesNext] = useState(false);
+  const [name, setName] = useState<string | null>(null);
   const keyId = useId();
   const folders = folderOrder(teams.data ?? [], request?.team?.teamId ?? null);
   const inFolder = folders.some((team) => on.includes(team.id) && (team.isMember || team.isGeneral));
   const chips = ruleChips(page.data?.apis);
   const askingKey = keyed && (mode === "shared" || inFolder);
+  // One account connects now: the shared one, or the person's own when they are in a folder switched on.
+  const naming = mode === "shared" || inFolder;
+  const nameOwner = mode === "shared" ? "workspace" : "me";
+  const suggested = useQuery({ ...defaultNameQuery(workspace.id, entry.provider, nameOwner), enabled: naming });
   const submit = () => {
     if (on.length === 0) {
       setMissing(true);
@@ -98,7 +111,7 @@ export function WhoSignsIn({
       setKeyMessage(wrong);
       if (wrong) return;
     }
-    onContinue({ mode, teamIds: on, apiKey: askingKey ? apiKey.trim() : null, rulesNext });
+    onContinue({ mode, teamIds: on, apiKey: askingKey ? apiKey.trim() : null, rulesNext, name: naming ? chosenName(name, suggested.data?.name) : undefined });
   };
   return (
     <DialogContent className="gap-0 p-0 sm:max-w-[520px]">
@@ -116,7 +129,11 @@ export function WhoSignsIn({
         <div role="radiogroup" aria-label="Who signs in" className="flex gap-2">
           <WayCard
             checked={mode === "shared"}
-            onCheck={() => setMode("shared")}
+            onCheck={() => {
+              // A name typed for the other way's account doesn't carry over.
+              if (mode !== "shared") setName(null);
+              setMode("shared");
+            }}
             icon={
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} aria-hidden className="size-[18px]">
                 <rect x="3" y="6" width="18" height="13" rx="2.5" />
@@ -128,7 +145,11 @@ export function WhoSignsIn({
           />
           <WayCard
             checked={mode === "each_person"}
-            onCheck={() => setMode("each_person")}
+            onCheck={() => {
+              // A name typed for the other way's account doesn't carry over.
+              if (mode !== "each_person") setName(null);
+              setMode("each_person");
+            }}
             icon={<HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.7} aria-hidden className="size-[18px]" />}
             title="Each person signs in"
             line="Agents act as whoever asked, and see only what they can"
@@ -164,6 +185,20 @@ export function WhoSignsIn({
         </div>
         {missing && on.length === 0 ? <FieldError>Turn on at least one team folder.</FieldError> : null}
       </div>
+      {naming ? (
+        <AccountNameField
+          className="px-5 pb-4"
+          workspaceId={workspace.id}
+          provider={entry.provider}
+          owner={nameOwner}
+          value={name}
+          error={nameProblem}
+          onChange={(next) => {
+            setName(next);
+            onNameChange?.();
+          }}
+        />
+      ) : null}
       {askingKey ? (
         <div className="flex flex-col gap-1.5 px-5 pb-4">
           <label htmlFor={keyId} className="text-xs font-semibold text-foreground">

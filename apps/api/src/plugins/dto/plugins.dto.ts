@@ -27,6 +27,12 @@ export class ConnectAccountDto {
   @IsOptional()
   @IsArray()
   usedBy?: UsedByEntryDto[];
+
+  @ApiPropertyOptional({ example: 'Acme support inbox', description: "Its own name, one line, 1 to 60 characters, unique for the provider here in any case. Left out: the default (\"Sam's LinkedIn\", \"Acme LinkedIn\"). 409 when taken." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  name?: string;
 }
 
 /** POST …/plugins/accounts/key ("With a key"). */
@@ -77,10 +83,22 @@ export class ConnectMailboxDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+
+  @ApiPropertyOptional({ example: 'Acme support inbox', description: "Its own name, one line, 1 to 60 characters, unique for the provider here in any case. Left out: the default (\"Sam's LinkedIn\", \"Acme LinkedIn\"). 409 when taken." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  name?: string;
 }
 
 /** PATCH /v1/plugins/accounts/:accountId. */
 export class UpdateAccountDto {
+  @ApiPropertyOptional({ example: "Sam's LinkedIn", description: 'Its new name: one line, 1 to 60 characters, unique for the provider here in any case (409 when taken).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  name?: string;
+
   @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string', nullable: true }, example: { send: 'allowed', delete: 'off' } })
   @IsOptional()
   @IsObject()
@@ -124,6 +142,18 @@ export class ListAccountsQueryDto {
   @IsString()
   @MaxLength(40)
   provider?: string;
+}
+
+/** GET …/plugins/accounts/default-name: the name the connect dialog starts with. */
+export class DefaultNameQueryDto {
+  @ApiProperty({ example: 'linkedin' })
+  @IsString()
+  @MaxLength(40)
+  provider: string;
+
+  @ApiProperty({ enum: ['me', 'workspace'] })
+  @IsIn(['me', 'workspace'])
+  owner: 'me' | 'workspace';
 }
 
 /** GET …/plugins/activity: Lately (contracts/plugins.md, "Activity"). */

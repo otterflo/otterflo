@@ -8,7 +8,7 @@ import { Add01Icon, ArrowRight01Icon, HugeiconsIcon, UnavailableIcon } from "@ot
 import { cn } from "@otterflo/ui/lib/utils";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { lookupAnswerersQuery } from "./api";
-import { answererLine } from "./format";
+import { answererLine, answererName } from "./format";
 import { answererOptions } from "./model";
 import { lookupsAt } from "./routes";
 import type { Answerer, LookupAnswerers } from "./types";
@@ -131,7 +131,14 @@ export function AnsweredByList({
           </div>
         ) : null}
         {options.map((answerer) => (
-          <Option key={answerer.accountId} value={answerer.accountId} selected={value === answerer.accountId} title={answerer.providerName} line={answererLine(answerer)}>
+          <Option
+            key={answerer.accountId}
+            value={answerer.accountId}
+            selected={value === answerer.accountId}
+            title={answerer.name}
+            tooltip={answererName(answerer)}
+            line={answererLine(answerer)}
+          >
             <ProviderTile provider={answerer.provider} size={24} className="overflow-hidden rounded-md" />
           </Option>
         ))}
@@ -154,10 +161,10 @@ export function AnsweredByList({
   );
 }
 
-function Option({ value, selected, title, line, children }: { value: string; selected: boolean; title: string; line: string; children: ReactNode }) {
+function Option({ value, selected, title, tooltip, line, children }: { value: string; selected: boolean; title: string; tooltip?: string; line: string; children: ReactNode }) {
   return (
     // The radio inside is the label's control.
-    <label className={cn("flex h-12 cursor-default items-center gap-2.5 rounded-lg px-2.5 hover:bg-accent has-focus-visible:bg-accent", selected && "bg-tint hover:bg-tint-hover has-focus-visible:bg-tint-hover")}>
+    <label title={tooltip} className={cn("flex h-12 cursor-default items-center gap-2.5 rounded-lg px-2.5 hover:bg-accent has-focus-visible:bg-accent", selected && "bg-tint hover:bg-tint-hover has-focus-visible:bg-tint-hover")}>
       <RadioGroupItem value={value} />
       {children}
       <span className="flex min-w-0 flex-1 flex-col">

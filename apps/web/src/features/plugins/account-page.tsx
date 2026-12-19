@@ -36,6 +36,7 @@ import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { WindowDragRow } from "@/shell/window-chrome";
 import { firstName, plural } from "@/features/chats/format";
 import { accountGroups, accountRulesPatch, type AbilityGroup } from "./abilities";
+import { RenameAccountDialog } from "./account-name";
 import { accountQuery, catalogQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
 import { cantSeeLine, disconnectLine, providerLine, reconnectBlock, usedByLine } from "./format";
@@ -116,9 +117,9 @@ function rowsOf(group: AbilityGroup): ColumnRow[] {
   );
 }
 
-/** The words a new chat starts with (Q6): the account, named so the agent picks it. */
-export function inChatText(account: Pick<Account, "handle" | "providerName">): string {
-  return `Use ${account.handle} (${account.providerName}) to `;
+/** The words a new chat starts with (Q6): the account by its name, which the agent picks it by. */
+export function inChatText(account: Pick<Account, "name" | "handle" | "providerName">): string {
+  return `Use ${account.name} (${account.providerName} · ${account.handle}) to `;
 }
 
 export function AccountView({ account }: { account: Account }) {
@@ -126,6 +127,7 @@ export function AccountView({ account }: { account: Account }) {
   const update = useUpdateAccount(workspace.id);
   const [reconnecting, setReconnecting] = useState<ConnectStart | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [testing, setTesting] = useState(false);
   const direct = account.via === "direct";
   const catalog = useQuery({ ...catalogQuery(workspace.id), enabled: !direct && account.canManage });
@@ -148,7 +150,8 @@ export function AccountView({ account }: { account: Account }) {
   const owned = account.owner.kind === "person";
   const mine = owned && account.owner.kind === "person" && account.owner.userId === me.user.id;
   const facts: PluginFact[] = [
-    { key: "provider", icon: account.accountKind === "mailbox" ? UserIcon : FlashIcon, text: providerLine(account.providerName, account.accountKind) },
+    // The account at the provider, under its own name.
+    { key: "provider", icon: account.accountKind === "mailbox" ? UserIcon : FlashIcon, text: `${providerLine(account.providerName, account.accountKind)} · ${account.handle}` },
     {
       key: "who",
       icon: UserMultipleIcon,
@@ -178,7 +181,7 @@ export function AccountView({ account }: { account: Account }) {
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <PluginTopBar
         tile={<ProviderTile provider={account.provider} name={account.providerName} group={account.group} size={16} />}
-        name={account.handle}
+        name={account.name}
         actions={
           account.canManage ? (
             <DropdownMenu>
@@ -186,6 +189,7 @@ export function AccountView({ account }: { account: Account }) {
                 <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => setRenaming(true)}>Rename</DropdownMenuItem>
                 {direct ? (
                   <DropdownMenuItem disabled={testing} onClick={() => void testAgain()}>
                     Test again
@@ -211,7 +215,7 @@ export function AccountView({ account }: { account: Account }) {
       <PluginBody>
         <PluginHeader
           tile={<ProviderTile provider={account.provider} name={account.providerName} group={account.group} size={36} />}
-          name={account.handle}
+          name={account.name}
           status={<AccountStatus account={account} />}
           facts={facts}
           useInChat={account.status === "connected" ? inChatText(account) : null}
@@ -264,7 +268,7 @@ export function AccountView({ account }: { account: Account }) {
           {account.canManage ? (
             <div className="flex min-w-0 flex-1 basis-0 items-center gap-4 rounded-[10px] border border-border p-4 @4xl:mt-7">
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <h2 className="truncate text-sm font-semibold text-foreground">Disconnect {account.handle}</h2>
+                <h2 className="truncate text-sm font-semibold text-foreground">Disconnect {account.name}</h2>
                 <p className="text-xs text-muted-foreground">{disconnectLine(account)}</p>
               </div>
               <Button variant="outline" className="border-destructive/25 text-destructive hover:bg-destructive/8" onClick={() => setDisconnecting(true)}>
@@ -276,6 +280,7 @@ export function AccountView({ account }: { account: Account }) {
         </section>
       </PluginBody>
       <ConnectDialog start={reconnecting} onClose={() => setReconnecting(null)} />
+      {account.canManage ? <RenameAccountDialog account={account} workspaceId={workspace.id} open={renaming} onOpenChange={setRenaming} /> : null}
       <DisconnectConfirm account={account} open={disconnecting} onOpenChange={setDisconnecting} />
     </ShortcutScope>
   );
@@ -297,7 +302,7 @@ function DisconnectConfirm({ account, open, onOpenChange }: { account: Account; 
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Disconnect {account.handle}?</AlertDialogTitle>
+          <AlertDialogTitle>Disconnect {account.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {routines.length === 0
               ? "Agents stop using it now. Approvals waiting on it are canceled."
@@ -316,7 +321,7 @@ function DisconnectConfirm({ account, open, onOpenChange }: { account: Account; 
               disconnect.mutate(account.id, {
                 onSuccess: (answer) => {
                   onOpenChange(false);
-                  toast.success(`${account.handle} is disconnected`, {
+                  toast.success(`${account.name} is disconnected`, {
                     description: answer.pausedRoutines.length ? `${answer.pausedRoutines.length === 1 ? "1 routine" : `${answer.pausedRoutines.length} routines`} paused.` : undefined,
                   });
                   void navigate({ ...at.plugins(), search: {} });

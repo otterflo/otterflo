@@ -368,7 +368,7 @@ describe('memory extraction (e2e)', () => {
   it("keeps what a task run read from someone's own account theirs alone, hidden (leak case 8)", async () => {
     const task = await createTask(alex, fernway, 'Book the partner calls');
     const accountId = randomUUID();
-    await t.db.query(`INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle) VALUES ($1, $2, 'gmail', 'direct', 'person', $3, 'dana@acme.example')`, [
+    await t.db.query(`INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle, name) VALUES ($1, $2, 'gmail', 'direct', 'person', $3, 'dana@acme.example', 'Dana''s Gmail')`, [
       accountId,
       ws,
       dana.userId,
@@ -392,7 +392,7 @@ describe('memory extraction (e2e)', () => {
   it("keeps a fact from someone's own account theirs even when the model cites only the task (leak case 8, cited wrong)", async () => {
     const task = await createTask(alex, fernway, 'Confirm the vendor calls');
     const accountId = randomUUID();
-    await t.db.query(`INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle) VALUES ($1, $2, 'gmail', 'direct', 'person', $3, 'dana.b@acme.example')`, [
+    await t.db.query(`INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle, name) VALUES ($1, $2, 'gmail', 'direct', 'person', $3, 'dana.b@acme.example', 'Dana''s other Gmail')`, [
       accountId,
       ws,
       dana.userId,

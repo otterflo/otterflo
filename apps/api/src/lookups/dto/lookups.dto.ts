@@ -111,7 +111,10 @@ export interface AnsweredByViewDto {
   accountId: string;
   provider: string;
   providerName: string;
+  /** The account's own name ("Acme HubSpot"). */
   name: string;
+  /** The account at the provider ("acme.example"): its second line. */
+  handle: string;
   owner: { kind: 'workspace' };
   setBy: PersonRefDto | null;
 }
@@ -151,7 +154,10 @@ export interface AnswererDto {
   accountId: string;
   provider: string;
   providerName: string;
+  /** The account's own name ("Acme HubSpot"). */
   name: string;
+  /** The account at the provider ("acme.example"): its second line. */
+  handle: string;
   owner: { kind: 'workspace' };
   createdBy: PersonRefDto | null;
 }

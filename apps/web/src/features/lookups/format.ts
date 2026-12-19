@@ -98,8 +98,16 @@ export function usageLine(calls: number, cents: number): string {
   return `${countLabel(calls)} · ${moneyLabel(cents)}`;
 }
 
-/** P11's line under an answerer: "Your plugin · shared account, added by Dana". */
-export function answererLine(answerer: Pick<Answerer, "owner" | "createdBy">): string {
+/**
+ * P11's line under an answerer, whose own name is the line above it: "HubSpot · shared account,
+ * added by Dana".
+ */
+export function answererLine(answerer: Pick<Answerer, "providerName" | "owner" | "createdBy">): string {
   const whose = answerer.owner.kind === "workspace" ? "shared account" : `${firstName(answerer.owner.name)}'s account`;
-  return answerer.createdBy ? `Your plugin · ${whose}, added by ${firstName(answerer.createdBy.name)}` : `Your plugin · ${whose}`;
+  return answerer.createdBy ? `${answerer.providerName} · ${whose}, added by ${firstName(answerer.createdBy.name)}` : `${answerer.providerName} · ${whose}`;
+}
+
+/** An answering account by its own name, its handle second: "Acme HubSpot · acme.example". */
+export function answererName(answerer: Pick<Answerer, "name" | "handle">): string {
+  return answerer.handle && answerer.handle.toLowerCase() !== answerer.name.toLowerCase() ? `${answerer.name} · ${answerer.handle}` : answerer.name;
 }

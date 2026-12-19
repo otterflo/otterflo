@@ -16,9 +16,11 @@ import type {
   ConnectedRow,
   ConnectFlow,
   ConnectInput,
+  DefaultName,
   ImapForm,
   MailCheckResult,
   MailLookup,
+  OwnerChoice,
   Plugin,
   PluginAction,
   PluginActivity,
@@ -44,6 +46,9 @@ export function createPluginsApi(request: Requester) {
     catalog: (workspaceId: string) => request<PluginCatalog>("GET", `${ws(workspaceId)}/plugins/catalog`),
     /** Starts a sign-in at the provider (W121a): the flow's `url` opens in a new tab. */
     connect: (workspaceId: string, input: ConnectInput) => request<ConnectFlow>("POST", `${ws(workspaceId)}/plugins/accounts/connect`, input),
+    /** The name a new account starts with ("Sam's LinkedIn"), for the connect dialog's Name field. */
+    defaultName: (workspaceId: string, provider: string, owner: OwnerChoice) =>
+      request<DefaultName>("GET", `${ws(workspaceId)}/plugins/accounts/default-name?${new URLSearchParams({ provider, owner })}`),
     /** A pasted key, for a provider the catalog connects with `api_key`: 201 Account, or 400 with the connect service's reason. */
     apiKey: (workspaceId: string, input: ApiKeyInput) => request<Account>("POST", `${ws(workspaceId)}/plugins/accounts/key`, input),
     /** W123's lookup: a mailbox's servers, by its address. */
@@ -134,6 +139,7 @@ export const pluginKeys = {
   nudges: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "nudges"] as const,
   app: (workspaceId: string, provider: string, all = false) => ["workspaces", workspaceId, "plugins", "catalog", provider, all ? "all" : "some"] as const,
   connected: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "connected"] as const,
+  defaultName: (workspaceId: string, provider: string, owner: OwnerChoice) => ["workspaces", workspaceId, "plugins", "default-name", provider, owner] as const,
   account: (accountId: string) => ["plugin-accounts", accountId] as const,
   actions: (accountId: string) => ["plugin-accounts", accountId, "actions"] as const,
 };
@@ -143,6 +149,10 @@ export const pluginsQuery = (workspaceId: string) =>
 
 export const catalogQuery = (workspaceId: string) =>
   queryOptions({ queryKey: pluginKeys.catalog(workspaceId), queryFn: () => pluginsApi.catalog(workspaceId), staleTime: 60_000 });
+
+/** The connect dialog's starting name; refetched each time the dialog opens, so a name taken since shows. */
+export const defaultNameQuery = (workspaceId: string, provider: string, owner: OwnerChoice) =>
+  queryOptions({ queryKey: pluginKeys.defaultName(workspaceId, provider, owner), queryFn: () => pluginsApi.defaultName(workspaceId, provider, owner), staleTime: 0 });
 
 export const accountQuery = (accountId: string) =>
   queryOptions({ queryKey: pluginKeys.account(accountId), queryFn: () => pluginsApi.account(accountId), retry: (count, error) => !isApiError(error, "not_found") && count < 2 });

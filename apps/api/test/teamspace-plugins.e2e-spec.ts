@@ -102,7 +102,8 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
     return { runId, taskId, client: await started(runId, person) };
   };
   const kept = async (runId: string) => (await t.db.query(`SELECT shared, plugin_accounts FROM run_storage_scopes WHERE run_id = $1`, [runId])).rows[0];
-  const names = async (client: Client) => ((await tool(client, 'list_plugins', { kind: 'account' })).body!.plugins as Json[]).map((plugin) => plugin.name).sort();
+  /** The accounts list_plugins gives, by their handles (their names come first in each entry). */
+  const names = async (client: Client) => ((await tool(client, 'list_plugins', { kind: 'account' })).body!.plugins as Json[]).map((plugin) => plugin.handle as string).sort();
   const card = async (person: Person, provider: string) => ((await person.agent.get(plugins(person)).expect(200)).body.plugins as Json[]).find((one) => one.provider === provider);
 
   beforeAll(async () => {
@@ -198,7 +199,7 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
     expect(await names(rileys.client)).toEqual([acme.handle]);
     const missing = "The Sales team uses each person's own Notion, and Riley Hayes hasn't connected theirs yet. Ask them to connect it in Plugins: one click, and only they see what you read.";
     expect(await refusal(rileys.client, 'run_plugin_api', { api: 'notion.search', input: { query: 'trial' } })).toBe(missing);
-    expect((await refusal(rileys.client, 'run_plugin_api', { api: 'notion.search', plugin: 'sam@acme.example', input: { query: 'trial' } }))).toContain('No account sam@acme.example');
+    expect((await refusal(rileys.client, 'run_plugin_api', { api: 'notion.search', plugin: 'sam@acme.example', input: { query: 'trial' } }))).toContain('No account named sam@acme.example');
     const found = (await tool(rileys.client, 'find_plugin_apis', { query: 'search' })).body!;
     expect((found.notConnected as Json[]).find((entry) => entry.provider === 'notion')).toMatchObject({ reason: 'not_connected', message: missing });
     // It counts as an ask.
@@ -225,8 +226,8 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
 
     for (const reader of [riley, alex, dana]) {
       const stream = await events(reader);
-      expect(stream.find((e) => e.event === 'step.started' && e.data.stepId === 'e1')!.data).toEqual({ stepId: 'e1', hidden: true, plugin: 'sam@acme.example', seq: expect.any(Number) });
-      expect(stream.find((e) => e.event === 'message.completed')!.data).toMatchObject({ hidden: true, plugins: ['sam@acme.example'] });
+      expect(stream.find((e) => e.event === 'step.started' && e.data.stepId === 'e1')!.data).toEqual({ stepId: 'e1', hidden: true, plugin: "Sam's Notion", seq: expect.any(Number) });
+      expect(stream.find((e) => e.event === 'message.completed')!.data).toMatchObject({ hidden: true, plugins: ["Sam's Notion"] });
       expect(JSON.stringify(stream)).not.toContain('Globex');
       expect((await reader.agent.get(`/v1/runs/${runId}`).expect(200)).body).toMatchObject({ summary: null });
     }
@@ -248,7 +249,7 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
     expect((await tool(client, 'run_plugin_api', { api: 'notion.search', input: { query: 'a' } })).body).toMatchObject({ status: 'done' });
     await alex.agent.put(`${plugins(alex)}/notion`).send({ mode: 'shared' }).expect(200);
     expect(await refusal(client, 'run_plugin_api', { api: 'notion.search', plugin: 'sam@acme.example', input: { query: 'b' } })).toBe(
-      "Sales no longer uses each person's own Notion, so this run can't use sam@acme.example. Use a workspace account the whole team can use, or do this from a chat instead.",
+      "Sales no longer uses each person's own Notion, so this run can't use Sam's Notion. Use a workspace account the whole team can use, or do this from a chat instead.",
     );
     expect(await names(client)).toEqual([acme.handle]);
     // A new run in Sales doesn't get it either.
@@ -269,7 +270,7 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
     expect((await kept(rileys.runId)).plugin_accounts).not.toContain(acme.id);
     expect(await names(rileys.client)).not.toContain(acme.handle);
     expect(await refusal(rileys.client, 'run_plugin_api', { api: 'sample-app.items', input: {} })).toBe(missing('Riley Hayes'));
-    expect(await refusal(rileys.client, 'run_plugin_api', { api: 'sample-app.items', plugin: acme.handle, input: {} })).toContain(`No account ${acme.handle}`);
+    expect(await refusal(rileys.client, 'run_plugin_api', { api: 'sample-app.items', plugin: acme.handle, input: {} })).toContain(`No account named ${acme.handle}`);
     const found = (await tool(rileys.client, 'find_plugin_apis', { query: 'items' })).body!;
     expect((found.notConnected as Json[]).find((entry) => entry.provider === 'sample-app')).toMatchObject({ reason: 'not_connected', message: missing('Riley Hayes') });
     // Nor from a chat of his, over his key.
@@ -288,7 +289,7 @@ describe('teamspace plugins: shared or each person (e2e)', () => {
     const sams = await taskRun(sam, 'Count my items');
     expect((await kept(sams.runId)).plugin_accounts).toContain(own.id);
     expect((await kept(sams.runId)).plugin_accounts).not.toContain(acme.id);
-    expect((await tool(sams.client, 'run_plugin_api', { api: 'sample-app.items', input: {} })).body).toMatchObject({ status: 'done', note: expect.stringContaining(`through ${own.handle}`) });
+    expect((await tool(sams.client, 'run_plugin_api', { api: 'sample-app.items', input: {} })).body).toMatchObject({ status: 'done', note: expect.stringContaining("through Sam's Sample App:") });
 
     // Back to shared: acme reaches Sales again, its entry never having gone.
     await alex.agent.put(`${plugins(alex)}/sample-app`).send({ mode: 'shared' }).expect(200);

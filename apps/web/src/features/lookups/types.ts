@@ -87,8 +87,10 @@ export interface Answerer {
   accountId: string;
   provider: string;
   providerName: string;
-  /** The account's name: "Acme". */
+  /** The account's own name: "Acme HubSpot". */
   name: string;
+  /** The account at the provider ("acme.example"): its second line. Older servers leave it out. */
+  handle?: string;
   owner: PluginOwner;
   createdBy?: { userId: string; name: string } | null;
 }
@@ -97,7 +99,10 @@ export interface LookupAnsweredBy {
   accountId: string;
   provider: string;
   providerName: string;
+  /** The account's own name: "Acme HubSpot". */
   name: string;
+  /** The account at the provider: its second line. */
+  handle?: string;
   owner: PluginOwner;
   setBy: { userId: string; name: string } | null;
 }

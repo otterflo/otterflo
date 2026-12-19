@@ -200,6 +200,7 @@ export const HUBSPOT: Answerer = {
   provider: "hubspot",
   providerName: "HubSpot",
   name: "Acme sales",
+  handle: "acme.example",
   owner: { kind: "workspace" },
   createdBy: SAM,
 };

@@ -132,7 +132,7 @@ describe('Discover (e2e)', () => {
       expect.objectContaining({
         provider: 'notion',
         kind: 'account',
-        who: { mode: 'shared', account: { accountId: shared, name: 'acme@acme.example', ownerName: 'Alex Morgan' } },
+        who: { mode: 'shared', account: { accountId: shared, name: 'Acme Notion', handle: 'acme@acme.example', ownerName: 'Alex Morgan' } },
         teams: [{ teamId: marketing.id, name: 'Marketing' }],
         allTeams: false,
         weekCalls: 0,

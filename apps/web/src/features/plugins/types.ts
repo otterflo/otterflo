@@ -60,8 +60,10 @@ export interface Plugin {
   provider: string;
   providerName: string;
   group: PluginGroup;
-  /** An account's handle (`hello@acme.example`), the GitHub account (`github.com/acme`), the database's name. */
+  /** An account's own name ("Sam's LinkedIn", "Acme support inbox"), the GitHub account (`github.com/acme`), the database's name. */
   name: string;
+  /** An account's handle at the provider (`hello@acme.example`, `@acme`): its second line. Accounts only. */
+  handle?: string;
   owner: PluginOwner;
   /** Null for a person's own account and for GitHub. */
   usedBy: UsedByEntry[] | null;
@@ -181,7 +183,7 @@ export interface ConnectedRow {
   kind?: PluginKind;
   who:
     | { mode: "each_person"; signedIn: number; needSignIn: number }
-    | { mode: "shared"; account: { accountId: string; name: string; ownerName: string | null } };
+    | { mode: "shared"; account: { accountId: string; name: string; handle?: string | null; ownerName: string | null } };
   teams: Array<{ teamId: string; name: string }>;
   allTeams: boolean;
   weekCalls: number;
@@ -259,6 +261,8 @@ export interface AccountTrigger {
 }
 
 export interface AccountPatch {
+  /** Its new name: one line, 1 to 60 characters, unique for the provider in the workspace (409 when taken). */
+  name?: string;
   rules?: Record<string, Rule | null>;
   usedBy?: UsedByInput[];
   password?: string;
@@ -273,6 +277,14 @@ export interface ConnectInput {
   provider: string;
   owner: OwnerChoice;
   usedBy?: UsedByInput[];
+  /** The new account's name; left out: the default ("Sam's LinkedIn"). */
+  name?: string;
+}
+
+/** `GET …/plugins/accounts/default-name`: the name a new account starts with; `taken`: one here has it, so its handle is added. */
+export interface DefaultName {
+  name: string;
+  taken: boolean;
 }
 
 /** A pasted key: it goes to Otterflo Cloud only. */
@@ -331,6 +343,8 @@ export interface FlowError {
 /** What W123's form sends (contracts/plugins.md, "The form"). */
 export interface ImapForm {
   owner: OwnerChoice;
+  /** The mailbox's name here ("Acme support inbox"); left out: the default. */
+  name?: string;
   usedBy?: UsedByInput[];
   email: string;
   displayName?: string;
@@ -435,7 +449,8 @@ export type WritePreview = (EmailPreview | PostPreview | MessagePreview | Fields
 
 /** An approval card's `plugin` (contracts/plugins.md, "Approval cards for writes"). */
 export interface PluginApproval {
-  account: { id: string; provider: string; providerName: string; name: string; owner?: PluginOwner | null };
+  /** `name` is the account's own name; `handle` (cards made since names came in) the account at the provider. */
+  account: { id: string; provider: string; providerName: string; name: string; handle?: string; owner?: PluginOwner | null };
   api: { sku: string; title: string };
   ability: { id: string; label: string };
   /** How many calls the card covers (a batch). */
@@ -554,14 +569,14 @@ export interface TeamPlugin {
   /** The catalog's `available`: a gray card when false. */
   available: boolean;
   /** `each_person` only: the caller's own account of it. */
-  yourStatus: { status: "connected" | "needs_reconnect" | "not_connected"; accountId: string | null; handle: string | null } | null;
+  yourStatus: { status: "connected" | "needs_reconnect" | "not_connected"; accountId: string | null; name?: string | null; handle: string | null } | null;
   /** `each_person` only: the team's members with their own account of it. */
   connectedCount: number | null;
   memberCount: number;
   connectedMembers: TeamPluginPerson[];
   rules: PluginRuleSummary;
   /** Workspace accounts of the provider the team uses (`folder` null: every folder of the team). */
-  accounts: Array<{ id: string; handle: string; status: string; folder: string | null; connectedBy: TeamPluginPerson | null }>;
+  accounts: Array<{ id: string; name?: string; handle: string; status: string; folder: string | null; connectedBy: TeamPluginPerson | null }>;
   connectedBy: TeamPluginPerson | null;
   setBy: TeamPluginPerson | null;
   setAt: string | null;

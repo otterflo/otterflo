@@ -250,7 +250,7 @@ describe('remember and recall (e2e)', () => {
     // The run used Alex's own mail account (as `plugin.used` records it).
     const account = (
       await t.db.query(
-        `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle) VALUES (gen_random_uuid(), $1, 'gmail', 'direct', 'person', $2, 'alex@acme.example') RETURNING id`,
+        `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle, name) VALUES (gen_random_uuid(), $1, 'gmail', 'direct', 'person', $2, 'alex@acme.example', 'Alex''s Gmail') RETURNING id`,
         [ws, alex.userId],
       )
     ).rows[0].id as string;

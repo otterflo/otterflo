@@ -106,7 +106,7 @@ export class PluginsListService {
     const membership = await this.access.membership(actor, workspaceId);
     const manager = membership.role !== 'member';
     const plugins: Array<PluginView | OtherPlugin> = (await this.accounts.list(actor, workspaceId)).map((view) => {
-      const { handle: _handle, accountKind: _kind, abilities: _abilities, apis: _apis, triggers: _triggers, canManage: _manage, cantSee: _cantSee, routinesUsing: _routines, connectedAt: _connected, mail: _mail, ...plugin } = view;
+      const { accountKind: _kind, abilities: _abilities, apis: _apis, triggers: _triggers, canManage: _manage, cantSee: _cantSee, routinesUsing: _routines, connectedAt: _connected, mail: _mail, ...plugin } = view;
       return plugin;
     });
 

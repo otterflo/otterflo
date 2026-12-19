@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderOrder, fraction, iconStrip, pluginOwners, sharedWithEveryone, STRIP_MAX, teamPluginRows } from "../panel-groups";
+import { accountLabel, folderOrder, fraction, groupTitle, iconStrip, pluginOwners, sharedWithEveryone, STRIP_MAX, stripTitle, teamPluginRows } from "../panel-groups";
 import type { Plugin, TeamPlugins } from "../types";
 
 const plugin = (id: string, extra: Partial<Plugin>): Plugin =>
@@ -68,6 +68,35 @@ describe("the panel's rows (P16)", () => {
       plugin("p1", { provider: "notion", providerName: "Notion", owner: { kind: "person", userId: "u-sam", name: "Sam Taylor" } }),
     ]);
     expect(shared.map((item) => item.provider)).toEqual(["hubspot", "slack"]);
+  });
+
+  it("names accounts by their own names, the handle second, in the strips' and rows' tooltips", () => {
+    expect(accountLabel({ name: "Acme HubSpot", handle: "acme" })).toBe("Acme HubSpot · acme");
+    expect(accountLabel({ name: "Acme", handle: "acme" })).toBe("Acme");
+    expect(accountLabel({ name: "Postgres (prod)" })).toBe("Postgres (prod)");
+    // An older server's account has a handle only.
+    expect(accountLabel({ handle: "hello@acme.example" })).toBe("hello@acme.example");
+    const shared = sharedWithEveryone([
+      plugin("w1", { provider: "slack", providerName: "Slack", name: "Acme Slack", handle: "acme" }),
+      plugin("w2", { provider: "hubspot", providerName: "HubSpot", name: "Acme HubSpot", handle: "acme.example" }),
+      plugin("w3", { provider: "hubspot", providerName: "HubSpot", name: "Acme leads", handle: "leads.acme.example" }),
+    ]);
+    expect(shared.map(stripTitle)).toEqual(["HubSpot: Acme HubSpot · acme.example, Acme leads · leads.acme.example", "Slack: Acme Slack · acme"]);
+    expect(groupTitle("The plugins connected for the whole workspace", shared)).toBe(
+      "The plugins connected for the whole workspace\nHubSpot: Acme HubSpot · acme.example, Acme leads · leads.acme.example\nSlack: Acme Slack · acme",
+    );
+    const team = {
+      teamId: "sales",
+      memberCount: 3,
+      canManage: false,
+      nudges: [],
+      plugins: [
+        { provider: "notion", providerName: "Notion", mode: "shared", available: true, yourStatus: null, accounts: [{ id: "n1", name: "Sales wiki", handle: "acme", status: "connected", folder: null, connectedBy: null }] },
+        { provider: "gmail", providerName: "Gmail", mode: "each_person", available: true, yourStatus: { status: "connected", accountId: "g1", name: "Sam's Gmail", handle: "sam@acme.example" }, accounts: [] },
+        { provider: "slack", providerName: "Slack", mode: "each_person", available: true, yourStatus: { status: "not_connected", accountId: null, handle: null }, accounts: [] },
+      ],
+    } as unknown as TeamPlugins;
+    expect(teamPluginRows("sales", team, []).map(stripTitle)).toEqual(["Gmail: each person's own; yours is Sam's Gmail · sam@acme.example", "Notion: Sales wiki · acme", "Slack: each person's own"]);
   });
 
   it("orders team folders General first, then by name", () => {
