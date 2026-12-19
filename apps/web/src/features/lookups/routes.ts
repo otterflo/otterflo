@@ -34,8 +34,8 @@ export function validateLookupCategorySearch(search: Record<string, unknown>): L
 export const lookupsAt = {
   page: (): Target => ({ to: `${WORKSPACE}/plugins/lookups` }),
   category: (category: string): Target => ({ to: `${WORKSPACE}/plugins/lookups/$category`, params: { category } }),
-  /** Discover's pages (WEB-DISCOVER's routes): the catalog, and an app's page. */
-  discover: (): Target => ({ to: `${WORKSPACE}/plugins/discover` }),
+  /** The Plugins page (Discover, renamed: the section's main page), and an app's page. */
+  discover: (): Target => ({ to: `${WORKSPACE}/plugins` }),
   discoverApp: (provider: string): Target => ({ to: `${WORKSPACE}/plugins/discover/$provider`, params: { provider } }),
 };
 

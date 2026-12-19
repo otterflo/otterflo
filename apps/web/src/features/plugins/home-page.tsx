@@ -156,7 +156,7 @@ export function PluginsHomePage() {
             <span className="flex-1" />
             <CountsLegend />
             <Link {...discoverAt.discover()} search={{}} className="text-xs font-medium text-primary outline-none hover:text-primary-hover focus-visible:underline">
-              See all in Discover ›
+              See all in Plugins ›
             </Link>
           </div>
           {serverNotLinked(catalog.data) ? <LinkLine canLink={!!catalog.data?.cloud.canLink} /> : null}

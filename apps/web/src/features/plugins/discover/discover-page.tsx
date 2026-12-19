@@ -1,19 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowDown01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { CloudBanners } from "@/features/cloud/banners";
-import { PageHeader } from "@/features/tasks/task-bits";
 import { catalogQuery, connectedQuery } from "../api";
-import { serverNotLinked } from "../format";
+import { AddPluginMenu, useConnecting } from "../connecting";
+import { addableEntries, type Role, serverNotLinked } from "../format";
+import type { CatalogEntry } from "../types";
 import { AppCard, AppTile } from "./app-card";
 import { CategoryList } from "./category-list";
 import { lookupsQuery } from "@/features/lookups/api";
@@ -23,51 +23,14 @@ import { lookupsAt } from "@/features/lookups/routes";
 import { ConnectedTab } from "./connected-tab";
 import { categoryInfo, categoryRows, connectedMatches, type DiscoverCategory, type DiscoverSort, discoverApps, LOOKUP_COUNT, popularApps } from "./marketplace";
 import { RequestAppDialog } from "./request-app-dialog";
+import { BrowseHeader, CardSkeletons, cardGrid, DiscoverBody, PluginsCrumbs, SearchField, sectionTitle, TabLink, TabsRow } from "./page-bits";
 import { type DiscoverSearch, discoverAt } from "./routes";
 
-const sectionTitle = "text-[15px] leading-[22px] font-semibold text-foreground";
-const cardGrid = "grid min-w-0 grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3";
-
-/** The Plugins activity's breadcrumb: Plugins › Discover (› an app). */
-export function DiscoverCrumbs({ app }: { app?: string }) {
-  return (
-    <PageHeader>
-      <Link {...at.plugins()} search={{}} className="shrink-0 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-        Plugins
-      </Link>
-      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      {app ? (
-        <>
-          <Link {...discoverAt.discover()} search={{}} className="shrink-0 text-sm text-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-            Discover
-          </Link>
-          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate text-sm text-foreground" aria-current="page">
-            {app}
-          </span>
-        </>
-      ) : (
-        <span className="truncate text-sm text-foreground" aria-current="page">
-          Discover
-        </span>
-      )}
-    </PageHeader>
-  );
-}
-
-/** A page of Discover's: full width, 32px sides, the header and its rows 20px apart (P12 to P15). */
-export function DiscoverBody({ children }: { children: ReactNode }) {
-  return (
-    <div className="@container min-h-0 flex-1 overflow-y-auto">
-      <div className="flex w-full min-w-0 flex-col gap-5 px-4 pt-6 pb-12 @lg:px-8">{children}</div>
-    </div>
-  );
-}
-
 /**
- * Discover (P12, P15; contracts/lookups.md, "Discover"): the built-in lookups and the apps the
- * team connects, by category, with Popular and a search; the Connected tab says who signs in,
- * where, and what needs attention.
+ * The Plugins page (P16; Discover until 2026-12-19, P12 and P15; contracts/lookups.md, "Discover"):
+ * the Plugins section's main page, at `/plugins`. The built-in lookups and the apps the team
+ * connects, by category, with Popular and a search; the Connected tab says who signs in, where, and
+ * what needs attention.
  */
 export function DiscoverPage() {
   const { workspace } = useActiveWorkspace();
@@ -81,6 +44,7 @@ export function DiscoverPage() {
   const [query, setQuery] = useState(search.q ?? "");
   const [sort, setSort] = useState<DiscoverSort>("popular");
   const [requesting, setRequesting] = useState(false);
+  const { start, dialogs } = useConnecting();
   useEffect(() => setQuery(search.q ?? ""), [search.q]);
 
   const entries = catalog.data?.entries ?? [];
@@ -97,33 +61,19 @@ export function DiscoverPage() {
 
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <DiscoverCrumbs />
+      <PluginsCrumbs />
       <DiscoverBody>
-        <header className="flex items-end gap-4">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h1 className="text-[26px] leading-8 font-semibold tracking-[-0.02em] text-foreground">Discover</h1>
-            <p className="text-sm text-muted-foreground">
-              {tab === "connected" ? "Apps your team connects with its own accounts. Agents use them under your rules." : "Built-in lookups, plus the apps your team connects with its own accounts. Agents use both under your rules."}
-            </p>
-          </div>
-          <AddCustomMcp />
-        </header>
-        <div className="flex h-10 shrink-0 items-center gap-5 border-b border-border">
+        <BrowseHeader title="Plugins" description="The apps your team has connected, and every app you can add. Agents use them under your rules." action={<AddCustomPlugin onConnect={start} />} />
+        <TabsRow>
           <TabLink label="All" count={entries.length} selected={tab === "all"} onSelect={() => go({ tab: undefined })} />
           <TabLink label="Connected" count={connected.isPending ? null : rows.length} selected={tab === "connected"} onSelect={() => go({ tab: "connected" })} />
-          <span className="flex-1" />
-          <label className="flex h-7 w-[260px] min-w-0 shrink items-center gap-1.5 rounded-md border border-border px-2 focus-within:border-border-focus">
-            <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <input
-              type="search"
-              aria-label={tab === "connected" ? "Search connected apps" : "Search apps"}
-              placeholder={tab === "connected" ? "Search connected apps" : `Search ${entries.length.toLocaleString("en-US")} apps`}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
-            />
-          </label>
-        </div>
+          <SearchField
+            label={tab === "connected" ? "Search connected apps" : "Search apps"}
+            placeholder={tab === "connected" ? "Search connected apps" : `Search ${entries.length.toLocaleString("en-US")} apps`}
+            value={query}
+            onChange={setQuery}
+          />
+        </TabsRow>
         <CloudBanners place="plugins" />
         {tab === "connected" ? (
           <ConnectedTab rows={shownRows} entries={entries} loading={connected.isPending} error={connected.isError} searching={query.trim().length > 0} onRetry={() => void connected.refetch()} />
@@ -204,38 +154,35 @@ export function DiscoverPage() {
         )}
       </DiscoverBody>
       <RequestAppDialog open={requesting} onClose={() => setRequesting(false)} />
+      {dialogs}
     </ShortcutScope>
   );
 }
 
-function TabLink({ label, count, selected, onSelect }: { label: string; count: number | null; selected: boolean; onSelect: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-current={selected ? "page" : undefined}
-      onClick={onSelect}
-      className={cn("flex items-center gap-1.5 self-stretch border-b-2 outline-none focus-visible:text-foreground", selected ? "border-primary" : "border-transparent")}
-    >
-      <span className={cn("text-sm font-medium", selected ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</span>
-      {count === null ? null : <span className="text-xs text-muted-foreground tabular-nums">{count.toLocaleString("en-US")}</span>}
-    </button>
-  );
-}
-
 /**
- * Add custom MCP (P12): not in this build (contracts/lookups.md, "Not in v1"); there's no place to
- * add an MCP server here yet, so the button waits, saying so.
+ * Add a custom plugin (P16): the Plugins page's button, opening the add flow the side panel's row
+ * opens: what the person may connect (custom MCP servers aren't in this build yet). With nothing
+ * the person may add, it waits, saying why.
  */
-function AddCustomMcp() {
+function AddCustomPlugin({ onConnect }: { onConnect: (entry: CatalogEntry) => void }) {
+  const { workspace } = useActiveWorkspace();
+  const catalog = useQuery(catalogQuery(workspace.id));
+  const button = (
+    <Button>
+      <HugeiconsIcon icon={Add01Icon} strokeWidth={2.2} data-icon="inline-start" />
+      Add a custom plugin
+    </Button>
+  );
+  if (addableEntries(catalog.data, workspace.role as Role).length > 0) return <AddPluginMenu onConnect={onConnect} trigger={button} />;
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className="shrink-0 self-center" />}>
-        <Button size="sm" disabled aria-describedby="add-custom-mcp-soon">
+      <TooltipTrigger render={<span className="shrink-0" />}>
+        <Button disabled aria-describedby="add-custom-plugin-none">
           <HugeiconsIcon icon={Add01Icon} strokeWidth={2.2} data-icon="inline-start" />
-          Add custom MCP
+          Add a custom plugin
         </Button>
       </TooltipTrigger>
-      <TooltipContent id="add-custom-mcp-soon">Custom MCP servers are coming soon.</TooltipContent>
+      <TooltipContent id="add-custom-plugin-none">{catalog.isPending ? "Loading what you can add…" : "Owners and admins add plugins here."}</TooltipContent>
     </Tooltip>
   );
 }
@@ -255,22 +202,6 @@ function SortMenu({ value, onChange }: { value: DiscoverSort; onChange: (next: D
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-function CardSkeletons({ count, compact = false }: { count: number; compact?: boolean }) {
-  return (
-    <div aria-busy="true" className={cardGrid}>
-      {Array.from({ length: count }, (_, index) => (
-        <div key={index} className={cn("flex items-center gap-2.5 rounded-[10px] border border-border p-3.5", compact ? "h-14" : "h-[92px]")}>
-          <Skeleton className="size-8 rounded-md" />
-          <div className="flex flex-1 flex-col gap-2">
-            <Skeleton className="h-3 w-1/2" />
-            <Skeleton className="h-3 w-1/3" />
-          </div>
-        </div>
-      ))}
-    </div>
   );
 }
 

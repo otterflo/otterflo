@@ -17,7 +17,8 @@ import { entryOffer } from "../home";
 import { ProviderTile } from "../provider-tile";
 import type { AppApiGroup, AppPage as AppPageData, PluginRequest } from "../types";
 import { NativeChip, StatusDot } from "./app-card";
-import { DiscoverBody, DiscoverCrumbs } from "./discover-page";
+import { KindBadge } from "../kind-badge";
+import { DiscoverBody, PluginsCrumbs } from "./page-bits";
 import { lookupsAt } from "@/features/lookups/routes";
 import { appHeaderLine, categoryInfo, cardStatus, connectLines, entryCategory, groupLine, LOOKUP_CATEGORY_TITLES, ruleChip } from "./marketplace";
 import { AskForAppDialog } from "./request-app-dialog";
@@ -69,13 +70,13 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
     const missing = isApiError(page.error, "not_found");
     return (
       <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <DiscoverCrumbs app={provider} />
+        <PluginsCrumbs trail={[{ label: provider }]} />
         <DiscoverBody>
           <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
             {missing ? "This app isn't something this workspace can connect." : "Can’t load this app."}
             {missing ? (
               <Link {...discoverAt.discover()} className="font-medium text-primary">
-                Back to Discover
+                Back to Plugins
               </Link>
             ) : (
               <Button size="sm" variant="outline" onClick={() => void page.refetch()}>
@@ -90,7 +91,7 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
 
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <DiscoverCrumbs app={data?.entry.name ?? ""} />
+      <PluginsCrumbs trail={[{ label: data?.entry.name ?? "" }]} />
       <DiscoverBody>
         {!data ? (
           <AppSkeleton />
@@ -102,6 +103,7 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
                 <div className="flex min-w-0 items-center gap-2">
                   <h1 className="truncate text-[26px] leading-8 font-semibold tracking-[-0.02em] text-foreground">{data.entry.name}</h1>
                   {data.entry.via === "direct" ? <NativeChip /> : null}
+                  <KindBadge kind="verified" />
                 </div>
                 <p className="truncate text-xs text-muted-foreground">{appHeaderLine(data.summary, data.entry.toolCount)}</p>
                 {data.connectedSummary ? (

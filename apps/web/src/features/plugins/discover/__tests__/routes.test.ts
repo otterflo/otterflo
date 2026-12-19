@@ -17,7 +17,8 @@ describe("Discover's addresses", () => {
     expect(validateAppSearch({ request: "x", connect: "0" })).toEqual({});
   });
 
-  it("points at the routes", () => {
+  it("points at the routes: the Plugins page is the section's main page", () => {
+    expect(discoverAt.discover()).toEqual({ to: "/w/$workspace/plugins" });
     expect(discoverAt.app("hubspot")).toEqual({ to: "/w/$workspace/plugins/discover/$provider", params: { provider: "hubspot" } });
     expect(isProviderId("google-drive")).toBe(true);
     expect(isProviderId("../x")).toBe(false);

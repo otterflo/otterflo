@@ -1,12 +1,14 @@
 # Plugins in a team folder
 
-Open **Plugins** to see connections you can use. Search by service, connection name, category, or action. **Connected** lists existing accounts and databases. **Browse** shows available services and how many actions can read, change, or start work.
+Open **Plugins** to see every app you can add and the ones your team connected. **All** lists the built-in lookups, what is popular in your workspace and every app by category; **Connected** lists what your team connected. Search by app name. Each app the catalog lists is marked **Verified**: Otterflo adds and checks it. An app your workspace added itself is marked **Custom**.
 
-Choose **+** next to a service to start connecting it. If you see **Ask an admin**, an owner or admin needs to help. The **Agent rules** link opens the workspace settings.
+Open an app to see what agents can do with it and to connect it. If you see **Ask an admin**, an owner or admin needs to help. **+ Add a custom plugin**, at the top of the side panel and the page, lists what you may connect. The **Agent rules** link opens the workspace settings.
+
+The side panel lists each team folder with its plugins' icons; click one to open the team folder's plugins. **Shared with everyone**, under Workspace, is what is connected for the whole workspace.
 
 ## Databases
 
-To add a database, look for the Postgres logo in **Browse**. After setup, the blue database with a plug marks the connection in **Connected** and in its team folder. Use its name to tell connections apart.
+To add a database, look for the Postgres logo on the **Plugins** page. After setup, the blue database with a plug marks the connection in **Connected** and in its team folder. Use its name to tell connections apart.
 
 Open the connection to check its status and access. **Overview** shows agent rules and recent activity. **Tables** shows the rows your access allows. **Use in a chat** starts a chat with the database named in the message box.
 
@@ -31,9 +33,9 @@ When an owner or admin reminds you to sign in again, the reminder appears in **P
 
 ## Ask for an app
 
-Open **Plugins › Discover**, pick the app, and choose **Ask an admin**. Pick the team folder it is for and, if you like, say why. Owners and admins get it in their Inbox and see it on the app’s page. If they decline, the app’s page says **Declined**.
+Open **Plugins**, pick the app, and choose **Ask an admin**. Pick the team folder it is for and, if you like, say why. Owners and admins get it in their Inbox and see it on the app’s page. If they decline, the app’s page says **Declined**.
 
-On hosted Otterflo, **Request an app** at the bottom of Discover’s categories asks us for an app that isn’t listed yet.
+On hosted Otterflo, **Request an app** at the bottom of the Plugins page's categories asks us for an app that isn’t listed yet.
 
 ## Who sees what
 
@@ -42,8 +44,8 @@ Everyone in a team folder can see what its tasks’ agents do. With **Each perso
 ## For owners and admins
 
 - Choose **Add a plugin** on the team folder page, pick a service, then choose **Each person connects their own** or **One shared account**.
-- In **Plugins › Discover**, open an app and choose **Connect**. Under **Who signs in**, pick **One shared account** (you sign in once, for everyone in the folders) or **Each person signs in** (each person connects their own). Turn on the **Team folders** that may use it; a folder someone asked for starts on, marked **Requested**. **Agent rules** shows what agents may do by default; **Change** opens the account’s rules once it is connected.
+- On the **Plugins** page, open an app and choose **Connect**. Under **Who signs in**, pick **One shared account** (you sign in once, for everyone in the folders) or **Each person signs in** (each person connects their own). Turn on the **Team folders** that may use it; a folder someone asked for starts on, marked **Requested**. **Agent rules** shows what agents may do by default; **Change** opens the account’s rules once it is connected.
 - A request shows on the app’s page and in your Inbox. **Approve** opens the connect dialog with the requested folder on. **Decline** closes it for everyone.
-- **Discover › Connected** lists what the team connected: who signs in, the team folders, this week’s calls and the status. **Remind** nudges everyone who needs to sign in again (once a day per app). **Remove** disconnects a shared account nobody used in 30 days.
+- **Plugins › Connected** lists what the team connected: who signs in, the team folders, this week’s calls and the status. **Remind** nudges everyone who needs to sign in again (once a day per app). **Remove** disconnects a shared account nobody used in 30 days.
 - Use the **···** menu to change how the team uses a service or remove it from the team. Removing it also takes the team off any shared account for that service. Personal accounts stay connected.
 - Changing the account mode or removing a plugin takes effect immediately, including for tasks already running.

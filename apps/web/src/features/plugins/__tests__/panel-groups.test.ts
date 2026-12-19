@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pluginOwners, teamPluginRows } from "../panel-groups";
+import { folderOrder, fraction, iconStrip, pluginOwners, sharedWithEveryone, STRIP_MAX, teamPluginRows } from "../panel-groups";
 import type { Plugin, TeamPlugins } from "../types";
 
 const plugin = (id: string, extra: Partial<Plugin>): Plugin =>
@@ -43,5 +43,41 @@ describe("Plugins' side panel", () => {
     const owners = pluginOwners(plugins, "u1");
     expect(owners.workspace.map((item) => item.id)).toEqual(["w"]);
     expect(owners.yours.map((item) => item.id)).toEqual(["mine"]);
+  });
+});
+
+describe("the panel's rows (P16)", () => {
+  const strip = (ids: string[]) => ids.map((id) => ({ provider: id, providerName: id, group: "more" as const }));
+
+  it("shows at most six icons, then +N for the rest, one per provider", () => {
+    expect(STRIP_MAX).toBe(6);
+    expect(iconStrip(strip(["a", "b", "c"]))).toEqual({ shown: strip(["a", "b", "c"]), more: 0 });
+    expect(iconStrip(strip(["a", "b", "c", "d", "e", "f"])).more).toBe(0);
+    const seven = iconStrip(strip(["a", "b", "c", "d", "e", "f", "g"]));
+    expect(seven.shown.map((item) => item.provider)).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(seven.more).toBe(1);
+    expect(iconStrip(strip(["a", "a", "b"]))).toEqual({ shown: strip(["a", "b"]), more: 0 });
+    expect(iconStrip([])).toEqual({ shown: [], more: 0 });
+  });
+
+  it("shares with everyone the workspace's own plugins, once per provider, by name; never a person's own", () => {
+    const shared = sharedWithEveryone([
+      plugin("w1", { provider: "slack", providerName: "Slack" }),
+      plugin("w2", { provider: "hubspot", providerName: "HubSpot" }),
+      plugin("w3", { provider: "hubspot", providerName: "HubSpot" }),
+      plugin("p1", { provider: "notion", providerName: "Notion", owner: { kind: "person", userId: "u-sam", name: "Sam Taylor" } }),
+    ]);
+    expect(shared.map((item) => item.provider)).toEqual(["hubspot", "slack"]);
+  });
+
+  it("orders team folders General first, then by name", () => {
+    expect(folderOrder([{ name: "Studio" }, { name: "Coppervale" }, { name: "General", isGeneral: true }, { name: "Fernway" }]).map((team) => team.name)).toEqual(["General", "Coppervale", "Fernway", "Studio"]);
+  });
+
+  it("says a part of a whole as 7 / 2,575, and nothing until both are known", () => {
+    expect(fraction(7, 2575)).toBe("7 / 2,575");
+    expect(fraction(0, 4)).toBe("0 / 4");
+    expect(fraction(null, 4)).toBeNull();
+    expect(fraction(3, undefined)).toBeNull();
   });
 });

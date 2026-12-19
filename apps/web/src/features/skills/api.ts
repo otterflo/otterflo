@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { errorFromResponse, networkError } from "@/lib/http/errors";
 import type {
   NewSkillInput,
+  SkillCatalog,
   Skill,
   SkillChange,
   SkillDetail,
@@ -54,6 +55,10 @@ export interface SkillsClient {
   importGithub(workspaceId: string, input: SkillTarget & { repo: string; path?: string; ref?: string }): Promise<{ importId: string }>;
   upload(workspaceId: string, input: UploadInput): Promise<{ importId: string }>;
   importStatus(workspaceId: string, importId: string): Promise<SkillImport>;
+  /** Otterflo's verified skills (contracts/skills-catalog.md), with the copy the caller can open. */
+  catalog(workspaceId: string): Promise<SkillCatalog>;
+  /** Copies a verified skill into a place (the workspace's own by default). */
+  addFromCatalog(workspaceId: string, catalogId: string, target?: SkillTarget): Promise<Skill>;
   checkUpdate(workspaceId: string, skillId: string): Promise<{ upToDate: true } | { upToDate?: false; diff: string; version: string }>;
   update(workspaceId: string, skillId: string, version: string): Promise<Skill>;
   settings(workspaceId: string): Promise<SkillSettings>;
@@ -107,6 +112,8 @@ export const httpSkillsClient: SkillsClient = {
     return postForm(`${ws(w)}/skills/upload`, form);
   },
   importStatus: (w, importId) => api.request("GET", `${ws(w)}/skills/imports/${id(importId)}`),
+  catalog: (w) => api.request("GET", `${ws(w)}/skills/catalog`),
+  addFromCatalog: (w, catalogId, target = { scope: "workspace" }) => api.request("POST", `${ws(w)}/skills/catalog/${id(catalogId)}/add`, target),
   checkUpdate: (w, s) => api.request("POST", `${ws(w)}/skills/${id(s)}/check-update`, {}),
   update: (w, s, version) => api.request("POST", `${ws(w)}/skills/${id(s)}/update`, { version }),
   settings: (w) => api.request("GET", `${ws(w)}/skills/settings`),
@@ -137,6 +144,7 @@ export const skillKeys = {
   versions: (workspaceId: string, skillId: string) => [...skillKeys.detail(workspaceId, skillId), "versions"] as const,
   recent: (workspaceId: string) => [...skillKeys.all(workspaceId), "recent"] as const,
   settings: (workspaceId: string) => [...skillKeys.all(workspaceId), "settings"] as const,
+  catalog: (workspaceId: string) => [...skillKeys.all(workspaceId), "catalog"] as const,
   importStatus: (workspaceId: string, importId: string) => [...skillKeys.all(workspaceId), "import", importId] as const,
   chatNotes: (chatId: string) => ["chats", chatId, "skill-notes"] as const,
   taskNotes: (taskId: string, workspaceId: string) => ["tasks", workspaceId, taskId, "skill-notes"] as const,
@@ -159,6 +167,10 @@ export const recentSkillsQuery = (workspaceId: string) =>
 
 export const skillSettingsQuery = (workspaceId: string) =>
   queryOptions({ queryKey: skillKeys.settings(workspaceId), queryFn: () => skillsClient().settings(workspaceId) });
+
+/** The verified skills: the cloud's list caches for 10 minutes on the server, so a minute here. */
+export const skillCatalogQuery = (workspaceId: string) =>
+  queryOptions({ queryKey: skillKeys.catalog(workspaceId), queryFn: () => skillsClient().catalog(workspaceId), staleTime: 60_000, retry: false });
 
 export const chatSkillNotesQuery = (chatId: string) =>
   queryOptions({ queryKey: skillKeys.chatNotes(chatId), queryFn: () => skillsClient().chatNotes(chatId), staleTime: 10_000 });

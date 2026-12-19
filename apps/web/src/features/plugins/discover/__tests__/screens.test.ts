@@ -41,13 +41,21 @@ function render(element: ReturnType<typeof createElement>, seed: (client: QueryC
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
-describe("Discover (P12)", () => {
+describe("the Plugins page (P16; Discover renamed, P12)", () => {
   it("shows the tabs, every category with its icon, the built-in lookups, Popular and All apps", () => {
     role = "owner";
     search = {};
     const html = render(createElement(DiscoverPage));
-    expect(html).toContain("Built-in lookups, plus the apps your team connects with its own accounts.");
-    expect(html).toContain("Add custom MCP");
+    expect(html).toContain('<h1 class="text-[26px] leading-8 font-semibold tracking-[-0.02em] text-foreground">Plugins</h1>');
+    expect(html).toContain("The apps your team has connected, and every app you can add. Agents use them under your rules.");
+    expect(html).not.toContain("Discover");
+    expect(html).toContain("Add a custom plugin");
+    expect(html).not.toContain("Add custom MCP");
+    // The breadcrumb is just "Plugins", the page itself.
+    expect(html).toMatch(/<span class="truncate text-sm text-foreground" aria-current="page">Plugins<\/span><\/div><\/header>/);
+    // Every catalog app is Verified: Otterflo adds and checks them.
+    expect(html).toContain(">Verified<");
+    expect(html).not.toContain(">Custom<");
     for (const title of ["All apps", "Built-in Lookups", "Communication", "Sales/CRM", "Projects/Tasks", "Files/Documents", "Finance/Accounting", "Data/Analytics", "HR/Recruiting"]) expect(html).toContain(title);
     expect(html.match(/data-category-icon=/g)?.length).toBeGreaterThanOrEqual(14);
     expect(html).toContain("All 50 lookups ›");
@@ -77,7 +85,7 @@ describe("Discover (P12)", () => {
     search = { tab: "connected" };
     role = "admin";
     const html = render(createElement(DiscoverPage));
-    expect(html).toContain("Apps your team connects with its own accounts.");
+    expect(html).toContain("The apps your team has connected, and every app you can add.");
     expect(html).toContain("3 need to sign in again");
     expect(html).toContain(">Remind<");
     expect(html).toContain("Unused for 30 days");
@@ -88,6 +96,17 @@ describe("Discover (P12)", () => {
     const member = render(createElement(DiscoverPage));
     expect(member).not.toContain(">Remind<");
     expect(member).not.toContain(">Remove<");
+  });
+
+  it("labels catalog apps Verified and an app the workspace added itself Custom on the Connected tab", () => {
+    search = { tab: "connected" };
+    role = "owner";
+    const own: (typeof CONNECTED)[number] = { ...CONNECTED[2]!, provider: "acme-crm", providerName: "Acme CRM", accountIds: ["acct-acme-crm"] };
+    const html = render(createElement(DiscoverPage), (client) => client.setQueryData(pluginKeys.connected("ws-1"), [...CONNECTED, own]));
+    const rowOf = (provider: string) => html.slice(html.indexOf(`data-provider="${provider}"`), html.indexOf("</div>", html.indexOf(`data-provider="${provider}"`)));
+    expect(rowOf("slack")).toContain(">Verified<");
+    expect(rowOf("acme-crm")).toContain(">Custom<");
+    expect(rowOf("acme-crm")).not.toContain(">Verified<");
   });
 });
 

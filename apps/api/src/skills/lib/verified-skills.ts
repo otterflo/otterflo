@@ -1,0 +1,637 @@
+// The verified skills this release ships with (contracts/skills-catalog.md, "The bundled copy"):
+// written and checked by Otterflo, in the cloud list's shape. A server reads Otterflo Cloud's list
+// when it is linked and falls back to this one when it isn't, or when the cloud can't be reached.
+// Each body is a whole SKILL.md. Framework-free.
+import type { VerifiedSkillList } from './skill-catalog.js';
+
+const skill = (name: string, description: string, body: string): string => `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body.trim()}\n`;
+
+export const BUNDLED_SKILLS: VerifiedSkillList = {
+  version: '2026-12-19',
+  skills: [
+    {
+      id: 'research-a-company',
+      title: 'Research a company',
+      category: 'research',
+      summary: 'A one-page brief: what they do, who leads, recent news and hiring.',
+      worksWith: ['lookups'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'research-a-company',
+        'Write a one-page brief on a company: what it does, who leads it, how big it is, recent news and hiring. Use this before a first call, a pitch, a partnership talk, or when someone asks "who are they?"',
+        `
+# Research a company
+
+A brief someone can read in two minutes before they talk to this company.
+
+## Ask first
+- Which company? Get the website domain when you can: names are ambiguous, domains aren't.
+- Why we're looking: a sales call, a partnership, hiring, a competitor. It decides what matters most.
+
+## Gather
+1. **The company:** what it sells and to whom, in one sentence of your own. Founded, headquarters, size (people), funding if it's public.
+2. **People:** the leaders who matter for the reason above (the founder, the head of the team we'd work with). Name, title, how long in the role.
+3. **News:** the last 90 days. Launches, funding, leadership changes, layoffs, acquisitions. Two or three items, each with its date and source.
+4. **Hiring:** open roles grouped by team. Many sales roles means growth; many engineering roles in one area means a bet on it.
+5. **Signals for us:** anything that connects to why we're looking: a tool they use, a problem they mention, a market they're entering.
+
+## Write
+- Start with a three-line summary: who they are, the one thing that matters most for us, and a suggested opening question.
+- Then the sections above, short bullets, each fact with its source link.
+- Mark anything you couldn't confirm as "unconfirmed". Never fill a gap with a guess.
+- Keep it to one page.
+
+## Check before you finish
+- Dates are on every news item.
+- Numbers say where they came from.
+- Nothing personal about people beyond their work.
+`,
+      ),
+    },
+    {
+      id: 'follow-up-after-a-demo',
+      title: 'Follow up after a demo',
+      category: 'sales',
+      summary: 'A same-day follow-up email from the call notes, with next steps and the CRM updated.',
+      worksWith: ['hubspot', 'salesforce', 'gmail'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'follow-up-after-a-demo',
+        'Draft the follow-up email after a product demo and update the deal in the CRM. Use this right after a demo or discovery call, from the call notes or transcript.',
+        `
+# Follow up after a demo
+
+Send it the same day, while the call is fresh. Short beats complete.
+
+## Read first
+- The call notes or transcript.
+- The deal and contact in the CRM: stage, amount, who else is involved, earlier emails.
+
+## Pull out
+- **Their words for the problem.** Quote or closely paraphrase what they said hurts. Not our pitch.
+- **What they reacted to** in the demo: the moments they asked questions or said "that's what we need".
+- **Open questions** we promised to answer.
+- **Who else decides** and what they care about.
+- **The agreed next step**, with a date. If none was agreed, propose one.
+
+## The email
+1. Subject: their company and the next step ("Acme + Otterflo: pilot plan for next week").
+2. One line thanking them, naming something specific from the call.
+3. Two or three bullets: their problem, in their words, and how what they saw solves it.
+4. Answers to the open questions, or when they'll get them.
+5. The next step with a date and an easy yes ("Does Tuesday at 10 still work?").
+6. Under 150 words. No attachments unless they asked for one.
+
+## Update the CRM
+- Log the call with a three-line summary.
+- Move the stage only if the next step is booked.
+- Add any new people from the call as contacts on the deal.
+- Set a task for the follow-up date.
+
+Leave the email as a draft for the person to send, unless they told you to send it.
+`,
+      ),
+    },
+    {
+      id: 'qualify-an-inbound-lead',
+      title: 'Qualify an inbound lead',
+      category: 'sales',
+      summary: 'Score a new lead on fit and intent, then route it or answer it.',
+      worksWith: ['hubspot', 'salesforce', 'lookups'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'qualify-an-inbound-lead',
+        'Decide whether a new inbound lead is worth a sales conversation: check fit and intent, score it, and route it. Use this when a form fill, demo request or inbound email arrives.',
+        `
+# Qualify an inbound lead
+
+The goal is a fast, fair decision: talk now, nurture, or politely decline.
+
+## Look up
+- The person: role and seniority, from what they wrote and their work profile.
+- The company: size, industry, location, from its domain. A personal email address means look harder, not reject.
+- History: are they already in the CRM? An open deal, a past customer, a past lost deal?
+
+## Score fit (0 to 3)
+- Company size and industry match who we sell to.
+- The person can buy, or works closely with who can.
+- They're in a region we serve.
+
+## Score intent (0 to 3)
+- They asked for a demo or pricing, not a download.
+- They described a real problem in their own words.
+- They mentioned timing, a budget, or a tool they're replacing.
+
+## Decide
+- **Fit 2+ and intent 2+:** a sales conversation. Assign the owner by territory and draft a reply offering two meeting times.
+- **Fit 2+, intent under 2:** nurture. Add to the right list and send a helpful resource, not a meeting request.
+- **Fit under 2:** a short, kind reply pointing to self-serve help. No sales follow-up.
+- Students, job seekers, vendors and partners go to the right person, not into sales.
+
+## Record
+- Write the scores and one line of reasoning on the contact.
+- Never invent facts to raise a score. Unknown is zero.
+`,
+      ),
+    },
+    {
+      id: 'prepare-for-a-sales-call',
+      title: 'Prepare for a sales call',
+      category: 'sales',
+      summary: 'Who is on the call, what happened so far, and three questions to ask.',
+      worksWith: ['google-calendar', 'hubspot', 'lookups'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'prepare-for-a-sales-call',
+        'Prepare a short brief for an upcoming sales call: attendees, deal history, open questions and an agenda. Use this the day before or the hour before a scheduled call with a prospect or customer.',
+        `
+# Prepare for a sales call
+
+One screen the rep can read in the five minutes before the call.
+
+## Find the call
+- From the calendar: time, attendees, and anything written in the invite.
+- Match attendees to contacts and the deal in the CRM.
+
+## The brief
+1. **Why this call:** the stage of the deal and what this call should decide.
+2. **Who's there:** each attendee with title, their role in the decision (buyer, user, blocker, champion) and anything they said before. New faces get a one-line lookup.
+3. **So far:** the last three touches (calls, emails, meetings), one line each, with dates.
+4. **Open items:** questions we owe them, things they owe us, risks (a competitor, budget, timing).
+5. **Their world lately:** one or two news items about the company, if any are relevant.
+6. **Agenda:** three to four points, time-boxed, ending on the next step we want.
+7. **Three questions to ask**, each tied to an open item.
+
+## Rules
+- Facts from the CRM and the calendar first; lookups only fill gaps, and say so.
+- If something conflicts (a title, an amount), show both and flag it.
+- Keep it under 300 words. Link to records rather than pasting them.
+`,
+      ),
+    },
+    {
+      id: 'write-in-our-brand-voice',
+      title: 'Write in our brand voice',
+      category: 'writing',
+      summary: 'Rewrite any draft so it sounds like us: plain, warm, specific.',
+      worksWith: [],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'write-in-our-brand-voice',
+        "Rewrite or check text so it matches the team's brand voice: plain words, short sentences, specific claims, a warm tone. Use this for any customer-facing copy: emails, posts, pages, release notes.",
+        `
+# Write in our brand voice
+
+Make this skill yours: replace the examples below with your own, and add words you always or never use.
+
+## The voice
+- **Plain.** Everyday words. "Use", not "leverage". "Help", not "empower".
+- **Short.** One idea per sentence. Most sentences under 20 words.
+- **Specific.** Numbers, names and examples beat adjectives. "Saves two hours a week", not "saves time".
+- **Warm, not cute.** Talk to one person. No forced jokes, no exclamation points in a row.
+- **Confident.** Say what it does. Skip "we think", "very", "really", "just".
+
+## How to rewrite
+1. Read the draft once for what it means to say. Write that in one sentence.
+2. Cut anything that doesn't serve that sentence.
+3. Replace jargon and buzzwords with plain words.
+4. Turn passive sentences active: who does what.
+5. Put the most useful thing first.
+6. Read it aloud in your head. Fix anything you'd stumble on.
+
+## Check
+- Sentence case for headings and buttons.
+- American spelling.
+- No claims we can't back up.
+- The reader knows what to do next.
+
+When you return the rewrite, list the three biggest changes you made and why, so the writer learns the voice too.
+`,
+      ),
+    },
+    {
+      id: 'plan-a-social-week',
+      title: 'Plan a social week',
+      category: 'marketing',
+      summary: 'Seven days of posts from one brief, drafted for review before anything goes out.',
+      worksWith: ['hootsuite'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'plan-a-social-week',
+        'Plan and draft a week of social posts from one brief or theme, per channel, for review before scheduling. Use this when someone asks for next week\'s social content or a campaign\'s posts.',
+        `
+# Plan a social week
+
+Nothing is published or scheduled without a person's yes.
+
+## Start from the brief
+- The theme or campaign, the audience, the one action we want (visit, sign up, reply).
+- Which channels, and how often on each.
+- Dates to avoid and dates to hit (a launch, an event, a holiday).
+
+## Plan the week
+Make a table: day, channel, post type, the idea in one line. Mix the types:
+- **Teach:** a tip, a how-to, a short checklist.
+- **Show:** the product in use, behind the scenes, a customer's result (with permission).
+- **Talk:** a question, a poll, a reply to something in the news.
+- **Ask:** one or two posts with a direct call to action. Not more.
+
+## Draft each post
+- The hook in the first line. Assume nobody reads past it.
+- Fit the channel: shorter and lighter where people scroll fast, more detail where people read.
+- One link at most, one hashtag or none unless the channel lives on them.
+- Suggest the image or clip in words; don't invent screenshots.
+- Alt text for every image.
+
+## Hand over
+- The table, then the drafts under it, each with its date, time and channel.
+- Flag anything that needs a fact checked or a permission.
+- When it's approved, put the posts in the scheduler as drafts for the person to confirm.
+`,
+      ),
+    },
+    {
+      id: 'write-a-launch-announcement',
+      title: 'Write a launch announcement',
+      category: 'marketing',
+      summary: 'An announcement post, email and social versions from one set of facts.',
+      worksWith: [],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'write-a-launch-announcement',
+        'Write a product or feature launch announcement: a blog post, an email to customers and short social versions, all from one fact sheet. Use this when something new ships and needs telling.',
+        `
+# Write a launch announcement
+
+## Build the fact sheet first
+Before writing a word of copy, get these straight and confirmed by the person who owns the launch:
+- What shipped, in one sentence a customer would understand.
+- Who it's for, and the problem it solves for them.
+- How to get it: plans, availability date, regions, any setup.
+- Proof: a number, a quote, a before and after.
+- What it doesn't do yet, if people will ask.
+
+## The post (300 to 600 words)
+1. A headline that says what's new and why it matters. No puns that hide the point.
+2. First paragraph: the problem, then the answer.
+3. How it works in three steps, with one image or clip each.
+4. The proof.
+5. How to start, with a single clear link.
+
+## The email (under 150 words)
+- Subject: the benefit, not the feature name.
+- Three short paragraphs: what's new, why it helps them, how to try it.
+- One button.
+
+## Social (three versions)
+- A short one, a detailed one, and a question that invites replies.
+
+## Check
+- Every claim is on the fact sheet.
+- Names of features match the product exactly.
+- Dates and plan names are right.
+- It reads well to someone who has never heard of us.
+`,
+      ),
+    },
+    {
+      id: 'turn-notes-into-a-proposal',
+      title: 'Turn notes into a proposal',
+      category: 'sales',
+      summary: 'Meeting notes in, a proposal in your template out, with scope and price.',
+      worksWith: ['google-drive'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'turn-notes-into-a-proposal',
+        "Turn discovery or meeting notes into a client proposal in the team's template: goals, scope, timeline, price and terms. Use this after a scoping meeting when someone asks for a proposal or a statement of work.",
+        `
+# Turn notes into a proposal
+
+## Gather
+- The meeting notes or transcript.
+- The team's proposal template and a past proposal for a similar job, if there is one.
+- The price list or rate card. Never invent a price.
+
+## Outline from the notes
+- **Their goals**, in their words: what success looks like and by when.
+- **Scope:** what we'll deliver, as a numbered list of concrete outputs.
+- **Out of scope:** what they mentioned that we won't do. Saying it now prevents disputes later.
+- **Assumptions:** what we need from them (access, feedback within two days, one decision maker).
+- **Timeline:** phases with dates, each ending in something they can see.
+- **Price:** from the rate card, by phase or deliverable. Show the total.
+
+## Write
+1. Fill the template, keeping its headings and order.
+2. Open with a short summary of their situation, so they feel heard.
+3. Keep each section short; tables for scope, timeline and price.
+4. End with the next step: how to accept and what happens in the first week.
+
+## Before handing over
+- Mark every number you weren't given as "to confirm".
+- List questions the notes didn't answer.
+- Save it next to the client's other files and share the link, as a draft.
+`,
+      ),
+    },
+    {
+      id: 'review-a-pull-request',
+      title: 'Review a pull request',
+      category: 'engineering',
+      summary: 'A careful review: correctness first, then tests, then style.',
+      worksWith: ['github'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'review-a-pull-request',
+        'Review a pull request for correctness, tests, security and readability, and leave clear, kind comments. Use this when asked to review a PR or a diff.',
+        `
+# Review a pull request
+
+## Understand it first
+- Read the description and the linked issue. What should change, and why?
+- If the description doesn't say, ask before reviewing the code.
+
+## Review in this order
+1. **Correctness.** Does it do what it says? Walk the main path and the edge cases: empty input, nulls, large input, errors, concurrency, time zones.
+2. **Tests.** Is the new behavior tested? Would a test fail if the change were reverted? Are failure paths covered?
+3. **Security and data.** Input validated at the boundary, no secrets in code or logs, permissions checked, queries parameterized, nothing personal logged.
+4. **Compatibility.** API, database and config changes: are old clients and existing data still fine? Is there a migration, and can it be rolled back?
+5. **Readability.** Names say what things are; functions do one thing; comments explain why, not what.
+6. **Style** last, and only where the linter doesn't already.
+
+## Comments
+- Label each: **must fix**, **should fix**, or **nit**.
+- Point at the line, say what's wrong, and suggest a fix.
+- Ask questions when unsure instead of asserting.
+- Praise one thing that's done well.
+
+## Summary
+End with a short summary: what the change does, the must-fix items, and your verdict (approve, approve with nits, or request changes). Never approve with an open must-fix.
+`,
+      ),
+    },
+    {
+      id: 'write-release-notes',
+      title: 'Write release notes',
+      category: 'engineering',
+      summary: 'Notes people want to read, grouped by what changed for them.',
+      worksWith: ['github'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'write-release-notes',
+        'Write release notes from merged pull requests and closed issues since the last release, grouped by what changed for the people who use it. Use this before tagging or announcing a release.',
+        `
+# Write release notes
+
+## Collect
+- Everything merged since the last release tag: pull request titles, descriptions and labels.
+- Closed issues they fixed.
+- Leave out internal changes nobody outside the team notices (refactors, CI, dependency bumps without effect), unless they fix something.
+
+## Group
+- **New:** things people can do now that they couldn't.
+- **Improved:** things that work better or faster.
+- **Fixed:** bugs, described by the symptom people saw.
+- **Changed:** anything that behaves differently, with what to do about it. Put breaking changes first and mark them clearly.
+
+## Write each line
+- Start with a verb, from the user's side: "Export a board as CSV", not "Add CSV exporter class".
+- One line each. Link the pull request or issue at the end.
+- Credit outside contributors by their handle.
+- No internal names, ticket jargon or team shorthand.
+
+## Top it off
+- Two or three sentences at the top on the release's highlight.
+- The version number and date.
+- Upgrade steps if anything is needed.
+
+## Check
+- Every breaking change has a migration note.
+- Every line is true of the released build, not a branch.
+`,
+      ),
+    },
+    {
+      id: 'answer-a-support-ticket',
+      title: 'Answer a support ticket',
+      category: 'support',
+      summary: 'Understand the problem, check the history, and reply with a real fix.',
+      worksWith: ['zendesk', 'gmail'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'answer-a-support-ticket',
+        'Draft a reply to a customer support ticket: understand the problem, check the customer\'s history and the help docs, and answer with clear steps. Use this for incoming support emails and tickets.',
+        `
+# Answer a support ticket
+
+## Understand
+- Read the whole thread, not just the last message.
+- Restate the problem in one sentence. If you can't, the reply should ask one precise question.
+- Check the customer's history: plan, earlier tickets, known issues on their account.
+- Search the help docs and past solved tickets for the same problem.
+
+## Decide
+- **Known answer:** reply with the steps.
+- **Bug:** confirm what you can reproduce, file or link the bug, give a workaround if there is one, and say when they'll hear back.
+- **Billing, refunds, account access or anything legal:** draft only and route to the right person. Never promise money or changes to an account.
+- **Angry customer:** acknowledge the impact first, then fix.
+
+## Write the reply
+1. Greet them by name.
+2. One sentence that shows you understood the problem.
+3. Numbered steps, each one action, with the exact names of buttons and menus.
+4. What they should see when it works.
+5. What to do if it doesn't.
+6. Sign off with your name, not a team alias.
+
+Keep it under 200 words. No blame, no jargon, no "simply". Link the help article rather than pasting it.
+
+## After
+- Tag the ticket with the topic.
+- If the docs were missing or wrong, note it for the docs owner.
+`,
+      ),
+    },
+    {
+      id: 'summarize-an-email-thread',
+      title: 'Summarize an email thread',
+      category: 'operations',
+      summary: 'A long thread turned into decisions, open questions and who owes what.',
+      worksWith: ['gmail'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'summarize-an-email-thread',
+        'Summarize a long email thread into what was decided, what is still open, and who owes what by when. Use this when someone is added to a thread late, comes back from time off, or asks "where are we on this?"',
+        `
+# Summarize an email thread
+
+## Read
+- Every message in order, including quoted replies that add new text.
+- Note who wrote what and when. Attachments: name them and say what they are.
+
+## Write the summary
+1. **In one line:** what the thread is about and where it stands.
+2. **Decided:** each decision, who made it, and the date. Only what was actually agreed, not proposals.
+3. **Open:** questions nobody has answered, and disagreements still in play, with each side in a sentence.
+4. **Who owes what:** a list of person, task, due date. Mark tasks with no date as "no date given".
+5. **Key numbers and dates:** prices, deadlines, quantities, exactly as written.
+6. **Files:** the latest version of each attachment and who sent it.
+
+## Rules
+- Neutral tone. Don't take sides or soften what someone said.
+- If messages contradict each other, show both and say which is newer.
+- Quote exact wording for anything contractual.
+- Keep it under 250 words. Link to the message for any detail.
+
+## Offer a next step
+End with one suggested reply or action for the person who asked, as a draft only.
+`,
+      ),
+    },
+    {
+      id: 'weekly-client-report',
+      title: 'Weekly client report',
+      category: 'data',
+      summary: 'The week in numbers for one client: what moved, why, and what is next.',
+      worksWith: ['google-drive'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'weekly-client-report',
+        "Write a client's weekly report: the key numbers against last week and the goal, what moved them, what the team did, and next week's plan. Use this every week for each active client, or when someone asks for a status update.",
+        `
+# Weekly client report
+
+## Gather
+- The client's agreed goals and the numbers that track them (from the project's brief).
+- This week's and last week's figures from the team's data sources or sheets.
+- What the team shipped or did this week: tasks closed, posts published, campaigns run.
+- Anything blocked or waiting on the client.
+
+## Write
+1. **Headline:** one sentence on the week. Good, mixed or bad, said plainly.
+2. **Numbers:** a small table: metric, this week, last week, change, goal. Three to six metrics, the same ones every week so trends are visible.
+3. **Why they moved:** for each big change, the most likely reason. Say "we don't know yet" when that's the truth.
+4. **Done this week:** short bullets, outcomes first.
+5. **Next week:** three to five planned items with owners.
+6. **Needs from you:** decisions or approvals we're waiting on, with the date we need them.
+
+## Rules
+- Use the same report layout every week.
+- Round sensibly; show percentages for changes.
+- Never hide a bad number. Lead with it and with the plan to fix it.
+- Under one page. Link the source data.
+
+Save it in the client's folder with the week's date in the name, and leave sending to the account lead.
+`,
+      ),
+    },
+    {
+      id: 'close-the-month',
+      title: 'Close the month',
+      category: 'finance',
+      summary: 'A month-end checklist: reconcile, review, accrue, and report.',
+      worksWith: ['quickbooks'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'close-the-month',
+        'Work through the month-end close: reconcile accounts, review uncategorized transactions, record accruals, and prepare the summary for review. Use this in the first days of each month for the month just ended.',
+        `
+# Close the month
+
+Prepare everything for review. A person posts journal entries and signs off on the close.
+
+## Checklist
+1. **Bank and cards.** Reconcile every bank and card account to its statement balance. List any difference and the transactions that explain it.
+2. **Uncategorized.** Find uncategorized or "ask my accountant" transactions. Suggest a category for each from the vendor and past entries; flag ones you can't place.
+3. **Receivables.** List invoices past due, by age (30, 60, 90+ days). Note any that look uncollectible.
+4. **Payables.** List bills due in the next 30 days and any past due.
+5. **Accruals.** List expenses incurred but not billed yet (contractors, utilities, usage-based tools) with an estimate and where it came from.
+6. **Prepaids and deferred revenue.** The month's share of annual payments made or received.
+7. **Payroll.** Check that payroll entries match the payroll report.
+8. **Fixed assets.** New purchases over the capitalization threshold, and the month's depreciation.
+
+## Summary for review
+- Revenue, expenses and net income against last month and the budget, with the three biggest differences explained.
+- Cash at month end and runway at the current burn.
+- Open items that block the close.
+
+## Rules
+- Never change a reconciled period.
+- Draft journal entries; don't post them.
+- Every number links to its report.
+`,
+      ),
+    },
+    {
+      id: 'chase-an-overdue-invoice',
+      title: 'Chase an overdue invoice',
+      category: 'finance',
+      summary: 'Polite, firm reminders that escalate on a schedule, drafted for review.',
+      worksWith: ['stripe', 'quickbooks', 'gmail'],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'chase-an-overdue-invoice',
+        'Draft reminders for an overdue invoice that get firmer over time, and record each touch. Use this when an invoice passes its due date, or for a weekly sweep of what is overdue.',
+        `
+# Chase an overdue invoice
+
+## Check first
+- The invoice: number, amount, due date, what it was for, and whether a partial payment arrived.
+- The customer's history: do they usually pay late? Is there an open dispute or support issue? If so, stop and hand it to the account owner.
+- The right contact: the billing contact on the invoice, not only the person we work with.
+
+## The schedule
+- **3 days late:** a friendly note. Assume it slipped. Include the invoice, amount, due date and the pay link.
+- **10 days late:** a direct reminder. Ask whether anything is holding it up and offer to resend or change the payment method.
+- **21 days late:** a firm note copying our main contact there. State the amount, the days overdue, and the date we expect payment.
+- **30+ days late:** draft a note for the account owner to send personally, and flag the account. Mention late fees or paused service only if the contract says so.
+
+## Each email
+- Subject with the invoice number and amount.
+- Short, polite, no blame, no sarcasm.
+- The pay link and the invoice attached or linked, every time.
+- One clear ask with a date.
+
+## Record
+- Log each reminder on the customer with the date.
+- When payment arrives, stop the sequence and send a short thank-you.
+
+Draft only. A person sends anything after the first reminder.
+`,
+      ),
+    },
+    {
+      id: 'design-review-checklist',
+      title: 'Design review checklist',
+      category: 'design',
+      summary: 'Review a screen or flow for clarity, consistency and accessibility.',
+      worksWith: [],
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      body: skill(
+        'design-review-checklist',
+        'Review a design (a screen, a flow or a mock) against a checklist of clarity, consistency, states, copy and accessibility, and give prioritized feedback. Use this when someone shares a design and asks for a review.',
+        `
+# Design review checklist
+
+## Start with the goal
+- Who uses this, and what are they trying to do? If the share doesn't say, ask.
+- Walk the main task once, start to finish, as that person.
+
+## Check
+1. **Clarity.** Is the main action obvious? Is there one primary button per screen? Can someone tell where they are and how to go back?
+2. **Hierarchy.** Does the eye land on the most important thing first? Is anything competing with it?
+3. **Consistency.** Same components, spacing, type sizes and colors as the rest of the product. New patterns need a reason.
+4. **States.** Empty, loading, error, partial, very long text, many items, no permission. Each needs a design.
+5. **Copy.** Plain words, sentence case, buttons that say what they do ("Save changes", not "OK"). Error messages say what happened and what to do.
+6. **Accessibility.** Text contrast at least 4.5:1, nothing communicated by color alone, targets big enough to tap, a visible focus state, a sensible order for keyboards and screen readers, alt text for meaningful images.
+7. **Responsiveness.** Narrow and wide screens, and zoomed text.
+
+## Feedback
+- Group by severity: **blocks the task**, **causes confusion**, **polish**.
+- For each point: where, what's wrong, why it matters, and a suggestion.
+- Note what works well, so it stays.
+- Keep opinions labeled as opinions.
+`,
+      ),
+    },
+  ],
+};

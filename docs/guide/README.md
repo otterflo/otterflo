@@ -7,7 +7,7 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [The side panel](side-panel.md): Chats, Favorites, Team Folders, Shared with you and Private, arranged your way, and the same kind of panel in Design, Tasks, Routines, Inbox and Plugins.
 - [The Guide](guide.md): what Otterflo reads before every task, for the whole workspace, each team folder and just for you, and how to change it.
 - [Memory](memory.md): the facts Otterflo remembers from your work, where they live, who sees them, and how to change, undo or forget them.
-- [Skills](skills.md): how agents do a particular job the way your team does it, where each skill lives, and making, improving and importing them.
+- [Skills](skills.md): how agents do a particular job the way your team does it, where each skill lives, the Skills page with Otterflo's verified skills, and making, improving and importing them.
 - [A file and a chat side by side](files-and-chats.md): where the chat and an open file sit, the message box (focus, where, tools, model, mode), swapping sides, closing either and resizing.
 - [Icons, and designs for tasks](icons-and-designs.md): give anything an icon, and link designs to the tasks they are for.
 - [CAD models and circuit boards](cad-and-pcb.md): make a part to print or a board to order, change it on screen or in code, check it and export it.
@@ -15,7 +15,7 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [What agents do on their own](agent-rules.md): Auto and the other modes, what still asks you first, Done · Undo, and runs on your own computer.
 - [Connect Claude Code](connect-claude-code.md): let Claude Code and other agents work in your workspace as you, with no key to paste.
 - [Share a private file with people](sharing.md): let a few people view or edit something from your Private.
-- [Plugins in a team folder](teamspace-plugins.md): one shared account, or each person's own.
+- [Plugins in a team folder](teamspace-plugins.md): the Plugins page and side panel, Verified and Custom apps, one shared account, or each person's own.
 - [Built-in lookups](lookups.md): what agents can look up with no account to connect, turning lookups on and off for the workspace and each team folder, the monthly cap, and a plugin that answers instead.
 - [The desktop app](desktop-app.md): your workspaces on your Mac, Windows or Linux computer, synced both ways, with your own agents there.
 - [GitHub](github.md): connect GitHub, put repos in Files, and how agents work on branches, push, open pull requests and fix failing checks.

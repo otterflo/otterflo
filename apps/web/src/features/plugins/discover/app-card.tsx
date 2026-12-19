@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "@otterflo/ui/lib/utils";
+import { KindBadge } from "../kind-badge";
 import { ProviderTile } from "../provider-tile";
 import type { CatalogEntry, ConnectedRow } from "../types";
 import { type CardStatus, cardStatus, toolsLine } from "./marketplace";
@@ -21,7 +22,8 @@ export function StatusDot({ status }: { status: NonNullable<CardStatus> }) {
 }
 
 /**
- * An app in Popular (P12): its mark, name, "Native" for Otterflo's own, "Email · 61 tools", and a
+ * An app in Popular (P12): its mark, name, "Native" for Otterflo's own, Verified (every catalog app
+ * is: Otterflo adds and checks them), "Email · 61 tools", and a
  * status line: Connected with how people sign in, a request, or nothing. Opens its page.
  */
 export function AppCard({ entry, row }: { entry: CatalogEntry; row?: ConnectedRow }) {
@@ -38,6 +40,7 @@ export function AppCard({ entry, row }: { entry: CatalogEntry; row?: ConnectedRo
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-semibold text-foreground">{entry.name}</span>
             {entry.via === "direct" ? <NativeChip /> : null}
+            <KindBadge kind="verified" />
           </span>
           <span className="truncate text-[12px] leading-4 text-muted-foreground">{toolsLine(entry)}</span>
         </span>
@@ -60,6 +63,7 @@ export function AppTile({ entry }: { entry: CatalogEntry }) {
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-xs font-medium text-foreground">{entry.name}</span>
           {entry.via === "direct" ? <NativeChip /> : null}
+          <KindBadge kind="verified" />
         </span>
         <span className="truncate text-[12px] leading-4 text-muted-foreground">{toolsLine(entry)}</span>
       </span>
