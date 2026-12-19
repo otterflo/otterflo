@@ -37,13 +37,13 @@ export function pageRequest(requests: readonly PluginRequest[], wanted: string |
  * waiting for an owner or admin, what agents can do (reads and changes with their rules by
  * default), how people connect, the lookups it can answer instead, and the facts.
  */
-export function AppPage() {
+export function AppPage({ provider: given }: { provider?: string } = {}) {
   const { workspace, me } = useActiveWorkspace();
   const role = workspace.role as Role;
   const navigate = useNavigate();
   const params = useParams({ strict: false }) as { provider?: string };
   const search = useSearch({ strict: false }) as AppSearch;
-  const provider = params.provider ?? "";
+  const provider = given ?? params.provider ?? "";
   const page = useQuery(appPageQuery(workspace.id, provider));
   const { start, dialogs } = useConnecting();
   const decline = useDeclineRequest(workspace.id);

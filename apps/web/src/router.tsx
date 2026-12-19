@@ -323,6 +323,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/lookups",
         component: lazyRouteComponent(() => import("@/features/lookups/dev-gallery"), "LookupsGallery"),
       }),
+      // Discover's boards on made-up data (P12 to P15; features/plugins/discover/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/discover",
+        component: lazyRouteComponent(() => import("@/features/plugins/discover/dev-gallery"), "DiscoverGallery"),
+      }),
       // The activity bar with each kind of item open, for review (shell/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,

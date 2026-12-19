@@ -48,7 +48,7 @@ export interface TeamPluginNudge {
   providerName: string;
   teamId: string;
   teamName: string;
-  /** Your own account of it that needs signing in again, when an owner or admin reminded you (P15's Remind); else null. */
+  /** Your own account of it that needs signing in again, when an owner or admin reminded you (P15's Remind); left out otherwise. */
   accountId?: string | null;
   /** Who reminded you to sign in again, and when (contracts/lookups.md, "The Connected tab"). */
   reminder?: { by: { userId: string; name: string } | null; at: string } | null;
@@ -278,7 +278,7 @@ export class TeamPluginsService {
     for (const row of rows) {
       if (seen.has(row.provider)) continue;
       seen.add(row.provider);
-      nudges.push({ provider: row.provider, providerName: providerName(row.provider), teamId: row.team_id, teamName: row.team_name, accountId: null, reminder: null });
+      nudges.push({ provider: row.provider, providerName: providerName(row.provider), teamId: row.team_id, teamName: row.team_name });
     }
     // Reminders to sign in again (P15's Remind): the newest of each provider whose own account still needs it.
     const reminders: Array<{ provider: string; account_id: string; reminded_by: string | null; by_name: string | null; by_email: string | null; reminded_at: Date; team_id: string | null; team_name: string | null }> =
