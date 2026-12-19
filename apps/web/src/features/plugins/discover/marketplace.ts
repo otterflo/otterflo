@@ -31,6 +31,19 @@ export const BUILT_IN_LOOKUPS = { id: "lookups" as const, title: "Built-in Looku
 /** How many built-in lookups there are, until the catalog says (contracts/lookups.md, "The 50 lookups"). */
 export const LOOKUP_COUNT = 50;
 
+/** The lookups' categories by id (contracts/lookups.md, "Categories"): P13's "Pick it in Lookups › Lead gen". */
+export const LOOKUP_CATEGORY_TITLES: Record<string, string> = {
+  search_seo: "Search & SEO",
+  social: "Social media",
+  lead_gen: "Lead gen",
+  news: "News",
+  ecommerce: "E-commerce",
+  travel: "Travel",
+  finance: "Finance",
+  jobs: "Job data",
+  government: "Government data",
+};
+
 export function isDiscoverCategory(value: unknown): value is DiscoverCategory {
   return value === "all" || value === "lookups" || MARKETPLACE.some((category) => category.id === value);
 }

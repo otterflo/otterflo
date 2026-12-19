@@ -18,8 +18,8 @@ import { ProviderTile } from "../provider-tile";
 import type { AppApiGroup, AppPage as AppPageData, PluginRequest } from "../types";
 import { NativeChip, StatusDot } from "./app-card";
 import { DiscoverBody, DiscoverCrumbs } from "./discover-page";
-import { CONTRACT_CATEGORIES } from "./lookups-stub";
-import { appHeaderLine, categoryInfo, cardStatus, connectLines, entryCategory, groupLine, ruleChip } from "./marketplace";
+import { lookupsAt } from "@/features/lookups/routes";
+import { appHeaderLine, categoryInfo, cardStatus, connectLines, entryCategory, groupLine, LOOKUP_CATEGORY_TITLES, ruleChip } from "./marketplace";
 import { AskForAppDialog } from "./request-app-dialog";
 import { RequestBanner } from "./request-banner";
 import { type AppSearch, discoverAt } from "./routes";
@@ -241,7 +241,7 @@ function ApiGroupCard({ provider, title, icon, group }: { provider: string; titl
 function SideColumn({ data }: { data: AppPageData }) {
   const lines = connectLines(data, data.entry.name);
   const lookupCategory = data.canAnswer[0]?.category ?? null;
-  const lookupTitle = lookupCategory ? (CONTRACT_CATEGORIES.find((row) => row.id === lookupCategory)?.title ?? null) : null;
+  const lookupTitle = lookupCategory ? (LOOKUP_CATEGORY_TITLES[lookupCategory] ?? null) : null;
   const facts = [
     data.madeBy ? { label: "Made by", value: data.madeBy } : null,
     { label: "Category", value: categoryInfo(entryCategory(data.entry)).title },
@@ -275,7 +275,7 @@ function SideColumn({ data }: { data: AppPageData }) {
               {lookupCategory && lookupTitle ? (
                 <>
                   Pick it in{" "}
-                  <Link {...discoverAt.lookupCategory(lookupCategory)} className="text-primary hover:text-primary-hover">
+                  <Link {...lookupsAt.category(lookupCategory)} className="text-primary hover:text-primary-hover">
                     Lookups › {lookupTitle}
                   </Link>
                   .

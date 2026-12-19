@@ -2,9 +2,8 @@
  * Made-up Discover data for the component tests and the dev gallery (`/dev/discover`): the
  * catalog's answer with Discover's fields, an app's page, the Connected tab. Sample names only.
  */
+import type { Team } from "@/lib/api/types";
 import type { AppPage, CatalogEntry, ConnectedRow, PluginCatalog, PluginRequest } from "../types";
-import type { LookupsSummary } from "./lookups-stub";
-import { CONTRACT_CATEGORIES } from "./lookups-stub";
 
 export const TEAM_IDS = {
   general: "00000000-0000-4000-8000-000000000001",
@@ -157,18 +156,9 @@ export const HUBSPOT_PAGE: AppPage = {
   connectedSummary: null,
 };
 
-export const LOOKUPS: LookupsSummary = {
-  backend: { kind: "cloud", ready: true, reason: null, canLink: false },
-  categories: CONTRACT_CATEGORIES.map((category) =>
-    category.id === "travel" ? { ...category, status: "off" as const, offBy: { userId: PEOPLE.alex.userId, name: PEOPLE.alex.name } } : category,
-  ),
-  lookups: [],
-  canManage: true,
-};
-
-export const TEAMS = [
+export const TEAMS: Team[] = [
   { id: TEAM_IDS.general, name: "General", isGeneral: true },
   { id: TEAM_IDS.engineering, name: "Engineering", isGeneral: false },
   { id: TEAM_IDS.marketing, name: "Marketing", isGeneral: false },
   { id: TEAM_IDS.studio, name: "Studio", isGeneral: false },
-].map((team) => ({ ...team, key: team.name.slice(0, 3).toUpperCase(), color: "indigo", icon: "home", rootId: `root-${team.id}`, memberCount: 4, isMember: team.name !== "Marketing" }));
+].map((team) => ({ ...team, key: team.name.slice(0, 3).toUpperCase(), color: "indigo" as Team["color"], icon: "home", rootId: `root-${team.id}`, memberCount: 4, isMember: team.name !== "Marketing" }));

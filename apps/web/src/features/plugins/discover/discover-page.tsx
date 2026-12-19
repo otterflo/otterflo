@@ -16,7 +16,10 @@ import { catalogQuery, connectedQuery } from "../api";
 import { serverNotLinked } from "../format";
 import { AppCard, AppTile } from "./app-card";
 import { CategoryList } from "./category-list";
-import { lookupsSummaryQuery, LookupCategoryCardStub, noLookupsLine } from "./lookups-stub";
+import { lookupsQuery } from "@/features/lookups/api";
+import { LookupCategoryCard } from "@/features/lookups/category-card";
+import { backendWords } from "@/features/lookups/empty-states";
+import { lookupsAt } from "@/features/lookups/routes";
 import { ConnectedTab } from "./connected-tab";
 import { categoryInfo, categoryRows, connectedMatches, type DiscoverCategory, type DiscoverSort, discoverApps, LOOKUP_COUNT, popularApps } from "./marketplace";
 import { RequestAppDialog } from "./request-app-dialog";
@@ -72,7 +75,7 @@ export function DiscoverPage() {
   const search = useSearch({ strict: false }) as DiscoverSearch;
   const catalog = useQuery(catalogQuery(workspace.id));
   const connected = useQuery(connectedQuery(workspace.id));
-  const lookups = useQuery(lookupsSummaryQuery(workspace.id));
+  const lookups = useQuery({ ...lookupsQuery(workspace.id), retry: false });
   const tab = search.tab === "connected" ? "connected" : "all";
   const category: DiscoverCategory = search.category ?? "all";
   const [query, setQuery] = useState(search.q ?? "");
@@ -141,18 +144,20 @@ export function DiscoverPage() {
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h2 className={sectionTitle}>Built-in Lookups</h2>
                     <span className="flex-1 text-[12px] leading-4 text-muted-foreground">No account needed · paid per call</span>
-                    <Link {...discoverAt.lookups()} className="text-xs font-medium text-primary outline-none hover:text-primary-hover focus-visible:underline">
+                    <Link {...lookupsAt.page()} className="text-xs font-medium text-primary outline-none hover:text-primary-hover focus-visible:underline">
                       All {lookupCount} lookups ›
                     </Link>
                   </div>
-                  {noLookupsLine(lookups.data) ? (
-                    <p className="text-sm text-muted-foreground">{noLookupsLine(lookups.data)}</p>
-                  ) : lookups.isPending ? (
+                  {lookups.isPending ? (
                     <CardSkeletons count={3} />
+                  ) : lookups.isError ? (
+                    <p className="text-sm text-muted-foreground">Lookups aren’t available on this server yet.</p>
+                  ) : lookups.data && backendWords(lookups.data.backend) ? (
+                    <p className="text-sm text-muted-foreground">{backendWords(lookups.data.backend)!.line}</p>
                   ) : (
                     <div className={cardGrid}>
                       {(category === "lookups" ? lookupCategories : lookupCategories.slice(0, 6)).map((row) => (
-                        <LookupCategoryCardStub key={row.id} category={row} compact />
+                        <LookupCategoryCard key={row.id} category={row} compact canManage={lookups.data?.canManage} />
                       ))}
                     </div>
                   )}

@@ -3,6 +3,7 @@ import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { defineActivity } from "@/shell/activity";
 import { validateSourceSearch } from "@/features/sources/search";
 import { isCategory } from "./home";
+import { lookupsRoutes } from "@/features/lookups/routes";
 import { validateAppSearch, validateDiscoverSearch } from "./discover/routes";
 import { PluginsSidePanel } from "./side-panel";
 import type { PluginGroup } from "./types";
@@ -58,17 +59,8 @@ export const pluginsActivity = defineActivity({
       validateSearch: validateAppSearch,
       component: lazyRouteComponent(() => import("./discover/app-page"), "AppPage"),
     }),
-    // Lookups (P9 to P11): until features/lookups lands, `...lookupsRoutes(parent)` from its routes.ts replaces these two.
-    createRoute({
-      getParentRoute: () => parent,
-      path: "/plugins/lookups",
-      component: lazyRouteComponent(() => import("./discover/lookups-page-stub"), "LookupsPageStub"),
-    }),
-    createRoute({
-      getParentRoute: () => parent,
-      path: "/plugins/lookups/$category",
-      component: lazyRouteComponent(() => import("./discover/lookups-page-stub"), "LookupsPageStub"),
-    }),
+    // Lookups (P9 to P11), the lookups feature's pages.
+    ...lookupsRoutes(parent),
     createRoute({
       getParentRoute: () => parent,
       // `{handle}-{id}` (contracts/web-addresses.md).

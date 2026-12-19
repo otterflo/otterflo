@@ -1,7 +1,7 @@
 /*
  * Discover's addresses (contracts/lookups.md, "6. The product web", "Addresses"): Discover with a
- * category, a search or the Connected tab; an app's page with a request and the connect dialog; the
- * Lookups pages, whose screens are the lookups feature's.
+ * category, a search or the Connected tab; an app's page with a request and the connect dialog.
+ * The Lookups pages' are the lookups feature's (`lookupsAt`, features/lookups/routes.ts).
  */
 import { type Target, WORKSPACE } from "@/lib/links";
 import { type DiscoverCategory, isDiscoverCategory } from "./marketplace";
@@ -11,10 +11,6 @@ export const discoverAt = {
   discover: (): Target => ({ to: `${WORKSPACE}/plugins/discover` }),
   /** An app's page (P13; `?connect=1` opens P14). */
   app: (provider: string): Target => ({ to: `${WORKSPACE}/plugins/discover/$provider`, params: { provider } }),
-  /** Lookups (P9). */
-  lookups: (): Target => ({ to: `${WORKSPACE}/plugins/lookups` }),
-  /** A lookups category (P10). */
-  lookupCategory: (category: string): Target => ({ to: `${WORKSPACE}/plugins/lookups/$category`, params: { category } }),
 };
 
 export interface DiscoverSearch {

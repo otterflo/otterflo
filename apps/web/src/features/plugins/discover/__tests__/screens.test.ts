@@ -2,7 +2,8 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import { CATALOG, CONNECTED, HUBSPOT_PAGE, HUBSPOT_REQUEST, LOOKUPS, PEOPLE, TEAMS } from "../fixtures";
+import { OVERVIEW } from "@/features/lookups/__tests__/fixtures";
+import { CATALOG, CONNECTED, HUBSPOT_PAGE, HUBSPOT_REQUEST, PEOPLE, TEAMS } from "../fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
 let search: Record<string, unknown> = {};
@@ -27,14 +28,14 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
 const { DiscoverPage } = await import("../discover-page");
 const { AppPage } = await import("../app-page");
 const { pluginKeys } = await import("../../api");
-const { lookupsSummaryQuery } = await import("../lookups-stub");
+const { lookupKeys } = await import("@/features/lookups/api");
 const { queryKeys } = await import("@/lib/api/queries");
 
 function render(element: ReturnType<typeof createElement>, seed: (client: QueryClient) => void = () => undefined): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(pluginKeys.catalog("ws-1"), CATALOG);
   client.setQueryData(pluginKeys.connected("ws-1"), CONNECTED);
-  client.setQueryData(lookupsSummaryQuery("ws-1").queryKey, LOOKUPS);
+  client.setQueryData(lookupKeys.overview("ws-1"), OVERVIEW);
   client.setQueryData(queryKeys.teams("ws-1"), TEAMS);
   seed(client);
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
@@ -54,7 +55,7 @@ describe("Discover (P12)", () => {
     expect(html).toContain("Search &amp; SEO");
     expect(html).toContain("E-commerce");
     expect(html).not.toContain("Job data");
-    expect(html).toContain("Inactive");
+    expect(html).toContain("Active");
     expect(html).toContain("Popular in Acme Studio");
     expect(html).toContain("Requested by Sam");
     expect(html).toContain("· for Marketing");

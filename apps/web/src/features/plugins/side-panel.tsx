@@ -28,13 +28,13 @@ import { PanelTree, usePanelOpen } from "@/features/side-panel/panel-tree";
 import type { SidePanelSection } from "@/features/side-panel/registry";
 import { groupByTeamspace } from "@/features/side-panel/teamspace-groups";
 import { defaultOpenKeys, NOTHING_YET, teamspaceNodes } from "@/features/side-panel/teamspace-tree";
-import { activityQuery, catalogQuery, pluginsQuery, teamPluginsQuery } from "./api";
+import { activityQuery, pluginsQuery, teamPluginsQuery } from "./api";
 import { AddPluginMenu, useConnecting } from "./connecting";
 import { canOpen, rowTitle, statusNote } from "./format";
 import { pluginTarget } from "./home";
 import { CategoryIcon } from "./discover/category-icon";
-import { lookupsOnCount, lookupsSummaryQuery } from "./discover/lookups-stub";
-import { LOOKUP_COUNT } from "./discover/marketplace";
+import { useLookupsNavCount } from "@/features/lookups/api";
+import { lookupsAt } from "@/features/lookups/routes";
 import { discoverAt } from "./discover/routes";
 import { pluginOwners, teamPluginRows } from "./panel-groups";
 import { ProviderTile } from "./provider-tile";
@@ -70,9 +70,7 @@ export function PluginsSidePanel() {
   const { start, dialogs } = useConnecting();
   const rest = useRouterState({ select: (state) => workspaceRelativePath(state.location.pathname) });
   const search = useSearch({ strict: false }) as { category?: string };
-  const catalog = useQuery(catalogQuery(workspace.id));
-  const lookups = useQuery(lookupsSummaryQuery(workspace.id));
-  const lookupsOn = lookups.data ? lookupsOnCount(lookups.data, LOOKUP_COUNT) : (catalog.data?.categories?.find((row) => row.id === "lookups")?.count ?? null);
+  const lookupsOn = useLookupsNavCount(workspace.id);
 
   return (
     <ActivitySidePanel
@@ -105,7 +103,7 @@ export function PluginsSidePanel() {
             icon={<CategoryIcon category="lookups" className="size-4" />}
             selected={rest.startsWith("/plugins/lookups")}
             trailing={<MetaCount value={lookupsOn} />}
-            onOpen={() => void navigate(discoverAt.lookups())}
+            onOpen={() => void navigate(lookupsAt.page())}
           />
         </PinnedRows>
       }
