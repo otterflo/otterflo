@@ -136,7 +136,9 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
   it('groups the tools for the agent rules page, and takes only Allowed or Off for webfetch', async () => {
     const path = `/v1/workspaces/${ws}/tool-rules`;
     const tools = (await alex.agent.get(path).expect(200)).body.tools as Json[];
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'images', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'images', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'memory', 'skills', 'shell', 'code', 'git', 'secrets', 'web', 'lookups', 'post', 'helpers']);
+    // The built-in lookups (contracts/lookups.md, "Rules"): a group of their own, each by its category, running by default.
+    expect(tools.find((tool) => tool.tool === 'company_lookup')).toMatchObject({ group: { id: 'lookups', title: 'Use built-in lookups' }, category: 'Lead gen', default: 'allowed' });
     expect(tools.find((tool) => tool.tool === 'webfetch')).toEqual({
       tool: 'webfetch',
       title: 'Sandbox internet access',
