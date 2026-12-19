@@ -502,7 +502,9 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       const actions = (await sam.agent.get(`/v1/plugins/accounts/${accountId}/actions`).expect(200)).body as Json[];
       // The call its Off rule refused is kept too, newest first: nothing reached the account (contracts/plugins.md, "Actions").
       expect(actions[0]).toMatchObject({ summary: 'Create a page', outcome: 'refused', writes: true, person: { userId: sam.userId, name: 'Sam Taylor' }, agent: { id: 'claude-code' } });
-      expect(actions[1]).toMatchObject({ summary: 'Create a page', outcome: 'ran', writes: true, person: { userId: sam.userId, name: 'Sam Taylor' }, agent: { id: 'claude-code' } });
+      // Before it, the call the tool's own Off refused, then the last one that ran.
+      expect(actions[1]).toMatchObject({ summary: 'Create a page', outcome: 'refused', writes: true });
+      expect(actions[2]).toMatchObject({ summary: 'Create a page', outcome: 'ran', writes: true, person: { userId: sam.userId, name: 'Sam Taylor' }, agent: { id: 'claude-code' } });
       expect(actions.some((action) => action.summary === 'Search Notion' && action.outcome === 'ran')).toBe(true);
     });
   });
