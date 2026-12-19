@@ -139,7 +139,7 @@ export function PluginNudge({ nudge, group, onConnect }: { nudge: TeamPluginNudg
         <p className="text-sm font-semibold wrap-anywhere text-foreground">{words.title}</p>
         <p className="text-[13px] leading-[19px] text-muted-foreground">{words.body}</p>
       </div>
-      <Button onClick={onConnect}>Connect {nudge.providerName}</Button>
+      <Button onClick={onConnect}>{nudge.reminder ? "Sign in again" : `Connect ${nudge.providerName}`}</Button>
       <Button
         variant="ghost"
         onClick={() => {

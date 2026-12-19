@@ -3,6 +3,7 @@ import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { defineActivity } from "@/shell/activity";
 import { validateSourceSearch } from "@/features/sources/search";
 import { isCategory } from "./home";
+import { validateAppSearch, validateDiscoverSearch } from "./discover/routes";
 import { PluginsSidePanel } from "./side-panel";
 import type { PluginGroup } from "./types";
 
@@ -43,6 +44,30 @@ export const pluginsActivity = defineActivity({
       path: "/plugins",
       validateSearch: validatePluginsHomeSearch,
       component: lazyRouteComponent(() => import("./home-page"), "PluginsHomePage"),
+    }),
+    // Discover (P12 to P15; contracts/lookups.md, "Addresses"): static segments win over `/plugins/$source`.
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/discover",
+      validateSearch: validateDiscoverSearch,
+      component: lazyRouteComponent(() => import("./discover/discover-page"), "DiscoverPage"),
+    }),
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/discover/$provider",
+      validateSearch: validateAppSearch,
+      component: lazyRouteComponent(() => import("./discover/app-page"), "AppPage"),
+    }),
+    // Lookups (P9 to P11): until features/lookups lands, `...lookupsRoutes(parent)` from its routes.ts replaces these two.
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/lookups",
+      component: lazyRouteComponent(() => import("./discover/lookups-page-stub"), "LookupsPageStub"),
+    }),
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/lookups/$category",
+      component: lazyRouteComponent(() => import("./discover/lookups-page-stub"), "LookupsPageStub"),
     }),
     createRoute({
       getParentRoute: () => parent,
