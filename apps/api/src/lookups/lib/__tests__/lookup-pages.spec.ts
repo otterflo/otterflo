@@ -5,10 +5,13 @@ import { answeredLine, categoryCard, categoryCards, categoryPlatforms, type Look
 const ALEX = 'a1e00000-0000-4000-8000-000000000001';
 const TEAM = '6b1e0000-0000-4000-8000-000000000001';
 
-/** The first wave available at its catalog prices, the web tools too; the rest not offered. */
+/** The first wave, the web tools included. */
+const FIRST_WAVE = new Set(['web_search', 'web_fetch', 'site_crawl', 'web_answer', 'company_lookup', 'person_lookup', 'people_search', 'company_search', 'news_search', 'company_news']);
+
+/** The first wave available at its catalog prices; the rest not offered (a server whose later suppliers have no key). */
 function states(extra: Record<string, LookupState> = {}): Map<string, LookupState> {
   const map = new Map<string, LookupState>();
-  for (const entry of LOOKUPS) map.set(entry.id, entry.price ? { available: true, reason: null, price: entry.price } : { available: false, reason: 'not_offered', price: null });
+  for (const entry of LOOKUPS) map.set(entry.id, FIRST_WAVE.has(entry.id) && entry.price ? { available: true, reason: null, price: entry.price } : { available: false, reason: 'not_offered', price: null });
   for (const [id, state] of Object.entries(extra)) map.set(id, state);
   return map;
 }
@@ -75,7 +78,8 @@ describe("a category's page (P10, P11)", () => {
     expect(company.price).toEqual({ unit: 'call', micros: 20_000, fromMicros: 20_000, missesCharged: false });
     expect(company.platforms.map((p) => p.name)).toEqual(['LinkedIn', 'Google Maps', 'Company websites']);
     const email = lookupRow(lookupById('email_verify')!, inputs(), null);
-    expect(email).toMatchObject({ available: false, reason: 'not_offered', price: null });
+    // Not offered here: the row still shows the catalog's list price.
+    expect(email).toMatchObject({ available: false, reason: 'not_offered', price: lookupById('email_verify')!.price });
     const paused = lookupRow(lookupById('news_search')!, inputs({ states: states({ news_search: { available: false, reason: 'paused', price: null } }) }), null);
     expect(paused).toMatchObject({ available: false, reason: 'paused' });
   });

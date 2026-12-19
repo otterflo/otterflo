@@ -226,6 +226,11 @@
       "logo": "vrbo"
     },
     {
+      "id": "google_finance",
+      "name": "Google Finance",
+      "logo": "google"
+    },
+    {
       "id": "yahoo_finance",
       "name": "Yahoo Finance",
       "logo": "yahoo_finance"
@@ -445,7 +450,12 @@
       "platforms": [
         "google"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 2000,
+        "fromMicros": 390,
+        "missesCharged": false
+      },
       "doing": "Checking search results",
       "done": "Checked search results",
       "answerProviders": []
@@ -505,7 +515,12 @@
       "platforms": [
         "google"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 61340,
+        "fromMicros": 14540,
+        "missesCharged": false
+      },
       "doing": "Researching keywords",
       "done": "Researched keywords",
       "answerProviders": [
@@ -571,7 +586,62 @@
         "google",
         "open_web"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 44640,
+        "fromMicros": 14550,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "report": "overview"
+            },
+            "unit": "call",
+            "micros": 43400,
+            "fromMicros": 43400
+          },
+          {
+            "when": {
+              "report": "keywords"
+            },
+            "unit": "call",
+            "micros": 30960,
+            "fromMicros": 15120
+          },
+          {
+            "when": {
+              "report": "top_pages"
+            },
+            "unit": "call",
+            "micros": 29400,
+            "fromMicros": 14550
+          },
+          {
+            "when": {
+              "report": "competitors"
+            },
+            "unit": "call",
+            "micros": 44640,
+            "fromMicros": 28800
+          },
+          {
+            "when": {
+              "report": "backlinks"
+            },
+            "unit": "call",
+            "micros": 33800,
+            "fromMicros": 28850
+          },
+          {
+            "when": {
+              "report": "referring_domains"
+            },
+            "unit": "call",
+            "micros": 33800,
+            "fromMicros": 28850
+          }
+        ]
+      },
       "doing": "Checking a site's SEO",
       "done": "Checked a site's SEO",
       "answerProviders": [
@@ -794,7 +864,12 @@
       "platforms": [
         "google_trends"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 32000,
+        "fromMicros": 2000,
+        "missesCharged": false
+      },
       "doing": "Checking search trends",
       "done": "Checked search trends",
       "answerProviders": []
@@ -837,7 +912,12 @@
       "platforms": [
         "open_web"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 387600,
+        "fromMicros": 242400,
+        "missesCharged": false
+      },
       "doing": "Checking AI visibility",
       "done": "Checked AI visibility",
       "answerProviders": [
@@ -897,7 +977,30 @@
       "platforms": [
         "google_images"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 36600,
+        "fromMicros": 450,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "kind": "web"
+            },
+            "unit": "call",
+            "micros": 1980,
+            "fromMicros": 450
+          },
+          {
+            "when": {
+              "kind": "stock"
+            },
+            "unit": "call",
+            "micros": 36600,
+            "fromMicros": 2400
+          }
+        ]
+      },
       "doing": "Finding images",
       "done": "Found images",
       "answerProviders": []
@@ -950,7 +1053,78 @@
         "reddit",
         "threads"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 4200,
+        "fromMicros": 120,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "instagram"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 320
+          },
+          {
+            "when": {
+              "platform": "tiktok"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 170
+          },
+          {
+            "when": {
+              "platform": "x"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 120
+          },
+          {
+            "when": {
+              "platform": "facebook"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 1200
+          },
+          {
+            "when": {
+              "platform": "linkedin"
+            },
+            "unit": "call",
+            "micros": 4200,
+            "fromMicros": 350
+          },
+          {
+            "when": {
+              "platform": "youtube"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 120
+          },
+          {
+            "when": {
+              "platform": "reddit"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 800
+          },
+          {
+            "when": {
+              "platform": "threads"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 1100
+          }
+        ]
+      },
       "doing": "Looking up a profile",
       "done": "Looked up a profile",
       "answerProviders": [
@@ -1036,7 +1210,78 @@
         "reddit",
         "threads"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 106260,
+        "fromMicros": 200,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "instagram"
+            },
+            "unit": "call",
+            "micros": 16000,
+            "fromMicros": 320
+          },
+          {
+            "when": {
+              "platform": "tiktok"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 400
+          },
+          {
+            "when": {
+              "platform": "x"
+            },
+            "unit": "call",
+            "micros": 2100,
+            "fromMicros": 200
+          },
+          {
+            "when": {
+              "platform": "facebook"
+            },
+            "unit": "call",
+            "micros": 4430,
+            "fromMicros": 1200
+          },
+          {
+            "when": {
+              "platform": "linkedin"
+            },
+            "unit": "call",
+            "micros": 106260,
+            "fromMicros": 1440
+          },
+          {
+            "when": {
+              "platform": "youtube"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 310
+          },
+          {
+            "when": {
+              "platform": "reddit"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 800
+          },
+          {
+            "when": {
+              "platform": "threads"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 1200
+          }
+        ]
+      },
       "doing": "Reading a profile's posts",
       "done": "Read a profile's posts",
       "answerProviders": [
@@ -1106,7 +1351,78 @@
         "reddit",
         "threads"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 242530,
+        "fromMicros": 120,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "instagram"
+            },
+            "unit": "call",
+            "micros": 17880,
+            "fromMicros": 390
+          },
+          {
+            "when": {
+              "platform": "tiktok"
+            },
+            "unit": "call",
+            "micros": 4400,
+            "fromMicros": 190
+          },
+          {
+            "when": {
+              "platform": "x"
+            },
+            "unit": "call",
+            "micros": 10860,
+            "fromMicros": 120
+          },
+          {
+            "when": {
+              "platform": "facebook"
+            },
+            "unit": "call",
+            "micros": 6350,
+            "fromMicros": 560
+          },
+          {
+            "when": {
+              "platform": "linkedin"
+            },
+            "unit": "call",
+            "micros": 242530,
+            "fromMicros": 530
+          },
+          {
+            "when": {
+              "platform": "youtube"
+            },
+            "unit": "call",
+            "micros": 6400,
+            "fromMicros": 120
+          },
+          {
+            "when": {
+              "platform": "reddit"
+            },
+            "unit": "call",
+            "micros": 3440,
+            "fromMicros": 360
+          },
+          {
+            "when": {
+              "platform": "threads"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 1100
+          }
+        ]
+      },
       "doing": "Reading a post",
       "done": "Read a post",
       "answerProviders": []
@@ -1151,7 +1467,12 @@
         "x",
         "facebook"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 32000,
+        "fromMicros": 350,
+        "missesCharged": false
+      },
       "doing": "Getting a video's transcript",
       "done": "Got a video's transcript",
       "answerProviders": []
@@ -1242,7 +1563,78 @@
         "reddit",
         "threads"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 109200,
+        "fromMicros": 250,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "instagram"
+            },
+            "unit": "call",
+            "micros": 36000,
+            "fromMicros": 1100
+          },
+          {
+            "when": {
+              "platform": "tiktok"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 290
+          },
+          {
+            "when": {
+              "platform": "x"
+            },
+            "unit": "call",
+            "micros": 5010,
+            "fromMicros": 490
+          },
+          {
+            "when": {
+              "platform": "facebook"
+            },
+            "unit": "call",
+            "micros": 109200,
+            "fromMicros": 5280
+          },
+          {
+            "when": {
+              "platform": "linkedin"
+            },
+            "unit": "call",
+            "micros": 32000,
+            "fromMicros": 1750
+          },
+          {
+            "when": {
+              "platform": "youtube"
+            },
+            "unit": "call",
+            "micros": 1420,
+            "fromMicros": 250
+          },
+          {
+            "when": {
+              "platform": "reddit"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 350
+          },
+          {
+            "when": {
+              "platform": "threads"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 1200
+          }
+        ]
+      },
       "doing": "Searching social posts",
       "done": "Searched social posts",
       "answerProviders": [
@@ -1330,7 +1722,46 @@
         "linkedin",
         "google"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 16000,
+        "fromMicros": 310,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "meta"
+            },
+            "unit": "call",
+            "micros": 16000,
+            "fromMicros": 730
+          },
+          {
+            "when": {
+              "platform": "tiktok"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 770
+          },
+          {
+            "when": {
+              "platform": "linkedin"
+            },
+            "unit": "call",
+            "micros": 1190,
+            "fromMicros": 1140
+          },
+          {
+            "when": {
+              "platform": "google"
+            },
+            "unit": "call",
+            "micros": 2400,
+            "fromMicros": 310
+          }
+        ]
+      },
       "doing": "Looking up ads",
       "done": "Looked up ads",
       "answerProviders": []
@@ -1394,7 +1825,54 @@
         "youtube",
         "reddit"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 60000,
+        "fromMicros": 120,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "tiktok"
+            },
+            "unit": "call",
+            "micros": 60000,
+            "fromMicros": 800
+          },
+          {
+            "when": {
+              "platform": "x"
+            },
+            "unit": "call",
+            "micros": 460,
+            "fromMicros": 120
+          },
+          {
+            "when": {
+              "platform": "instagram"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 1200
+          },
+          {
+            "when": {
+              "platform": "youtube"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 1200
+          },
+          {
+            "when": {
+              "platform": "reddit"
+            },
+            "unit": "call",
+            "micros": 1420,
+            "fromMicros": 1200
+          }
+        ]
+      },
       "doing": "Checking social trends",
       "done": "Checked social trends",
       "answerProviders": []
@@ -1459,7 +1937,38 @@
         "tiktok",
         "x"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 32000,
+        "fromMicros": 410,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "instagram"
+            },
+            "unit": "call",
+            "micros": 32000,
+            "fromMicros": 1680
+          },
+          {
+            "when": {
+              "platform": "tiktok"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 770
+          },
+          {
+            "when": {
+              "platform": "x"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 410
+          }
+        ]
+      },
       "doing": "Listing followers",
       "done": "Listed followers",
       "answerProviders": []
@@ -1759,7 +2268,12 @@
       "platforms": [
         "company_sites"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 39600,
+        "fromMicros": 22000,
+        "missesCharged": false
+      },
       "doing": "Finding an email",
       "done": "Found an email",
       "answerProviders": []
@@ -1790,7 +2304,12 @@
       "platforms": [
         "company_sites"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 6600,
+        "fromMicros": 6600,
+        "missesCharged": false
+      },
       "doing": "Verifying an email",
       "done": "Verified an email",
       "answerProviders": []
@@ -1970,7 +2489,12 @@
       "platforms": [
         "linkedin"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 120000,
+        "fromMicros": 6000,
+        "missesCharged": false
+      },
       "doing": "Listing a company's people",
       "done": "Listed a company's people",
       "answerProviders": []
@@ -2001,7 +2525,12 @@
       "platforms": [
         "company_sites"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 14400,
+        "fromMicros": 14400,
+        "missesCharged": false
+      },
       "doing": "Checking a company's tech",
       "done": "Checked a company's tech",
       "answerProviders": []
@@ -2223,7 +2752,70 @@
         "aliexpress",
         "tiktok_shop"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 73200,
+        "fromMicros": 450,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "amazon"
+            },
+            "unit": "call",
+            "micros": 2100,
+            "fromMicros": 750
+          },
+          {
+            "when": {
+              "platform": "walmart"
+            },
+            "unit": "call",
+            "micros": 2250,
+            "fromMicros": 450
+          },
+          {
+            "when": {
+              "platform": "ebay"
+            },
+            "unit": "call",
+            "micros": 73200,
+            "fromMicros": 1200
+          },
+          {
+            "when": {
+              "platform": "etsy"
+            },
+            "unit": "call",
+            "micros": 1870,
+            "fromMicros": 900
+          },
+          {
+            "when": {
+              "platform": "target"
+            },
+            "unit": "call",
+            "micros": 1070,
+            "fromMicros": 850
+          },
+          {
+            "when": {
+              "platform": "aliexpress"
+            },
+            "unit": "call",
+            "micros": 1070,
+            "fromMicros": 850
+          },
+          {
+            "when": {
+              "platform": "tiktok_shop"
+            },
+            "unit": "call",
+            "micros": 1500,
+            "fromMicros": 950
+          }
+        ]
+      },
       "doing": "Searching a store",
       "done": "Searched a store",
       "answerProviders": []
@@ -2295,7 +2887,70 @@
         "aliexpress",
         "tiktok_shop"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 7440,
+        "fromMicros": 450,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "amazon"
+            },
+            "unit": "call",
+            "micros": 7440,
+            "fromMicros": 800
+          },
+          {
+            "when": {
+              "platform": "walmart"
+            },
+            "unit": "call",
+            "micros": 3570,
+            "fromMicros": 1000
+          },
+          {
+            "when": {
+              "platform": "ebay"
+            },
+            "unit": "call",
+            "micros": 1200,
+            "fromMicros": 1200
+          },
+          {
+            "when": {
+              "platform": "etsy"
+            },
+            "unit": "call",
+            "micros": 1870,
+            "fromMicros": 900
+          },
+          {
+            "when": {
+              "platform": "target"
+            },
+            "unit": "call",
+            "micros": 3190,
+            "fromMicros": 450
+          },
+          {
+            "when": {
+              "platform": "aliexpress"
+            },
+            "unit": "call",
+            "micros": 1870,
+            "fromMicros": 900
+          },
+          {
+            "when": {
+              "platform": "tiktok_shop"
+            },
+            "unit": "call",
+            "micros": 3200,
+            "fromMicros": 950
+          }
+        ]
+      },
       "doing": "Looking up a product",
       "done": "Looked up a product",
       "answerProviders": [
@@ -2387,7 +3042,46 @@
         "etsy",
         "target"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 246000,
+        "fromMicros": 150,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "amazon"
+            },
+            "unit": "call",
+            "micros": 246000,
+            "fromMicros": 150
+          },
+          {
+            "when": {
+              "platform": "walmart"
+            },
+            "unit": "call",
+            "micros": 2250,
+            "fromMicros": 850
+          },
+          {
+            "when": {
+              "platform": "ebay"
+            },
+            "unit": "call",
+            "micros": 850,
+            "fromMicros": 850
+          },
+          {
+            "when": {
+              "platform": "target"
+            },
+            "unit": "call",
+            "micros": 850,
+            "fromMicros": 850
+          }
+        ]
+      },
       "doing": "Reading product reviews",
       "done": "Read product reviews",
       "answerProviders": []
@@ -2441,7 +3135,22 @@
         "app_store",
         "google_play"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 17700,
+        "fromMicros": 450,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "store": "google_play"
+            },
+            "unit": "call",
+            "micros": 17300,
+            "fromMicros": 450
+          }
+        ]
+      },
       "doing": "Looking up an app",
       "done": "Looked up an app",
       "answerProviders": []
@@ -2491,7 +3200,12 @@
       "platforms": [
         "shopify"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 850,
+        "fromMicros": 790,
+        "missesCharged": false
+      },
       "doing": "Listing a store's products",
       "done": "Listed a store's products",
       "answerProviders": [
@@ -2583,7 +3297,12 @@
       "platforms": [
         "google_flights"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 850,
+        "fromMicros": 850,
+        "missesCharged": false
+      },
       "doing": "Searching flights",
       "done": "Searched flights",
       "answerProviders": []
@@ -2680,7 +3399,12 @@
         "google_hotels",
         "booking"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 110400,
+        "fromMicros": 800,
+        "missesCharged": false
+      },
       "doing": "Searching hotels",
       "done": "Searched hotels",
       "answerProviders": []
@@ -2747,7 +3471,12 @@
       "platforms": [
         "google_maps"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 3250,
+        "fromMicros": 140,
+        "missesCharged": false
+      },
       "doing": "Finding places",
       "done": "Found places",
       "answerProviders": []
@@ -2812,7 +3541,30 @@
         "google_maps",
         "tripadvisor"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 14520,
+        "fromMicros": 30,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "source": "google"
+            },
+            "unit": "call",
+            "micros": 6750,
+            "fromMicros": 30
+          },
+          {
+            "when": {
+              "source": "tripadvisor"
+            },
+            "unit": "call",
+            "micros": 14520,
+            "fromMicros": 450
+          }
+        ]
+      },
       "doing": "Reading place reviews",
       "done": "Read place reviews",
       "answerProviders": [
@@ -2904,7 +3656,38 @@
         "airbnb",
         "vrbo"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 24940,
+        "fromMicros": 850,
+        "missesCharged": false,
+        "variants": [
+          {
+            "when": {
+              "platform": "airbnb"
+            },
+            "unit": "call",
+            "micros": 24090,
+            "fromMicros": 1290
+          },
+          {
+            "when": {
+              "platform": "vrbo"
+            },
+            "unit": "call",
+            "micros": 850,
+            "fromMicros": 850
+          },
+          {
+            "when": {
+              "platform": "any"
+            },
+            "unit": "call",
+            "micros": 24940,
+            "fromMicros": 2140
+          }
+        ]
+      },
       "doing": "Searching rentals",
       "done": "Searched rentals",
       "answerProviders": []
@@ -2938,9 +3721,14 @@
       "answer": "quotes[]: symbol, name, exchange, price, currency, change, changePct, marketCap, pe, volume, dayRange, yearRange, asOf",
       "answerList": "quotes",
       "platforms": [
-        "yahoo_finance"
+        "google_finance"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 25200,
+        "fromMicros": 900,
+        "missesCharged": false
+      },
       "doing": "Getting stock quotes",
       "done": "Got stock quotes",
       "answerProviders": []
@@ -2999,7 +3787,12 @@
       "platforms": [
         "sec"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 14400,
+        "fromMicros": 2880,
+        "missesCharged": false
+      },
       "doing": "Getting SEC filings",
       "done": "Got SEC filings",
       "answerProviders": []
@@ -3051,7 +3844,12 @@
       "platforms": [
         "yahoo_finance"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 20000,
+        "fromMicros": 3996,
+        "missesCharged": false
+      },
       "doing": "Getting price history",
       "done": "Got price history",
       "answerProviders": []
@@ -3093,7 +3891,12 @@
       "platforms": [
         "crypto"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 25200,
+        "fromMicros": 900,
+        "missesCharged": false
+      },
       "doing": "Getting crypto prices",
       "done": "Got crypto prices",
       "answerProviders": []
@@ -3146,7 +3949,12 @@
       "platforms": [
         "polymarket"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 140400,
+        "fromMicros": 133200,
+        "missesCharged": false
+      },
       "doing": "Checking prediction markets",
       "done": "Checked prediction markets",
       "answerProviders": []
@@ -3198,7 +4006,12 @@
       "platforms": [
         "congress"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 50400,
+        "fromMicros": 3170,
+        "missesCharged": false
+      },
       "doing": "Checking Congress trades",
       "done": "Checked Congress trades",
       "answerProviders": []
@@ -3271,11 +4084,14 @@
       "answer": "jobs[]: title, company, location, remote, postedAt, salary? (min, max, currency, period), url",
       "answerList": "jobs",
       "platforms": [
-        "linkedin",
-        "indeed",
-        "google"
+        "indeed"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 2520,
+        "fromMicros": 450,
+        "missesCharged": false
+      },
       "doing": "Searching jobs",
       "done": "Searched jobs",
       "answerProviders": []
@@ -3319,7 +4135,12 @@
       "platforms": [
         "careers"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 50000,
+        "fromMicros": 0,
+        "missesCharged": false
+      },
       "doing": "Listing a company's jobs",
       "done": "Listed a company's jobs",
       "answerProviders": []
@@ -3376,7 +4197,12 @@
       "platforms": [
         "upwork"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 31200,
+        "fromMicros": 2400,
+        "missesCharged": false
+      },
       "doing": "Searching freelance jobs",
       "done": "Searched freelance jobs",
       "answerProviders": []
@@ -3467,7 +4293,12 @@
       "platforms": [
         "google_patents"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 990,
+        "fromMicros": 450,
+        "missesCharged": false
+      },
       "doing": "Searching patents",
       "done": "Searched patents",
       "answerProviders": []
@@ -3598,7 +4429,12 @@
       "platforms": [
         "clinical"
       ],
-      "price": null,
+      "price": {
+        "unit": "call",
+        "micros": 50000,
+        "fromMicros": 50000,
+        "missesCharged": false
+      },
       "doing": "Searching clinical trials",
       "done": "Searched clinical trials",
       "answerProviders": []

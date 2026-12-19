@@ -184,8 +184,11 @@ describe('the built-in lookups (e2e)', () => {
     expect(page).toMatchObject({ backend: { kind: 'cloud', ready: true, reason: null }, month: new Date().toISOString().slice(0, 7), canManage: false, newTeamFoldersOn: true });
     expect(page.cap.calls).toBeGreaterThan(0);
     expect(page.categories.map((category: Json) => category.id)).toEqual(['search_seo', 'social', 'lead_gen', 'news', 'ecommerce', 'travel', 'finance', 'jobs', 'government']);
-    expect(page.categories[0]).toMatchObject({ title: 'Search & SEO', icon: 'SearchAreaIcon', lookups: 10, available: 4, fromMicros: 2000, status: 'active' });
-    expect(page.categories.find((category: Json) => category.id === 'travel')).toMatchObject({ status: 'coming_soon' });
+    expect(page.categories[0]).toMatchObject({ title: 'Search & SEO', icon: 'SearchAreaIcon', lookups: 10, available: 10, fromMicros: 390, status: 'active' });
+    expect(page.categories.find((category: Json) => category.id === 'travel')).toMatchObject({ lookups: 5, available: 5, status: 'active' });
+    // No supplier answers laws_and_regulations yet: the fake cloud has no price for it.
+    expect(page.categories.find((category: Json) => category.id === 'government')).toMatchObject({ lookups: 3, available: 2, status: 'active' });
+    expect(page.lookups.find((one: Json) => one.id === 'laws_and_regulations')).toMatchObject({ available: false });
     expect(page.lookups.find((one: Json) => one.id === 'news_search')).toMatchObject({ summary: 'Recent articles on a topic', on: true, available: true });
     // Members read; they change nothing.
     await sam.agent.put(`${base()}/categories/news`).send({ on: false }).expect(403);
@@ -197,7 +200,7 @@ describe('the built-in lookups (e2e)', () => {
     expect(category.canManage).toBe(true);
     expect(category.category).toMatchObject({ id: 'lead_gen', lookups: 8, status: 'active' });
     expect(category.teams.find((row: Json) => row.teamId === team.id)).toMatchObject({ on: false });
-    expect(category.lookups.find((row: Json) => row.id === 'email_find')).toMatchObject({ available: false, reason: 'not_offered', price: null });
+    expect(category.lookups.find((row: Json) => row.id === 'email_find')).toMatchObject({ available: true, reason: null, price: { unit: 'call', micros: 39600, fromMicros: 22000 } });
     expect(category.lookups.find((row: Json) => row.id === 'company_lookup')).toMatchObject({ available: true, price: { unit: 'call', micros: 20000 }, monthCalls: expect.any(Number) });
     // The web tools' prices are the API's own, at cost: a search per 10 results from its limit, a page per call.
     const search = ((await admin.agent.get(`${base()}/categories/search_seo`).expect(200)).body as Json).lookups as Json[];

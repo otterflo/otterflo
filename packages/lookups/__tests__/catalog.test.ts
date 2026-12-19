@@ -37,6 +37,9 @@ const WAVE_1: Record<string, unknown> = {
   company_news: { unit: 'results', micros: 2_000, fromMicros: 2_000, per: 10, unitsFrom: 'limit', missesCharged: false },
 };
 
+/** No supplier answers these yet: "Coming soon". */
+const UNANSWERED = ['laws_and_regulations'];
+
 describe('the catalog', () => {
   it('has 9 categories and 50 lookups, counted per category', () => {
     expect(LOOKUPS_VERSION).toBe(1);
@@ -79,10 +82,28 @@ describe('the catalog', () => {
     expect(LOOKUPS.filter((e) => e.webTool).map((e) => e.id)).toEqual(['web_search', 'web_fetch']);
   });
 
-  it('prices the first wave at its binding list prices, and leaves the rest without a price', () => {
+  it('prices the first wave at its binding list prices, every later one at cost, and leaves unanswered ones without a price', () => {
     for (const e of LOOKUPS) {
       if (e.id in WAVE_1) expect(e.price, e.id).toEqual(WAVE_1[e.id]);
-      else expect(e.price, e.id).toBeNull();
+      else if (UNANSWERED.includes(e.id)) expect(e.price, e.id).toBeNull();
+      else expect(e.price, e.id).not.toBeNull();
+    }
+  });
+
+  it('writes each price from its least to its most, and each variant for a value its input takes', () => {
+    for (const e of LOOKUPS) {
+      if (!e.price) continue;
+      for (const p of [e.price, ...(e.price.variants ?? [])]) {
+        expect(Number.isInteger(p.fromMicros) && p.fromMicros >= 0, e.id).toBe(true);
+        expect(p.micros, e.id).toBeGreaterThanOrEqual(p.fromMicros);
+      }
+      for (const v of e.price.variants ?? []) {
+        for (const [key, value] of Object.entries(v.when)) {
+          const property = e.input.properties[key];
+          expect(property, `${e.id}: ${key}`).toBeDefined();
+          if (property?.enum) expect(property.enum, `${e.id}: ${key}`).toContain(value);
+        }
+      }
     }
   });
 
