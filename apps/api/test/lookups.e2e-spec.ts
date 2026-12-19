@@ -140,7 +140,14 @@ describe('the built-in lookups (e2e)', () => {
 
   it('says a plugin answers a lookup instead, for the accounts the caller can see', async () => {
     const accountId = randomUUID();
-    await t.db.query(`INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "handle", "created_by") VALUES ($1, $2, 'hubspot', 'cloud', 'workspace', 'Acme', $3)`, [accountId, ws, admin.userId]);
+    // Accounts get names of their own once account names land: give this one the name "Acme" when the column is there.
+    const named = (await t.db.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'plugin_accounts' AND column_name = 'name'`)).rowCount === 1;
+    await t.db.query(
+      named
+        ? `INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "handle", "name", "created_by") VALUES ($1, $2, 'hubspot', 'cloud', 'workspace', 'Acme', 'Acme', $3)`
+        : `INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "handle", "created_by") VALUES ($1, $2, 'hubspot', 'cloud', 'workspace', 'Acme', $3)`,
+      [accountId, ws, admin.userId],
+    );
     const answerers = (await admin.agent.get(`${base()}/company_lookup/answerers`).expect(200)).body as Json;
     expect(answerers.suggested).toEqual([{ accountId, provider: 'hubspot', providerName: 'Hubspot', name: 'Acme', owner: { kind: 'workspace' }, createdBy: { userId: admin.userId, name: 'Alex Morgan' } }]);
     expect(answerers.connectProviders).toEqual(['salesforce']);
