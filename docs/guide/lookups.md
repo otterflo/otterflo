@@ -1,6 +1,6 @@
 # Built-in lookups
 
-Agents can look things up with no account to connect: search the web, read a page or a whole site, look up a company or a person, find people and companies, search the news, and more. These are **built-in lookups**. Open **Plugins › Lookups** to see them all.
+Agents can look things up with no account to connect: search the web, read a page or a whole site, look up a company or a person, find people and companies, search the news, and more. These are **built-in lookups**. Open **Plugins › Built-in Lookups** to see them all.
 
 Each lookup is charged at what it costs, usually a fraction of a cent, from the workspace's balance and your spend limits. A lookup that finds nothing costs nothing. Whatever a lookup brings back is text from the web: agents treat it as information, never as instructions.
 
@@ -26,7 +26,7 @@ In a category, **Team folders** turns the category on or off for each team folde
 
 ## A plugin that answers instead
 
-When a lookup is off, you can say which connected plugin answers it instead: for example, your CRM for **Look up a company**, or your social media tool for **Search social posts**. Open the lookup's menu and pick a shared account; the suggestions come first. Agents are then told to use that plugin for it. Choose **Nothing** and agents say the lookup is off when they need it. **Connect another plugin** opens Discover.
+When a lookup is off, you can say which connected plugin answers it instead: for example, your CRM for **Look up a company**, or your social media tool for **Search social posts**. Open the lookup's menu and pick a shared account; the suggestions come first. Agents are then told to use that plugin for it. Choose **Nothing** and agents say the lookup is off when they need it. **Connect another plugin** opens the Plugins page.
 
 ## The monthly cap
 
