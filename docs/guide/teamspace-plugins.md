@@ -29,6 +29,16 @@ If an agent asks for a service you haven’t connected, look under **Agents aske
 
 When an owner or admin reminds you to sign in again, the reminder appears in **Plugins** with **Sign in again**.
 
+## Name an account
+
+Every account has a name of its own, such as **Sam's LinkedIn** or **Acme support inbox**. Plugins lists accounts by their name, with the account at the service (such as `hello@acme.example`) under it. Names help most when a team has more than one account of a service.
+
+- **When you connect it**, the **Name** field starts with a name made for you: your first name and the service for your own account (**Sam's LinkedIn**), the workspace's name and the service for a shared one (**Acme LinkedIn**). Change it before you connect, or keep it. If that name is already taken, the account's handle is added, such as **Sam's LinkedIn (@sam)**.
+- **To rename it**, open the account, choose **···** and then **Rename**. You can rename your own accounts; owners and admins can rename the workspace's.
+- A name is one line of up to 60 characters. Two accounts of the same service in a workspace can't share a name, in any mix of capitals.
+
+Agents find accounts by these names too. Ask an agent to “post this from Acme LinkedIn” and it uses that account; **Use in a chat** on an account's page names it for you.
+
 ## Ask for an app
 
 Open **Plugins › Discover**, pick the app, and choose **Ask an admin**. Pick the team folder it is for and, if you like, say why. Owners and admins get it in their Inbox and see it on the app’s page. If they decline, the app’s page says **Declined**.
@@ -37,7 +47,7 @@ On hosted Otterflo, **Request an app** at the bottom of Discover’s categories 
 
 ## Who sees what
 
-Everyone in a team folder can see what its tasks’ agents do. With **Each person**, only you see what an agent reads from your account. Others, including owners and admins, see a summary such as “A step in alex@acme.example.” Anything the agent writes to the team folder follows the folder’s sharing rules.
+Everyone in a team folder can see what its tasks’ agents do. With **Each person**, only you see what an agent reads from your account. Others, including owners and admins, see a summary such as “A step in Alex's Email.” Anything the agent writes to the team folder follows the folder’s sharing rules.
 
 ## For owners and admins
 
