@@ -94,7 +94,7 @@ export const CONNECTED: ConnectedRow[] = [
     status: "needs_attention",
   }),
   row("imap", "Email (IMAP)", { who: { mode: "each_person", signedIn: 9, needSignIn: 0 }, weekCalls: 214 }),
-  row("slack", "Slack", { who: { mode: "shared", account: { accountId: "acct-slack", name: "Acme workspace", ownerName: null } }, weekCalls: 96 }),
+  row("slack", "Slack", { who: { mode: "shared", account: { accountId: "acct-slack", name: "Acme workspace", handle: "acme.slack.example", ownerName: null } }, weekCalls: 96 }),
   row("linear", "Linear", { who: { mode: "each_person", signedIn: 4, needSignIn: 0 }, teams: [{ teamId: TEAM_IDS.engineering, name: "Engineering" }], allTeams: false, weekCalls: 57 }),
   row("notion", "Notion", { teams: [{ teamId: TEAM_IDS.studio, name: "Studio" }], allTeams: false, weekCalls: 18 }),
   row("hootsuite", "Hootsuite", { weekCalls: 12, answers: [{ lookup: "social_search", title: "Search social posts" }] }),

@@ -15,6 +15,8 @@ export interface TeamPluginRow {
   mode: TeamPluginMode;
   /** The account a click opens: Shared, the workspace's (the first, when it uses several); Each person, the person's own. */
   accountId: string | null;
+  /** The account's own name, for its tooltip. */
+  name: string | null;
   handle: string | null;
   /** Each person: the person hasn't connected theirs (a click starts connecting it). */
   needsYours: boolean;
@@ -40,6 +42,7 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
           group: plugin.group,
           mode: plugin.mode,
           accountId: shared ? (account?.id ?? null) : (plugin.yourStatus?.accountId ?? null),
+          name: shared ? (account?.name ?? null) : (plugin.yourStatus?.name ?? null),
           handle: shared ? (account?.handle ?? null) : (plugin.yourStatus?.handle ?? null),
           needsYours: !shared && plugin.yourStatus?.status !== "connected" && plugin.yourStatus?.status !== "needs_reconnect",
           available: plugin.available,
@@ -57,7 +60,8 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
         group: plugin.group,
         mode: "shared",
         accountId: plugin.id,
-        handle: plugin.name,
+        name: plugin.name,
+        handle: plugin.handle ?? null,
         needsYours: false,
         available: true,
       }),

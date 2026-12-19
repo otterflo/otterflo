@@ -33,7 +33,7 @@ describe("W120's groups", () => {
     const sections = pluginSections(PLUGINS, CATALOG, "owner");
     expect(sections.map((section) => section.title)).toEqual(["Email", "Dev and chat", "Social", "Ads", "Commerce", "Files and data", "More"]);
     const email = sections[0]!;
-    expect(email.rows.map((row) => row.name)).toEqual(["alex@acme.example", "hello@acme.example"]);
+    expect(email.rows.map((row) => row.name)).toEqual(["Alex's Email", "Acme support inbox"]);
     // IMAP is connected already: only what isn't yet gets a chip.
     expect(email.chips).toEqual([]);
     expect(sections[1]!.chips.map((chip) => chip.provider)).toEqual(["sample-chat"]);
@@ -82,17 +82,20 @@ describe("W120's groups", () => {
 
 describe("W120's rows", () => {
   it("titles and subtitles each kind as the board does", () => {
-    expect(rowTitle(ALEX_MAIL)).toBe("alex@acme.example");
-    expect(rowSubtitle(ALEX_MAIL)).toBe("Email (IMAP) · only runs for Alex");
-    expect(rowSubtitle(HELLO_MAIL)).toBe("Email (IMAP) · Support and Sales can use it");
-    expect(rowSubtitle(NOTION)).toBe("Notion workspace · Marketing can use it");
+    // An account goes by its own name, its handle under it.
+    expect(rowTitle(ALEX_MAIL)).toBe("Alex's Email");
+    expect(rowSubtitle(ALEX_MAIL)).toBe("Email (IMAP) · alex@acme.example · only runs for Alex");
+    expect(rowSubtitle(HELLO_MAIL)).toBe("Email (IMAP) · hello@acme.example · Support and Sales can use it");
+    expect(rowSubtitle(NOTION)).toBe("Notion workspace · Acme · Marketing can use it");
+    // A row from a server without names: the handle is the name, said once.
+    expect(rowSubtitle({ ...ALEX_MAIL, name: "alex@acme.example", handle: undefined })).toBe("Email (IMAP) · only runs for Alex");
     expect(rowSubtitle(GITHUB)).toBe("GitHub · 4 repos, 3 in Files");
     // The list doesn't ask GitHub how many repos the App sees (contracts/plugins.md, "The plugin list").
     expect(rowSubtitle({ ...GITHUB, detail: { repos: null, mounted: 3 } })).toBe("GitHub · 3 repos in Files");
     expect(rowTitle(POSTGRES)).toBe("prod database");
     expect(rowSubtitle(POSTGRES)).toBe("Postgres · Read-only · in Customer data · through Alex’s Mac");
     expect(rowSubtitle({ ...POSTGRES, rules: null })).toBe("Postgres · in Customer data · through Alex’s Mac");
-    expect(rowSubtitle({ ...HELLO_MAIL, usedBy: [] })).toBe("Email (IMAP) · Nobody can use it yet");
+    expect(rowSubtitle({ ...HELLO_MAIL, usedBy: [] })).toBe("Email (IMAP) · hello@acme.example · Nobody can use it yet");
   });
 
   it("sums the rules up: reads, then the headline change; Read-only when nothing can change", () => {

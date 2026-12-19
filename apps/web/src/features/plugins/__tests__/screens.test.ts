@@ -80,7 +80,13 @@ describe("The Plugins home (W142)", () => {
     expect(html).toContain('placeholder="Search plugins, reads and triggers"');
     expect(html).toContain("Agent rules");
     expect(html).toContain(">Connected<");
-    for (const text of ["alex@acme.example", "Email (IMAP) · only runs for Alex · Added by Dana Brooks", "Email (IMAP) · Support and Sales can use it · Added by Dana Brooks", "GitHub · 4 repos, 3 in Files"]) {
+    for (const text of [
+      "Alex&#x27;s Email",
+      "Acme support inbox",
+      "Email (IMAP) · alex@acme.example · only runs for Alex · Added by Dana Brooks",
+      "Email (IMAP) · hello@acme.example · Support and Sales can use it · Added by Dana Brooks",
+      "GitHub · 4 repos, 3 in Files",
+    ]) {
       expect(html).toContain(text);
     }
     expect(html).toContain("10 in the last 7 days");
@@ -238,6 +244,7 @@ describe("Settings › Plugins: the owner parts (Q1)", () => {
     expect(html).not.toContain("Write files");
     // The rows and chips moved to the Plugins activity.
     expect(html).not.toContain("alex@acme.example");
+    expect(html).not.toContain("Alex&#x27;s Email");
     expect(html).not.toContain("Add plugin");
   });
 
@@ -264,7 +271,9 @@ describe("An account's page (W142b, W122)", () => {
   it("shows its header, what it can do in groups with their exceptions, Lately, who can use it and Disconnect", () => {
     role = "owner";
     const html = page();
-    expect(html).toContain("hello@acme.example");
+    // Its own name heads the page, the account at the provider beside its provider.
+    expect(html).toContain(">Acme support inbox</h1>");
+    expect(html).toContain("Email (IMAP) · hello@acme.example");
     expect(html).toContain("Connected");
     for (const text of ["Email (IMAP)", "Support and Sales can use it", "Every agent, same rules", "Added by Dana Brooks · Nov 20"]) expect(html).toContain(text);
     expect(html).toContain("Use in a chat");
@@ -284,7 +293,7 @@ describe("An account's page (W142b, W122)", () => {
     expect(html).toContain("Only the Leads folder");
     expect(html).toContain("Add a team or folder");
     expect(html).toContain("Marketing and Development can’t see it.");
-    expect(html).toContain("Disconnect hello@acme.example");
+    expect(html).toContain("Disconnect Acme support inbox");
     expect(html).toContain("Agents stop using it now. 2 routines that need it will pause.");
   });
 
@@ -305,7 +314,7 @@ describe("An account's page (W142b, W122)", () => {
   it("shows the rules without menus, and no Disconnect, to someone who can't manage it", () => {
     role = "member";
     const html = page({ ...HELLO_ACCOUNT, canManage: false }, []);
-    expect(html).not.toContain("Disconnect hello@acme.example");
+    expect(html).not.toContain("Disconnect Acme support inbox");
     expect(html).not.toContain("Add a team or folder");
     expect(html).not.toContain('aria-label="Changes: Asks first"');
     expect(html).toContain("No agent has used it yet.");
@@ -328,7 +337,8 @@ describe("Write cards (W125)", () => {
   it("shows every address, the subject and the text of a batch, with Send to 3, Edit the draft and Not now", () => {
     const html = card();
     expect(html).toContain("Send this email to 3 people?");
-    expect(html).toContain("Email (IMAP) · hello@acme.example");
+    // The account by its own name, then its handle.
+    expect(html).toContain("Acme support inbox · hello@acme.example");
     for (const address of ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"]) expect(html).toContain(address);
     expect(html).toContain("Your Acme trial: a quick setup call?");
     expect(html).toContain("Hi Riley, thanks for trying Acme this week.");

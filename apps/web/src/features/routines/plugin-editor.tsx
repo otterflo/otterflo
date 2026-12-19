@@ -88,7 +88,7 @@ export function PluginPicker({
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
     const all = accounts.data?.accounts ?? [];
-    return q ? all.filter((account) => `${account.handle} ${account.providerName} ${account.events.map((event) => event.label).join(" ")}`.toLowerCase().includes(q)) : all;
+    return q ? all.filter((account) => `${account.name ?? ""} ${account.handle} ${account.providerName} ${account.events.map((event) => event.label).join(" ")}`.toLowerCase().includes(q)) : all;
   }, [accounts.data, query]);
   const current = list.find((account) => account.id === selected && account.usable) ?? list.find((account) => account.usable) ?? null;
   useEffect(() => {
@@ -171,7 +171,7 @@ export function PluginPicker({
                       >
                         <ProviderTile provider={account.provider} name={account.providerName} size={28} />
                         <span className="flex min-w-0 flex-1 flex-col">
-                          <span className={cn("truncate text-sm text-foreground", on && "font-medium")}>{account.handle}</span>
+                          <span className="truncate text-sm text-foreground">{account.name ?? account.handle}</span>
                           <span className="truncate text-2xs text-muted-foreground">{account.usable ? account.line : account.why}</span>
                         </span>
                         {on ? <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.25} aria-hidden className="size-3 shrink-0 text-primary" /> : null}
@@ -314,7 +314,7 @@ export function PluginTriggerCard({
                         }}
                       >
                         <ProviderTile provider={account.provider} name={account.providerName} size={16} />
-                        <span className="truncate">{account.handle}</span>
+                        <span className="truncate">{account.name ?? account.handle}</span>
                         {account.id === draft.accountId ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className="ml-auto size-3.5" /> : null}
                       </DropdownMenuItem>
                     ))}

@@ -142,7 +142,7 @@ function TeamspacesRows() {
     item: ({ row }) => ({
       key: `plugin:${row.key}`,
       label: row.providerName,
-      title: row.handle ? `${row.providerName} · ${row.handle}` : row.providerName,
+      title: [row.providerName, row.name, row.handle].filter(Boolean).join(" · "),
       icon: <ProviderTile provider={row.provider} name={row.providerName} group={row.group} size={16} />,
       muted: !row.available,
       meta: <span className="shrink-0 pl-2 text-xs text-muted-foreground group-aria-selected/tree-row:text-selected-foreground">{row.mode === "shared" ? "Shared" : "Each person"}</span>,
@@ -290,7 +290,7 @@ function PluginRow({ plugin, viewerId, selected, focusable, live, waiting }: { p
       tabIndex={focusable ? 0 : -1}
       icon={<ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} connectedDatabase={plugin.kind === "database"} size={16} />}
       trailing={trailing}
-      title={note ? `${rowTitle(plugin)} · ${note.text}` : rowTitle(plugin)}
+      title={[rowTitle(plugin), plugin.handle, note?.text].filter(Boolean).join(" · ")}
       className={cn(!openable && "text-muted-foreground")}
       render={openable ? <Link {...pluginTarget(plugin)} search={{}} /> : undefined}
     >

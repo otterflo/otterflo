@@ -342,12 +342,14 @@ export interface PluginTriggerAccount {
   provider: string;
   providerName: string;
   group: string;
+  /** Its own name ("Acme support inbox"); older servers send none. */
+  name?: string;
   handle: string;
   owner: "you" | "workspace";
   status: string;
   usable: boolean;
   why: string | null;
-  /** "Email (IMAP) · Acme’s · Sales can use it". */
+  /** "Email (IMAP) · hello@acme.example · Acme’s · Sales can use it". */
   line: string;
   events: Array<{ event: PluginEvent; label: string; hint: string }>;
 }
