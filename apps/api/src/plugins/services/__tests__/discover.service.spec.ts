@@ -21,6 +21,7 @@ const account = (id: string, provider: string, name: string, status: PluginView[
   providerName: provider === 'hubspot' ? 'HubSpot' : 'Hootsuite',
   group: 'more',
   name,
+  handle: 'acme.example',
   owner: { kind: 'workspace' },
   usedBy: [{ teamId: STUDIO, name: 'Studio', folder: null }],
   status,
