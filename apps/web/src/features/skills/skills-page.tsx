@@ -253,7 +253,7 @@ export function AddedSkillCard({ skill }: { skill: Skill }) {
   );
 }
 
-/** A verified skill not added yet (P17): what it does, what it works with, and Add, into a place the person picks. */
+/** A verified skill not added yet (P17): what it does, what it works with, Verified, and Add at the bottom right, into a place the person picks. */
 export function VerifiedSkillCard({ entry, worksWith }: { entry: CatalogSkill; worksWith: string | null }) {
   const category = categoryWord(entry.category);
   return (
@@ -267,8 +267,8 @@ export function VerifiedSkillCard({ entry, worksWith }: { entry: CatalogSkill; w
       </span>
       <p className="flex-1 text-[13px] leading-[18px] text-muted-foreground">{entry.summary}</p>
       <span className="flex items-center justify-between gap-2">
-        <AddSkillMenu entry={entry} />
         <KindBadge kind="verified" />
+        <AddSkillMenu entry={entry} />
       </span>
     </div>
   );
@@ -296,7 +296,7 @@ function AddSkillMenu({ entry }: { entry: CatalogSkill }) {
         <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" />
         {add.isPending ? "Adding…" : "Add"}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
+      <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Add to</DropdownMenuLabel>
           {places.map((place) => (
