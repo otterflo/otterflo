@@ -153,6 +153,18 @@ describe('Discover (e2e)', () => {
     await t.db.query(`UPDATE "plugin_accounts" SET "created_at" = now() - interval '40 days' WHERE "id" = $1`, [shared]);
     expect((await connected(alex))[0]).toMatchObject({ status: 'unused' });
 
+    // Needing a reconnect still shows, as needing attention; disconnected isn't connected anywhere on Discover.
+    await t.db.query(`UPDATE "plugin_accounts" SET "status" = 'needs_reconnect' WHERE "id" = $1`, [shared]);
+    expect(await connected(alex)).toEqual([expect.objectContaining({ provider: 'notion', accountIds: [shared], status: 'needs_attention' })]);
+    expect((await entry(alex, 'notion')).connected).toBe(1);
+    await t.db.query(`UPDATE "plugin_accounts" SET "status" = 'disconnected' WHERE "id" = $1`, [shared]);
+    expect(await connected(alex)).toEqual([]);
+    expect((await entry(alex, 'notion')).connected).toBe(0);
+    expect((await app(alex, 'notion')).connectedSummary).toBeNull();
+    const umbrella = ((await alex.agent.get(`/v1/workspaces/${ws}/plugins`).expect(200)).body as Json).plugins as Json[];
+    expect(umbrella.find((plugin) => plugin.id === shared)).toMatchObject({ status: 'disconnected' });
+    await t.db.query(`UPDATE "plugin_accounts" SET "status" = 'connected' WHERE "id" = $1`, [shared]);
+
     await alex.agent.put(`/v1/workspaces/${ws}/teams/${marketing.id}/plugins/notion`).send({ mode: 'each_person' }).expect(200);
     const samsOwn = await connect(sam, { provider: 'notion', owner: 'me' }, 'sam@acme.example');
     await t.db.query(`UPDATE "plugin_accounts" SET "status" = 'needs_reconnect' WHERE "id" = $1`, [samsOwn]);

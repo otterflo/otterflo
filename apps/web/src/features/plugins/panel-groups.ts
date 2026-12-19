@@ -28,6 +28,14 @@ export interface TeamPluginRow {
 }
 
 /**
+ * Whether the panel counts a plugin as connected: a disconnected account isn't (the Plugins list
+ * still shows it, as Disconnected); one that needs reconnecting is, as the Connected tab says.
+ */
+export function isConnected(plugin: { status?: string | null }): boolean {
+  return plugin.status !== "disconnected";
+}
+
+/**
  * A teamspace's plugins: what its page reads (`GET …/teams/:id/plugins`) when it answered; else
  * (an older server) the workspace accounts whose "Who can use it" names the team, as Shared.
  */
@@ -35,10 +43,13 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
   const byName = (a: TeamPluginRow, b: TeamPluginRow) => a.providerName.localeCompare(b.providerName);
   if (team) {
     return team.plugins
-      .map((plugin): TeamPluginRow => {
+      .flatMap((plugin): TeamPluginRow[] => {
         const shared = plugin.mode === "shared";
-        const account = shared ? plugin.accounts[0] : undefined;
-        return {
+        // A disconnected account isn't connected: the strip leaves it out, and a plugin whose accounts are all disconnected.
+        const accounts = plugin.accounts.filter(isConnected);
+        if (shared && plugin.accounts.length > 0 && accounts.length === 0) return [];
+        const account = shared ? accounts[0] : undefined;
+        const row: TeamPluginRow = {
           key: `${teamId}:${plugin.provider}`,
           provider: plugin.provider,
           providerName: plugin.providerName,
@@ -47,15 +58,16 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
           accountId: shared ? (account?.id ?? null) : (plugin.yourStatus?.accountId ?? null),
           name: shared ? (account?.name ?? null) : (plugin.yourStatus?.name ?? null),
           handle: shared ? (account?.handle ?? null) : (plugin.yourStatus?.handle ?? null),
-          accounts: shared ? plugin.accounts.map((one) => accountLabel(one)) : plugin.yourStatus?.accountId ? [accountLabel(plugin.yourStatus)] : [],
+          accounts: shared ? accounts.map((one) => accountLabel(one)) : plugin.yourStatus?.accountId ? [accountLabel(plugin.yourStatus)] : [],
           needsYours: !shared && plugin.yourStatus?.status !== "connected" && plugin.yourStatus?.status !== "needs_reconnect",
           available: plugin.available,
         };
+        return [row];
       })
       .sort(byName);
   }
   return plugins
-    .filter((plugin) => plugin.kind === "account" && plugin.owner.kind === "workspace" && plugin.usedBy?.some((entry) => entry.teamId === teamId))
+    .filter((plugin) => plugin.kind === "account" && plugin.owner.kind === "workspace" && isConnected(plugin) && plugin.usedBy?.some((entry) => entry.teamId === teamId))
     .map(
       (plugin): TeamPluginRow => ({
         key: `${teamId}:${plugin.id}`,
@@ -139,7 +151,7 @@ export function iconStrip(items: readonly StripPlugin[], max = STRIP_MAX): { sho
 export function sharedWithEveryone(plugins: readonly Plugin[]): StripPlugin[] {
   return distinctPlugins(
     plugins
-      .filter((plugin) => plugin.owner.kind === "workspace")
+      .filter((plugin) => plugin.owner.kind === "workspace" && isConnected(plugin))
       .map((plugin) => ({ provider: plugin.provider, providerName: plugin.providerName, group: plugin.group, accounts: [accountLabel(plugin)] }))
       .sort((a, b) => a.providerName.localeCompare(b.providerName)),
   );

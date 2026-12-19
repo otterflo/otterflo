@@ -16,6 +16,7 @@ import {
   connectedStatus,
   connectWays,
   type ConnectMode,
+  countsAsConnected,
   LOOKUP_COUNT,
   LOOKUPS_CATEGORY,
   lookupsAnsweredBy,
@@ -234,12 +235,15 @@ export class DiscoverService {
         weekCalls: calls?.week ?? 0,
         status: connectedStatus({ needsReconnect: needSignIn > 0, lastCallAt: calls?.last_at ? new Date(calls.last_at) : null, connectedAt: firstAt, tracksCalls: true }),
         answers: [],
-        accountIds: plugins.filter((plugin) => plugin.kind === 'account' && plugin.provider === provider && plugin.owner.kind === 'person').map((plugin) => plugin.id),
+        accountIds: plugins
+          .filter((plugin) => plugin.kind === 'account' && plugin.provider === provider && plugin.owner.kind === 'person' && countsAsConnected(plugin))
+          .map((plugin) => plugin.id),
       });
     }
     const each = new Set(eachProviders);
     for (const plugin of plugins) {
-      if (plugin.owner.kind !== 'workspace' || each.has(plugin.provider)) continue;
+      // A disconnected account isn't connected; one that needs reconnecting shows, as needing attention.
+      if (plugin.owner.kind !== 'workspace' || each.has(plugin.provider) || !countsAsConnected(plugin)) continue;
       const usedBy = plugin.usedBy ?? [];
       const teams = [...new Map(usedBy.map((entry) => [entry.teamId, entry.name])).entries()].map(([teamId, name]) => ({ teamId, name }));
       const calls = plugin.kind === 'account' ? byAccount.get(plugin.id) : undefined;

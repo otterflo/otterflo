@@ -8,6 +8,7 @@ import {
   commonRule,
   connectedStatus,
   connectWays,
+  countsAsConnected,
   lookupsAnsweredBy,
   MARKETPLACE_CATEGORIES,
   marketplaceCategoryOf,
@@ -134,5 +135,17 @@ describe('connectedStatus', () => {
 
   it('leaves GitHub and databases connected: their calls aren’t counted here', () => {
     expect(connectedStatus({ needsReconnect: false, lastCallAt: null, connectedAt: daysAgo(90), tracksCalls: false }, now)).toBe('connected');
+  });
+});
+
+describe('countsAsConnected', () => {
+  it('leaves a disconnected account out, and keeps one that needs reconnecting', () => {
+    expect(countsAsConnected({ status: 'connected' })).toBe(true);
+    expect(countsAsConnected({ status: 'needs_reconnect' })).toBe(true);
+    expect(countsAsConnected({ status: 'disconnected' })).toBe(false);
+  });
+
+  it('keeps GitHub and databases whatever their state', () => {
+    for (const status of ['suspended', 'untested', 'ready', 'warning', 'refused', 'unreachable']) expect(countsAsConnected({ status })).toBe(true);
   });
 });
