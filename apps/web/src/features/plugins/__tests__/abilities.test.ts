@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ToolRules } from "@/features/settings/api";
+import type { ToolRules, ToolRuleValue } from "@/features/settings/api";
 import {
   accountGroups,
   accountRulesPatch,
@@ -15,7 +15,7 @@ import {
 import type { Rule } from "../types";
 import { HELLO_ACCOUNT } from "./fixtures";
 
-const ALL: Rule[] = ["allowed", "ask", "off"];
+const ALL: ToolRuleValue[] = ["allowed", "ask", "off"];
 const item = (id: string, rule: Rule, takes: Rule[] = ALL, defaultRule: Rule = "ask"): GroupItem => ({ id, label: id, rule, default: defaultRule, takes, covers: [] });
 
 describe("a plugin's abilities in groups (contracts/plugins.md, \"A plugin's page\")", () => {

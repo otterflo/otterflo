@@ -3,7 +3,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { ViewIcon } from "@otterflo/ui/lib/icons";
 import { toolRulesQuery, useSetToolRules } from "@/features/settings/api";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { DATABASE_READ_TOOLS, groupOf, toolItems } from "@/features/plugins/abilities";
+import { DATABASE_READ_TOOLS, groupOf, toolItems, toolRuleOf } from "@/features/plugins/abilities";
 import { AbilityColumns, LatelyList, PluginBody, type AbilityColumn } from "@/features/plugins/plugin-page";
 import type { Source } from "./api";
 
@@ -37,7 +37,7 @@ export function DatabaseOverview({ source, manage }: { source: Source; manage: b
         onChange={(changes) => {
           if (!changes.length) return;
           setRules.mutate(
-            changes.map((change) => ({ tool: change.id, rule: change.rule })),
+            changes.map((change) => ({ tool: change.id, rule: toolRuleOf(change.rule) })),
             { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
           );
         }}

@@ -182,14 +182,25 @@ export function rowSubtitle(plugin: Plugin): string {
   return `${lead} · ${usedByLine(plugin.usedBy)}`;
 }
 
-/** "Runs", "Asks first", "Off": a rule's chip. */
+/** "Runs", "Needs approval", "Asks first", "Off": a rule's chip. */
 export function ruleLabel(rule: Rule): string {
-  return rule === "allowed" ? "Runs" : rule === "ask" ? "Asks first" : "Off";
+  return rule === "allowed" ? "Runs" : rule === "needs_approval" ? "Needs approval" : rule === "ask" ? "Asks first" : "Off";
+}
+
+/** A rule's line under it in a rule menu: what it does in each mode. */
+export function ruleHint(rule: Rule): string {
+  return rule === "allowed"
+    ? "Agents use it without asking"
+    : rule === "needs_approval"
+      ? "Asks before each use, except in Auto mode"
+      : rule === "ask"
+        ? "Asks before each use, even in Auto mode"
+        : "Agents can’t use it";
 }
 
 /** "run", "asks", "off" after a subject: "Reads run · sending asks". */
 function ruleVerb(rule: Rule, plural = false): string {
-  return rule === "allowed" ? (plural ? "run" : "runs") : rule === "ask" ? (plural ? "ask" : "asks") : "off";
+  return rule === "allowed" ? (plural ? "run" : "runs") : rule === "needs_approval" ? (plural ? "need approval" : "needs approval") : rule === "ask" ? (plural ? "ask" : "asks") : "off";
 }
 
 /** W120's right column: "Reads run · sending asks", or "Read-only". */

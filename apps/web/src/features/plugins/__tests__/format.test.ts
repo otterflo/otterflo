@@ -19,6 +19,7 @@ import {
   reconnectBlock,
   rowSubtitle,
   rowTitle,
+  ruleHint,
   ruleLabel,
   ruleSummary,
   sendLabel,
@@ -100,6 +101,7 @@ describe("W120's rows", () => {
 
   it("sums the rules up: reads, then the headline change; Read-only when nothing can change", () => {
     expect(ruleSummary(HELLO_MAIL.rules)).toBe("Reads run · sending asks");
+    expect(ruleSummary({ reads: "allowed", changes: { ability: "send", label: "sending", rule: "needs_approval" }, readOnly: false })).toBe("Reads run · sending needs approval");
     expect(ruleSummary(GITHUB.rules)).toBe("Reads run · pushing asks");
     expect(ruleSummary(POSTGRES.rules)).toBe("Read-only");
     expect(ruleSummary({ reads: "ask", changes: { ability: "post", label: "posting", rule: "allowed" }, readOnly: false })).toBe("Reads ask · posting runs");
@@ -230,5 +232,13 @@ describe("W125, a write card", () => {
     ]);
     expect(editedInputs(POST_CARD, { api: "sample-app.create_post", input: { text: "Old" } }, { text: "New" })).toEqual([{ text: "New" }]);
     expect(hasEdits(POST_CARD, { text: "New" })).toBe(true);
+  });
+});
+
+describe("the four rules (contracts/plugins.md, \"Rules\")", () => {
+  it("names each, and says what it does in each mode", () => {
+    expect(["allowed", "needs_approval", "ask", "off"].map((rule) => ruleLabel(rule as never))).toEqual(["Runs", "Needs approval", "Asks first", "Off"]);
+    expect(ruleHint("needs_approval")).toBe("Asks before each use, except in Auto mode");
+    expect(ruleHint("ask")).toBe("Asks before each use, even in Auto mode");
   });
 });

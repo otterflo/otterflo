@@ -18,7 +18,7 @@ import { LedgerService } from '../../spend/services/ledger.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
-import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, type PluginRule, stricter } from '../lib/abilities.js';
+import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, type PluginRule, settleRule, stricter } from '../lib/abilities.js';
 import { accountsNamed, quotedNames } from '../lib/account-names.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
@@ -328,6 +328,8 @@ export class PluginCallsService implements OnModuleInit {
   private async list(caller: PluginCaller, input: { kind?: string; provider?: string }): Promise<unknown> {
     const [{ list, reach }, links] = await Promise.all([this.usable(caller), linksFrom(caller.links)]);
     const plugins: Json[] = [];
+    // Each rule as this caller's mode applies it: Needs approval reads Allowed in Auto, Ask elsewhere.
+    const strict = (await caller.strict?.()) ?? false;
     if (!input.kind || input.kind === 'account') {
       for (const { account } of list) {
         if (input.provider && account.provider !== input.provider) continue;
@@ -342,7 +344,7 @@ export class PluginCallsService implements OnModuleInit {
           kind: 'account',
           id: account.id,
           status: account.status,
-          abilities: abilities.map((ability) => ({ id: ability.id, label: ability.label, rule: ability.rule })),
+          abilities: abilities.map((ability) => ({ id: ability.id, label: ability.label, rule: settleRule(ability.rule, strict) })),
           use: 'run_plugin_api',
           ...(links ? { url: links.pluginAccount(account) } : {}),
         });
@@ -550,8 +552,10 @@ export class PluginCallsService implements OnModuleInit {
     const abilityLabel = labelOf(account.provider, ability);
     // A run that plans first reads, but writes nothing until its plan is approved (contracts/agent-runs.md, "Plan first").
     if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.name));
-    const accountRule = this.accounts.ruleOf(account, ability, (await caller.strict?.()) ?? false);
-    const toolRule = await caller.toolRule();
+    const strict = (await caller.strict?.()) ?? false;
+    // Needs approval runs in Auto and asks in the other modes (contracts/plugins.md, "Rules").
+    const accountRule = settleRule(this.accounts.ruleOf(account, ability, strict), strict);
+    const toolRule = settleRule(await caller.toolRule(), strict);
     const ruled = stricter(accountRule, toolRule);
     // Ask: a write that would run asks first (contracts/agent-runs.md, "Ask").
     const rule = ruled === 'allowed' && writes && (await caller.askChanges?.()) ? 'ask' : ruled;

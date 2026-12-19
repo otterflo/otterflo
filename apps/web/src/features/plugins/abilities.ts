@@ -4,7 +4,7 @@
  * GitHub's and a database's are the workspace's tool rules. Plain functions, tested on their own.
  */
 import { workspaceRule } from "@/features/settings/agent-rules";
-import type { ToolInfo, ToolRules } from "@/features/settings/api";
+import type { ToolInfo, ToolRules, ToolRuleValue } from "@/features/settings/api";
 import type { Account, Rule } from "./types";
 
 export type GroupKind = "reads" | "changes" | "triggers";
@@ -32,8 +32,11 @@ export interface AbilityGroup {
   exceptions: GroupItem[];
 }
 
-const STRICT: Record<Rule, number> = { allowed: 0, ask: 1, off: 2 };
-const RULES: readonly Rule[] = ["allowed", "ask", "off"];
+const STRICT: Record<Rule, number> = { allowed: 0, needs_approval: 1, ask: 2, off: 3 };
+/** Every rule, least strict first: the order menus list them in. */
+export const RULES: readonly Rule[] = ["allowed", "needs_approval", "ask", "off"];
+/** GitHub's and databases' tool rules: no Needs approval there (the run's mode already decides). */
+const TOOL_RULES: readonly Rule[] = ["allowed", "ask", "off"];
 
 /** The rule most items have; a tie goes to the stricter rule. Null without items. */
 export function groupRule(items: readonly Pick<GroupItem, "rule">[]): Rule | null {
@@ -123,8 +126,13 @@ export function toolItems(names: readonly string[], rules: Pick<ToolRules, "tool
     const tool = rules.tools.find((candidate) => candidate.tool === name);
     if (!tool) return [];
     const { rule } = workspaceRule(tool, rules.workspace, rules.tools);
-    return [{ id: tool.tool, label: tool.title, rule, default: defaultOf(tool), takes: tool.takes?.length ? tool.takes : RULES, covers: [] }];
+    return [{ id: tool.tool, label: tool.title, rule, default: defaultOf(tool), takes: tool.takes?.length ? tool.takes : TOOL_RULES, covers: [] }];
   });
+}
+
+/** A tool rule change from a menu that offers the tool rules only: Needs approval never comes back from one. */
+export function toolRuleOf(rule: Rule): ToolRuleValue {
+  return rule === "needs_approval" ? "ask" : rule;
 }
 
 function defaultOf(tool: ToolInfo): Rule {

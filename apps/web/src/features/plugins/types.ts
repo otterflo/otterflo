@@ -6,8 +6,12 @@ export type PluginKind = "account" | "github" | "database";
 /** W120's sections, in the order the page shows them ("Groups"). */
 export type PluginGroup = "email" | "dev_and_chat" | "social" | "ads" | "analytics" | "commerce" | "files_and_data" | "more";
 
-/** What agents may do with an ability: "Runs", "Asks first", "Off". */
-export type Rule = "allowed" | "ask" | "off";
+/**
+ * What agents may do with an ability: "Runs", "Needs approval" (runs in Auto, asks in the other
+ * modes), "Asks first" (in every mode, Auto too), "Off" (contracts/plugins.md, "Rules"). GitHub's
+ * and databases' tool rules never take Needs approval.
+ */
+export type Rule = "allowed" | "needs_approval" | "ask" | "off";
 
 export type PluginOwner = { kind: "workspace" } | { kind: "person"; userId: string; name: string };
 

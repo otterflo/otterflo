@@ -223,6 +223,7 @@ export function connectedMatches(row: ConnectedRow, query: string): boolean {
 
 export function ruleChip(rule: Rule): { label: string; tone: "success" | "warning" | "muted" } {
   if (rule === "allowed") return { label: "Allowed", tone: "success" };
+  if (rule === "needs_approval") return { label: "Needs approval", tone: "warning" };
   if (rule === "ask") return { label: "Ask first", tone: "warning" };
   return { label: "Off", tone: "muted" };
 }
@@ -230,7 +231,14 @@ export function ruleChip(rule: Rule): { label: string; tone: "success" | "warnin
 /** "184 tools · run on their own by default", "171 tools · ask a person first by default". */
 export function groupLine(total: number, rule: Rule): string {
   const tools = `${total.toLocaleString("en-US")} ${total === 1 ? "tool" : "tools"}`;
-  const how = rule === "allowed" ? "run on their own by default" : rule === "ask" ? "ask a person first by default" : "off by default";
+  const how =
+    rule === "allowed"
+      ? "run on their own by default"
+      : rule === "needs_approval"
+        ? "need approval outside Auto by default"
+        : rule === "ask"
+          ? "ask a person first by default"
+          : "off by default";
   return `${tools} · ${how}`;
 }
 
@@ -262,7 +270,7 @@ export function requestLine(request: Pick<PluginRequest, "requestedBy" | "provid
 export function ruleChips(apis: { reads: { total: number; rule: Rule }; changes: { total: number; rule: Rule; items: ReadonlyArray<{ title: string; rule: Rule }> } } | undefined): Array<{ label: string; tone: "success" | "warning" | "muted" }> {
   if (!apis) return [];
   const chips: Array<{ label: string; tone: "success" | "warning" | "muted" }> = [];
-  const words: Record<Rule, string> = { allowed: "allowed", ask: "ask first", off: "off" };
+  const words: Record<Rule, string> = { allowed: "allowed", needs_approval: "need approval", ask: "ask first", off: "off" };
   if (apis.reads.total) chips.push({ label: `Reads ${words[apis.reads.rule]}`, tone: ruleChip(apis.reads.rule).tone });
   if (apis.changes.total) chips.push({ label: `Changes ${words[apis.changes.rule]}`, tone: ruleChip(apis.changes.rule).tone });
   if (apis.changes.rule !== "off") {

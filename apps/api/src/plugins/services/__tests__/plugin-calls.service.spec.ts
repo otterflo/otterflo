@@ -124,3 +124,26 @@ describe('agents find an account by its name (contracts/plugins.md, "Agent tools
     await expect(tools.run({ api: 'linkedin.posts.create', input: { text: 'Hi' } })).rejects.toThrow('Use plugin with one of: "Acme LinkedIn", "Sam\'s LinkedIn", "Acme careers".');
   });
 });
+
+describe('Needs approval as the caller’s mode applies it (contracts/plugins.md, "Rules")', () => {
+  const withSend = () => {
+    const svc = service();
+    Object.assign((svc as unknown as { accounts: object }).accounts, { abilities: () => [{ id: 'send', label: 'Send email and replies', rule: 'needs_approval' }] });
+    return svc;
+  };
+  const sendRule = async (strict: boolean | undefined) => {
+    const listed = (await withSend()
+      .toolsetFor({ ...caller(), ...(strict === undefined ? {} : { strict: async () => strict }) })
+      .list({ kind: 'account' })) as { plugins: Array<{ abilities: Array<{ id: string; rule: string }> }> };
+    return listed.plugins[0]!.abilities.find((ability) => ability.id === 'send')!.rule;
+  };
+
+  it('list_plugins says Allowed in Auto, and for a key with no mode', async () => {
+    expect(await sendRule(false)).toBe('allowed');
+    expect(await sendRule(undefined)).toBe('allowed');
+  });
+
+  it('list_plugins says Ask in the modes where changes ask', async () => {
+    expect(await sendRule(true)).toBe('ask');
+  });
+});

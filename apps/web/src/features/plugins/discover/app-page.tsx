@@ -5,17 +5,22 @@ import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { HugeiconsIcon, LockIcon, PencilEdit02Icon, UserMultipleIcon, ViewIcon } from "@otterflo/ui/lib/icons";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { ArrowDown01Icon, ArrowRight01Icon, HugeiconsIcon, LockIcon, PencilEdit02Icon, UserMultipleIcon, ViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { isApiError } from "@/lib/http/errors";
-import { appPageQuery, useDeclineRequest } from "../api";
+import { accountQuery, appPageQuery, pluginsQuery, useDeclineRequest, useUpdateAccount } from "../api";
+import { accountRulesPatch } from "../abilities";
+import { RuleMenu } from "../plugin-page";
+import { RuleChip } from "../rules";
 import { useConnecting } from "../connecting";
-import { connectAction, type Role } from "../format";
+import { connectAction, ruleLabel, type Role } from "../format";
 import { entryOffer } from "../home";
 import { ProviderTile } from "../provider-tile";
-import type { AppApiGroup, AppPage as AppPageData, PluginRequest } from "../types";
+import type { Account, AppApiGroup, AppPage as AppPageData, Plugin, PluginRequest, Rule } from "../types";
+import { ruleHeading, rulesAccounts, toolRule } from "./app-rules";
 import { NativeChip, StatusDot } from "./app-card";
 import { KindBadge } from "../kind-badge";
 import { DiscoverBody, PluginsCrumbs } from "./page-bits";
@@ -50,6 +55,19 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
   const decline = useDeclineRequest(workspace.id);
   const [asking, setAsking] = useState(false);
   const opened = useRef(false);
+  // The accounts whose rules the page can show, and the one it shows (the workspace's first).
+  const plugins = useQuery(pluginsQuery(workspace.id));
+  const accounts = rulesAccounts(plugins.data ?? [], provider, me.user.id);
+  const [picked, setPicked] = useState<string | null>(null);
+  const shown = accounts.find((plugin) => plugin.id === picked) ?? accounts[0] ?? null;
+  const account = useQuery({ ...accountQuery(shown?.id ?? ""), enabled: !!shown });
+  const ruled = account.data && account.data.id === shown?.id ? account.data : null;
+  const update = useUpdateAccount(workspace.id);
+  const pick = (target: Account, abilityId: string, rule: Rule) =>
+    update.mutate(
+      { accountId: target.id, patch: { rules: accountRulesPatch([{ id: abilityId, rule }], target) } },
+      { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
+    );
   const data = page.data;
   const request = data ? pageRequest(data.requests, search.request) : null;
 
@@ -131,9 +149,16 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
             ) : null}
             <div className="flex min-w-0 flex-col items-start gap-8 @4xl:flex-row">
               <section aria-label="What agents can do" className="flex w-full min-w-0 flex-1 flex-col gap-5">
-                <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">What agents can do</h2>
-                <ApiGroupCard provider={provider} title="Reads" icon="reads" group={data.apis.reads} />
-                <ApiGroupCard provider={provider} title="Changes" icon="changes" group={data.apis.changes} />
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">What agents can do</h2>
+                  <span className="flex-1" />
+                  {shown ? <RulesFor accounts={accounts} shown={shown} onPick={setPicked} /> : null}
+                </div>
+                {!shown && data.entry.kind === "account" ? (
+                  <p className="-mt-3 text-[12px] leading-4 text-muted-foreground">The rules every new {data.entry.name} account starts with. Connect one to change them.</p>
+                ) : null}
+                <ApiGroupCard provider={provider} title="Reads" icon="reads" group={data.apis.reads} account={ruled} busy={update.isPending} onPick={pick} />
+                <ApiGroupCard provider={provider} title="Changes" icon="changes" group={data.apis.changes} account={ruled} busy={update.isPending} onPick={pick} />
               </section>
               <SideColumn data={data} />
             </div>
@@ -195,8 +220,67 @@ function HeaderAction({ data, role, onConnect, onAsk }: { data: AppPageData; rol
   return <span className="shrink-0 text-xs text-muted-foreground">{offer.why}</span>;
 }
 
-/** A group of what agents can do: its rule by default, three rows, See all. */
-function ApiGroupCard({ provider, title, icon, group }: { provider: string; title: string; icon: "reads" | "changes"; group: AppApiGroup }) {
+/** "Rules for Acme HubSpot ▾" (a menu with more than one account), then "Open account ›". */
+function RulesFor({ accounts, shown, onPick }: { accounts: readonly Plugin[]; shown: Plugin; onPick: (id: string) => void }) {
+  return (
+    <span className="flex min-w-0 items-center gap-3 text-xs">
+      <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+        Rules for
+        {accounts.length > 1 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger aria-label={`Rules for ${shown.name}`} className="flex min-w-0 items-center gap-1 rounded-sm font-medium text-foreground outline-none hover:text-foreground focus-visible:bg-accent">
+              <span className="truncate">{shown.name}</span>
+              <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2.2} aria-hidden className="size-3 shrink-0" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Each account has its own rules</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={shown.id} onValueChange={(value) => onPick(value as string)}>
+                  {accounts.map((plugin) => (
+                    <DropdownMenuRadioItem key={plugin.id} value={plugin.id}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{plugin.name}</span>
+                        <span className="truncate text-xs text-muted-foreground">{plugin.owner.kind === "workspace" ? `Shared · ${plugin.handle ?? ""}` : `Yours · ${plugin.handle ?? ""}`}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <span className="truncate font-medium text-foreground">{shown.name}</span>
+        )}
+      </span>
+      <Link {...at.pluginAccount(shown)} className="flex shrink-0 items-center gap-0.5 rounded-sm font-medium text-primary outline-none hover:text-primary-hover focus-visible:bg-accent">
+        Open account
+        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
+      </Link>
+    </span>
+  );
+}
+
+/**
+ * A group of what agents can do: three rows, See all. With an account shown, each row is the
+ * account's rule, a menu for who manages it; without one, the rule every new account starts with.
+ */
+function ApiGroupCard({
+  provider,
+  title,
+  icon,
+  group,
+  account,
+  busy,
+  onPick,
+}: {
+  provider: string;
+  title: string;
+  icon: "reads" | "changes";
+  group: AppApiGroup;
+  account: Account | null;
+  busy: boolean;
+  onPick: (account: Account, ability: string, rule: Rule) => void;
+}) {
   const { workspace } = useActiveWorkspace();
   const [all, setAll] = useState(false);
   const full = useQuery({ ...appPageQuery(workspace.id, provider, true), enabled: all && group.total > group.items.length });
@@ -207,24 +291,45 @@ function ApiGroupCard({ provider, title, icon, group }: { provider: string; titl
       <div className="flex items-center gap-2">
         <HugeiconsIcon icon={icon === "reads" ? ViewIcon : PencilEdit02Icon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-foreground" />
         <h3 className="text-xs font-semibold text-foreground">{title}</h3>
-        <span className="text-[12px] leading-4 text-muted-foreground">{groupLine(group.total, group.rule)}</span>
+        <span className="text-[12px] leading-4 text-muted-foreground">
+          {account ? `${group.total.toLocaleString("en-US")} ${group.total === 1 ? "tool" : "tools"} · ${account.name}’s rules` : groupLine(group.total, group.rule)}
+        </span>
       </div>
       <ul className="flex flex-col overflow-hidden rounded-[10px] border border-border bg-background">
         {items.map((item) => {
           const chip = ruleChip(item.rule);
+          const own = account ? toolRule(account, item.api) : null;
           return (
-            <li key={item.api} className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-3.5 last:border-b-0">
+            <li key={item.api} className="group/row flex h-11 shrink-0 items-center gap-3 border-b border-border px-3.5 last:border-b-0">
               <span title={item.api} className="min-w-0 flex-1 truncate text-xs text-foreground">
                 {item.title}
               </span>
-              <span
-                className={cn(
-                  "shrink-0 rounded-[6px] px-2 text-[12px] leading-5 font-medium",
-                  chip.tone === "success" ? "bg-success/10 text-success" : chip.tone === "warning" ? "bg-warning/10 text-warning" : "bg-subtle text-muted-foreground",
-                )}
-              >
-                {chip.label}
-              </span>
+              {account && own ? (
+                account.canManage ? (
+                  <RuleMenu
+                    rule={own.rule}
+                    takes={own.ability.takes}
+                    label={`${item.title}: ${ruleLabel(own.rule)}`}
+                    heading={ruleHeading(own)}
+                    disabled={busy}
+                    compact
+                    onPick={(rule) => {
+                      if (rule !== own.rule) onPick(account, own.ability.id, rule);
+                    }}
+                  />
+                ) : (
+                  <RuleChip rule={own.rule} className="h-5.5 px-1.5" />
+                )
+              ) : (
+                <span
+                  className={cn(
+                    "shrink-0 rounded-[6px] px-2 text-[12px] leading-5 font-medium",
+                    chip.tone === "success" ? "bg-success/10 text-success" : chip.tone === "warning" ? "bg-warning/10 text-warning" : "bg-subtle text-muted-foreground",
+                  )}
+                >
+                  {chip.label}
+                </span>
+              )}
             </li>
           );
         })}

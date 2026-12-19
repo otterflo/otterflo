@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { abilitiesOf, abilitiesWithApis, abilityLabel, abilityOf, abilityTakes, defaultAbilityRule, groupOf, stricter } from '../abilities.js';
+import { abilitiesOf, abilitiesWithApis, abilityLabel, abilityOf, abilityTakes, defaultAbilityRule, groupOf, settleRule, stricter } from '../abilities.js';
 
 describe('abilities (contracts/plugins.md, "Rules")', () => {
   it('reads, drafts and organizing run when nothing is set, and other changes ask; ads spend only asks or is off', () => {
@@ -9,13 +9,25 @@ describe('abilities (contracts/plugins.md, "Rules")', () => {
     expect(defaultAbilityRule('read', true)).toBe('allowed');
     for (const ability of ['draft', 'organize', 'send'] as const) expect(defaultAbilityRule(ability, true), ability).toBe('ask');
     expect(abilityTakes('spend')).toEqual(['ask', 'off']);
-    expect(abilityTakes('send')).toEqual(['allowed', 'ask', 'off']);
+    expect(abilityTakes('send')).toEqual(['allowed', 'needs_approval', 'ask', 'off']);
+  });
+
+  it('settles Needs approval by mode: it runs in Auto and asks in the modes where changes ask', () => {
+    expect(settleRule('needs_approval', false)).toBe('allowed');
+    expect(settleRule('needs_approval', true)).toBe('ask');
+    for (const strict of [false, true]) {
+      expect(settleRule('allowed', strict)).toBe('allowed');
+      expect(settleRule('ask', strict)).toBe('ask');
+      expect(settleRule('off', strict)).toBe('off');
+    }
   });
 
   it('takes the stricter of two rules', () => {
     expect(stricter('allowed', 'ask')).toBe('ask');
     expect(stricter('off', 'ask')).toBe('off');
     expect(stricter('allowed', 'allowed')).toBe('allowed');
+    expect(stricter('needs_approval', 'allowed')).toBe('needs_approval');
+    expect(stricter('needs_approval', 'ask')).toBe('ask');
   });
 
   it("labels each provider's abilities as the boards do, with its headline change", () => {

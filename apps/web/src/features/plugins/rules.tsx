@@ -15,6 +15,7 @@ import {
   Settings02Icon,
   Shield01Icon,
   UnavailableIcon,
+  UserCheck01Icon,
   ViewIcon,
   Wallet01Icon,
   type IconSvgElement,
@@ -22,12 +23,13 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { useUpdateAccount } from "./api";
-import { ruleLabel } from "./format";
+import { RULES } from "./abilities";
+import { ruleHint, ruleLabel } from "./format";
 import type { Ability, Account, Rule } from "./types";
 
 /*
  * "What agents may do" (W121c, W122): one 48 row per ability, its icon on a gray tile, and its
- * rule as a chip that opens a menu: Runs (green), Asks first (agent blue), Off (gray). Who
+ * rule as a chip that opens a menu: Runs (green), Needs approval and Asks first (agent blue), Off (gray). Who
  * rules the account changes it here; everyone else sees the chips without the menu.
  */
 
@@ -46,6 +48,7 @@ export const ABILITY_ICONS: Record<string, IconSvgElement> = {
 
 const RULE_STYLE: Record<Rule, { chip: string; icon: IconSvgElement; iconClass: string }> = {
   allowed: { chip: "bg-success/8 text-success", icon: PlayIcon, iconClass: "fill-current" },
+  needs_approval: { chip: "bg-agent-tint text-agent-foreground", icon: UserCheck01Icon, iconClass: "" },
   ask: { chip: "bg-agent-tint text-agent-foreground", icon: Shield01Icon, iconClass: "" },
   off: { chip: "bg-muted text-muted-foreground", icon: UnavailableIcon, iconClass: "" },
 };
@@ -72,19 +75,33 @@ function RuleMenu({ ability, onChange, disabled }: { ability: Ability; onChange:
       >
         <RuleChip rule={ability.rule} menu />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
+      <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuRadioGroup value={ability.rule} onValueChange={(value) => onChange(value as Rule)}>
-          {(["allowed", "ask", "off"] as const)
-            .filter((rule) => ability.takes.includes(rule))
-            .map((rule) => (
-              <DropdownMenuRadioItem key={rule} value={rule}>
-                {ruleLabel(rule)}
-                {rule === ability.default ? <span className="ml-auto text-xs text-muted-foreground">Default</span> : null}
-              </DropdownMenuRadioItem>
-            ))}
+          {RULES.filter((rule) => ability.takes.includes(rule)).map((rule) => (
+            <DropdownMenuRadioItem key={rule} value={rule}>
+              <RuleOption rule={rule} isDefault={rule === ability.default} />
+            </DropdownMenuRadioItem>
+          ))}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** A rule in a rule menu: its icon, its name ("Default" beside the default) and what it does, in a line under it. */
+export function RuleOption({ rule, isDefault = false }: { rule: Rule; isDefault?: boolean }) {
+  const style = RULE_STYLE[rule];
+  return (
+    <span className="flex min-w-0 flex-1 items-start gap-2">
+      <HugeiconsIcon icon={style.icon} strokeWidth={2} aria-hidden className={cn("mt-0.5 size-3.5 shrink-0", style.iconClass)} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex items-center gap-2">
+          {ruleLabel(rule)}
+          {isDefault ? <span className="ml-auto text-xs text-muted-foreground">Default</span> : null}
+        </span>
+        <span className="text-xs text-muted-foreground">{ruleHint(rule)}</span>
+      </span>
+    </span>
   );
 }
 

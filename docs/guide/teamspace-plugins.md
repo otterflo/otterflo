@@ -4,6 +4,19 @@ Open **Plugins** to see every app you can add and the ones your team connected. 
 
 Open an app to see what agents can do with it and to connect it. If you see **Ask an admin**, an owner or admin needs to help. **+ Add a custom plugin**, at the top of the side panel and the page, lists what you may connect. The **Agent rules** link opens the workspace settings.
 
+## What agents may do with an account
+
+Each connected account has its own rules, one for each kind of thing it can do: reading, sending, deleting and so on. Tools of the same kind share a rule. An owner or admin, or you for your own account, can change them on the account's page, or on the app's page under **What agents can do**: click a tool's rule. With more than one account, **Rules for** picks which one; **Open account** goes to its page.
+
+| Rule | What happens |
+|---|---|
+| **Runs** | Agents use it without asking. |
+| **Needs approval** | Agents ask before each use, except in Auto mode. |
+| **Asks first** | Agents ask before each use, even in Auto mode. |
+| **Off** | Agents can't use it. |
+
+Changing budgets and spend never runs on its own: it asks first or is off. Without an account connected, the app's page shows the rules a new account starts with.
+
 The side panel lists each team folder with its plugins' icons; click one to open the team folder's plugins. **Shared with everyone**, under Workspace, is what is connected for the whole workspace.
 
 ## Databases

@@ -470,6 +470,11 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { change: 'allowed' } }).expect(200);
       const sent = (await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page })).body!;
       expect(sent).toMatchObject({ status: 'done', results: [{ output: { found: true } }] });
+      // Needs approval runs in Auto, the key's mode here, and asks in the others (contracts/plugins.md, "Rules").
+      const approval = (await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { change: 'needs_approval' } }).expect(200)).body;
+      expect(approval.abilities.find((ability: Json) => ability.id === 'change')).toMatchObject({ rule: 'needs_approval', takes: ['allowed', 'needs_approval', 'ask', 'off'] });
+      const inAuto = (await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page })).body!;
+      expect(inAuto).toMatchObject({ status: 'done', results: [{ output: { found: true } }] });
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { change: 'off' } }).expect(200);
       const off = await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page });
       expect(off.result.content[0]!.text).toBe("Create and edit pages is turned off for Sam's Notion. Carry on without it.");

@@ -41,11 +41,11 @@ import { routinesApi, useStoreRoutine } from "@/features/routines/api";
 import { PageHeader, TaskTeamSquare, useTaskTeams } from "@/features/tasks/task-bits";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { groupRuleChanges, groupTakes, type AbilityGroup, type GroupItem, type GroupKind } from "./abilities";
+import { groupRuleChanges, groupTakes, RULES, type AbilityGroup, type GroupItem, type GroupKind } from "./abilities";
 import { ruleLabel } from "./format";
 import { barHeights, latelyOutcome, latelyPlace, type LatelyTone } from "./lately";
 import { pluginActivityQuery } from "./api";
-import { ABILITY_ICONS, RuleChip } from "./rules";
+import { ABILITY_ICONS, RuleChip, RuleOption } from "./rules";
 import { starterRoutine, type Starter, type StarterIcon } from "./starters";
 import type { LatelyItem, PluginLately, Rule } from "./types";
 
@@ -282,7 +282,7 @@ function AbilityColumnCard({ column, canManage, busy, onChange }: { column: Abil
  * A rule as a chip that opens a menu of the rules it takes. `hidden`: an item that follows its
  * group's rule, whose menu shows on hover or focus, so each item can become an exception.
  */
-function RuleMenu({
+export function RuleMenu({
   rule,
   takes,
   label,
@@ -313,17 +313,15 @@ function RuleMenu({
       >
         <RuleChip rule={rule} menu className={compact || hidden ? "h-5.5 px-1.5" : undefined} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="truncate">{heading}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={rule} onValueChange={(value) => onPick(value as Rule)}>
-            {(["allowed", "ask", "off"] as const)
-              .filter((candidate) => takes.includes(candidate))
-              .map((candidate) => (
-                <DropdownMenuRadioItem key={candidate} value={candidate}>
-                  {ruleLabel(candidate)}
-                </DropdownMenuRadioItem>
-              ))}
+            {RULES.filter((candidate) => takes.includes(candidate)).map((candidate) => (
+              <DropdownMenuRadioItem key={candidate} value={candidate}>
+                <RuleOption rule={candidate} />
+              </DropdownMenuRadioItem>
+            ))}
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
       </DropdownMenuContent>

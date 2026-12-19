@@ -17,7 +17,8 @@ export const MAX_DATABASES = 10;
 export const MAX_PLUGINS = 10;
 export const MAX_SECRETS = 20;
 
-export type AbilityRule = 'allowed' | 'ask' | 'off';
+/** An account's rule for an ability; Needs approval runs in Auto and asks in the other modes (contracts/plugins.md, "Rules"). */
+export type AbilityRule = 'allowed' | 'needs_approval' | 'ask' | 'off';
 
 /** Who the files are for: the person, or one of their runs, which may reach less. */
 export type AccessReach = { kind: 'person' } | { kind: 'task'; team: string; folder: string } | { kind: 'chat'; shared: boolean };
@@ -72,7 +73,7 @@ export const MODE_MEANING: Record<RunMode, string> = {
   full_access: 'everything that is not off runs',
 };
 
-const RULE_NAMES: Record<AbilityRule, string> = { allowed: 'Allowed', ask: 'Asks first', off: 'Off' };
+const RULE_NAMES: Record<AbilityRule, string> = { allowed: 'Allowed', needs_approval: 'Needs approval (runs in Auto, asks first in other modes)', ask: 'Asks first', off: 'Off' };
 
 interface RulePhrase {
   label: string;
@@ -163,7 +164,7 @@ function pluginsLine(facts: AccessFacts): string | null {
   const accounts = facts.plugins.map((plugin) => {
     const whose = plugin.whose === 'workspace' ? "the workspace's" : 'yours';
     // A call's rule is the stricter of the ability's and run_plugin_api's (contracts/plugins.md, "Rules").
-    const abilities = plugin.abilities.map(({ id, rule }) => `${id} ${RULE_NAMES[callsAsk && rule === 'allowed' ? 'ask' : rule]}`).join(', ');
+    const abilities = plugin.abilities.map(({ id, rule }) => `${id} ${RULE_NAMES[callsAsk && (rule === 'allowed' || rule === 'needs_approval') ? 'ask' : rule]}`).join(', ');
     // Its name first: what run_plugin_api's plugin takes.
     return `${plugin.name} (${plugin.providerName} · ${plugin.handle}, ${whose}): ${abilities}`;
   });
