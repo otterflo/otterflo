@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, LockIcon, PencilEdit02Icon, UserMultipleIcon, ViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -223,33 +224,22 @@ function HeaderAction({ data, role, onConnect, onAsk }: { data: AppPageData; rol
 }
 
 /**
- * The app's connected accounts as tabs, when there is more than one: each has its own rules,
- * Lately and who can use it, below. A tab's text keeps its weight when picked.
+ * The app's connected accounts as line tabs (the kit's), when there is more than one: each with
+ * its app's icon and name, a dot when it needs reconnecting. Its handle and the rest are below.
  */
 function AccountTabs({ accounts, shown, onPick }: { accounts: readonly Plugin[]; shown: Plugin; onPick: (id: string) => void }) {
   return (
-    <div role="tablist" aria-label="Accounts" className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {accounts.map((plugin) => {
-        const selected = plugin.id === shown.id;
-        return (
-          <button
-            key={plugin.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            onClick={() => onPick(plugin.id)}
-            className={cn(
-              "flex h-8 min-w-0 max-w-96 items-center gap-2 rounded-md border px-3 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-border-focus",
-              selected ? "border-border bg-accent text-foreground" : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-            )}
-          >
+    <Tabs value={shown.id} onValueChange={(value) => onPick(value as string)}>
+      <TabsList variant="line" aria-label="Accounts" className="h-10 gap-6 overflow-x-auto group-data-horizontal/tabs:h-10">
+        {accounts.map((plugin) => (
+          <TabsTrigger key={plugin.id} value={plugin.id} title={plugin.handle ? `${plugin.name} · ${plugin.handle}` : plugin.name} className="max-w-72 gap-2">
+            <ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} size={16} />
+            <span className="truncate">{plugin.name}</span>
             {plugin.status === "needs_reconnect" ? <span aria-label="Needs reconnecting" className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
-            <span className="truncate font-medium">{plugin.name}</span>
-            <span className="truncate text-muted-foreground">{plugin.owner.kind === "workspace" ? (plugin.handle ?? "") : "yours"}</span>
-          </button>
-        );
-      })}
-    </div>
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 

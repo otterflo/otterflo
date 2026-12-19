@@ -209,9 +209,10 @@ describe("an app's page with its accounts (one page since 2026-12-19)", () => {
     role = "owner";
     search = {};
     const html = render(createElement(AppPage), seed);
-    expect(html).toContain('role="tablist" aria-label="Accounts"');
-    expect(html.match(/role="tab"/g)).toHaveLength(2);
-    expect(html).toMatch(/aria-selected="true"[^>]*>(?:(?!<\/button>).)*Acme HubSpot/);
+    expect(html).toMatch(/role="tablist"[^>]*aria-label="Accounts"|aria-label="Accounts"[^>]*role="tablist"/);
+    const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*>(?:(?!<\/button>).)*<\/button>/g)].map((match) => match[0]);
+    expect(tabs).toHaveLength(2);
+    expect(tabs.find((tab) => tab.includes('aria-selected="true"'))).toContain("Acme HubSpot");
     expect(html).toMatch(/>\s*Acme HubSpot\s*<\/h2>/);
     expect(html).toContain("Use in a chat");
     expect(html).toContain("What agents can do");
