@@ -56,18 +56,21 @@ describe("Otterflo Cloud's lookup service, on the fake cloud", () => {
     return { fake, lookups, instance, backend: cloudLookupBackend(client) };
   }
 
-  it('says the first wave is available at its prices, the rest not offered', async () => {
+  it('says every lookup with a catalog price is available at it, the rest not offered', async () => {
     const { backend } = linked();
     const read = readAvailability(await backend.availability({ workspaceId: null }));
     expect([...read.lookups.values()].filter((state) => state.available)).toHaveLength(FAKE_AVAILABLE.length + 2);
     expect(read.lookups.get('company_lookup')).toEqual({ available: true, reason: null, price: lookupById('company_lookup')!.price });
-    expect(read.lookups.get('flight_search')).toEqual({ available: false, reason: 'not_offered', price: null });
-    expect(FAKE_AVAILABLE).toEqual(['site_crawl', 'web_answer', 'company_lookup', 'person_lookup', 'people_search', 'company_search', 'news_search', 'company_news']);
+    expect(read.lookups.get('flight_search')).toEqual({ available: true, reason: null, price: lookupById('flight_search')!.price });
+    expect(read.lookups.get('laws_and_regulations')).toEqual({ available: false, reason: 'not_offered', price: null });
+    expect(FAKE_AVAILABLE).toHaveLength(47);
+    expect(FAKE_AVAILABLE).not.toContain('laws_and_regulations');
   });
 
   it("takes the seed's available, paused lookups and answers", async () => {
-    const { backend } = linked({ seed: { available: ['flight_search'], off: ['news_search'], answers: { flight_search: { flights: [{ price: 210, airlines: ['Acme Air'] }] } } } });
+    const { backend } = linked({ seed: { available: ['laws_and_regulations'], off: ['news_search'], answers: { flight_search: { flights: [{ price: 210, airlines: ['Acme Air'] }] } } } });
     const read = readAvailability(await backend.availability({ workspaceId: WORKSPACE }));
+    expect(read.lookups.get('laws_and_regulations')?.available).toBe(true);
     expect(read.lookups.get('flight_search')?.available).toBe(true);
     expect(read.lookups.get('news_search')).toMatchObject({ available: false, reason: 'paused' });
     const answer = await backend.call('flight_search', { input: { from: 'AUS', to: 'SFO', departDate: '2027-01-10' }, maxCostMicros: 1000 }, { workspaceId: WORKSPACE }, 30_000);
@@ -90,7 +93,7 @@ describe("Otterflo Cloud's lookup service, on the fake cloud", () => {
     // A hold under the service's worst case is a price change too.
     await expect(call('company_lookup', { company: 'acme.example' }, 1)).rejects.toMatchObject({ status: 409, code: 'price_changed' });
     await expect(call('company_lookup', { company: 'acme.example', extra: true })).rejects.toMatchObject({ status: 400, code: 'invalid' });
-    await expect(call('flight_search', { from: 'AUS', to: 'SFO', departDate: '2027-01-10' })).rejects.toMatchObject({ status: 503, details: { reason: 'not_offered' } });
+    await expect(call('laws_and_regulations', { query: 'data retention' })).rejects.toMatchObject({ status: 503, details: { reason: 'not_offered' } });
     await expect(call('web_search', { query: 'x' })).rejects.toMatchObject({ status: 404, details: { reason: 'no_such_lookup' } });
     expect(lookups.calls.map((one) => [one.lookup, one.status])).toContainEqual(['company_lookup', 409]);
   });

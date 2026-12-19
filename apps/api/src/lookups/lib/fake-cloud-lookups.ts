@@ -9,7 +9,7 @@ import { checkLookupInput } from './lookup-tools.js';
 
 /** `OTTERFLO_CLOUD_FAKE_SEED`'s `cloud.lookups`: which lookups are available or paused, and a lookup's own answer. */
 export interface FakeCloudLookupsSeed {
-  /** Lookup ids available, over the default (the first wave's). */
+  /** Lookup ids available, over the default (every one with a catalog price). */
   available?: string[];
   /** Lookup ids an operator paused. */
   off?: string[];
@@ -17,7 +17,7 @@ export interface FakeCloudLookupsSeed {
   answers?: Record<string, Record<string, unknown>>;
 }
 
-/** The lookups the fake answers with no seed: the ones with a list price in the catalog (the first wave). */
+/** The lookups the fake answers with no seed: the ones with a list price in the catalog. */
 export const FAKE_AVAILABLE: readonly string[] = LOOKUPS.filter((entry) => !entry.webTool && entry.price).map((entry) => entry.id);
 /** The price of a lookup the seed makes available that has none in the catalog. */
 const SEEDED_PRICE: LookupPrice = { unit: 'call', micros: 1_000, fromMicros: 1_000, missesCharged: false };
