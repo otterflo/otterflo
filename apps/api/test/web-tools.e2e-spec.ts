@@ -50,7 +50,8 @@ describe('the web tools on the MCP server (e2e)', () => {
     clients.push(client);
     return client;
   };
-  const listed = async () => (await (await connect()).listTools()).tools.map((tool) => tool.name).filter((name) => name.startsWith('web_'));
+  // Only the web tools: web_answer, a built-in lookup (contracts/lookups.md), starts with web_ too.
+  const listed = async () => (await (await connect()).listTools()).tools.map((tool) => tool.name).filter((name) => name === 'web_search' || name === 'web_fetch');
   const call = async (name: string, args: Json) => (await (await connect()).callTool({ name, arguments: args })) as ToolResult;
   /** What this month's spend totals hold for the workspace, in cents: spent and held. */
   const totals = async () => {

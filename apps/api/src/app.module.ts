@@ -33,6 +33,7 @@ import { PullRequestsModule } from './pull-requests/pull-requests.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
+import { LookupsModule } from './lookups/lookups.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { PluginsModule } from './plugins/plugins.module.js';
@@ -129,6 +130,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     FixesModule,
     ApiKeysModule,
     McpModule,
+    // Built-in lookups: tools from the public web and data sources, their switches and cap (contracts/lookups.md).
+    LookupsModule,
     // Search across files, tasks and chats, and its index (contracts/search.md).
     SearchModule,
     SearchAnswersModule,

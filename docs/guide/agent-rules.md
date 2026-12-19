@@ -46,6 +46,7 @@ Runs on its own, because you can undo it:
 - Making and changing tasks.
 - Querying a database: it only reads, and masked columns stay masked.
 - Looking things up on the public web: searching it, and reading a public page as text. Every agent can, Claude Code included, without its sandbox going online. Pages on private or internal addresses are never read, and each search and page counts against your spend limits. To turn the web off, set **Search the web** and **Read a web page** to Off in Agent rules; turning **Sandbox internet access** Off turns them off too.
+- [Built-in lookups](lookups.md): looking up a company, searching the news, reading a whole site and the other lookups. Each only reads, at cost, within the workspace's monthly cap for lookups and your spend limits. In Agent rules they're under **Use built-in lookups**, by category; set one to Ask or Off there, or turn lookups off for everyone in **Plugins › Lookups**. **Sandbox internet access** doesn't touch them.
 - Commands and code edits in Otterflo's sandbox. The sandbox is thrown away after the run, and changed files come back as versions.
 - Starting subagents to help, within the run's own budget and your spend limits.
 - Making [images](images.md): each is a new file, and its cost counts against the run's budget and your spend limits.

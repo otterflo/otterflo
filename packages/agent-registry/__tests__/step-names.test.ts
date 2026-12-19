@@ -176,6 +176,17 @@ describe("the web", () => {
     expect(many(otterflo("web_search", "x"), 2)).toBe("Searched the web twice");
     expect(many(otterflo("web_fetch", "x"), 4)).toBe("Read 4 pages");
   });
+
+  it("names the built-in lookups from their catalog, with what they looked up (contracts/lookups.md)", () => {
+    expect(names(otterflo("company_lookup", "Look up a company", { input: { company: "acme.example" } }))).toEqual(["Looking up a company: acme.example", "Looked up a company: acme.example"]);
+    expect(names(otterflo("news_search", "Search the news", { input: { query: "acme launch" } }))).toEqual(['Searching the news for "acme launch"', 'Searched the news for "acme launch"']);
+    expect(names(agent("mcp__otterflo__site_crawl", "Read a whole site", { input: { url: "https://www.acme.example/docs" } }))[1]).toBe("Read a whole site: acme.example");
+    expect(names(otterflo("stock_quote", "Get stock quotes", { input: { symbols: ["ACME", "MSFT"] } }))[1]).toBe("Got stock quotes: ACME, MSFT");
+    expect(names(otterflo("people_search", "Find people"))).toEqual(["Finding people", "Found people"]);
+    expect(stepKind({ name: "flight_search", server: "otterflo" })).toBe("lookup");
+    // Several lookups in a row, of any kind, are one line.
+    expect(groupName([otterflo("company_lookup", "x"), otterflo("news_search", "y"), otterflo("people_search", "z")])).toBe("Ran 3 lookups");
+  });
 });
 
 describe("code and GitHub", () => {

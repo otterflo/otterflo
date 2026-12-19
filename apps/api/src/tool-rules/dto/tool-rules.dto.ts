@@ -70,6 +70,9 @@ export class ToolInfoDto {
   @ApiPropertyOptional({ example: 'read', description: 'Without a rule of its own, the tool follows this tool\'s rule.' })
   follows?: string;
 
+  @ApiPropertyOptional({ example: 'Lead gen', description: "A built-in lookup's category, for the `lookups` group's subheads (contracts/lookups.md, \"Rules\")." })
+  category?: string;
+
   @ApiProperty({
     type: ToolGroupDto,
     description: "Its group on the agent rules page. `tools` comes by group, in the page's order; groups without tools don't appear.",

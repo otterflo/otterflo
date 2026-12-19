@@ -21,43 +21,72 @@ export interface WebBackend {
   fetch(body: FetchBody, context: WebCallContext): Promise<unknown>;
 }
 
-/** Otterflo Cloud's web service, under the cloud's base: `/v1/web/search` and `/v1/web/fetch`. */
-export function cloudWebBackend(client: CloudClient): WebBackend {
-  const send = async (path: string, body: SearchBody | FetchBody, context: WebCallContext, timeoutMs: number): Promise<unknown> => {
+/** One request to a web service: a method, a path under its base, a body (none for a GET). */
+export interface ServiceRequest {
+  method: 'GET' | 'POST';
+  path: string;
+  body?: unknown;
+  timeoutMs: number;
+}
+
+/** Who a request is for: a workspace (`Otterflo-Workspace`), or none for a route without one. */
+export interface ServiceContext {
+  workspaceId: string | null;
+  signal?: AbortSignal;
+}
+
+/** Sends one request to a web service, and answers its body or throws WebServiceError. */
+export type ServiceSend = (request: ServiceRequest, context: ServiceContext) => Promise<unknown>;
+
+/** Otterflo Cloud's web service, under the cloud's base, through the cloud's client (the link's credentials). */
+export function cloudServiceSend(client: CloudClient): ServiceSend {
+  return async (request, context) => {
     try {
-      const { body: answer } = await client.request({ method: 'POST', path, body, workspaceId: context.workspaceId, timeoutMs, signal: context.signal });
+      const { body: answer } = await client.request({
+        method: request.method,
+        path: request.path,
+        ...(request.body === undefined ? {} : { body: request.body }),
+        workspaceId: context.workspaceId,
+        timeoutMs: request.timeoutMs,
+        signal: context.signal,
+      });
       return answer;
     } catch (error) {
       if (error instanceof CloudError) throw new WebServiceError(error.status, error.code, error.message, error.details, error.requestId);
       throw error;
     }
   };
+}
+
+/** Otterflo Cloud's web service, under the cloud's base: `/v1/web/search` and `/v1/web/fetch`. */
+export function cloudWebBackend(client: CloudClient): WebBackend {
+  const send = cloudServiceSend(client);
   return {
     kind: 'cloud',
-    search: (body, context) => send('/v1/web/search', body, context, SEARCH_TIMEOUT_MS),
-    fetch: (body, context) => send('/v1/web/fetch', body, context, FETCH_TIMEOUT_MS),
+    search: (body, context) => send({ method: 'POST', path: '/v1/web/search', body, timeoutMs: SEARCH_TIMEOUT_MS }, context),
+    fetch: (body, context) => send({ method: 'POST', path: '/v1/web/fetch', body, timeoutMs: FETCH_TIMEOUT_MS }, context),
   };
 }
 
-/** A server's own web service: `<baseUrl>/search` and `<baseUrl>/fetch`, with `Authorization: Bearer <token>`. */
-export function ownWebBackend(options: { baseUrl: string; token: string; transport: CloudTransport }): WebBackend {
+/** A server's own web service, at its URL with `Authorization: Bearer <token>`. */
+export function ownServiceSend(options: { baseUrl: string; token: string; transport: CloudTransport }): ServiceSend {
   const base = options.baseUrl.replace(/\/+$/, '');
-  const send = async (path: string, body: SearchBody | FetchBody, context: WebCallContext, timeoutMs: number): Promise<unknown> => {
+  return async (request, context) => {
     let response;
     try {
       response = await options.transport({
-        method: 'POST',
-        url: `${base}${path}`,
+        method: request.method,
+        url: `${base}${request.path}`,
         headers: {
           authorization: `Bearer ${options.token}`,
           accept: 'application/json',
-          'content-type': 'application/json',
+          ...(request.body === undefined ? {} : { 'content-type': 'application/json' }),
           'user-agent': `Otterflo/${OTTERFLO_RELEASE}`,
           [CLOUD_HEADERS.version]: OTTERFLO_RELEASE,
-          [CLOUD_HEADERS.workspace]: context.workspaceId,
+          ...(context.workspaceId ? { [CLOUD_HEADERS.workspace]: context.workspaceId } : {}),
         },
-        body: JSON.stringify(body),
-        timeoutMs,
+        ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+        timeoutMs: request.timeoutMs,
         signal: context.signal,
       });
     } catch (error) {
@@ -72,7 +101,7 @@ export function ownWebBackend(options: { baseUrl: string; token: string; transpo
     }
     if (response.status >= 300) {
       const error = parsed && typeof parsed === 'object' ? ((parsed as { error?: Record<string, unknown> }).error ?? {}) : {};
-      const code = typeof error.code === 'string' ? error.code : response.status === 401 || response.status === 403 ? 'unauthorized' : response.status === 429 ? 'rate_limited' : 'unavailable';
+      const code = typeof error.code === 'string' ? error.code : response.status === 401 || response.status === 403 ? 'unauthorized' : response.status === 429 ? 'rate_limited' : response.status === 404 ? 'not_found' : 'unavailable';
       const details = error.details && typeof error.details === 'object' ? (error.details as Record<string, unknown>) : null;
       throw new WebServiceError(
         response.status,
@@ -84,9 +113,14 @@ export function ownWebBackend(options: { baseUrl: string; token: string; transpo
     }
     return parsed;
   };
+}
+
+/** A server's own web service: `<baseUrl>/search` and `<baseUrl>/fetch`, with `Authorization: Bearer <token>`. */
+export function ownWebBackend(options: { baseUrl: string; token: string; transport: CloudTransport }): WebBackend {
+  const send = ownServiceSend(options);
   return {
     kind: 'own',
-    search: (body, context) => send('/search', body, context, SEARCH_TIMEOUT_MS),
-    fetch: (body, context) => send('/fetch', body, context, FETCH_TIMEOUT_MS),
+    search: (body, context) => send({ method: 'POST', path: '/search', body, timeoutMs: SEARCH_TIMEOUT_MS }, context),
+    fetch: (body, context) => send({ method: 'POST', path: '/fetch', body, timeoutMs: FETCH_TIMEOUT_MS }, context),
   };
 }
