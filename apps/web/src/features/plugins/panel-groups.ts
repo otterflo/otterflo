@@ -19,6 +19,8 @@ export interface TeamPluginRow {
   /** The account's own name, for its tooltip. */
   name: string | null;
   handle: string | null;
+  /** Every account the row stands for, by name with its handle ("Acme HubSpot · acme"), for the strip's tooltips. */
+  accounts: string[];
   /** Each person: the person hasn't connected theirs (a click starts connecting it). */
   needsYours: boolean;
   /** Not on this server now: gray. */
@@ -45,6 +47,7 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
           accountId: shared ? (account?.id ?? null) : (plugin.yourStatus?.accountId ?? null),
           name: shared ? (account?.name ?? null) : (plugin.yourStatus?.name ?? null),
           handle: shared ? (account?.handle ?? null) : (plugin.yourStatus?.handle ?? null),
+          accounts: shared ? plugin.accounts.map((one) => accountLabel(one)) : plugin.yourStatus?.accountId ? [accountLabel(plugin.yourStatus)] : [],
           needsYours: !shared && plugin.yourStatus?.status !== "connected" && plugin.yourStatus?.status !== "needs_reconnect",
           available: plugin.available,
         };
@@ -63,6 +66,7 @@ export function teamPluginRows(teamId: string, team: TeamPlugins | undefined, pl
         accountId: plugin.id,
         name: plugin.name,
         handle: plugin.handle ?? null,
+        accounts: [accountLabel(plugin)],
         needsYours: false,
         available: true,
       }),
@@ -78,20 +82,51 @@ export function pluginOwners(plugins: readonly Plugin[], userId: string): { work
   };
 }
 
-/** A plugin as the panel's strips draw it: its icon, by provider. */
+/** A plugin as the panel's strips draw it: its icon, by provider, and its accounts for the icon's tooltip. */
 export interface StripPlugin {
   provider: string;
   providerName: string;
   group: Plugin["group"];
+  /** Each person: everyone connects their own (the tooltip says so). */
+  mode?: TeamPluginMode;
+  /** Its accounts by name, the handle second ("Acme HubSpot · acme"). */
+  accounts?: string[];
+}
+
+/**
+ * "Acme HubSpot · acme": an account by its own name, its handle at the provider second. One name
+ * alone when there is no handle or the two are the same (a database, an older server's account).
+ */
+export function accountLabel(account: { name?: string | null; handle?: string | null }): string {
+  const name = account.name?.trim() || account.handle || "";
+  const handle = account.handle?.trim();
+  return handle && handle.toLowerCase() !== name.toLowerCase() ? `${name} · ${handle}` : name;
+}
+
+/** A strip icon's tooltip: "HubSpot: Acme HubSpot · acme, Acme leads · leads"; Each person says so, with the viewer's own. */
+export function stripTitle(plugin: StripPlugin): string {
+  const accounts = plugin.accounts?.filter(Boolean) ?? [];
+  if (plugin.mode === "each_person") return [`${plugin.providerName}: each person's own`, accounts.length ? `yours is ${accounts.join(", ")}` : null].filter(Boolean).join("; ");
+  return accounts.length ? `${plugin.providerName}: ${accounts.join(", ")}` : plugin.providerName;
+}
+
+/** A group row's tooltip: what the row is, then one line per plugin with its accounts by name. */
+export function groupTitle(head: string, plugins: readonly StripPlugin[]): string {
+  return [head, ...distinctPlugins(plugins).map(stripTitle)].join("\n");
 }
 
 /** How many icons a strip shows before "+N" (P16). */
 export const STRIP_MAX = 6;
 
-/** One plugin per provider, in the order given (a workspace with two HubSpot accounts shows HubSpot once). */
+/** One plugin per provider, in the order given (a workspace with two HubSpot accounts shows HubSpot once, with both accounts). */
 export function distinctPlugins(items: readonly StripPlugin[]): StripPlugin[] {
-  const seen = new Set<string>();
-  return items.filter((item) => (seen.has(item.provider) ? false : (seen.add(item.provider), true)));
+  const byProvider = new Map<string, StripPlugin>();
+  for (const item of items) {
+    const seen = byProvider.get(item.provider);
+    if (!seen) byProvider.set(item.provider, item);
+    else if (item.accounts?.length) byProvider.set(item.provider, { ...seen, accounts: [...(seen.accounts ?? []), ...item.accounts.filter((one) => !seen.accounts?.includes(one))] });
+  }
+  return [...byProvider.values()];
 }
 
 /** A row's strip: at most six icons, then "+N" for the rest. */
@@ -100,12 +135,12 @@ export function iconStrip(items: readonly StripPlugin[], max = STRIP_MAX): { sho
   return { shown: plugins.slice(0, max), more: Math.max(0, plugins.length - max) };
 }
 
-/** "Shared with everyone": the plugins connected for the whole workspace (its accounts, GitHub, databases), by name. */
+/** "Shared with everyone": the plugins connected for the whole workspace (its accounts, GitHub, databases), by provider name, with their accounts' names. */
 export function sharedWithEveryone(plugins: readonly Plugin[]): StripPlugin[] {
   return distinctPlugins(
     plugins
       .filter((plugin) => plugin.owner.kind === "workspace")
-      .map((plugin) => ({ provider: plugin.provider, providerName: plugin.providerName, group: plugin.group }))
+      .map((plugin) => ({ provider: plugin.provider, providerName: plugin.providerName, group: plugin.group, accounts: [accountLabel(plugin)] }))
       .sort((a, b) => a.providerName.localeCompare(b.providerName)),
   );
 }

@@ -21,7 +21,7 @@ import { catalogQuery, connectedQuery, pluginsQuery, teamPluginsQuery } from "./
 import { AddPluginMenu, useConnecting } from "./connecting";
 import { CategoryIcon } from "./discover/category-icon";
 import { discoverAt } from "./discover/routes";
-import { folderOrder, fraction, iconStrip, sharedWithEveryone, type StripPlugin, teamPluginRows } from "./panel-groups";
+import { folderOrder, fraction, groupTitle, iconStrip, sharedWithEveryone, type StripPlugin, stripTitle, teamPluginRows } from "./panel-groups";
 import { ProviderTile } from "./provider-tile";
 
 /**
@@ -138,7 +138,7 @@ function TeamFolderRows() {
     () =>
       folderOrder(teams).map((team) => {
         const index = teams.indexOf(team);
-        return { team, plugins: teamPluginRows(team.id, perTeam[index]?.data, plugins.data ?? []) as StripPlugin[] };
+        return { team, plugins: teamPluginRows(team.id, perTeam[index]?.data, plugins.data ?? []) };
       }),
     [teams, perTeam.map((query) => query.dataUpdatedAt).join(","), plugins.data],
   );
@@ -153,7 +153,7 @@ function TeamFolderRows() {
           name={team.name}
           plugins={list}
           target={{ ...at.teamspace(team), hash: "plugins" }}
-          title={`${team.name}: its plugins`}
+          title={groupTitle(`${team.name}: its plugins`, list)}
         />
       ))}
     </ul>
@@ -164,15 +164,16 @@ function TeamFolderRows() {
 function WorkspaceRow() {
   const { workspace } = useActiveWorkspace();
   const plugins = useQuery(pluginsQuery(workspace.id));
+  const shared = useMemo(() => sharedWithEveryone(plugins.data ?? []), [plugins.data]);
   if (plugins.isPending) return <RowsLoading label="Loading plugins" count={1} />;
   return (
     <ul aria-label="Workspace plugins" className="flex flex-col px-2">
       <PanelGroupRow
         icon={<HugeiconsIcon icon={UserGroupIcon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />}
         name="Shared with everyone"
-        plugins={sharedWithEveryone(plugins.data ?? [])}
+        plugins={shared}
         target={{ ...discoverAt.discover(), search: { tab: "connected" } }}
-        title="The plugins connected for the whole workspace"
+        title={groupTitle("The plugins connected for the whole workspace", shared)}
       />
     </ul>
   );
@@ -180,7 +181,8 @@ function WorkspaceRow() {
 
 /**
  * A row of the panel's groups (P16): its icon, its name (medium) and how many plugins at the right,
- * then their 16px icons under the name, six at most and "+N". The whole row is the link.
+ * then their 16px icons under the name, six at most and "+N". The whole row is the link; its
+ * tooltip and each icon's name the accounts by their own names, handles second.
  */
 function PanelGroupRow({ icon, name, plugins, target, title }: { icon: ReactNode; name: string; plugins: readonly StripPlugin[]; target: Target & { hash?: string; search?: Record<string, unknown> }; title: string }) {
   const strip = iconStrip(plugins);
@@ -201,7 +203,9 @@ function PanelGroupRow({ icon, name, plugins, target, title }: { icon: ReactNode
         {count > 0 ? (
           <span data-strip="" className="flex min-w-0 items-center gap-1 pl-[44px]">
             {strip.shown.map((plugin) => (
-              <ProviderTile key={plugin.provider} provider={plugin.provider} name={plugin.providerName} group={plugin.group} size={16} />
+              <span key={plugin.provider} title={stripTitle(plugin)} className="inline-flex">
+                <ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} size={16} />
+              </span>
             ))}
             {strip.more > 0 ? <span className="pl-0.5 text-xs leading-4 text-muted-foreground tabular-nums">+{strip.more}</span> : null}
           </span>
