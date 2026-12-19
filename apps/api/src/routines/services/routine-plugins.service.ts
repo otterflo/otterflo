@@ -158,13 +158,15 @@ export class RoutinePluginsService {
       const why = notUsable(account.rule, routine);
       const entry = account.owner_kind === 'workspace' ? reachingEntry(account.rule, routine) : null;
       const owner = account.owner_kind === 'workspace' ? `${workspaceName}’s` : 'yours';
-      const line = [providerName(account.provider), owner, ...(entry && !entry.isGeneral ? [`${folder.teamName} can use it`] : [])].join(' · ');
+      const line = [providerName(account.provider), account.handle, owner, ...(entry && !entry.isGeneral ? [`${folder.teamName} can use it`] : [])].join(' · ');
       return [
         {
           id: account.id,
           provider: account.provider,
           providerName: providerName(account.provider),
           group: groupOf(account.provider),
+          // Its own name, and the account at the provider.
+          name: view.name,
           handle: account.handle,
           owner: account.owner_kind === 'workspace' ? ('workspace' as const) : ('you' as const),
           status: account.status,
@@ -180,7 +182,7 @@ export class RoutinePluginsService {
         groupOrder(a.group) - groupOrder(b.group) ||
         Number(b.usable) - Number(a.usable) ||
         (a.owner === b.owner ? 0 : a.owner === 'workspace' ? -1 : 1) ||
-        a.handle.localeCompare(b.handle),
+        a.name.localeCompare(b.name),
     );
     return { folder: { name: folder.name, path: folder.path }, cloud: !(await this.connect.block()), accounts };
   }

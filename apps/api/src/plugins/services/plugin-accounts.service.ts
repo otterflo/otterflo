@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
-import { forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { eventsFor } from '../../routines/lib/plugin-triggers.js';
@@ -25,7 +25,7 @@ import {
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import type { ConnectApi } from '../lib/connect-client.js';
 import { MAIL_APIS, MAIL_INPUT_ROLES } from '../lib/mail/mail-client.js';
-import { marketplaceName } from '../lib/marketplace.js';
+import { baseAccountName, nameKey, parseAccountName, pickAccountName, providerName } from '../lib/account-names.js';
 import type { AccountMail, AccountStatus } from '../entities/plugin-account.entity.js';
 import { ConnectService } from './connect.service.js';
 
@@ -38,6 +38,8 @@ export interface AccountRow {
   owner_kind: 'workspace' | 'person';
   owner_user_id: string | null;
   owner_name: string | null;
+  /** Its own name ("Sam's LinkedIn"): unique per workspace and provider in any case. */
+  name: string;
   handle: string;
   account_kind: string | null;
   status: AccountStatus;
@@ -89,7 +91,10 @@ export interface PluginView {
   provider: string;
   providerName: string;
   group: PluginGroup;
+  /** Its own name: the row's title ("Sam's LinkedIn", "Acme support inbox"). */
   name: string;
+  /** The account at the provider (`hello@acme.example`, `@acme`): the row's second line. */
+  handle: string;
   owner: { kind: 'workspace' } | { kind: 'person'; userId: string; name: string };
   usedBy: Array<{ teamId: string; name: string; folder: string | null }> | null;
   status: AccountStatus;
@@ -103,7 +108,6 @@ export interface PluginView {
 }
 
 export interface AccountView extends PluginView {
-  handle: string;
   accountKind: string | null;
   abilities: AbilityView[];
   /** What it can do, for who sees it whole (contracts/plugins.md, "Accounts"): its provider's APIs, as a call of each counts. */
@@ -117,14 +121,19 @@ export interface AccountView extends PluginView {
   mail: (Omit<AccountMail, never> & { hasPassword: boolean }) | null;
 }
 
-const PROVIDER_NAMES: Record<string, string> = {
-  imap: 'Email (IMAP)',
-  github: 'GitHub',
-  notion: 'Notion',
-};
+export { providerName } from '../lib/account-names.js';
 
-export const providerName = (provider: string): string =>
-  PROVIDER_NAMES[provider] ?? marketplaceName(provider) ?? provider.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+/** 409 for a name another account of the provider here has. */
+export const nameTaken = (provider: string, name: string) =>
+  conflict(`Another ${providerName(provider)} account here is already called “${name}”. Pick another name.`, { field: 'name', reason: 'name_taken' });
+
+/** A unique violation of the names' index. */
+export const isNameClash = (error: unknown): boolean => {
+  const cause = error as { code?: string; constraint?: string; driverError?: { code?: string; constraint?: string } };
+  const code = cause?.driverError?.code ?? cause?.code;
+  const constraint = cause?.driverError?.constraint ?? cause?.constraint;
+  return code === '23505' && constraint === 'uq_plugin_accounts_name';
+};
 
 /** How long a routine counts as needing an account after its runs last used it. */
 const ROUTINE_NEEDS_DAYS = 30;
@@ -187,7 +196,7 @@ export class PluginAccountsService {
   // --- reading ----------------------------------------------------------------------------------
 
   async rows(workspaceId: string, where = 'TRUE', params: unknown[] = []): Promise<AccountRow[]> {
-    return this.db.query(`SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM} WHERE a."workspace_id" = $1 AND (${where}) ORDER BY lower(a."handle"), a."id"`, [workspaceId, ...params]);
+    return this.db.query(`SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM} WHERE a."workspace_id" = $1 AND (${where}) ORDER BY lower(a."name"), lower(a."handle"), a."id"`, [workspaceId, ...params]);
   }
 
   async row(accountId: string, manager: EntityManager = this.db.manager): Promise<AccountRow | null> {
@@ -227,6 +236,56 @@ export class PluginAccountsService {
       [workspaceId, userId],
     );
     return { workspaceId, userId, role, teamIds: new Set(rows.map((row) => row.id)), kind: 'chat', folder: null };
+  }
+
+  // --- names ------------------------------------------------------------------------------------
+
+  /** The `nameKey`s of a provider's accounts in a workspace, but one. */
+  async takenNames(manager: EntityManager, workspaceId: string, provider: string, exceptId: string | null = null): Promise<Set<string>> {
+    const rows: Array<{ name: string }> = await manager.query(
+      `SELECT "name" FROM "plugin_accounts" WHERE "workspace_id" = $1 AND "provider" = $2 AND "id" IS DISTINCT FROM $3::uuid`,
+      [workspaceId, provider, exceptId],
+    );
+    return new Set(rows.map((row) => nameKey(row.name)));
+  }
+
+  /** 409 when another account of the provider here has the name already. */
+  async requireFreeName(manager: EntityManager, account: { id: string | null; workspace_id: string; provider: string }, name: string): Promise<void> {
+    if ((await this.takenNames(manager, account.workspace_id, account.provider, account.id)).has(nameKey(name))) throw nameTaken(account.provider, name);
+  }
+
+  /**
+   * The name a new account starts with ("Account names"): "Sam's LinkedIn" for someone's own,
+   * "Acme LinkedIn" for the workspace's; with its handle when that is taken ("Sam's LinkedIn (@sam)").
+   */
+  async defaultName(
+    manager: EntityManager,
+    input: { workspaceId: string; provider: string; ownerKind: 'workspace' | 'person'; ownerUserId: string | null; handle: string | null },
+  ): Promise<string> {
+    return pickAccountName(await this.baseName(manager, input), input.handle, await this.takenNames(manager, input.workspaceId, input.provider));
+  }
+
+  private async baseName(manager: EntityManager, input: { workspaceId: string; provider: string; ownerKind: 'workspace' | 'person'; ownerUserId: string | null }): Promise<string> {
+    if (input.ownerKind === 'person') {
+      const people: Array<{ name: string | null; email: string | null }> = input.ownerUserId ? await manager.query(`SELECT "name", "email" FROM "users" WHERE "id" = $1`, [input.ownerUserId]) : [];
+      return baseAccountName({ provider: input.provider, ownerKind: 'person', ownerName: people[0]?.name, ownerEmail: people[0]?.email });
+    }
+    const workspaces: Array<{ name: string | null }> = await manager.query(`SELECT "name" FROM "workspaces" WHERE "id" = $1`, [input.workspaceId]);
+    return baseAccountName({ provider: input.provider, ownerKind: 'workspace', workspaceName: workspaces[0]?.name });
+  }
+
+  /**
+   * `GET …/plugins/accounts/default-name`: the name the connect dialog starts with. `taken`: an
+   * account of the provider here has it already, so the new one gets its handle added once it connects.
+   */
+  async suggestName(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown }): Promise<{ name: string; taken: boolean }> {
+    const membership = await this.access.membership(actor, workspaceId);
+    if (typeof input.provider !== 'string' || !/^[a-z0-9-]{1,40}$/.test(input.provider)) throw invalid('Name a provider.', { field: 'provider' });
+    if (input.owner !== 'me' && input.owner !== 'workspace') throw invalid('owner is "me" or "workspace".', { field: 'owner' });
+    const ws = membership.workspace.id;
+    const facts = { workspaceId: ws, provider: input.provider, ownerKind: input.owner === 'me' ? ('person' as const) : ('workspace' as const), ownerUserId: actor.userId };
+    const name = await this.baseName(this.db.manager, facts);
+    return { name, taken: (await this.takenNames(this.db.manager, ws, input.provider)).has(nameKey(name)) };
   }
 
   private manages(account: AccountRow, reach: Reach): boolean {
@@ -314,7 +373,8 @@ export class PluginAccountsService {
       provider: account.provider,
       providerName: providerName(account.provider),
       group: groupOf(account.provider),
-      name: account.handle,
+      name: account.name,
+      handle: account.handle,
       owner: account.owner_kind === 'workspace' ? { kind: 'workspace' } : { kind: 'person', userId: account.owner_user_id!, name: account.owner_name ?? '' },
       usedBy: account.owner_kind === 'workspace' ? entries.map((entry) => ({ teamId: entry.teamId, name: entry.name, folder: entry.subpath ? entryPath(entry) : null })) : null,
       status: account.status,
@@ -344,7 +404,6 @@ export class PluginAccountsService {
     return {
       ...this.plugin(account, entries),
       rules: this.summary(account, abilities),
-      handle: account.handle,
       accountKind: account.account_kind,
       abilities: whole ? abilities : [],
       apis: whole ? (apis ?? []).map((api) => ({ api: api.api, title: api.title, ability: abilityOf(api), writes: api.writes })) : [],
@@ -422,8 +481,8 @@ export class PluginAccountsService {
     }
   }
 
-  /** Changes rules and who can use it (PATCH; a direct mailbox's password and hosts go through MailboxesService). */
-  async update(actor: Actor, accountId: string, input: { rules?: unknown; usedBy?: unknown }): Promise<AccountView> {
+  /** Changes its name, rules and who can use it (PATCH; a direct mailbox's password and hosts go through MailboxesService). */
+  async update(actor: Actor, accountId: string, input: { name?: unknown; rules?: unknown; usedBy?: unknown }): Promise<AccountView> {
     const { account, reach } = await this.readable(actor, accountId);
     if (!this.manages(account, reach)) {
       throw forbidden(account.owner_kind === 'person' ? 'Only its person can change this account.' : 'Only owners and admins can change the workspace’s accounts.');
@@ -444,15 +503,28 @@ export class PluginAccountsService {
         rules[ability] = rule;
       }
     }
+    const name = input.name === undefined ? null : parseAccountName(input.name);
+    if (name !== null && name !== account.name) await this.requireFreeName(this.db.manager, account, name);
     let usedBy: Array<{ teamId: string; subpath: string | null }> | null = null;
     if (input.usedBy !== undefined) {
       if (account.owner_kind !== 'workspace') throw invalid('Only the workspace’s accounts have teams that use them; yours is used by runs for you.', { field: 'usedBy' });
       usedBy = await this.parseUsedBy(account.workspace_id, input.usedBy);
     }
-    await this.db.transaction(async (manager) => {
-      await manager.query(`UPDATE "plugin_accounts" SET "rules" = $2, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [account.id, JSON.stringify(rules), actor.userId]);
-      if (usedBy) await this.replaceUsedBy(manager, account.id, usedBy);
-    });
+    await this.db
+      .transaction(async (manager) => {
+        await manager.query(`UPDATE "plugin_accounts" SET "name" = COALESCE($4, "name"), "rules" = $2, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [
+          account.id,
+          JSON.stringify(rules),
+          actor.userId,
+          name,
+        ]);
+        if (usedBy) await this.replaceUsedBy(manager, account.id, usedBy);
+      })
+      .catch((error: unknown) => {
+        // Taken in the meantime: the unique index says so.
+        if (name !== null && isNameClash(error)) throw nameTaken(account.provider, name);
+        throw error;
+      });
     await this.agentFiles.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', 'plugin_changed');
     return this.get(actor, account.id);
   }
@@ -487,7 +559,7 @@ export class PluginAccountsService {
    * Pauses the routines that need an account that is gone (default 8): `plugin_disconnected`, with
    * the Inbox item `routine_paused` for each owner.
    */
-  async pauseRoutinesUsing(account: Pick<AccountRow, 'id' | 'workspace_id' | 'handle'>): Promise<Array<{ id: string; name: string }>> {
+  async pauseRoutinesUsing(account: Pick<AccountRow, 'id' | 'workspace_id' | 'name'>): Promise<Array<{ id: string; name: string }>> {
     const routines = await this.routinesUsing(account.id);
     const paused: Array<{ id: string; name: string }> = [];
     for (const routine of routines) {
@@ -501,7 +573,7 @@ export class PluginAccountsService {
         if (!changed) return false;
         await manager.query(
           `INSERT INTO "routine_notices" ("workspace_id", "routine_id", "recipient_id", "reason", "message") VALUES ($1, $2, $3, 'plugin_disconnected', $4)`,
-          [account.workspace_id, routine.id, routine.owner.userId, `Paused: ${account.handle} was disconnected. Connect it again, or change the routine.`],
+          [account.workspace_id, routine.id, routine.owner.userId, `Paused: ${account.name} was disconnected. Connect it again, or change the routine.`],
         );
         return true;
       });
