@@ -156,8 +156,8 @@ describe('app accounts in shared chats (e2e)', () => {
     await finish(mailRun, 'Riley at Globex replied: they want a call on Thursday.', 'Found 1 reply.');
 
     for (const reader of [riley, dana]) {
-      expect(await step(reader, mailRun, 'step.started', 'g1')).toEqual({ stepId: 'g1', hidden: true, plugin: 'sam.taylor@acme.example', seq: expect.any(Number) });
-      expect(await step(reader, mailRun, 'step.finished', 'g1')).toEqual({ stepId: 'g1', status: 'ok', hidden: true, plugin: 'sam.taylor@acme.example', seq: expect.any(Number) });
+      expect(await step(reader, mailRun, 'step.started', 'g1')).toEqual({ stepId: 'g1', hidden: true, plugin: "Sam's Notion", seq: expect.any(Number) });
+      expect(await step(reader, mailRun, 'step.finished', 'g1')).toEqual({ stepId: 'g1', status: 'ok', hidden: true, plugin: "Sam's Notion", seq: expect.any(Number) });
       const stream = await events(reader, mailRun);
       // The API's own record never reaches a client, nor the step's.
       expect(stream.map((e) => e.event)).not.toContain('plugin.used');
@@ -166,11 +166,11 @@ describe('app accounts in shared chats (e2e)', () => {
       expect(JSON.stringify(stream)).not.toContain('See you at 10');
       // The card shows whom it waited for and how it ended, never what would have gone out.
       const asked = stream.find((e) => e.event === 'approval.requested')!.data.approval;
-      expect(asked).toMatchObject({ id: card.id, hidden: true, plugins: ['sam.taylor@acme.example'], requestedFor: { userId: sam.userId } });
+      expect(asked).toMatchObject({ id: card.id, hidden: true, plugins: ["Sam's Notion"], requestedFor: { userId: sam.userId } });
       for (const field of ['tool', 'title', 'details', 'input', 'plugin']) expect(asked).not.toHaveProperty(field);
-      expect(stream.find((e) => e.event === 'message.completed')!.data).toMatchObject({ hidden: true, sources: [], dataSources: [], plugins: ['sam.taylor@acme.example'] });
-      expect(stream.find((e) => e.event === 'run.finished')!.data).toMatchObject({ summary: null, hidden: true, plugins: ['sam.taylor@acme.example'] });
-      expect(await messagesOf(reader, mailRun)).toEqual([expect.objectContaining({ content: '', hidden: true, plugins: ['sam.taylor@acme.example'] })]);
+      expect(stream.find((e) => e.event === 'message.completed')!.data).toMatchObject({ hidden: true, sources: [], dataSources: [], plugins: ["Sam's Notion"] });
+      expect(stream.find((e) => e.event === 'run.finished')!.data).toMatchObject({ summary: null, hidden: true, plugins: ["Sam's Notion"] });
+      expect(await messagesOf(reader, mailRun)).toEqual([expect.objectContaining({ content: '', hidden: true, plugins: ["Sam's Notion"] })]);
       expect((await run(mailRun, reader)).summary).toBeNull();
     }
 
@@ -181,7 +181,7 @@ describe('app accounts in shared chats (e2e)', () => {
 
     const check = (await sam.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [riley.userId] }).expect(200)).body as Json;
     // Share-check counts what it would hide: the call's step, the card and the agent's message.
-    expect(check.people[0]).toMatchObject({ hidden: [], dataSources: [], plugins: [{ accountId: samNotion, name: 'sam.taylor@acme.example', items: 3 }] });
+    expect(check.people[0]).toMatchObject({ hidden: [], dataSources: [], plugins: [{ accountId: samNotion, name: "Sam's Notion", items: 3 }] });
 
     // Search finds the message for Sam only.
     const found = async (person: Person) =>
@@ -209,7 +209,7 @@ describe('app accounts in shared chats (e2e)', () => {
     expect((await run(runId, dana)).summary).toBe('Read 2 posts.');
     expect((await sam.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [riley.userId] }).expect(200)).body.people[0].plugins).toEqual([
       // The first run's three parts, and the unplaced step of this one.
-      { accountId: samNotion, name: 'sam.taylor@acme.example', items: 4 },
+      { accountId: samNotion, name: "Sam's Notion", items: 4 },
     ]);
   });
 
@@ -227,8 +227,8 @@ describe('app accounts in shared chats (e2e)', () => {
     // Taken off General and given to Sales: Riley can't use the account any more, so the run that read it hides from her now.
     await alex.agent.patch(`/v1/plugins/accounts/${shared.id}`).send({ usedBy: [{ teamId: sales.id }] }).expect(200);
     const itemsRun = ((await sam.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).find((m) => m.content.startsWith('Acme posted'))!.runId as string;
-    expect((await messagesOf(riley, itemsRun))[0]).toMatchObject({ hidden: true, plugins: [shared.handle] });
-    expect(await step(riley, itemsRun, 'step.started', 'l1')).toMatchObject({ hidden: true, plugin: shared.handle });
+    expect((await messagesOf(riley, itemsRun))[0]).toMatchObject({ hidden: true, plugins: ["Acme Sample App"] });
+    expect(await step(riley, itemsRun, 'step.started', 'l1')).toMatchObject({ hidden: true, plugin: "Acme Sample App" });
     // Dana is an admin: owners and admins count as in every team.
     expect((await messagesOf(dana, itemsRun))[0]).not.toHaveProperty('hidden');
 

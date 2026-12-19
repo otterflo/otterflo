@@ -55,7 +55,7 @@ export interface ConnectedRow {
   providerName: string;
   who:
     | { mode: 'each_person'; signedIn: number; needSignIn: number }
-    | { mode: 'shared'; account: { accountId: string; name: string; ownerName: string | null } };
+    | { mode: 'shared'; account: { accountId: string; name: string; handle: string | null; ownerName: string | null } };
   teams: Array<{ teamId: string; name: string }>;
   allTeams: boolean;
   weekCalls: number;
@@ -247,7 +247,7 @@ export class DiscoverService {
         kind: plugin.kind,
         provider: plugin.provider,
         providerName: plugin.providerName,
-        who: { mode: 'shared', account: { accountId: plugin.id, name: plugin.name, ownerName: plugin.createdBy?.name ?? null } },
+        who: { mode: 'shared', account: { accountId: plugin.id, name: plugin.name, handle: plugin.kind === 'account' ? plugin.handle : null, ownerName: plugin.createdBy?.name ?? null } },
         teams: plugin.kind === 'github' ? [] : teams,
         allTeams: plugin.kind === 'github' || everyTeam(usedBy.filter((entry) => !entry.folder)),
         weekCalls: calls?.week ?? 0,

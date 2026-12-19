@@ -19,6 +19,7 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, type PluginRule, stricter } from '../lib/abilities.js';
+import { accountsNamed, quotedNames } from '../lib/account-names.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
@@ -257,8 +258,8 @@ export class PluginCallsService implements OnModuleInit {
   /** Why a task run can't use an account its set leaves out, and what to do. */
   private outsideText(account: AccountRow, set: Pick<UsableSet, 'reach' | 'task' | 'ended'>): string {
     const team = teamOfFolder(set.reach.folder?.path);
-    if (set.ended.has(account.id)) return eachPersonEndedText(team ?? 'This team', providerName(account.provider), account.handle);
-    const text = outsideTaskText({ handle: account.handle, ownerKind: account.owner_kind, ownerName: account.owner_name }, set.reach.folder?.path, set.task?.shared ?? true);
+    if (set.ended.has(account.id)) return eachPersonEndedText(team ?? 'This team', providerName(account.provider), account.name);
+    const text = outsideTaskText({ handle: account.name, ownerKind: account.owner_kind, ownerName: account.owner_name }, set.reach.folder?.path, set.task?.shared ?? true);
     // Its person's own, in a team of several that doesn't use it each person's way: the team could.
     const ownInTeam = account.owner_kind === 'person' && (set.task?.shared ?? true) && account.owner_user_id === set.reach.userId;
     return ownInTeam ? `${text}${eachPersonHint(team, providerName(account.provider))}` : text;
@@ -275,23 +276,30 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   /**
-   * An account named by id or handle among the usable ones of a provider. A task run naming one
-   * its set leaves out, or with only such accounts of the provider, hears why ("Task runs").
+   * An account named by its name, handle or id (in that order, contracts/plugins.md, "Agent
+   * tools") among the usable ones of a provider. A task run naming one its set leaves out, or with
+   * only such accounts of the provider, hears why ("Task runs").
    */
   private pick(set: Pick<UsableSet, 'list' | 'outside' | 'reach' | 'task' | 'ended'>, provider: string | null, name: string | undefined, missing?: string): Usable {
     const ofProvider = (item: Usable) => !provider || item.account.provider === provider;
     const candidates = set.list.filter(ofProvider);
     const outside = set.outside.filter(ofProvider);
+    const named = (items: readonly Usable[], given: string): Usable[] => {
+      const ids = new Set(accountsNamed(items.map((item) => item.account), given).map((account) => account.id));
+      return items.filter((item) => ids.has(item.account.id));
+    };
     if (name) {
-      const wanted = name.trim().replace(/^@/, '').toLowerCase();
-      const named = (item: Usable) => item.account.id === name.trim() || item.account.handle.replace(/^@/, '').toLowerCase() === wanted;
-      const found = candidates.find(named);
-      if (!found) {
-        const left = outside.find(named);
-        if (left) throw new ToolError(this.outsideText(left.account, set));
-        throw new ToolError(`No account ${name} this run can use${provider ? ` for ${providerName(provider)}` : ''}. Use list_plugins to see them.`);
-      }
-      return found;
+      const found = named(candidates, name);
+      if (found.length === 1) return found[0]!;
+      if (found.length > 1) throw new ToolError(`${name} names more than one account. Use plugin with one of: ${quotedNames(found.map((item) => item.account))}.`);
+      const left = named(outside, name)[0];
+      if (left) throw new ToolError(this.outsideText(left.account, set));
+      const where = provider ? ` for ${providerName(provider)}` : '';
+      throw new ToolError(
+        candidates.length
+          ? `No account named ${name} this run can use${where}. Use plugin with one of: ${quotedNames(candidates.map((item) => item.account))}.`
+          : `No account named ${name} this run can use${where}. Use list_plugins to see them.`,
+      );
     }
     if (candidates.length === 1) return candidates[0]!;
     if (!candidates.length && provider && outside[0]) throw new ToolError(this.outsideText(outside[0].account, set));
@@ -302,7 +310,7 @@ export class PluginCallsService implements OnModuleInit {
           : 'Name the account with plugin. Use list_plugins to see them.',
       );
     }
-    throw new ToolError(`Use plugin with one of: ${candidates.map((item) => item.account.handle).join(', ')}.`);
+    throw new ToolError(`Use plugin with one of: ${quotedNames(candidates.map((item) => item.account))}.`);
   }
 
   // --- tools ------------------------------------------------------------------------------------
@@ -324,13 +332,15 @@ export class PluginCallsService implements OnModuleInit {
       for (const { account } of list) {
         if (input.provider && account.provider !== input.provider) continue;
         const abilities = this.accounts.abilities(account, null);
+        // Its name first: what plugin takes, then whose and where (contracts/plugins.md, "Agent tools").
         plugins.push({
-          id: account.id,
-          kind: 'account',
+          name: account.name,
           provider: account.provider,
           providerName: providerName(account.provider),
-          name: account.handle,
+          handle: account.handle,
           owner: account.owner_kind === 'person' ? 'you' : 'workspace',
+          kind: 'account',
+          id: account.id,
           status: account.status,
           abilities: abilities.map((ability) => ({ id: ability.id, label: ability.label, rule: ability.rule })),
           use: 'run_plugin_api',
@@ -526,7 +536,7 @@ export class PluginCallsService implements OnModuleInit {
     const missing = [...set.list, ...set.outside].some((item) => item.account.provider === providerOfApi) ? undefined : await this.missingText(set, providerOfApi);
     const { account } = this.pick(set, providerOfApi, input.plugin, missing);
     const api = (await this.catalogOf(account)).find((candidate) => candidate.api === input.api);
-    if (!api) throw new ToolError(`${account.handle} has no API ${input.api}. Use find_plugin_apis with plugin to see its APIs.`);
+    if (!api) throw new ToolError(`${account.name} has no API ${input.api}. Use find_plugin_apis with plugin to see its APIs.`);
     if (account.status === 'needs_reconnect') throw new ToolError(this.reconnectText(account));
 
     // An API that writes only sometimes is checked per input: calls that only read run as reads.
@@ -539,7 +549,7 @@ export class PluginCallsService implements OnModuleInit {
     const ability = abilityOf(api, writesNow);
     const abilityLabel = labelOf(account.provider, ability);
     // A run that plans first reads, but writes nothing until its plan is approved (contracts/agent-runs.md, "Plan first").
-    if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.handle));
+    if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.name));
     const accountRule = this.accounts.ruleOf(account, ability, (await caller.strict?.()) ?? false);
     const toolRule = await caller.toolRule();
     const ruled = stricter(accountRule, toolRule);
@@ -550,7 +560,7 @@ export class PluginCallsService implements OnModuleInit {
       await this.record(ctx, account, api, ability, writes, inputs, 'refused', { approvalId: null, ran: false, errorCode: accountRule === 'off' ? 'off' : 'tool_off' }).catch((error: unknown) =>
         this.logger.warn(`Account ${account.id}: could not record a refused call: ${error instanceof Error ? error.message : String(error)}`),
       );
-      throw new ToolError(`${abilityLabel} is turned off for ${account.handle}${accountRule === 'off' ? '' : ' in this run'}. Carry on without it.`);
+      throw new ToolError(`${abilityLabel} is turned off for ${account.name}${accountRule === 'off' ? '' : ' in this run'}. Carry on without it.`);
     }
     if (inputs.length > 1 && !writes) {
       // A batch of reads runs call by call; no card.
@@ -565,7 +575,7 @@ export class PluginCallsService implements OnModuleInit {
     // Ask: a run's card, or a local session's (an agent on the person's computer, or a key's client).
     const local = !caller.run ? (caller.local ?? null) : null;
     if (!local && (!caller.run || !caller.held)) {
-      throw new ToolError(`${abilityLabel} for ${account.handle} asks a person first, and only agent runs can ask. Start a chat or a task instead.`);
+      throw new ToolError(`${abilityLabel} for ${account.name} asks a person first, and only agent runs can ask. Start a chat or a task instead.`);
     }
     await this.validate(caller.workspaceId, account, api, inputs);
     const waiting: Array<{ count: number }> = local
@@ -602,7 +612,8 @@ export class PluginCallsService implements OnModuleInit {
         id: account.id,
         provider: account.provider,
         providerName: providerName(account.provider),
-        name: account.handle,
+        name: account.name,
+        handle: account.handle,
         owner: account.owner_kind === 'workspace' ? { kind: 'workspace' } : { kind: 'person', userId: account.owner_user_id, name: account.owner_name ?? '' },
       },
       api: { sku: api.api, title: api.title },
@@ -797,7 +808,7 @@ export class PluginCallsService implements OnModuleInit {
 
   private reconnectText(account: AccountRow): string {
     const who = account.owner_kind === 'person' ? `${account.owner_name || 'Its person'} can` : 'An owner or admin can';
-    return `${account.handle} needs to be connected again. ${who} reconnect it in Plugins.`;
+    return `${account.name} needs to be connected again. ${who} reconnect it in Plugins.`;
   }
 
   /** Checks calls' input before a card shows them: the connect service's check (free), or the mail client's schema. */
@@ -958,10 +969,10 @@ export class PluginCallsService implements OnModuleInit {
     if (failure) {
       const error = this.toolErrorOf(failure, account);
       if (!results.length) throw error;
-      return { status: 'done', results, failed: error.message, note: this.fence(account.provider, account.handle) };
+      return { status: 'done', results, failed: error.message, note: this.fence(account.provider, account.name) };
     }
     if (account.status !== 'connected') await this.accounts.setStatus(account.id, 'connected', null);
-    return { status: 'done', results, note: this.fence(account.provider, account.handle) };
+    return { status: 'done', results, note: this.fence(account.provider, account.name) };
   }
 
   /** The connect service's or the mail client's refusal as words the agent can act on; notes the account's state. */
@@ -973,7 +984,7 @@ export class PluginCallsService implements OnModuleInit {
         void this.accounts.setStatus(account.id, 'needs_reconnect', error.message);
         return new ToolError(this.reconnectText(account));
       }
-      if (error.code === 'unreachable') return new ToolError(`The mail server of ${account?.handle ?? 'this mailbox'} can't be reached right now. Try again shortly.`);
+      if (error.code === 'unreachable') return new ToolError(`The mail server of ${account?.name ?? 'this mailbox'} can't be reached right now. Try again shortly.`);
       return new ToolError(error.message);
     }
     if (error instanceof CloudError) {
@@ -981,7 +992,7 @@ export class PluginCallsService implements OnModuleInit {
         void this.accounts.setStatus(account.id, 'needs_reconnect', 'The provider asks for the account to be connected again.');
         return new ToolError(this.reconnectText(account));
       }
-      if (error.code === 'missing_capability') return new ToolError(`${account?.handle ?? 'This account'} doesn't allow this. Reconnect it to give Otterflo full access.`);
+      if (error.code === 'missing_capability') return new ToolError(`${account?.name ?? 'This account'} doesn't allow this. Reconnect it to give Otterflo full access.`);
       if (error.code === 'plan_limit') {
         const month = new Date().toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
         return new ToolError(`This server's plan has used its plugin calls for ${month}, so the call did not run. A server admin can change the plan on app.otterflo.com.`);
@@ -990,7 +1001,7 @@ export class PluginCallsService implements OnModuleInit {
         const seconds = Number(error.details?.retryAfterSeconds ?? error.retryAfterSeconds ?? 60);
         const minutes = Math.max(1, Math.ceil(seconds / 60));
         const note = typeof error.details?.providerNote === 'string' && error.details.providerNote ? ` ${error.details.providerNote}` : '';
-        return new ToolError(`${account ? providerName(account.provider) : 'The provider'} is limiting ${account?.handle ?? 'this account'} right now. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.${note}`);
+        return new ToolError(`${account ? providerName(account.provider) : 'The provider'} is limiting ${account?.name ?? 'this account'} right now. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.${note}`);
       }
       if (error.code === 'not_linked' || error.status === 401) return new ToolError(`${BLOCK_MESSAGES.not_linked} The call did not run.`);
       if (error.code === 'service_off') return new ToolError(`${BLOCK_MESSAGES.service_off} The call did not run.`);
@@ -1056,7 +1067,7 @@ export class PluginCallsService implements OnModuleInit {
     if (!parts) throw conflict('This account is no longer connected, so this no longer applies.');
     const sku = (plugin.api as Json | undefined)?.sku;
     const api = (await this.catalogOf(parts.account)).find((candidate) => candidate.api === sku);
-    if (!api) throw conflict(`${parts.account.handle} no longer offers this.`);
+    if (!api) throw conflict(`${parts.account.name} no longer offers this.`);
     for (const one of inputs) {
       if (!one) continue;
       if (typeof one !== 'object' || Array.isArray(one) || 'connection' in one || 'accountId' in one) throw invalid('Each input is an object of the API’s fields.');

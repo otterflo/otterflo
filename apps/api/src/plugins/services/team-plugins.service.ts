@@ -15,11 +15,15 @@ type Person = { userId: string; name: string };
 export interface TeamPluginYou {
   status: 'connected' | 'needs_reconnect' | 'not_connected';
   accountId: string | null;
+  /** Your account's own name. */
+  name: string | null;
   handle: string | null;
 }
 
 export interface TeamPluginAccount {
   id: string;
+  /** Its own name ("Acme LinkedIn"). */
+  name: string;
   handle: string;
   status: string;
   folder: string | null;
@@ -165,6 +169,7 @@ export class TeamPluginsService {
         const entry = (entries.get(account.id) ?? []).find((candidate) => candidate.teamId === team.id);
         return {
           id: account.id,
+          name: account.name,
           handle: account.handle,
           status: account.status,
           folder: entry?.subpath ? entryPath(entry) : null,
@@ -201,8 +206,8 @@ export class TeamPluginsService {
       return {
         ...base,
         yourStatus: mine
-          ? { status: mine.status === 'needs_reconnect' ? 'needs_reconnect' : 'connected', accountId: mine.id, handle: mine.handle }
-          : { status: 'not_connected', accountId: null, handle: null },
+          ? { status: mine.status === 'needs_reconnect' ? 'needs_reconnect' : 'connected', accountId: mine.id, name: mine.name, handle: mine.handle }
+          : { status: 'not_connected', accountId: null, name: null, handle: null },
         connectedCount: connected.length,
         connectedMembers: connected.map((userId) => ({ userId, name: people.get(userId) ?? 'Someone' })).sort((a, b) => a.name.localeCompare(b.name)),
         rules: mine ? this.accounts.summary(mine, this.accounts.abilities(mine, null)) : this.defaultRules(ws, provider),

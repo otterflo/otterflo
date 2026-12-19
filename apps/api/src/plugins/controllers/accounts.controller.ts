@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { ApiBearerAuth, ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
-import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithKeyDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
+import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithKeyDto, DefaultNameQueryDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
 import { ConnectFlowsService } from '../services/connect-flows.service.js';
 import { MailSettingsService } from '../services/mail-settings.service.js';
 import { PluginAccountsService } from '../services/plugin-accounts.service.js';
@@ -27,6 +27,16 @@ export class WorkspaceAccountsController {
   @ApiOkResponse({ schema: { type: 'array', items: { type: 'object' } } })
   list(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: ListAccountsQueryDto) {
     return this.accounts.list(actor, id, query.provider);
+  }
+
+  @Get('default-name')
+  @ApiOperation({
+    summary: 'The name a new account starts with',
+    description: "\"Sam's LinkedIn\" for your own, \"Acme LinkedIn\" for the workspace's. `taken`: an account of the provider here has it, so a new one left unnamed gets its handle added.",
+  })
+  @ApiOkResponse({ schema: { type: 'object', properties: { name: { type: 'string' }, taken: { type: 'boolean' } } } })
+  defaultName(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: DefaultNameQueryDto) {
+    return this.accounts.suggestName(actor, id, query);
   }
 
   @Post('connect')
@@ -84,11 +94,11 @@ export class AccountsController {
   }
 
   @Patch()
-  @ApiOperation({ summary: 'Change its rules, who can use it, or a direct mailbox’s login' })
+  @ApiOperation({ summary: 'Change its name, rules, who can use it, or a direct mailbox’s login', description: 'A name another account of the provider here has answers 409.' })
   @ApiOkResponse({ schema: { type: 'object' } })
   async update(@CurrentActor() actor: Actor, @Param('accountId') accountId: string, @Body() body: UpdateAccountDto) {
     if (body.password !== undefined || body.mail !== undefined) await this.flows.updateMailbox(actor, accountId, body);
-    if (body.rules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
+    if (body.name !== undefined || body.rules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
     return this.accounts.get(actor, accountId);
   }
 

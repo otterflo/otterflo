@@ -98,12 +98,12 @@ describe('auto by default: the data migration (e2e)', () => {
     ids.cappedConnection = await connection(capped, 'ask_before_changes');
     ids.gmail = randomUUID();
     await t.db.query(
-      `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, rules) VALUES ($1, $2, 'gmail', 'cloud', 'workspace', 'team@acme.example', $3)`,
+      `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, name, rules) VALUES ($1, $2, 'gmail', 'cloud', 'workspace', 'team@acme.example', 'Acme Gmail', $3)`,
       [ids.gmail, acme, JSON.stringify({ draft: 'ask', organize: 'off', send: 'ask', delete: 'ask' })],
     );
     ids.slack = randomUUID();
     await t.db.query(
-      `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, rules) VALUES ($1, $2, 'slack', 'cloud', 'workspace', 'acme', $3)`,
+      `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, name, rules) VALUES ($1, $2, 'slack', 'cloud', 'workspace', 'acme', 'Acme Slack', $3)`,
       [ids.slack, acme, JSON.stringify({ organize: 'ask', post: 'allowed' })],
     );
 

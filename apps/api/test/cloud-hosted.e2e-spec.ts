@@ -119,7 +119,7 @@ describe('Otterflo Cloud on hosted Otterflo: the service token (e2e)', () => {
     expect(gmail.body.error).toMatchObject({ reason: 'use_oauth', message: 'This mailbox doesn’t connect with a password here.' });
     expect(gmail.body.error).not.toHaveProperty('useProvider');
     const account = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send(form).expect(201)).body;
-    expect(account).toMatchObject({ provider: 'imap', via: 'cloud', name: 'sales@acme.example', mail: null });
+    expect(account).toMatchObject({ provider: 'imap', via: 'cloud', name: "Alex's Email", handle: 'sales@acme.example', mail: null });
     expect(JSON.stringify(account)).not.toContain('correct-app-password');
     expect((await t.db.query(`SELECT password_sealed FROM plugin_accounts WHERE id = $1`, [account.id])).rows[0].password_sealed).toBeNull();
   });

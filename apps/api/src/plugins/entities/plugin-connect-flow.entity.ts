@@ -46,6 +46,10 @@ export class PluginConnectFlow {
   @Column({ type: 'jsonb', default: () => "'[]'" })
   usedBy: Array<{ teamId: string; subpath: string | null }>;
 
+  /** The name the person gave the new account; null: the default ("Account names"). */
+  @Column({ type: 'text', nullable: true })
+  name: string | null;
+
   /** The connect service's sign-in session. */
   @Index('idx_plugin_connect_flows_session_id')
   @Column({ type: 'text', nullable: true })

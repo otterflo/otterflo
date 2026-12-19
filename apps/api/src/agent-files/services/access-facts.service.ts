@@ -232,6 +232,7 @@ export class AccessFactsService {
     return accounts
       .filter((account) => accountReaches(account, entries.get(account.id) ?? [], reach))
       .map((account: AccountRow) => ({
+        name: account.name,
         handle: account.handle,
         providerName: providerName(account.provider),
         whose: account.owner_kind === 'workspace' ? ('workspace' as const) : ('yours' as const),

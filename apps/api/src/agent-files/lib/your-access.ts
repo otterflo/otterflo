@@ -35,7 +35,7 @@ export interface AccessFacts {
   /** The workspace's GitHub link: pull requests open only while it is connected. */
   github: 'connected' | 'suspended' | 'none';
   databases: Array<{ name: string; folder: string; kind: string; audience: string | null; masked: boolean }>;
-  plugins: Array<{ handle: string; providerName: string; whose: 'workspace' | 'yours'; abilities: Array<{ id: string; rule: AbilityRule }> }>;
+  plugins: Array<{ name: string; handle: string; providerName: string; whose: 'workspace' | 'yours'; abilities: Array<{ id: string; rule: AbilityRule }> }>;
   secrets: string[];
   budgets: {
     /** The most one run may spend: a run's own limit, or the person's role cap. */
@@ -164,7 +164,8 @@ function pluginsLine(facts: AccessFacts): string | null {
     const whose = plugin.whose === 'workspace' ? "the workspace's" : 'yours';
     // A call's rule is the stricter of the ability's and run_plugin_api's (contracts/plugins.md, "Rules").
     const abilities = plugin.abilities.map(({ id, rule }) => `${id} ${RULE_NAMES[callsAsk && rule === 'allowed' ? 'ask' : rule]}`).join(', ');
-    return `${plugin.handle} (${plugin.providerName}, ${whose}): ${abilities}`;
+    // Its name first: what run_plugin_api's plugin takes.
+    return `${plugin.name} (${plugin.providerName} · ${plugin.handle}, ${whose}): ${abilities}`;
   });
   return `- Plugins: ${accounts.join(' · ')}`;
 }

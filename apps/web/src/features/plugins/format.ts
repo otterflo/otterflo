@@ -176,7 +176,8 @@ export function rowSubtitle(plugin: Plugin): string {
     return [plugin.providerName, ruleSummary(plugin.rules), place, detail?.runner ? `through ${detail.runner.name}` : null].filter(Boolean).join(" · ");
   }
   const kind = (plugin.detail as { accountKind?: AccountKind | null } | null)?.accountKind ?? null;
-  const lead = providerLine(plugin.providerName, kind);
+  // Under the account's own name: its provider and the account there.
+  const lead = [providerLine(plugin.providerName, kind), plugin.handle && plugin.handle !== plugin.name ? plugin.handle : null].filter(Boolean).join(" · ");
   if (plugin.owner.kind === "person") return `${lead} · only runs for ${firstName(plugin.owner.name)}`;
   return `${lead} · ${usedByLine(plugin.usedBy)}`;
 }
@@ -353,9 +354,14 @@ export function editLabel(plugin: PluginApproval): string | null {
   return null;
 }
 
-/** "Email (IMAP) · hello@acme.example": the account a card writes through. */
+/**
+ * "Acme support inbox · hello@acme.example": the account a card writes through, by its own name.
+ * A card made before names came in has no handle: "Email (IMAP) · hello@acme.example".
+ */
 export function cardAccount(plugin: PluginApproval): string {
-  return `${plugin.account.providerName} · ${plugin.account.name}`;
+  const { name, handle, providerName } = plugin.account;
+  if (!handle) return `${providerName} · ${name}`;
+  return handle.toLowerCase() === name.toLowerCase() ? `${providerName} · ${name}` : `${name} · ${handle}`;
 }
 
 // Edits before sending (contracts/plugins.md, "Answers") ----------------------------------------
