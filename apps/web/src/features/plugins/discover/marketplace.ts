@@ -154,8 +154,8 @@ export type CardStatus = { tone: "success" | "warning" | "muted"; label: string;
 export function cardStatus(entry: Pick<CatalogEntry, "connected" | "requested" | "available">, row: ConnectedRow | undefined): CardStatus {
   if (row || entry.connected > 0) {
     if (!row) return { tone: "success", label: "Connected", detail: null };
-    if (row.status === "needs_attention") return { tone: "warning", label: "Needs attention", detail: connectedHow(row) };
-    return { tone: "success", label: "Connected", detail: connectedHow(row) };
+    if (row.status === "needs_attention") return { tone: "warning", label: "Needs attention", detail: connectedHow(row, entry.connected) };
+    return { tone: "success", label: "Connected", detail: connectedHow(row, entry.connected) };
   }
   const requested = entry.requested;
   if (requested && requested.open > 0) {
@@ -168,9 +168,9 @@ export function cardStatus(entry: Pick<CatalogEntry, "connected" | "requested" |
   return null;
 }
 
-/** "one shared account", "9 people signed in". */
-export function connectedHow(row: ConnectedRow): string {
-  if (row.who.mode === "shared") return "one shared account";
+/** "one shared account", "2 accounts", "9 people signed in". `accounts`: how many of the app's accounts are connected. */
+export function connectedHow(row: ConnectedRow, accounts = 1): string {
+  if (row.who.mode === "shared") return accounts > 1 ? `${accounts} accounts` : "one shared account";
   const n = row.who.signedIn;
   return `${n} ${n === 1 ? "person" : "people"} signed in`;
 }

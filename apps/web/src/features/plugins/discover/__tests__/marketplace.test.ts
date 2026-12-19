@@ -69,6 +69,7 @@ describe("a card's words", () => {
   it("says how people sign in when connected, who asked for it, or nothing", () => {
     expect(cardStatus(entry("imap"), connected("imap"))).toEqual({ tone: "success", label: "Connected", detail: "9 people signed in" });
     expect(cardStatus(entry("slack"), connected("slack"))).toEqual({ tone: "success", label: "Connected", detail: "one shared account" });
+    expect(cardStatus({ ...entry("slack"), connected: 2 }, connected("slack"))).toEqual({ tone: "success", label: "Connected", detail: "2 accounts" });
     expect(cardStatus(entry("hubspot"), undefined)).toEqual({ tone: "warning", label: "Requested by Sam", detail: "for Marketing" });
     expect(cardStatus({ ...entry("hubspot"), requested: { open: 1, teams: [], mine: true, by: [] } }, undefined)?.label).toBe("Requested by you");
     expect(cardStatus(entry("jira"), undefined)).toBeNull();
