@@ -86,6 +86,7 @@ COPY packages/typescript-config packages/typescript-config
 COPY packages/agent-registry packages/agent-registry
 COPY packages/net-policy packages/net-policy
 COPY packages/model-prices packages/model-prices
+COPY packages/lookups packages/lookups
 COPY packages/policy packages/policy
 COPY packages/diff packages/diff
 COPY packages/design/package.json packages/design/

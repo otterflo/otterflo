@@ -36,6 +36,7 @@
     "@otterflo/cad": "workspace:*",
     "@otterflo/design": "workspace:*",
     "@otterflo/diff": "workspace:*",
+    "@otterflo/lookups": "workspace:*",
     "@otterflo/model-prices": "workspace:*",
     "@otterflo/net-policy": "workspace:*",
     "@otterflo/pcb": "workspace:*",

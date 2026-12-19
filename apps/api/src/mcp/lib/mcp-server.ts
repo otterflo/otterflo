@@ -28,6 +28,8 @@ import { type DecisionToolset, registerDecisionTools } from '../../decision-card
 import { registerSkillTools, type SkillToolset } from '../../skills/lib/skill-tools.js';
 import { type PlanToolset, registerPlanTools } from '../../plans/lib/plan-tools.js';
 import { registerWebTools, type WebToolset } from '../../web-tools/lib/web-tools.js';
+import type { LookupEntry } from '@otterflo/lookups';
+import { type LookupToolset, registerLookupTools } from '../../lookups/lib/lookup-tools.js';
 import { registerImageTools } from '../../images/lib/image-tools.js';
 import type { ImageToolset } from '../../images/lib/image-toolset.js';
 import { ToolError } from './paths.js';
@@ -65,6 +67,7 @@ export const MCP_INSTRUCTIONS = [
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
   'Memory: recall searches what Otterflo remembers and past work; remember saves a lasting fact. Never edit a MEMORY.md file.',
   'When web_search and web_fetch are listed, they look things up on the public web: search first, then read the pages that matter.',
+  "Built-in lookups (company_lookup, news_search and the others listed) answer from the public web and data sources for a small price each; prefer a connected plugin when the person's own account has the answer.",
   LINK_ITEMS,
 ].join(' ');
 
@@ -128,10 +131,16 @@ export function createMcpServer(
   web?: () => WebToolset,
   /** generate_image, while the workspace can use an image model (contracts/model-routing.md, "Images"). */
   images?: () => Promise<ImageToolset>,
+  /**
+   * The built-in lookups this caller has (contracts/lookups.md, "MCP tools"): each a tool of its
+   * own, and the instructions' lines for the ones turned off or answered by a plugin.
+   */
+  lookups?: { toolset: () => LookupToolset; listed: readonly LookupEntry[]; instructions: readonly string[] },
 ): McpServer {
+  const serverInstructions = lookups?.instructions.length ? [MCP_INSTRUCTIONS, ...lookups.instructions].join(' ') : MCP_INSTRUCTIONS;
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
-    { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS, ...(local ? { requestState: local.requestState } : {}) },
+    { capabilities: { tools: {} }, instructions: serverInstructions, ...(local ? { requestState: local.requestState } : {}) },
   );
   const tools: Record<string, RegisteredTool> = {};
 
@@ -291,6 +300,8 @@ export function createMcpServer(
   if (plans) registerPlanTools(server, plans, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // web_search and web_fetch (contracts/web-tools.md): listed while the server has a web service.
   if (web) registerWebTools(server, web, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // The built-in lookups (contracts/lookups.md, "MCP tools"): each one on and available, a tool of its own.
+  if (lookups) registerLookupTools(server, lookups.toolset, tools, lookups.listed, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
   if (images) registerImageTools(server, images, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
