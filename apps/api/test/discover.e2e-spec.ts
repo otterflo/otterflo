@@ -143,6 +143,12 @@ describe('Discover (e2e)', () => {
     ]);
     expect((await app(alex, 'notion')).connectedSummary).toMatchObject({ provider: 'notion', status: 'connected' });
 
+    // A lookup switched to the account: its row answers it, until the lookup is on again.
+    await alex.agent.put(`/v1/workspaces/${ws}/lookups/company_lookup`).send({ on: false, answeredBy: { accountId: shared } }).expect(200);
+    expect((await connected(alex))[0].answers).toEqual([{ lookup: 'company_lookup', title: 'Look up a company' }]);
+    await alex.agent.put(`/v1/workspaces/${ws}/lookups/company_lookup`).send({ on: true }).expect(200);
+    expect((await connected(alex))[0].answers).toEqual([]);
+
     // Unused for 30 days: connected long ago, no call since.
     await t.db.query(`UPDATE "plugin_accounts" SET "created_at" = now() - interval '40 days' WHERE "id" = $1`, [shared]);
     expect((await connected(alex))[0]).toMatchObject({ status: 'unused' });
