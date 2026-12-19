@@ -204,8 +204,8 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       });
       // Notion's own words; its five reads and three writes, as the connect service labels them.
       expect(account.abilities).toEqual([
-        { id: 'read', label: 'Read pages and databases', effect: 'read', rule: 'allowed', default: 'allowed', takes: ['allowed', 'ask', 'off'], apis: 5 },
-        { id: 'change', label: 'Create and edit pages', effect: 'write', rule: 'ask', default: 'ask', takes: ['allowed', 'ask', 'off'], apis: 3 },
+        { id: 'read', label: 'Read pages and databases', effect: 'read', rule: 'allowed', default: 'allowed', takes: ['allowed', 'needs_approval', 'ask', 'off'], apis: 5 },
+        { id: 'change', label: 'Create and edit pages', effect: 'write', rule: 'ask', default: 'ask', takes: ['allowed', 'needs_approval', 'ask', 'off'], apis: 3 },
       ]);
       // At the connect service: keyed by our own id, with an owner tag that names nobody.
       const atCloud = fake.accounts.get(samNotion)!;
@@ -344,9 +344,9 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(stored).not.toContain('sample-key-local-only-0001');
       // A provider without words of its own: the generic ones, and every ability its APIs carry. Spend only asks or is off.
       expect(account.abilities.map((ability: Json) => [ability.id, ability.label, ability.takes])).toEqual([
-        ['read', 'Read', ['allowed', 'ask', 'off']],
-        ['change', 'Make changes', ['allowed', 'ask', 'off']],
-        ['post', 'Post and reply', ['allowed', 'ask', 'off']],
+        ['read', 'Read', ['allowed', 'needs_approval', 'ask', 'off']],
+        ['change', 'Make changes', ['allowed', 'needs_approval', 'ask', 'off']],
+        ['post', 'Post and reply', ['allowed', 'needs_approval', 'ask', 'off']],
         ['spend', 'Change budgets and spend', ['ask', 'off']],
       ]);
       await alex.agent.patch(`/v1/plugins/accounts/${account.id}`).send({ rules: { spend: 'allowed' } }).expect(400);
