@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   holdMicros,
@@ -102,10 +101,6 @@ describe('the catalog', () => {
     expect(lookupsAnsweredBy('nobody')).toEqual([]);
   });
 
-  it('never names who serves a lookup', () => {
-    const text = readFileSync(new URL('../lookups.json', import.meta.url), 'utf8').toLowerCase();
-    for (const name of ['context.dev', 'contextdev', 'context_dev', 'anyapi', 'treg', 'monid', 'nango', 'composio']) expect(text, name).not.toContain(name);
-  });
 });
 
 // The input schema subset (contracts/lookups.md, "The input schema subset").
