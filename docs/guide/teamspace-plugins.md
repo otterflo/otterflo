@@ -27,6 +27,14 @@ When your team uses **Each person**, open the team folder or **Plugins** and cho
 
 If an agent asks for a service you haven’t connected, look under **Agents asked for** in **Plugins**.
 
+When an owner or admin reminds you to sign in again, the reminder appears in **Plugins** with **Sign in again**.
+
+## Ask for an app
+
+Open **Plugins › Discover**, pick the app, and choose **Ask an admin**. Pick the team folder it is for and, if you like, say why. Owners and admins get it in their Inbox and see it on the app’s page. If they decline, the app’s page says **Declined**.
+
+On hosted Otterflo, **Request an app** at the bottom of Discover’s categories asks us for an app that isn’t listed yet.
+
 ## Who sees what
 
 Everyone in a team folder can see what its tasks’ agents do. With **Each person**, only you see what an agent reads from your account. Others, including owners and admins, see a summary such as “A step in alex@acme.example.” Anything the agent writes to the team folder follows the folder’s sharing rules.
@@ -34,5 +42,8 @@ Everyone in a team folder can see what its tasks’ agents do. With **Each perso
 ## For owners and admins
 
 - Choose **Add a plugin** on the team folder page, pick a service, then choose **Each person connects their own** or **One shared account**.
+- In **Plugins › Discover**, open an app and choose **Connect**. Under **Who signs in**, pick **One shared account** (you sign in once, for everyone in the folders) or **Each person signs in** (each person connects their own). Turn on the **Team folders** that may use it; a folder someone asked for starts on, marked **Requested**. **Agent rules** shows what agents may do by default; **Change** opens the account’s rules once it is connected.
+- A request shows on the app’s page and in your Inbox. **Approve** opens the connect dialog with the requested folder on. **Decline** closes it for everyone.
+- **Discover › Connected** lists what the team connected: who signs in, the team folders, this week’s calls and the status. **Remind** nudges everyone who needs to sign in again (once a day per app). **Remove** disconnects a shared account nobody used in 30 days.
 - Use the **···** menu to change how the team uses a service or remove it from the team. Removing it also takes the team off any shared account for that service. Personal accounts stay connected.
 - Changing the account mode or removing a plugin takes effect immediately, including for tasks already running.

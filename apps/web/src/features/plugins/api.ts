@@ -11,7 +11,9 @@ import type {
   Account,
   AccountPatch,
   ApiKeyInput,
+  AppPage,
   AskedProvider,
+  ConnectedRow,
   ConnectFlow,
   ConnectInput,
   ImapForm,
@@ -74,8 +76,33 @@ export function createPluginsApi(request: Requester) {
     },
     /** Agents asked for (W142): providers runs needed that the person has no plugin of, best first. */
     asked: async (workspaceId: string) => (await request<{ asked: AskedProvider[] }>("GET", `${ws(workspaceId)}/plugins/asked`)).asked,
-    /** Ask an admin (Q5): an Inbox item for the workspace's owners and admins. */
-    requestPlugin: (workspaceId: string, provider: string) => request<PluginRequest>("POST", `${ws(workspaceId)}/plugins/requests`, { provider }),
+    /** Ask an admin (Q5): an Inbox item for the workspace's owners and admins, with the team folder it is for and why (Discover). */
+    requestPlugin: (workspaceId: string, provider: string, options: { teamId?: string | null; reason?: string | null } = {}) =>
+      request<PluginRequest>("POST", `${ws(workspaceId)}/plugins/requests`, {
+        provider,
+        ...(options.teamId ? { teamId: options.teamId } : {}),
+        ...(options.reason?.trim() ? { reason: options.reason.trim() } : {}),
+      }),
+    /** Declines a request (owners and admins): no longer open for anyone. */
+    declineRequest: (workspaceId: string, requestId: string) => request<PluginRequest>("POST", `${ws(workspaceId)}/plugins/requests/${encodeURIComponent(requestId)}/decline`),
+    /** An app's page (P13): `all` lists every API of each group. */
+    appPage: (workspaceId: string, provider: string, all = false) =>
+      request<AppPage>("GET", `${ws(workspaceId)}/plugins/catalog/${encodeURIComponent(provider)}${all ? "?apis=all" : ""}`),
+    /** What the team has connected (P15). */
+    connected: async (workspaceId: string) => (await request<{ rows: ConnectedRow[] }>("GET", `${ws(workspaceId)}/plugins/connected`)).rows,
+    /** Reminds each member whose own account of the provider needs signing in again (owners and admins; 429 within a day). */
+    remind: (workspaceId: string, provider: string) => request<{ reminded: number }>("POST", `${ws(workspaceId)}/plugins/providers/${encodeURIComponent(provider)}/remind`),
+    /** Request an app the catalog doesn't have: hosted feedback of the kind `app_request` (contracts/lookups.md, "Requests"). */
+    requestApp: (workspaceId: string, input: { name: string; why: string; page: string | null }) =>
+      request<{ id: string; createdAt: string }>("POST", "/v1/feedback", {
+        kind: "app_request",
+        message: input.why.trim() ? `${input.name.trim()}: ${input.why.trim()}` : input.name.trim(),
+        workspaceId,
+        page: input.page,
+        appVersion: null,
+        screenshot: null,
+        consoleNote: null,
+      }),
     /** The Inbox's `plugin_request` items, for owners and admins. */
     pluginRequests: (workspaceId: string, status: "open" | "handled" | "all", since?: string | null) => {
       const query = new URLSearchParams({ status });
@@ -105,6 +132,8 @@ export const pluginKeys = {
   requests: (workspaceId: string) => ["workspaces", workspaceId, "inbox", "plugin-requests"] as const,
   team: (workspaceId: string, teamId: string) => ["workspaces", workspaceId, "plugins", "teams", teamId] as const,
   nudges: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "nudges"] as const,
+  app: (workspaceId: string, provider: string, all = false) => ["workspaces", workspaceId, "plugins", "catalog", provider, all ? "all" : "some"] as const,
+  connected: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "connected"] as const,
   account: (accountId: string) => ["plugin-accounts", accountId] as const,
   actions: (accountId: string) => ["plugin-accounts", accountId, "actions"] as const,
 };
@@ -168,6 +197,54 @@ export function useRequestPlugin(workspaceId: string) {
   return useMutation({ mutationFn: (provider: string) => pluginsApi.requestPlugin(workspaceId, provider) });
 }
 
+/** An app's page (P13). */
+export const appPageQuery = (workspaceId: string, provider: string, all = false) =>
+  queryOptions({
+    queryKey: pluginKeys.app(workspaceId, provider, all),
+    queryFn: () => pluginsApi.appPage(workspaceId, provider, all),
+    retry: (count, error) => !isApiError(error, "not_found") && count < 2,
+  });
+
+/** The Connected tab (P15). */
+export const connectedQuery = (workspaceId: string) => queryOptions({ queryKey: pluginKeys.connected(workspaceId), queryFn: () => pluginsApi.connected(workspaceId), staleTime: 30_000 });
+
+/** Discover's request for an app of the catalog, with its team folder and why. */
+export function useRequestApp(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ provider, teamId, reason }: { provider: string; teamId?: string | null; reason?: string | null }) => pluginsApi.requestPlugin(workspaceId, provider, { teamId, reason }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: pluginKeys.catalog(workspaceId) }),
+  });
+}
+
+/** Declines a request (owners and admins). */
+export function useDeclineRequest(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (requestId: string) => pluginsApi.declineRequest(workspaceId, requestId),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: pluginKeys.catalog(workspaceId) });
+      void queryClient.invalidateQueries({ queryKey: pluginKeys.requests(workspaceId) });
+    },
+  });
+}
+
+/** Remind, on the Connected tab (owners and admins). */
+export function useRemind(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (provider: string) => pluginsApi.remind(workspaceId, provider),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: pluginKeys.connected(workspaceId) }),
+  });
+}
+
+/** Request an app the catalog doesn't have (hosted feedback). */
+export function useRequestNewApp(workspaceId: string) {
+  return useMutation({ mutationFn: (input: { name: string; why: string; page: string | null }) => pluginsApi.requestApp(workspaceId, input) });
+}
+
 /** W122's Recent agent actions: the newest few. */
 export const actionsQuery = (accountId: string, limit = 5) =>
   queryOptions({ queryKey: [...pluginKeys.actions(accountId), limit] as const, queryFn: () => pluginsApi.actions(accountId, { limit }) });
@@ -177,6 +254,7 @@ function invalidateAccount(queryClient: ReturnType<typeof useQueryClient>, works
   void queryClient.invalidateQueries({ queryKey: pluginKeys.list(workspaceId) });
   void queryClient.invalidateQueries({ queryKey: pluginKeys.catalog(workspaceId) });
   void queryClient.invalidateQueries({ queryKey: pluginKeys.asked(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: pluginKeys.connected(workspaceId) });
   if (accountId) void queryClient.invalidateQueries({ queryKey: pluginKeys.account(accountId) });
 }
 

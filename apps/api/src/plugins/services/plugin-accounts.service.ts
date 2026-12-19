@@ -25,6 +25,7 @@ import {
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import type { ConnectApi } from '../lib/connect-client.js';
 import { MAIL_APIS, MAIL_INPUT_ROLES } from '../lib/mail/mail-client.js';
+import { marketplaceName } from '../lib/marketplace.js';
 import type { AccountMail, AccountStatus } from '../entities/plugin-account.entity.js';
 import { ConnectService } from './connect.service.js';
 
@@ -123,7 +124,7 @@ const PROVIDER_NAMES: Record<string, string> = {
 };
 
 export const providerName = (provider: string): string =>
-  PROVIDER_NAMES[provider] ?? provider.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+  PROVIDER_NAMES[provider] ?? marketplaceName(provider) ?? provider.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
 
 /** How long a routine counts as needing an account after its runs last used it. */
 const ROUTINE_NEEDS_DAYS = 30;

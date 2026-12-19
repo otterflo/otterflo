@@ -5,11 +5,10 @@ import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
 import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
 import { Tree, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
-import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
 import {
   Alert02Icon,
   ArrowReloadHorizontalIcon,
-  DashboardSquare01Icon,
+  Compass01Icon,
   Home01Icon,
   HugeiconsIcon,
   Settings02Icon,
@@ -25,17 +24,21 @@ import { sourcesQuery } from "@/features/sources/api";
 import { onTreeKeys, SourceRows } from "@/features/sources/side-panel";
 import { useTaskTeams } from "@/features/tasks/task-bits";
 import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
-import { PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
+import { PanelTree, usePanelOpen } from "@/features/side-panel/panel-tree";
 import type { SidePanelSection } from "@/features/side-panel/registry";
 import { groupByTeamspace } from "@/features/side-panel/teamspace-groups";
 import { defaultOpenKeys, NOTHING_YET, teamspaceNodes } from "@/features/side-panel/teamspace-tree";
-import { activityQuery, catalogQuery, pluginsQuery, teamPluginsQuery } from "./api";
+import { activityQuery, pluginsQuery, teamPluginsQuery } from "./api";
 import { AddPluginMenu, useConnecting } from "./connecting";
 import { canOpen, rowTitle, statusNote } from "./format";
-import { categoryCounts, pluginTarget } from "./home";
+import { pluginTarget } from "./home";
+import { CategoryIcon } from "./discover/category-icon";
+import { useLookupsNavCount } from "@/features/lookups/api";
+import { lookupsAt } from "@/features/lookups/routes";
+import { discoverAt } from "./discover/routes";
 import { pluginOwners, teamPluginRows } from "./panel-groups";
 import { ProviderTile } from "./provider-tile";
-import type { Plugin, PluginGroup } from "./types";
+import type { Plugin } from "./types";
 
 /** How many changes through each account wait for the person: their pending write cards. */
 function useWaitingByAccount(workspaceId: string): ReadonlyMap<string, number> {
@@ -55,7 +58,8 @@ function useWaitingByAccount(workspaceId: string): ReadonlyMap<string, number> {
  * of what the person may connect) and Home pinned, then
  * Teamspaces (each teamspace's plugins, Shared or Each person, as its page shows them), Workspace
  * (the workspace's own accounts, GitHub and databases, a database opening to its tables), Yours (the
- * person's own accounts) and Browse (the catalog's groups with how many each). A connected plugin
+ * person's own accounts). Discover and Lookups sit under Home (contracts/lookups.md, "Side panel"): Discover's
+ * categories replace Browse, and `?category=` keeps working on the home. A connected plugin
  * shows the halftone sea while a run uses it, how many changes wait for the person, or a warning.
  */
 export function PluginsSidePanel() {
@@ -66,6 +70,7 @@ export function PluginsSidePanel() {
   const { start, dialogs } = useConnecting();
   const rest = useRouterState({ select: (state) => workspaceRelativePath(state.location.pathname) });
   const search = useSearch({ strict: false }) as { category?: string };
+  const lookupsOn = useLookupsNavCount(workspace.id);
 
   return (
     <ActivitySidePanel
@@ -92,6 +97,14 @@ export function PluginsSidePanel() {
           {/* + Add a plugin: what the person may connect, by group; with nothing to add, the catalog. */}
           <AddPluginMenu onConnect={start} trigger={<NewRow label="Add a plugin" />} onNothingToAdd={() => void navigate(BROWSE_ALL)} />
           <PinnedRow label="Home" icon={Home01Icon} selected={rest === "/plugins" && !search.category} onOpen={() => void navigate({ ...at.plugins(), search: {} })} />
+          <PinnedRow label="Discover" icon={Compass01Icon} selected={rest.startsWith("/plugins/discover")} onOpen={() => void navigate({ ...discoverAt.discover(), search: {} })} />
+          <PinnedRow
+            label="Lookups"
+            icon={<CategoryIcon category="lookups" className="size-4" />}
+            selected={rest.startsWith("/plugins/lookups")}
+            trailing={<MetaCount value={lookupsOn} />}
+            onOpen={() => void navigate(lookupsAt.page())}
+          />
         </PinnedRows>
       }
       sections={PLUGINS_SECTIONS}
@@ -102,7 +115,7 @@ export function PluginsSidePanel() {
 }
 
 /** The whole catalog: where + Add a plugin goes when there's nothing the person may add from its menu. */
-export const BROWSE_ALL = { ...at.plugins(), search: { category: "all" as const } };
+export const BROWSE_ALL = { ...discoverAt.discover(), search: {} };
 
 /** What the Plugins activity shows now: a plugin's page (by id), GitHub's, or the home with a group. */
 function usePluginsHere() {
@@ -232,27 +245,6 @@ function ConnectedRows({ owner }: { owner: "workspace" | "yours" }) {
   );
 }
 
-/** Browse: the catalog's groups, with how many each. */
-function BrowseRows() {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const catalog = useQuery(catalogQuery(workspace.id));
-  const here = usePluginsHere();
-  const counts = categoryCounts(catalog.data?.entries ?? []);
-  const row = (category: PluginGroup | "all", label: string, count: number): PanelNode => ({
-    key: category,
-    label,
-    icon: category === "all" ? <HugeiconsIcon icon={DashboardSquare01Icon} strokeWidth={1.5} aria-hidden /> : <WorkspaceIcon kind={category} />,
-    meta: <MetaCount value={count} />,
-    selected: here.rest === "/plugins" && here.search.category === category,
-    onOpen: () => void navigate({ ...at.plugins(), search: { category } }),
-  });
-  const nodes = [row("all", "All", counts.all), ...counts.groups.map((group) => row(group.id, group.title, group.count))];
-  const [open, toggle] = usePanelOpen("plugins-browse", workspace.id, NONE);
-  return <PanelTree label="Browse" nodes={nodes} open={open} onToggle={toggle} loading={catalog.isPending} />;
-}
-
-const NONE: readonly string[] = [];
 
 const PLUGINS_SECTIONS: readonly SidePanelSection[] = [
   { id: "teamspaces", label: "Team Folders", Body: TeamspacesRows },
@@ -272,7 +264,6 @@ const PLUGINS_SECTIONS: readonly SidePanelSection[] = [
       return { label: "Connect your own", onSelect: () => void navigate({ ...at.plugins(), search: { category: "all" } }) };
     },
   },
-  { id: "browse", label: "Browse", Body: BrowseRows },
 ];
 
 /** One plugin in Connected: its page, and one signal at the right. Someone else's own account is its row only. */

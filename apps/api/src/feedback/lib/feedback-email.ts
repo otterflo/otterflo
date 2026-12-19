@@ -23,7 +23,7 @@ export interface FeedbackEmail {
   attachments: MailAttachment[];
 }
 
-const KIND_LABEL: Record<FeedbackKind, string> = { feedback: 'Feedback', bug: 'Bug report', support: 'Support request' };
+const KIND_LABEL: Record<FeedbackKind, string> = { feedback: 'Feedback', bug: 'Bug report', support: 'Support request', app_request: 'App request' };
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

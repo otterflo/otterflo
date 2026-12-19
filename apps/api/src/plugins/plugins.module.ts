@@ -14,6 +14,7 @@ import { ConnectFlowsController } from './controllers/connect-flows.controller.j
 import { FakeConnectController } from './controllers/fake-connect.controller.js';
 import { PluginRequestsInboxController } from './controllers/plugin-requests-inbox.controller.js';
 import { PluginsController } from './controllers/plugins.controller.js';
+import { DiscoverController } from './controllers/discover.controller.js';
 import { PluginAccountAccess } from './entities/plugin-account-access.entity.js';
 import { PluginAsk } from './entities/plugin-ask.entity.js';
 import { PluginAccount } from './entities/plugin-account.entity.js';
@@ -21,6 +22,7 @@ import { PluginCall } from './entities/plugin-call.entity.js';
 import { PluginConnectFlow } from './entities/plugin-connect-flow.entity.js';
 import { PluginRequestDone } from './entities/plugin-request-done.entity.js';
 import { PluginRequest } from './entities/plugin-request.entity.js';
+import { PluginReminder } from './entities/plugin-reminder.entity.js';
 import { CARD_MEDIA_FETCH_POLICY, DEFAULT_CARD_MEDIA_POLICY } from './lib/card-media.js';
 import { CardMediaService } from './services/card-media.service.js';
 import { ConnectFlowsService } from './services/connect-flows.service.js';
@@ -35,6 +37,7 @@ import { PluginEventsService } from './services/plugin-events.service.js';
 import { PluginRequestsService } from './services/plugin-requests.service.js';
 import { PluginsHomeService } from './services/plugins-home.service.js';
 import { PluginsListService } from './services/plugins-list.service.js';
+import { DiscoverService } from './services/discover.service.js';
 import { TeamPluginsService } from './services/team-plugins.service.js';
 import { TeamPluginsController } from './controllers/team-plugins.controller.js';
 import { TeamPlugin } from './entities/team-plugin.entity.js';
@@ -49,7 +52,7 @@ import { TeamPlugin } from './entities/team-plugin.entity.js';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, PluginAsk, PluginRequest, PluginRequestDone, Run, TeamPlugin]),
+    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, PluginAsk, PluginRequest, PluginRequestDone, PluginReminder, Run, TeamPlugin]),
     CloudModule,
     WorkspacesModule,
     TasksModule,
@@ -61,6 +64,7 @@ import { TeamPlugin } from './entities/team-plugin.entity.js';
   controllers: [
     TeamPluginsController,
     PluginsController,
+    DiscoverController,
     WorkspaceAccountsController,
     AccountsController,
     ConnectFlowsController,
@@ -81,6 +85,7 @@ import { TeamPlugin } from './entities/team-plugin.entity.js';
     TeamPluginsService,
     PluginsHomeService,
     PluginRequestsService,
+    DiscoverService,
     // Images on write cards (lib/card-media.ts): the e2e tests point the fetcher at a local server.
     { provide: CARD_MEDIA_FETCH_POLICY, useValue: DEFAULT_CARD_MEDIA_POLICY },
     CardMediaService,

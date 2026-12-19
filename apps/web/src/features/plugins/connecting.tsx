@@ -17,6 +17,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { catalogQuery, useRefreshAfterConnect, useRequestPlugin } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
+import type { ConnectRequest } from "./discover/connect-dialog";
 import { addableEntries, connectAction, isLockedEntry, type Role } from "./format";
 import { ImapDialog } from "./imap-dialog";
 import { ProviderTile } from "./provider-tile";
@@ -28,6 +29,8 @@ export interface ConnectPreset {
   usedBy?: UsedByEntry[];
   /** The only choice offered ("me" for a teamspace's each-person plugin). */
   only?: OwnerChoice;
+  /** The request it answers (Discover's Approve): P14 starts with its folder on. */
+  request?: ConnectRequest;
 }
 
 /**

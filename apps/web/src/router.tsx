@@ -317,6 +317,18 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/sheets",
         component: lazyRouteComponent(() => import("@/features/files/editor/sheet/dev-gallery"), "SheetsGallery"),
       }),
+      // Built-in lookups' pages (P9 to P11) and Discover's compact card in every state (features/lookups/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/lookups",
+        component: lazyRouteComponent(() => import("@/features/lookups/dev-gallery"), "LookupsGallery"),
+      }),
+      // Discover's boards on made-up data (P12 to P15; features/plugins/discover/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/discover",
+        component: lazyRouteComponent(() => import("@/features/plugins/discover/dev-gallery"), "DiscoverGallery"),
+      }),
       // The activity bar with each kind of item open, for review (shell/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
