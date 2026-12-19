@@ -90,7 +90,7 @@ describe("a category's page (P10, P11)", () => {
   });
 
   it('shows what answers a lookup only while it is off', () => {
-    const answeredBy = { accountId: 'acc', provider: 'hubspot', providerName: 'HubSpot', name: 'Acme', owner: { kind: 'workspace' as const }, setBy: null };
+    const answeredBy = { accountId: 'acc', provider: 'hubspot', providerName: 'HubSpot', name: 'Acme HubSpot', handle: 'acme.example', owner: { kind: 'workspace' as const }, setBy: null };
     expect(lookupRow(lookupById('company_lookup')!, inputs({ switches: [row(null, 'lookup:company_lookup', false)] }), answeredBy).answeredBy).toEqual(answeredBy);
     expect(lookupRow(lookupById('company_lookup')!, inputs(), answeredBy).answeredBy).toBeNull();
   });

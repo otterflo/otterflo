@@ -220,9 +220,11 @@ describe("P11 · what answers instead", () => {
     expect(html).toContain("Agents use what you pick here instead");
     expect(html).toContain(">Nothing<");
     expect(html).toContain("Agents skip it and say it&#x27;s off");
-    expect(html).toContain(">Hootsuite<");
-    expect(html).toContain("Your plugin · shared account, added by Dana");
-    expect(html.indexOf(">Hootsuite<")).toBeLessThan(html.indexOf(">HubSpot<"));
+    // Each account by its own name, its provider under it, and its handle in the tooltip.
+    expect(html).toContain(">Acme<");
+    expect(html).toContain("Hootsuite · shared account, added by Dana");
+    expect(html).toContain('title="Acme sales · acme.example"');
+    expect(html.indexOf(">Acme<")).toBeLessThan(html.indexOf(">Acme sales<"));
     expect(html).toContain("Connect another plugin");
   });
 });

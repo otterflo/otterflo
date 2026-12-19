@@ -63,6 +63,7 @@ export interface ListedLookups {
 interface AccountLite {
   id: string;
   provider: string;
+  name: string;
   handle: string;
   owner_kind: 'workspace' | 'person';
   owner_user_id: string | null;
@@ -180,10 +181,10 @@ export class LookupsService {
   /** The workspace's own plugin accounts a person can see (contracts/plugins.md, "Who sees which plugin"). */
   private async visibleAccounts(workspaceId: string, userId: string, role: 'owner' | 'admin' | 'member', ids?: readonly string[]): Promise<AccountLite[]> {
     const accounts: AccountLite[] = await this.db.query(
-      `SELECT a."id", a."provider", a."handle", a."owner_kind", a."owner_user_id", a."status", a."created_by", c."name" AS "created_by_name"
+      `SELECT a."id", a."provider", a."name", a."handle", a."owner_kind", a."owner_user_id", a."status", a."created_by", c."name" AS "created_by_name"
        FROM "plugin_accounts" a LEFT JOIN "users" c ON c."id" = a."created_by"
        WHERE a."workspace_id" = $1 AND a."owner_kind" = 'workspace' AND a."status" <> 'disconnected' AND ($2::uuid[] IS NULL OR a."id" = ANY($2::uuid[]))
-       ORDER BY lower(a."handle"), a."id"`,
+       ORDER BY lower(a."name"), a."id"`,
       [workspaceId, ids ? [...ids] : null],
     );
     if (!accounts.length) return [];
@@ -239,7 +240,7 @@ export class LookupsService {
       const accounts = new Map((await this.visibleAccounts(caller.workspaceId, caller.userId, role, answered.map((one) => one.accountId))).map((account) => [account.id, account]));
       for (const one of answered) {
         const account = accounts.get(one.accountId);
-        if (account) instructions.push(answeredLine(one.entry, { providerName: providerName(account.provider), name: account.handle }));
+        if (account) instructions.push(answeredLine(one.entry, { providerName: providerName(account.provider), name: account.name }));
         else off.push(one.entry.title);
       }
     }
@@ -387,7 +388,8 @@ export class LookupsService {
         accountId: account.id,
         provider: account.provider,
         providerName: providerName(account.provider),
-        name: account.handle,
+        name: account.name,
+        handle: account.handle,
         owner: { kind: 'workspace' },
         setBy: row.setBy ? { userId: row.setBy, name: row.setByName ?? 'Someone' } : null,
       });
@@ -406,7 +408,8 @@ export class LookupsService {
       accountId: account.id,
       provider: account.provider,
       providerName: providerName(account.provider),
-      name: account.handle,
+      name: account.name,
+      handle: account.handle,
       owner: { kind: 'workspace' },
       createdBy: account.created_by ? { userId: account.created_by, name: account.created_by_name ?? 'Someone' } : null,
     });

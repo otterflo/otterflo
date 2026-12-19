@@ -2,7 +2,7 @@ import type { ReactElement, Ref } from "react";
 import { ArrowRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { ProviderTile } from "@/features/plugins/provider-tile";
-import { priceLabel } from "./format";
+import { answererName, priceLabel } from "./format";
 import { LookupSwitch } from "./lookup-bits";
 import { lookupIcon } from "./lookup-icons";
 import { PlatformLogos } from "./platform-logos";
@@ -104,7 +104,7 @@ function AnsweredStrip({ row, canManage, menu }: { row: LookupRowData; canManage
         <>
           <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.4} aria-hidden className="size-[13px] shrink-0 text-primary" />
           <ProviderTile provider={answered.provider} size={16} className="overflow-hidden rounded-[4px]" />
-          <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-foreground">
+          <span title={answererName(answered)} className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-foreground">
             Your <span className="font-medium">{answered.providerName}</span> plugin answers this instead
           </span>
         </>
