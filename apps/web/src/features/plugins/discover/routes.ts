@@ -7,8 +7,8 @@ import { type Target, WORKSPACE } from "@/lib/links";
 import { type DiscoverCategory, isDiscoverCategory } from "./marketplace";
 
 export const discoverAt = {
-  /** Discover (P12, P15 with `?tab=connected`). */
-  discover: (): Target => ({ to: `${WORKSPACE}/plugins/discover` }),
+  /** The Plugins page (P16; Discover until 2026-12-19, P12, P15 with `?tab=connected`): the section's main page. `/plugins/discover` goes here. */
+  discover: (): Target => ({ to: `${WORKSPACE}/plugins` }),
   /** An app's page (P13; `?connect=1` opens P14). */
   app: (provider: string): Target => ({ to: `${WORKSPACE}/plugins/discover/$provider`, params: { provider } }),
 };

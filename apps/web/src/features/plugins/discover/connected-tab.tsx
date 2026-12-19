@@ -19,6 +19,7 @@ import { at } from "@/lib/links";
 import { useDisconnectAccount, useRemind } from "../api";
 import { ProviderTile } from "../provider-tile";
 import type { CatalogEntry, ConnectedRow } from "../types";
+import { KindBadge } from "../kind-badge";
 import { NativeChip } from "./app-card";
 import { answersLine, rowStatus, teamFoldersLine, weekCallsLine, whoSignsIn } from "./marketplace";
 import { discoverAt } from "./routes";
@@ -86,13 +87,14 @@ export function ConnectedTab({
           {searching ? "Nothing connected by that name." : "Nothing is connected yet. Pick an app in All, and agents can use it under your rules."}
         </p>
       ) : (
-        rows.map((row) => <Row key={`${row.provider}:${row.accountIds[0] ?? ""}`} row={row} entry={entries.find((entry) => entry.provider === row.provider)} manage={manage} />)
+        rows.map((row) => <Row key={`${row.provider}:${row.accountIds[0] ?? ""}`} row={row} entry={entries.find((entry) => entry.provider === row.provider)} known={entries.length > 0} manage={manage} />)
       )}
     </div>
   );
 }
 
-function Row({ row, entry, manage }: { row: ConnectedRow; entry: CatalogEntry | undefined; manage: boolean }) {
+/** `known`: the catalog is here, so an app missing from it is the workspace's own (Custom), not one still loading. */
+function Row({ row, entry, known, manage }: { row: ConnectedRow; entry: CatalogEntry | undefined; known: boolean; manage: boolean }) {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const remind = useRemind(workspace.id);
@@ -111,6 +113,7 @@ function Row({ row, entry, manage }: { row: ConnectedRow; entry: CatalogEntry | 
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-medium text-foreground">{row.providerName}</span>
             {entry?.via === "direct" ? <NativeChip /> : null}
+            {entry ? <KindBadge kind="verified" /> : known ? <KindBadge kind="custom" /> : null}
           </span>
           {answers ? <span className="truncate text-[12px] leading-4 text-muted-foreground">{answers}</span> : null}
         </span>

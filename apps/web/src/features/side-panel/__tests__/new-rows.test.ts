@@ -73,7 +73,7 @@ describe("each + New row opens its flow", () => {
     expect(NEW_CHAT_TARGET).toEqual(at.chats());
   });
 
-  it("Plugins: + Add a plugin falls back to Discover", () => {
-    expect(BROWSE_ALL).toEqual({ to: "/w/$workspace/plugins/discover", search: {} });
+  it("Plugins: + Add a custom plugin falls back to the Plugins page", () => {
+    expect(BROWSE_ALL).toEqual({ to: "/w/$workspace/plugins", search: {} });
   });
 });

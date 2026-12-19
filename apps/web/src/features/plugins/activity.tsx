@@ -1,9 +1,10 @@
-import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
+import { createRoute, lazyRouteComponent, redirect, type AnyRoute } from "@tanstack/react-router";
 import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { defineActivity } from "@/shell/activity";
 import { validateSourceSearch } from "@/features/sources/search";
 import { isCategory } from "./home";
 import { lookupsRoutes } from "@/features/lookups/routes";
+import { skillsRoutes } from "@/features/skills/routes";
 import { validateAppSearch, validateDiscoverSearch } from "./discover/routes";
 import { PluginsSidePanel } from "./side-panel";
 import type { PluginGroup } from "./types";
@@ -29,9 +30,9 @@ export function validatePluginsHomeSearch(search: Record<string, unknown>): Plug
 }
 
 /**
- * Plugins (W142, W142b; contracts/plugins.md, "The Plugins activity"): the home (what is connected,
- * lately, what agents asked for, the catalog by group), each plugin's page, and Connect Postgres.
- * Settings › Plugins keeps the owner parts.
+ * Plugins (W142, W142b, P16, P17; contracts/plugins.md, "The Plugins activity"): the Plugins page
+ * (Discover, renamed), Built-in Lookups, Skills, each app's and each plugin's page, and Connect
+ * Postgres. The old home stays at `/plugins/home`. Settings › Plugins keeps the owner parts.
  */
 export const pluginsActivity = defineActivity({
   id: "plugins",
@@ -40,18 +41,32 @@ export const pluginsActivity = defineActivity({
   path: "/plugins",
   sidePanel: PluginsSidePanel,
   routes: (parent: AnyRoute) => [
+    // The Plugins page (P16): Discover renamed, the section's main page (2026-12-19). The old home's
+    // `?connect=` (the Inbox's Connect on a request) still starts connecting there.
     createRoute({
       getParentRoute: () => parent,
       path: "/plugins",
+      validateSearch: validateDiscoverSearch,
+      beforeLoad: ({ location }) => {
+        const search = location.search as Record<string, unknown>;
+        if (typeof search.connect === "string") throw redirect({ href: `${location.pathname.replace(/\/+$/, "")}/home${location.searchStr}`, replace: true });
+      },
+      component: lazyRouteComponent(() => import("./discover/discover-page"), "DiscoverPage"),
+    }),
+    // The old home (W142): out of the side panel, still here by its address.
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/home",
       validateSearch: validatePluginsHomeSearch,
       component: lazyRouteComponent(() => import("./home-page"), "PluginsHomePage"),
     }),
-    // Discover (P12 to P15; contracts/lookups.md, "Addresses"): static segments win over `/plugins/$source`.
+    // Discover's old address goes to the Plugins page, with its category, search and tab. Static segments win over `/plugins/$source`.
     createRoute({
       getParentRoute: () => parent,
       path: "/plugins/discover",
-      validateSearch: validateDiscoverSearch,
-      component: lazyRouteComponent(() => import("./discover/discover-page"), "DiscoverPage"),
+      beforeLoad: ({ location }) => {
+        throw redirect({ href: `${location.pathname.replace(/\/discover\/*$/, "")}${location.searchStr}`, replace: true });
+      },
     }),
     createRoute({
       getParentRoute: () => parent,
@@ -59,6 +74,8 @@ export const pluginsActivity = defineActivity({
       validateSearch: validateAppSearch,
       component: lazyRouteComponent(() => import("./discover/app-page"), "AppPage"),
     }),
+    // Skills (P17), the skills feature's page.
+    ...skillsRoutes(parent),
     // Lookups (P9 to P11), the lookups feature's pages.
     ...lookupsRoutes(parent),
     createRoute({
