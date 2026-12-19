@@ -243,11 +243,11 @@ export function AddedSkillCard({ skill }: { skill: Skill }) {
             {basedOn ? ` · based on ${basedOn}` : ""}
           </span>
         </span>
-        <KindBadge kind={kind} className="self-start" />
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4">
-        <span className="shrink-0 truncate font-medium text-foreground">{placeWords(skill)}</span>
-        <span className="truncate text-muted-foreground">· {skill.state === "off" ? "off" : skill.state === "held" ? "needs a look" : usesLine(skill)}</span>
+        <span className="max-w-[60%] shrink-0 truncate font-medium text-foreground">{placeWords(skill)}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">· {skill.state === "off" ? "off" : skill.state === "held" ? "needs a look" : usesLine(skill)}</span>
+        <KindBadge kind={kind} />
       </span>
     </Link>
   );
@@ -264,11 +264,11 @@ export function VerifiedSkillCard({ entry, worksWith }: { entry: CatalogSkill; w
           <span className="truncate text-sm font-semibold text-foreground">{entry.title}</span>
           <span className="truncate text-[12px] leading-4 text-muted-foreground">{[category, worksWith].filter(Boolean).join(" · ")}</span>
         </span>
-        <KindBadge kind="verified" className="self-start" />
       </span>
       <p className="flex-1 text-[13px] leading-[18px] text-muted-foreground">{entry.summary}</p>
-      <span className="flex">
+      <span className="flex items-center justify-between gap-2">
         <AddSkillMenu entry={entry} />
+        <KindBadge kind="verified" />
       </span>
     </div>
   );
