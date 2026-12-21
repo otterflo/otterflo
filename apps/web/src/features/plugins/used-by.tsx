@@ -39,6 +39,17 @@ export function toggleEntry(list: readonly UsedByEntry[], entry: UsedByEntry): U
   return list.some((item) => sameEntry(item, entry)) ? list.filter((item) => !sameEntry(item, entry)) : [...list, entry];
 }
 
+/**
+ * Where a plugin starts on (founder, 2026-12-21: "enabled for all team folders" by default): every
+ * team folder, whole, that the person may pick: all of them for owners and admins, the ones they are
+ * in (and General) for a member.
+ */
+export function everyTeamEntry(choices: readonly UsedByChoice[], manager: boolean): UsedByEntry[] {
+  return choices
+    .filter((choice) => choice.folder === null && choice.team && (manager || choice.team.isMember || choice.team.isGeneral))
+    .map((choice) => ({ teamId: choice.teamId, name: choice.name, folder: null }));
+}
+
 /** Every team folder (General first), then the project folders in them, by path. */
 export function useUsedByChoices(workspaceId: string): { choices: UsedByChoice[]; teamOf: (teamId: string) => Team | null } {
   const teams = useQuery(teamsQuery(workspaceId));

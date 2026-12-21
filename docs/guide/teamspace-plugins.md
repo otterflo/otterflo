@@ -31,7 +31,7 @@ A custom plugin is an MCP server your workspace adds itself: your own tools, or 
 2. Pick **A server on the web**. (**On this computer** adds a server the desktop app starts, for agents on that computer only; open the desktop app to add one.)
 3. Paste the **Server URL** and choose **Check server**. Otterflo finds the server's name, how it signs in (**None**, **A key** or **Sign in**) and its tools. For a server that takes a key, pick **A key**, paste it and check again.
 4. Change the **Name** if you like: one line of up to 60 characters, not the same as another plugin's here.
-5. Under **Who uses it**, pick **Shared with the team** (you sign in once, and the folders you pick use your sign-in), **Each person signs in** (agents use the sign-in of whoever they work for; people connect theirs when an agent first needs it) or **Only me** (only agents working for you).
+5. Under **Who uses it**, pick **Shared with the team** (you sign in once, and the folders you pick use your sign-in), **Each person signs in** (agents use the sign-in of whoever they work for; people connect theirs when an agent first needs it) or **Only me** (only agents working for you). Every team folder you're in starts on (all of them for owners and admins); remove the ones that shouldn't have it.
 6. Each tool starts on a rule from what the server says it does: reads and changes run, deletes ask first. Change any of them, then choose **Add**.
 
 Some servers list their tools only after a sign-in. Choose **Sign in to …** to sign in in a new tab and see the tools here, with **Signed in as …** and how many. Or choose **Add without seeing its tools**: they appear when the first person signs in, and stay off until an owner or admin reviews them.
@@ -91,7 +91,7 @@ Agents find accounts by these names too. Ask an agent to “post this from Acme 
 Beside **Use in a chat**, an account says who can use it: **Shared with the team** or **Only me**. Pick the other one to move it. Its name and rules stay as they are.
 
 - **Only me** makes it yours: agents use it only when they work for you. Whoever connected a shared account, and owners and admins, can take it. Before it changes, Otterflo lists what stops: the team folders that lose it, routines that pause because their owners can no longer use it (each owner gets an Inbox item), approvals waiting on it, which are canceled, and lookups it answered, which go back to Otterflo's own.
-- **Shared with the team** asks which team folders get it, **General** first. Owners and admins can share their own accounts this way; members can't.
+- **Shared with the team** asks which team folders get it; every team folder starts on. Owners and admins can share their own accounts this way; members can't.
 - Nobody can take or share someone else's own account, owners and admins included.
 
 ## Ask for an app
@@ -118,7 +118,7 @@ Everyone in a team folder can see what its tasks’ agents do. With **Each perso
 ## For owners and admins
 
 - Choose **Add a plugin** on the team folder page, pick a service, then choose **Each person connects their own** or **One shared account**.
-- On the **Plugins** page, open an app and choose **Connect**. Under **Who signs in**, pick **One shared account** (you sign in once, for everyone in the folders) or **Each person signs in** (each person connects their own). Turn on the **Team folders** that may use it; a folder someone asked for starts on, marked **Requested**. **Agent rules** shows what agents may do by default; **Change** opens the account’s rules once it is connected.
+- On the **Plugins** page, open an app and choose **Connect**. Under **Who signs in**, pick **One shared account** (you sign in once, for everyone in the folders) or **Each person signs in** (each person connects their own). Every **Team folder** starts on; turn off the ones that shouldn't use it. A folder someone asked for is marked **Requested**. Opened from one team folder's Plugins, only that folder starts on. **Agent rules** shows what agents may do by default; **Change** opens the account’s rules once it is connected.
 - A request shows on the app’s page and in your Inbox. **Approve** opens the connect dialog with the requested folder on. **Decline** closes it for everyone.
 - **Plugins › Connected** lists what the team connected: who signs in, the team folders, this week’s calls and the status. **Remind** nudges everyone who needs to sign in again (once a day per app). **Remove** disconnects a shared account nobody used in 30 days.
 - Use the **···** menu to change how the team uses a service or remove it from the team. Removing it also takes the team off any shared account for that service. Personal accounts stay connected.

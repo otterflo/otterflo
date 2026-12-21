@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
 import { FieldError } from "@otterflo/ui/components/field";
@@ -36,7 +36,7 @@ export interface WhoSignsInChoice {
   name?: string;
 }
 
-/** The team folders P14 starts with on: the request's, then any picked ahead (a team's Plugins). */
+/** The team folders P14 starts with on before the folders load: the request's, then any picked ahead (a team's Plugins). Every folder is added once they load, unless some were picked ahead. */
 export function initialFolders(request: ConnectRequest | null | undefined, preset: readonly string[] = []): string[] {
   return [...new Set([...(request?.team ? [request.team.teamId] : []), ...preset])];
 }
@@ -87,6 +87,14 @@ export function WhoSignsIn({
   const page = useQuery({ ...appPageQuery(workspace.id, entry.provider), enabled: entry.kind === "account" });
   const [mode, setMode] = useState<ConnectMode>("shared");
   const [on, setOn] = useState<string[]>(() => initialFolders(request, presetTeams));
+  // Every team folder starts on (founder, 2026-12-21), once they load; opened from one team
+  // folder's Plugins, only that folder does.
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (seeded.current || !teams.data || presetTeams?.length) return;
+    seeded.current = true;
+    setOn((now) => [...new Set([...now, ...teams.data!.map((team) => team.id)])]);
+  }, [teams.data]);
   const [missing, setMissing] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [keyMessage, setKeyMessage] = useState<string | null>(null);

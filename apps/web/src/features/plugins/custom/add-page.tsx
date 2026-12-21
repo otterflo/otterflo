@@ -15,7 +15,7 @@ import { isDesktop } from "@/features/desktop/bridge";
 import { Segmented } from "@/features/settings/segmented";
 import { PluginsCrumbs } from "../discover/page-bits";
 import type { Rule, UsedByEntry } from "../types";
-import { TeamChip, toggleEntry, UsedByMenu, useUsedByChoices } from "../used-by";
+import { everyTeamEntry, TeamChip, toggleEntry, UsedByMenu, useUsedByChoices } from "../used-by";
 import { mcpServersApi, policyModeQuery, useAddServer, useCheckServer, useRemoveServer, useUpdateServer } from "./api";
 import { LocalServerForm } from "./local/local-form";
 import { useServerSignIn } from "./sign-in";
@@ -72,12 +72,12 @@ export function AddCustomPluginPage() {
     setOverrides({});
   });
 
-  // General starts on, as a new account's folders do.
+  // Every team folder starts on (the ones a member is in, for a member), as a new account's do.
   const { choices, teamOf } = useUsedByChoices(workspace.id);
-  const general = choices.find((choice) => choice.folder === null && choice.team?.isGeneral);
+  const everyTeam = everyTeamEntry(choices, workspace.role !== "member");
   useEffect(() => {
-    if (general && usedBy.length === 0) setUsedBy([{ teamId: general.teamId, name: general.name, folder: null }]);
-  }, [general?.teamId]);
+    if (everyTeam.length && usedBy.length === 0) setUsedBy(everyTeam);
+  }, [everyTeam.map((entry) => entry.teamId).join(",")]);
 
   const current = checked && checked.url === url.trim() ? checked.result : null;
   const tools: ToolRowData[] = signedIn ? signedIn.tools : (current?.tools ?? []);

@@ -19,7 +19,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { pluginsApi, useChangeOwner } from "./api";
 import { teamList } from "./format";
 import { ownerChangeLines, sharingState, type ChangeLine } from "./sharing";
-import { UsedByField, useUsedByChoices } from "./used-by";
+import { everyTeamEntry, UsedByField, useUsedByChoices } from "./used-by";
 import type { Account, OwnerChoice, UsedByEntry } from "./types";
 
 /*
@@ -150,7 +150,7 @@ function KeepConfirm({ account, open, onOpenChange }: { account: Account; open: 
   );
 }
 
-/** → Shared with the team: which team folders get it (General first), then what stops. */
+/** → Shared with the team: which team folders get it (every one to start with), then what stops. */
 function ShareConfirm({ account, open, onOpenChange }: { account: Account; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { workspace } = useActiveWorkspace();
   const change = useChangeOwner(workspace.id);
@@ -158,14 +158,15 @@ function ShareConfirm({ account, open, onOpenChange }: { account: Account; open:
   const [usedBy, setUsedBy] = useState<UsedByEntry[]>([]);
   const [missing, setMissing] = useState(false);
   const fieldId = useId();
-  const general = choices.find((choice) => choice.folder === null && choice.team?.isGeneral);
+  // Sharing is for owners and admins: every team folder starts on.
+  const everyTeam = everyTeamEntry(choices, true);
 
-  // Each time it opens, it starts from General.
+  // Each time it opens, it starts from every team folder.
   useEffect(() => {
     if (!open) return;
-    setUsedBy(general ? [{ teamId: general.teamId, name: general.name, folder: null }] : []);
+    setUsedBy(everyTeam);
     setMissing(false);
-  }, [open, general?.teamId]);
+  }, [open, everyTeam.map((entry) => entry.teamId).join(",")]);
 
   const teamIds = [...new Set(usedBy.map((entry) => entry.teamId))];
   const preview = useQuery({
