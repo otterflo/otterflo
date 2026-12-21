@@ -20,6 +20,8 @@ import { useDisconnectAccount, useRemind } from "../api";
 import { ProviderTile } from "../provider-tile";
 import type { CatalogEntry, ConnectedRow } from "../types";
 import { KindBadge } from "../kind-badge";
+import { CustomServerRow } from "../custom/custom-rows";
+import type { McpServerListItem } from "../custom/types";
 import { NativeChip } from "./app-card";
 import { answersLine, rowStatus, teamFoldersLine, weekCallsLine, whoSignsIn } from "./marketplace";
 import { discoverAt } from "./routes";
@@ -27,10 +29,12 @@ import { discoverAt } from "./routes";
 /**
  * P15: what the team has connected, one row per app: who signs in, the team folders, this week's
  * calls and its status, with Remind for people who need to sign in again and Remove for a shared
- * account nobody used in 30 days (owners and admins).
+ * account nobody used in 30 days (owners and admins). The workspace's custom plugins follow, marked
+ * Custom (P22).
  */
 export function ConnectedTab({
   rows,
+  servers = [],
   entries,
   loading,
   error,
@@ -38,6 +42,8 @@ export function ConnectedTab({
   onRetry,
 }: {
   rows: readonly ConnectedRow[];
+  /** The workspace's custom plugins (MCP servers). */
+  servers?: readonly McpServerListItem[];
   entries: readonly CatalogEntry[];
   loading: boolean;
   error: boolean;
@@ -82,12 +88,19 @@ export function ConnectedTab({
             <Skeleton className="h-3 w-40" />
           </div>
         ))
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && servers.length === 0 ? (
         <p role="status" className="px-3.5 py-6 text-sm text-muted-foreground">
           {searching ? "Nothing connected by that name." : "Nothing is connected yet. Pick an app in All, and agents can use it under your rules."}
         </p>
       ) : (
-        rows.map((row) => <Row key={`${row.provider}:${row.accountIds[0] ?? ""}`} row={row} entry={entries.find((entry) => entry.provider === row.provider)} known={entries.length > 0} manage={manage} />)
+        <>
+          {rows.map((row) => (
+            <Row key={`${row.provider}:${row.accountIds[0] ?? ""}`} row={row} entry={entries.find((entry) => entry.provider === row.provider)} known={entries.length > 0} manage={manage} />
+          ))}
+          {servers.map((server) => (
+            <CustomServerRow key={server.id} server={server} />
+          ))}
+        </>
       )}
     </div>
   );

@@ -1,19 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { Button } from "@otterflo/ui/components/button";
+import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, ArrowDown01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { CloudBanners } from "@/features/cloud/banners";
 import { catalogQuery, connectedQuery } from "../api";
-import { AddPluginMenu, useConnecting } from "../connecting";
-import { addableEntries, type Role, serverNotLinked } from "../format";
-import type { CatalogEntry } from "../types";
+import { mcpServersQuery } from "../custom/api";
+import { CustomServerCard } from "../custom/custom-rows";
+import { serverMatches } from "../custom/tools";
+import { serverNotLinked } from "../format";
 import { AppCard, AppTile } from "./app-card";
 import { CategoryList } from "./category-list";
 import { lookupsQuery } from "@/features/lookups/api";
@@ -44,7 +44,9 @@ export function DiscoverPage() {
   const [query, setQuery] = useState(search.q ?? "");
   const [sort, setSort] = useState<DiscoverSort>("popular");
   const [requesting, setRequesting] = useState(false);
-  const { start, dialogs } = useConnecting();
+  // The workspace's custom plugins (P21, P22); an older server without them answers 404: none.
+  const custom = useQuery({ ...mcpServersQuery(workspace.id), retry: false });
+  const servers = custom.data ?? [];
   useEffect(() => setQuery(search.q ?? ""), [search.q]);
 
   const entries = catalog.data?.entries ?? [];
@@ -56,6 +58,7 @@ export function DiscoverPage() {
   const lookupCount = catalog.data?.categories?.find((row) => row.id === "lookups")?.count ?? LOOKUP_COUNT;
   const hosted = catalog.data?.cloud.mode === "hosted";
   const shownRows = rows.filter((row) => connectedMatches(row, query));
+  const shownServers = servers.filter((server) => serverMatches(server, query));
   const go = (next: Partial<DiscoverSearch>) =>
     void navigate({ ...discoverAt.discover(), search: (previous: DiscoverSearch) => ({ ...previous, ...next }), replace: true });
 
@@ -63,10 +66,10 @@ export function DiscoverPage() {
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <PluginsCrumbs />
       <DiscoverBody>
-        <BrowseHeader title="Plugins" description="The apps your team has connected, and every app you can add. Agents use them under your rules." action={<AddCustomPlugin onConnect={start} />} />
+        <BrowseHeader title="Plugins" description="The apps your team has connected, and every app you can add. Agents use them under your rules." action={<AddCustomPlugin />} />
         <TabsRow>
-          <TabLink label="All" count={entries.length} selected={tab === "all"} onSelect={() => go({ tab: undefined })} />
-          <TabLink label="Connected" count={connected.isPending ? null : rows.length} selected={tab === "connected"} onSelect={() => go({ tab: "connected" })} />
+          <TabLink label="All" count={entries.length + servers.length} selected={tab === "all"} onSelect={() => go({ tab: undefined })} />
+          <TabLink label="Connected" count={connected.isPending ? null : rows.length + servers.length} selected={tab === "connected"} onSelect={() => go({ tab: "connected" })} />
           <SearchField
             label={tab === "connected" ? "Search connected apps" : "Search apps"}
             placeholder={tab === "connected" ? "Search connected apps" : `Search ${entries.length.toLocaleString("en-US")} apps`}
@@ -76,7 +79,7 @@ export function DiscoverPage() {
         </TabsRow>
         <CloudBanners place="plugins" />
         {tab === "connected" ? (
-          <ConnectedTab rows={shownRows} entries={entries} loading={connected.isPending} error={connected.isError} searching={query.trim().length > 0} onRetry={() => void connected.refetch()} />
+          <ConnectedTab rows={shownRows} servers={shownServers} entries={entries} loading={connected.isPending} error={connected.isError} searching={query.trim().length > 0} onRetry={() => void connected.refetch()} />
         ) : (
           <div className="flex min-w-0 items-start gap-7">
             <div className="hidden @3xl:block">
@@ -111,6 +114,19 @@ export function DiscoverPage() {
                       ))}
                     </div>
                   )}
+                </section>
+              ) : null}
+              {category === "all" && shownServers.length > 0 ? (
+                <section aria-label="Custom plugins" className="flex min-w-0 flex-col gap-3">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <h2 className={sectionTitle}>Custom plugins</h2>
+                    <span className="flex-1 text-[12px] leading-4 text-muted-foreground">MCP servers {workspace.name} added</span>
+                  </div>
+                  <div className={cardGrid}>
+                    {shownServers.map((server) => (
+                      <CustomServerCard key={server.id} server={server} />
+                    ))}
+                  </div>
                 </section>
               ) : null}
               {category !== "lookups" && !query.trim() && popular.length > 0 ? (
@@ -154,36 +170,20 @@ export function DiscoverPage() {
         )}
       </DiscoverBody>
       <RequestAppDialog open={requesting} onClose={() => setRequesting(false)} />
-      {dialogs}
     </ShortcutScope>
   );
 }
 
 /**
- * Add a custom plugin (P16): the Plugins page's button, opening the add flow the side panel's row
- * opens: what the person may connect (custom MCP servers aren't in this build yet). With nothing
- * the person may add, it waits, saying why.
+ * Add a custom plugin (P16, P21): the Plugins page's button, opening the add page the side panel's
+ * row opens. Catalog apps connect from their own pages' Connect.
  */
-function AddCustomPlugin({ onConnect }: { onConnect: (entry: CatalogEntry) => void }) {
-  const { workspace } = useActiveWorkspace();
-  const catalog = useQuery(catalogQuery(workspace.id));
-  const button = (
-    <Button>
+function AddCustomPlugin() {
+  return (
+    <Link {...at.newCustomPlugin()} className={buttonVariants()}>
       <HugeiconsIcon icon={Add01Icon} strokeWidth={2.2} data-icon="inline-start" />
       Add a custom plugin
-    </Button>
-  );
-  if (addableEntries(catalog.data, workspace.role as Role).length > 0) return <AddPluginMenu onConnect={onConnect} trigger={button} />;
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="shrink-0" />}>
-        <Button disabled aria-describedby="add-custom-plugin-none">
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={2.2} data-icon="inline-start" />
-          Add a custom plugin
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent id="add-custom-plugin-none">{catalog.isPending ? "Loading what you can add…" : "Owners and admins add plugins here."}</TooltipContent>
-    </Tooltip>
+    </Link>
   );
 }
 

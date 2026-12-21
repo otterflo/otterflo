@@ -7,6 +7,7 @@ import gmail from "@/assets/first-light/google-gmail.svg";
 import linear from "@/assets/first-light/linear-icon.svg";
 import shopify from "@/assets/first-light/shopify.svg";
 import slack from "@/assets/first-light/slack-icon.svg";
+import { CustomServerTile } from "./custom/server-tile";
 import { APP_GLYPHS, GLYPHS } from "./provider-glyphs";
 import type { PluginGroup } from "./types";
 
@@ -79,6 +80,8 @@ export function ProviderTile({
 }
 
 function ProviderMark({ provider, group, size }: { provider: string; group?: PluginGroup; size: number }) {
+  // A custom plugin (`mcp:<id>`): the same plug tile for every server a workspace adds.
+  if (provider.startsWith("mcp:")) return <CustomServerTile size={size} />;
   const src = IMAGES.get(provider);
   if (src) {
     return (

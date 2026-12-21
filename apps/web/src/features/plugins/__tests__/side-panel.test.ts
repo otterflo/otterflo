@@ -8,6 +8,7 @@ import type { CatalogSkill, Skill } from "@/features/skills/types";
 import { CATALOG, CONNECTED, TEAMS, TEAM_IDS } from "../discover/fixtures";
 import type { TeamPlugin, TeamPlugins } from "../types";
 import { PLUGINS } from "./fixtures";
+import { SERVERS } from "../custom/__tests__/fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
 let path = "/w/acme/plugins";
@@ -46,6 +47,7 @@ const { navCount } = await import("@/features/lookups/model");
 const { runnerKeys } = await import("@/features/runners/api");
 const { skillKeys } = await import("@/features/skills/api");
 const { queryKeys } = await import("@/lib/api/queries");
+const { mcpKeys } = await import("../custom/api");
 
 const teamPlugin = (provider: string, providerName: string): TeamPlugin =>
   ({ provider, providerName, group: "more", mode: "shared", available: true, yourStatus: null, connectedCount: null, memberCount: 4, connectedMembers: [], accounts: [{ id: `acct-${provider}`, handle: "acme", status: "connected", folder: null, connectedBy: null }], connectedBy: null }) as unknown as TeamPlugin;
@@ -64,7 +66,7 @@ const VERIFIED: CatalogSkill[] = ["research-a-company", "plan-a-social-week", "c
   added: id === "research-a-company" ? "s3" : null,
 }));
 
-function render(): string {
+function render(seed: (client: QueryClient) => void = () => undefined): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(pluginKeys.catalog("ws-1"), CATALOG);
   client.setQueryData(pluginKeys.connected("ws-1"), CONNECTED);
@@ -78,6 +80,7 @@ function render(): string {
   client.setQueryData(skillKeys.parts("ws-1", {}), { parts: [{ scope: "workspace", team: null, project: null, skills: SKILLS }] });
   client.setQueryData(skillKeys.catalog("ws-1"), { version: "1", source: "bundled", skills: VERIFIED });
   client.setQueryData(runnerKeys.all("ws-1"), [{ id: "r1", status: "online" }, { id: "r2", status: "offline" }, { id: "r3", status: "online" }]);
+  seed(client);
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(PluginsSidePanel)));
 }
 
@@ -107,6 +110,23 @@ describe("the Plugins side panel (P16)", () => {
     const connected = CONNECTED.length;
     const apps = CATALOG.entries.length.toLocaleString("en-US");
     expect(pinned(html)).toEqual(["Add a custom plugin", `Built-in Lookups ${navCount(OVERVIEW)}`, `Plugins ${connected} / ${apps}`, "Skills 3 / 6", "Runners 2 / 3"]);
+  });
+
+  it("counts the workspace's custom plugins in Plugins, and draws them as plug tiles in their folders and Shared with everyone", () => {
+    role = "owner";
+    const html = render((client) => client.setQueryData(mcpKeys.list("ws-1"), SERVERS));
+    // Two are on; the third waits for an owner or admin.
+    const apps = (CATALOG.entries.length + 2).toLocaleString("en-US");
+    expect(pinned(html)[2]).toBe(`Plugins ${CONNECTED.length + 2} / ${apps}`);
+    const studio = groupRow(html, "Studio");
+    // Studio shows six icons and +4: its custom plugins are in the count.
+    expect(studio).toContain(">+4<");
+    expect(studio).toMatch(/tabular-nums[^>]*>10</);
+    const engineering = groupRow(html, "Engineering");
+    expect(engineering.match(/data-glyph="custom"/g)).toHaveLength(1);
+    const shared = groupRow(html, "Shared with everyone");
+    expect(shared).toContain("Studio Assets");
+    expect(shared).toContain('data-glyph="custom"');
   });
 
   it("leaves out Home, Installed, Connections, Build, Your plugins, Add connection and the per-account rows", () => {
@@ -169,6 +189,8 @@ describe("the Plugins side panel (P16)", () => {
     expect(isPluginsPage("/plugins/discover/hubspot")).toBe(true);
     expect(isPluginsPage("/plugins/skills")).toBe(false);
     expect(isPluginsPage("/plugins/lookups")).toBe(false);
+    expect(isPluginsPage("/plugins/custom/acme-crm-5c1f6a3e2b7d4e8a9f100a1b2c3d4e5f")).toBe(true);
+    expect(isPluginsPage("/plugins/custom/new")).toBe(false);
     path = "/w/acme/plugins/skills";
     const html = render();
     const skills = html.slice(html.lastIndexOf("<div", html.indexOf(">Skills<")), html.indexOf(">Skills<"));
