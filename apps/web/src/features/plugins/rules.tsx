@@ -7,6 +7,7 @@ import {
   ArrowRight01Icon,
   Delete02Icon,
   HugeiconsIcon,
+  LockIcon,
   Message01Icon,
   MoneyReceive01Icon,
   PencilEdit02Icon,
@@ -26,7 +27,8 @@ import { at } from "@/lib/links";
 import { useUpdateAccount } from "./api";
 import { accountPatch, RULES } from "./abilities";
 import { ruleLabel } from "./format";
-import type { Ability, Account, Rule } from "./types";
+import { canPick, effectiveRule, policyNote } from "./policy";
+import type { Ability, Account, Rule, ToolPolicy } from "./types";
 
 /*
  * "What agents may do" (W121c, W122): one 48 row per ability, its icon on a gray tile, and its
@@ -87,6 +89,8 @@ const RULE_SEGMENT: Record<Rule, string> = {
  * rules, W23): one click picks a rule, each segment names its rule in a tooltip. Native radios, so
  * arrow keys move between them. `value` null: a section whose items differ, nothing chosen.
  * A rule none of the items take is left out; one only some take stays (they keep theirs).
+ * `policy`: the workspace's lock or floor (P18): the rule shown is the one calls get, and the
+ * segments it rules out are dimmed and can't be picked.
  */
 export function RuleToggle({
   value,
@@ -94,6 +98,7 @@ export function RuleToggle({
   label,
   onPick,
   disabled = false,
+  policy = null,
   className,
 }: {
   value: Rule | null;
@@ -102,9 +107,12 @@ export function RuleToggle({
   label: string;
   onPick: (rule: Rule) => void;
   disabled?: boolean;
+  /** The workspace's lock or floor on what this toggle sets. */
+  policy?: ToolPolicy | null;
   className?: string;
 }) {
   const name = useId();
+  const shown = value === null ? null : effectiveRule(value, policy);
   return (
     <div
       role="radiogroup"
@@ -113,31 +121,46 @@ export function RuleToggle({
       className={cn("inline-flex h-6.5 w-fit shrink-0 items-center gap-px rounded-md border border-border bg-muted p-0.5", disabled && "opacity-60", className)}
     >
       {RULES.filter((rule) => takes.includes(rule)).map((rule) => {
-        const checked = rule === value;
+        const checked = rule === shown;
+        // Held by the workspace: dimmed, never picked (a lock keeps its own rule shown).
+        const held = !canPick(rule, policy);
+        const off = disabled || held;
         return (
           <Tooltip key={rule}>
             <TooltipTrigger
               delay={250}
               render={
                 <label
+                  data-held={held || undefined}
                   className={cn(
                     "flex h-full w-6 cursor-default items-center justify-center rounded-[5px] text-muted-foreground transition-colors",
-                    !disabled && "hover:text-foreground has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-border-focus",
+                    !off && "hover:text-foreground has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-border-focus",
                     checked && RULE_SEGMENT[rule],
+                    held && !checked && "opacity-35",
                   )}
                 />
               }
             >
-              <input type="radio" name={name} value={rule} checked={checked} disabled={disabled} onChange={() => onPick(rule)} className="sr-only" aria-label={ruleLabel(rule)} />
+              <input type="radio" name={name} value={rule} checked={checked} disabled={off} onChange={() => onPick(rule)} className="sr-only" aria-label={ruleLabel(rule)} />
               <HugeiconsIcon icon={RULE_STYLE[rule].icon} strokeWidth={2} aria-hidden className={cn("size-3.5", checked && RULE_STYLE[rule].iconClass)} />
             </TooltipTrigger>
             <TooltipContent>
-              {ruleLabel(rule)} · {RULE_TIP[rule]}
+              {ruleLabel(rule)} · {held && policy ? (policy.kind === "lock" ? "locked by your workspace" : `your workspace keeps it at least ${ruleLabel(policy.rule)}`) : RULE_TIP[rule]}
             </TooltipContent>
           </Tooltip>
         );
       })}
     </div>
+  );
+}
+
+/** "Locked · your workspace" or "At least Asks first · your workspace", beside a rule the workspace holds (P18). */
+export function PolicyNote({ policy, className }: { policy: ToolPolicy; className?: string }) {
+  return (
+    <span className={cn("flex shrink-0 items-center gap-1 text-[12px] leading-4 text-muted-foreground", className)}>
+      <HugeiconsIcon icon={policy.kind === "lock" ? LockIcon : Shield01Icon} strokeWidth={1.8} aria-hidden className="size-3 shrink-0" />
+      {policyNote(policy)}
+    </span>
   );
 }
 
@@ -177,9 +200,9 @@ export function AbilityRows({ account, workspaceId }: { account: Account; worksp
           <span className="min-w-0 flex-1 truncate text-sm text-foreground">{ability.label}</span>
           <span className="flex shrink-0 justify-end">
             {account.canManage ? (
-              <RuleToggle value={ability.rule} takes={ability.takes} label={ability.label} disabled={update.isPending} onPick={(rule) => change(ability, rule)} />
+              <RuleToggle value={ability.rule} takes={ability.takes} label={ability.label} disabled={update.isPending} policy={ability.policy} onPick={(rule) => change(ability, rule)} />
             ) : (
-              <RuleChip rule={ability.rule} />
+              <RuleChip rule={effectiveRule(ability.rule, ability.policy)} />
             )}
           </span>
         </li>

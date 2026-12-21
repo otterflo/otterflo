@@ -11,10 +11,12 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { isApiError } from "@/lib/http/errors";
-import { accountQuery, appPageQuery, pluginsQuery, useDeclineRequest, useUpdateAccount } from "../api";
+import { accountQuery, appPageQuery, pluginsQuery, useApproveRequest, useDeclineRequest, useUpdateAccount } from "../api";
 import { AccountSections } from "../account-page";
 import { accountPatch, RULES, sectionChanges, sectionRule, type RuleChange } from "../abilities";
-import { RuleChip, RuleToggle } from "../rules";
+import { PolicyNote, RuleChip, RuleToggle } from "../rules";
+import { effectiveRule } from "../policy";
+import { WorkspacePolicyPanel } from "./policy-panel";
 import { useConnecting } from "../connecting";
 import { connectAction, type Role } from "../format";
 import { entryOffer } from "../home";
@@ -51,6 +53,7 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
   const page = useQuery(appPageQuery(workspace.id, provider, true));
   const { start, dialogs } = useConnecting();
   const decline = useDeclineRequest(workspace.id);
+  const approve = useApproveRequest(workspace.id);
   const [asking, setAsking] = useState(false);
   const opened = useRef(false);
   // The accounts whose rules the page can show, and the one it shows (the workspace's first).
@@ -77,7 +80,16 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
 
   const connect = (answering: PluginRequest | null) => {
     if (!data) return;
-    start(data.entry, answering ? { request: { id: answering.id, by: answering.requestedBy.name, team: answering.team ?? null } } : {});
+    const go = () => start(data.entry, answering ? { request: { id: answering.id, by: answering.requestedBy.name, team: answering.team ?? null } } : {});
+    // An app the workspace doesn't allow: approving the request allows it first (contracts/plugins.md, "Workspace policy").
+    if (answering && data.policy && !data.policy.allowed) {
+      approve.mutate(answering.id, {
+        onSuccess: go,
+        onError: (error) => toast.error(`Couldn't allow ${data.entry.name}`, { description: error instanceof Error ? error.message : undefined }),
+      });
+      return;
+    }
+    go();
   };
 
   // The Inbox's Approve (`?connect=1`): the dialog opens once the page is here.
@@ -153,6 +165,16 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
             ) : null}
             <div className="flex min-w-0 flex-col items-start gap-8 @4xl:flex-row">
               <div className="flex w-full min-w-0 flex-1 flex-col gap-5">
+                {data.policy && role !== "member" ? (
+                  <WorkspacePolicyPanel
+                    workspaceId={workspace.id}
+                    workspaceName={workspace.name}
+                    appKey={data.entry.provider}
+                    appName={data.entry.name}
+                    policy={data.policy}
+                    apis={data.apis}
+                  />
+                ) : null}
                 {accounts.length > 1 && shown ? <AccountTabs accounts={accounts} shown={shown} onPick={pickAccount} /> : null}
                 {ruled ? (
                   <AccountSections
@@ -176,6 +198,16 @@ export function AppPage({ provider: given }: { provider?: string } = {}) {
 
 function HeaderAction({ data, role, onConnect, onAsk }: { data: AppPageData; role: Role; onConnect: () => void; onAsk: () => void }) {
   const offer = entryOffer(data.entry, role, undefined);
+  // An app the workspace doesn't allow: nobody connects it; members can ask for it (contracts/plugins.md, "Workspace policy").
+  if (data.entry.allowed === false && data.entry.kind === "account") {
+    if (role !== "member") return <span className="shrink-0 text-xs text-muted-foreground">Not allowed in this workspace</span>;
+    const asked = !!data.entry.requested?.mine;
+    return (
+      <Button className="shrink-0" variant="outline" disabled={asked} onClick={onAsk}>
+        {asked ? "Asked" : "Ask for it"}
+      </Button>
+    );
+  }
   if (offer.kind === "connect" && role === "member" && data.entry.kind === "account") {
     // A member connects their own account, or asks an owner or admin for one the team shares.
     const asked = !!data.entry.requested?.mine;
@@ -236,6 +268,7 @@ function AccountTabs({ accounts, shown, onPick }: { accounts: readonly Plugin[];
             <ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} size={16} />
             <span className="truncate">{plugin.name}</span>
             {plugin.status === "needs_reconnect" ? <span aria-label="Needs reconnecting" className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
+            {plugin.status === "paused" ? <span aria-label="Paused" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" /> : null}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -286,7 +319,7 @@ function ApiGroupCard({
         <HugeiconsIcon icon={icon === "reads" ? ViewIcon : PencilEdit02Icon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-foreground" />
         <h3 className="text-xs font-semibold text-foreground">{title}</h3>
         <span className="min-w-0 flex-1 truncate text-[12px] leading-4 text-muted-foreground">
-          {account ? `${group.total.toLocaleString("en-US")} ${group.total === 1 ? "tool" : "tools"} · ${account.name}’s rules` : groupLine(group.total, group.rule)}
+          {account ? `${group.total.toLocaleString("en-US")} ${group.total === 1 ? "tool" : "tools"} · ${account.name}’s rules${heldLine(account, items)}` : groupLine(group.total, group.rule)}
         </span>
         {account && section?.items.length ? (
           <>
@@ -296,6 +329,7 @@ function ApiGroupCard({
               takes={RULES.filter((rule) => section.items.some((item) => item.takes.includes(rule)))}
               label={`Every ${title.toLowerCase().replace(/s$/, "")}`}
               disabled={busy}
+              policy={section.policy}
               onPick={(rule) => onPick(account, sectionChanges(section.items, rule))}
             />
           </>
@@ -310,6 +344,7 @@ function ApiGroupCard({
               <span title={item.api} className="min-w-0 flex-1 truncate text-xs text-foreground">
                 {item.title}
               </span>
+              {account && own?.policy ? <PolicyNote policy={own.policy} /> : null}
               {account && own ? (
                 account.canManage ? (
                   <RuleToggle
@@ -317,10 +352,11 @@ function ApiGroupCard({
                     takes={own.ability.takes}
                     label={item.title}
                     disabled={busy}
+                    policy={own.policy}
                     onPick={(rule) => onPick(account, rule === own.rule ? [] : [{ id: own.ability.id, rule, api: item.api }])}
                   />
                 ) : (
-                  <RuleChip rule={own.rule} className="h-5.5 px-1.5" />
+                  <RuleChip rule={effectiveRule(own.rule, own.policy)} className="h-5.5 px-1.5" />
                 )
               ) : (
                 <span
@@ -338,6 +374,12 @@ function ApiGroupCard({
       </ul>
     </div>
   );
+}
+
+/** " · 2 set by your workspace", for a group some of whose tools the workspace holds. */
+function heldLine(account: Account, items: readonly { api: string }[]): string {
+  const held = items.filter((item) => toolRule(account, item.api)?.policy).length;
+  return held ? ` · ${held} set by your workspace` : "";
 }
 
 function SideColumn({ data }: { data: AppPageData }) {

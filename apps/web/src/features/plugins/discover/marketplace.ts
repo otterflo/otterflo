@@ -151,7 +151,10 @@ export type CardStatus = { tone: "success" | "warning" | "muted"; label: string;
  * A card's status (P12): Connected with how people sign in, a request with who asked and for which
  * folder, or nothing.
  */
-export function cardStatus(entry: Pick<CatalogEntry, "connected" | "requested" | "available">, row: ConnectedRow | undefined): CardStatus {
+export function cardStatus(entry: Pick<CatalogEntry, "connected" | "requested" | "available" | "allowed">, row: ConnectedRow | undefined): CardStatus {
+  // The workspace doesn't allow it (contracts/plugins.md, "Workspace policy"): its accounts are paused.
+  if (entry.allowed === false && (row || entry.connected > 0)) return { tone: "muted", label: "Paused", detail: "not allowed in this workspace" };
+  if (entry.allowed === false && !entry.requested?.open) return { tone: "muted", label: "Not allowed", detail: null };
   if (row || entry.connected > 0) {
     if (!row) return { tone: "success", label: "Connected", detail: null };
     if (row.status === "needs_attention") return { tone: "warning", label: "Needs attention", detail: connectedHow(row, entry.connected) };

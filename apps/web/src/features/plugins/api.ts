@@ -25,7 +25,11 @@ import type {
   PluginAction,
   PluginActivity,
   PluginCatalog,
+  PluginPolicy,
   PluginRequest,
+  PolicyApp,
+  PolicyMode,
+  PolicyTools,
   TeamPlugin,
   TeamPluginMode,
   TeamPluginNudge,
@@ -122,6 +126,15 @@ export function createPluginsApi(request: Requester) {
       request<TeamPlugin>("PUT", `${ws(workspaceId)}/teams/${encodeURIComponent(teamId)}/plugins/${encodeURIComponent(provider)}`, { mode }),
     removeTeamPlugin: (workspaceId: string, teamId: string, provider: string) =>
       request<{ removedEntries: number }>("DELETE", `${ws(workspaceId)}/teams/${encodeURIComponent(teamId)}/plugins/${encodeURIComponent(provider)}`),
+    /** The workspace's plugin policy (P19): members get the mode and `allowLocal` only. */
+    policy: (workspaceId: string) => request<PluginPolicy>("GET", `${ws(workspaceId)}/plugin-policy`),
+    /** Any plugin or only approved ones, and local MCP servers (owners and admins): the whole policy back. */
+    setPolicyMode: (workspaceId: string, input: { mode?: PolicyMode; allowLocal?: boolean }) => request<PluginPolicy>("PUT", `${ws(workspaceId)}/plugin-policy/mode`, input),
+    /** An app's policy (P18): allowed, and tools' locks and floors (null: "Teams decide" again). */
+    setPolicyApp: (workspaceId: string, key: string, input: { allowed?: boolean; tools?: Record<string, PolicyTools[string] | null> }) =>
+      request<PolicyApp>("PUT", `${ws(workspaceId)}/plugin-policy/apps/${encodeURIComponent(key)}`, input),
+    /** Approves a request to allow an app: it is allowed. */
+    approveRequest: (workspaceId: string, requestId: string) => request<PolicyApp>("POST", `${ws(workspaceId)}/plugin-policy/requests/${encodeURIComponent(requestId)}/approve`),
     /** Every each-person provider of the caller's teams they haven't connected: the home's nudges. */
     nudges: async (workspaceId: string) => (await request<{ nudges: TeamPluginNudge[] }>("GET", `${ws(workspaceId)}/plugins/nudges`)).nudges,
   };
@@ -140,6 +153,7 @@ export const pluginKeys = {
   app: (workspaceId: string, provider: string, all = false) => ["workspaces", workspaceId, "plugins", "catalog", provider, all ? "all" : "some"] as const,
   connected: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "connected"] as const,
   defaultName: (workspaceId: string, provider: string, owner: OwnerChoice) => ["workspaces", workspaceId, "plugins", "default-name", provider, owner] as const,
+  policy: (workspaceId: string) => ["workspaces", workspaceId, "plugin-policy"] as const,
   account: (accountId: string) => ["plugin-accounts", accountId] as const,
   actions: (accountId: string) => ["plugin-accounts", accountId, "actions"] as const,
 };
@@ -296,4 +310,49 @@ export function useDisconnectAccount(workspaceId: string) {
 export function useRefreshAfterConnect(workspaceId: string) {
   const queryClient = useQueryClient();
   return (accountId?: string) => invalidateAccount(queryClient, workspaceId, accountId);
+}
+
+// Workspace policy (P18, P19) ----------------------------------------------------------------------
+
+export const policyQuery = (workspaceId: string) => queryOptions({ queryKey: pluginKeys.policy(workspaceId), queryFn: () => pluginsApi.policy(workspaceId) });
+
+/** After a policy change: the page, the app pages and catalog, the list (paused accounts) and every account's rules. */
+function invalidatePolicy(queryClient: ReturnType<typeof useQueryClient>, workspaceId: string) {
+  void queryClient.invalidateQueries({ queryKey: pluginKeys.policy(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: pluginKeys.list(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: pluginKeys.catalog(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: pluginKeys.connected(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: ["plugin-accounts"] });
+}
+
+export function useSetPolicyMode(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (input: { mode?: PolicyMode; allowLocal?: boolean }) => pluginsApi.setPolicyMode(workspaceId, input),
+    onSuccess: (saved) => queryClient.setQueryData(pluginKeys.policy(workspaceId), saved),
+    onSettled: () => invalidatePolicy(queryClient, workspaceId),
+  });
+}
+
+export function useSetPolicyApp(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: ({ key, input }: { key: string; input: { allowed?: boolean; tools?: Record<string, PolicyTools[string] | null> } }) => pluginsApi.setPolicyApp(workspaceId, key, input),
+    onSettled: () => invalidatePolicy(queryClient, workspaceId),
+  });
+}
+
+/** Approve on "Asked for" (P19), or before connecting from a request in approved mode. */
+export function useApproveRequest(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (requestId: string) => pluginsApi.approveRequest(workspaceId, requestId),
+    onSettled: () => {
+      invalidatePolicy(queryClient, workspaceId);
+      void queryClient.invalidateQueries({ queryKey: pluginKeys.requests(workspaceId) });
+    },
+  });
 }

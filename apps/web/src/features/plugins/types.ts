@@ -36,7 +36,8 @@ export interface PluginRuleSummary {
   readOnly: boolean;
 }
 
-export type AccountStatus = "connected" | "needs_reconnect" | "disconnected";
+/** `paused`: the workspace doesn't allow its app right now (contracts/plugins.md, "Workspace policy"); it comes back once allowed. */
+export type AccountStatus = "connected" | "needs_reconnect" | "disconnected" | "paused";
 export type GithubPluginStatus = "connected" | "suspended";
 export type DatabasePluginStatus = "ready" | "warning" | "untested" | "refused" | "unreachable";
 export type PluginStatus = AccountStatus | GithubPluginStatus | DatabasePluginStatus;
@@ -114,6 +115,8 @@ export interface CatalogEntry {
   canAnswer?: string[];
   /** Open requests the caller can see. */
   requested?: { open: number; teams: Array<{ teamId: string; name: string }>; mine: boolean; by?: Array<{ userId: string; name: string }> };
+  /** Whether the workspace's teams can use it ("Workspace policy"): not allowed, nobody connects it, members can ask. */
+  allowed?: boolean;
 }
 
 /** Discover's categories (contracts/lookups.md, "Marketplace categories"). */
@@ -158,6 +161,8 @@ export interface AppApi {
   api: string;
   title: string;
   rule: Rule;
+  /** The rules its ability takes (`spend` never runs on its own): what the workspace policy offers. */
+  takes?: Rule[];
 }
 
 export interface AppApiGroup {
@@ -176,6 +181,57 @@ export interface AppPage {
   canAnswer: Array<{ lookup: string; title: string; category: string }>;
   requests: PluginRequest[];
   connectedSummary: ConnectedRow | null;
+  /** The workspace's policy for the app (P18), for owners and admins; null for members. */
+  policy?: AppPolicy | null;
+}
+
+// Workspace policy (contracts/plugins.md, "Workspace policy") ---------------------------------------
+
+/** `any`: every app unless turned off. `approved`: only the apps an owner or admin approved. */
+export type PolicyMode = "any" | "approved";
+
+/** A tool's policy: `lock`, the rule for every account; `floor`, the least strict rule an account may have. */
+export interface ToolPolicy {
+  kind: "lock" | "floor";
+  rule: Rule;
+}
+
+/** An app's tools' policies, by API id; a tool not here is up to each account ("Teams decide"). */
+export type PolicyTools = Record<string, ToolPolicy>;
+
+/** P18's panel: the mode, whether teams can use the app, its tools' policies and its accounts. */
+export interface AppPolicy {
+  mode: PolicyMode;
+  allowed: boolean;
+  tools: PolicyTools;
+  accounts: number;
+  locked: number;
+  floors: number;
+}
+
+/** An app on the policy page (P19): a catalog provider or a custom server (`mcp:<id>`). */
+export interface PolicyApp {
+  key: string;
+  name: string;
+  kind: "app" | "custom";
+  allowed: boolean;
+  tools: PolicyTools;
+  /** Its accounts (or a server's connections) not disconnected. */
+  accounts: number;
+  /** The teams that use it, by name. */
+  teams: string[];
+  locked: number;
+  floors: number;
+}
+
+/** `GET …/plugin-policy`: members get the mode and `allowLocal`, with no apps or requests. */
+export interface PluginPolicy {
+  mode: PolicyMode;
+  /** The desktop app may add local MCP servers. */
+  allowLocal: boolean;
+  apps: PolicyApp[];
+  /** Requests to allow an app that isn't: "Asked for". */
+  requests: Array<PluginRequest & { key: string }>;
 }
 
 export type ConnectedStatus = "connected" | "needs_attention" | "unused";
@@ -210,6 +266,8 @@ export interface Ability {
   takes: Rule[];
   /** How many APIs it covers. */
   apis: number;
+  /** The workspace's lock or floor, when every API of it shares one. */
+  policy?: ToolPolicy | null;
 }
 
 export type MailSecurity = "tls" | "starttls";
@@ -257,6 +315,8 @@ export interface AccountApi {
   rule?: Rule;
   /** Someone set a rule for this tool alone. */
   own?: boolean;
+  /** The workspace's lock or floor on it ("Workspace policy"). */
+  policy?: ToolPolicy | null;
 }
 
 export interface AccountTrigger {

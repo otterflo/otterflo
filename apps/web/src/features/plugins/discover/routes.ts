@@ -11,6 +11,8 @@ export const discoverAt = {
   discover: (): Target => ({ to: `${WORKSPACE}/plugins` }),
   /** An app's page (P13; `?connect=1` opens P14). */
   app: (provider: string): Target => ({ to: `${WORKSPACE}/plugins/discover/$provider`, params: { provider } }),
+  /** The workspace's plugin policy (P19): any plugin or only approved ones, Asked for, the apps and their tool rules. Owners and admins. */
+  policy: (): Target => ({ to: `${WORKSPACE}/plugins/policy` }),
 };
 
 export interface DiscoverSearch {

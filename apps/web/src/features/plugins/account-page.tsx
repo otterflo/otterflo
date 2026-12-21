@@ -311,6 +311,8 @@ export function AccountSections({ account, rules }: { account: Account; rules: R
 function AccountStatus({ account }: { account: Account }) {
   if (account.status === "connected") return <StatusWord tone="success">Connected</StatusWord>;
   if (account.status === "needs_reconnect") return <StatusWord tone="warning">Needs reconnecting</StatusWord>;
+  // Its app isn't allowed in the workspace right now ("Workspace policy"): back once it is.
+  if (account.status === "paused") return <StatusWord tone="muted">Paused · not allowed in this workspace</StatusWord>;
   return <StatusWord tone="muted">Disconnected</StatusWord>;
 }
 

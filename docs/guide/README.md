@@ -15,7 +15,7 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [What agents do on their own](agent-rules.md): Auto and the other modes, what still asks you first, Done · Undo, and runs on your own computer.
 - [Connect Claude Code](connect-claude-code.md): let Claude Code and other agents work in your workspace as you, with no key to paste.
 - [Share a private file with people](sharing.md): let a few people view or edit something from your Private.
-- [Plugins in a team folder](teamspace-plugins.md): the Plugins page and side panel, Verified and Custom apps, one shared account, or each person's own, and the names accounts go by.
+- [Plugins in a team folder](teamspace-plugins.md): the Plugins page and side panel, Verified and Custom apps, one shared account, or each person's own, the names accounts go by, and the workspace policy.
 - [Built-in lookups](lookups.md): what agents can look up with no account to connect, turning lookups on and off for the workspace and each team folder, the monthly cap, and a plugin that answers instead.
 - [The desktop app](desktop-app.md): your workspaces on your Mac, Windows or Linux computer, synced both ways, with your own agents there.
 - [GitHub](github.md): connect GitHub, put repos in Files, and how agents work on branches, push, open pull requests and fix failing checks.

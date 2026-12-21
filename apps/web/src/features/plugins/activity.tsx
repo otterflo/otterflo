@@ -69,6 +69,12 @@ export const pluginsActivity = defineActivity({
         throw redirect({ href: `${location.pathname.replace(/\/discover\/*$/, "")}${location.searchStr}`, replace: true });
       },
     }),
+    // The workspace's plugin policy (P19): owners and admins. Static segments win over `/plugins/$source`.
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/policy",
+      component: lazyRouteComponent(() => import("./policy-page"), "PluginPolicyPage"),
+    }),
     createRoute({
       getParentRoute: () => parent,
       path: "/plugins/discover/$provider",

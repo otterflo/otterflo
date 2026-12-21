@@ -218,6 +218,8 @@ export function statusNote(plugin: Pick<Plugin, "kind" | "status">): { text: str
       return { text: "Needs reconnecting", tone: "warning" };
     case "disconnected":
       return { text: "Disconnected", tone: "muted" };
+    case "paused":
+      return { text: "Paused · not allowed here", tone: "muted" };
     case "suspended":
       return { text: "Suspended on GitHub", tone: "warning" };
     case "untested":

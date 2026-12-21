@@ -74,3 +74,19 @@ Everyone in a team folder can see what its tasks’ agents do. With **Each perso
 - **Plugins › Connected** lists what the team connected: who signs in, the team folders, this week’s calls and the status. **Remind** nudges everyone who needs to sign in again (once a day per app). **Remove** disconnects a shared account nobody used in 30 days.
 - Use the **···** menu to change how the team uses a service or remove it from the team. Removing it also takes the team off any shared account for that service. Personal accounts stay connected.
 - Changing the account mode or removing a plugin takes effect immediately, including for tasks already running.
+
+## Workspace policy
+
+Owners and admins decide which apps the workspace's teams can use, and which tool rules no account can loosen. Members never see these controls; they see the result.
+
+- **Plugins › Workspace policy** (or **All plugin policies ›** on any app's page) picks **Any plugin**, where anyone connects what they need, or **Only approved plugins**, where teams use only the apps listed there. Switching to **Only approved plugins** keeps every app already in use approved, so nothing stops working.
+- **Asked for** lists the apps people asked for that aren't allowed yet. **Approve** allows the app; **Decline** closes the request. Approving a request from your Inbox allows the app before the connect dialog opens.
+- Each app's row says how many accounts it has and which teams use it, its tool rules, and **Allowed** or **Not allowed**. An app that isn't allowed can't be connected, and its accounts are **Paused**: agents can't use them, and they come back as they were once you allow it again.
+- **Allow local MCP servers** decides whether people may add MCP servers that run on their own computer in the desktop app.
+
+On an app's page, the **Workspace policy** panel at the top does the same for that app: **Teams can use** it or not, and its **Tool rules**. Leave them as **Teams decide**, or choose **Set some** and pick, for Reads, Changes or each tool:
+
+- **At least** a rule: an account can be stricter, never looser. An account set to **Runs** for a tool held **At least Asks first** asks first anyway.
+- **Locked**: every account gets that rule, whatever its own says.
+
+In an account's rules, a held tool says **Locked · your workspace** or **At least Asks first · your workspace**, and the rules it rules out are dimmed.
