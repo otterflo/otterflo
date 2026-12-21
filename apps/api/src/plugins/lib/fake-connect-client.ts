@@ -188,6 +188,10 @@ export class FakeConnect {
   readonly accounts = new Map<string, FakeConnectAccount>();
   readonly sessions = new Map<string, FakeConnectSession>();
   readonly calls: FakeConnectCall[] = [];
+  /** Every owner change (`PATCH /v1/accounts/:id`), in order: tests read them. */
+  readonly ownerChanges: Array<{ accountId: string; owner: string }> = [];
+  /** Test helper: the next owner change answers this error once (`{ status, code, details }`). */
+  failNextOwnerChange: { status: number; code: string; details?: Json } | null = null;
   readonly uploads = new Map<string, { instanceId: string; name: string; size: number; contentType: string; received: number | null }>();
   private readonly results = new Map<string, StoredResult>();
   /** Calls whose results were deleted (the account disconnected): their read answers `404` `result_gone`. */
@@ -245,6 +249,8 @@ export class FakeConnect {
     this.accounts.clear();
     this.sessions.clear();
     this.calls.length = 0;
+    this.ownerChanges.length = 0;
+    this.failNextOwnerChange = null;
     this.uploads.clear();
     this.results.clear();
     this.gone.clear();
@@ -531,6 +537,35 @@ export class FakeConnect {
       if (method === 'GET' && !sub) {
         const account = this.known(instance, ws, id);
         if (!account) throw new FakeError(404, 'not_found', 'No account with this id in this workspace.');
+        return { status: 200, body: this.strip(account) };
+      }
+      if (method === 'PATCH' && !sub) {
+        // Another owner tag (shared with the team ↔ only me): the grant and the id stay.
+        const account = this.known(instance, ws, id);
+        if (!account) throw new FakeError(404, 'not_found', 'No account with this id in this workspace.');
+        const keys = Object.keys(body);
+        if (typeof body.owner !== 'string' || !/^(?:workspace|person:[A-Za-z0-9_-]{16,128})$/.test(body.owner) || keys.some((key) => key !== 'owner')) {
+          throw new FakeError(400, 'invalid', 'owner is `workspace` or `person:<opaque tag>`, and nothing else.');
+        }
+        if (account.status === 'revoked') throw new FakeError(409, 'conflict', 'This account is disconnected. Connect it again instead.', { reason: 'account_revoked' });
+        const failing = this.failNextOwnerChange;
+        if (failing) {
+          this.failNextOwnerChange = null;
+          throw new FakeError(failing.status, failing.code, 'The connect service refused the change.', failing.details ?? null);
+        }
+        const held = [...this.accounts.values()].find(
+          (other) =>
+            other !== account &&
+            other.instanceId === instance.id &&
+            other.workspaceId === ws &&
+            other.provider === account.provider &&
+            other.handle.toLowerCase() === account.handle.toLowerCase() &&
+            other.status !== 'revoked' &&
+            other.owner === body.owner,
+        );
+        if (held) throw new FakeError(409, 'conflict', `${account.handle} is connected in this workspace for that owner already.`, { reason: 'bound_in_workspace', accountId: held.accountId });
+        account.owner = body.owner;
+        this.ownerChanges.push({ accountId: account.accountId, owner: body.owner });
         return { status: 200, body: this.strip(account) };
       }
       if (method === 'DELETE' && !sub) {

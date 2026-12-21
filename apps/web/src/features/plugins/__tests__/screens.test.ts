@@ -278,6 +278,9 @@ describe("An account on its app's page (W142b, W122; one page since 2026-12-19)"
     expect(html).toContain("Connected");
     for (const text of ["Email (IMAP)", "Support and Sales can use it", "Every agent, same rules", "Added by Dana Brooks · Nov 20"]) expect(html).toContain(text);
     expect(html).toContain("Use in a chat");
+    // P20: who can use it, beside Use in a chat.
+    expect(html).toContain("Shared with the team");
+    expect(html.indexOf("Shared with the team")).toBeLessThan(html.indexOf("Use in a chat"));
     // The rules come from the page, after the account's header and before Lately.
     // Its menu (Rename, Reconnect, Disconnect) beside Use in a chat; no stray text.
     expect(html).toContain('aria-label="More"');
@@ -318,6 +321,19 @@ describe("An account on its app's page (W142b, W122; one page since 2026-12-19)"
     expect(html).not.toContain("Disconnect Acme support inbox");
     expect(html).not.toContain("Add a team or folder");
     expect(html).toContain("No agent has used it yet.");
+    // A member who didn't connect it can't take it: no picker.
+    expect(html).not.toContain("Shared with the team");
+    role = "owner";
+  });
+
+  it("shows Only me on your own account, and no picker on someone else's own (P20)", () => {
+    role = "member";
+    const mine = { ...HELLO_ACCOUNT, owner: { kind: "person" as const, userId: ME.id, name: ME.name }, usedBy: null, cantSee: null };
+    expect(page(mine, [])).toContain("Only me");
+    const theirs = { ...mine, owner: { kind: "person" as const, userId: "u-sam", name: "Sam Taylor" } };
+    const html = page(theirs, []);
+    expect(html).not.toContain("Only me");
+    expect(html).not.toContain("Shared with the team");
     role = "owner";
   });
 });

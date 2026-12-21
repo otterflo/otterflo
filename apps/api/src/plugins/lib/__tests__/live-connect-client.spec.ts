@@ -53,6 +53,19 @@ describe('the connect client against the fake connect service', () => {
     expect(await client.account(WS, ACCOUNT)).toMatchObject({ status: 'revoked', reason: 'disconnected' });
   });
 
+  it('moves an account to another owner tag, keeping its id, and refuses a bad tag or a disconnected account', async () => {
+    const { client, connect } = setup();
+    const session = await client.startSession(WS, { accountId: ACCOUNT, provider: 'notion', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/v1/plugins/connect/return/s' });
+    connect.consent(session.id, { account: 'hello@acme.example' });
+    const tag = 'person:AbC_-0123456789xyzAbC_-012345';
+    expect(await client.changeOwner(WS, ACCOUNT, tag)).toMatchObject({ accountId: ACCOUNT, owner: tag, status: 'active' });
+    expect(connect.ownerChanges).toEqual([{ accountId: ACCOUNT, owner: tag }]);
+    await expect(client.changeOwner(WS, ACCOUNT, 'person:short')).rejects.toMatchObject({ status: 400 });
+    await expect(client.changeOwner(WS, '2b3c4d5e-6f7a-4b1c-8d2e-3f4a5b6c7d8e', 'workspace')).rejects.toMatchObject({ status: 404 });
+    await client.disconnect(WS, ACCOUNT);
+    await expect(client.changeOwner(WS, ACCOUNT, 'workspace')).rejects.toMatchObject({ status: 409, details: { reason: 'account_revoked' } });
+  });
+
   it('sends who asked, for the cloud’s confirmation page, and the cloud refuses anything else in it', async () => {
     const { client, connect } = setup();
     const session = await client.startSession(WS, { accountId: ACCOUNT, provider: 'notion', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r', requestedBy: { name: 'Alex Morgan', email: 'alex@acme.example' } });

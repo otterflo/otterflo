@@ -272,6 +272,11 @@ export class HttpConnectClient implements ConnectClient {
     }
   }
 
+  async changeOwner(ws: string, accountId: string, owner: string): Promise<ConnectAccount> {
+    const { body } = await this.cloud.request({ method: 'PATCH', path: `/v1/accounts/${encodeURIComponent(accountId)}`, workspaceId: ws, body: { owner }, idempotencyKey: writeKey('owner') });
+    return toAccount(body);
+  }
+
   async connectWithKey(ws: string, input: { accountId: string; provider: string; owner: string; apiKey: string }): Promise<ConnectAccount> {
     const { body } = await this.cloud.request({ method: 'POST', path: '/v1/accounts/key', workspaceId: ws, body: input, idempotencyKey: writeKey('key') });
     return toAccount((body.account as Json | undefined) ?? body);

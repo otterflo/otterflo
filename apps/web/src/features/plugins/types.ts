@@ -329,6 +329,8 @@ export interface AccountTrigger {
 }
 
 export interface AccountPatch {
+  /** Moves it (P20): `workspace` shares it with the team (`usedBy` required), `me` makes it the caller's own. */
+  owner?: OwnerChoice;
   /** Its new name: one line, 1 to 60 characters, unique for the provider in the workspace (409 when taken). */
   name?: string;
   rules?: Record<string, Rule | null>;
@@ -670,4 +672,17 @@ export interface TeamPlugins {
   canManage: boolean;
   plugins: TeamPlugin[];
   nudges: TeamPluginNudge[];
+}
+
+/** `GET /v1/plugins/accounts/:id/owner-change?to=`: what moving it stops (P20's confirm). */
+export interface OwnerChangePreview {
+  to: OwnerChoice;
+  /** The teams and folders that use it now and won't (→ me). */
+  teamsLosing: Array<{ teamId: string; name: string; folder: string | null }>;
+  /** Routines that pause: their owners can't use it after. */
+  routines: Array<{ id: string; name: string; owner: { userId: string; name: string } }>;
+  /** Write cards waiting on it that are canceled. */
+  approvals: number;
+  /** Lookups it answers that go back to Otterflo's own. */
+  lookups: Array<{ id: string; title: string }>;
 }

@@ -8,7 +8,7 @@ Open an app to see what agents can do with it and to connect it. If you see **As
 
 Each connected account has its own rules, one for each kind of thing it can do (reading, sending, deleting and so on), and you can set any single tool apart from its kind. An owner or admin, or you for your own account, can change them on the app's page, under **What agents can do**. Each tool has four icons, one per rule, and one click picks one; the same four at the top of **Reads** or **Changes** set the whole section at once. Every tool is listed.
 
-An app's page is also where its connected accounts live. With more than one, a tab for each sits above the account: its name and details, **Use in a chat**, **···** (rename, reconnect, disconnect), its rules, what agents did with it lately, and who can use it. Opening an account anywhere else, such as a team folder or the **Connected** tab, brings you here with that account picked.
+An app's page is also where its connected accounts live. With more than one, a tab for each sits above the account: its name and details, who can use it (**Shared with the team** or **Only me**), **Use in a chat**, **···** (rename, reconnect, disconnect), its rules, what agents did with it lately, and who can use it. Opening an account anywhere else, such as a team folder or the **Connected** tab, brings you here with that account picked.
 
 | Rule | What happens |
 |---|---|
@@ -55,6 +55,14 @@ Every account has a name of its own, such as **Sam's LinkedIn** or **Acme suppor
 - A name is one line of up to 60 characters. Two accounts of the same service in a workspace can't share a name, in any mix of capitals.
 
 Agents find accounts by these names too. Ask an agent to “post this from Acme LinkedIn” and it uses that account; **Use in a chat** beside an account on its app's page names it for you.
+
+## Share an account, or keep it to yourself
+
+Beside **Use in a chat**, an account says who can use it: **Shared with the team** or **Only me**. Pick the other one to move it. Its name and rules stay as they are.
+
+- **Only me** makes it yours: agents use it only when they work for you. Whoever connected a shared account, and owners and admins, can take it. Before it changes, Otterflo lists what stops: the team folders that lose it, routines that pause because their owners can no longer use it (each owner gets an Inbox item), approvals waiting on it, which are canceled, and lookups it answered, which go back to Otterflo's own.
+- **Shared with the team** asks which team folders get it, **General** first. Owners and admins can share their own accounts this way; members can't.
+- Nobody can take or share someone else's own account, owners and admins included.
 
 ## Ask for an app
 
