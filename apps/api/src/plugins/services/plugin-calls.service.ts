@@ -30,6 +30,8 @@ import { MailClientService } from './mail-client.service.js';
 import { type AccessEntry, type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from './plugin-accounts.service.js';
 import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 import { planLockedPluginText } from '../../plans/lib/plan-words.js';
+import type { PolicySnapshot } from '../../plugin-policy/lib/policy.js';
+import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 
 type Json = Record<string, unknown>;
 
@@ -119,6 +121,10 @@ interface UsableSet {
   eachPerson: EachPersonTeams;
   /** Own accounts in a task run's set that its team no longer uses `each_person`: refused, saying so. */
   ended: Set<string>;
+  /** The workspace's plugin policy, read once for the call (contracts/plugins.md, "Workspace policy"). */
+  policy: PolicySnapshot;
+  /** Accounts the caller reaches whose app the workspace doesn't allow: paused, refused with why. */
+  paused: Usable[];
 }
 
 /** The providers a caller's team (or teams) use `each_person`, with a team's name for the words. */
@@ -126,6 +132,10 @@ type EachPersonTeams = Map<string, string>;
 
 const json = (value: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 
+
+/** What an agent hears of an app its workspace doesn't allow (contracts/plugins.md, "Workspace policy"). */
+export const notAllowedText = (provider: string): string =>
+  `Your workspace doesn't allow ${providerName(provider)} right now, so its accounts are paused. An owner or admin can allow it in Plugins › Workspace policy; anyone can ask for it there. Carry on without it.`;
 
 /** Words of a query, for a simple match against an API's SKU, title and summary. */
 const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 1);
@@ -153,6 +163,7 @@ export class PluginCallsService implements OnModuleInit {
     private readonly streams: RunStreamsService,
     private readonly runStorage: RunStorageService,
     private readonly suspensions: SuspensionGate,
+    private readonly policy: PluginPolicyService,
   ) {}
 
   onModuleInit(): void {
@@ -189,11 +200,15 @@ export class PluginCallsService implements OnModuleInit {
     const entries = await this.accounts.entries(rows.map((row) => row.id));
     // A team that uses a provider each person's way never falls back to a shared account of it.
     const each = await this.eachPersonKeys(caller.workspaceId);
-    const reachable = rows
+    const policy = await this.policy.snapshot(caller.workspaceId);
+    const reaching = rows
       .map((account) => ({ account, entries: liveEntries(entries.get(account.id) ?? [], account.provider, each) }))
       .filter((item) => accountReaches(item.account, item.entries, reach));
+    // An app the workspace doesn't allow: its accounts pause, left out of every list ("Workspace policy").
+    const reachable = reaching.filter((item) => policy.isAllowed(item.account.provider));
+    const paused = reaching.filter((item) => !policy.isAllowed(item.account.provider));
     const eachPerson = await this.eachPersonTeams(ctx, reach);
-    if (ctx.run?.kind !== 'task') return { list: reachable, outside: [], task: null, reach, ctx, eachPerson, ended: new Set() };
+    if (ctx.run?.kind !== 'task') return { list: reachable, outside: [], task: null, reach, ctx, eachPerson, ended: new Set(), policy, paused };
     const task = (await this.runStorage.pluginScopeFor(ctx.run)) ?? { accounts: [], shared: true };
     const allowed = new Set(task.accounts);
     // Someone's own account in the set of a run whose team had others came in by `each_person`: every
@@ -211,6 +226,8 @@ export class PluginCallsService implements OnModuleInit {
       ctx,
       eachPerson,
       ended,
+      policy,
+      paused,
     };
   }
 
@@ -326,7 +343,7 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   private async list(caller: PluginCaller, input: { kind?: string; provider?: string }): Promise<unknown> {
-    const [{ list, reach }, links] = await Promise.all([this.usable(caller), linksFrom(caller.links)]);
+    const [{ list, reach, policy }, links] = await Promise.all([this.usable(caller), linksFrom(caller.links)]);
     const plugins: Json[] = [];
     // Each rule as this caller's mode applies it: Needs approval reads Allowed in Auto, Ask elsewhere.
     const strict = (await caller.strict?.()) ?? false;
@@ -345,10 +362,9 @@ export class PluginCallsService implements OnModuleInit {
           id: account.id,
           status: account.status,
           abilities: abilities.map((ability) => ({ id: ability.id, label: ability.label, rule: settleRule(ability.rule, strict) })),
-          // Tools whose own rule differs from their ability's, settled the same way (contracts/plugins.md, "Rules").
-          ...(Object.keys(account.api_rules ?? {}).length
-            ? { tools: Object.entries(account.api_rules).flatMap(([api, rule]) => (isPluginRule(rule) ? [{ api, rule: settleRule(rule, strict) }] : [])) }
-            : {}),
+          // Tools whose own rule differs from their ability's, settled the same way (contracts/plugins.md, "Rules"),
+          // and those the workspace locked or holds at least at a rule ("Workspace policy").
+          ...this.toolsOf(account, policy, strict),
           use: 'run_plugin_api',
           ...(links ? { url: links.pluginAccount(account) } : {}),
         });
@@ -387,9 +403,32 @@ export class PluginCallsService implements OnModuleInit {
     return { plugins };
   }
 
+  /** list_plugins' `tools`: an account's own tool rules and its workspace's locks and floors, settled by the caller's mode. */
+  private toolsOf(account: AccountRow, policy: PolicySnapshot, strict: boolean): { tools?: Json[] } {
+    const tools = new Map<string, Json>();
+    for (const [api, rule] of Object.entries(account.api_rules ?? {})) {
+      if (isPluginRule(rule)) tools.set(api, { api, rule: settleRule(policy.apply(account.provider, api, rule).rule, strict) });
+    }
+    for (const [api, held] of Object.entries(policy.tools(account.provider))) {
+      const own = account.api_rules?.[api];
+      const rule = held.kind === 'lock' ? held.rule : stricter(isPluginRule(own) ? own : held.rule, held.rule);
+      tools.set(api, { api, rule: settleRule(rule, strict), workspace: held.kind });
+    }
+    return tools.size ? { tools: [...tools.values()] } : {};
+  }
+
+  /** Refuses an app the workspace doesn't allow, when a caller names it or one of its accounts. */
+  private refusePaused(set: Pick<UsableSet, 'paused' | 'policy'>, provider: string | null | undefined, name: string | undefined): void {
+    if (provider && !set.policy.isAllowed(provider)) throw new ToolError(notAllowedText(provider));
+    if (!name) return;
+    const named = accountsNamed(set.paused.map((item) => item.account), name)[0];
+    if (named) throw new ToolError(notAllowedText(named.provider));
+  }
+
   private async find(caller: PluginCaller, input: { query?: string; plugin?: string; provider?: string; limit?: number }): Promise<unknown> {
     const set = await this.usable(caller);
     const { list } = set;
+    this.refusePaused(set, input.provider, input.plugin && !accountsNamed(list.map((item) => item.account), input.plugin).length ? input.plugin : undefined);
     const accounts = input.plugin ? [this.pick(set, input.provider ?? null, input.plugin)] : list.filter((item) => !input.provider || item.account.provider === input.provider);
     const query = words(input.query ?? '');
     const score = (api: ConnectApi): number => {
@@ -401,7 +440,7 @@ export class PluginCallsService implements OnModuleInit {
     for (const { account } of accounts) {
       for (const api of await this.catalogOf(account)) {
         const ability = abilityOf(api);
-        if (this.accounts.ruleOfApi(account, api.api, ability) === 'off') continue;
+        if (set.policy.apply(account.provider, api.api, this.accounts.ruleOfApi(account, api.api, ability)).rule === 'off') continue;
         const s = score(api);
         if (!s) continue;
         const known = found.get(api.api) ?? { api, plugins: [], ability, score: s };
@@ -427,7 +466,8 @@ export class PluginCallsService implements OnModuleInit {
       const have = new Set(list.map((item) => item.account.provider));
       const counts = new Map<string, number>();
       for (const api of await this.allApis(caller.workspaceId)) {
-        if (have.has(api.provider) || api.provider === 'github' || !score(api)) continue;
+        // An app the workspace doesn't allow isn't offered to connect either.
+        if (have.has(api.provider) || api.provider === 'github' || !set.policy.isAllowed(api.provider) || !score(api)) continue;
         counts.set(api.provider, (counts.get(api.provider) ?? 0) + 1);
       }
       for (const [provider, count] of counts) {
@@ -494,6 +534,8 @@ export class PluginCallsService implements OnModuleInit {
     if (!row) throw new ToolError(`No call ${input.requestId} of yours. Run the API again with run_plugin_api.`);
     // A disconnected account's calls are refused, its results included (contracts/plugins.md, "Disconnecting").
     if (!row.account_id) throw new ToolError(`${row.account_handle} was disconnected, so the result of ${input.requestId} can't be read any more.`);
+    // So are a paused app's ("Workspace policy").
+    if (!(await this.policy.isAllowed(caller.workspaceId, row.provider))) throw new ToolError(notAllowedText(row.provider));
     if (ctx.run?.kind === 'task') {
       // A task run reads only results of its set's accounts ("Task runs"), as it calls only them.
       // An own account its team no longer uses each person's way is refused here too ("Teamspace plugins").
@@ -537,6 +579,8 @@ export class PluginCallsService implements OnModuleInit {
     const { ctx } = set;
     const providerOfApi = (await this.apiNamed(caller.workspaceId, input.api, [...set.list, ...set.outside]))?.provider ?? null;
     if (!providerOfApi) throw new ToolError(`No API ${input.api}. Use find_plugin_apis to find one.`);
+    // An app the workspace doesn't allow: refused before anything else, nothing recorded ("Workspace policy").
+    this.refusePaused(set, providerOfApi, undefined);
     // No account of its provider at all, in or out of a task run's set: the run asked for one ("Agents asked for").
     if (![...set.list, ...set.outside].some((item) => item.account.provider === providerOfApi)) await this.noteAsk(ctx, providerOfApi);
     const missing = [...set.list, ...set.outside].some((item) => item.account.provider === providerOfApi) ? undefined : await this.missingText(set, providerOfApi);
@@ -557,8 +601,10 @@ export class PluginCallsService implements OnModuleInit {
     // A run that plans first reads, but writes nothing until its plan is approved (contracts/agent-runs.md, "Plan first").
     if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.name));
     const strict = (await caller.strict?.()) ?? false;
-    // Needs approval runs in Auto and asks in the other modes (contracts/plugins.md, "Rules").
-    const accountRule = settleRule(this.accounts.ruleOfApi(account, api.api, ability, strict), strict);
+    // The workspace's lock or floor first (contracts/plugins.md, "Workspace policy"); then Needs approval
+    // runs in Auto and asks in the other modes ("Rules").
+    const policed = set.policy.apply(account.provider, api.api, this.accounts.ruleOfApi(account, api.api, ability, strict));
+    const accountRule = settleRule(policed.rule, strict);
     const toolRule = settleRule(await caller.toolRule(), strict);
     const ruled = stricter(accountRule, toolRule);
     // Ask: a write that would run asks first (contracts/agent-runs.md, "Ask").
@@ -568,7 +614,8 @@ export class PluginCallsService implements OnModuleInit {
       await this.record(ctx, account, api, ability, writes, inputs, 'refused', { approvalId: null, ran: false, errorCode: accountRule === 'off' ? 'off' : 'tool_off' }).catch((error: unknown) =>
         this.logger.warn(`Account ${account.id}: could not record a refused call: ${error instanceof Error ? error.message : String(error)}`),
       );
-      // A tool turned off on its own is named itself; else its ability is.
+      // The workspace's policy turned it off: it says so. A tool turned off on its own is named itself; else its ability is.
+      if (accountRule === 'off' && policed.policy?.rule === 'off') throw new ToolError(`${api.title} is turned off for ${account.name} by your workspace. Carry on without it.`);
       const offLabel = accountRule === 'off' && account.api_rules?.[api.api] === 'off' ? api.title : abilityLabel;
       throw new ToolError(`${offLabel} is turned off for ${account.name}${accountRule === 'off' ? '' : ' in this run'}. Carry on without it.`);
     }
@@ -1119,7 +1166,10 @@ export class PluginCallsService implements OnModuleInit {
     const sku = (plugin.api as Json | undefined)?.sku;
     const api = (await this.catalogOf(account)).find((candidate) => candidate.api === sku);
     const reaches = account.status !== 'disconnected' && accountReaches(account, entries, reach);
-    let canceled: CanceledCode | null = !api || !reaches || this.accounts.ruleOfApi(account, api.api, ability) === 'off' ? 'no_longer_allowed' : null;
+    // The workspace may have turned the app or the tool off meanwhile ("Workspace policy").
+    const policy = await this.policy.snapshot(workspaceId);
+    const off = !api || !policy.isAllowed(account.provider) || policy.apply(account.provider, api.api, this.accounts.ruleOfApi(account, api.api, ability)).rule === 'off';
+    let canceled: CanceledCode | null = !reaches || off ? 'no_longer_allowed' : null;
     if (!canceled && run?.kind === 'task') {
       // A task run's card runs only while every member of its team, as it is now, could still use the account ("Task runs").
       const [kept, now] = await Promise.all([this.runStorage.pluginScopeFor(run), this.runStorage.pluginAccountsNow(run)]);

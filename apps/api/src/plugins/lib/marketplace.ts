@@ -169,6 +169,8 @@ export interface ApiItem {
   api: string;
   title: string;
   rule: DefaultRule;
+  /** The rules its ability takes (`spend` never runs on its own): what the workspace policy's menus offer. */
+  takes?: readonly string[];
 }
 
 export interface ApiGroup {
@@ -192,7 +194,7 @@ export function commonRule(items: readonly ApiItem[], fallback: DefaultRule): De
 /** Reads and changes, each its first API_ITEMS items unless `all`. */
 export function apiGroups(items: ReadonlyArray<ApiItem & { writes: boolean }>, all: boolean): { reads: ApiGroup; changes: ApiGroup } {
   const group = (list: ReadonlyArray<ApiItem & { writes: boolean }>, fallback: DefaultRule): ApiGroup => {
-    const plain = list.map(({ api, title, rule }) => ({ api, title, rule }));
+    const plain = list.map(({ api, title, rule, takes }) => ({ api, title, rule, ...(takes ? { takes } : {}) }));
     return { total: plain.length, rule: commonRule(plain, fallback), items: all ? plain : plain.slice(0, API_ITEMS) };
   };
   return { reads: group(items.filter((item) => !item.writes), 'allowed'), changes: group(items.filter((item) => item.writes), 'ask') };

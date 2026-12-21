@@ -14,6 +14,11 @@ import type { ConnectService } from '../connect.service.js';
 import type { MailClientService } from '../mail-client.service.js';
 import { type PluginCaller, PluginCallsService } from '../plugin-calls.service.js';
 import type { PluginAccountsService } from '../plugin-accounts.service.js';
+import { PolicySnapshot } from '../../../plugin-policy/lib/policy.js';
+import type { PluginPolicyService } from '../../../plugin-policy/services/plugin-policy.service.js';
+
+/** The workspace's plugin policy, as it starts: any plugin, nothing locked. */
+const openPolicy = { snapshot: async () => new PolicySnapshot('any', []), isAllowed: async () => true } as unknown as PluginPolicyService;
 
 const WS = '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41';
 const ACCOUNT = '9a8b7c6d-1111-4222-8333-944455556666';
@@ -52,6 +57,7 @@ function service(rows: object[] = [mailbox]) {
     {} as RunStreamsService,
     {} as RunStorageService,
     {} as SuspensionGate,
+    openPolicy,
   );
 }
 

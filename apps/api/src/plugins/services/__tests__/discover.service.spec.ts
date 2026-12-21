@@ -7,6 +7,11 @@ import { DiscoverService } from '../discover.service.js';
 import type { PluginView } from '../plugin-accounts.service.js';
 import type { PluginRequestsService } from '../plugin-requests.service.js';
 import type { PluginsListService } from '../plugins-list.service.js';
+import { PolicySnapshot } from '../../../plugin-policy/lib/policy.js';
+import type { PluginPolicyService } from '../../../plugin-policy/services/plugin-policy.service.js';
+
+/** The workspace's plugin policy, as it starts: any plugin, nothing locked. */
+const openPolicy = { snapshot: async () => new PolicySnapshot('any', []), isAllowed: async () => true } as unknown as PluginPolicyService;
 
 const WS = '5d1c0000-0000-4000-8000-000000000001';
 const STUDIO = '5d1c0000-0000-4000-8000-0000000000t1';
@@ -39,7 +44,7 @@ function discover(plugins: PluginView[]) {
   const access = { membership: async () => ({ workspace: { id: WS }, role: 'owner' }) } as unknown as WorkspaceAccessService;
   const list = { list: async () => ({ plugins }) } as unknown as PluginsListService;
   const db = { query: async (sql: string) => (sql.includes('FROM "teams" WHERE') ? [{ id: STUDIO, is_general: false }] : []) } as unknown as DataSource;
-  return new DiscoverService(db, access, list, {} as PluginRequestsService, {} as ConnectService);
+  return new DiscoverService(db, access, list, {} as PluginRequestsService, {} as ConnectService, openPolicy);
 }
 
 describe('the Connected tab', () => {

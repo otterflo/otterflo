@@ -19,6 +19,7 @@ import { MailClientService, mailOf, parseMailForm } from './mail-client.service.
 import { type AccountView, isNameClash, nameTaken, PluginAccountsService, providerName } from './plugin-accounts.service.js';
 import { nameKey, parseAccountName } from '../lib/account-names.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
+import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 
 /** A flow lasts this long, then ends `expired` and its session is ended. */
 const FLOW_MINUTES = 30;
@@ -161,6 +162,7 @@ export class ConnectFlowsService {
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
     private readonly agentFiles: AgentFilesNotifier,
+    private readonly policy: PluginPolicyService,
   ) {
     this.sealer = keyring.sealer('secret-value');
   }
@@ -174,6 +176,15 @@ export class ConnectFlowsService {
     if (owner === 'me' && usedBy !== undefined && usedBy !== null) throw invalid('Your own account is used only by runs for you: leave out usedBy.', { field: 'usedBy' });
     const entries = owner === 'workspace' ? await this.accounts.parseUsedBy(workspaceId, usedBy) : [];
     return { membership, ownerKind: (owner === 'workspace' ? 'workspace' : 'person') as 'workspace' | 'person', entries };
+  }
+
+  /**
+   * An app the workspace doesn't allow can't be connected, by anyone, until an owner or admin allows
+   * it (contracts/plugins.md, "Workspace policy"); members can still ask for it.
+   */
+  private async requireAllowed(workspaceId: string, provider: string): Promise<void> {
+    if (await this.policy.isAllowed(workspaceId, provider)) return;
+    throw new AppError('forbidden', `Your workspace doesn’t allow ${providerName(provider)} right now. An owner or admin can allow it in Plugins › Workspace policy; anyone can ask for it.`, 403, { reason: 'policy' });
   }
 
   /** The connect service's providers this server can connect a given way (the catalog's rule). */
@@ -219,8 +230,9 @@ export class ConnectFlowsService {
   // --- through the connect service's sessions -------------------------------------------------
 
   async start(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown; name?: unknown }): Promise<ConnectFlowView> {
-    const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
+    const { ownerKind, entries, membership } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
     const provider = await this.provider(workspaceId, input.provider, 'oauth2');
+    await this.requireAllowed(membership.workspace.id, provider);
     const name = await this.givenName(workspaceId, provider, input.name);
     return this.open({ workspaceId, userId: actor.userId, requestedBy: requestedByOf(actor), provider, ownerKind, accountId: randomUUID(), reconnect: false, usedBy: entries, name });
   }
@@ -633,8 +645,9 @@ export class ConnectFlowsService {
 
   /** "With a key": providers the connect service connects with a pasted key. */
   async connectWithKey(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown; apiKey?: unknown; name?: unknown }): Promise<AccountView> {
-    const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
+    const { ownerKind, entries, membership } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
     const provider = await this.provider(workspaceId, input.provider, 'api_key');
+    await this.requireAllowed(membership.workspace.id, provider);
     const name = await this.givenName(workspaceId, provider, input.name);
     if (typeof input.apiKey !== 'string' || !/^[\x21-\x7E]{16,512}$/.test(input.apiKey.trim())) throw invalid('Paste the whole key: it has no spaces.', { field: 'apiKey' });
     const client = await this.connect.require();
@@ -672,7 +685,8 @@ export class ConnectFlowsService {
     workspaceId: string,
     body: Record<string, unknown>,
   ): Promise<{ dryRun: true; ok: boolean; checks: unknown[] } | AccountView> {
-    const { ownerKind, entries } = await this.adder(actor, workspaceId, body.owner, body.usedBy);
+    const { ownerKind, entries, membership } = await this.adder(actor, workspaceId, body.owner, body.usedBy);
+    await this.requireAllowed(membership.workspace.id, 'imap');
     const form = parseMailForm(body);
     const dryRun = body.dryRun === true;
     const name = await this.givenName(workspaceId, 'imap', body.name);

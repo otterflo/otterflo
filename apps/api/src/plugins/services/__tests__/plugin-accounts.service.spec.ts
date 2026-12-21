@@ -6,6 +6,11 @@ import { AppError } from '../../../common/lib/errors.js';
 import type { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
 import type { ConnectService } from '../connect.service.js';
 import { PluginAccountsService } from '../plugin-accounts.service.js';
+import { PolicySnapshot } from '../../../plugin-policy/lib/policy.js';
+import type { PluginPolicyService } from '../../../plugin-policy/services/plugin-policy.service.js';
+
+/** The workspace's plugin policy, as it starts: any plugin, nothing locked. */
+const openPolicy = { snapshot: async () => new PolicySnapshot('any', []), isAllowed: async () => true } as unknown as PluginPolicyService;
 
 const WS = '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41';
 const SAMS = '9a8b7c6d-1111-4222-8333-944455556666';
@@ -59,6 +64,7 @@ function setup(role: 'owner' | 'admin' | 'member' = 'owner') {
     { membership: async () => ({ role, workspace: { id: WS } }) } as unknown as WorkspaceAccessService,
     { block: async () => 'not_linked' } as unknown as ConnectService,
     { touch: async () => undefined } as unknown as AgentFilesNotifier,
+    openPolicy,
   );
   // The rest of the view (routines, APIs) is not about names.
   Object.assign(service, { routinesUsing: async () => [] });
@@ -138,7 +144,7 @@ describe('renaming an account (PATCH name)', () => {
 });
 
 describe('a rule for one tool (contracts/plugins.md, "Rules")', () => {
-  const service = new PluginAccountsService({} as DataSource, {} as WorkspaceAccessService, {} as ConnectService, {} as AgentFilesNotifier);
+  const service = new PluginAccountsService({} as DataSource, {} as WorkspaceAccessService, {} as ConnectService, {} as AgentFilesNotifier, openPolicy);
 
   it('wins over its ability’s rule; any other tool of the ability keeps the ability’s', () => {
     const account = { rules: { change: 'needs_approval' }, api_rules: { 'hubspot.deals.update': 'ask' } };

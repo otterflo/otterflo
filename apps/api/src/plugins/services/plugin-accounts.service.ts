@@ -28,6 +28,8 @@ import { MAIL_APIS, MAIL_INPUT_ROLES } from '../lib/mail/mail-client.js';
 import { baseAccountName, nameKey, parseAccountName, pickAccountName, providerName } from '../lib/account-names.js';
 import type { AccountMail, AccountStatus } from '../entities/plugin-account.entity.js';
 import { ConnectService } from './connect.service.js';
+import { type PolicySnapshot, permits, sharedPolicy, type ToolPolicy } from '../../plugin-policy/lib/policy.js';
+import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 
 /** An account row as the service reads it. */
 export interface AccountRow {
@@ -85,7 +87,12 @@ export interface AbilityView {
   default: PluginRule;
   takes: PluginRule[];
   apis: number;
+  /** The workspace's lock or floor when every API of the ability has the same one (contracts/plugins.md, "Workspace policy"). */
+  policy?: ToolPolicy | null;
 }
+
+/** An account's status as people see it: `paused` while the workspace doesn't allow its app ("Workspace policy"). */
+export type AccountViewStatus = AccountStatus | 'paused';
 
 export interface PluginView {
   kind: 'account';
@@ -99,7 +106,7 @@ export interface PluginView {
   handle: string;
   owner: { kind: 'workspace' } | { kind: 'person'; userId: string; name: string };
   usedBy: Array<{ teamId: string; name: string; folder: string | null }> | null;
-  status: AccountStatus;
+  status: AccountViewStatus;
   statusMessage: string | null;
   rules: { reads: PluginRule; changes: { ability: AbilityId; label: string; rule: PluginRule } | null; readOnly: boolean };
   detail: { accountKind: string | null };
@@ -114,7 +121,8 @@ export interface AccountView extends PluginView {
   abilities: AbilityView[];
   /** What it can do, for who sees it whole (contracts/plugins.md, "Accounts"): its provider's APIs, as a call of each counts. */
   /** `rule`: the tool's own rule when someone set one, else its ability's. `own`: someone set it for this tool. */
-  apis: Array<{ api: string; title: string; ability: AbilityId; writes: 'never' | 'always' | 'sometimes'; rule: PluginRule; own: boolean }>;
+  /** `policy`: the workspace's lock or floor on the tool, or null ("Workspace policy"). */
+  apis: Array<{ api: string; title: string; ability: AbilityId; writes: 'never' | 'always' | 'sometimes'; rule: PluginRule; own: boolean; policy: ToolPolicy | null }>;
   /** The events it can start a routine on, for who sees it whole; none on this server's own mail client. */
   triggers: Array<{ event: string; label: string; hint: string }>;
   canManage: boolean;
@@ -137,6 +145,14 @@ export const isNameClash = (error: unknown): boolean => {
   const constraint = cause?.driverError?.constraint ?? cause?.constraint;
   return code === '23505' && constraint === 'uq_plugin_accounts_name';
 };
+
+const RULE_WORDS: Record<PluginRule, string> = { allowed: 'Runs', needs_approval: 'Needs approval', ask: 'Asks first', off: 'Off' };
+
+/** Why a rule can't be set: the workspace locked the tool, or holds it at least at a rule. */
+export const policyWords = (what: string, policy: ToolPolicy): string =>
+  policy.kind === 'lock'
+    ? `Your workspace locked ${what} at ${RULE_WORDS[policy.rule]}: only an owner or admin can change it, in its workspace policy.`
+    : `Your workspace keeps ${what} at ${RULE_WORDS[policy.rule]} or stricter: pick that or a stricter rule.`;
 
 /** How long a routine counts as needing an account after its runs last used it. */
 const ROUTINE_NEEDS_DAYS = 30;
@@ -194,6 +210,7 @@ export class PluginAccountsService {
     private readonly access: WorkspaceAccessService,
     private readonly connect: ConnectService,
     private readonly agentFiles: AgentFilesNotifier,
+    private readonly policy: PluginPolicyService,
   ) {}
 
   // --- reading ----------------------------------------------------------------------------------
@@ -378,8 +395,10 @@ export class PluginAccountsService {
     };
   }
 
-  plugin(account: AccountRow, entries: readonly AccessEntry[]): PluginView {
+  plugin(account: AccountRow, entries: readonly AccessEntry[], snapshot: PolicySnapshot | null = null): PluginView {
     const abilities = this.abilities(account, null);
+    // Not allowed in the workspace: its row says Paused; it comes back once the app is allowed again.
+    const paused = account.status !== 'disconnected' && snapshot !== null && !snapshot.isAllowed(account.provider);
     return {
       kind: 'account',
       id: account.id,
@@ -390,8 +409,8 @@ export class PluginAccountsService {
       handle: account.handle,
       owner: account.owner_kind === 'workspace' ? { kind: 'workspace' } : { kind: 'person', userId: account.owner_user_id!, name: account.owner_name ?? '' },
       usedBy: account.owner_kind === 'workspace' ? entries.map((entry) => ({ teamId: entry.teamId, name: entry.name, folder: entry.subpath ? entryPath(entry) : null })) : null,
-      status: account.status,
-      statusMessage: account.status_message,
+      status: paused ? 'paused' : account.status,
+      statusMessage: paused ? `Your workspace doesn’t allow ${providerName(account.provider)} right now, so agents can’t use this account.` : account.status_message,
       rules: this.summary(account, abilities),
       detail: { accountKind: account.account_kind },
       via: account.via,
@@ -401,9 +420,15 @@ export class PluginAccountsService {
     };
   }
 
-  async view(account: AccountRow, entries: readonly AccessEntry[], reach: Reach, whole: boolean): Promise<AccountView> {
+  async view(account: AccountRow, entries: readonly AccessEntry[], reach: Reach, whole: boolean, snapshot?: PolicySnapshot): Promise<AccountView> {
+    const policy = snapshot ?? (await this.policy.snapshot(account.workspace_id));
     const apis = whole ? await this.apisOf(account) : null;
-    const abilities = this.abilities(account, apis);
+    const toolPolicy = (api: string) => policy.toolPolicy(account.provider, api);
+    // An ability's policy: the one every API of it shares, else none.
+    const abilities = this.abilities(account, apis).map((ability) => ({
+      ...ability,
+      policy: sharedPolicy((apis ?? []).filter((api) => abilityOf(api) === ability.id).map((api) => toolPolicy(api.api))),
+    }));
     const canManage = this.manages(account, reach);
     let cantSee: AccountView['cantSee'] = null;
     if (account.owner_kind === 'workspace' && reach.role !== 'member') {
@@ -415,14 +440,22 @@ export class PluginAccountsService {
       cantSee = general ? [] : teams.filter((team) => !entries.some((entry) => entry.teamId === team.id)).map((team) => ({ teamId: team.id, name: team.name }));
     }
     return {
-      ...this.plugin(account, entries),
+      ...this.plugin(account, entries, policy),
       rules: this.summary(account, abilities),
       accountKind: account.account_kind,
       abilities: whole ? abilities : [],
       apis: whole
         ? (apis ?? []).map((api) => {
             const ability = abilityOf(api);
-            return { api: api.api, title: api.title, ability, writes: api.writes, rule: this.ruleOfApi(account, api.api, ability), own: isPluginRule(account.api_rules?.[api.api]) };
+            return {
+              api: api.api,
+              title: api.title,
+              ability,
+              writes: api.writes,
+              rule: this.ruleOfApi(account, api.api, ability),
+              own: isPluginRule(account.api_rules?.[api.api]),
+              policy: toolPolicy(api.api),
+            };
           })
         : [],
       triggers: whole ? triggersOf(account) : [],
@@ -447,13 +480,14 @@ export class PluginAccountsService {
       provider ? [provider] : [],
     );
     const entries = await this.entries(accounts.map((account) => account.id));
+    const snapshot = await this.policy.snapshot(workspaceId);
     const views: AccountView[] = [];
     for (const account of accounts) {
       const list = entries.get(account.id) ?? [];
       const whole = seesWhole(account, list, reach);
       // Someone else's own account: owners and admins see its row, nothing more.
       if (!whole && !(account.owner_kind === 'person' && reach.role !== 'member')) continue;
-      const view = await this.view(account, list, reach, false);
+      const view = await this.view(account, list, reach, false, snapshot);
       views.push(whole ? view : { ...view, canManage: false, cantSee: null });
     }
     return views;
@@ -508,6 +542,8 @@ export class PluginAccountsService {
     const rules = { ...(account.rules ?? {}) };
     const apiRules: Record<string, string> = { ...(account.api_rules ?? {}) };
     const catalog = input.rules !== undefined || input.apiRules !== undefined ? await this.apisOf(account) : [];
+    // The workspace's locks and floors: no account loosens them (contracts/plugins.md, "Workspace policy").
+    const policy = input.rules !== undefined || input.apiRules !== undefined ? await this.policy.snapshot(account.workspace_id) : null;
     if (input.rules !== undefined) {
       if (!input.rules || typeof input.rules !== 'object' || Array.isArray(input.rules)) throw invalid('rules is an object of ability and rule.', { field: 'rules' });
       const known = new Set(this.abilities(account, catalog).map((ability) => ability.id));
@@ -520,6 +556,8 @@ export class PluginAccountsService {
         if (!isPluginRule(rule) || !abilityTakes(ability).includes(rule)) {
           throw invalid(`${ability} takes ${abilityTakes(ability).join(' or ')}.`, { field: 'rules' });
         }
+        const held = sharedPolicy(catalog.filter((api) => abilityOf(api) === ability).map((api) => policy?.toolPolicy(account.provider, api.api) ?? null));
+        if (!permits(held, rule)) throw invalid(policyWords(this.abilities(account, catalog).find((one) => one.id === ability)?.label ?? ability, held!), { field: 'rules', reason: 'policy' });
         rules[ability] = rule;
       }
     }
@@ -537,6 +575,8 @@ export class PluginAccountsService {
         if (!isPluginRule(rule) || !abilityTakes(ability).includes(rule)) {
           throw invalid(`${api.title} takes ${abilityTakes(ability).join(' or ')}.`, { field: 'apiRules' });
         }
+        const held = policy?.toolPolicy(account.provider, sku) ?? null;
+        if (!permits(held, rule)) throw invalid(policyWords(api.title, held!), { field: 'apiRules', reason: 'policy' });
         apiRules[sku] = rule;
       }
     }

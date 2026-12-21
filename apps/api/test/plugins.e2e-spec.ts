@@ -204,8 +204,8 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       });
       // Notion's own words; its five reads and three writes, as the connect service labels them.
       expect(account.abilities).toEqual([
-        { id: 'read', label: 'Read pages and databases', effect: 'read', rule: 'allowed', default: 'allowed', takes: ['allowed', 'needs_approval', 'ask', 'off'], apis: 5 },
-        { id: 'change', label: 'Create and edit pages', effect: 'write', rule: 'ask', default: 'ask', takes: ['allowed', 'needs_approval', 'ask', 'off'], apis: 3 },
+        { id: 'read', label: 'Read pages and databases', effect: 'read', rule: 'allowed', default: 'allowed', takes: ['allowed', 'needs_approval', 'ask', 'off'], apis: 5, policy: null },
+        { id: 'change', label: 'Create and edit pages', effect: 'write', rule: 'ask', default: 'ask', takes: ['allowed', 'needs_approval', 'ask', 'off'], apis: 3, policy: null },
       ]);
       // At the connect service: keyed by our own id, with an owner tag that names nobody.
       const atCloud = fake.accounts.get(samNotion)!;

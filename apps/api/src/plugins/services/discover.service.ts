@@ -4,7 +4,9 @@ import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden, notFound, rateLimited } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { abilityOf, defaultAbilityRule } from '../lib/abilities.js';
+import { abilityOf, abilityTakes, defaultAbilityRule } from '../lib/abilities.js';
+import { type PolicyMode, type PolicyTools, toolCounts } from '../../plugin-policy/lib/policy.js';
+import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 import { MAIL_APIS } from '../lib/mail/mail-client.js';
 import {
   answerableLookups,
@@ -42,6 +44,8 @@ export interface DiscoverEntry extends CatalogEntry {
   canAnswer: string[];
   /** Open requests the caller can see. */
   requested: { open: number; teams: Array<{ teamId: string; name: string }>; mine: boolean; by: Array<{ userId: string; name: string }> };
+  /** Whether the workspace's teams can use it (contracts/plugins.md, "Workspace policy"): not allowed, nobody connects it. */
+  allowed: boolean;
 }
 
 export interface DiscoverCatalog {
@@ -77,6 +81,18 @@ export interface AppPage {
   canAnswer: Array<{ lookup: string; title: string; category: string }>;
   requests: PluginRequestView[];
   connectedSummary: ConnectedRow | null;
+  /** The workspace's policy for the app, for owners and admins (P18); null for members. */
+  policy: AppPolicy | null;
+}
+
+/** P18's "Workspace policy" panel: the mode, whether teams can use the app, its tools' locks and floors, and its accounts. */
+export interface AppPolicy {
+  mode: PolicyMode;
+  allowed: boolean;
+  tools: PolicyTools;
+  accounts: number;
+  locked: number;
+  floors: number;
 }
 
 type Row = { provider: string };
@@ -95,6 +111,7 @@ export class DiscoverService {
     private readonly list: PluginsListService,
     private readonly requests: PluginRequestsService,
     private readonly connect: ConnectService,
+    private readonly policy: PluginPolicyService,
   ) {}
 
   /** `GET …/plugins/catalog`: the catalog, its entries with Discover's fields, the categories and Popular. */
@@ -102,7 +119,7 @@ export class DiscoverService {
     const membership = await this.access.membership(actor, workspaceId);
     const ws = membership.workspace.id;
     const manager = membership.role !== 'member';
-    const base = await this.list.catalog(actor, ws);
+    const [base, policy] = await Promise.all([this.list.catalog(actor, ws), this.policy.snapshot(ws)]);
     const open = (await this.requests.visible(actor, ws, { manager })).filter(isOpenRequest);
     const calls = byProvider<{ provider: string; calls: number }>(
       await this.db.query(
@@ -125,6 +142,7 @@ export class DiscoverService {
           mine: mine.some((request) => request.requestedBy.userId === actor.userId),
           by: mine.map((request) => request.requestedBy),
         },
+        allowed: policy.isAllowed(entry.provider),
       };
     });
     const categories = [
@@ -151,6 +169,16 @@ export class DiscoverService {
       (request) => !request.connectedAt && (!request.declinedAt || request.requestedBy.userId === actor.userId),
     );
     const connected = (await this.connected(actor, ws)).rows.find((row) => row.provider === provider) ?? null;
+    let policy: AppPolicy | null = null;
+    if (manager && entry.kind === 'account') {
+      const snapshot = await this.policy.snapshot(ws);
+      const counted: Array<{ count: number }> = await this.db.query(
+        `SELECT count(*)::int AS "count" FROM "plugin_accounts" WHERE "workspace_id" = $1 AND "provider" = $2 AND "status" <> 'disconnected'`,
+        [ws, provider],
+      );
+      const tools = snapshot.tools(provider);
+      policy = { mode: snapshot.mode, allowed: snapshot.isAllowed(provider), tools, accounts: counted[0]?.count ?? 0, ...toolCounts(tools) };
+    }
     return {
       entry,
       summary: providerSummary(provider, entry.category),
@@ -160,6 +188,7 @@ export class DiscoverService {
       canAnswer: answerableLookups(provider),
       requests,
       connectedSummary: connected,
+      policy,
     };
   }
 
@@ -167,13 +196,16 @@ export class DiscoverService {
   private async apiItems(ws: string, entry: CatalogEntry): Promise<Array<ApiItem & { writes: boolean }>> {
     if (entry.kind !== 'account') return builtInApis(entry.kind);
     if (entry.via === 'direct' && entry.provider === 'imap') {
-      return MAIL_APIS.map((api) => ({ api: api.sku, title: api.title, rule: defaultAbilityRule(abilityOf({ ability: api.ability, writes: api.writes ? 'always' : 'never' })), writes: api.writes }));
+      return MAIL_APIS.map((api) => {
+        const ability = abilityOf({ ability: api.ability, writes: api.writes ? 'always' : 'never' });
+        return { api: api.sku, title: api.title, rule: defaultAbilityRule(ability), takes: abilityTakes(ability), writes: api.writes };
+      });
     }
     if (!entry.available && entry.reason !== 'plan_limit') return [];
     const apis = await this.connect.client.apis(ws, { provider: entry.provider }).catch(() => []);
     return apis
       .filter((api) => api.provider === entry.provider)
-      .map((api) => ({ api: api.api, title: api.title, rule: defaultAbilityRule(abilityOf(api)), writes: api.writes !== 'never' }));
+      .map((api) => ({ api: api.api, title: api.title, rule: defaultAbilityRule(abilityOf(api)), takes: abilityTakes(abilityOf(api)), writes: api.writes !== 'never' }));
   }
 
   /** `GET …/plugins/connected` (P15): one row per provider the caller can see connected. */

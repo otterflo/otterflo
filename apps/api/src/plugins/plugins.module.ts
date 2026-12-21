@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ApprovalsModule } from '../approvals/approvals.module.js';
 import { CloudModule } from '../cloud/cloud.module.js';
 import { McpModule } from '../mcp/mcp.module.js';
+import { PluginPolicyModule } from '../plugin-policy/plugin-policy.module.js';
 import { Run } from '../runs/entities/run.entity.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SpendModule } from '../spend/spend.module.js';
@@ -39,6 +40,7 @@ import { PluginsHomeService } from './services/plugins-home.service.js';
 import { PluginsListService } from './services/plugins-list.service.js';
 import { DiscoverService } from './services/discover.service.js';
 import { TeamPluginsService } from './services/team-plugins.service.js';
+import { CatalogPolicySource } from './services/policy-source.service.js';
 import { TeamPluginsController } from './controllers/team-plugins.controller.js';
 import { TeamPlugin } from './entities/team-plugin.entity.js';
 
@@ -59,6 +61,7 @@ import { TeamPlugin } from './entities/team-plugin.entity.js';
     SpendModule,
     ApprovalsModule,
     RunsModule,
+    PluginPolicyModule,
     forwardRef(() => McpModule),
   ],
   controllers: [
@@ -86,6 +89,8 @@ import { TeamPlugin } from './entities/team-plugin.entity.js';
     PluginsHomeService,
     PluginRequestsService,
     DiscoverService,
+    // The catalog's providers as workspace policy keys (contracts/plugins.md, "Workspace policy").
+    CatalogPolicySource,
     // Images on write cards (lib/card-media.ts): the e2e tests point the fetcher at a local server.
     { provide: CARD_MEDIA_FETCH_POLICY, useValue: DEFAULT_CARD_MEDIA_POLICY },
     CardMediaService,
