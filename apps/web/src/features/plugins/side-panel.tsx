@@ -19,7 +19,8 @@ import { skillsCount } from "@/features/skills/catalog";
 import { skillsAt } from "@/features/skills/routes";
 import { useTaskTeams } from "@/features/tasks/task-bits";
 import { catalogQuery, connectedQuery, pluginsQuery, teamPluginsQuery } from "./api";
-import { AddPluginMenu, useConnecting } from "./connecting";
+import { mcpServersQuery } from "./custom/api";
+import { liveServers, sharedServers, teamServers } from "./custom/tools";
 import { CategoryIcon } from "./discover/category-icon";
 import { discoverAt } from "./discover/routes";
 import { folderOrder, fraction, groupTitle, iconStrip, sharedWithEveryone, type StripPlugin, stripTitle, teamPluginRows } from "./panel-groups";
@@ -39,7 +40,6 @@ export function PluginsSidePanel() {
   const navigate = useNavigate();
   const manage = workspace.role !== "member";
   const queryClient = useQueryClient();
-  const { start, dialogs } = useConnecting();
   const rest = useRouterState({ select: (state) => workspaceRelativePath(state.location.pathname) });
   const counts = usePanelCounts();
 
@@ -65,8 +65,8 @@ export function PluginsSidePanel() {
       )}
       pinned={
         <PinnedRows>
-          {/* + Add a custom plugin: what the person may connect, by group; with nothing to add, the Plugins page. */}
-          <AddPluginMenu onConnect={start} trigger={<NewRow label="Add a custom plugin" />} onNothingToAdd={() => void navigate(BROWSE_ALL)} />
+          {/* + Add a custom plugin (P21): a server on the web, or one on this computer. Catalog apps connect from their own pages. */}
+          <NewRow label="Add a custom plugin" selected={rest.startsWith("/plugins/custom/new")} onOpen={() => void navigate(at.newCustomPlugin())} />
           <PinnedRow
             label="Built-in Lookups"
             icon={<CategoryIcon category="lookups" className="size-4" />}
@@ -94,22 +94,21 @@ export function PluginsSidePanel() {
         </PinnedRows>
       }
       sections={PLUGINS_SECTIONS}
-    >
-      {dialogs}
-    </ActivitySidePanel>
+    />
   );
 }
 
-/** The Plugins page: where + Add a custom plugin goes when there's nothing the person may add from its menu. */
+/** The Plugins page, with nothing filtered. */
 export const BROWSE_ALL = { ...discoverAt.discover(), search: {} };
 
-/** The Plugins row is selected on the Plugins page and an app's page (its old Discover addresses). */
+/** The Plugins row is selected on the Plugins page, an app's page (its old Discover addresses) and a custom plugin's page. */
 export function isPluginsPage(rest: string): boolean {
-  return rest === "/plugins" || rest === "/plugins/" || rest.startsWith("/plugins/discover");
+  return rest === "/plugins" || rest === "/plugins/" || rest.startsWith("/plugins/discover") || (rest.startsWith("/plugins/custom/") && !rest.startsWith("/plugins/custom/new"));
 }
 
 /**
- * The pinned rows' counts: lookups on; connected plugins of every app; skills added of added and
+ * The pinned rows' counts: lookups on; connected plugins of every app, the workspace's custom
+ * plugins on both sides; skills added of added and
  * verified; runners online of all. Null while loading; `runners` undefined for members, who don't
  * see runners (W99).
  */
@@ -118,6 +117,9 @@ function usePanelCounts(): { lookups: number | null; plugins: string | null; ski
   const lookups = useLookupsNavCount(workspace.id);
   const catalog = useQuery(catalogQuery(workspace.id));
   const connected = useQuery({ ...connectedQuery(workspace.id), retry: false });
+  // None until they load (an older server without custom plugins answers 404).
+  const custom = useQuery({ ...mcpServersQuery(workspace.id), retry: false });
+  const customs = liveServers(custom.data ?? []).length;
   const parts = useQuery({ ...skillPartsQuery(workspace.id), retry: false });
   const verified = useQuery(skillCatalogQuery(workspace.id));
   const runners = useRunners(workspace.id, workspace.role);
@@ -129,7 +131,7 @@ function usePanelCounts(): { lookups: number | null; plugins: string | null; ski
   }, [parts.data, verified.data]);
   return {
     lookups,
-    plugins: fraction(connected.data?.length, catalog.data?.entries.length),
+    plugins: fraction(connected.data === undefined ? undefined : connected.data.length + customs, catalog.data === undefined ? undefined : catalog.data.entries.length + customs),
     skills,
     runners: runners.allowed ? (runners.query.data ? fraction(runners.runners.filter((runner) => runner.status === "online").length, runners.runners.length) : null) : undefined,
   };
@@ -140,14 +142,15 @@ function TeamFolderRows() {
   const { workspace } = useActiveWorkspace();
   const { teams, loading } = useTaskTeams();
   const plugins = useQuery(pluginsQuery(workspace.id));
+  const custom = useQuery({ ...mcpServersQuery(workspace.id), retry: false });
   const perTeam = useQueries({ queries: teams.map((team) => ({ ...teamPluginsQuery(workspace.id, team.id), retry: false, staleTime: 30_000 })) });
   const rows = useMemo(
     () =>
       folderOrder(teams).map((team) => {
         const index = teams.indexOf(team);
-        return { team, plugins: teamPluginRows(team.id, perTeam[index]?.data, plugins.data ?? []) };
+        return { team, plugins: [...teamPluginRows(team.id, perTeam[index]?.data, plugins.data ?? []), ...teamServers(team.id, custom.data ?? [])] };
       }),
-    [teams, perTeam.map((query) => query.dataUpdatedAt).join(","), plugins.data],
+    [teams, perTeam.map((query) => query.dataUpdatedAt).join(","), plugins.data, custom.data],
   );
   if (loading) return <RowsLoading label="Loading team folders" />;
   if (rows.length === 0) return <p className="px-3.5 py-1 text-sm text-muted-foreground/60">{NOTHING_YET}</p>;
@@ -171,7 +174,8 @@ function TeamFolderRows() {
 function WorkspaceRow() {
   const { workspace } = useActiveWorkspace();
   const plugins = useQuery(pluginsQuery(workspace.id));
-  const shared = useMemo(() => sharedWithEveryone(plugins.data ?? []), [plugins.data]);
+  const custom = useQuery({ ...mcpServersQuery(workspace.id), retry: false });
+  const shared = useMemo(() => [...sharedWithEveryone(plugins.data ?? []), ...sharedServers(custom.data ?? [])], [plugins.data, custom.data]);
   if (plugins.isPending) return <RowsLoading label="Loading plugins" count={1} />;
   return (
     <ul aria-label="Workspace plugins" className="flex flex-col px-2">

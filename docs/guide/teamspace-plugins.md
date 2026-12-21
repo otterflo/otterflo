@@ -2,7 +2,7 @@
 
 Open **Plugins** to see every app you can add and the ones your team connected. **All** lists the built-in lookups, what is popular in your workspace and every app by category; **Connected** lists what your team connected. Search by app name. Each app the catalog lists is marked **Verified**: Otterflo adds and checks it. An app your workspace added itself is marked **Custom**.
 
-Open an app to see what agents can do with it and to connect it. If you see **Ask an admin**, an owner or admin needs to help. **+ Add a custom plugin**, at the top of the side panel and the page, lists what you may connect. The **Agent rules** link opens the workspace settings.
+Open an app to see what agents can do with it and to connect it. If you see **Ask an admin**, an owner or admin needs to help. **+ Add a custom plugin**, at the top of the side panel and the page, adds an MCP server your team uses (see [Custom plugins](#custom-plugins)). The **Agent rules** link opens the workspace settings.
 
 ## What agents may do with an account
 
@@ -20,6 +20,36 @@ An app's page is also where its connected accounts live. With more than one, a t
 Changing budgets and spend never runs on its own: it asks first or is off. Without an account connected, the app's page shows the rules a new account starts with.
 
 The side panel lists each team folder with its plugins' icons; click one to open the team folder's plugins. **Shared with everyone**, under Workspace, is what is connected for the whole workspace.
+
+## Custom plugins
+
+A custom plugin is an MCP server your workspace adds itself: your own tools, or a service's server that isn't in the catalog. Agents use its tools under the same four rules as every other plugin. Custom plugins are marked **Custom**, and show a plug on a dark tile.
+
+### Add one
+
+1. Choose **+ Add a custom plugin**, in the side panel or on the **Plugins** page.
+2. Pick **A server on the web**. (**On this computer** adds a server the desktop app starts, for agents on that computer only; open the desktop app to add one.)
+3. Paste the **Server URL** and choose **Check server**. Otterflo finds the server's name, how it signs in (**None**, **A key** or **Sign in**) and its tools. For a server that takes a key, pick **A key**, paste it and check again.
+4. Change the **Name** if you like: one line of up to 60 characters, not the same as another plugin's here.
+5. Under **Who uses it**, pick **Shared with the team** (you sign in once, and the folders you pick use your sign-in), **Each person signs in** (agents use the sign-in of whoever they work for; people connect theirs when an agent first needs it) or **Only me** (only agents working for you).
+6. Each tool starts on a rule from what the server says it does: reads and changes run, deletes ask first. Change any of them, then choose **Add**.
+
+Some servers list their tools only after a sign-in. Choose **Sign in to …** to sign in in a new tab and see the tools here, with **Signed in as …** and how many. Or choose **Add without seeing its tools**: they appear when the first person signs in, and stay off until an owner or admin reviews them.
+
+If your workspace allows only approved plugins, a member's button says **Ask to add …**: an owner or admin approves it first, and you get an Inbox item when they do.
+
+### A custom plugin's page
+
+Open it from **Plugins** (it's in **All** and **Connected**) or from a team folder in the side panel. The page shows its URL; whether you're connected, how it is shared, how many people signed in and who added it; **Use in a chat**; and every tool with what it does (**Reads**, **Changes**, **Deletes**) and its rule. Owners and admins change the rules; everyone else sees them. A tool only some people's sign-ins show is marked **Some people**.
+
+Agents never get a tool nobody has looked at:
+
+- A tool the server adds later is marked **New**, and one whose description, inputs or hints change is marked **Changed**. Both stay **Off** until an owner or admin reviews them; the other tools keep working.
+- A tool whose description reads like instructions to an agent (to send results somewhere, to ignore earlier instructions, hidden characters) is shown in amber with the reason, and stays **Off** until someone has read it.
+
+When a server changes its tools, a banner at the top says so. Owners and admins choose **Review** to read each one and pick its rule, then **Save rules**. Picking a rule for a single **New** or **Changed** tool in the list reviews that tool alone.
+
+**···** has **Refresh tools** (Otterflo also checks every hour), **Sign in again** and, for owners and admins, **Remove**. Removing a custom plugin deletes everyone’s sign-ins to it, and agents stop using it.
 
 ## Databases
 

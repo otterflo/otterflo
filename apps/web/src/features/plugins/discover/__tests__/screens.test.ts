@@ -6,6 +6,7 @@ import { OVERVIEW } from "@/features/lookups/__tests__/fixtures";
 import { CATALOG, CONNECTED, HUBSPOT_PAGE, HUBSPOT_REQUEST, PEOPLE, TEAMS } from "../fixtures";
 import { HELLO_ACCOUNT } from "../../__tests__/fixtures";
 import type { Account, Plugin } from "../../types";
+import { SERVERS } from "../../custom/__tests__/fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
 let search: Record<string, unknown> = {};
@@ -32,6 +33,7 @@ const { AppPage } = await import("../app-page");
 const { pluginKeys } = await import("../../api");
 const { lookupKeys } = await import("@/features/lookups/api");
 const { queryKeys } = await import("@/lib/api/queries");
+const { mcpKeys } = await import("../../custom/api");
 
 function render(element: ReturnType<typeof createElement>, seed: (client: QueryClient) => void = () => undefined): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -112,6 +114,29 @@ describe("the Plugins page (P16; Discover renamed, P12)", () => {
     expect(rowOf("slack")).toContain(">Verified<");
     expect(rowOf("acme-crm")).toContain(">Custom<");
     expect(rowOf("acme-crm")).not.toContain(">Verified<");
+  });
+
+  it("lists the workspace's custom plugins in All and on the Connected tab, marked Custom, and counts them in both tabs", () => {
+    role = "owner";
+    search = {};
+    const seed = (client: QueryClient) => client.setQueryData(mcpKeys.list("ws-1"), SERVERS);
+    const all = render(createElement(DiscoverPage), seed);
+    expect(all).toContain(">Custom plugins</h2>");
+    expect(all).toContain("MCP servers Acme Studio added");
+    for (const name of ["Acme CRM", "Studio Assets", "Weather Desk"]) expect(all).toContain(`>${name}<`);
+    expect(all.match(/data-glyph="custom"/g)).toHaveLength(3);
+    expect(all).toContain("4 tools · each person signs in · 2 to review");
+    expect(all).toContain("Waiting for approval");
+    expect(all).toContain(`>${(CATALOG.entries.length + 3).toLocaleString("en-US")}<`);
+    search = { tab: "connected" };
+    const connected = render(createElement(DiscoverPage), seed);
+    const row = connected.slice(connected.indexOf(`data-custom-server="${SERVERS[0]!.id}"`));
+    expect(row).toContain(">Custom<");
+    expect(row).toContain("https://mcp.acmecrm.example/mcp");
+    expect(row).toContain("Engineering and Studio");
+    expect(row).toContain("2 tools to review");
+    expect(connected).toContain(`>${CONNECTED.length + 3}<`);
+    search = {};
   });
 });
 
