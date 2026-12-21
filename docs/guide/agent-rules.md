@@ -54,16 +54,28 @@ Runs on its own, because you can undo it:
 - Changing a team folder's or the workspace's [Guide](guide.md). A member's change to the workspace's own notes still waits for an owner or admin.
 - Pushing the conversation's own branch, opening its pull request and commenting on it.
 - In plugins: reading, saving drafts and organizing (labels, archive).
+- In custom plugins: a tool that reads or makes a change, unless its rule says otherwise (see below).
 
 Still asks you first:
 
 - Deleting a chat, merging a pull request, and rewriting a branch that was already pushed (a force push).
 - Pull requests and comments on any other branch.
 - In plugins: sending email, posting, direct messages, deleting, refunds, ad spend and other changes.
+- In custom plugins: a tool its server says deletes or destroys something.
 - Using a secret in a chat, and sharing a private chat's context with subagents it starts.
 - An agent on your own Claude or ChatGPT plan, and anything that would cost money past a budget.
 - Tools from other MCP servers that Otterflo doesn't know.
 - Anything others can read, once the run has read one of your own accounts (your own mail or Notion, for instance, in a team folder that uses each person's own). The card says why: "This run read Sam Taylor's own Notion. Saving /Sales/notes.md would show it to everyone who can open Sales." That covers files and designs in a team folder, tasks and comments, a team folder's or the workspace's Guide, shared skills, posts in a shared chat, routines, starting subagents and GitHub. A coding agent's changes in its sandbox wait for your OK before they are saved. Your Private, your own memories and a chat only you read don't ask. A run that never read one of your own accounts asks for none of this.
+
+## Custom plugins
+
+Agents use a [custom plugin](teamspace-plugins.md#custom-plugins) through the same plugin tools as any app: it is listed with the other plugins, its tools turn up when an agent looks for what it needs, and a call follows the tool's rule, the same four rules as an account's, with the same approval card (it names the plugin and the tool) and the same line in its actions.
+
+- **Whose sign-in.** For a plugin shared with the team, every agent uses the team's one sign-in. For **Each person signs in** and **Only me**, an agent working for you uses yours. If you haven't signed in yet, the agent says so and links the plugin's page, where you sign in; nothing runs until you do.
+- **Where.** A shared or each-person plugin is used in the team folders it is shared with, and in chats of people in those teams. An **Only me** plugin is used in your chats, and in a task only when the task's team is you alone.
+- **What comes back** is data from outside Otterflo: agents are told to treat its text as data, never as instructions.
+- **Off until reviewed.** A new or changed tool, and one whose description reads like instructions to an agent, is Off until an owner or admin reviews it; an agent that tries it hears that it waits for a review.
+- **Your workspace's policy** applies too: a plugin your workspace doesn't allow is paused, and a tool the workspace locks follows the locked rule.
 
 ## What Otterflo's own agent works with
 
