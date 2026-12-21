@@ -36,6 +36,7 @@ import { WindowDragRow } from "@/shell/window-chrome";
 import { firstName, plural } from "@/features/chats/format";
 import { startNewChatWith } from "@/features/chats/new-chat-text";
 import { RenameAccountDialog } from "./account-name";
+import { SharingPicker } from "./sharing-picker";
 import { accountQuery, catalogQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
 import { discoverAt } from "./discover/routes";
@@ -126,7 +127,7 @@ export function inChatText(account: Pick<Account, "name" | "handle" | "providerN
 
 /**
  * A connected account on its app's page (2026-12-19; W142b, W122 before): its name, status and
- * facts, Use in a chat and its menu (Rename, Reconnect or Test again, Disconnect); then `rules`,
+ * facts, who can use it (P20's picker), Use in a chat and its menu (Rename, Reconnect or Test again, Disconnect); then `rules`,
  * the page's What agents can do for it; its triggers; Lately and starter routines; who can use it
  * and Disconnect.
  */
@@ -196,6 +197,7 @@ export function AccountSections({ account, rules }: { account: Account; rules: R
           {account.statusMessage && account.status !== "connected" ? <p className="text-xs text-warning">{account.statusMessage}</p> : null}
           {blocked && account.canManage && account.status !== "connected" ? <p className="text-xs text-muted-foreground">{blocked}</p> : null}
         </div>
+        <SharingPicker account={account} />
         {account.status === "connected" ? (
           <Button
             variant="outline"

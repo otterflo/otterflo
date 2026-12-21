@@ -20,6 +20,7 @@ import type {
   ImapForm,
   MailCheckResult,
   MailLookup,
+  OwnerChangePreview,
   OwnerChoice,
   Plugin,
   PluginAction,
@@ -60,6 +61,8 @@ export function createPluginsApi(request: Requester) {
     cancelFlow: (flowId: string) => request<void>("DELETE", flow(flowId)),
     account: (accountId: string) => request<Account>("GET", account(accountId)),
     update: (accountId: string, patch: AccountPatch) => request<Account>("PATCH", account(accountId), patch),
+    ownerChange: (accountId: string, to: OwnerChoice, teamIds: readonly string[] = []) =>
+      request<OwnerChangePreview>("GET", `${account(accountId)}/owner-change?${new URLSearchParams({ to, ...(teamIds.length ? { teams: teamIds.join(",") } : {}) })}`),
     reconnect: (accountId: string) => request<ConnectFlow>("POST", `${account(accountId)}/reconnect`),
     test: (accountId: string) => request<MailCheckResult>("POST", `${account(accountId)}/test`),
     actions: (accountId: string, options: { limit?: number; before?: string } = {}) => {
@@ -276,6 +279,25 @@ export function useUpdateAccount(workspaceId: string) {
     onSuccess: (saved) => {
       queryClient.setQueryData(pluginKeys.account(saved.id), saved);
       invalidateAccount(queryClient, workspaceId, saved.id);
+    },
+  });
+}
+
+/** "Shared with the team" ↔ "Only me" (P20): the account, the lists and the side panel read again. */
+export function useChangeOwner(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: ({ accountId, owner, usedBy }: { accountId: string; owner: OwnerChoice; usedBy?: AccountPatch["usedBy"] }) =>
+      pluginsApi.update(accountId, { owner, ...(usedBy ? { usedBy } : {}) }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(pluginKeys.account(saved.id), saved);
+      invalidateAccount(queryClient, workspaceId, saved.id);
+      void queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "plugins"] });
+      void queryClient.invalidateQueries({ queryKey: ["plugin-accounts", saved.id, "owner-change"] });
+      // Routines it paused, lookups it stopped answering.
+      void queryClient.invalidateQueries({ queryKey: ["routines", workspaceId] });
+      void queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "lookups"] });
     },
   });
 }
