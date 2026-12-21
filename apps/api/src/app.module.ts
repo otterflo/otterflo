@@ -35,6 +35,7 @@ import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { LookupsModule } from './lookups/lookups.module.js';
 import { McpModule } from './mcp/mcp.module.js';
+import { McpServersModule } from './mcp-servers/mcp-servers.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { PluginPolicyModule } from './plugin-policy/plugin-policy.module.js';
 import { PluginsModule } from './plugins/plugins.module.js';
@@ -202,6 +203,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     // Plugins: app accounts through Otterflo Cloud's connect service or Otterflo's own IMAP client, the agent tools (contracts/plugins.md).
     PluginsModule,
     PluginPolicyModule,
+    // Custom plugins: MCP servers a workspace adds by URL (contracts/plugins.md, "Custom plugins").
+    McpServersModule,
     // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
     OnboardingModule,
     // The daily retention sweep: ended sessions after 90 days, lookups' email and IP after 30 (contracts/product-api.md).
