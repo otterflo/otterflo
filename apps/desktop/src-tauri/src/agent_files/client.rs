@@ -293,6 +293,19 @@ impl FilesClient {
         Ok(mounts.into_iter().map(|mount| mount.path).collect())
     }
 
+    /// Whether the workspace allows MCP servers on people's computers: `allowLocal` on
+    /// `GET /v1/workspaces/:id/plugin-policy`. None when the route or the field isn't there (an
+    /// API from before it): allowed.
+    pub async fn allow_local(&self, token: &str, workspace_id: &str) -> Result<Option<bool>, ApiError> {
+        let url = self.url(&["v1", "workspaces", workspace_id, "plugin-policy"]);
+        let (status, _, body) = self.call(self.http.get(url).bearer_auth(token)).await?;
+        if status == 404 {
+            return Ok(None);
+        }
+        let value: serde_json::Value = Self::json(status, &body)?;
+        Ok(value.get("allowLocal").and_then(serde_json::Value::as_bool))
+    }
+
     /// The person's own instructions and their version (`GET …/instructions`).
     pub async fn personal_instructions(&self, token: &str, workspace_id: &str) -> Result<(String, u64), ApiError> {
         let url = self.url(&["v1", "workspaces", workspace_id, "instructions"]);
