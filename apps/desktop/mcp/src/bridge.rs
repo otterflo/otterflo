@@ -170,11 +170,6 @@ impl Bridge {
 
     /// One line asked on the app's socket, one answered. The app started first when it isn't running.
     async fn ask_app(&self, refresh: bool) -> Result<Grant, String> {
-        let stream = match local::connect(&self.options.endpoint).await {
-            Ok(stream) => stream,
-            Err(error) if local::app_missing(&error) => self.start_app().await?,
-            Err(error) => return Err(format!("Otterflo couldn't be reached on this computer: {error}")),
-        };
         let request = TokenRequest {
             v: VERSION,
             user_id: self.options.args.user.clone(),
@@ -182,30 +177,9 @@ impl Bridge {
             agent: self.options.args.agent.clone(),
             cwd: self.options.cwd.clone(),
             refresh,
+            local: None,
         };
-        let answer = tokio::time::timeout(ASK_FOR, exchange(stream, &request)).await.map_err(|_| "Otterflo didn't answer in time. Try again.".to_string())?;
-        answer.map_err(|error| format!("Otterflo couldn't be asked for access: {error}"))?.into_grant()
-    }
-
-    /// Opens the app in the background and waits for its socket.
-    async fn start_app(&self) -> Result<local::Stream, String> {
-        if let Some((program, args)) = self.options.launch.as_ref().and_then(|launch| launch.split_first()) {
-            eprintln!("otterflo-mcp: starting Otterflo");
-            let started = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).status().await;
-            if let Err(error) = started {
-                eprintln!("otterflo-mcp: {program}: {error}");
-            }
-        }
-        let deadline = tokio::time::Instant::now() + self.options.wait_for_app;
-        loop {
-            if let Ok(stream) = local::connect(&self.options.endpoint).await {
-                return Ok(stream);
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(NOT_RUNNING_MESSAGE.into());
-            }
-            tokio::time::sleep(POLL_EVERY).await;
-        }
+        ask(&self.options, &request).await?.into_grant()
     }
 
     /// One message from the agent: sent, and its answers written; an error answer when it couldn't be.
@@ -332,6 +306,40 @@ impl Bridge {
     }
 }
 
+/// One line asked on the app's socket, one answered (`launch` asks the same way). The app is
+/// started first when it isn't running.
+pub async fn ask(options: &Options, request: &TokenRequest) -> Result<TokenAnswer, String> {
+    let stream = match local::connect(&options.endpoint).await {
+        Ok(stream) => stream,
+        Err(error) if local::app_missing(&error) => start_app(options).await?,
+        Err(error) => return Err(format!("Otterflo couldn't be reached on this computer: {error}")),
+    };
+    let answer = tokio::time::timeout(ASK_FOR, exchange(stream, request)).await.map_err(|_| "Otterflo didn't answer in time. Try again.".to_string())?;
+    answer.map_err(|error| format!("Otterflo couldn't be asked for access: {error}"))
+}
+
+/// Opens the app in the background and waits for its socket.
+async fn start_app(options: &Options) -> Result<local::Stream, String> {
+    if let Some((program, args)) = options.launch.as_ref().and_then(|launch| launch.split_first()) {
+        eprintln!("otterflo-mcp: starting Otterflo");
+        let started = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).status().await;
+        if let Err(error) = started {
+            eprintln!("otterflo-mcp: {program}: {error}");
+        }
+    }
+    let deadline = tokio::time::Instant::now() + options.wait_for_app;
+    loop {
+        if let Ok(stream) = local::connect(&options.endpoint).await {
+            return Ok(stream);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(NOT_RUNNING_MESSAGE.into());
+        }
+        tokio::time::sleep(POLL_EVERY).await;
+    }
+}
+
+/// One line written, one read.
 async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: S, request: &TokenRequest) -> std::io::Result<TokenAnswer> {
     let (read, mut write) = tokio::io::split(stream);
     let mut line = serde_json::to_vec(request)?;

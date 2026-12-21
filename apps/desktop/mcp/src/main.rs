@@ -6,6 +6,9 @@
 //! on a Mac; src/local.rs on every OS), opening the app when it isn't running, and bridges the
 //! agent's stdio to the workspace's Streamable HTTP address with it (src/bridge.rs). Its own
 //! messages go to stderr, never a token.
+//!
+//! With `--local <serverId>`, it starts one of the person's own MCP servers on this computer
+//! instead, as the app says to (src/launch.rs).
 
 use std::time::Duration;
 
@@ -42,6 +45,16 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if options.args.local.is_some() {
+        let launch = runtime.block_on(otterflo_mcp::launch::resolve(&options));
+        drop(runtime);
+        let message = match launch {
+            Ok(launch) => otterflo_mcp::launch::run(&launch),
+            Err(message) => message,
+        };
+        eprintln!("otterflo-mcp: {message}");
+        std::process::exit(1);
+    }
     let input = tokio::io::BufReader::new(tokio::io::stdin());
     let code = match runtime.block_on(bridge::run(options, input, tokio::io::stdout())) {
         Ok(()) => 0,

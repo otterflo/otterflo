@@ -180,7 +180,7 @@ struct Agent {
 impl Agent {
     fn start(endpoint: Endpoint, wait_for_app: Duration) -> Self {
         let options = Options {
-            args: Args { user: "u1".into(), workspace: "w1".into(), agent: "claude-code".into() },
+            args: Args { user: "u1".into(), workspace: "w1".into(), agent: "claude-code".into(), local: None },
             cwd: "/Users/alex/Code/acme".into(),
             endpoint,
             launch: None,
@@ -325,4 +325,29 @@ async fn asks_again_a_minute_before_the_token_ends() {
     }
     agent.close().await;
     assert_eq!(app.asked.lock().unwrap().len(), 3, "the first ask, then one for each message");
+}
+
+#[tokio::test]
+async fn a_local_server_is_asked_for_on_the_same_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let launch = otterflo_mcp::Launch { command: "/usr/local/bin/acme-mcp".into(), args: vec!["--stdio".into()], env: Default::default() };
+    let app = fake_app(&socket_in(&dir), vec![TokenAnswer::launch(launch.clone())]);
+    let options = Options {
+        args: Args { user: "u1".into(), workspace: "w1".into(), agent: "claude-code".into(), local: Some("s1".into()) },
+        cwd: "/Users/alex/Code/acme".into(),
+        endpoint: socket_in(&dir),
+        launch: None,
+        wait_for_app: Duration::from_secs(1),
+        user_agent: "otterflo-mcp-test".into(),
+    };
+    assert_eq!(otterflo_mcp::launch::resolve(&options).await.unwrap(), launch);
+    let asked = app.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!((asked[0].local.as_deref(), asked[0].agent.as_str()), (Some("s1"), "claude-code"));
+
+    // Refused: the app's sentence.
+    let dir = tempfile::tempdir().unwrap();
+    fake_app(&socket_in(&dir), vec![TokenAnswer::refused(otterflo_mcp::NOT_CONNECTED, "Acme tools is off on this computer.")]);
+    let options = Options { endpoint: socket_in(&dir), ..options };
+    assert_eq!(otterflo_mcp::launch::resolve(&options).await.unwrap_err(), "Acme tools is off on this computer.");
 }
