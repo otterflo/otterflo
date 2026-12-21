@@ -53,7 +53,7 @@ export function SharingPicker({ account }: { account: Account }) {
                 if (value !== state.current) setMoving(value);
               }}
             >
-              <DropdownMenuRadioItem value="workspace" disabled={!state.canShare} closeOnClick className="items-start">
+              <DropdownMenuRadioItem value="workspace" disabled={!state.canShare} closeOnClick className="items-start py-1.5">
                 <HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0" />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="text-sm text-foreground">Shared with the team</span>
@@ -66,7 +66,7 @@ export function SharingPicker({ account }: { account: Account }) {
                   </span>
                 </span>
               </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="me" disabled={!state.canKeep} closeOnClick className="items-start">
+              <DropdownMenuRadioItem value="me" disabled={!state.canKeep} closeOnClick className="items-start py-1.5">
                 <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0" />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="text-sm text-foreground">Only me</span>
