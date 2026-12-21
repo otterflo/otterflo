@@ -603,20 +603,32 @@ export class PluginAccountsService {
    * the Inbox item `routine_paused` for each owner.
    */
   async pauseRoutinesUsing(account: Pick<AccountRow, 'id' | 'workspace_id' | 'name'>): Promise<Array<{ id: string; name: string }>> {
-    const routines = await this.routinesUsing(account.id);
+    return this.pauseRoutines(account, await this.routinesUsing(account.id), 'plugin_disconnected', `Paused: ${account.name} was disconnected. Connect it again, or change the routine.`);
+  }
+
+  /**
+   * Pauses routines (still active) for a reason, with an Inbox item (`routine_paused`) for each
+   * owner that says `message`: disconnecting an account, or moving it where they can't use it.
+   */
+  async pauseRoutines(
+    account: Pick<AccountRow, 'workspace_id'>,
+    routines: AccountView['routinesUsing'],
+    reason: 'plugin_disconnected' | 'lost_access',
+    message: string,
+  ): Promise<Array<{ id: string; name: string }>> {
     const paused: Array<{ id: string; name: string }> = [];
     for (const routine of routines) {
       const done = await this.db.transaction(async (manager) => {
         const rows: unknown[] = await manager.query(
-          `UPDATE "routines" SET "state" = 'paused', "paused_reason" = 'plugin_disconnected', "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
+          `UPDATE "routines" SET "state" = 'paused', "paused_reason" = $2, "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
            WHERE "id" = $1 AND "state" = 'active' RETURNING "id"`,
-          [routine.id],
+          [routine.id, reason],
         );
         const changed = Array.isArray(rows[0]) ? (rows[0] as unknown[]).length : rows.length;
         if (!changed) return false;
         await manager.query(
-          `INSERT INTO "routine_notices" ("workspace_id", "routine_id", "recipient_id", "reason", "message") VALUES ($1, $2, $3, 'plugin_disconnected', $4)`,
-          [account.workspace_id, routine.id, routine.owner.userId, `Paused: ${account.name} was disconnected. Connect it again, or change the routine.`],
+          `INSERT INTO "routine_notices" ("workspace_id", "routine_id", "recipient_id", "reason", "message") VALUES ($1, $2, $3, $4, $5)`,
+          [account.workspace_id, routine.id, routine.owner.userId, reason, message],
         );
         return true;
       });
@@ -656,6 +668,18 @@ export class PluginAccountsService {
     await this.db.query(`DELETE FROM "plugin_accounts" WHERE "id" = $1`, [account.id]);
     await this.agentFiles.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', 'plugin_disconnected');
     return { pausedRoutines };
+  }
+
+  /** Cancels an account's pending write cards for some people only (their calls never run): how many. */
+  async cancelWaitingFor(accountId: string, userIds: readonly string[], why: string): Promise<number> {
+    if (!userIds.length) return 0;
+    const rows: Array<{ id: string }> = await this.db.query(
+      `UPDATE "approvals" SET "status" = 'canceled', "decided_at" = now(), "message" = $3
+       WHERE "status" = 'pending' AND "plugin" IS NOT NULL AND "plugin"->'account'->>'id' = $1 AND "requested_for" = ANY($2::uuid[]) RETURNING "id"`,
+      [accountId, userIds, why],
+    ).then((out: unknown) => (Array.isArray(out) && Array.isArray(out[0]) ? (out[0] as Array<{ id: string }>) : (out as Array<{ id: string }>)));
+    await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "finished_at" = now() WHERE "account_id" = $1 AND "outcome" = 'waiting' AND "user_id" = ANY($2::uuid[])`, [accountId, userIds]);
+    return rows.length;
   }
 
   /** Cancels an account's pending write cards (their calls never run). */

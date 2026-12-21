@@ -25,6 +25,7 @@ import { PluginRequest } from './entities/plugin-request.entity.js';
 import { PluginReminder } from './entities/plugin-reminder.entity.js';
 import { CARD_MEDIA_FETCH_POLICY, DEFAULT_CARD_MEDIA_POLICY } from './lib/card-media.js';
 import { CardMediaService } from './services/card-media.service.js';
+import { AccountSharingService } from './services/account-sharing.service.js';
 import { ConnectFlowsService } from './services/connect-flows.service.js';
 import { ConnectService } from './services/connect.service.js';
 import { OwnerTagsService } from './services/owner-tags.service.js';
@@ -78,6 +79,7 @@ import { TeamPlugin } from './entities/team-plugin.entity.js';
     MailClientService,
     MailSettingsService,
     PluginAccountsService,
+    AccountSharingService,
     ConnectFlowsService,
     PluginCallsService,
     PluginEventsService,

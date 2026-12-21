@@ -93,6 +93,15 @@ export class ConnectMailboxDto {
 
 /** PATCH /v1/plugins/accounts/:accountId. */
 export class UpdateAccountDto {
+  @ApiPropertyOptional({
+    enum: ['me', 'workspace'],
+    description:
+      'Moves it (P20): `workspace` shares it with the team (owners and admins, their own account; `usedBy` required), `me` makes it the caller’s own (who connected it, or an owner or admin). Someone else’s own account is never taken. Its name and rules stay.',
+  })
+  @IsOptional()
+  @IsIn(['me', 'workspace'])
+  owner?: 'me' | 'workspace';
+
   @ApiPropertyOptional({ example: "Sam's LinkedIn", description: 'Its new name: one line, 1 to 60 characters, unique for the provider here in any case (409 when taken).' })
   @IsOptional()
   @IsString()
@@ -164,6 +173,19 @@ export class DefaultNameQueryDto {
   @ApiProperty({ enum: ['me', 'workspace'] })
   @IsIn(['me', 'workspace'])
   owner: 'me' | 'workspace';
+}
+
+/** GET /v1/plugins/accounts/:accountId/owner-change: what moving it would stop (P20's confirm). */
+export class OwnerChangeQueryDto {
+  @ApiProperty({ enum: ['me', 'workspace'] })
+  @IsIn(['me', 'workspace'])
+  to: 'me' | 'workspace';
+
+  @ApiPropertyOptional({ description: 'For `workspace`: the team folders picked, comma-separated ids (General when left out).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  teams?: string;
 }
 
 /** GET …/plugins/activity: Lately (contracts/plugins.md, "Activity"). */
