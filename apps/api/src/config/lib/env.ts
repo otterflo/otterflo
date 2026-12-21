@@ -362,6 +362,11 @@ export const envSchema = z
     IMAP_PLUGIN: z.enum(['direct', 'cloud', 'fake', 'off']).default('direct'),
     /** Mail hosts on private networks; set it to false on a server many workspaces share. */
     ALLOW_PRIVATE_MAIL_HOSTS: flag(true),
+    /**
+     * Custom plugins (remote MCP servers) on private networks, and on plain http. Off by default: a
+     * server must be on the public internet, over https. Turn it on for a server of your own network.
+     */
+    ALLOW_PRIVATE_MCP_SERVERS: flag(false),
   })
   .refine((env) => env.NODE_ENV !== 'production' || (env.OTTERFLO_CLOUD !== 'fake' && env.IMAP_PLUGIN !== 'fake'), {
     message: 'the fake Otterflo Cloud and the fake mail client are for tests and development only',

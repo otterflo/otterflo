@@ -38,6 +38,10 @@ export const SEALED_COLUMNS: readonly SealedColumn[] = [
   { table: 'plugin_accounts', column: 'smtp_password_sealed', purpose: 'secret-value', aad: (id) => `plugin-account:${id}:smtp-password` },
   { table: 'github_person_links', column: 'access_token_sealed', purpose: 'github-user-token', aad: (id) => `github-user-token:${id}:access` },
   { table: 'github_person_links', column: 'refresh_token_sealed', purpose: 'github-user-token', aad: (id) => `github-user-token:${id}:refresh` },
+  { table: 'mcp_servers', column: 'oauth_client_secret_sealed', purpose: 'secret-value', aad: (id) => `mcp-server:${id}:client-secret` },
+  { table: 'mcp_server_connections', column: 'credentials_sealed', purpose: 'secret-value', aad: (id) => `mcp-connection:${id}` },
+  { table: 'mcp_server_sign_ins', column: 'code_verifier_sealed', purpose: 'secret-value', aad: (id) => `mcp-sign-in:${id}:verifier` },
+  { table: 'mcp_server_sign_ins', column: 'client_secret_sealed', purpose: 'secret-value', aad: (id) => `mcp-sign-in:${id}:client-secret` },
 ];
 
 export interface ColumnCounts {

@@ -128,6 +128,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `MAIL_DAILY_LIMIT` | unset | unset (no ceiling). Emails the whole deployment sends a day (UTC); set it below the mail provider's plan. Past it no email goes out, and codes and invitations answer `429` until midnight UTC |
 | `IMAP_PLUGIN` | `fake` (`${IMAP_PLUGIN:-fake}`) | unset (`direct`). What serves IMAP mailboxes (`contracts/plugins.md`, "IMAP mailboxes"): `direct` (Otterflo's own IMAP and SMTP client, in the API; self-hosted servers, linked or not), `cloud` (Otterflo Cloud's connect service, as on hosted Otterflo), `fake` (in memory; tests and development only) or `off` |
 | `ALLOW_PRIVATE_MAIL_HOSTS` | unset (`true`) | unset (`true`). `false` refuses IMAP and SMTP hosts on private, loopback or link-local addresses: set it on a server many workspaces share |
+| `ALLOW_PRIVATE_MCP_SERVERS` | unset (`false`) | unset (`false`). `true` lets custom plugins (remote MCP servers) be on private, loopback, link-local or internal addresses, and on plain `http`: for a server on your own network. Off, a custom plugin's server, its sign-in and every redirect must be on the public internet, over `https` |
 | `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` | `local-only-agents-service-token` |
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
 | `RENDERER_URL` | `http://renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Renderer" |
