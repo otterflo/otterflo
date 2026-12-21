@@ -93,6 +93,17 @@ export const pluginsActivity = defineActivity({
       path: "/plugins/github",
       component: lazyRouteComponent(() => import("./github-page"), "GithubPluginPage"),
     }),
+    // Custom plugins (P21, P22): add one, and a server's page (`{name}-{id}`). Static segments win over `/plugins/$source`.
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/custom/new",
+      component: lazyRouteComponent(() => import("./custom/add-page"), "AddCustomPluginPage"),
+    }),
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/custom/$server",
+      component: lazyRouteComponent(() => import("./custom/server-page"), "CustomServerPage"),
+    }),
     createRoute({
       getParentRoute: () => parent,
       path: "/plugins/postgres/new",

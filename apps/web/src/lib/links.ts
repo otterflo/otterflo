@@ -233,6 +233,10 @@ export const at = {
       : page("/repos/$repo/pulls/$number", { repo: slugWithId(mount.repo, mount.id), number: String(number) }),
   /** GitHub's page in the Plugins activity (W113a, W113b, W142b). */
   githubPlugin: () => page("/plugins/github"),
+  /** Add a custom plugin (P21): a server on the web by its URL, or one on this computer in the desktop app. */
+  newCustomPlugin: () => page("/plugins/custom/new"),
+  /** A custom plugin's page (P22): `/plugins/custom/acme-crm-4f0e…`. */
+  customPlugin: (server: NamedRef) => page("/plugins/custom/$server", { server: namedParam(server) }),
   /** Connect Postgres (W37), in the Plugins activity. */
   connectPostgres: () => page("/plugins/postgres/new"),
   settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),

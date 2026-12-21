@@ -27,6 +27,8 @@ describe("the Plugins section's addresses", () => {
     // Static segments come before `/plugins/$source`, a database's page.
     expect(paths.indexOf("/plugins/skills")).toBeLessThan(paths.indexOf("/plugins/$source"));
     expect(paths.indexOf("/plugins/home")).toBeLessThan(paths.indexOf("/plugins/$source"));
+    // Custom plugins: add one, and a server's page.
+    for (const path of ["/plugins/custom/new", "/plugins/custom/$server"]) expect(paths.indexOf(path)).toBeLessThan(paths.indexOf("/plugins/$source"));
   });
 
   it("sends Discover's old address to the Plugins page, keeping its category, search and tab", () => {
