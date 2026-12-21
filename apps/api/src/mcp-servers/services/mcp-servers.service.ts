@@ -469,6 +469,8 @@ export class McpServersService {
       if (this.isNameClash(error)) throw this.nameTaken(name);
       throw error;
     }
+    // Only approved plugins: one an owner or admin adds is approved by adding it (contracts: workspace policy).
+    if (status === 'active' && role !== 'member' && (await this.gate.mode(ws)) === 'approved') await this.gate.allow?.(actor, ws, policyKey(serverId));
     const { servers } = await this.list(actor, ws);
     return servers.find((server) => server.id === serverId)!;
   }
@@ -585,6 +587,8 @@ export class McpServersService {
     if (reach.role === 'member') throw forbidden('Only owners and admins approve plugins.');
     if (decision !== 'approve' && decision !== 'decline') throw invalid('decision is approve or decline.', { field: 'decision' });
     await this.setApproval(server.id, decision === 'approve' ? 'active' : 'declined', actor.userId);
+    // Approving it allows it in the workspace's policy too, so it isn't paused there.
+    if (decision === 'approve') await this.gate.allow?.(actor, server.workspace_id, policyKey(server.id));
     return this.get(actor, server.id);
   }
 

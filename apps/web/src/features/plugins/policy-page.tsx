@@ -11,6 +11,7 @@ import { Add01Icon, ArrowDown01Icon, HugeiconsIcon, LockIcon } from "@otterflo/u
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { policyQuery, useApproveRequest, useDeclineRequest, useSetPolicyApp, useSetPolicyMode } from "./api";
+import { useDecideServer } from "./custom/api";
 import { discoverAt } from "./discover/routes";
 import { DiscoverBody, PluginsCrumbs } from "./discover/page-bits";
 import { appLine, rulesSummary } from "./policy";
@@ -120,7 +121,9 @@ function PolicyBody({ workspaceId, policy }: { workspaceId: string; policy: Plug
 function AskedFor({ workspaceId, requests }: { workspaceId: string; requests: PluginPolicy["requests"] }) {
   const approve = useApproveRequest(workspaceId);
   const decline = useDeclineRequest(workspaceId);
-  const busy = approve.isPending || decline.isPending;
+  // A custom plugin a member added waits as a request too (`mcp:<id>`): declining it is the server's own decision.
+  const declineServer = useDecideServer(workspaceId);
+  const busy = approve.isPending || decline.isPending || declineServer.isPending;
   return (
     <section aria-labelledby="policy-asked" className="flex flex-col gap-3">
       <h2 id="policy-asked" className="flex items-baseline gap-2 text-[15px] leading-[22px] font-semibold text-foreground">
@@ -140,12 +143,14 @@ function AskedFor({ workspaceId, requests }: { workspaceId: string; requests: Pl
             <Button
               variant="outline"
               disabled={busy}
-              onClick={() =>
-                decline.mutate(request.id, {
+              onClick={() => {
+                const done = {
                   onSuccess: () => toast.success("Declined", { description: `${request.requestedBy.name || "They"} will see it on the ${request.providerName} page.` }),
-                  onError: (error) => toast.error("Couldn't decline it", { description: error instanceof Error ? error.message : undefined }),
-                })
-              }
+                  onError: (error: Error) => toast.error("Couldn't decline it", { description: error instanceof Error ? error.message : undefined }),
+                };
+                if (request.key.startsWith("mcp:")) declineServer.mutate({ serverId: request.key.slice(4), decision: "decline" }, done);
+                else decline.mutate(request.id, done);
+              }}
             >
               Decline
             </Button>

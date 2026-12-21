@@ -8,9 +8,12 @@ import { McpServerAccess } from './entities/mcp-server-access.entity.js';
 import { McpServerConnection } from './entities/mcp-server-connection.entity.js';
 import { McpServerSignIn } from './entities/mcp-server-sign-in.entity.js';
 import { McpServerTool } from './entities/mcp-server-tool.entity.js';
-import { ALLOW_ALL_POLICY, MCP_POLICY_GATE } from './lib/policy-gate.js';
+import { PluginPolicyModule } from '../plugin-policy/plugin-policy.module.js';
+import { PluginPolicyService } from '../plugin-policy/services/plugin-policy.service.js';
+import { MCP_POLICY_GATE } from './lib/policy-gate.js';
 import { McpConnectionsService } from './services/mcp-connections.service.js';
 import { McpPluginSourceService } from './services/mcp-plugin-source.service.js';
+import { McpPolicySource } from './services/mcp-policy-source.service.js';
 import { McpRefreshService } from './services/mcp-refresh.service.js';
 import { McpServersService } from './services/mcp-servers.service.js';
 import { McpToolsService } from './services/mcp-tools.service.js';
@@ -20,19 +23,21 @@ import { McpToolsService } from './services/mcp-tools.service.js';
  * address, their sign-ins (OAuth per MCP's authorization spec, or a key), their tools with reviews
  * of new, changed and suspicious ones, and their place in the agent tools (McpPluginSourceService,
  * registered on the plugins module's PluginCallsService). The workspace's plugin policy reaches it
- * through MCP_POLICY_GATE: allow-all until the policy module provides its own.
+ * through MCP_POLICY_GATE (PluginPolicyService), and McpPolicySource puts custom plugins on the policy page.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([McpServer, McpServerAccess, McpServerConnection, McpServerTool, McpServerSignIn]), PluginsModule, WorkspacesModule],
+  imports: [TypeOrmModule.forFeature([McpServer, McpServerAccess, McpServerConnection, McpServerTool, McpServerSignIn]), PluginsModule, PluginPolicyModule, WorkspacesModule],
   // The sign-in routes first: `v1/mcp-servers/oauth/callback` before `v1/mcp-servers/:serverId`.
   controllers: [McpSignInsController, WorkspaceMcpServersController, McpServersController],
   providers: [
-    { provide: MCP_POLICY_GATE, useValue: ALLOW_ALL_POLICY },
+    // The workspace's plugin policy answers custom plugins' keys (`mcp:<serverId>`).
+    { provide: MCP_POLICY_GATE, useExisting: PluginPolicyService },
     McpToolsService,
     McpConnectionsService,
     McpServersService,
     McpPluginSourceService,
     McpRefreshService,
+    McpPolicySource,
   ],
   exports: [McpServersService, McpConnectionsService, MCP_POLICY_GATE],
 })

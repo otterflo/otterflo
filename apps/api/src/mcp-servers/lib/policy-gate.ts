@@ -1,6 +1,7 @@
 // The workspace's plugin policy as custom plugins meet it (contracts: workspace policy). The
 // policy module answers it; until it is wired in, the default below allows everything and changes
 // no rule. A custom plugin's policy key is `mcp:<serverId>`. Framework-free.
+import type { Actor } from '../../auth/lib/actor.js';
 import type { PluginRule } from '../../plugins/lib/abilities.js';
 
 export type PluginMode = 'any' | 'approved';
@@ -17,6 +18,8 @@ export interface McpPolicyGate {
   isAllowed(workspaceId: string, key: string): Promise<boolean>;
   /** A tool's rule under the workspace's lock or floor, and which applied. */
   apply(workspaceId: string, key: string, api: string, rule: PluginRule): Promise<{ rule: PluginRule; policy: ToolPolicy | null }>;
+  /** Allows a plugin (owners and admins): a server they add, or approve, while only approved plugins are allowed. */
+  allow?(actor: Actor, workspaceId: string, key: string): Promise<unknown>;
 }
 
 /** The injection token: the policy module provides its service under it. */

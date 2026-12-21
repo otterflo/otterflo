@@ -208,14 +208,23 @@ export class McpConnectionsService {
   /** Lists a server's tools with a connection (or none) and applies the listing. */
   async refreshWith(server: ServerRow, connection: Pick<ConnectionRow, 'id'> | null, options: { trusted?: boolean; rules?: ReadonlyMap<string, PluginRule | null>; reviewer?: string | null } = {}) {
     const listing = await this.withConnection(server, connection, (headers) => listRemoteTools({ url: server.url, headers, fetch: this.fetch() }));
-    // A server's first listing (at its add, or its first sign-in) starts its tools on their starting
-    // rules; tools a later listing brings are new or changed, and wait for a review.
+    // A server's first listing starts its tools on their starting rules when the person who added it
+    // sees it (at its add, or their own first sign-in); a first listing anyone else's sign-in brings,
+    // as later ones, is new and waits for a review (P21b: "Add without seeing its tools").
+    let trusted = options.trusted;
+    if (trusted === undefined) {
+      trusted = false;
+      if (!server.tools_refreshed_at && connection) {
+        const rows: Array<{ connected_by: string | null }> = await this.db.query(`SELECT "connected_by" FROM "mcp_server_connections" WHERE "id" = $1`, [connection.id]);
+        trusted = !!rows[0]?.connected_by && rows[0].connected_by === server.created_by;
+      }
+    }
     return this.db.transaction((manager) =>
       this.tools.applyListing(manager, {
         serverId: server.id,
         connectionId: connection?.id ?? null,
         tools: listing.tools,
-        trusted: options.trusted ?? !server.tools_refreshed_at,
+        trusted,
         rules: options.rules,
         reviewer: options.reviewer,
       }),

@@ -41,6 +41,8 @@ export function createMcpServersApi(request: Requester) {
     refresh: (serverId: string) => request<McpServerPage | void>("POST", `${server(serverId)}/refresh`),
     /** Review (owners and admins): the rules of the tools that waited; they go active. */
     review: (serverId: string, tools: Record<string, Rule>) => request<McpServerPage | void>("POST", `${server(serverId)}/tools/review`, { tools }),
+    /** A member's server that waits for approval (owners and admins): approve or decline it. */
+    decide: (serverId: string, decision: "approve" | "decline") => request<McpServerPage | void>("POST", `${server(serverId)}/approval`, { decision }),
     /** The policy's mode (`GET …/plugin-policy`); `any` when the server has no policy or won't say. */
     policyMode: async (workspaceId: string): Promise<PolicyMode> => {
       try {
@@ -126,6 +128,19 @@ export function useRemoveServer(workspaceId: string) {
 export function useRefreshTools(workspaceId: string) {
   const after = useAfterChange(workspaceId);
   return useMutation({ mutationFn: (serverId: string) => mcpServersApi.refresh(serverId), onSuccess: (answer, serverId) => after(serverId, answer) });
+}
+
+export function useDecideServer(workspaceId: string) {
+  const queryClient = useQueryClient();
+  const after = useAfterChange(workspaceId);
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: ({ serverId, decision }: { serverId: string; decision: "approve" | "decline" }) => mcpServersApi.decide(serverId, decision),
+    onSuccess: (answer, { serverId }) => {
+      after(serverId, answer);
+      void queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "plugin-policy"] });
+    },
+  });
 }
 
 export function useReviewTools(workspaceId: string) {

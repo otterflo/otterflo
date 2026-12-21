@@ -55,6 +55,8 @@ export interface PolicyKeySource {
   requests?(actor: Actor, workspaceId: string): Promise<PolicyRequest[]>;
   /** The key a request of this source asks for; null when the request isn't one of its own. */
   requestKey?(actor: Actor, workspaceId: string, requestId: string): Promise<string | null>;
+  /** After a request of this source is approved and its key allowed: what the source itself marks (a custom plugin goes active). */
+  approved?(actor: Actor, workspaceId: string, key: string, requestId: string): Promise<void>;
 }
 
 /** An app on the policy page (`GET …/plugin-policy`, `PUT …/plugin-policy/apps/:key`). */
@@ -287,7 +289,10 @@ export class PluginPolicyService {
     const ws = await this.writer(actor, workspaceId);
     for (const source of this.sources) {
       const key = source.requestKey ? await source.requestKey(actor, ws, requestId) : null;
-      if (key) return this.allow(actor, ws, key);
+      if (!key) continue;
+      const app = await this.allow(actor, ws, key);
+      await source.approved?.(actor, ws, key, requestId);
+      return app;
     }
     throw notFound('Request not found.');
   }
