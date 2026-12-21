@@ -1,6 +1,7 @@
 // window.otterfloDesktop (contracts/desktop.md, "The bridge"), defined by the Otterflo app in
 // pages from its configured address only. Every method returns a promise; a refusal rejects
-// with an Error whose `code` says why (`signed_out`, `not_a_drive`, `claude_not_found`, …).
+// with an Error whose `code` says why (`signed_out`, `not_a_drive`, `claude_not_found`, …), and,
+// for an `invalid` form, whose `field` says which (`name`, `command`, `env.0`).
 //
 // When something changes (an account signs in, a drive turns on, Claude Code edits a file), the
 // app dispatches `otterflo-desktop` on window with `detail.what`: "accounts", "drives",
@@ -17,7 +18,9 @@
       return await internals.invoke("bridge", { method, args });
     } catch (failure) {
       const detail = failure && typeof failure === "object" ? failure : { message: String(failure) };
-      throw Object.assign(new Error(detail.message || "Something went wrong."), { code: detail.code || "failed" });
+      const error = Object.assign(new Error(detail.message || "Something went wrong."), { code: detail.code || "failed" });
+      if (typeof detail.field === "string") error.field = detail.field;
+      throw error;
     }
   };
 
@@ -54,6 +57,13 @@
     addMovedToInstructions: (workspaceId, path, options) => call("addMovedToInstructions", workspaceId, path, options ?? null),
     dismissMovedFile: (workspaceId, path, options) => call("dismissMovedFile", workspaceId, path, options ?? null),
     openIn: (workspaceId, app, options) => call("openIn", workspaceId, app ?? null, options ?? null),
+    // The person's own MCP servers on this computer (src/local_servers): "On this computer" on the Plugins page.
+    localServers: (workspaceId, options) => call("localServers", workspaceId, options ?? null),
+    addLocalServer: (workspaceId, input, options) => call("addLocalServer", workspaceId, input, options ?? null),
+    updateLocalServer: (workspaceId, serverId, input, options) => call("updateLocalServer", workspaceId, serverId, input, options ?? null),
+    setLocalServerEnabled: (workspaceId, serverId, enabled, options) => call("setLocalServerEnabled", workspaceId, serverId, enabled, options ?? null),
+    removeLocalServer: (workspaceId, serverId, options) => call("removeLocalServer", workspaceId, serverId, options ?? null),
+    testLocalServer: (workspaceId, input, options) => call("testLocalServer", workspaceId, input, options ?? null),
     // This Mac
     syncStatus: (options) => call("syncStatus", options ?? null),
     pauseSync: (on) => call("pauseSync", on),

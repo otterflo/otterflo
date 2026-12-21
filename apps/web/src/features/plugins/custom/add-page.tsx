@@ -195,7 +195,7 @@ export function AddCustomPluginPage() {
           </div>
 
           {where === "local" ? (
-            <LocalServerForm onCancel={() => setWhere("web")} />
+            <LocalServerForm onCancel={() => setWhere("web")} onSaved={() => void navigate(at.plugins())} />
           ) : (
             <form
               id={formId}

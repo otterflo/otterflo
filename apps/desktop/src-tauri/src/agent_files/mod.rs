@@ -14,6 +14,8 @@
 //! - `client`: the API's calls and the event stream's parser.
 //! - `upgrade`: the key-based Claude Code connection, and old files as personal instructions.
 //! - `local_mcp`: Claude Code's entry in a drive's clones.
+//! - `local`: the person's own MCP servers on this computer (`crate::local_servers`): their entries
+//!   in the pointer files, the bridge's calls, and how `otterflo-mcp --local` starts one.
 //!
 //! Every pointer file starts the app's own `otterflo-mcp` helper, which asks the app for the
 //! agent's tokens over `mcp.sock` (`mcp_token` here, src/mcp_socket.rs; contracts/agents-anywhere.md,
@@ -24,6 +26,7 @@
 
 pub mod client;
 pub mod generated;
+pub mod local;
 pub mod local_mcp;
 pub mod lock;
 pub mod pointers;
@@ -46,6 +49,7 @@ use self::local_mcp::{ClaudeLocalMcp, LocalMcp};
 use self::pointers::Pointer;
 use crate::accounts::keychain::SecretStore;
 use crate::api::ApiError;
+use crate::local_servers::{LocalEntry, LocalServers, PolicySource};
 
 /// How often the roots are checked for a file someone changed or deleted.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -320,6 +324,13 @@ pub struct AgentFiles {
     /// The agents each root's defaults pass has tried this run, by its id: one whose client
     /// couldn't be made is tried again at the next start.
     tried: Mutex<HashMap<String, HashSet<&'static str>>>,
+    /// The person's own MCP servers on this computer, by root id: one more entry each in the
+    /// root's pointer files (`local`).
+    local_servers: Arc<LocalServers>,
+    /// Where `allowLocal` comes from: the API, or a fake in tests.
+    policy_from: Mutex<Arc<dyn PolicySource>>,
+    /// The login shell's `PATH`, once read: local servers' commands are found and started with it.
+    shell_path: Mutex<Option<String>>,
 }
 
 /// A root's own turn at something, from `gates`.
@@ -334,6 +345,13 @@ type DriveSignal = Arc<dyn Fn(&str) + Send + Sync>;
 #[async_trait::async_trait]
 pub trait TokenSource: Send + Sync {
     async fn token(&self, session: &str, workspace_id: &str, client_id: &str) -> Result<IssuedToken, ApiError>;
+}
+
+#[async_trait::async_trait]
+impl PolicySource for FilesClient {
+    async fn allow_local(&self, session: &str, workspace_id: &str) -> Result<Option<bool>, ApiError> {
+        FilesClient::allow_local(self, session, workspace_id).await
+    }
 }
 
 #[async_trait::async_trait]
@@ -395,8 +413,8 @@ pub const HIDDEN: &[&str] = &["AGENTS.md", "CLAUDE.md"];
 
 /// Every file a root has now: the API's, AGENTS.md and CLAUDE.md hidden, then each pointer file
 /// with a switch on and its client made, starting `helper` for the person, the workspace and the
-/// file's client agent.
-pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str, workspace_id: &str) -> Vec<Planned> {
+/// file's client agent, with an entry for each of `locals` (the person's servers on this computer).
+pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str, workspace_id: &str, locals: &[LocalEntry]) -> Vec<Planned> {
     let mut planned: Vec<Planned> = files
         .iter()
         .map(|file| Planned { path: file.path.clone(), content: file.content.clone(), kind: kind_of(&file.path), hidden: HIDDEN.contains(&file.path.as_str()) })
@@ -422,7 +440,7 @@ pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str
             agent: agent.to_string(),
             slug: switches.slug.clone(),
         };
-        if let Some(content) = pointers::content(file, &pointer) {
+        if let Some(content) = pointers::content(file, &pointer, locals) {
             planned.push(Planned { path: file.to_string(), content, kind: Kind::Pointer, hidden: false });
         }
     }
@@ -440,6 +458,9 @@ impl AgentFiles {
         let client = FilesClient::new(api_url.clone(), user_agent)?;
         Ok(Arc::new(Self {
             tokens_from: Mutex::new(Arc::new(client.clone())),
+            policy_from: Mutex::new(Arc::new(client.clone())),
+            local_servers: Arc::new(LocalServers::new(data_dir)),
+            shell_path: Mutex::new(None),
             client,
             api_url: api_url.as_str().trim_end_matches('/').to_string(),
             device: device.to_string(),
@@ -756,6 +777,7 @@ impl AgentFiles {
                 Err(error) => tracing::debug!("repo folders of {id}: {error}"),
             }
         }
+        self.check_local_policy(&spec, &token).await;
         self.write(id, &spec).await
     }
 
@@ -767,7 +789,7 @@ impl AgentFiles {
         if files.is_empty() {
             return Ok(());
         }
-        let planned = plan(&files, &self.switches_of(id), &self.mcp_helper(), &spec.user_id, &spec.workspace_id);
+        let planned = plan(&files, &self.switches_of(id), &self.mcp_helper(), &spec.user_id, &spec.workspace_id, &self.local_entries(spec));
         self.write_clone_root(id, &planned).await;
         let root = spec.root.clone();
         let source = spec.source.clone();
@@ -1307,7 +1329,7 @@ impl AgentFiles {
         if files.is_empty() {
             return;
         }
-        let planned = plan(&files, &self.switches_of(id), &self.mcp_helper(), &spec.user_id, &spec.workspace_id);
+        let planned = plan(&files, &self.switches_of(id), &self.mcp_helper(), &spec.user_id, &spec.workspace_id, &self.local_entries(&spec));
         self.write_clone_root(id, &planned).await;
     }
 
@@ -1513,7 +1535,7 @@ mod tests {
     fn plans_the_apis_files_and_one_pointer_file_per_file_with_a_switch_on() {
         let files = [file("AGENTS.md", "a"), file("CLAUDE.md", "c"), file(".otterflo/MAP.md", "m")];
         let mut switches = Switches { slug: "acme".into(), ..Switches::default() };
-        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1");
+        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1", &[]);
         assert_eq!(planned.iter().map(|file| (file.path.as_str(), file.kind)).collect::<Vec<_>>(), [("AGENTS.md", Kind::Agents), ("CLAUDE.md", Kind::Claude), (".otterflo/MAP.md", Kind::Map)]);
 
         // Claude Code and VS Code both on: one .mcp.json. Codex on but its client not made yet: no file.
@@ -1521,7 +1543,7 @@ mod tests {
             switches.agents.insert(agent.into(), "2026-11-28T10:00:00Z".into());
         }
         switches.clients.insert(".mcp.json".into(), client("c1"));
-        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1");
+        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1", &[]);
         let pointers: Vec<&Planned> = planned.iter().filter(|file| file.kind == Kind::Pointer).collect();
         assert_eq!(pointers.len(), 1);
         assert_eq!(pointers[0].path, ".mcp.json");
@@ -1535,7 +1557,7 @@ mod tests {
 
         // Codex's client made too: its own file, for its own agent.
         switches.clients.insert(".codex/config.toml".into(), client("c2"));
-        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1");
+        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1", &[]);
         let codex = planned.iter().find(|file| file.path == ".codex/config.toml").unwrap();
         assert!(codex.content.contains("\"--agent\", \"codex\"]"));
     }
@@ -1768,7 +1790,7 @@ mod tests {
     }
 
     fn ask(agent: &str) -> TokenRequest {
-        TokenRequest { v: 1, user_id: "u1".into(), workspace_id: "w1".into(), agent: agent.into(), cwd: "/Users/alex/Otterflo/Acme".into(), refresh: false }
+        TokenRequest { v: 1, user_id: "u1".into(), workspace_id: "w1".into(), agent: agent.into(), cwd: "/Users/alex/Otterflo/Acme".into(), refresh: false, local: None }
     }
 
     /// A drive's place, signed in, with Claude Code's switch as given and the tokens from a fake.

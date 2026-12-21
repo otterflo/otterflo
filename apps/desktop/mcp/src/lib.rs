@@ -4,9 +4,11 @@
 //! The bridge itself (stdio to the workspace's Streamable HTTP address) is in `bridge`.
 
 pub mod bridge;
+pub mod launch;
 pub mod local;
 pub mod sse;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,10 @@ pub struct Args {
     pub workspace: String,
     /// The pointer file's client agent (`claude-code` for `.mcp.json`).
     pub agent: String,
+    /// `--local <serverId>`: start the person's own MCP server on this computer that the app keeps
+    /// (its command, arguments and environment, secrets from the keychain) instead of bridging to
+    /// the workspace (`launch`).
+    pub local: Option<String>,
 }
 
 /// `--user <userId> --workspace <workspaceId> --agent <agent>`, as a pointer file names them.
@@ -55,9 +61,17 @@ pub fn args_for(user_id: &str, workspace_id: &str, agent: &str) -> Vec<String> {
     ["--user", user_id, "--workspace", workspace_id, "--agent", agent].into_iter().map(str::to_string).collect()
 }
 
-/// Reads `--user`, `--workspace` and `--agent` (each as `--name value` or `--name=value`).
+/// A local server's entry: `--user … --workspace … --agent … --local <serverId>`.
+pub fn local_args_for(user_id: &str, workspace_id: &str, agent: &str, server_id: &str) -> Vec<String> {
+    let mut args = args_for(user_id, workspace_id, agent);
+    args.extend(["--local".to_string(), server_id.to_string()]);
+    args
+}
+
+/// Reads `--user`, `--workspace`, `--agent` and the optional `--local` (each as `--name value` or
+/// `--name=value`).
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
-    let (mut user, mut workspace, mut agent) = (None, None, None);
+    let (mut user, mut workspace, mut agent, mut local) = (None, None, None, None);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let (name, inline) = match arg.split_once('=') {
@@ -68,6 +82,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
             "--user" => &mut user,
             "--workspace" => &mut workspace,
             "--agent" => &mut agent,
+            "--local" => &mut local,
             _ => return Err(format!("unknown argument {arg}; expected --user, --workspace and --agent")),
         };
         let value = match inline {
@@ -83,6 +98,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
         user: user.ok_or("--user is missing")?,
         workspace: workspace.ok_or("--workspace is missing")?,
         agent: agent.ok_or("--agent is missing")?,
+        local,
     })
 }
 
@@ -100,6 +116,9 @@ pub struct TokenRequest {
     /// The token the app gave was refused (`401`): a new one, not the cached one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refresh: bool,
+    /// A local server's id: the app answers how to start it (`TokenAnswer::launch`), not a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<String>,
 }
 
 /// The line the app answers with: a token, or why not.
@@ -118,15 +137,32 @@ pub struct TokenAnswer {
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// For a `local` ask: how to start the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<Launch>,
 }
 
 impl TokenAnswer {
     pub fn token(grant: &Grant) -> Self {
-        Self { ok: true, url: Some(grant.url.clone()), access_token: Some(grant.access_token.clone()), expires_at: Some(grant.expires_at), code: None, message: None }
+        Self { ok: true, url: Some(grant.url.clone()), access_token: Some(grant.access_token.clone()), expires_at: Some(grant.expires_at), code: None, message: None, launch: None }
     }
 
     pub fn refused(code: &str, message: impl Into<String>) -> Self {
-        Self { ok: false, url: None, access_token: None, expires_at: None, code: Some(code.to_string()), message: Some(message.into()) }
+        Self { ok: false, url: None, access_token: None, expires_at: None, code: Some(code.to_string()), message: Some(message.into()), launch: None }
+    }
+
+    /// How to start a local server.
+    pub fn launch(launch: Launch) -> Self {
+        Self { ok: true, url: None, access_token: None, expires_at: None, code: None, message: None, launch: Some(launch) }
+    }
+
+    /// The launch, or the sentence to show.
+    pub fn into_launch(self) -> Result<Launch, String> {
+        match (self.ok, self.launch) {
+            (true, Some(launch)) if !launch.command.is_empty() => Ok(launch),
+            (true, _) => Err("Otterflo answered something unexpected. Update Otterflo and try again.".into()),
+            (false, _) => Err(self.message.filter(|message| !message.is_empty()).unwrap_or_else(|| "Otterflo couldn't start this server.".into())),
+        }
     }
 
     /// The grant, or the sentence to show.
@@ -149,7 +185,26 @@ impl fmt::Debug for TokenAnswer {
             .field("expires_at", &self.expires_at)
             .field("code", &self.code)
             .field("message", &self.message)
+            .field("launch", &self.launch)
             .finish()
+    }
+}
+
+/// A local server as the helper starts it: the program (absolute), its arguments, and the
+/// environment it adds (secrets included, so never printed).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Launch {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// Never prints the environment's values.
+impl fmt::Debug for Launch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Launch").field("command", &self.command).field("args", &self.args).field("env", &self.env.keys().collect::<Vec<_>>()).finish()
     }
 }
 
@@ -192,7 +247,8 @@ mod tests {
     #[test]
     fn reads_its_arguments_both_ways() {
         let args = parse_args(strings(&["--user", "u1", "--workspace=w1", "--agent", "claude-code"])).unwrap();
-        assert_eq!(args, Args { user: "u1".into(), workspace: "w1".into(), agent: "claude-code".into() });
+        assert_eq!(args, Args { user: "u1".into(), workspace: "w1".into(), agent: "claude-code".into(), local: None });
+        assert_eq!(parse_args(local_args_for("u1", "w1", "codex", "s1")).unwrap().local.as_deref(), Some("s1"));
         assert_eq!(parse_args(args_for("u1", "w1", "codex")).unwrap().agent, "codex");
         assert_eq!(parse_args(strings(&["--user", "u1", "--workspace", "w1"])).unwrap_err(), "--agent is missing");
         assert_eq!(parse_args(strings(&["--user"])).unwrap_err(), "--user needs a value");
@@ -203,7 +259,7 @@ mod tests {
 
     #[test]
     fn asks_and_answers_one_line_each() {
-        let request = TokenRequest { v: 1, user_id: "u1".into(), workspace_id: "w1".into(), agent: "claude-code".into(), cwd: "/Users/alex/Code/acme".into(), refresh: false };
+        let request = TokenRequest { v: 1, user_id: "u1".into(), workspace_id: "w1".into(), agent: "claude-code".into(), cwd: "/Users/alex/Code/acme".into(), refresh: false, local: None };
         let line = serde_json::to_string(&request).unwrap();
         assert_eq!(line, r#"{"v":1,"userId":"u1","workspaceId":"w1","agent":"claude-code","cwd":"/Users/alex/Code/acme"}"#);
         assert_eq!(serde_json::from_str::<TokenRequest>(&line).unwrap(), request);
@@ -227,6 +283,19 @@ mod tests {
         let grant = Grant { url: "u".into(), access_token: "eyJ.secret".into(), expires_at: 1 };
         assert!(!format!("{grant:?}").contains("secret"));
         assert!(!format!("{:?}", TokenAnswer::token(&grant)).contains("secret"));
+    }
+
+    #[test]
+    fn answers_a_local_ask_with_how_to_start_it_and_never_prints_its_environment() {
+        let ask: TokenRequest = serde_json::from_str(r#"{"v":1,"userId":"u1","workspaceId":"w1","agent":"claude-code","local":"s1"}"#).unwrap();
+        assert_eq!(ask.local.as_deref(), Some("s1"));
+        let launch = Launch { command: "/usr/local/bin/npx".into(), args: vec!["-y".into(), "acme-mcp".into()], env: BTreeMap::from([("ACME_TOKEN".to_string(), "sk-secret".to_string())]) };
+        let line = serde_json::to_string(&TokenAnswer::launch(launch.clone())).unwrap();
+        assert_eq!(line, r#"{"ok":true,"launch":{"command":"/usr/local/bin/npx","args":["-y","acme-mcp"],"env":{"ACME_TOKEN":"sk-secret"}}}"#);
+        assert_eq!(serde_json::from_str::<TokenAnswer>(&line).unwrap().into_launch().unwrap(), launch);
+        assert!(!format!("{:?}", TokenAnswer::launch(launch)).contains("sk-secret"));
+        assert_eq!(TokenAnswer::refused(NOT_CONNECTED, "Off here.").into_launch().unwrap_err(), "Off here.");
+        assert!(serde_json::from_str::<TokenAnswer>(r#"{"ok":true}"#).unwrap().into_launch().is_err());
     }
 
     #[test]

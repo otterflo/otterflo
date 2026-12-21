@@ -4,7 +4,8 @@
 //! `~/.local/share/otterflo`; on Windows a named pipe (`otterflo_mcp::local`). One JSON line asked,
 //! one answered, then closed. Only a caller running as this user is answered (`peer_cred` on macOS
 //! and Linux; the pipe's name and security on Windows); what it is given is
-//! `AgentFiles::mcp_token`'s to decide.
+//! `AgentFiles::mcp_token`'s to decide, or, for `otterflo-mcp --local`, `AgentFiles::local_launch`'s
+//! (how to start one of the person's own servers on this computer).
 
 use std::future::Future;
 use std::time::Duration;
@@ -30,7 +31,7 @@ pub async fn listen(app: AppHandle) -> anyhow::Result<()> {
             serve(stream, |request| async move {
                 let state = app.state::<AppState>();
                 let name = state.known_workspace_name(&request.user_id, &request.workspace_id);
-                state.folders().shared().agent_files.mcp_token(&request, name.as_deref()).await
+                state.folders().shared().agent_files.answer_ask(&request, name.as_deref()).await
             })
             .await;
         });

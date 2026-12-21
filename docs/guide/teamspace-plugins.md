@@ -100,6 +100,17 @@ Open **Plugins**, pick the app, and choose **Ask an admin**. Pick the team folde
 
 On hosted Otterflo, **Request an app** at the bottom of the Plugins page's categories asks us for an app that isn’t listed yet.
 
+## MCP servers on this computer
+
+In the desktop app, **Plugins** also lists **On this computer**: MCP servers that run on your own computer, such as one started with `npx`. Only agents on this computer see them, such as Claude Code, Codex and Cursor working in this workspace's drive or folder. Nobody else in the workspace sees them, and Otterflo never gets their command or values.
+
+- Choose **Add a server**, or **On this computer** under **+ Add a custom plugin**. Give it a **Name**, the **Command** that starts it (`npx`, `uvx`, `docker`, or a full path), its **Arguments** (separated by spaces; put quotes around one that has spaces) and any **Environment** variables it needs. Turn on **Secret** for a key or a token: its value goes to this computer's keychain, and the form shows only that one is saved.
+- **Test** starts it, lists its tools and stops it. If it doesn't start, the form shows why, with the end of what the server said.
+- Each server has a switch: off, agents here don't see it and it doesn't start. **Edit** changes it; leave a secret's value empty to keep the saved one. **Remove** deletes it and its saved values.
+- Agents call its tools directly, so the workspace's agent rules don't apply to them; only add servers you trust.
+- Agents see them once the workspace is on this computer as a drive or a folder, with the agent's switch on in Settings › This computer › Agents. Outside the desktop app, the option says to open the app.
+- Owners and admins can turn off MCP servers on people's computers in the workspace's plugin policy. While they're off, agents here don't see them and they don't start; the list says so.
+
 ## Who sees what
 
 Everyone in a team folder can see what its tasks’ agents do. With **Each person**, only you see what an agent reads from your account. Others, including owners and admins, see a summary such as “A step in Alex's Email.” Anything the agent writes to the team folder follows the folder’s sharing rules.

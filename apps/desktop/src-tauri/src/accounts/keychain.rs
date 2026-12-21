@@ -12,6 +12,9 @@
 //! "Run my tasks on this Mac" keeps each Mac's runner token the same way, under its own service,
 //! `com.otterflo.desktop.runner`, with `<userId>.<workspaceId>` as the account
 //! ([`Keychain::for_runners`]).
+//!
+//! The person's own MCP servers on this computer keep their secret values under
+//! `com.otterflo.desktop.local-mcp`, one item per server ([`Keychain::for_local_servers`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -77,6 +80,12 @@ mod mac {
         /// Each Mac's runner token, by `<userId>.<workspaceId>`.
         pub fn for_runners(access_group: Option<String>) -> Self {
             Self { access_group, service: RUNNER_SERVICE, description: "Otterflo: Run my tasks on this Mac" }
+        }
+
+        /// The secret values of the person's own MCP servers on this computer, by server id
+        /// (src/local_servers): the login keychain, since the drive extension never reads them.
+        pub fn for_local_servers() -> Self {
+            Self { access_group: None, service: crate::local_servers::SECRET_SERVICE, description: "Otterflo: an MCP server on this computer" }
         }
 
         /// The data protection keychain in the access group, or the login keychain.

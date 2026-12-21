@@ -52,6 +52,8 @@ struct Options {
     trash: Option<bool>,
     /// `syncStatus`: read this drive's repo mounts and check its repos and links now (its page opened).
     refresh_repos: Option<String>,
+    /// `testLocalServer`: the saved server the form edits, whose secrets fill the values left out.
+    server_id: Option<String>,
 }
 
 fn arg<T: DeserializeOwned>(args: &[Value], index: usize, name: &str) -> BridgeResult<T> {
@@ -229,6 +231,33 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             let options = options(&args, 2)?;
             let path: String = arg(&args, 1, "path")?;
             json(state.dismiss_moved_file(&arg::<String>(&args, 0, "workspaceId")?, &path, options.user_id.as_deref()).await?)
+        }
+
+        // The person's own MCP servers on this computer (src/local_servers): "On this computer" on the Plugins page.
+        "localServers" => json(state.local_servers(&arg::<String>(&args, 0, "workspaceId")?, options(&args, 1)?.user_id.as_deref()).await?),
+        "addLocalServer" => {
+            let options = options(&args, 2)?;
+            let input = crate::state::server_input(args.get(1).unwrap_or(&Value::Null))?;
+            json(state.add_local_server(&arg::<String>(&args, 0, "workspaceId")?, &input, options.user_id.as_deref()).await?)
+        }
+        "updateLocalServer" => {
+            let options = options(&args, 3)?;
+            let input = crate::state::server_input(args.get(2).unwrap_or(&Value::Null))?;
+            json(state.update_local_server(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "serverId")?, &input, options.user_id.as_deref()).await?)
+        }
+        "setLocalServerEnabled" => {
+            let options = options(&args, 3)?;
+            json(state.set_local_server_enabled(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "serverId")?, arg(&args, 2, "enabled")?, options.user_id.as_deref()).await?)
+        }
+        "removeLocalServer" => {
+            let options = options(&args, 2)?;
+            state.remove_local_server(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "serverId")?, options.user_id.as_deref()).await?;
+            json(())
+        }
+        "testLocalServer" => {
+            let options = options(&args, 2)?;
+            let input = crate::state::server_input(args.get(1).unwrap_or(&Value::Null))?;
+            json(state.test_local_server(&arg::<String>(&args, 0, "workspaceId")?, &input, options.server_id.as_deref(), options.user_id.as_deref()).await?)
         }
 
         // This Mac

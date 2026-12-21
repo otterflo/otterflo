@@ -12,6 +12,7 @@ import { CloudBanners } from "@/features/cloud/banners";
 import { catalogQuery, connectedQuery } from "../api";
 import { mcpServersQuery } from "../custom/api";
 import { CustomServerCard } from "../custom/custom-rows";
+import { LocalServersGroup } from "../custom/local/local-group";
 import { serverMatches } from "../custom/tools";
 import { serverNotLinked } from "../format";
 import { AppCard, AppTile } from "./app-card";
@@ -129,6 +130,8 @@ export function DiscoverPage() {
                   </div>
                 </section>
               ) : null}
+              {/* On this computer: the desktop app's local MCP servers (nothing outside the desktop app). */}
+              {category === "all" && !query.trim() ? <LocalServersGroup /> : null}
               {category !== "lookups" && !query.trim() && popular.length > 0 ? (
                 <section aria-label={`Popular in ${workspace.name}`} className="flex min-w-0 flex-col gap-3">
                   <h2 className={sectionTitle}>Popular in {workspace.name}</h2>
