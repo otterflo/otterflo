@@ -3,7 +3,8 @@ import type { Response } from 'express';
 import { ApiBearerAuth, ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
-import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithKeyDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
+import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithKeyDto, DefaultNameQueryDto, ListAccountsQueryDto, OwnerChangeQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
+import { AccountSharingService } from '../services/account-sharing.service.js';
 import { ConnectFlowsService } from '../services/connect-flows.service.js';
 import { MailSettingsService } from '../services/mail-settings.service.js';
 import { PluginAccountsService } from '../services/plugin-accounts.service.js';
@@ -27,6 +28,16 @@ export class WorkspaceAccountsController {
   @ApiOkResponse({ schema: { type: 'array', items: { type: 'object' } } })
   list(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: ListAccountsQueryDto) {
     return this.accounts.list(actor, id, query.provider);
+  }
+
+  @Get('default-name')
+  @ApiOperation({
+    summary: 'The name a new account starts with',
+    description: "\"Sam's LinkedIn\" for your own, \"Acme LinkedIn\" for the workspace's. `taken`: an account of the provider here has it, so a new one left unnamed gets its handle added.",
+  })
+  @ApiOkResponse({ schema: { type: 'object', properties: { name: { type: 'string' }, taken: { type: 'boolean' } } } })
+  defaultName(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: DefaultNameQueryDto) {
+    return this.accounts.suggestName(actor, id, query);
   }
 
   @Post('connect')
@@ -74,6 +85,7 @@ export class AccountsController {
     private readonly accounts: PluginAccountsService,
     private readonly flows: ConnectFlowsService,
     private readonly calls: PluginCallsService,
+    private readonly sharing: AccountSharingService,
   ) {}
 
   @Get()
@@ -83,12 +95,30 @@ export class AccountsController {
     return this.accounts.get(actor, accountId);
   }
 
+  @Get('owner-change')
+  @ApiOperation({
+    summary: 'What moving it to another owner would stop (P20)',
+    description: '`{ to, teamsLosing, routines, approvals, lookups }`: the teams that lose it, the routines that pause, the waiting cards canceled and the lookups that go back to Otterflo’s own.',
+  })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  ownerChange(@CurrentActor() actor: Actor, @Param('accountId') accountId: string, @Query() query: OwnerChangeQueryDto) {
+    return this.sharing.preview(actor, accountId, query.to, query.teams);
+  }
+
   @Patch()
-  @ApiOperation({ summary: 'Change its rules, who can use it, or a direct mailbox’s login' })
+  @ApiOperation({
+    summary: 'Change its name, rules, who can use it, whose it is, or a direct mailbox’s login',
+    description: 'A name another account of the provider here has answers 409. `owner` moves it between the team and the caller (P20).',
+  })
   @ApiOkResponse({ schema: { type: 'object' } })
   async update(@CurrentActor() actor: Actor, @Param('accountId') accountId: string, @Body() body: UpdateAccountDto) {
+    if (body.owner !== undefined) {
+      const moved = await this.sharing.change(actor, accountId, { owner: body.owner, usedBy: body.usedBy });
+      if (body.name === undefined && body.rules === undefined && body.apiRules === undefined) return moved;
+      return this.accounts.update(actor, accountId, { name: body.name, rules: body.rules, apiRules: body.apiRules });
+    }
     if (body.password !== undefined || body.mail !== undefined) await this.flows.updateMailbox(actor, accountId, body);
-    if (body.rules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
+    if (body.name !== undefined || body.rules !== undefined || body.apiRules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
     return this.accounts.get(actor, accountId);
   }
 

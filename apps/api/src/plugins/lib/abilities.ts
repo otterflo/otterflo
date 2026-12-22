@@ -5,8 +5,14 @@
 export const ABILITY_IDS = ['read', 'draft', 'send', 'post', 'message', 'organize', 'delete', 'refund', 'spend', 'change'] as const;
 export type AbilityId = (typeof ABILITY_IDS)[number];
 
-export const PLUGIN_RULES = ['allowed', 'ask', 'off'] as const;
+/**
+ * `needs_approval` runs in Auto and asks in every other mode; `ask` asks in every mode, Auto
+ * included (contracts/plugins.md, "Rules"). A call settles it first (settleRule).
+ */
+export const PLUGIN_RULES = ['allowed', 'needs_approval', 'ask', 'off'] as const;
 export type PluginRule = (typeof PLUGIN_RULES)[number];
+/** A rule as a call applies it: Needs approval settled to Allowed or Ask. */
+export type SettledRule = Exclude<PluginRule, 'needs_approval'>;
 
 export const isAbility = (value: unknown): value is AbilityId => typeof value === 'string' && (ABILITY_IDS as readonly string[]).includes(value);
 export const isPluginRule = (value: unknown): value is PluginRule => typeof value === 'string' && (PLUGIN_RULES as readonly string[]).includes(value);
@@ -23,15 +29,21 @@ export const AUTO_ABILITIES: ReadonlySet<AbilityId> = new Set(['draft', 'organiz
  * `strict`: the caller's mode is Ask before changes or Accept edits, where every change with no
  * rule of its own asks, as it did before Auto.
  */
-export const defaultAbilityRule = (ability: AbilityId, strict = false): PluginRule =>
+export const defaultAbilityRule = (ability: AbilityId, strict = false): SettledRule =>
   ability === 'read' || (!strict && AUTO_ABILITIES.has(ability)) ? 'allowed' : 'ask';
 
-/** The rules an ability takes: money for ads never moves without a person. */
+/** The rules an ability takes: money for ads never moves without a person, in any mode. */
 export const abilityTakes = (ability: AbilityId): PluginRule[] => (ability === 'spend' ? ['ask', 'off'] : [...PLUGIN_RULES]);
 
-const STRICT: Record<PluginRule, number> = { allowed: 0, ask: 1, off: 2 };
+/**
+ * Needs approval as the caller's mode makes it: Allowed in Auto (and Full access), Ask in the
+ * modes where changes ask (`strict`: Ask before changes, Accept edits).
+ */
+export const settleRule = (rule: PluginRule, strict: boolean): SettledRule => (rule === 'needs_approval' ? (strict ? 'ask' : 'allowed') : rule);
+
+const STRICT: Record<PluginRule, number> = { allowed: 0, needs_approval: 1, ask: 2, off: 3 };
 /** The stricter of two rules. */
-export const stricter = (a: PluginRule, b: PluginRule): PluginRule => (STRICT[a] >= STRICT[b] ? a : b);
+export const stricter = <T extends PluginRule>(a: T, b: T): T => (STRICT[a] >= STRICT[b] ? a : b);
 
 type Family = 'mail' | 'docs' | 'other';
 

@@ -18,7 +18,7 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { guideUrl } from "@/lib/guide";
-import { at } from "@/lib/links";
+import { useRunnersAt } from "./routes";
 import { useNow } from "@/features/chats/use-now";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { LoadError, SettingsPage, SkeletonRows } from "@/features/settings/settings-page";
@@ -59,7 +59,8 @@ export function RunnersPage() {
   const { runners, query } = useRunners(workspace.id, workspace.role, { poll: 10_000 });
   const now = new Date(useNow(15_000));
   const full = runners.length >= MAX_RUNNERS;
-  const add = () => void navigate(at.settings("runners/new"));
+  const runnersAt = useRunnersAt();
+  const add = () => void navigate(runnersAt.add());
 
   const action =
     allowed && runners.length > 0 ? (
@@ -137,9 +138,10 @@ function RunnersTable({ runners, workspaceId, now }: { runners: readonly Runner[
 function RunnerRow({ runner, workspaceId, now }: { runner: Runner; workspaceId: string; now: Date }) {
   const presence = presenceOf(runner);
   const active = activeRunsText(runner);
+  const runnersAt = useRunnersAt();
   return (
     <Link
-      {...at.runner(runner)}
+      {...runnersAt.runner(runner)}
       role="row"
       className="grid min-h-[84px] grid-cols-[minmax(0,1fr)_minmax(0,1fr)_128px_20px] items-center gap-4 border-b border-border px-4 py-3 outline-none transition-colors last:rounded-b-xl last:border-b-0 hover:bg-accent/50 focus-visible:bg-accent"
     >

@@ -2,6 +2,8 @@
 //! workspace folders, Claude Code and sync. Locks are never held across an `.await`.
 
 mod agent_actions;
+mod local_server_actions;
+pub use local_server_actions::server_input;
 pub mod folder_actions;
 mod mac_runs_host;
 
@@ -55,11 +57,19 @@ pub enum Change {
 pub struct BridgeError {
     pub code: &'static str,
     pub message: String,
+    /// The form's field an `invalid` is about (`name`, `command`, `env.0`), when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
 }
 
 impl BridgeError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self { code, message: message.into(), field: None }
+    }
+
+    /// An `invalid` about one of the form's fields.
+    pub fn invalid_field(field: impl Into<String>, message: impl Into<String>) -> Self {
+        Self { code: "invalid", message: message.into(), field: Some(field.into()) }
     }
 }
 

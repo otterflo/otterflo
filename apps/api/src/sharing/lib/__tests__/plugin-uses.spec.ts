@@ -31,13 +31,13 @@ const LEADS_ONLY = '00000000-0000-4000-8000-0000000000b4';
 
 const accounts: AccountFacts[] = [
   // Alex's own mailbox.
-  { id: MAILBOX, handle: 'alex@acme.example', ownerKind: 'person', ownerUserId: ALEX, teamIds: [], general: false },
+  { id: MAILBOX, name: "Alex's Email", handle: 'alex@acme.example', ownerKind: 'person', ownerUserId: ALEX, teamIds: [], general: false },
   // The workspace's, for Sales.
-  { id: SALES_INBOX, handle: 'sales@acme.example', ownerKind: 'workspace', ownerUserId: null, teamIds: [SALES_TEAM], general: false },
+  { id: SALES_INBOX, name: 'Acme sales inbox', handle: 'sales@acme.example', ownerKind: 'workspace', ownerUserId: null, teamIds: [SALES_TEAM], general: false },
   // The workspace's, for everyone.
-  { id: NOTION, handle: 'Acme', ownerKind: 'workspace', ownerUserId: null, teamIds: [GENERAL_TEAM], general: true },
+  { id: NOTION, name: 'Acme Notion', handle: 'Acme', ownerKind: 'workspace', ownerUserId: null, teamIds: [GENERAL_TEAM], general: true },
   // The workspace's, for one folder only: no chat run reaches it.
-  { id: LEADS_ONLY, handle: '@acme', ownerKind: 'workspace', ownerUserId: null, teamIds: [], general: false },
+  { id: LEADS_ONLY, name: 'Acme LinkedIn', handle: '@acme', ownerKind: 'workspace', ownerUserId: null, teamIds: [], general: false },
 ];
 
 const alex = { userId: ALEX, manager: false, teamIds: new Set([GENERAL_TEAM, SALES_TEAM]) };
@@ -70,12 +70,15 @@ describe('who could use an app account in a chat run of their own', () => {
 });
 
 describe("a plugin call's step names its account", () => {
-  it('by plugin (an id, or a handle in any case with @ optional), or by the request it reads', () => {
+  it('by plugin (a name, a handle in any case with @ optional, or an id), or by the request it reads', () => {
     expect(pluginStepTarget({ name: 'run_plugin_api' }, { api: 'imap.search', plugin: ' Alex@Acme.example ' })).toEqual({ kind: 'plugin', name: 'Alex@Acme.example' });
     expect(pluginStepTarget({ name: 'get_plugin_result' }, { requestId: 'req_1' })).toEqual({ kind: 'request', requestId: 'req_1' });
     expect(accountsNamed(accounts, 'ALEX@acme.example')).toEqual([MAILBOX]);
     expect(accountsNamed(accounts, 'acme')).toEqual([NOTION, LEADS_ONLY]);
     expect(accountsNamed(accounts, SALES_INBOX)).toEqual([SALES_INBOX]);
+    // A name first, in any case, as run_plugin_api picks it.
+    expect(accountsNamed(accounts, 'acme LINKEDIN')).toEqual([LEADS_ONLY]);
+    expect(accountsNamed(accounts, "Alex's Email")).toEqual([MAILBOX]);
   });
 
   it("can't be told without plugin, without input, or from input cut short", () => {
@@ -116,13 +119,13 @@ describe('a chat run that used an app account, as each reader sees it', () => {
   it("hides the call, and what follows it, from readers who couldn't use the account, naming it", () => {
     const view = new RunEventsView(folders, [ROOT], undefined, pluginReaderFor(accounts, sam));
     const [started, used, finished, message, card, end] = events().map((item) => view.view(item));
-    expect(started!.data).toEqual({ stepId: 's1', hidden: true, plugin: 'alex@acme.example' });
+    expect(started!.data).toEqual({ stepId: 's1', hidden: true, plugin: "Alex's Email" });
     expect(used!.data).toEqual({});
-    expect(finished!.data).toEqual({ stepId: 's1', status: 'ok', hidden: true, plugin: 'alex@acme.example' });
-    expect(message!.data).toEqual({ messageId: 'm1', hidden: true, sources: [], dataSources: [], plugins: ['alex@acme.example'] });
+    expect(finished!.data).toEqual({ stepId: 's1', status: 'ok', hidden: true, plugin: "Alex's Email" });
+    expect(message!.data).toEqual({ messageId: 'm1', hidden: true, sources: [], dataSources: [], plugins: ["Alex's Email"] });
     // A write card's preview goes with its title and input.
-    expect(card!.data).toEqual({ approval: { id: 'a1', status: 'pending', hidden: true, sources: [], dataSources: [], plugins: ['alex@acme.example'] } });
-    expect(end!.data).toMatchObject({ summary: null, hidden: true, plugins: ['alex@acme.example'] });
+    expect(card!.data).toEqual({ approval: { id: 'a1', status: 'pending', hidden: true, sources: [], dataSources: [], plugins: ["Alex's Email"] } });
+    expect(end!.data).toMatchObject({ summary: null, hidden: true, plugins: ["Alex's Email"] });
     expect(view.contentHidden()).toBe(true);
   });
 
@@ -228,14 +231,14 @@ describe("a task run's parts drawn from someone's own account (contracts/plugins
   it("shows only to that person: an owner outside the team sees the step and what followed hidden, naming the account", () => {
     const view = new RunEventsView(OPENS_EVERY_FOLDER, [], SEES_EVERY_SOURCE, taskRunPluginReader(accounts, OWNER, ALEX));
     const [started, used, finished, other, message, end] = events().map((item) => view.view(item));
-    expect(started!.data).toEqual({ stepId: 's1', hidden: true, plugin: 'alex@acme.example' });
+    expect(started!.data).toEqual({ stepId: 's1', hidden: true, plugin: "Alex's Email" });
     expect(used!.data).toEqual({});
-    expect(finished!.data).toEqual({ stepId: 's1', status: 'ok', hidden: true, plugin: 'alex@acme.example' });
+    expect(finished!.data).toEqual({ stepId: 's1', status: 'ok', hidden: true, plugin: "Alex's Email" });
     // Folders hide nothing in a task run: a step that used none of the account stays.
     expect(other!.data).toEqual({ stepId: 's2', title: 'Read /Sales/plan.md', tool: { name: 'read_file', server: 'otterflo' } });
-    expect(message!.data).toEqual({ messageId: null, hidden: true, sources: [], dataSources: [], plugins: ['alex@acme.example'] });
+    expect(message!.data).toEqual({ messageId: null, hidden: true, sources: [], dataSources: [], plugins: ["Alex's Email"] });
     // Changed files stay listed, wherever they are; the summary goes.
-    expect(end!.data).toMatchObject({ summary: null, hidden: true, plugins: ['alex@acme.example'], changedFiles: ['/Sales/notes.md', '/Elsewhere/x.md'] });
+    expect(end!.data).toMatchObject({ summary: null, hidden: true, plugins: ["Alex's Email"], changedFiles: ['/Sales/notes.md', '/Elsewhere/x.md'] });
   });
 
   it('shows it all to the person, and workspace accounts to everyone', () => {

@@ -7,7 +7,8 @@ import gmail from "@/assets/first-light/google-gmail.svg";
 import linear from "@/assets/first-light/linear-icon.svg";
 import shopify from "@/assets/first-light/shopify.svg";
 import slack from "@/assets/first-light/slack-icon.svg";
-import { GLYPHS } from "./provider-glyphs";
+import { CustomServerTile } from "./custom/server-tile";
+import { APP_GLYPHS, GLYPHS } from "./provider-glyphs";
 import type { PluginGroup } from "./types";
 
 // Artwork only. Which providers can connect is determined by the server's catalog.
@@ -22,8 +23,29 @@ const IMAGES = new Map<string, string>([
   ["dropbox", dropbox],
 ]);
 
+/**
+ * Discover's providers with no license-safe mark: a neutral tile with the name's first letter
+ * (contracts/lookups.md, "Discover"; Simple Icons doesn't carry these brands).
+ */
+const LETTER_TILES: Record<string, string> = {
+  salesforce: "S",
+  microsoft: "M",
+  linkedin: "L",
+  "google-contacts": "G",
+  "google-business": "G",
+  bing: "B",
+};
+
 export function hasMark(provider: string): boolean {
-  return IMAGES.has(provider) || provider === "imap" || provider === "notion" || provider === "github" || provider === "postgres";
+  return (
+    IMAGES.has(provider) ||
+    provider in APP_GLYPHS ||
+    provider in LETTER_TILES ||
+    provider === "imap" ||
+    provider === "notion" ||
+    provider === "github" ||
+    provider === "postgres"
+  );
 }
 
 /** A standalone mark. The surrounding row, chip or dialog carries its name and status. */
@@ -58,6 +80,8 @@ export function ProviderTile({
 }
 
 function ProviderMark({ provider, group, size }: { provider: string; group?: PluginGroup; size: number }) {
+  // A custom plugin (`mcp:<id>`): the same plug tile for every server a workspace adds.
+  if (provider.startsWith("mcp:")) return <CustomServerTile size={size} />;
   const src = IMAGES.get(provider);
   if (src) {
     return (
@@ -69,6 +93,24 @@ function ProviderMark({ provider, group, size }: { provider: string; group?: Plu
         draggable={false}
         className={cn("size-full object-contain", provider === "linear" && "dark:invert", provider === "dropbox" && "dark:brightness-150")}
       />
+    );
+  }
+  const glyph = APP_GLYPHS[provider];
+  if (glyph) {
+    // The app's mark on its brand color, as Discover's cards show it (P12 to P15).
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" data-glyph="app">
+        <rect width="24" height="24" rx="5" fill={glyph.color} />
+        <path d={glyph.path} fill={glyph.ink === "dark" ? "#0E0F12" : "#FFFFFF"} transform="translate(4.8 4.8) scale(0.6)" />
+      </svg>
+    );
+  }
+  const letter = LETTER_TILES[provider];
+  if (letter) {
+    return (
+      <span data-glyph="letter" className="flex size-full items-center justify-center rounded-[22%] border border-border bg-muted font-semibold text-muted-foreground" style={{ fontSize: Math.max(8, Math.round(size * 0.46)) }}>
+        {letter}
+      </span>
     );
   }
   if (provider === "github" || provider === "postgres") {

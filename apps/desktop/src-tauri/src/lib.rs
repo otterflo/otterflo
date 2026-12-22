@@ -23,6 +23,7 @@ pub mod folders;
 pub use otterflo_hook as hook_protocol;
 pub mod hook_socket;
 pub mod logs;
+pub mod local_servers;
 pub mod mac_runs;
 pub mod mcp_socket;
 pub mod notifications;
@@ -173,6 +174,14 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     let secrets: Arc<dyn SecretStore> = Arc::new(platform::linux::SecretService::new(accounts::keychain::SESSION_SERVICE, |line| platform::linux::tell("Otterflo can't save your sign-in", line)));
     let state = AppState::new(config.clone(), secrets, drives).expect("the app's data folder");
+    // The person's own MCP servers on this computer (src/local_servers): their secret values, in a service of their own.
+    #[cfg(target_os = "macos")]
+    let local_secrets: Arc<dyn SecretStore> = Arc::new(accounts::keychain::Keychain::for_local_servers());
+    #[cfg(windows)]
+    let local_secrets: Arc<dyn SecretStore> = Arc::new(platform::windows::CredentialStore::new(local_servers::SECRET_SERVICE));
+    #[cfg(target_os = "linux")]
+    let local_secrets: Arc<dyn SecretStore> = Arc::new(platform::linux::SecretService::new(local_servers::SECRET_SERVICE, |_| {}));
+    state.folders().shared().agent_files.local_servers().set_secrets(local_secrets);
     // Run my tasks on this computer (src/mac_runs): each runner token, in a service of its own.
     #[cfg(target_os = "macos")]
     let runner_tokens: Arc<dyn SecretStore> = Arc::new(accounts::keychain::Keychain::for_runners(config.app_group.clone()));

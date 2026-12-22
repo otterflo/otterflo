@@ -6,10 +6,10 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { ArrowRight01Icon, CheckmarkCircle02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { clockTime, isToday, timeAgo } from "@/features/chats/format";
 import { defineInboxRows, type InboxNavigate, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
-import { pluginKeys, pluginRequestsQuery, pluginsApi } from "./api";
+import { pluginKeys, pluginRequestsQuery, pluginsApi, useDeclineRequest } from "./api";
+import { discoverAt } from "./discover/routes";
 import { groupTitle } from "./format";
 import { ProviderTile } from "./provider-tile";
 import type { PluginRequest } from "./types";
@@ -17,8 +17,9 @@ import type { PluginRequest } from "./types";
 /*
  * A member asking to connect a plugin they can't connect themselves (Ask an admin, Q5;
  * contracts/plugins.md, "Asking an admin"), in the Inbox of owners and admins: who asks for
- * what; open, Connect (the Plugins activity, connecting it) and Done (⌘↵). Connecting a plugin of
- * that provider hands it in by itself.
+ * what, for which team folder and why; open, Approve (⌘↵: the app's page, its connect dialog for
+ * the request; contracts/lookups.md, "Requests"), Decline and Done. Connecting a plugin of that
+ * provider hands it in by itself.
  */
 
 interface RequestRow {
@@ -33,9 +34,9 @@ function startOfToday(): string {
   return today.toISOString();
 }
 
-/** "Sam Taylor asks to connect Notion" */
-export function requestTitle(request: Pick<PluginRequest, "requestedBy" | "providerName">): string {
-  return `${request.requestedBy.name || "Someone"} asks to connect ${request.providerName}`;
+/** "Sam Taylor asks to connect Notion", "… for Marketing" when they named a team folder. */
+export function requestTitle(request: Pick<PluginRequest, "requestedBy" | "providerName" | "team">): string {
+  return `${request.requestedBy.name || "Someone"} asks to connect ${request.providerName}${request.team ? ` for ${request.team.name}` : ""}`;
 }
 
 /** Open requests by when they were made; handled ones by when they were done or connected. */
@@ -43,7 +44,7 @@ export function requestRows(requests: readonly PluginRequest[]): { needsYou: Req
   const needsYou: RequestRow[] = [];
   const handled: RequestRow[] = [];
   for (const request of requests) {
-    const done = request.doneAt ?? request.connectedAt;
+    const done = request.doneAt ?? request.connectedAt ?? request.declinedAt ?? null;
     (done ? handled : needsYou).push({ key: `plugin-request:${request.id}`, at: done ?? request.createdAt, request });
   }
   return { needsYou, handled };
@@ -62,9 +63,9 @@ function useRequestRows(options: InboxRowsOptions) {
   };
 }
 
-/** The catalog, filtered to the provider's group, connecting it at once. */
+/** The app's page in Discover, answering the request: its banner, and the connect dialog with its folder on. */
 const openCatalog = (row: RequestRow, navigate: InboxNavigate) =>
-  void navigate({ ...at.plugins(), search: { category: row.request.group, connect: row.request.provider } });
+  void navigate({ ...discoverAt.app(row.request.provider), search: { request: row.request.id, connect: 1 } });
 
 function Crumbs({ request }: { request: PluginRequest }) {
   return (
@@ -100,7 +101,7 @@ function RequestRowView({ item, selected, handled, onSelect, onOpen, onAnswered 
         {handled ? (
           <span className="flex items-center gap-1.25 text-xs text-foreground">
             <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} aria-hidden className="size-3.5 text-muted-foreground" />
-            {request.connectedAt && !request.doneAt ? "Connected" : "Marked done"}
+            {request.connectedAt && !request.doneAt ? "Connected" : request.declinedAt && !request.doneAt ? "Declined" : "Marked done"}
           </span>
         ) : (
           <span className="flex h-4.5 items-center rounded-sm bg-tint px-1.5 text-2xs font-medium text-tint-foreground">Request</span>
@@ -127,6 +128,8 @@ function RequestCard({ row, onOpen, onAnswered }: { row: RequestRow; onOpen: () 
     onError: (error) => toast.error("Couldn't mark it done", { description: error instanceof Error ? error.message : undefined }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: pluginKeys.requests(workspace.id) }),
   });
+  const decline = useDeclineRequest(workspace.id);
+  const busy = done.isPending || decline.isPending;
   return (
     <ShortcutScope ref={ref} role="listitem" data-inbox-key={row.key} aria-selected className="flex shrink-0 items-start gap-3 border-b border-border bg-muted px-4 pt-3 pb-3.5">
       <ProviderTile provider={request.provider} name={request.providerName} group={request.group} size={28} />
@@ -140,14 +143,29 @@ function RequestCard({ row, onOpen, onAnswered }: { row: RequestRow; onOpen: () 
           <Crumbs request={request} />
         </div>
         <p className="text-xs text-muted-foreground">
-          {request.requestedBy.name || "They"} can’t connect {request.providerName} themselves. Connect it for the workspace, and choose who can use it.
+          {request.reason
+            ? `"${request.reason}"`
+            : `${request.requestedBy.name || "They"} can’t connect ${request.providerName} themselves. Connect it for the workspace, and choose who can use it.`}
         </p>
         <div className="flex items-center justify-end gap-2">
-          <Button variant="outline" shortcut="o" onClick={onOpen} disabled={done.isPending}>
-            Connect
-          </Button>
-          <Button shortcut="mod+enter" loading={done.isPending} onClick={() => done.mutate()}>
+          <Button variant="ghost" onClick={() => done.mutate()} loading={done.isPending} disabled={busy}>
             Done
+          </Button>
+          <Button
+            variant="outline"
+            loading={decline.isPending}
+            disabled={busy}
+            onClick={() =>
+              decline.mutate(request.id, {
+                onSuccess: () => onAnswered(),
+                onError: (error) => toast.error("Couldn't decline it", { description: error instanceof Error ? error.message : undefined }),
+              })
+            }
+          >
+            Decline
+          </Button>
+          <Button shortcut="mod+enter" onClick={onOpen} disabled={busy}>
+            Approve
           </Button>
         </div>
       </div>

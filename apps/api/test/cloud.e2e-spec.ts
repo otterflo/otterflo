@@ -360,12 +360,12 @@ describe('Otterflo Cloud: linking this server, its key, its events and storage c
       const team = (await t.db.query(`SELECT id FROM teams WHERE workspace_id = $1 ORDER BY created_at LIMIT 1`, [ws])).rows[0].id as string;
       const accounts = (
         await t.db.query(
-          `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, status) VALUES
-             (gen_random_uuid(), $1, 'imap', 'cloud', 'workspace', 'hello@acme.example', 'connected'),
-             (gen_random_uuid(), $1, 'imap', 'cloud', 'workspace', 'sales@acme.example', 'needs_reconnect'),
-             (gen_random_uuid(), $1, 'notion', 'cloud', 'workspace', 'Acme', 'connected'),
-             (gen_random_uuid(), $1, 'slack', 'cloud', 'workspace', 'acme', 'disconnected'),
-             (gen_random_uuid(), $1, 'imap', 'direct', 'workspace', 'support@acme.example', 'connected')
+          `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, name, status) VALUES
+             (gen_random_uuid(), $1, 'imap', 'cloud', 'workspace', 'hello@acme.example', 'Acme support inbox', 'connected'),
+             (gen_random_uuid(), $1, 'imap', 'cloud', 'workspace', 'sales@acme.example', 'Acme sales inbox', 'needs_reconnect'),
+             (gen_random_uuid(), $1, 'notion', 'cloud', 'workspace', 'Acme', 'Acme Notion', 'connected'),
+             (gen_random_uuid(), $1, 'slack', 'cloud', 'workspace', 'acme', 'Acme Slack', 'disconnected'),
+             (gen_random_uuid(), $1, 'imap', 'direct', 'workspace', 'support@acme.example', 'Acme help desk', 'connected')
            RETURNING id`,
           [ws],
         )

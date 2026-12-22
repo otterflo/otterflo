@@ -93,6 +93,8 @@ describe("targets", () => {
     expect(pathIn("acme", at.pluginAccount({ id: ID, handle: "hello@acme.example" }))).toBe(`/w/acme/plugins/accounts/hello-acme-example-${HEX}`);
     expect(pathIn("acme", at.githubPlugin())).toBe("/w/acme/plugins/github");
     expect(pathIn("acme", at.connectPostgres())).toBe("/w/acme/plugins/postgres/new");
+    expect(pathIn("acme", at.newCustomPlugin())).toBe("/w/acme/plugins/custom/new");
+    expect(pathIn("acme", at.customPlugin({ id: ID, name: "Acme CRM" }))).toBe(`/w/acme/plugins/custom/acme-crm-${HEX}`);
     expect(pathIn("acme", at.settings("plugins"))).toBe("/w/acme/settings/plugins");
     expect(pathIn("acme", at.table({ id: ID, name: "Larkspur" }, "public.contacts"))).toBe(`/w/acme/tables/larkspur-${HEX}/public.contacts`);
     expect(pathIn("acme", at.settings("members"))).toBe("/w/acme/settings/members");

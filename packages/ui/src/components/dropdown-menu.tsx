@@ -86,7 +86,7 @@ function DropdownMenuLabel({
 }
 
 const menuItemClassName =
-  "relative flex h-[30px] cursor-default items-center gap-2 rounded-sm pr-2 pl-1.5 text-sm text-foreground outline-hidden select-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50 data-inset:pl-7.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-highlighted:[&_svg:not([class*='text-'])]:text-foreground"
+  "relative flex min-h-[30px] cursor-default items-center gap-2 rounded-sm pr-2 pl-1.5 text-sm text-foreground outline-hidden select-none data-highlighted:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50 data-inset:pl-7.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-highlighted:[&_svg:not([class*='text-'])]:text-foreground"
 
 function DropdownMenuItem({
   className,

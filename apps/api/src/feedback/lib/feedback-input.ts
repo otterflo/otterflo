@@ -2,7 +2,8 @@
 // "Feedback (hosted)"). Framework-free, with relative imports only, so the entity can use it.
 import { clipText, safeText } from '../../common/lib/safe-text.js';
 
-export const FEEDBACK_KINDS = ['feedback', 'bug', 'support'] as const;
+/** `app_request`: Discover's Request an app (contracts/lookups.md, "Requests"), "<name>: <why>". */
+export const FEEDBACK_KINDS = ['feedback', 'bug', 'support', 'app_request'] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 
 export const SCREENSHOT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;

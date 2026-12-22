@@ -1,12 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Archive02Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
   Delete02Icon,
   HugeiconsIcon,
+  LockIcon,
   Message01Icon,
   MoneyReceive01Icon,
   PencilEdit02Icon,
@@ -15,20 +16,24 @@ import {
   Settings02Icon,
   Shield01Icon,
   UnavailableIcon,
+  UserCheck01Icon,
   ViewIcon,
   Wallet01Icon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { useId } from "react";
 import { at } from "@/lib/links";
 import { useUpdateAccount } from "./api";
+import { accountPatch, RULES } from "./abilities";
 import { ruleLabel } from "./format";
-import type { Ability, Account, Rule } from "./types";
+import { canPick, effectiveRule, policyNote } from "./policy";
+import type { Ability, Account, Rule, ToolPolicy } from "./types";
 
 /*
  * "What agents may do" (W121c, W122): one 48 row per ability, its icon on a gray tile, and its
- * rule as a chip that opens a menu: Runs (green), Asks first (agent blue), Off (gray). Who
- * rules the account changes it here; everyone else sees the chips without the menu.
+ * rule as four icon segments (RuleToggle): Runs (green), Needs approval and Asks first (agent blue),
+ * Off (gray). Who rules the account changes it here; everyone else sees the rule as a chip.
  */
 
 export const ABILITY_ICONS: Record<string, IconSvgElement> = {
@@ -46,6 +51,7 @@ export const ABILITY_ICONS: Record<string, IconSvgElement> = {
 
 const RULE_STYLE: Record<Rule, { chip: string; icon: IconSvgElement; iconClass: string }> = {
   allowed: { chip: "bg-success/8 text-success", icon: PlayIcon, iconClass: "fill-current" },
+  needs_approval: { chip: "bg-agent-tint text-agent-foreground", icon: UserCheck01Icon, iconClass: "" },
   ask: { chip: "bg-agent-tint text-agent-foreground", icon: Shield01Icon, iconClass: "" },
   off: { chip: "bg-muted text-muted-foreground", icon: UnavailableIcon, iconClass: "" },
 };
@@ -62,29 +68,99 @@ export function RuleChip({ rule, menu = false, className }: { rule: Rule; menu?:
   );
 }
 
-function RuleMenu({ ability, onChange, disabled }: { ability: Ability; onChange: (rule: Rule) => void; disabled: boolean }) {
+/** A segment's tooltip after its rule's name: short enough for one line. */
+const RULE_TIP: Record<Rule, string> = {
+  allowed: "never asks",
+  needs_approval: "asks, except in Auto",
+  ask: "asks, even in Auto",
+  off: "agents can’t use it",
+};
+
+/** A chosen segment's tint, by rule: green runs, agent blue asks, gray off. */
+const RULE_SEGMENT: Record<Rule, string> = {
+  allowed: "bg-success/12 text-success",
+  needs_approval: "bg-agent-tint text-agent-foreground",
+  ask: "bg-agent-tint text-agent-foreground",
+  off: "bg-background text-foreground dark:bg-accent",
+};
+
+/**
+ * The four rules as one row of icon segments (P13, W142b; the segmented choice of Settings › Agent
+ * rules, W23): one click picks a rule, each segment names its rule in a tooltip. Native radios, so
+ * arrow keys move between them. `value` null: a section whose items differ, nothing chosen.
+ * A rule none of the items take is left out; one only some take stays (they keep theirs).
+ * `policy`: the workspace's lock or floor (P18): the rule shown is the one calls get, and the
+ * segments it rules out are dimmed and can't be picked.
+ */
+export function RuleToggle({
+  value,
+  takes,
+  label,
+  onPick,
+  disabled = false,
+  policy = null,
+  className,
+}: {
+  value: Rule | null;
+  takes: readonly Rule[];
+  /** Names the group for screen readers: "Create a contact", "Every change". */
+  label: string;
+  onPick: (rule: Rule) => void;
+  disabled?: boolean;
+  /** The workspace's lock or floor on what this toggle sets. */
+  policy?: ToolPolicy | null;
+  className?: string;
+}) {
+  const name = useId();
+  const shown = value === null ? null : effectiveRule(value, policy);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        disabled={disabled}
-        aria-label={`${ability.label}: ${ruleLabel(ability.rule)}`}
-        className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-border-focus disabled:opacity-60"
-      >
-        <RuleChip rule={ability.rule} menu />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuRadioGroup value={ability.rule} onValueChange={(value) => onChange(value as Rule)}>
-          {(["allowed", "ask", "off"] as const)
-            .filter((rule) => ability.takes.includes(rule))
-            .map((rule) => (
-              <DropdownMenuRadioItem key={rule} value={rule}>
-                {ruleLabel(rule)}
-                {rule === ability.default ? <span className="ml-auto text-xs text-muted-foreground">Default</span> : null}
-              </DropdownMenuRadioItem>
-            ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <div
+      role="radiogroup"
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      className={cn("inline-flex h-6.5 w-fit shrink-0 items-center gap-px rounded-md border border-border bg-muted p-0.5", disabled && "opacity-60", className)}
+    >
+      {RULES.filter((rule) => takes.includes(rule)).map((rule) => {
+        const checked = rule === shown;
+        // Held by the workspace: dimmed, never picked (a lock keeps its own rule shown).
+        const held = !canPick(rule, policy);
+        const off = disabled || held;
+        return (
+          <Tooltip key={rule}>
+            <TooltipTrigger
+              delay={250}
+              render={
+                <label
+                  data-held={held || undefined}
+                  className={cn(
+                    "flex h-full w-6 cursor-default items-center justify-center rounded-[5px] text-muted-foreground transition-colors",
+                    !off && "hover:text-foreground has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-border-focus",
+                    checked && RULE_SEGMENT[rule],
+                    held && !checked && "opacity-35",
+                  )}
+                />
+              }
+            >
+              <input type="radio" name={name} value={rule} checked={checked} disabled={off} onChange={() => onPick(rule)} className="sr-only" aria-label={ruleLabel(rule)} />
+              <HugeiconsIcon icon={RULE_STYLE[rule].icon} strokeWidth={2} aria-hidden className={cn("size-3.5", checked && RULE_STYLE[rule].iconClass)} />
+            </TooltipTrigger>
+            <TooltipContent>
+              {ruleLabel(rule)} · {held && policy ? (policy.kind === "lock" ? "locked by your workspace" : `your workspace keeps it at least ${ruleLabel(policy.rule)}`) : RULE_TIP[rule]}
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+/** "Locked · your workspace" or "At least Asks first · your workspace", beside a rule the workspace holds (P18). */
+export function PolicyNote({ policy, className }: { policy: ToolPolicy; className?: string }) {
+  return (
+    <span className={cn("flex shrink-0 items-center gap-1 text-[12px] leading-4 text-muted-foreground", className)}>
+      <HugeiconsIcon icon={policy.kind === "lock" ? LockIcon : Shield01Icon} strokeWidth={1.8} aria-hidden className="size-3 shrink-0" />
+      {policyNote(policy)}
+    </span>
   );
 }
 
@@ -110,7 +186,7 @@ export function AbilityRows({ account, workspaceId }: { account: Account; worksp
   const change = (ability: Ability, rule: Rule) => {
     if (rule === ability.rule) return;
     update.mutate(
-      { accountId: account.id, patch: { rules: { [ability.id]: rule === ability.default ? null : rule } } },
+      { accountId: account.id, patch: accountPatch([{ id: ability.id, rule }], account) },
       { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
     );
   };
@@ -122,11 +198,11 @@ export function AbilityRows({ account, workspaceId }: { account: Account; worksp
             <HugeiconsIcon icon={ABILITY_ICONS[ability.id] ?? Settings02Icon} strokeWidth={1.6} aria-hidden className="size-4 text-foreground" />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm text-foreground">{ability.label}</span>
-          <span className="flex w-31 shrink-0 justify-end">
+          <span className="flex shrink-0 justify-end">
             {account.canManage ? (
-              <RuleMenu ability={ability} disabled={update.isPending} onChange={(rule) => change(ability, rule)} />
+              <RuleToggle value={ability.rule} takes={ability.takes} label={ability.label} disabled={update.isPending} policy={ability.policy} onPick={(rule) => change(ability, rule)} />
             ) : (
-              <RuleChip rule={ability.rule} />
+              <RuleChip rule={effectiveRule(ability.rule, ability.policy)} />
             )}
           </span>
         </li>

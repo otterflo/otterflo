@@ -16,8 +16,10 @@ import { hashState, newState, STATE_PATTERN } from '../lib/plugin-keys.js';
 import type { FlowStatus } from '../entities/plugin-connect-flow.entity.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService, mailOf, parseMailForm } from './mail-client.service.js';
-import { type AccountView, PluginAccountsService, providerName } from './plugin-accounts.service.js';
+import { type AccountView, isNameClash, nameTaken, PluginAccountsService, providerName } from './plugin-accounts.service.js';
+import { nameKey, parseAccountName } from '../lib/account-names.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
+import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 
 /** A flow lasts this long, then ends `expired` and its session is ended. */
 const FLOW_MINUTES = 30;
@@ -69,6 +71,8 @@ interface FlowRow {
   account_id: string;
   reconnect: boolean;
   used_by: Array<{ teamId: string; subpath: string | null }>;
+  /** The name its person gave the new account; null: the default. */
+  name: string | null;
   session_id: string | null;
   continue_url_sealed: string | null;
   status: FlowStatus;
@@ -158,6 +162,7 @@ export class ConnectFlowsService {
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
     private readonly agentFiles: AgentFilesNotifier,
+    private readonly policy: PluginPolicyService,
   ) {
     this.sealer = keyring.sealer('secret-value');
   }
@@ -171,6 +176,15 @@ export class ConnectFlowsService {
     if (owner === 'me' && usedBy !== undefined && usedBy !== null) throw invalid('Your own account is used only by runs for you: leave out usedBy.', { field: 'usedBy' });
     const entries = owner === 'workspace' ? await this.accounts.parseUsedBy(workspaceId, usedBy) : [];
     return { membership, ownerKind: (owner === 'workspace' ? 'workspace' : 'person') as 'workspace' | 'person', entries };
+  }
+
+  /**
+   * An app the workspace doesn't allow can't be connected, by anyone, until an owner or admin allows
+   * it (contracts/plugins.md, "Workspace policy"); members can still ask for it.
+   */
+  private async requireAllowed(workspaceId: string, provider: string): Promise<void> {
+    if (await this.policy.isAllowed(workspaceId, provider)) return;
+    throw new AppError('forbidden', `Your workspace doesn’t allow ${providerName(provider)} right now. An owner or admin can allow it in Plugins › Workspace policy; anyone can ask for it.`, 403, { reason: 'policy' });
   }
 
   /** The connect service's providers this server can connect a given way (the catalog's rule). */
@@ -215,10 +229,20 @@ export class ConnectFlowsService {
 
   // --- through the connect service's sessions -------------------------------------------------
 
-  async start(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown }): Promise<ConnectFlowView> {
-    const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
+  async start(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown; name?: unknown }): Promise<ConnectFlowView> {
+    const { ownerKind, entries, membership } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
     const provider = await this.provider(workspaceId, input.provider, 'oauth2');
-    return this.open({ workspaceId, userId: actor.userId, requestedBy: requestedByOf(actor), provider, ownerKind, accountId: randomUUID(), reconnect: false, usedBy: entries });
+    await this.requireAllowed(membership.workspace.id, provider);
+    const name = await this.givenName(workspaceId, provider, input.name);
+    return this.open({ workspaceId, userId: actor.userId, requestedBy: requestedByOf(actor), provider, ownerKind, accountId: randomUUID(), reconnect: false, usedBy: entries, name });
+  }
+
+  /** The name a connect gives the new account, checked (400, or 409 when another account of the provider here has it); null for the default. */
+  private async givenName(workspaceId: string, provider: string, input: unknown): Promise<string | null> {
+    if (input === undefined || input === null) return null;
+    const name = parseAccountName(input);
+    await this.accounts.requireFreeName(this.db.manager, { id: null, workspace_id: workspaceId, provider }, name);
+    return name;
   }
 
   async reconnect(actor: Actor, accountId: string): Promise<ConnectFlowView> {
@@ -236,6 +260,7 @@ export class ConnectFlowsService {
       accountId: account.id,
       reconnect: true,
       usedBy: [],
+      name: null,
     });
   }
 
@@ -249,6 +274,7 @@ export class ConnectFlowsService {
     accountId: string;
     reconnect: boolean;
     usedBy: Array<{ teamId: string; subpath: string | null }>;
+    name: string | null;
   }): Promise<ConnectFlowView> {
     const client = await this.connect.require();
     // A reconnect keeps the account's owner: its person's tag, whoever presses Reconnect.
@@ -269,8 +295,8 @@ export class ConnectFlowsService {
     }
     const id = randomUUID();
     await this.db.query(
-      `INSERT INTO "plugin_connect_flows" ("id", "workspace_id", "user_id", "provider", "owner_kind", "account_id", "reconnect", "used_by", "session_id", "continue_url_sealed", "state_hash", "expires_at")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(mins => $12))`,
+      `INSERT INTO "plugin_connect_flows" ("id", "workspace_id", "user_id", "provider", "owner_kind", "account_id", "reconnect", "used_by", "session_id", "continue_url_sealed", "state_hash", "expires_at", "name")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(mins => $12), $13)`,
       [
         id,
         input.workspaceId,
@@ -284,6 +310,7 @@ export class ConnectFlowsService {
         this.sealer.seal(session.url, `plugin-flow:${id}`),
         hashState(state),
         FLOW_MINUTES,
+        input.name,
       ],
     );
     return this.viewOf((await this.flowRow(id))!);
@@ -504,6 +531,9 @@ export class ConnectFlowsService {
           account,
           createdBy: flow.user_id,
           usedBy: flow.used_by,
+          // Taken while the person signed in: the default instead, never a failed connect.
+          name: flow.name,
+          strictName: false,
         });
       }
       await this.finish(locked, 'connected', { accountId, refreshed: !!row || refreshed }, manager);
@@ -534,11 +564,25 @@ export class ConnectFlowsService {
       smtpPasswordSealed?: string | null;
       createdBy: string;
       usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>;
+      /** The name its person gave it; null: the default ("Account names"). */
+      name?: string | null;
+      /** A given name that is taken answers 409 (a key, a mailbox); otherwise the default instead (a sign-in that finished later). */
+      strictName?: boolean;
     },
   ): Promise<void> {
+    const handle = input.account?.handle || input.handle || 'account';
+    // One name at a time per workspace and provider: two accounts connecting at once never pick the same default.
+    await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`plugin-account-names:${input.workspaceId}:${input.provider}`]);
+    let name = input.name ?? null;
+    if (name !== null && (await this.accounts.takenNames(manager, input.workspaceId, input.provider)).has(nameKey(name))) {
+      if (input.strictName !== false) throw nameTaken(input.provider, name);
+      this.logger.log(`Account ${input.id}: its name was taken while it connected; it gets the default.`);
+      name = null;
+    }
+    name ??= await this.accounts.defaultName(manager, { workspaceId: input.workspaceId, provider: input.provider, ownerKind: input.ownerKind, ownerUserId: input.ownerUserId, handle });
     await manager.query(
-      `INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "owner_user_id", "handle", "account_kind", "status", "mail", "password_sealed", "smtp_password_sealed", "created_by", "updated_by")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)`,
+      `INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "owner_user_id", "handle", "account_kind", "status", "mail", "password_sealed", "smtp_password_sealed", "created_by", "updated_by", "name")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14)`,
       [
         input.id,
         input.workspaceId,
@@ -546,13 +590,14 @@ export class ConnectFlowsService {
         input.via,
         input.ownerKind,
         input.ownerUserId,
-        input.account?.handle || input.handle || 'account',
+        handle,
         input.account?.accountKind ?? (input.provider === 'imap' ? 'mailbox' : null),
         input.account?.status === 'needs_reconnect' ? 'needs_reconnect' : 'connected',
         input.mail === undefined ? null : JSON.stringify(input.mail),
         input.passwordSealed ?? null,
         input.smtpPasswordSealed ?? null,
         input.createdBy,
+        name,
       ],
     );
     if (input.ownerKind === 'workspace') await this.accounts.replaceUsedBy(manager, input.id, input.usedBy);
@@ -564,7 +609,15 @@ export class ConnectFlowsService {
    * refreshed. The owner check first: it must carry the owner tag that was sent, and an account
    * already here must be the same owner's, or `409 owner_mismatch` and nothing is saved.
    */
-  private async saveNow(actor: Actor, workspaceId: string, ownerKind: 'workspace' | 'person', requested: string, usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>, account: ConnectAccount): Promise<string> {
+  private async saveNow(
+    actor: Actor,
+    workspaceId: string,
+    ownerKind: 'workspace' | 'person',
+    requested: string,
+    usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>,
+    account: ConnectAccount,
+    name: string | null,
+  ): Promise<string> {
     const owner: Ownership = { workspaceId, ownerKind, userId: actor.userId };
     const existing = await this.accounts.row(account.accountId);
     if (account.owner !== (await this.ownerTagOf(owner)) || (existing && !ownedBy(existing, owner))) {
@@ -576,16 +629,26 @@ export class ConnectFlowsService {
       return existing.id;
     }
     if (account.accountId !== requested) throw conflict(ERROR_MESSAGES.not_confirmed, { reason: 'not_confirmed' });
-    await this.db.transaction((manager) =>
-      this.insert(manager, { id: account.accountId, workspaceId, provider: account.provider, via: 'cloud', ownerKind, ownerUserId: ownerKind === 'person' ? actor.userId : null, account, createdBy: actor.userId, usedBy }),
-    );
+    await this.db
+      .transaction((manager) =>
+        this.insert(manager, { id: account.accountId, workspaceId, provider: account.provider, via: 'cloud', ownerKind, ownerUserId: ownerKind === 'person' ? actor.userId : null, account, createdBy: actor.userId, usedBy, name }),
+      )
+      .catch(async (error: unknown) => {
+        const clash = isNameClash(error) || (error instanceof AppError && error.details?.reason === 'name_taken');
+        if (!clash || !name) throw error;
+        // Its name was taken meanwhile, so nothing was saved: nothing stays at the connect service either.
+        await this.connect.client.disconnect(workspaceId, account.accountId).catch(() => undefined);
+        throw nameTaken(account.provider, name);
+      });
     return account.accountId;
   }
 
   /** "With a key": providers the connect service connects with a pasted key. */
-  async connectWithKey(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown; apiKey?: unknown }): Promise<AccountView> {
-    const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
+  async connectWithKey(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown; apiKey?: unknown; name?: unknown }): Promise<AccountView> {
+    const { ownerKind, entries, membership } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
     const provider = await this.provider(workspaceId, input.provider, 'api_key');
+    await this.requireAllowed(membership.workspace.id, provider);
+    const name = await this.givenName(workspaceId, provider, input.name);
     if (typeof input.apiKey !== 'string' || !/^[\x21-\x7E]{16,512}$/.test(input.apiKey.trim())) throw invalid('Paste the whole key: it has no spaces.', { field: 'apiKey' });
     const client = await this.connect.require();
     const accountId = randomUUID();
@@ -595,7 +658,7 @@ export class ConnectFlowsService {
     } catch (error) {
       throw this.refusal(error);
     }
-    const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, account);
+    const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, account, name);
     return this.accounts.get(actor, id);
   }
 
@@ -622,9 +685,11 @@ export class ConnectFlowsService {
     workspaceId: string,
     body: Record<string, unknown>,
   ): Promise<{ dryRun: true; ok: boolean; checks: unknown[] } | AccountView> {
-    const { ownerKind, entries } = await this.adder(actor, workspaceId, body.owner, body.usedBy);
+    const { ownerKind, entries, membership } = await this.adder(actor, workspaceId, body.owner, body.usedBy);
+    await this.requireAllowed(membership.workspace.id, 'imap');
     const form = parseMailForm(body);
     const dryRun = body.dryRun === true;
+    const name = await this.givenName(workspaceId, 'imap', body.name);
     if (this.env.IMAP_PLUGIN === 'off') throw conflict('This server connects no IMAP mailboxes.');
     await this.mailLimit(actor.userId);
     const accountId = randomUUID();
@@ -648,7 +713,7 @@ export class ConnectFlowsService {
             : (result.checks.find((check) => check.problem)?.problem ?? 'The mailbox check failed.');
         throw invalid(message, { reason: result.reason, checks: result.checks, ...(result.useProvider ? { useProvider: result.useProvider } : {}) });
       }
-      const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, result.account);
+      const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, result.account, name);
       return this.accounts.get(actor, id);
     }
 
@@ -685,6 +750,7 @@ export class ConnectFlowsService {
           smtpPasswordSealed: smtpSealed,
           createdBy: actor.userId,
           usedBy: entries,
+          name,
         }),
       );
     }

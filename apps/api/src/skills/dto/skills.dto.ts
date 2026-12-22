@@ -280,7 +280,14 @@ export class SkillDto {
   @ApiProperty({ type: Object }) source: Record<string, unknown>;
   @ApiProperty({ type: Object }) scan: { status: 'passed' | 'warned' | 'held'; findings: unknown[]; at: string };
   @ApiProperty() usedTimes: number;
+  @ApiProperty({ description: 'Uses in the last 7 days.' }) weekUses: number;
   @ApiProperty({ nullable: true, type: String }) lastUsedAt: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: Object,
+    description: 'Set when it was added from the verified skills (contracts/skills-catalog.md): `verified` while its SKILL.md is unchanged since the copy.',
+  })
+  catalog: { id: string; title: string; category: string; version: string; verified: boolean } | null;
   @ApiProperty() version: number;
   @ApiProperty() updatedAt: string;
   @ApiProperty({ nullable: true, type: Object }) updatedBy: { userId: string | null; name: string; agent: { id: string; name: string } | null } | null;

@@ -317,9 +317,12 @@ export const envSchema = z
      */
     WEB_SERVICE_URL: httpUrl.optional(),
     WEB_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
-    /** What one web_search and one web_fetch cost in the budgets, in cents (contracts/web-tools.md, "Spend"). */
-    WEB_SEARCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(1),
-    WEB_FETCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.5),
+    /**
+     * What the web tools cost in the budgets, in cents, at cost (contracts/web-tools.md, "Spend"):
+     * web_search per 10 results, blocks rounded up from the call's limit; web_fetch per page.
+     */
+    WEB_SEARCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.2),
+    WEB_FETCH_PRICE_CENTS: z.coerce.number().min(0).max(100).default(0.2),
     /** Who manages the server's link: verified emails, comma-separated. Unset: the owners of the oldest workspace. */
     SERVER_ADMIN_EMAILS: list,
     /**
@@ -359,6 +362,11 @@ export const envSchema = z
     IMAP_PLUGIN: z.enum(['direct', 'cloud', 'fake', 'off']).default('direct'),
     /** Mail hosts on private networks; set it to false on a server many workspaces share. */
     ALLOW_PRIVATE_MAIL_HOSTS: flag(true),
+    /**
+     * Custom plugins (remote MCP servers) on private networks, and on plain http. Off by default: a
+     * server must be on the public internet, over https. Turn it on for a server of your own network.
+     */
+    ALLOW_PRIVATE_MCP_SERVERS: flag(false),
   })
   .refine((env) => env.NODE_ENV !== 'production' || (env.OTTERFLO_CLOUD !== 'fake' && env.IMAP_PLUGIN !== 'fake'), {
     message: 'the fake Otterflo Cloud and the fake mail client are for tests and development only',

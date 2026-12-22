@@ -58,7 +58,7 @@ describe('routines on plugin events (e2e)', () => {
   const mailbox = async (person: Person, body: Json, email: string): Promise<string> => {
     const form = { email, password: 'correct-app-password', imap: { host: 'imap.acme.example', port: 993, security: 'tls' }, smtp: { host: 'smtp.acme.example', port: 465, security: 'tls' } };
     const account = (await person.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send({ ...form, ...body }).expect(201)).body as Json;
-    expect(account).toMatchObject({ provider: 'imap', via: 'cloud', name: email });
+    expect(account).toMatchObject({ provider: 'imap', via: 'cloud', handle: email });
     return account.id as string;
   };
   const create = (person: Person, body: Json) => person.agent.post(`/v1/workspaces/${ws}/routines`).send(body);
@@ -120,12 +120,12 @@ describe('routines on plugin events (e2e)', () => {
       const picker = (await alex.agent.get(`/v1/workspaces/${ws}/routines/plugin-accounts`).query({ teamId: sales.id }).expect(200)).body as Json;
       expect(picker).toMatchObject({ folder: { name: 'Sales', path: '/Sales' }, cloud: true });
       const row = (handle: string) => picker.accounts.find((account: Json) => account.handle === handle);
-      expect(row('sales@acme.example')).toMatchObject({ provider: 'imap', providerName: 'Email (IMAP)', group: 'email', owner: 'workspace', usable: true, why: null, line: 'Email (IMAP) · Acme’s · Sales can use it' });
+      expect(row('sales@acme.example')).toMatchObject({ provider: 'imap', providerName: 'Email (IMAP)', group: 'email', owner: 'workspace', usable: true, why: null, name: 'Acme Email', line: 'Email (IMAP) · sales@acme.example · Acme’s · Sales can use it' });
       expect(row('sales@acme.example').events).toEqual([
         { event: 'email.received', label: 'An email arrives', hint: 'In the inbox, from anyone' },
         { event: 'email.reply', label: 'A reply arrives', hint: 'To an email sent from this mailbox' },
       ]);
-      expect(row('alex@acme.example')).toMatchObject({ owner: 'you', usable: true, line: 'Email (IMAP) · yours' });
+      expect(row('alex@acme.example')).toMatchObject({ owner: 'you', usable: true, name: "Alex's Email", line: 'Email (IMAP) · alex@acme.example · yours' });
       expect(row('hello@acme.example')).toMatchObject({ usable: false, why: 'Support only · Sales can’t use it' });
       // Usable ones first; Notion sends no events, so it isn't offered. A task's runs keep to what the whole team could use.
       expect(picker.accounts.map((account: Json) => account.handle)).toEqual(['sales@acme.example', 'alex@acme.example', 'hello@acme.example']);
@@ -357,7 +357,7 @@ describe('routines on plugin events (e2e)', () => {
         ((await person.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).filter((message) => message.author.agent?.id === 'routine');
       const forRiley = await routineMessages(riley);
       expect(forRiley.length).toBeGreaterThan(0);
-      expect(forRiley[0]).toMatchObject({ hidden: true, content: 'Started by an email at sales@acme.example', plugins: ['sales@acme.example'] });
+      expect(forRiley[0]).toMatchObject({ hidden: true, content: 'Started by an email at sales@acme.example', plugins: ['Acme Email'] });
       expect(JSON.stringify(forRiley)).not.toContain('Pricing for 40 seats');
       // Sam is in Sales: he could use sales@ in a chat of his own, so he sees it.
       expect((await routineMessages(sam))[0]).not.toHaveProperty('hidden', true);

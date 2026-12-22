@@ -21,7 +21,8 @@ export interface SkillAuthor {
 }
 
 export interface SkillImportedFrom {
-  kind: "github" | "upload";
+  /** `catalog`: added from Otterflo's verified skills (contracts/skills-catalog.md). */
+  kind: "github" | "upload" | "catalog";
   repo?: string | null;
   path?: string | null;
   ref?: string | null;
@@ -80,7 +81,11 @@ export interface Skill {
   source: SkillSource;
   scan: SkillScan;
   usedTimes: number;
+  /** Uses in the last 7 days (contracts/skills-catalog.md); absent from an older server. */
+  weekUses?: number;
   lastUsedAt: string | null;
+  /** Set when it was added from the verified skills: `verified` while it is unchanged since the copy. */
+  catalog?: SkillCatalogRef | null;
   version: number;
   updatedAt: string;
   updatedBy: SkillAuthor | null;
@@ -191,4 +196,39 @@ export interface SkillNote {
   shareTo?: { scope: Exclude<SkillScope, "personal">; team?: Named | null; project?: Named | null } | null;
   undone: boolean;
   canUndo: boolean;
+}
+
+// Verified skills (contracts/skills-catalog.md) ------------------------------------------------
+
+/** The verified skills' categories, as the catalog writes them. */
+export type SkillCategory = "sales" | "marketing" | "writing" | "research" | "engineering" | "support" | "design" | "finance" | "operations" | "data";
+
+/** A skill's link to the verified skill it was copied from. */
+export interface SkillCatalogRef {
+  id: string;
+  title: string;
+  category: string;
+  version: string;
+  /** Unchanged since the copy: still Otterflo's, "Verified". After an edit it is the workspace's own, "Custom". */
+  verified: boolean;
+}
+
+/** One verified skill on its card (`GET …/skills/catalog`). */
+export interface CatalogSkill {
+  id: string;
+  title: string;
+  category: string;
+  summary: string;
+  /** Plugin provider ids it works with, or `lookups` for the built-in lookups. */
+  worksWith: string[];
+  updatedAt: string;
+  /** A copy of it the caller can open, or null. */
+  added: string | null;
+}
+
+export interface SkillCatalog {
+  version: string;
+  /** Otterflo Cloud's list, or the copy this release ships with. */
+  source: "cloud" | "bundled";
+  skills: CatalogSkill[];
 }

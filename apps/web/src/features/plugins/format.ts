@@ -176,19 +176,31 @@ export function rowSubtitle(plugin: Plugin): string {
     return [plugin.providerName, ruleSummary(plugin.rules), place, detail?.runner ? `through ${detail.runner.name}` : null].filter(Boolean).join(" · ");
   }
   const kind = (plugin.detail as { accountKind?: AccountKind | null } | null)?.accountKind ?? null;
-  const lead = providerLine(plugin.providerName, kind);
+  // Under the account's own name: its provider and the account there.
+  const lead = [providerLine(plugin.providerName, kind), plugin.handle && plugin.handle !== plugin.name ? plugin.handle : null].filter(Boolean).join(" · ");
   if (plugin.owner.kind === "person") return `${lead} · only runs for ${firstName(plugin.owner.name)}`;
   return `${lead} · ${usedByLine(plugin.usedBy)}`;
 }
 
-/** "Runs", "Asks first", "Off": a rule's chip. */
+/** "Runs", "Needs approval", "Asks first", "Off": a rule's chip. */
 export function ruleLabel(rule: Rule): string {
-  return rule === "allowed" ? "Runs" : rule === "ask" ? "Asks first" : "Off";
+  return rule === "allowed" ? "Runs" : rule === "needs_approval" ? "Needs approval" : rule === "ask" ? "Asks first" : "Off";
+}
+
+/** A rule's line under it in a rule menu: what it does in each mode. */
+export function ruleHint(rule: Rule): string {
+  return rule === "allowed"
+    ? "Agents use it without asking"
+    : rule === "needs_approval"
+      ? "Asks before each use, except in Auto mode"
+      : rule === "ask"
+        ? "Asks before each use, even in Auto mode"
+        : "Agents can’t use it";
 }
 
 /** "run", "asks", "off" after a subject: "Reads run · sending asks". */
 function ruleVerb(rule: Rule, plural = false): string {
-  return rule === "allowed" ? (plural ? "run" : "runs") : rule === "ask" ? (plural ? "ask" : "asks") : "off";
+  return rule === "allowed" ? (plural ? "run" : "runs") : rule === "needs_approval" ? (plural ? "need approval" : "needs approval") : rule === "ask" ? (plural ? "ask" : "asks") : "off";
 }
 
 /** W120's right column: "Reads run · sending asks", or "Read-only". */
@@ -206,6 +218,8 @@ export function statusNote(plugin: Pick<Plugin, "kind" | "status">): { text: str
       return { text: "Needs reconnecting", tone: "warning" };
     case "disconnected":
       return { text: "Disconnected", tone: "muted" };
+    case "paused":
+      return { text: "Paused · not allowed here", tone: "muted" };
     case "suspended":
       return { text: "Suspended on GitHub", tone: "warning" };
     case "untested":
@@ -353,9 +367,14 @@ export function editLabel(plugin: PluginApproval): string | null {
   return null;
 }
 
-/** "Email (IMAP) · hello@acme.example": the account a card writes through. */
+/**
+ * "Acme support inbox · hello@acme.example": the account a card writes through, by its own name.
+ * A card made before names came in has no handle: "Email (IMAP) · hello@acme.example".
+ */
 export function cardAccount(plugin: PluginApproval): string {
-  return `${plugin.account.providerName} · ${plugin.account.name}`;
+  const { name, handle, providerName } = plugin.account;
+  if (!handle) return `${providerName} · ${name}`;
+  return handle.toLowerCase() === name.toLowerCase() ? `${providerName} · ${name}` : `${name} · ${handle}`;
 }
 
 // Edits before sending (contracts/plugins.md, "Answers") ----------------------------------------

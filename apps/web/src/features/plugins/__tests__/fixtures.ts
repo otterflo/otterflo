@@ -28,7 +28,8 @@ export const ALEX_MAIL: Plugin = {
   provider: "imap",
   providerName: "Email (IMAP)",
   group: "email",
-  name: "alex@acme.example",
+  name: "Alex's Email",
+  handle: "alex@acme.example",
   owner: { kind: "person", userId: ME.id, name: ME.name },
   usedBy: null,
   rules: { reads: "allowed", changes: { ability: "send", label: "sending", rule: "ask" }, readOnly: false },
@@ -42,7 +43,8 @@ export const HELLO_MAIL: Plugin = {
   provider: "imap",
   providerName: "Email (IMAP)",
   group: "email",
-  name: "hello@acme.example",
+  name: "Acme support inbox",
+  handle: "hello@acme.example",
   owner: { kind: "workspace" },
   usedBy: [
     { teamId: TEAMS.support.id, name: "Support", folder: null },
@@ -74,7 +76,8 @@ export const NOTION: Plugin = {
   provider: "notion",
   providerName: "Notion",
   group: "files_and_data",
-  name: "Acme",
+  name: "Acme Notion",
+  handle: "Acme",
   owner: { kind: "workspace" },
   usedBy: [{ teamId: TEAMS.marketing.id, name: "Marketing", folder: null }],
   rules: { reads: "allowed", changes: { ability: "change", label: "changes", rule: "ask" }, readOnly: false },
@@ -202,7 +205,7 @@ export const ACTIONS: PluginAction[] = [
 const BODY = (name: string) => `Hi ${name}, thanks for trying Acme this week. Want 15 minutes on Thursday?\n\nDana Brooks, Acme`;
 
 export const EMAIL_CARD: PluginApproval = {
-  account: { id: "acc-hello", provider: "imap", providerName: "Email (IMAP)", name: "hello@acme.example", owner: { kind: "workspace" } },
+  account: { id: "acc-hello", provider: "imap", providerName: "Email (IMAP)", name: "Acme support inbox", handle: "hello@acme.example", owner: { kind: "workspace" } },
   api: { sku: "imap.send", title: "Send email" },
   ability: { id: "send", label: "Send email and replies" },
   items: 3,

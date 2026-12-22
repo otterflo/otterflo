@@ -31,8 +31,8 @@ const TRIGGER_WORDS: Record<string, string> = {
   github: "triggers pull request comment check fails",
 };
 
-export function pluginMatches(plugin: Pick<Plugin, "name" | "providerName" | "provider" | "group">, query: string): boolean {
-  return matchesQuery([plugin.name, plugin.providerName, plugin.provider, groupTitle(plugin.group), TRIGGER_WORDS[plugin.provider]], query);
+export function pluginMatches(plugin: Pick<Plugin, "name" | "handle" | "providerName" | "provider" | "group">, query: string): boolean {
+  return matchesQuery([plugin.name, plugin.handle, plugin.providerName, plugin.provider, groupTitle(plugin.group), TRIGGER_WORDS[plugin.provider]], query);
 }
 
 export function entryMatches(entry: Pick<CatalogEntry, "name" | "provider" | "group" | "counts">, query: string): boolean {
@@ -113,8 +113,8 @@ export function askedPlace(asked: Pick<AskedProvider, "latest">, viewerId: strin
 }
 
 /** A plugin's page in the Plugins activity: an account's, GitHub's or a database's. */
-export function pluginTarget(plugin: Pick<Plugin, "kind" | "id" | "name">): Target {
+export function pluginTarget(plugin: Pick<Plugin, "kind" | "id" | "name" | "handle">): Target {
   if (plugin.kind === "github") return at.githubPlugin();
   if (plugin.kind === "database") return at.database({ id: plugin.id, name: plugin.name });
-  return at.pluginAccount({ id: plugin.id, handle: plugin.name });
+  return at.pluginAccount({ id: plugin.id, handle: plugin.handle ?? plugin.name });
 }

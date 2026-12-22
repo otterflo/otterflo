@@ -33,8 +33,11 @@ import { PullRequestsModule } from './pull-requests/pull-requests.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
+import { LookupsModule } from './lookups/lookups.module.js';
 import { McpModule } from './mcp/mcp.module.js';
+import { McpServersModule } from './mcp-servers/mcp-servers.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
+import { PluginPolicyModule } from './plugin-policy/plugin-policy.module.js';
 import { PluginsModule } from './plugins/plugins.module.js';
 import { RetentionModule } from './retention/retention.module.js';
 import { MembersModule } from './members/members.module.js';
@@ -129,6 +132,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     FixesModule,
     ApiKeysModule,
     McpModule,
+    // Built-in lookups: tools from the public web and data sources, their switches and cap (contracts/lookups.md).
+    LookupsModule,
     // Search across files, tasks and chats, and its index (contracts/search.md).
     SearchModule,
     SearchAnswersModule,
@@ -197,6 +202,9 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     CloudModule,
     // Plugins: app accounts through Otterflo Cloud's connect service or Otterflo's own IMAP client, the agent tools (contracts/plugins.md).
     PluginsModule,
+    PluginPolicyModule,
+    // Custom plugins: MCP servers a workspace adds by URL (contracts/plugins.md, "Custom plugins").
+    McpServersModule,
     // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
     OnboardingModule,
     // The daily retention sweep: ended sessions after 90 days, lookups' email and IP after 30 (contracts/product-api.md).

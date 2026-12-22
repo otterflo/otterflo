@@ -8,7 +8,7 @@ import { ToolError } from '../../mcp/lib/paths.js';
 import { checkWebAddress, type LookupGate, redirectProblem, shownHost } from './web-address.js';
 import type { WebBackend } from './web-client.js';
 import type { WebToolset } from './web-tools.js';
-import { FETCH_MAX_CHARS, type FetchedPage, type FetchFormat, readFetchAnswer, readSearchAnswer, refusalWords, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, type SearchResult, WebServiceError } from './web-wire.js';
+import { FETCH_MAX_CHARS, type FetchedPage, type FetchFormat, readFetchAnswer, readSearchAnswer, refusalWords, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, SEARCH_PRICE_PER, type SearchResult, WebServiceError } from './web-wire.js';
 
 /** A call's price, held before it goes out (the budgets' refusal throws), then settled once. */
 export interface WebSpend {
@@ -32,6 +32,7 @@ export interface WebToolsetOptions {
   /** Hosted only: the person the calls are for (the cloud's person allowance). A self-hosted server sends none. */
   userId: string | null;
   hosted: boolean;
+  /** searchCents per 10 results (from the clamped limit, blocks rounded up), fetchCents per page. */
   prices: { searchCents: number; fetchCents: number };
   spend: WebSpend;
   resolve: Resolve;
@@ -103,7 +104,8 @@ export function createWebToolset(options: WebToolsetOptions): WebToolset {
         const query = input.query.trim();
         if (!query) throw new ToolError('Say what to search for.', 'invalid');
         const limit = Math.min(Math.max(Math.trunc(input.limit ?? SEARCH_LIMIT_DEFAULT), 1), SEARCH_LIMIT_MAX);
-        return charged('web_search', options.prices.searchCents, async () => {
+        // Priced per 10 results: a search for up to 10 is one block, 11 to 20 two.
+        return charged('web_search', options.prices.searchCents * Math.ceil(limit / SEARCH_PRICE_PER), async () => {
           try {
             const answer = await options.backend.search({ query, limit, ...person }, context);
             return { query, results: readSearchAnswer(answer, limit) };

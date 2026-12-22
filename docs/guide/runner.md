@@ -79,7 +79,7 @@ Use a login that can only read. **Setup script**, beside the entry, copies SQL t
 - **Masking per audience.** Each person, and each agent working for them, sees only the columns their audience may. The runner refuses hidden columns and masks masked ones before anything leaves it.
 - **Checked releases.** The script and `otterflo-runner update` install a release only after its SHA-256 and its signature from Otterflo's release key check out.
 - **Its own system user.** The service runs as `otterflo-runner`, with systemd's protections. That user is in the `docker` group, which is root on that machine.
-- **Removing it stops it.** Settings › Runners › the runner › **Remove…**: its token stops working at once, its runs end, and its databases are unreachable until you give them another runner.
+- **Removing it stops it.** Settings › Runners (or **Runners** in the Plugins side panel) › the runner › **Remove…**: its token stops working at once, its runs end, and its databases are unreachable until you give them another runner.
 
 ## Other ways to run it
 

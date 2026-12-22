@@ -96,6 +96,11 @@ export function pluginAccountUrl(webUrl: string, slug: string, account: { id: st
   return workspaceUrl(webUrl, slug, `/plugins/accounts/${encodeURIComponent(slugWithId(account.handle, account.id))}`);
 }
 
+/** `WEB_URL/w/{slug}/plugins/custom/{name}-{id}`: a custom plugin's page (an MCP server added by its address). */
+export function customPluginUrl(webUrl: string, slug: string, server: { id: string; name: string }): string {
+  return workspaceUrl(webUrl, slug, `/plugins/custom/${encodeURIComponent(slugWithId(server.name, server.id))}`);
+}
+
 /** `WEB_URL/invite/{invitationId}`: no workspace, since the invitee isn't in it yet. */
 export function inviteUrl(webUrl: string, invitationId: string): string {
   return `${base(webUrl)}/invite/${encodeURIComponent(invitationId)}`;

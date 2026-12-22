@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
@@ -20,10 +20,12 @@ import {
   ViewOffSlashIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
-import { accountQuery, pluginsApi, useRefreshAfterConnect, useUpdateAccount } from "./api";
+import { AccountNameField, chosenName, nameError } from "./account-name";
+import { accountQuery, defaultNameQuery, pluginsApi, useRefreshAfterConnect, useUpdateAccount } from "./api";
 import { isKeyProvider, keyCopy, keyError, keyProblem } from "./api-key";
 import { adminLinkLabel, connectEnding, type EndingBadge } from "./endings";
 import { providerLine, usedByLine } from "./format";
@@ -33,6 +35,7 @@ import { ProviderTile } from "./provider-tile";
 import { AbilitiesHeading, AbilityRows } from "./rules";
 import { TeamChip, toggleEntry, UsedByField, UsedByMenu, useUsedByChoices } from "./used-by";
 import type { Account, CatalogEntry, ConnectFlow, OwnerChoice, UsedByEntry } from "./types";
+import { type ConnectRequest, WhoSignsIn, type WhoSignsInChoice } from "./discover/connect-dialog";
 
 /*
  * Connecting an account (W121a to W121c): whose account it is and who can use it, the hand-off
@@ -52,6 +55,8 @@ export type ConnectStart =
       usedBy?: UsedByEntry[];
       /** The only choice there is: "me" for a teamspace's each-person plugin, where nobody connects one for the team. */
       only?: OwnerChoice;
+      /** The request it answers (Discover's Approve): its folder starts on (P14). */
+      request?: ConnectRequest;
     }
   | { kind: "reconnect"; account: Account; tab: Window | null };
 
@@ -101,9 +106,15 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   const provider = start.kind === "connect" ? { provider: start.entry.provider, name: start.entry.name, group: start.entry.group } : { provider: start.account.provider, name: start.account.providerName, group: start.account.group };
   const [phase, setPhase] = useState<Phase>({ step: "choose" });
   const refresh = useRefreshAfterConnect(workspace.id);
+  const queryClient = useQueryClient();
+  const teams = useQuery(teamsQuery(workspace.id));
   const tab = useRef<Window | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // The API's words about the new account's name, under the Name field.
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // P14's Change: open the account's rules once it connects.
+  const rulesNext = useRef(false);
 
   // A Reconnect goes straight to the provider, in the tab its click opened.
   const reconnecting = useRef(false);
@@ -117,6 +128,7 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   async function begin(create: () => Promise<ConnectFlow>) {
     setBusy(true);
     setProblem(null);
+    setNameProblem(null);
     try {
       const flow = await create();
       if (flow.url) sendTabTo(tab.current, flow.url);
@@ -124,7 +136,9 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
     } catch (error) {
       tab.current?.close();
       tab.current = null;
-      setProblem(error instanceof Error ? error.message : "Couldn't start. Try again.");
+      const named = nameError(error);
+      if (named) setNameProblem(named);
+      else setProblem(error instanceof Error ? error.message : "Couldn't start. Try again.");
       if (start.kind === "reconnect") setPhase({ step: "ended", flow: endedFlow(provider.provider, error) });
     } finally {
       setBusy(false);
@@ -132,6 +146,13 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   }
 
   function finished(flow: ConnectFlow) {
+    if (flow.status === "connected" && flow.account && rulesNext.current) {
+      refresh(flow.account.id);
+      onConnected?.(flow.account.id, flow.refreshed);
+      onClose();
+      void navigate(at.pluginAccount({ id: flow.account.id }));
+      return;
+    }
     if (flow.status === "connected" && flow.account) {
       refresh(flow.account.id);
       onConnected?.(flow.account.id, flow.refreshed);
@@ -193,27 +214,107 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
     );
   }
   /** A pasted key: connects at once, or says what's wrong with the key. */
-  async function connectKey(entry: CatalogEntry, owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string): Promise<{ field: "apiKey" | null; message: string } | null> {
+  async function connectKey(entry: CatalogEntry, owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string, name?: string): Promise<{ field: "apiKey" | null; message: string } | null> {
     setBusy(true);
     setProblem(null);
+    setNameProblem(null);
     try {
       const account = await pluginsApi.apiKey(workspace.id, {
         provider: entry.provider,
         owner,
         ...(owner === "workspace" ? { usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })) } : {}),
         apiKey: apiKey.trim(),
+        ...(name !== undefined ? { name } : {}),
       });
       refresh(account.id);
       onConnected?.(account.id, false);
       setPhase({ step: "connected", accountId: account.id, refreshed: false });
       return null;
     } catch (error) {
+      const named = nameError(error);
+      if (named) {
+        setNameProblem(named);
+        return { field: null, message: named };
+      }
       const refused = keyError(error);
       if (!refused.field) setProblem(refused.message);
       return refused;
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * P14's choice: one shared account for the folders switched on, or each person's own, set on each
+   * folder, then the caller's own when they are in one of them.
+   */
+  async function continueWith(entry: CatalogEntry, choice: WhoSignsInChoice) {
+    rulesNext.current = choice.rulesNext;
+    const nameOf = (teamId: string) => teams.data?.find((team) => team.id === teamId)?.name ?? "";
+    const usedBy: UsedByEntry[] = choice.teamIds.map((teamId) => ({ teamId, name: nameOf(teamId), folder: null }));
+    if (choice.mode === "shared") {
+      if (choice.apiKey !== null) {
+        await connectKey(entry, "workspace", usedBy, choice.apiKey, choice.name);
+        return;
+      }
+      tab.current = openBlankTab();
+      void begin(() =>
+        pluginsApi.connect(workspace.id, {
+          provider: entry.provider,
+          owner: "workspace",
+          usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })),
+          ...(choice.name !== undefined ? { name: choice.name } : {}),
+        }),
+      );
+      return;
+    }
+    const ownNext = choice.teamIds.some((teamId) => {
+      const team = teams.data?.find((candidate) => candidate.id === teamId);
+      return !!team && (team.isMember || team.isGeneral);
+    });
+    // Open the tab on the click: browsers block one opened after the requests return.
+    if (ownNext && choice.apiKey === null) tab.current = openBlankTab();
+    setBusy(true);
+    setProblem(null);
+    try {
+      for (const teamId of choice.teamIds) await pluginsApi.setTeamPlugin(workspace.id, teamId, entry.provider, "each_person");
+    } catch (error) {
+      tab.current?.close();
+      tab.current = null;
+      setProblem(error instanceof Error ? error.message : "Couldn't turn it on. Try again.");
+      setBusy(false);
+      return;
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["workspaces", workspace.id, "plugins"] });
+    }
+    setBusy(false);
+    if (!ownNext) {
+      toast.success(`${entry.name} is on for ${usedBy.map((entry) => entry.name).filter(Boolean).join(", ") || "those folders"}`, { description: "Each person signs in from their Plugins home." });
+      onClose();
+      return;
+    }
+    if (choice.apiKey !== null) {
+      await connectKey(entry, "me", [], choice.apiKey, choice.name);
+      return;
+    }
+    void begin(() => pluginsApi.connect(workspace.id, { provider: entry.provider, owner: "me", ...(choice.name !== undefined ? { name: choice.name } : {}) }));
+  }
+
+  const wholeFolders = (start.usedBy ?? []).every((entry) => !entry.folder);
+  if (workspace.role !== "member" && !start.only && start.owner !== "me" && start.entry.kind === "account" && wholeFolders) {
+    return (
+      <WhoSignsIn
+        entry={start.entry}
+        request={start.request ?? null}
+        presetTeams={(start.usedBy ?? []).map((entry) => entry.teamId)}
+        keyed={isKeyProvider(start.entry)}
+        busy={busy}
+        problem={problem}
+        nameProblem={nameProblem}
+        onNameChange={() => setNameProblem(null)}
+        onContinue={(choice) => void continueWith(start.entry, choice)}
+      />
+    );
   }
 
   return (
@@ -224,8 +325,10 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
       me={me.user}
       busy={busy}
       problem={problem}
-      onConnectKey={(owner, usedBy, apiKey) => connectKey(start.entry, owner, usedBy, apiKey)}
-      onContinue={(owner, usedBy) => {
+      nameProblem={nameProblem}
+      onNameChange={() => setNameProblem(null)}
+      onConnectKey={(owner, usedBy, apiKey, name) => connectKey(start.entry, owner, usedBy, apiKey, name)}
+      onContinue={(owner, usedBy, name) => {
         // Open the tab on the click: browsers block one opened after the request returns.
         tab.current = openBlankTab();
         void begin(() =>
@@ -233,6 +336,7 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
             provider: start.entry.provider,
             owner,
             ...(owner === "workspace" ? { usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })) } : {}),
+            ...(name !== undefined ? { name } : {}),
           }),
         );
       }}
@@ -263,6 +367,8 @@ function Choose({
   me,
   busy,
   problem,
+  nameProblem,
+  onNameChange,
   onContinue,
   onConnectKey,
 }: {
@@ -272,9 +378,13 @@ function Choose({
   me: { id: string; name: string };
   busy: boolean;
   problem: string | null;
-  onContinue: (owner: OwnerChoice, usedBy: UsedByEntry[]) => void;
+  /** The API's words about the name, under its field. */
+  nameProblem: string | null;
+  onNameChange: () => void;
+  /** `name`: the one the person gave it; undefined for the default. */
+  onContinue: (owner: OwnerChoice, usedBy: UsedByEntry[], name: string | undefined) => void;
   /** A pasted key: the refusal's words (under the key when it's about the key), or null once connected. */
-  onConnectKey: (owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string) => Promise<{ field: "apiKey" | null; message: string } | null>;
+  onConnectKey: (owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string, name: string | undefined) => Promise<{ field: "apiKey" | null; message: string } | null>;
 }) {
   const admin = workspace.role !== "member";
   const only = preset?.only;
@@ -284,6 +394,8 @@ function Choose({
   const keyed = isKeyProvider(entry);
   const [apiKey, setApiKey] = useState("");
   const [keyMessage, setKeyMessage] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(null);
+  const suggested = useQuery(defaultNameQuery(workspace.id, entry.provider, owner));
   const copy = ownerCopy(entry);
   const usedById = useId();
   const submit = () => {
@@ -295,10 +407,10 @@ function Choose({
       const wrong = keyProblem(apiKey);
       setKeyMessage(wrong);
       if (wrong) return;
-      void onConnectKey(owner, usedBy, apiKey).then((refused) => refused?.field && setKeyMessage(refused.message));
+      void onConnectKey(owner, usedBy, apiKey, chosenName(name, suggested.data?.name)).then((refused) => refused?.field && setKeyMessage(refused.message));
       return;
     }
-    onContinue(owner, usedBy);
+    onContinue(owner, usedBy, chosenName(name, suggested.data?.name));
   };
   return (
     <DialogContent className="gap-0 p-0 sm:max-w-[600px]">
@@ -318,7 +430,11 @@ function Choose({
       <div role="radiogroup" aria-label="Whose account" className="flex gap-3 px-5 pt-4">
         <OwnerCard
           checked={owner === "me"}
-          onCheck={() => setOwner("me")}
+          onCheck={() => {
+            // A name typed for the other owner's account doesn't carry over.
+            if (owner !== "me") setName(null);
+            setOwner("me");
+          }}
           mark={
             <span className="flex size-9 items-center justify-center rounded-full bg-tint">
               <HugeiconsIcon icon={UserIcon} strokeWidth={1.6} aria-hidden className="size-5 text-tint-foreground" />
@@ -344,7 +460,10 @@ function Choose({
           <OwnerCard
             checked={owner === "workspace"}
             disabled={!admin}
-            onCheck={() => setOwner("workspace")}
+            onCheck={() => {
+              if (owner !== "workspace") setName(null);
+              setOwner("workspace");
+            }}
             mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={32} className="size-9 rounded-lg" />}
             title={`${workspace.name}’s`}
             line={copy.shared}
@@ -380,6 +499,18 @@ function Choose({
           {missing && usedBy.length === 0 ? <FieldError>Pick at least one team folder or subfolder.</FieldError> : null}
         </div>
       ) : null}
+      <AccountNameField
+        className="px-5 pt-5"
+        workspaceId={workspace.id}
+        provider={entry.provider}
+        owner={owner}
+        value={name}
+        error={nameProblem}
+        onChange={(next) => {
+          setName(next);
+          onNameChange();
+        }}
+      />
       {keyed ? (
         <KeyFields
           entry={entry}
@@ -868,9 +999,9 @@ export function ConnectedView({
       <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
         <ConnectedTile provider={account.provider} name={account.providerName} group={account.group} />
         <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">{account.handle} is connected</DialogTitle>
+          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">{account.name} is connected</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            {providerLine(account.providerName, account.accountKind)} · {own ? "only runs for you" : usedByLine(account.usedBy)}
+            {providerLine(account.providerName, account.accountKind)} · {account.handle} · {own ? "only runs for you" : usedByLine(account.usedBy)}
           </DialogDescription>
         </div>
       </div>

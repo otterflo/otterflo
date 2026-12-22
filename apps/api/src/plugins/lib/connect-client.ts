@@ -186,6 +186,11 @@ export interface ConnectClient {
   accounts(ws: string, accountIds: readonly string[]): Promise<ConnectAccount[]>;
   /** Revokes at the provider where it can; nothing there is fine. */
   disconnect(ws: string, accountId: string): Promise<void>;
+  /**
+   * Moves an account to another owner tag (contracts/plugins.md, "Sharing an account"): only the
+   * tag changes, its grant and id stay. 409 `account_revoked` or `bound_in_workspace`; 404 for none.
+   */
+  changeOwner(ws: string, accountId: string, owner: string): Promise<ConnectAccount>;
   connectWithKey(ws: string, input: { accountId: string; provider: string; owner: string; apiKey: string }): Promise<ConnectAccount>;
   connectMailbox(ws: string, input: { accountId: string; owner: string; login: MailLogin; dryRun: boolean }): Promise<ConnectMailboxResult>;
   /** Media for a call's input: `{ uploadId }`, kept 24 hours, at most 95 MiB. */

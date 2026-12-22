@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { ToolRules } from "@/features/settings/api";
+import type { ToolRules, ToolRuleValue } from "@/features/settings/api";
 import {
   accountGroups,
-  accountRulesPatch,
+  accountPatch,
   DATABASE_READ_TOOLS,
   GITHUB_CHANGE_TOOLS,
+  type GroupItem,
   groupOf,
   groupRule,
   groupRuleChanges,
   groupTakes,
+  sectionChanges,
+  sectionRule,
   toolItems,
-  type GroupItem,
 } from "../abilities";
 import type { Rule } from "../types";
 import { HELLO_ACCOUNT } from "./fixtures";
 
-const ALL: Rule[] = ["allowed", "ask", "off"];
+const ALL: ToolRuleValue[] = ["allowed", "ask", "off"];
 const item = (id: string, rule: Rule, takes: Rule[] = ALL, defaultRule: Rule = "ask"): GroupItem => ({ id, label: id, rule, default: defaultRule, takes, covers: [] });
 
 describe("a plugin's abilities in groups (contracts/plugins.md, \"A plugin's page\")", () => {
@@ -64,7 +66,19 @@ describe("a plugin's abilities in groups (contracts/plugins.md, \"A plugin's pag
   });
 
   it("sends a rule back at its ability's default as null, as PATCH { rules } takes it", () => {
-    expect(accountRulesPatch([{ id: "send", rule: "allowed" }, { id: "organize", rule: "ask" }, { id: "nope", rule: "off" }], HELLO_ACCOUNT)).toEqual({ send: "allowed", organize: null });
+    expect(accountPatch([{ id: "send", rule: "allowed" }, { id: "organize", rule: "ask" }, { id: "nope", rule: "off" }], HELLO_ACCOUNT)).toEqual({ rules: { send: "allowed", organize: null } });
+  });
+
+  it("sends a tool's rule as it is, and an ability's change puts its tools with rules of their own back to it", () => {
+    const account = {
+      abilities: HELLO_ACCOUNT.abilities,
+      apis: [
+        { api: "imap.send", title: "Send an email", ability: "send", writes: "always" as const, rule: "off" as const, own: true },
+        { api: "imap.reply", title: "Reply", ability: "send", writes: "always" as const, rule: "ask" as const, own: false },
+      ],
+    };
+    expect(accountPatch([{ id: "send", rule: "needs_approval", api: "imap.reply" }], account)).toEqual({ apiRules: { "imap.reply": "needs_approval" } });
+    expect(accountPatch([{ id: "send", rule: "allowed" }], account)).toEqual({ rules: { send: "allowed" }, apiRules: { "imap.send": null } });
   });
 
   it("reads GitHub's and a database's groups from the workspace's tool rules", () => {
@@ -93,5 +107,35 @@ describe("a plugin's abilities in groups (contracts/plugins.md, \"A plugin's pag
     expect(reads.rule).toBe("allowed");
     expect(reads.exceptions.map((one) => one.id)).toEqual(["query_source"]);
     expect(toolItems(GITHUB_CHANGE_TOOLS, undefined)).toEqual([]);
+  });
+});
+
+describe("a section's toggle sets it all at once", () => {
+  const four = ["allowed", "needs_approval", "ask", "off"] as const;
+  const items = [
+    { id: "send", rule: "ask" as const, takes: [...four] },
+    { id: "delete", rule: "off" as const, takes: [...four] },
+    { id: "spend", rule: "ask" as const, takes: ["ask", "off"] as Array<(typeof four)[number]> },
+  ];
+
+  it("shows a rule only when every item has it", () => {
+    expect(sectionRule(items)).toBeNull();
+    expect(sectionRule(items.filter((item) => item.rule === "ask"))).toBe("ask");
+  });
+
+  it("counts an item whose tools have rules of their own as not there yet", () => {
+    const own = [{ id: "send", rule: "ask" as const, takes: [...four], apis: [{ api: "imap.send", title: "Send", rule: "off" as const, own: true }] }];
+    expect(sectionChanges(own, "ask")).toEqual([{ id: "send", rule: "ask" }]);
+  });
+
+  it("gives every item that takes it the rule, exceptions included; spend keeps its own", () => {
+    expect(sectionChanges(items, "needs_approval")).toEqual([
+      { id: "send", rule: "needs_approval" },
+      { id: "delete", rule: "needs_approval" },
+    ]);
+    expect(sectionChanges(items, "off")).toEqual([
+      { id: "send", rule: "off" },
+      { id: "spend", rule: "off" },
+    ]);
   });
 });

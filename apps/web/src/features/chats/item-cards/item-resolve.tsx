@@ -254,7 +254,7 @@ export function DatabaseItem({ sourceId, shape, fallback, label }: ShapeProps & 
   return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={onOpen} label={label} />;
 }
 
-/** An app account in Plugins: its handle; its provider. */
+/** An app account in Plugins: its own name; its provider. */
 export function AccountItem({ accountId, shape, fallback, label }: ShapeProps & { accountId: string }) {
   const opening = useOpening();
   const account = useQuery({ ...accountQuery(accountId), ...ONCE });
@@ -268,7 +268,7 @@ export function AccountItem({ accountId, shape, fallback, label }: ShapeProps & 
       href={href}
       icon={icon}
       ownTile
-      facts={pluginFacts(account.data.handle || account.data.name, account.data.providerName)}
+      facts={pluginFacts(account.data.name || account.data.handle, account.data.providerName)}
       onOpen={onOpen}
       label={label}
     />

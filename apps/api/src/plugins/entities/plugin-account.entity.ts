@@ -27,6 +27,9 @@ export interface AccountMail {
 @Check(among('via', ACCOUNT_VIAS))
 @Check(`("owner_kind" = 'workspace' AND "owner_user_id" IS NULL) OR ("owner_kind" = 'person' AND "owner_user_id" IS NOT NULL)`)
 @Check(among('status', ACCOUNT_STATUSES))
+@Check(`char_length("name") BETWEEN 1 AND 60`)
+/** Names are unique per workspace and provider in any case: `(workspace_id, provider, lower(name))`. */
+@Index('uq_plugin_accounts_name', { synchronize: false })
 export class PluginAccount {
   @PrimaryColumn({ type: 'uuid' })
   id: string;
@@ -54,6 +57,13 @@ export class PluginAccount {
   @JoinColumn({ name: 'owner_user_id' })
   ownerUser?: Relation<User>;
 
+  /**
+   * Its own name, what people call it and agents pick it by: "Sam's LinkedIn", "Acme support inbox"
+   * (contracts/plugins.md, "Account names"). One line, 1 to 60 characters.
+   */
+  @Column({ type: 'text' })
+  name: string;
+
   /** The account at the provider: `hello@acme.example`, `@acme`, `Acme`. */
   @Column({ type: 'text' })
   handle: string;
@@ -70,6 +80,10 @@ export class PluginAccount {
   /** Only the rules someone set, by ability: `{ send: "allowed" }`. */
   @Column({ type: 'jsonb', default: () => "'{}'" })
   rules: Record<string, string>;
+
+  /** Only the rules someone set for one tool, by the API's id, over its ability's: `{ "hubspot.contacts.update": "ask" }`. */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  apiRules: Record<string, string>;
 
   @Column({ type: 'jsonb', nullable: true })
   mail: AccountMail | null;

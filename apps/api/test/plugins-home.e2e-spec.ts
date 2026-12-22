@@ -121,8 +121,8 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
 
     const account = (await sam.agent.get(`/v1/plugins/accounts/${samNotion}`).expect(200)).body as Json;
     expect(account.apis).toHaveLength(8);
-    expect(account.apis).toContainEqual({ api: 'notion.search', title: 'Search Notion', ability: 'read', writes: 'never' });
-    expect(account.apis).toContainEqual({ api: 'notion.pages.create', title: 'Create a page', ability: 'change', writes: 'always' });
+    expect(account.apis).toContainEqual({ api: 'notion.search', title: 'Search Notion', ability: 'read', writes: 'never', rule: 'allowed', own: false, policy: null });
+    expect(account.apis).toContainEqual({ api: 'notion.pages.create', title: 'Create a page', ability: 'change', writes: 'always', rule: 'ask', own: false, policy: null });
     // Notion sends no events Otterflo can start a routine on.
     expect(account.triggers).toEqual([]);
     // The list's rows stay as they were.

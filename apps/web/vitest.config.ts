@@ -10,6 +10,8 @@ const pcbSrc = fileURLToPath(new URL("../../packages/pcb/src", import.meta.url))
 // @otterflo/cad and its subpaths (runtime, starter, samples, wasm-url) from source too, like @otterflo/design.
 const cadSrc = fileURLToPath(new URL("../../packages/cad/src", import.meta.url));
 const stepNames = fileURLToPath(new URL("../../packages/agent-registry/step-names.js", import.meta.url));
+// The built-in lookups' catalog (packages/lookups), plain JavaScript too: the step names read their titles from it.
+const lookups = fileURLToPath(new URL("../../packages/lookups/index.js", import.meta.url));
 const netPolicy = fileURLToPath(new URL("../../packages/net-policy/index.js", import.meta.url));
 const require = createRequire(import.meta.url);
 // Hugeicons' ESM entry re-exports each of its ~6,000 icons from a file of its own, so every test
@@ -32,6 +34,7 @@ export default defineConfig({
       { find: /^@otterflo\/cad$/, replacement: `${cadSrc}/index.ts` },
       { find: /^@otterflo\/cad\/([\w-]+)$/, replacement: `${cadSrc}/$1.ts` },
       { find: /^@otterflo\/agent-registry\/step-names$/, replacement: stepNames },
+      { find: /^@otterflo\/lookups$/, replacement: lookups },
       { find: /^@otterflo\/net-policy$/, replacement: netPolicy },
       { find: /^@hugeicons\/core-free-icons$/, replacement: hugeicons },
     ],

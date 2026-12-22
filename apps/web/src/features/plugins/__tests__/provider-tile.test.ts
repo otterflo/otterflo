@@ -2,7 +2,7 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { GROUPS } from "../format";
-import { GLYPHS } from "../provider-glyphs";
+import { APP_GLYPHS, GLYPHS } from "../provider-glyphs";
 import { hasMark, ProviderTile } from "../provider-tile";
 
 function render(provider: string, options: Omit<ComponentProps<typeof ProviderTile>, "provider"> = {}) {
@@ -43,5 +43,17 @@ describe("Plugin marks", () => {
       expect(render("sample-app", { group: id })).toContain(`data-kind="${id}"`);
     }
     expect(render("sample-app")).toContain('data-kind="plugin"');
+  });
+
+  it("draws Discover's apps on their brand color, and a neutral letter where no license-safe mark exists", () => {
+    const hubspot = render("hubspot", { size: 28 });
+    expect(hasMark("hubspot")).toBe(true);
+    expect(hubspot).toContain(APP_GLYPHS.hubspot!.path);
+    expect(hubspot).toContain('fill="#FF7A59"');
+    expect(render("intercom")).toContain('fill="#0E0F12"');
+    const salesforce = render("salesforce", { size: 28 });
+    expect(hasMark("salesforce")).toBe(true);
+    expect(salesforce).toContain('data-glyph="letter"');
+    expect(salesforce).toContain(">S<");
   });
 });

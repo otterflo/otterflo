@@ -3,6 +3,7 @@
 // - The Otterflo MCP tools (files, tasks), enforced by the API's MCP server for run tokens.
 // - The sandbox's own tools, used by coding agents inside their sandbox and enforced by the
 //   runner (apps/runner/src/rules.rs, "Rule keys").
+import { LOOKUPS, lookupCategoryById } from '@otterflo/lookups';
 import type { ToolRuleValue } from '../entities/tool-rule.entity.js';
 
 /**
@@ -34,6 +35,8 @@ export const TOOL_GROUPS = [
   { id: 'secrets', title: 'Use secrets' },
   // The web tools on the MCP server (contracts/web-tools.md), and the sandbox's own internet access.
   { id: 'web', title: 'Search and read the web' },
+  // The built-in lookups (contracts/lookups.md, "Rules"): each lookup a tool of its own, read-only.
+  { id: 'lookups', title: 'Use built-in lookups' },
   { id: 'post', title: 'Post to people' },
   // Runs that start runs (contracts/agent-swarms.md, "The MCP tools"): screens say "subagents", never "helpers".
   { id: 'helpers', title: 'Start and manage subagents' },
@@ -57,6 +60,8 @@ export interface ToolInfo {
   follows?: string;
   /** Its group on the settings page (TOOL_GROUPS). */
   group: ToolGroupId;
+  /** A built-in lookup's category title, for the settings page's subheads ("Search & SEO"). */
+  category?: string;
 }
 
 /**
@@ -326,6 +331,21 @@ export const WEB_TOOLS: readonly ToolInfo[] = [
 ];
 
 /**
+ * The built-in lookups (src/lookups/lib/lookup-tools.ts, contracts/lookups.md, "Rules"), from the
+ * catalog (@otterflo/lookups): every lookup but web_search and web_fetch, which stay in the web
+ * group. Each only reads, so with no rule it runs; rules take Allowed, Ask or Off. A stored
+ * `webfetch` rule of Off doesn't touch them: they don't open the sandbox.
+ */
+export const LOOKUP_TOOLS: readonly ToolInfo[] = LOOKUPS.filter((entry) => !entry.webTool).map((entry) => ({
+  tool: entry.id,
+  title: entry.title,
+  source: 'otterflo' as const,
+  readOnly: true,
+  group: 'lookups' as const,
+  category: lookupCategoryById(entry.category)?.title ?? entry.category,
+}));
+
+/**
  * Tools whose rule has another key: `ask_to_merge` follows `merge_pull_request`, and list_skills
  * and use_skill follow `skill`, "Use skills" (contracts/skills.md, "The `skill` rule").
  */
@@ -357,6 +377,7 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...HELPER_TOOLS,
   ...DECISION_TOOLS,
   ...WEB_TOOLS,
+  ...LOOKUP_TOOLS,
 ];
 
 /**

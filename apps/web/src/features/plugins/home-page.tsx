@@ -55,6 +55,7 @@ import { PluginBody, WeekBars } from "./plugin-page";
 import { ProviderTile } from "./provider-tile";
 import type { AbilityCounts, AskedProvider, CatalogEntry, Plugin, PluginLately } from "./types";
 import { WindowDragRow } from "@/shell/window-chrome";
+import { discoverAt } from "./discover/routes";
 
 const catalogGrid = "grid min-w-0 grid-cols-1 gap-x-14 @3xl:grid-cols-2";
 const sectionTitle = "text-md font-semibold tracking-[-0.015em] text-foreground";
@@ -154,6 +155,9 @@ export function PluginsHomePage() {
             <span className="text-xs text-muted-foreground tabular-nums">{shown.length}</span>
             <span className="flex-1" />
             <CountsLegend />
+            <Link {...discoverAt.discover()} search={{}} className="text-xs font-medium text-primary outline-none hover:text-primary-hover focus-visible:underline">
+              See all in Plugins ›
+            </Link>
           </div>
           {serverNotLinked(catalog.data) ? <LinkLine canLink={!!catalog.data?.cloud.canLink} /> : null}
           {catalog.isPending ? (

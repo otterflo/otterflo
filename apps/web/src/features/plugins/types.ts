@@ -6,8 +6,12 @@ export type PluginKind = "account" | "github" | "database";
 /** W120's sections, in the order the page shows them ("Groups"). */
 export type PluginGroup = "email" | "dev_and_chat" | "social" | "ads" | "analytics" | "commerce" | "files_and_data" | "more";
 
-/** What agents may do with an ability: "Runs", "Asks first", "Off". */
-export type Rule = "allowed" | "ask" | "off";
+/**
+ * What agents may do with an ability: "Runs", "Needs approval" (runs in Auto, asks in the other
+ * modes), "Asks first" (in every mode, Auto too), "Off" (contracts/plugins.md, "Rules"). GitHub's
+ * and databases' tool rules never take Needs approval.
+ */
+export type Rule = "allowed" | "needs_approval" | "ask" | "off";
 
 export type PluginOwner = { kind: "workspace" } | { kind: "person"; userId: string; name: string };
 
@@ -32,7 +36,8 @@ export interface PluginRuleSummary {
   readOnly: boolean;
 }
 
-export type AccountStatus = "connected" | "needs_reconnect" | "disconnected";
+/** `paused`: the workspace doesn't allow its app right now (contracts/plugins.md, "Workspace policy"); it comes back once allowed. */
+export type AccountStatus = "connected" | "needs_reconnect" | "disconnected" | "paused";
 export type GithubPluginStatus = "connected" | "suspended";
 export type DatabasePluginStatus = "ready" | "warning" | "untested" | "refused" | "unreachable";
 export type PluginStatus = AccountStatus | GithubPluginStatus | DatabasePluginStatus;
@@ -60,8 +65,10 @@ export interface Plugin {
   provider: string;
   providerName: string;
   group: PluginGroup;
-  /** An account's handle (`hello@acme.example`), the GitHub account (`github.com/acme`), the database's name. */
+  /** An account's own name ("Sam's LinkedIn", "Acme support inbox"), the GitHub account (`github.com/acme`), the database's name. */
   name: string;
+  /** An account's handle at the provider (`hello@acme.example`, `@acme`): its second line. Accounts only. */
+  handle?: string;
   owner: PluginOwner;
   /** Null for a person's own account and for GitHub. */
   usedBy: UsedByEntry[] | null;
@@ -100,7 +107,33 @@ export interface CatalogEntry {
   connected: number;
   /** How many of its APIs read and change, and its triggers (the home's cards); null when the connect service can't be asked. */
   counts?: AbilityCounts | null;
+  /** Discover's category (contracts/lookups.md, "The catalog's additions"). */
+  category?: MarketplaceCategory;
+  /** Reads and changes together; null without counts. */
+  toolCount?: number | null;
+  /** Built-in lookups its account can answer instead. */
+  canAnswer?: string[];
+  /** Open requests the caller can see. */
+  requested?: { open: number; teams: Array<{ teamId: string; name: string }>; mine: boolean; by?: Array<{ userId: string; name: string }> };
+  /** Whether the workspace's teams can use it ("Workspace policy"): not allowed, nobody connects it, members can ask. */
+  allowed?: boolean;
 }
+
+/** Discover's categories (contracts/lookups.md, "Marketplace categories"). */
+export type MarketplaceCategory =
+  | "communication"
+  | "sales_crm"
+  | "marketing"
+  | "projects_tasks"
+  | "files_documents"
+  | "customer_support"
+  | "payments"
+  | "finance_accounting"
+  | "developer_tools"
+  | "data_analytics"
+  | "design"
+  | "hr_recruiting"
+  | "other";
 
 export interface AbilityCounts {
   reads: number;
@@ -113,6 +146,110 @@ export interface PluginCatalog {
   /** The server's Otterflo Cloud link: `canLink` when the caller is a server admin (the not-linked line's Link this server). */
   cloud: { mode: "hosted" | "self_hosted" | "off"; ready: boolean; canLink: boolean };
   entries: CatalogEntry[];
+  /** Discover's categories with how many entries each; `lookups` counts the built-in lookups. */
+  categories?: Array<{ id: MarketplaceCategory | "lookups"; title: string; count: number }>;
+  /** At most six providers: connected or requested, by plugin calls in the last 30 days. */
+  popular?: string[];
+}
+
+// Discover (contracts/lookups.md, "5. Discover") ---------------------------------------------------
+
+export type ConnectMode = "shared" | "each_person";
+
+/** An API on an app's page, with the rule it has by default. */
+export interface AppApi {
+  api: string;
+  title: string;
+  rule: Rule;
+  /** The rules its ability takes (`spend` never runs on its own): what the workspace policy offers. */
+  takes?: Rule[];
+}
+
+export interface AppApiGroup {
+  total: number;
+  rule: Rule;
+  items: AppApi[];
+}
+
+/** `GET …/plugins/catalog/:provider` (P13). */
+export interface AppPage {
+  entry: CatalogEntry;
+  summary: string;
+  madeBy: string | null;
+  connect: { modes: ConnectMode[]; signIn: "provider" | "key" | "form" | "install" };
+  apis: { reads: AppApiGroup; changes: AppApiGroup };
+  canAnswer: Array<{ lookup: string; title: string; category: string }>;
+  requests: PluginRequest[];
+  connectedSummary: ConnectedRow | null;
+  /** The workspace's policy for the app (P18), for owners and admins; null for members. */
+  policy?: AppPolicy | null;
+}
+
+// Workspace policy (contracts/plugins.md, "Workspace policy") ---------------------------------------
+
+/** `any`: every app unless turned off. `approved`: only the apps an owner or admin approved. */
+export type PolicyMode = "any" | "approved";
+
+/** A tool's policy: `lock`, the rule for every account; `floor`, the least strict rule an account may have. */
+export interface ToolPolicy {
+  kind: "lock" | "floor";
+  rule: Rule;
+}
+
+/** An app's tools' policies, by API id; a tool not here is up to each account ("Teams decide"). */
+export type PolicyTools = Record<string, ToolPolicy>;
+
+/** P18's panel: the mode, whether teams can use the app, its tools' policies and its accounts. */
+export interface AppPolicy {
+  mode: PolicyMode;
+  allowed: boolean;
+  tools: PolicyTools;
+  accounts: number;
+  locked: number;
+  floors: number;
+}
+
+/** An app on the policy page (P19): a catalog provider or a custom server (`mcp:<id>`). */
+export interface PolicyApp {
+  key: string;
+  name: string;
+  kind: "app" | "custom";
+  allowed: boolean;
+  tools: PolicyTools;
+  /** Its accounts (or a server's connections) not disconnected. */
+  accounts: number;
+  /** The teams that use it, by name. */
+  teams: string[];
+  locked: number;
+  floors: number;
+}
+
+/** `GET …/plugin-policy`: members get the mode and `allowLocal`, with no apps or requests. */
+export interface PluginPolicy {
+  mode: PolicyMode;
+  /** The desktop app may add local MCP servers. */
+  allowLocal: boolean;
+  apps: PolicyApp[];
+  /** Requests to allow an app that isn't: "Asked for". */
+  requests: Array<PluginRequest & { key: string }>;
+}
+
+export type ConnectedStatus = "connected" | "needs_attention" | "unused";
+
+/** A row of `GET …/plugins/connected` (P15). */
+export interface ConnectedRow {
+  provider: string;
+  providerName: string;
+  kind?: PluginKind;
+  who:
+    | { mode: "each_person"; signedIn: number; needSignIn: number }
+    | { mode: "shared"; account: { accountId: string; name: string; handle?: string | null; ownerName: string | null } };
+  teams: Array<{ teamId: string; name: string }>;
+  allTeams: boolean;
+  weekCalls: number;
+  status: ConnectedStatus;
+  answers: Array<{ lookup: string; title: string }>;
+  accountIds: string[];
 }
 
 // Accounts --------------------------------------------------------------------------------------
@@ -129,6 +266,8 @@ export interface Ability {
   takes: Rule[];
   /** How many APIs it covers. */
   apis: number;
+  /** The workspace's lock or floor, when every API of it shares one. */
+  policy?: ToolPolicy | null;
 }
 
 export type MailSecurity = "tls" | "starttls";
@@ -172,6 +311,12 @@ export interface AccountApi {
   title: string;
   ability: string;
   writes: "never" | "always" | "sometimes";
+  /** Its rule: its own when someone set one, else its ability's. */
+  rule?: Rule;
+  /** Someone set a rule for this tool alone. */
+  own?: boolean;
+  /** The workspace's lock or floor on it ("Workspace policy"). */
+  policy?: ToolPolicy | null;
 }
 
 export interface AccountTrigger {
@@ -184,7 +329,13 @@ export interface AccountTrigger {
 }
 
 export interface AccountPatch {
+  /** Moves it (P20): `workspace` shares it with the team (`usedBy` required), `me` makes it the caller's own. */
+  owner?: OwnerChoice;
+  /** Its new name: one line, 1 to 60 characters, unique for the provider in the workspace (409 when taken). */
+  name?: string;
   rules?: Record<string, Rule | null>;
+  /** One tool's rule, by API id, over its ability's; null: it follows its ability again. */
+  apiRules?: Record<string, Rule | null>;
   usedBy?: UsedByInput[];
   password?: string;
   mail?: { imap?: MailServer; smtp?: MailServer | null; displayName?: string | null };
@@ -198,6 +349,14 @@ export interface ConnectInput {
   provider: string;
   owner: OwnerChoice;
   usedBy?: UsedByInput[];
+  /** The new account's name; left out: the default ("Sam's LinkedIn"). */
+  name?: string;
+}
+
+/** `GET …/plugins/accounts/default-name`: the name a new account starts with; `taken`: one here has it, so its handle is added. */
+export interface DefaultName {
+  name: string;
+  taken: boolean;
 }
 
 /** A pasted key: it goes to Otterflo Cloud only. */
@@ -256,6 +415,8 @@ export interface FlowError {
 /** What W123's form sends (contracts/plugins.md, "The form"). */
 export interface ImapForm {
   owner: OwnerChoice;
+  /** The mailbox's name here ("Acme support inbox"); left out: the default. */
+  name?: string;
   usedBy?: UsedByInput[];
   email: string;
   displayName?: string;
@@ -360,7 +521,8 @@ export type WritePreview = (EmailPreview | PostPreview | MessagePreview | Fields
 
 /** An approval card's `plugin` (contracts/plugins.md, "Approval cards for writes"). */
 export interface PluginApproval {
-  account: { id: string; provider: string; providerName: string; name: string; owner?: PluginOwner | null };
+  /** `name` is the account's own name; `handle` (cards made since names came in) the account at the provider. */
+  account: { id: string; provider: string; providerName: string; name: string; handle?: string; owner?: PluginOwner | null };
   api: { sku: string; title: string };
   ability: { id: string; label: string };
   /** How many calls the card covers (a batch). */
@@ -452,6 +614,13 @@ export interface PluginRequest {
   createdAt: string;
   connectedAt: string | null;
   doneAt: string | null;
+  /** The team folder it is for (Discover). */
+  team?: { teamId: string; name: string } | null;
+  /** Why they ask, at most 280 characters. */
+  reason?: string | null;
+  /** An owner or admin declined it. */
+  declinedAt?: string | null;
+  declinedBy?: { userId: string; name: string } | null;
 }
 
 // Teamspace plugins (contracts/plugins.md, "Teamspace plugins") ------------------------------------
@@ -472,14 +641,14 @@ export interface TeamPlugin {
   /** The catalog's `available`: a gray card when false. */
   available: boolean;
   /** `each_person` only: the caller's own account of it. */
-  yourStatus: { status: "connected" | "needs_reconnect" | "not_connected"; accountId: string | null; handle: string | null } | null;
+  yourStatus: { status: "connected" | "needs_reconnect" | "not_connected"; accountId: string | null; name?: string | null; handle: string | null } | null;
   /** `each_person` only: the team's members with their own account of it. */
   connectedCount: number | null;
   memberCount: number;
   connectedMembers: TeamPluginPerson[];
   rules: PluginRuleSummary;
   /** Workspace accounts of the provider the team uses (`folder` null: every folder of the team). */
-  accounts: Array<{ id: string; handle: string; status: string; folder: string | null; connectedBy: TeamPluginPerson | null }>;
+  accounts: Array<{ id: string; name?: string; handle: string; status: string; folder: string | null; connectedBy: TeamPluginPerson | null }>;
   connectedBy: TeamPluginPerson | null;
   setBy: TeamPluginPerson | null;
   setAt: string | null;
@@ -491,6 +660,10 @@ export interface TeamPluginNudge {
   providerName: string;
   teamId: string;
   teamName: string;
+  /** Your own account of it that needs signing in again, when an owner or admin reminded you. */
+  accountId?: string | null;
+  /** Who reminded you to sign in again (Discover's Connected tab, Remind). */
+  reminder?: { by: { userId: string; name: string } | null; at: string } | null;
 }
 
 export interface TeamPlugins {
@@ -499,4 +672,17 @@ export interface TeamPlugins {
   canManage: boolean;
   plugins: TeamPlugin[];
   nudges: TeamPluginNudge[];
+}
+
+/** `GET /v1/plugins/accounts/:id/owner-change?to=`: what moving it stops (P20's confirm). */
+export interface OwnerChangePreview {
+  to: OwnerChoice;
+  /** The teams and folders that use it now and won't (→ me). */
+  teamsLosing: Array<{ teamId: string; name: string; folder: string | null }>;
+  /** Routines that pause: their owners can't use it after. */
+  routines: Array<{ id: string; name: string; owner: { userId: string; name: string } }>;
+  /** Write cards waiting on it that are canceled. */
+  approvals: number;
+  /** Lookups it answers that go back to Otterflo's own. */
+  lookups: Array<{ id: string; title: string }>;
 }

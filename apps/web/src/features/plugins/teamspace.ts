@@ -16,7 +16,15 @@ export function connectedLine(plugin: Pick<TeamPlugin, "connectedCount" | "membe
 }
 
 /** The nudge's words (the board's): "Sales uses Gmail. Connect yours?" */
-export function nudgeWords(nudge: Pick<TeamPluginNudge, "teamName" | "providerName">): { title: string; body: string } {
+export function nudgeWords(nudge: Pick<TeamPluginNudge, "teamName" | "providerName" | "reminder">): { title: string; body: string } {
+  if (nudge.reminder) {
+    // An owner or admin's Remind (Discover's Connected tab): the person's own account needs signing in again.
+    const by = nudge.reminder.by?.name;
+    return {
+      title: `Sign in to ${nudge.providerName} again`,
+      body: `${by ? `${by} asked you to. ` : ""}Your account here needs it, so agents in ${nudge.teamName} can keep working as you.`,
+    };
+  }
   return {
     title: `${nudge.teamName} uses ${nudge.providerName}. Connect yours?`,
     body: "Each person uses their own here, so agents can work as you. Only you see what they read.",

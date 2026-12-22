@@ -27,7 +27,7 @@ export interface ReadOptions {
 }
 
 /** A row with its rank against a run's words and its recent uses. */
-export type ReadSkill = SkillRow & { match: number; uses30: number; usedTimes: number; lastUsedAt: Date | null };
+export type ReadSkill = SkillRow & { match: number; uses30: number; uses7: number; usedTimes: number; lastUsedAt: Date | null };
 
 const SELECT = `
   SELECT s.*, t."name" AS "team_name", p."name" AS "project_name", st."state" AS "state_value"`;
@@ -69,6 +69,7 @@ function rowOf(row: Record<string, unknown>): ReadSkill {
     state: ((row.state_value as 'off' | 'held' | null) ?? 'on') as SkillRow['state'],
     match: Number(row.match ?? 0),
     uses30: Number(row.uses30 ?? 0),
+    uses7: Number(row.uses7 ?? 0),
     usedTimes: Number(row.used_times ?? 0),
     lastUsedAt: (row.last_used_at as Date | null) ?? null,
   };
@@ -114,6 +115,7 @@ export class SkillAccessService {
     const rows: Array<Record<string, unknown>> = await this.db.query(
       `${SELECT}, ${match} AS "match",
          (SELECT count(*) FROM "skill_uses" u WHERE u."skill_id" = s."id" AND u."at" > now() - interval '30 days') AS "uses30",
+         (SELECT count(*) FROM "skill_uses" u WHERE u."skill_id" = s."id" AND u."at" > now() - interval '7 days') AS "uses7",
          (SELECT count(*) FROM "skill_uses" u WHERE u."skill_id" = s."id") AS "used_times",
          (SELECT max(u."at") FROM "skill_uses" u WHERE u."skill_id" = s."id") AS "last_used_at"
        FROM "skills" s

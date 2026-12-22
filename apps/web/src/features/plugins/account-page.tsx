@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -32,17 +32,19 @@ import {
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at, idFromSlug } from "@/lib/links";
-import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { WindowDragRow } from "@/shell/window-chrome";
 import { firstName, plural } from "@/features/chats/format";
-import { accountGroups, accountRulesPatch, type AbilityGroup } from "./abilities";
+import { startNewChatWith } from "@/features/chats/new-chat-text";
+import { RenameAccountDialog } from "./account-name";
+import { SharingPicker } from "./sharing-picker";
 import { accountQuery, catalogQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
+import { discoverAt } from "./discover/routes";
 import { cantSeeLine, disconnectLine, providerLine, reconnectBlock, usedByLine } from "./format";
 import { openBlankTab } from "./hand-off";
 import { verdict } from "./imap";
 import { StatusWord } from "./plugin-bits";
-import { abilityRow, AbilityColumns, LatelyList, PluginBody, PluginHeader, PluginTopBar, StartRoutine, type AbilityColumn, type ColumnRow, type PluginFact } from "./plugin-page";
+import { LatelyList, PluginBody, StartRoutine, type PluginFact } from "./plugin-page";
 import { ProviderTile } from "./provider-tile";
 import { startersFor } from "./starters";
 import { UsedByList } from "./used-by";
@@ -79,11 +81,21 @@ export function BackToPlugins() {
   );
 }
 
+/**
+ * An account's address (`/plugins/accounts/{handle}-{id}`): the account opens on its app's page,
+ * picked there, with everything its own page had (2026-12-19). Old links, the side panel's rows
+ * and agents' links keep working.
+ */
 export function AccountPage() {
   const params = useParams({ strict: false }) as { account?: string };
+  const navigate = useNavigate();
   const accountId = idFromSlug(params.account) ?? "";
   const account = useQuery({ ...accountQuery(accountId), enabled: Boolean(accountId) });
-  useCanonicalAddress(account.data ? at.pluginAccount(account.data) : null, account.data ? params.account === at.pluginAccount(account.data).params?.account : true);
+  const provider = account.data?.provider ?? null;
+  useEffect(() => {
+    if (!provider) return;
+    void navigate({ ...discoverAt.app(provider), search: { account: accountId }, replace: true });
+  }, [provider, accountId]);
 
   if (!accountId || account.isError) {
     const gone = !accountId || isApiError(account.error, "not_found");
@@ -105,50 +117,39 @@ export function AccountPage() {
       </div>
     );
   }
-  if (!account.data) return <PluginPageSkeleton />;
-  return <AccountView account={account.data} />;
+  return <PluginPageSkeleton />;
 }
 
-/** A column's rows: the APIs each ability covers, or the ability itself when none are known, so every rule shows. */
-function rowsOf(group: AbilityGroup): ColumnRow[] {
-  return group.items.flatMap((item) =>
-    item.covers.length ? item.covers.map((title, index) => abilityRow(`${item.id}:${index}`, title, item)) : [abilityRow(item.id, item.label, item)],
-  );
+/** The words a new chat starts with (Q6): the account by its name, which the agent picks it by. */
+export function inChatText(account: Pick<Account, "name" | "handle" | "providerName">): string {
+  return `Use ${account.name} (${account.providerName} · ${account.handle}) to `;
 }
 
-/** The words a new chat starts with (Q6): the account, named so the agent picks it. */
-export function inChatText(account: Pick<Account, "handle" | "providerName">): string {
-  return `Use ${account.handle} (${account.providerName}) to `;
-}
-
-export function AccountView({ account }: { account: Account }) {
+/**
+ * A connected account on its app's page (2026-12-19; W142b, W122 before): its name, status and
+ * facts, who can use it (P20's picker), Use in a chat and its menu (Rename, Reconnect or Test again, Disconnect); then `rules`,
+ * the page's What agents can do for it; its triggers; Lately and starter routines; who can use it
+ * and Disconnect.
+ */
+export function AccountSections({ account, rules }: { account: Account; rules: ReactNode }) {
+  const navigate = useNavigate();
   const { workspace, me } = useActiveWorkspace();
   const update = useUpdateAccount(workspace.id);
   const [reconnecting, setReconnecting] = useState<ConnectStart | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [testing, setTesting] = useState(false);
   const direct = account.via === "direct";
   const catalog = useQuery({ ...catalogQuery(workspace.id), enabled: !direct && account.canManage });
   // A provider that isn't in the catalog now (its connector removed, until it's back): no sign-in to send people to.
   const blocked = direct ? null : reconnectBlock(account, catalog.data);
-  const groups = accountGroups(account);
   const triggers = account.triggers ?? [];
   const routines = account.routinesUsing.length;
-  const columns: AbilityColumn[] = [
-    { kind: "reads", group: groups.reads, rows: rowsOf(groups.reads), empty: "It reads nothing." },
-    { kind: "changes", group: groups.changes, rows: rowsOf(groups.changes), empty: "It changes nothing." },
-    {
-      kind: "triggers",
-      group: null,
-      rows: triggers.map((trigger) => ({ key: trigger.event, label: trigger.label, icon: FlashIcon, item: null, hint: trigger.hint })),
-      aside: routines ? <span className="text-xs text-muted-foreground">{plural(routines, "routine", "routines")}</span> : null,
-      empty: direct ? "This server’s own mail client sends no events, so routines can’t start on it." : "Nothing here starts routines yet.",
-    },
-  ];
   const owned = account.owner.kind === "person";
   const mine = owned && account.owner.kind === "person" && account.owner.userId === me.user.id;
   const facts: PluginFact[] = [
-    { key: "provider", icon: account.accountKind === "mailbox" ? UserIcon : FlashIcon, text: providerLine(account.providerName, account.accountKind) },
+    // The account at the provider, under its own name.
+    { key: "provider", icon: account.accountKind === "mailbox" ? UserIcon : FlashIcon, text: `${providerLine(account.providerName, account.accountKind)} · ${account.handle}` },
     {
       key: "who",
       icon: UserMultipleIcon,
@@ -175,115 +176,145 @@ export function AccountView({ account }: { account: Account }) {
   const teamIds = owned ? null : (account.usedBy ?? []).filter((entry) => entry.folder === null).map((entry) => entry.teamId);
 
   return (
-    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <PluginTopBar
-        tile={<ProviderTile provider={account.provider} name={account.providerName} group={account.group} size={16} />}
-        name={account.handle}
-        actions={
-          account.canManage ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
-                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                {direct ? (
-                  <DropdownMenuItem disabled={testing} onClick={() => void testAgain()}>
-                    Test again
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem
-                    disabled={!!blocked}
-                    // The tab opens on the click; the dialog points it at the provider.
-                    onClick={() => setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })}
-                  >
-                    Reconnect
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onClick={() => setDisconnecting(true)}>
-                  Disconnect
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null
-        }
-      />
-      <PluginBody>
-        <PluginHeader
-          tile={<ProviderTile provider={account.provider} name={account.providerName} group={account.group} size={36} />}
-          name={account.handle}
-          status={<AccountStatus account={account} />}
-          facts={facts}
-          useInChat={account.status === "connected" ? inChatText(account) : null}
-        />
-        {account.statusMessage && account.status !== "connected" ? <p className="-mt-2 text-xs text-warning">{account.statusMessage}</p> : null}
-        {blocked && account.canManage && account.status !== "connected" ? <p className="-mt-2 text-xs text-muted-foreground">{blocked}</p> : null}
-
-        <AbilityColumns
-          columns={columns}
-          canManage={account.canManage}
-          busy={update.isPending}
-          onChange={(changes) => {
-            if (!changes.length) return;
-            update.mutate(
-              { accountId: account.id, patch: { rules: accountRulesPatch(changes, account) } },
-              { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
-            );
-          }}
-        />
-
-        <div className="flex min-w-0 flex-col items-stretch gap-6 @4xl:flex-row @4xl:items-start">
-          <LatelyList workspaceId={workspace.id} pluginId={account.id} viewerId={me.user.id} empty="No agent has used it yet." />
-          <StartRoutine starters={startersFor({ kind: "account", triggers })} teamIds={teamIds} accountId={account.id} />
+    <div className="flex min-w-0 flex-col gap-6">
+      <section aria-label={account.name} className="flex min-w-0 flex-wrap items-center gap-3 rounded-[10px] border border-border px-4 py-3">
+        <ProviderTile provider={account.provider} name={account.providerName} group={account.group} size={28} />
+        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <h2 title={account.name} className="min-w-0 truncate text-[15px] leading-[22px] font-semibold text-foreground">
+              {account.name}
+            </h2>
+            <AccountStatus account={account} />
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+            {facts.map((fact) => (
+              <span key={fact.key} className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <HugeiconsIcon icon={fact.icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+                <span title={fact.text} className="truncate">{fact.text}</span>
+              </span>
+            ))}
+          </div>
+          {account.statusMessage && account.status !== "connected" ? <p className="text-xs text-warning">{account.statusMessage}</p> : null}
+          {blocked && account.canManage && account.status !== "connected" ? <p className="text-xs text-muted-foreground">{blocked}</p> : null}
         </div>
-
-        <section aria-label="Connection" className="flex min-w-0 flex-col gap-3 @4xl:flex-row @4xl:items-start">
-          {account.owner.kind === "workspace" ? (
-            <div className="flex min-w-0 flex-1 basis-0 flex-col gap-2">
-              <h2 className="text-md font-semibold tracking-[-0.015em] text-foreground">Who can use it</h2>
-              <UsedByList
-                value={account.usedBy ?? []}
-                workspaceId={workspace.id}
-                canManage={account.canManage}
-                busy={update.isPending}
-                onChange={(next) =>
-                  update.mutate(
-                    { accountId: account.id, patch: { usedBy: next.map(({ teamId, folder }) => ({ teamId, folder })) } },
-                    { onError: (error) => toast.error("Couldn't change who can use it", { description: error instanceof Error ? error.message : undefined }) },
-                  )
-                }
-              />
-              {cantSee ? (
-                <p className="flex items-start gap-2 rounded-md bg-sidebar px-3 py-2.5 text-xs text-muted-foreground">
-                  <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
-                  {cantSee}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-          {account.canManage ? (
-            <div className="flex min-w-0 flex-1 basis-0 items-center gap-4 rounded-[10px] border border-border p-4 @4xl:mt-7">
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <h2 className="truncate text-sm font-semibold text-foreground">Disconnect {account.handle}</h2>
-                <p className="text-xs text-muted-foreground">{disconnectLine(account)}</p>
-              </div>
-              <Button variant="outline" className="border-destructive/25 text-destructive hover:bg-destructive/8" onClick={() => setDisconnecting(true)}>
-                <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.8} data-icon="inline-start" className="size-3.5" />
+        <SharingPicker account={account} />
+        {account.status === "connected" ? (
+          <Button
+            variant="outline"
+            className="shrink-0"
+            onClick={() => {
+              startNewChatWith(inChatText(account));
+              void navigate(at.chats());
+            }}
+          >
+            Use in a chat
+          </Button>
+        ) : null}
+        {account.canManage ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
+              <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem onClick={() => setRenaming(true)}>Rename</DropdownMenuItem>
+              {direct ? (
+                <DropdownMenuItem disabled={testing} onClick={() => void testAgain()}>
+                  Test again
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={!!blocked}
+                  // The tab opens on the click; the dialog points it at the provider.
+                  onClick={() => setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })}
+                >
+                  Reconnect
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={() => setDisconnecting(true)}>
                 Disconnect
-              </Button>
-            </div>
-          ) : null}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </section>
+
+      {rules}
+
+      {triggers.length ? (
+        <section aria-label="Triggers" className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <HugeiconsIcon icon={FlashIcon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-foreground" />
+            <h3 className="text-xs font-semibold text-foreground">Triggers</h3>
+            <span className="text-[12px] leading-4 text-muted-foreground">
+              {plural(triggers.length, "event", "events")} that can start a routine{routines ? ` · ${plural(routines, "routine uses", "routines use")} it` : ""}
+            </span>
+          </div>
+          <ul className="flex flex-col overflow-hidden rounded-[10px] border border-border bg-background">
+            {triggers.map((trigger) => (
+              <li key={trigger.event} title={trigger.hint} className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-3.5 last:border-b-0">
+                <span className="min-w-0 flex-1 truncate text-xs text-foreground">{trigger.label}</span>
+                <span className="min-w-0 max-w-[50%] truncate text-[12px] leading-4 text-muted-foreground">{trigger.hint}</span>
+              </li>
+            ))}
+          </ul>
         </section>
-      </PluginBody>
+      ) : null}
+
+    <div className="flex min-w-0 flex-col items-stretch gap-6 @4xl:flex-row @4xl:items-start">
+      <LatelyList workspaceId={workspace.id} pluginId={account.id} viewerId={me.user.id} empty="No agent has used it yet." />
+      <StartRoutine starters={startersFor({ kind: "account", triggers })} teamIds={teamIds} accountId={account.id} />
+    </div>
+
+    <section aria-label="Connection" className="flex min-w-0 flex-col gap-3 @4xl:flex-row @4xl:items-start">
+      {account.owner.kind === "workspace" ? (
+        <div className="flex min-w-0 flex-1 basis-0 flex-col gap-2">
+          <h2 className="text-md font-semibold tracking-[-0.015em] text-foreground">Who can use it</h2>
+          <UsedByList
+            value={account.usedBy ?? []}
+            workspaceId={workspace.id}
+            canManage={account.canManage}
+            busy={update.isPending}
+            onChange={(next) =>
+              update.mutate(
+                { accountId: account.id, patch: { usedBy: next.map(({ teamId, folder }) => ({ teamId, folder })) } },
+                { onError: (error) => toast.error("Couldn't change who can use it", { description: error instanceof Error ? error.message : undefined }) },
+              )
+            }
+          />
+          {cantSee ? (
+            <p className="flex items-start gap-2 rounded-md bg-sidebar px-3 py-2.5 text-xs text-muted-foreground">
+              <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+              {cantSee}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {account.canManage ? (
+        <div className="flex min-w-0 flex-1 basis-0 items-center gap-4 rounded-[10px] border border-border p-4 @4xl:mt-7">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <h2 className="truncate text-sm font-semibold text-foreground">Disconnect {account.name}</h2>
+            <p className="text-xs text-muted-foreground">{disconnectLine(account)}</p>
+          </div>
+          <Button variant="outline" className="border-destructive/25 text-destructive hover:bg-destructive/8" onClick={() => setDisconnecting(true)}>
+            <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.8} data-icon="inline-start" className="size-3.5" />
+            Disconnect
+          </Button>
+        </div>
+      ) : null}
+    </section>
       <ConnectDialog start={reconnecting} onClose={() => setReconnecting(null)} />
+      {account.canManage ? <RenameAccountDialog account={account} workspaceId={workspace.id} open={renaming} onOpenChange={setRenaming} /> : null}
       <DisconnectConfirm account={account} open={disconnecting} onOpenChange={setDisconnecting} />
-    </ShortcutScope>
+    </div>
   );
 }
 
 function AccountStatus({ account }: { account: Account }) {
   if (account.status === "connected") return <StatusWord tone="success">Connected</StatusWord>;
   if (account.status === "needs_reconnect") return <StatusWord tone="warning">Needs reconnecting</StatusWord>;
+  // Its app isn't allowed in the workspace right now ("Workspace policy"): back once it is.
+  if (account.status === "paused") return <StatusWord tone="muted">Paused · not allowed in this workspace</StatusWord>;
   return <StatusWord tone="muted">Disconnected</StatusWord>;
 }
 
@@ -297,7 +328,7 @@ function DisconnectConfirm({ account, open, onOpenChange }: { account: Account; 
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Disconnect {account.handle}?</AlertDialogTitle>
+          <AlertDialogTitle>Disconnect {account.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {routines.length === 0
               ? "Agents stop using it now. Approvals waiting on it are canceled."
@@ -316,7 +347,7 @@ function DisconnectConfirm({ account, open, onOpenChange }: { account: Account; 
               disconnect.mutate(account.id, {
                 onSuccess: (answer) => {
                   onOpenChange(false);
-                  toast.success(`${account.handle} is disconnected`, {
+                  toast.success(`${account.name} is disconnected`, {
                     description: answer.pausedRoutines.length ? `${answer.pausedRoutines.length === 1 ? "1 routine" : `${answer.pausedRoutines.length} routines`} paused.` : undefined,
                   });
                   void navigate({ ...at.plugins(), search: {} });

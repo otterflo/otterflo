@@ -24,6 +24,7 @@
     "@better-auth/api-key": "1.7.27",
     "@better-auth/cimd": "1.7.27",
     "@better-auth/oauth-provider": "1.7.27",
+    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@nestjs/common": "12.5.1",
     "@nestjs/config": "12.1.1",
@@ -36,6 +37,7 @@
     "@otterflo/cad": "workspace:*",
     "@otterflo/design": "workspace:*",
     "@otterflo/diff": "workspace:*",
+    "@otterflo/lookups": "workspace:*",
     "@otterflo/model-prices": "workspace:*",
     "@otterflo/net-policy": "workspace:*",
     "@otterflo/pcb": "workspace:*",
@@ -68,7 +70,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/cli": "12.0.13",
     "@nestjs/schematics": "12.0.13",

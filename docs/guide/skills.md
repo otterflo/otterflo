@@ -50,9 +50,15 @@ Agents make and improve skills without asking, and every change shows with Undo.
 
 A skill an agent drafted from a private chat is saved in your Private, never in a team folder, until you share it.
 
+## The Skills page
+
+Open **Plugins › Skills** to see every skill you can use and add new ones. **Added in** your workspace lists your skills with where they live (**Everyone** for the workspace's own, or a team folder) and how often agents used them this week. **Verified skills** are written and checked by Otterflo: each says what it does and which plugin it works with, and **Add** copies it into the workspace, a team folder or your Private. The list comes from Otterflo, so new ones appear without an update; a server that isn't linked to Otterflo Cloud shows the ones its release came with.
+
+Skills are marked **Verified** or **Custom**. A verified skill you added stays **Verified** until someone changes it; then it is yours, marked **Custom**, "based on" the skill it came from. Skills your team made, imported or saved from a chat are **Custom**. Pick a category on the left, or search, to narrow the list; **Added** shows only your skills.
+
 ## Bringing skills in
 
-**Import** in the Guide brings skills in from a GitHub repository (public ones, or private ones the workspace's GitHub connection reaches and you can read), or **Upload** a skill folder or a `.zip` from your computer. They are copied in, so they become the workspace's files with their history, and each is labeled with where it came from. **Check for updates** on an imported skill's page shows what changed on GitHub before you take it.
+**Import a skill** on the Skills page, or **Import** in the Guide, brings skills in from a GitHub repository (public ones, or private ones the workspace's GitHub connection reaches and you can read), or **Upload** a skill folder or a `.zip` from your computer. They are copied in, so they become the workspace's files with their history, and each is labeled with where it came from. **Check for updates** on an imported skill's page shows what changed on GitHub before you take it.
 
 ## Checks
 

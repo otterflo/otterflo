@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
@@ -25,7 +26,8 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { timeAgo } from "@/features/chats/format";
-import { pluginsApi, useRefreshAfterConnect } from "./api";
+import { AccountNameField, chosenName, nameError } from "./account-name";
+import { defaultNameQuery, pluginsApi, useRefreshAfterConnect } from "./api";
 import { ConnectedView } from "./connect-dialog";
 import {
   applyLookup,
@@ -111,6 +113,10 @@ function ImapContent({
   const [connecting, setConnecting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
+  // The mailbox's name here: null keeps the default ("Acme Email"); the API's words about it.
+  const [name, setName] = useState<string | null>(null);
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
+  const suggested = useQuery(defaultNameQuery(workspace.id, "imap", draft.owner));
   const refresh = useRefreshAfterConnect(workspace.id);
   const ids = { host: useId(), port: useId(), username: useId(), password: useId(), smtpHost: useId(), smtpPort: useId() };
   const [lookup, setLookup] = useState<Lookup>({ state: "idle" });
@@ -176,14 +182,18 @@ function ImapContent({
     if (!check()) return;
     setConnecting(true);
     setProblem(null);
+    setNameProblem(null);
     try {
-      const saved = await pluginsApi.imap<Account>(workspace.id, imapBody(draft, false));
+      const given = chosenName(name, suggested.data?.name);
+      const saved = await pluginsApi.imap<Account>(workspace.id, { ...imapBody(draft, false), ...(given !== undefined ? { name: given } : {}) });
       refresh(saved.id);
       onConnected?.(saved.id);
       setAccount(saved);
     } catch (error) {
       const checks = checksFromError(error);
+      const named = nameError(error);
       if (checks) setTested({ result: checks, at: new Date().toISOString(), of: fingerprint });
+      else if (named) setNameProblem(named);
       else setProblem(error instanceof Error ? error.message : "Couldn't connect. Try again.");
     } finally {
       setConnecting(false);
@@ -230,13 +240,34 @@ function ImapContent({
           {only === "me" ? (
             <span className="text-sm text-muted-foreground">Yours: each person here connects their own</span>
           ) : (
-            <OwnerSegments value={draft.owner} admin={admin} workspace={workspace} onChange={(next) => change({ owner: next })} />
+            <OwnerSegments
+              value={draft.owner}
+              admin={admin}
+              workspace={workspace}
+              onChange={(next) => {
+                // A name typed for the other owner's mailbox doesn't carry over.
+                if (next !== draft.owner) setName(null);
+                change({ owner: next });
+              }}
+            />
           )}
           <span className="flex-1" />
           {draft.owner === "workspace" ? (
             <UsedByInline draft={draft} workspaceId={workspace.id} invalid={Boolean(shown.usedBy)} onChange={(usedBy) => change({ usedBy })} />
           ) : null}
         </div>
+        <AccountNameField
+          className="px-5 pt-4"
+          workspaceId={workspace.id}
+          provider="imap"
+          owner={draft.owner}
+          value={name}
+          error={nameProblem}
+          onChange={(next) => {
+            setName(next);
+            setNameProblem(null);
+          }}
+        />
         <div className="flex flex-col gap-3.5 px-5 pt-4.5">
           <div className="flex gap-3">
             <Labeled label="Username" htmlFor={ids.username} error={shown.username} className="min-w-0 flex-1 basis-0">

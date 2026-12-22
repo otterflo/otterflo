@@ -20,6 +20,7 @@ export const GUIDE_PAGES = [
   "images",
   "sharing",
   "teamspace-plugins",
+  "lookups",
   "agent-rules",
   "connect-claude-code",
   "github",

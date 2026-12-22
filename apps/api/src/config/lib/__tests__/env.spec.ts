@@ -68,7 +68,7 @@ describe('parseEnv', () => {
 
   it("takes a web service of the server's own with both its address and token, and prices web calls (contracts/web-tools.md)", () => {
     const none = parseEnv(valid);
-    expect([none.WEB_SERVICE_URL, none.WEB_SERVICE_TOKEN, none.WEB_SEARCH_PRICE_CENTS, none.WEB_FETCH_PRICE_CENTS]).toEqual([undefined, undefined, 1, 0.5]);
+    expect([none.WEB_SERVICE_URL, none.WEB_SERVICE_TOKEN, none.WEB_SEARCH_PRICE_CENTS, none.WEB_FETCH_PRICE_CENTS]).toEqual([undefined, undefined, 0.2, 0.2]);
     expect(parseEnv({ ...valid, WEB_SERVICE_URL: 'https://web.acme.example/v1/', WEB_SERVICE_TOKEN: 'web-token-0123456789', WEB_FETCH_PRICE_CENTS: '0' })).toMatchObject({
       WEB_SERVICE_URL: 'https://web.acme.example/v1',
       WEB_SERVICE_TOKEN: 'web-token-0123456789',

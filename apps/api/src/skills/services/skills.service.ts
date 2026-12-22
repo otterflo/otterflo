@@ -9,6 +9,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { CreateSkillDto, PatchSkillDto, PatchSkillSettingsDto, SkillDetailDto, SkillDto, SkillsQueryDto } from '../dto/skills.dto.js';
+import { catalogField } from '../lib/skill-catalog.js';
 import { parseSkillFile, SKILL_FILE } from '../lib/skill-file.js';
 import type { ScanFinding } from '../lib/skill-scan.js';
 import type { SkillMode, SkillRow, SkillScope } from '../lib/skill-types.js';
@@ -124,7 +125,9 @@ export class SkillsService {
         },
         scan: source?.scan ? { status: source.scan.status, findings: source.scan.findings, at: source.scan.at } : { status: 'passed', findings: [], at: row.updatedAt.toISOString() },
         usedTimes: row.usedTimes,
+        weekUses: row.uses7,
         lastUsedAt: row.lastUsedAt ? new Date(row.lastUsedAt).toISOString() : null,
+        catalog: catalogField(source?.imported_from, row.version),
         version: row.version,
         updatedAt: new Date(row.updatedAt).toISOString(),
         updatedBy: row.updatedBy,
@@ -136,7 +139,7 @@ export class SkillsService {
     return out;
   }
 
-  private async open(actor: Actor, workspaceId: string): Promise<{ reader: SkillReader; slug: string; workspaceName: string; role: string }> {
+  async open(actor: Actor, workspaceId: string): Promise<{ reader: SkillReader; slug: string; workspaceName: string; role: string }> {
     const { workspace, role } = await this.access.membership(actor, workspaceId);
     return { reader: { workspaceId: workspace.id, userId: actor.userId }, slug: workspace.slug, workspaceName: workspace.name, role: String(role) };
   }
@@ -146,11 +149,11 @@ export class SkillsService {
     return (await this.open(actor, workspaceId)).reader.workspaceId;
   }
 
-  private peopleOnly(actor: Actor): void {
+  peopleOnly(actor: Actor): void {
     if (actor.apiKey || actor.run) throw forbidden(PEOPLE_ONLY);
   }
 
-  private async found(reader: SkillReader, skillId: string): Promise<ReadSkill> {
+  async found(reader: SkillReader, skillId: string): Promise<ReadSkill> {
     const skill = await this.reader.one(reader, skillId);
     if (!skill) throw notFound("That skill isn't there, or you can't open its folder.");
     return skill;

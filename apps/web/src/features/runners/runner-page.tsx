@@ -23,6 +23,7 @@ import { env } from "@/env";
 import { AgentLogo, agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, idFromSlug, namedParam } from "@/lib/links";
+import { useRunnersAt } from "./routes";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import type { Run } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
@@ -61,7 +62,8 @@ export function RunnerPage() {
   const runnerId = idFromSlug(params.runner) ?? "";
   const { runners, query } = useRunners(workspace.id, workspace.role, { poll: 10_000 });
   const runner = runners.find((item) => item.id === runnerId) ?? null;
-  useCanonicalAddress(runner ? at.runner(runner) : null, runner ? params.runner === namedParam(runner) : true);
+  const runnersAt = useRunnersAt();
+  useCanonicalAddress(runner ? runnersAt.runner(runner) : null, runner ? params.runner === namedParam(runner) : true);
 
   if (!canManageWorkspace(workspace.role)) {
     return (
@@ -111,9 +113,10 @@ function Column({ children }: { children: ReactNode }) {
 }
 
 function Breadcrumb() {
+  const runnersAt = useRunnersAt();
   return (
     <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm text-muted-foreground">
-      <Link {...at.settings("runners")} className="rounded-sm outline-none hover:text-foreground focus-visible:text-foreground">
+      <Link {...runnersAt.list()} className="rounded-sm outline-none hover:text-foreground focus-visible:text-foreground">
         Runners
       </Link>
       <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3" />
@@ -123,6 +126,7 @@ function Breadcrumb() {
 
 function RunnerDetails({ runner, workspaceId }: { runner: Runner; workspaceId: string }) {
   const navigate = useNavigate();
+  const runnersAt = useRunnersAt();
   const now = new Date(useNow(5_000));
   const presence = presenceOf(runner);
   const runs = useQuery({ ...workspaceRunsQuery(workspaceId), refetchInterval: 15_000, retry: false });
@@ -211,7 +215,7 @@ function RunnerDetails({ runner, workspaceId }: { runner: Runner; workspaceId: s
         sources={served}
         onRemoved={() => {
           toast.success(`Removed ${runner.name}`);
-          void navigate(at.settings("runners"));
+          void navigate(runnersAt.list());
         }}
       />
     </Column>

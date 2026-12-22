@@ -19,6 +19,7 @@ import {
   reconnectBlock,
   rowSubtitle,
   rowTitle,
+  ruleHint,
   ruleLabel,
   ruleSummary,
   sendLabel,
@@ -33,7 +34,7 @@ describe("W120's groups", () => {
     const sections = pluginSections(PLUGINS, CATALOG, "owner");
     expect(sections.map((section) => section.title)).toEqual(["Email", "Dev and chat", "Social", "Ads", "Commerce", "Files and data", "More"]);
     const email = sections[0]!;
-    expect(email.rows.map((row) => row.name)).toEqual(["alex@acme.example", "hello@acme.example"]);
+    expect(email.rows.map((row) => row.name)).toEqual(["Alex's Email", "Acme support inbox"]);
     // IMAP is connected already: only what isn't yet gets a chip.
     expect(email.chips).toEqual([]);
     expect(sections[1]!.chips.map((chip) => chip.provider)).toEqual(["sample-chat"]);
@@ -82,21 +83,25 @@ describe("W120's groups", () => {
 
 describe("W120's rows", () => {
   it("titles and subtitles each kind as the board does", () => {
-    expect(rowTitle(ALEX_MAIL)).toBe("alex@acme.example");
-    expect(rowSubtitle(ALEX_MAIL)).toBe("Email (IMAP) · only runs for Alex");
-    expect(rowSubtitle(HELLO_MAIL)).toBe("Email (IMAP) · Support and Sales can use it");
-    expect(rowSubtitle(NOTION)).toBe("Notion workspace · Marketing can use it");
+    // An account goes by its own name, its handle under it.
+    expect(rowTitle(ALEX_MAIL)).toBe("Alex's Email");
+    expect(rowSubtitle(ALEX_MAIL)).toBe("Email (IMAP) · alex@acme.example · only runs for Alex");
+    expect(rowSubtitle(HELLO_MAIL)).toBe("Email (IMAP) · hello@acme.example · Support and Sales can use it");
+    expect(rowSubtitle(NOTION)).toBe("Notion workspace · Acme · Marketing can use it");
+    // A row from a server without names: the handle is the name, said once.
+    expect(rowSubtitle({ ...ALEX_MAIL, name: "alex@acme.example", handle: undefined })).toBe("Email (IMAP) · only runs for Alex");
     expect(rowSubtitle(GITHUB)).toBe("GitHub · 4 repos, 3 in Files");
     // The list doesn't ask GitHub how many repos the App sees (contracts/plugins.md, "The plugin list").
     expect(rowSubtitle({ ...GITHUB, detail: { repos: null, mounted: 3 } })).toBe("GitHub · 3 repos in Files");
     expect(rowTitle(POSTGRES)).toBe("prod database");
     expect(rowSubtitle(POSTGRES)).toBe("Postgres · Read-only · in Customer data · through Alex’s Mac");
     expect(rowSubtitle({ ...POSTGRES, rules: null })).toBe("Postgres · in Customer data · through Alex’s Mac");
-    expect(rowSubtitle({ ...HELLO_MAIL, usedBy: [] })).toBe("Email (IMAP) · Nobody can use it yet");
+    expect(rowSubtitle({ ...HELLO_MAIL, usedBy: [] })).toBe("Email (IMAP) · hello@acme.example · Nobody can use it yet");
   });
 
   it("sums the rules up: reads, then the headline change; Read-only when nothing can change", () => {
     expect(ruleSummary(HELLO_MAIL.rules)).toBe("Reads run · sending asks");
+    expect(ruleSummary({ reads: "allowed", changes: { ability: "send", label: "sending", rule: "needs_approval" }, readOnly: false })).toBe("Reads run · sending needs approval");
     expect(ruleSummary(GITHUB.rules)).toBe("Reads run · pushing asks");
     expect(ruleSummary(POSTGRES.rules)).toBe("Read-only");
     expect(ruleSummary({ reads: "ask", changes: { ability: "post", label: "posting", rule: "allowed" }, readOnly: false })).toBe("Reads ask · posting runs");
@@ -227,5 +232,13 @@ describe("W125, a write card", () => {
     ]);
     expect(editedInputs(POST_CARD, { api: "sample-app.create_post", input: { text: "Old" } }, { text: "New" })).toEqual([{ text: "New" }]);
     expect(hasEdits(POST_CARD, { text: "New" })).toBe(true);
+  });
+});
+
+describe("the four rules (contracts/plugins.md, \"Rules\")", () => {
+  it("names each, and says what it does in each mode", () => {
+    expect(["allowed", "needs_approval", "ask", "off"].map((rule) => ruleLabel(rule as never))).toEqual(["Runs", "Needs approval", "Asks first", "Off"]);
+    expect(ruleHint("needs_approval")).toBe("Asks before each use, except in Auto mode");
+    expect(ruleHint("ask")).toBe("Asks before each use, even in Auto mode");
   });
 });

@@ -12,6 +12,7 @@ import type { Me, Team } from "@/lib/api/types";
 import { ApiError } from "@/lib/http/errors";
 import type { SkillsClient } from "../api";
 import { skillName } from "../model";
+import { FAKE_CATALOG, FAKE_CATALOG_VERSION } from "./fake-catalog";
 import type {
   Named,
   Skill,
@@ -356,6 +357,8 @@ export function createFakeSkillsClient(loadWorld: (workspaceId: string) => Promi
       }
       if (patch.instructions !== undefined) stored.instructions = patch.instructions;
       bump(state, stored, null);
+      // Edited: the workspace's own now, no longer Otterflo's verified copy.
+      if (stored.skill.catalog) stored.skill.catalog = { ...stored.skill.catalog, verified: false };
       return wait(stored.skill);
     },
     async turnOff(w, skillId) {
@@ -424,6 +427,21 @@ export function createFakeSkillsClient(loadWorld: (workspaceId: string) => Promi
     async importStatus(w, importId) {
       const state = await loadWorld(w);
       return wait(state.imports.get(importId) ?? { status: "failed", skills: [], held: 0, errors: ["That import isn't there."] });
+    },
+    async catalog(w) {
+      const state = await loadWorld(w);
+      const added = (id: string) => state.skills.find((item) => item.skill.catalog?.id === id)?.skill.id ?? null;
+      return wait({ version: FAKE_CATALOG_VERSION, source: "bundled" as const, skills: FAKE_CATALOG.map((entry) => ({ ...entry, added: added(entry.id) })) });
+    },
+    async addFromCatalog(w, catalogId, target = { scope: "workspace" }) {
+      const state = await loadWorld(w);
+      const entry = FAKE_CATALOG.find((item) => item.id === catalogId);
+      if (!entry) throw fail(404, "not_found", "That verified skill isn't in the list.");
+      const created = await this.create(w, { ...target, title: entry.title, description: entry.summary, instructions: `# ${entry.title}\n` });
+      const stored = find(state, created.id);
+      stored.skill.source = { kind: "import", by: { userId: state.me.id, name: state.me.name, agent: null }, importedFrom: { kind: "catalog" }, at: new Date().toISOString() };
+      stored.skill.catalog = { id: entry.id, title: entry.title, category: entry.category, version: FAKE_CATALOG_VERSION, verified: true };
+      return wait(stored.skill);
     },
     async checkUpdate() {
       return wait({ upToDate: true as const });

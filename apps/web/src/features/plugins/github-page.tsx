@@ -6,7 +6,7 @@ import { plural } from "@/features/chats/format";
 import { GithubSection } from "@/features/github/plugins-github";
 import { toolRulesQuery, useSetToolRules } from "@/features/settings/api";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { GITHUB_CHANGE_TOOLS, GITHUB_READ_TOOLS, groupOf, toolItems } from "./abilities";
+import { GITHUB_CHANGE_TOOLS, GITHUB_READ_TOOLS, groupOf, toolItems, toolRuleOf } from "./abilities";
 import { BackToPlugins, PluginColumn, PluginPageSkeleton } from "./account-page";
 import { pluginsQuery } from "./api";
 import { StatusWord } from "./plugin-bits";
@@ -76,7 +76,7 @@ export function GithubPluginPage() {
           onChange={(next) => {
             if (!next.length) return;
             setRules.mutate(
-              next.map((change) => ({ tool: change.id, rule: change.rule })),
+              next.map((change) => ({ tool: change.id, rule: toolRuleOf(change.rule) })),
               { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
             );
           }}

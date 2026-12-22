@@ -9,6 +9,7 @@
 use serde_json::{Value, json};
 
 use super::generated::{MARKER, TOML_MARKER};
+pub use crate::local_servers::LocalEntry;
 
 /// One agent with a pointer file, as the Agents card lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,32 +198,68 @@ fn toml_string(value: &str) -> String {
 }
 
 /// The file's text for its agent (or agents), per the contract's tables: each starts the helper
-/// (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac", "The entries").
-pub fn content(file: &str, pointer: &Pointer) -> Option<String> {
+/// (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac", "The entries"), then one
+/// entry per local server the person added on this computer (`crate::local_servers`), each the
+/// same helper with `--local <serverId>`: the app tells it how to start the server, so the file
+/// holds no command line of theirs and no secret.
+pub fn content(file: &str, pointer: &Pointer, locals: &[LocalEntry]) -> Option<String> {
     let helper = &pointer.helper;
     let args = pointer.args();
     let timeout_ms = TOOL_TIMEOUT_SECS * 1000;
-    let text = match file {
-        ".mcp.json" => pretty(json!({
-            "$comment": comment(),
-            "mcpServers": { "otterflo": { "type": "stdio", "command": helper, "args": args, "timeout": timeout_ms } }
-        })),
-        ".codex/config.toml" => {
-            let args = args.iter().map(|arg| toml_string(arg)).collect::<Vec<_>>().join(", ");
-            format!("{TOML_MARKER}\n\n[mcp_servers.otterflo]\ncommand = {}\nargs = [{args}]\ntool_timeout_sec = {TOOL_TIMEOUT_SECS}\n", toml_string(helper))
+    let local_args = |entry: &LocalEntry| otterflo_mcp::local_args_for(&pointer.user_id, &pointer.workspace_id, &pointer.agent, &entry.server_id);
+    // `{ command, args }` entries: the JSON files' own shape for the local servers.
+    let plain = |servers: &mut serde_json::Map<String, Value>, extra: Value| {
+        for entry in locals {
+            let mut value = json!({ "command": helper, "args": local_args(entry) });
+            if let (Some(object), Value::Object(extra)) = (value.as_object_mut(), &extra) {
+                object.extend(extra.clone());
+            }
+            servers.entry(entry.name.clone()).or_insert(value);
         }
-        ".cursor/mcp.json" => pretty(json!({ "mcpServers": { "otterflo": { "command": helper, "args": args } } })),
+    };
+    let text = match file {
+        ".mcp.json" => {
+            let mut servers = serde_json::Map::new();
+            servers.insert("otterflo".into(), json!({ "type": "stdio", "command": helper, "args": args, "timeout": timeout_ms }));
+            plain(&mut servers, json!({ "type": "stdio" }));
+            pretty(json!({ "$comment": comment(), "mcpServers": servers }))
+        }
+        ".codex/config.toml" => {
+            let list = |args: &[String]| args.iter().map(|arg| toml_string(arg)).collect::<Vec<_>>().join(", ");
+            let mut text = format!("{TOML_MARKER}\n\n[mcp_servers.otterflo]\ncommand = {}\nargs = [{}]\ntool_timeout_sec = {TOOL_TIMEOUT_SECS}\n", toml_string(helper), list(&args));
+            for entry in locals {
+                text.push_str(&format!("\n[mcp_servers.{}]\ncommand = {}\nargs = [{}]\n", entry.name, toml_string(helper), list(&local_args(entry))));
+            }
+            text
+        }
+        ".cursor/mcp.json" | ".kiro/settings/mcp.json" => {
+            let mut servers = serde_json::Map::new();
+            servers.insert("otterflo".into(), json!({ "command": helper, "args": args }));
+            plain(&mut servers, json!({}));
+            pretty(json!({ "mcpServers": servers }))
+        }
         ".gemini/settings.json" => {
             let mut servers = serde_json::Map::new();
             servers.insert(gemini_server(&pointer.slug), json!({ "command": helper, "args": args, "timeout": timeout_ms }));
+            plain(&mut servers, json!({}));
             pretty(json!({ "mcpServers": servers, "context": { "fileName": ["AGENTS.md"] } }))
         }
-        "opencode.json" => pretty(json!({
-            "$schema": "https://opencode.ai/config.json",
-            "mcp": { "otterflo": { "type": "local", "command": pointer.command(), "timeout": timeout_ms } }
-        })),
-        ".agents/mcp_config.json" => pretty(json!({ "mcpServers": { "otterflo": { "command": helper, "args": args, "timeoutSeconds": TOOL_TIMEOUT_SECS } } })),
-        ".kiro/settings/mcp.json" => pretty(json!({ "mcpServers": { "otterflo": { "command": helper, "args": args } } })),
+        "opencode.json" => {
+            let mut servers = serde_json::Map::new();
+            servers.insert("otterflo".into(), json!({ "type": "local", "command": pointer.command(), "timeout": timeout_ms }));
+            for entry in locals {
+                let mut command = vec![helper.clone()];
+                command.extend(local_args(entry));
+                servers.entry(entry.name.clone()).or_insert(json!({ "type": "local", "command": command }));
+            }
+            pretty(json!({ "$schema": "https://opencode.ai/config.json", "mcp": servers }))
+        }
+        ".agents/mcp_config.json" => {
+            let mut servers = serde_json::Map::new();
+            servers.insert("otterflo".into(), json!({ "command": helper, "args": args, "timeoutSeconds": TOOL_TIMEOUT_SECS }));
+            plain(&mut servers, json!({}));
+            pretty(json!({ "mcpServers": servers }))
+        }
         _ => return None,
     };
     Some(text)
@@ -246,7 +283,7 @@ mod tests {
 
     fn json_of(file: &str) -> Value {
         let agent = client_agent_of(file).unwrap();
-        serde_json::from_str(&content(file, &pointer(agent)).unwrap()).unwrap()
+        serde_json::from_str(&content(file, &pointer(agent), &[]).unwrap()).unwrap()
     }
 
     fn args(agent: &str) -> Value {
@@ -260,7 +297,7 @@ mod tests {
         assert_eq!(value["mcpServers"]["otterflo"], json!({ "type": "stdio", "command": HELPER, "args": args("claude-code"), "timeout": 600000 }));
         assert_eq!(value["mcpServers"].as_object().unwrap().len(), 1, "one server only");
         // No address, client or callback: the helper gets the tokens.
-        let text = content(".mcp.json", &pointer("claude-code")).unwrap();
+        let text = content(".mcp.json", &pointer("claude-code"), &[]).unwrap();
         for gone in ["\"url\"", "oauth", "clientId", "callbackPort", "/mcp/w/"] {
             assert!(!text.contains(gone), "{gone}");
         }
@@ -270,7 +307,7 @@ mod tests {
 
     #[test]
     fn writes_each_agents_own_entry() {
-        let codex = content(".codex/config.toml", &pointer("codex")).unwrap();
+        let codex = content(".codex/config.toml", &pointer("codex"), &[]).unwrap();
         assert!(codex.starts_with(TOML_MARKER));
         let entry = format!("\n\n[mcp_servers.otterflo]\ncommand = \"{HELPER}\"\nargs = [\"--user\", \"u1\", \"--workspace\", \"{WORKSPACE}\", \"--agent\", \"codex\"]\ntool_timeout_sec = 600\n");
         assert!(codex.ends_with(&entry), "{codex}");
@@ -284,15 +321,45 @@ mod tests {
         assert_eq!(opencode["mcp"]["otterflo"], json!({ "type": "local", "command": [HELPER, "--user", "u1", "--workspace", WORKSPACE, "--agent", "opencode"], "timeout": 600000 }));
         assert_eq!(json_of(".agents/mcp_config.json"), json!({ "mcpServers": { "otterflo": { "command": HELPER, "args": args("antigravity"), "timeoutSeconds": 600 } } }));
         assert_eq!(json_of(".kiro/settings/mcp.json"), json!({ "mcpServers": { "otterflo": { "command": HELPER, "args": args("kiro") } } }));
-        assert!(content("unknown.json", &pointer("claude-code")).is_none());
+        assert!(content("unknown.json", &pointer("claude-code"), &[]).is_none());
+    }
+
+    #[test]
+    fn each_local_server_is_one_more_entry_starting_the_helper() {
+        let locals = [LocalEntry { name: "acme-crm".into(), server_id: "lm_1".into() }, LocalEntry { name: "notes".into(), server_id: "lm_2".into() }];
+        let local = |agent: &str, id: &str| json!(["--user", "u1", "--workspace", WORKSPACE, "--agent", agent, "--local", id]);
+        let read = |file: &str| -> Value {
+            let agent = client_agent_of(file).unwrap();
+            serde_json::from_str(&content(file, &pointer(agent), &locals).unwrap()).unwrap()
+        };
+        let claude = read(".mcp.json");
+        let names: Vec<&String> = claude["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(names, ["otterflo", "acme-crm", "notes"]);
+        assert_eq!(claude["mcpServers"]["acme-crm"], json!({ "command": HELPER, "args": local("claude-code", "lm_1"), "type": "stdio" }));
+        assert_eq!(read(".cursor/mcp.json")["mcpServers"]["notes"], json!({ "command": HELPER, "args": local("cursor", "lm_2") }));
+        assert_eq!(read(".kiro/settings/mcp.json")["mcpServers"]["notes"]["args"], local("kiro", "lm_2"));
+        assert_eq!(read(".agents/mcp_config.json")["mcpServers"]["acme-crm"]["args"], local("antigravity", "lm_1"));
+        assert_eq!(read(".gemini/settings.json")["mcpServers"]["acme-crm"]["args"], local("gemini-cli", "lm_1"));
+        let opencode = read("opencode.json");
+        assert_eq!(opencode["mcp"]["notes"], json!({ "type": "local", "command": [HELPER, "--user", "u1", "--workspace", WORKSPACE, "--agent", "opencode", "--local", "lm_2"] }));
+        let codex = content(".codex/config.toml", &pointer("codex"), &locals).unwrap();
+        assert!(
+            codex.ends_with(&format!("\n[mcp_servers.notes]\ncommand = \"{HELPER}\"\nargs = [\"--user\", \"u1\", \"--workspace\", \"{WORKSPACE}\", \"--agent\", \"codex\", \"--local\", \"lm_2\"]\n")),
+            "{codex}"
+        );
+        assert!(codex.contains("[mcp_servers.acme-crm]"));
+        // Otterflo's own entry is never replaced by a local one of the same name.
+        let clash = [LocalEntry { name: "otterflo".into(), server_id: "lm_3".into() }];
+        let value: Value = serde_json::from_str(&content(".mcp.json", &pointer("claude-code"), &clash).unwrap()).unwrap();
+        assert_eq!(value["mcpServers"]["otterflo"]["args"], args("claude-code"));
     }
 
     #[test]
     fn a_helper_path_with_spaces_and_quotes_stays_one_value() {
         let odd = Pointer { helper: r#"/Users/alex/Apps/My "Otterflo".app/Contents/Helpers/otterflo-mcp"#.into(), ..pointer("codex") };
-        let codex = content(".codex/config.toml", &odd).unwrap();
+        let codex = content(".codex/config.toml", &odd, &[]).unwrap();
         assert!(codex.contains(r#"command = "/Users/alex/Apps/My \"Otterflo\".app/Contents/Helpers/otterflo-mcp""#), "{codex}");
-        let value: Value = serde_json::from_str(&content(".mcp.json", &odd).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&content(".mcp.json", &odd, &[]).unwrap()).unwrap();
         assert_eq!(value["mcpServers"]["otterflo"]["command"], odd.helper.as_str());
     }
 

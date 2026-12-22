@@ -27,6 +27,12 @@ export class ConnectAccountDto {
   @IsOptional()
   @IsArray()
   usedBy?: UsedByEntryDto[];
+
+  @ApiPropertyOptional({ example: 'Acme support inbox', description: "Its own name, one line, 1 to 60 characters, unique for the provider here in any case. Left out: the default (\"Sam's LinkedIn\", \"Acme LinkedIn\"). 409 when taken." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  name?: string;
 }
 
 /** POST …/plugins/accounts/key ("With a key"). */
@@ -77,14 +83,45 @@ export class ConnectMailboxDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+
+  @ApiPropertyOptional({ example: 'Acme support inbox', description: "Its own name, one line, 1 to 60 characters, unique for the provider here in any case. Left out: the default (\"Sam's LinkedIn\", \"Acme LinkedIn\"). 409 when taken." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  name?: string;
 }
 
 /** PATCH /v1/plugins/accounts/:accountId. */
 export class UpdateAccountDto {
+  @ApiPropertyOptional({
+    enum: ['me', 'workspace'],
+    description:
+      'Moves it (P20): `workspace` shares it with the team (owners and admins, their own account; `usedBy` required), `me` makes it the caller’s own (who connected it, or an owner or admin). Someone else’s own account is never taken. Its name and rules stay.',
+  })
+  @IsOptional()
+  @IsIn(['me', 'workspace'])
+  owner?: 'me' | 'workspace';
+
+  @ApiPropertyOptional({ example: "Sam's LinkedIn", description: 'Its new name: one line, 1 to 60 characters, unique for the provider here in any case (409 when taken).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  name?: string;
+
   @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string', nullable: true }, example: { send: 'allowed', delete: 'off' } })
   @IsOptional()
   @IsObject()
   rules?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string', nullable: true },
+    description: 'One tool’s rule, by API id, over its ability’s; null puts it back to its ability’s.',
+    example: { 'hubspot.contacts.update': 'ask' },
+  })
+  @IsOptional()
+  @IsObject()
+  apiRules?: Record<string, unknown>;
 
   @ApiPropertyOptional({ type: [UsedByEntryDto] })
   @IsOptional()
@@ -126,6 +163,31 @@ export class ListAccountsQueryDto {
   provider?: string;
 }
 
+/** GET …/plugins/accounts/default-name: the name the connect dialog starts with. */
+export class DefaultNameQueryDto {
+  @ApiProperty({ example: 'linkedin' })
+  @IsString()
+  @MaxLength(40)
+  provider: string;
+
+  @ApiProperty({ enum: ['me', 'workspace'] })
+  @IsIn(['me', 'workspace'])
+  owner: 'me' | 'workspace';
+}
+
+/** GET /v1/plugins/accounts/:accountId/owner-change: what moving it would stop (P20's confirm). */
+export class OwnerChangeQueryDto {
+  @ApiProperty({ enum: ['me', 'workspace'] })
+  @IsIn(['me', 'workspace'])
+  to: 'me' | 'workspace';
+
+  @ApiPropertyOptional({ description: 'For `workspace`: the team folders picked, comma-separated ids (General when left out).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  teams?: string;
+}
+
 /** GET …/plugins/activity: Lately (contracts/plugins.md, "Activity"). */
 export class ActivityQueryDto {
   @ApiPropertyOptional({ format: 'uuid', description: "One plugin's id (an account, the GitHub link or a database), for its page." })
@@ -153,6 +215,25 @@ export class RequestPluginDto {
   @IsString()
   @Matches(/^[a-z0-9][a-z0-9-]{0,39}$/, { message: 'provider is a provider id, such as notion' })
   provider: string;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true, description: 'The team folder it is for: a team the caller is in (Discover, P13).' })
+  @IsOptional()
+  @IsUUID()
+  teamId?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 280, example: 'So the weekly report agent can pull deal stages and campaign results.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(280)
+  reason?: string | null;
+}
+
+/** GET …/plugins/catalog/:provider (P13). */
+export class AppPageQueryDto {
+  @ApiPropertyOptional({ enum: ['all'], description: '`all`: every API of each group, not the first 20.' })
+  @IsOptional()
+  @IsIn(['all'])
+  apis?: 'all';
 }
 
 export const PLUGIN_REQUEST_FILTERS = ['open', 'handled', 'all'] as const;

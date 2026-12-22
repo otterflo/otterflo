@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOpe
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ActivityQueryDto, RequestPluginDto } from '../dto/plugins.dto.js';
+import { DiscoverService } from '../services/discover.service.js';
 import { PluginEventsService } from '../services/plugin-events.service.js';
 import { PluginRequestsService } from '../services/plugin-requests.service.js';
 import { PluginsHomeService } from '../services/plugins-home.service.js';
@@ -22,6 +23,7 @@ export class PluginsController {
     private readonly events: PluginEventsService,
     private readonly home: PluginsHomeService,
     private readonly requests: PluginRequestsService,
+    private readonly discover: DiscoverService,
   ) {}
 
   @Get()
@@ -34,10 +36,15 @@ export class PluginsController {
   }
 
   @Get('catalog')
-  @ApiOperation({ summary: 'What can be connected here', description: 'The connect service’s providers this server can connect now (gray, with why, when it can’t), IMAP, GitHub and Postgres (W120, W132), each with how many of its APIs read and change and how many triggers it has.' })
+  @ApiOperation({
+    summary: 'What can be connected here',
+    description:
+      'The connect service’s providers this server can connect now (gray, with why, when it can’t), IMAP, GitHub and Postgres (W120, W132), each with how many of its APIs read and change and how many triggers it has, ' +
+      'and Discover’s fields: each entry’s marketplace category, tool count, the lookups it can answer instead and its open requests; the categories with counts; Popular (contracts/lookups.md).',
+  })
   @ApiOkResponse({ schema: { type: 'object' } })
   catalog(@CurrentActor() actor: Actor, @Param('id') id: string) {
-    return this.list.catalog(actor, id);
+    return this.discover.catalog(actor, id);
   }
 
   @Get('activity')
@@ -61,9 +68,12 @@ export class PluginsController {
   }
 
   @Post('requests')
-  @ApiOperation({ summary: 'Ask an admin to connect a plugin', description: 'An Inbox item for the workspace’s owners and admins. One open request per person and provider: asking again makes it new.' })
+  @ApiOperation({
+    summary: 'Ask an admin to connect a plugin',
+    description: 'An Inbox item for the workspace’s owners and admins, with the team folder it is for and why. One open request per person and provider: asking again makes it new.',
+  })
   @ApiCreatedResponse({ schema: { type: 'object' } })
   request(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: RequestPluginDto) {
-    return this.requests.request(actor, id, body.provider);
+    return this.requests.request(actor, id, body.provider, { teamId: body.teamId ?? null, reason: body.reason ?? null });
   }
 }

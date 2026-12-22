@@ -18,6 +18,7 @@ const among = (column: string, values: readonly string[]) => `"${column}" IN (${
 @Index('idx_plugin_calls_workspace_id_created_at', { synchronize: false })
 @Index('idx_plugin_calls_approval_id', { synchronize: false })
 @Index('idx_plugin_calls_routine_id', { synchronize: false })
+@Index('idx_plugin_calls_mcp_server_id_created_at', { synchronize: false })
 export class PluginCall {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -33,6 +34,10 @@ export class PluginCall {
   @ManyToOne(() => PluginAccount, { onDelete: 'SET NULL' })
   @JoinColumn({ name: 'account_id' })
   account?: Relation<PluginAccount>;
+
+  /** A custom plugin's call (its tool): the server, while it exists. `accountHandle` keeps its name. */
+  @Column({ type: 'uuid', nullable: true })
+  mcpServerId: string | null;
 
   @Column({ type: 'text' })
   accountHandle: string;

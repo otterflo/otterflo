@@ -12,6 +12,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import { groupOf, groupOrder, PLUGIN_GROUPS, type PluginGroup } from '../lib/abilities.js';
 import { type AbilityCounts, countsOf, DATABASE_COUNTS, GITHUB_COUNTS } from '../lib/catalog-counts.js';
 import type { ConnectApi, ConnectProvider } from '../lib/connect-client.js';
+import { countsAsConnected } from '../lib/marketplace.js';
 import { MAIL_APIS } from '../lib/mail/mail-client.js';
 import { eventsFor } from '../../routines/lib/plugin-triggers.js';
 import { ConnectService } from './connect.service.js';
@@ -106,7 +107,7 @@ export class PluginsListService {
     const membership = await this.access.membership(actor, workspaceId);
     const manager = membership.role !== 'member';
     const plugins: Array<PluginView | OtherPlugin> = (await this.accounts.list(actor, workspaceId)).map((view) => {
-      const { handle: _handle, accountKind: _kind, abilities: _abilities, apis: _apis, triggers: _triggers, canManage: _manage, cantSee: _cantSee, routinesUsing: _routines, connectedAt: _connected, mail: _mail, ...plugin } = view;
+      const { accountKind: _kind, abilities: _abilities, apis: _apis, triggers: _triggers, canManage: _manage, cantSee: _cantSee, routinesUsing: _routines, connectedAt: _connected, mail: _mail, ...plugin } = view;
       return plugin;
     });
 
@@ -226,7 +227,8 @@ export class PluginsListService {
    */
   async catalog(actor: Actor, workspaceId: string): Promise<{ cloud: { mode: string; ready: boolean; canLink: boolean }; entries: CatalogEntry[] }> {
     const { plugins } = await this.list(actor, workspaceId);
-    const count = (provider: string) => plugins.filter((plugin) => plugin.provider === provider).length;
+    // A disconnected account isn't connected: the umbrella list still shows it, as Disconnected.
+    const count = (provider: string) => plugins.filter((plugin) => plugin.provider === provider && countsAsConnected(plugin)).length;
     const mode = this.connect.mode;
     const canLink = mode === 'self_hosted' && !actor.apiKey && (await this.cloud.isServerAdmin(actor));
     let block = await this.connect.block();
