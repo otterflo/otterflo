@@ -9,14 +9,21 @@ const MICROS_PER_CENT = 10_000;
 
 /**
  * A price of one unit: under 1¢ at most two significant digits ("0.1¢", "0.012¢"), under a dollar
- * in cents ("2¢", "1.5¢"), else dollars ("$1.20").
+ * in cents ("2¢", "1.5¢"), else dollars ("$1.20"). `most`: rounded up, for "up to 1.4¢".
  */
-export function centsLabel(micros: number): string {
-  const cents = Math.max(0, micros) / MICROS_PER_CENT;
-  if (cents === 0) return "0¢";
+export function centsLabel(micros: number, most = false): string {
+  const exact = Math.max(0, micros) / MICROS_PER_CENT;
+  if (exact === 0) return "0¢";
+  const cents = most ? roundedUp(exact) : exact;
   if (cents < 1) return `${trimZeros(cents.toPrecision(2))}¢`;
   if (cents < 100) return `${trimZeros(cents.toFixed(1))}¢`;
   return formatCents(cents);
+}
+
+/** Up to the last digit a label shows: two significant under a cent, tenths above. */
+function roundedUp(cents: number): number {
+  const scale = cents < 1 ? 10 ** (1 - Math.floor(Math.log10(cents))) : 10;
+  return Math.ceil(Number((cents * scale).toPrecision(12))) / scale;
 }
 
 function trimZeros(text: string): string {
@@ -34,15 +41,23 @@ export function unitLabel(unit: LookupUnit, per?: number): string {
 }
 
 /**
- * P10's Per call column: "0.2¢", "from 0.1¢" when the price depends on the input, and the unit
- * when it isn't a call ("2¢ per 10"). The column's header already says "per call".
+ * P10's Per call column. One price: "0.2¢", with its unit when it isn't a call ("2¢ per 10"); the
+ * column's header already says "per call". A range takes two lines: what most calls cost ("usually
+ * 0.085¢", said only when the service says so) or the least one can ("from 0.1¢"), over the most
+ * ("up to 2.5¢"), which is what a call holds.
  */
-export function priceLabel(price: LookupPrice | null): string {
-  if (!price) return "—";
-  const ranged = price.fromMicros < price.micros || (price.variants?.length ?? 0) > 0;
-  const amount = centsLabel(ranged ? Math.min(price.fromMicros, ...(price.variants ?? []).map((variant) => variant.fromMicros)) : price.micros);
+export function priceLines(price: LookupPrice | null): { price: string; most: string | null } {
+  if (!price) return { price: "—", most: null };
+  const variants = price.variants ?? [];
   const unit = price.unit === "call" ? "" : ` ${unitLabel(price.unit, price.per)}`;
-  return `${ranged ? "from " : ""}${amount}${unit}`;
+  const least = Math.min(price.fromMicros, ...variants.map((variant) => variant.fromMicros));
+  const most = Math.max(price.micros, ...variants.map((variant) => variant.micros));
+  // A variant priced by another unit (a page, not a call) has no "up to" of this one's.
+  const mixed = variants.some((variant) => variant.unit !== price.unit || variant.per !== price.per);
+  if (mixed) return { price: `from ${centsLabel(least)}${unit}`, most: null };
+  if (least >= most) return { price: `${centsLabel(price.micros)}${unit}`, most: null };
+  const low = price.usualMicros === undefined ? `from ${centsLabel(least)}` : `usually ${centsLabel(price.usualMicros)}`;
+  return { price: low, most: `up to ${centsLabel(most, true)}${unit}` };
 }
 
 /** Money as the account pages write it: "$7.31", "$0.04". */

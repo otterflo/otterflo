@@ -95,6 +95,7 @@ export function LookupsGallery() {
   const nearCap: LookupsOverview = { ...overviewWithLookup(mock, "ai_visibility", true), cap: { ...mock.cap, monthlyCapCents: 1200 } };
   const social = categoryPageFrom(mockState(), "social")!;
   const government = categoryPageFrom(mockState(), "government")!;
+  const travel = categoryPageFrom(mockState(), "travel")!;
   const leadGenWaveOne = categoryPageFrom(waveOneState(), "lead_gen")!;
   const searchWaveOne = categoryPageFrom(waveOneState(), "search_seo")!;
   const glyphs = Object.keys(PLATFORM_GLYPHS).filter((id) => id !== "github" && id !== "postgres");
@@ -131,6 +132,9 @@ export function LookupsGallery() {
         </Section>
         <Section id="p10" title="P10 · a category opened: Social media">
           <P10 initial={social} />
+        </Section>
+        <Section id="p10-prices" title="P10 · prices with a range: usually, from and up to (Travel)">
+          <P10 initial={travel} height={820} />
         </Section>
         <Section id="p11" title="P11 · a lookup off: what answers instead (menu open)">
           <P10 initial={social} menuOpenFor="social_search" height={1100} />

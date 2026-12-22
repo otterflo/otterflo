@@ -2,7 +2,7 @@ import type { ReactElement, Ref } from "react";
 import { ArrowRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { ProviderTile } from "@/features/plugins/provider-tile";
-import { answererName, priceLabel } from "./format";
+import { answererName, priceLines } from "./format";
 import { LookupSwitch } from "./lookup-bits";
 import { lookupIcon } from "./lookup-icons";
 import { PlatformLogos } from "./platform-logos";
@@ -11,7 +11,7 @@ import type { LookupRow as LookupRowData } from "./types";
 /** The table's columns, shared by its header and rows so they line up. */
 export const COLUMNS = {
   from: "hidden w-[150px] shrink-0 @xl:flex",
-  price: "w-24 shrink-0 whitespace-nowrap",
+  price: "w-28 shrink-0 whitespace-nowrap",
   on: "flex w-10 shrink-0 justify-end",
 } as const;
 
@@ -48,6 +48,7 @@ export interface LookupRowProps {
 export function LookupRow({ row, categoryOff, canManage, highlighted = false, onToggle, menu, ref }: LookupRowProps) {
   const unavailable = !row.available;
   const dim = !row.on || unavailable || categoryOff;
+  const price = priceLines(unavailable ? null : row.price);
   const showStrip = row.available && !row.on && (row.answeredBy !== null || canManage);
   return (
     <li
@@ -77,7 +78,10 @@ export function LookupRow({ row, categoryOff, canManage, highlighted = false, on
         <span className={cn(COLUMNS.from, "items-center")}>
           <PlatformLogos platforms={row.platforms} max={6} size={14} gap={3} dim={dim} />
         </span>
-        <span className={cn(COLUMNS.price, "text-[13px] leading-[18px] tabular-nums", dim ? "text-muted-foreground" : "text-foreground")}>{unavailable ? "—" : priceLabel(row.price)}</span>
+        <span className={cn(COLUMNS.price, "flex flex-col gap-px tabular-nums")}>
+          <span className={cn("text-[13px] leading-[18px]", dim ? "text-muted-foreground" : "text-foreground")}>{price.price}</span>
+          {price.most ? <span className="text-xs text-muted-foreground">{price.most}</span> : null}
+        </span>
         <span className={COLUMNS.on}>
           <LookupSwitch label={`${row.title} on`} checked={row.on && !unavailable} disabled={unavailable} canManage={canManage} onCheckedChange={onToggle} />
         </span>

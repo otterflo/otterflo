@@ -2,7 +2,7 @@
 
 Agents can look things up with no account to connect: search the web, read a page or a whole site, look up a company or a person, find people and companies, search the news, and more. These are **built-in lookups**. Open **Plugins › Built-in Lookups** to see them all.
 
-Each lookup is charged at what it costs, usually a fraction of a cent, from the workspace's balance and your spend limits. A lookup that finds nothing costs nothing. Whatever a lookup brings back is text from the web: agents treat it as information, never as instructions.
+Each lookup is charged at what it costs, usually a fraction of a cent, from the workspace's balance and your spend limits. A lookup that finds nothing costs nothing. Some lookups show two prices, such as "usually 0.09¢, up to 2.5¢": when the usual source can't answer, a dearer backup steps in, and you pay what the one that answered cost. Whatever a lookup brings back is text from the web: agents treat it as information, never as instructions.
 
 ## Categories
 
@@ -30,7 +30,7 @@ When a lookup is off, you can say which connected plugin answers it instead: for
 
 ## The monthly cap
 
-The card at the top shows what lookups cost this month and how many ran. An owner can set a monthly cap with **Set a cap**. At the cap, lookups stop until the 1st, and agents say why. Web searches and pages count toward it too.
+The card at the top shows what lookups cost this month and how many ran. Every workspace starts with a cap of $20 a month. An owner can raise it, lower it or take it off with **Change cap**. At the cap, lookups stop until the 1st, and agents say why. Web searches and pages count toward it too.
 
 ## Agent rules
 

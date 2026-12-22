@@ -31,6 +31,7 @@ export interface LookupPriceVariant {
   readonly unit: LookupPriceUnit;
   readonly micros: number;
   readonly fromMicros: number;
+  readonly usualMicros?: number;
   readonly per?: number;
   readonly unitsFrom?: string;
 }
@@ -43,6 +44,8 @@ export interface LookupPrice {
   readonly micros: number;
   /** The least one unit costs, for "from 0.1¢". Equal to `micros` when there is one price. */
   readonly fromMicros: number;
+  /** What one unit costs most of the time, when a dearer backup source sets `micros`: "usually 0.09¢, up to 2.5¢". */
+  readonly usualMicros?: number;
   /** `results`: the block size, charged per block rounded up (10: per 10 results). */
   readonly per?: number;
   /** The input that sets how many units a call may use: `limit` (results), `maxPages` (page). */

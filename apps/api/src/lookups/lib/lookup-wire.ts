@@ -61,6 +61,9 @@ export interface LookupCallAnswer {
 const UNITS = new Set(['call', 'results', 'page', 'match']);
 const nonNegative = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
+/** What one unit usually costs, when the service says so and it's under the most it can cost. */
+const usualOf = (usual: unknown, micros: number): { usualMicros?: number } => (nonNegative(usual) && usual < micros ? { usualMicros: usual } : {});
+
 /** A price from the service, or null when it isn't one. */
 export function readPrice(value: unknown): LookupPrice | null {
   if (!value || typeof value !== 'object') return null;
@@ -78,6 +81,7 @@ export function readPrice(value: unknown): LookupPrice | null {
             unit: v.unit as LookupPrice['unit'],
             micros: v.micros,
             fromMicros: nonNegative(v.fromMicros) ? v.fromMicros : v.micros,
+            ...usualOf(v.usualMicros, v.micros),
             ...(nonNegative(v.per) && v.per > 0 ? { per: v.per } : {}),
             ...(typeof v.unitsFrom === 'string' ? { unitsFrom: v.unitsFrom } : {}),
           },
@@ -88,6 +92,7 @@ export function readPrice(value: unknown): LookupPrice | null {
     unit: price.unit as LookupPrice['unit'],
     micros: price.micros,
     fromMicros,
+    ...usualOf(price.usualMicros, price.micros),
     ...(nonNegative(price.per) && price.per > 0 ? { per: price.per } : {}),
     ...(typeof price.unitsFrom === 'string' ? { unitsFrom: price.unitsFrom } : {}),
     missesCharged: price.missesCharged === true,
@@ -215,7 +220,10 @@ export const centsOf = (micros: number): number => Math.round(micros) / 10_000;
 export function lookupRefusal(error: WebServiceError, call: { hosted: boolean; own: boolean; url?: string }): { words: string; code: string } {
   switch (error.code) {
     case 'invalid': {
-      if (error.details?.reason === 'input_refused') return { words: "That lookup couldn't run with those inputs. Try other ones.", code: 'invalid' };
+      if (error.details?.reason === 'input_refused') {
+        const needs = typeof error.details.needs === 'string' ? oneLine(error.details.needs, 200).replace(/[.\s]+$/, '') : '';
+        return { words: `That lookup couldn't run with those inputs. ${needs ? `It needs ${needs}.` : 'Try other ones.'}`, code: 'invalid' };
+      }
       const issues = Array.isArray(error.details?.issues) ? (error.details.issues as unknown[]) : [];
       const first = issues[0] && typeof issues[0] === 'object' ? (issues[0] as { path?: unknown; message?: unknown }) : null;
       const path = Array.isArray(first?.path) ? first.path.join('.') : typeof first?.path === 'string' ? first.path : '';

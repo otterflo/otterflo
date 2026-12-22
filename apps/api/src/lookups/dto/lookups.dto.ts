@@ -31,7 +31,7 @@ export class SetLookupDto {
 }
 
 export class PatchLookupSettingsDto {
-  @ApiPropertyOptional({ nullable: true, minimum: 100, maximum: 10_000_000, description: 'The monthly cap in cents (owners); null: no cap.' })
+  @ApiPropertyOptional({ nullable: true, minimum: 100, maximum: 10_000_000, description: 'The monthly cap in cents (owners), $20 until one changes it; null: no cap.' })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(100)

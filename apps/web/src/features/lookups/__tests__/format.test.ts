@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answererLine, answererName, capLabel, categoryLine, centsLabel, lookupsCount, moneyLabel, offLine, onLine, priceLabel, unitLabel, usageLine } from "../format";
+import { answererLine, answererName, capLabel, categoryLine, centsLabel, lookupsCount, moneyLabel, offLine, onLine, priceLines, unitLabel, usageLine } from "../format";
 import { DANA, HOOTSUITE, HUBSPOT } from "./fixtures";
 
 describe("Lookup prices", () => {
@@ -19,15 +19,36 @@ describe("Lookup prices", () => {
     expect(centsLabel(1_200_000)).toBe("$1.20");
   });
 
-  it("says the unit when a price isn't per call, and from when it depends on the input", () => {
-    expect(priceLabel({ unit: "call", micros: 20_000, fromMicros: 20_000, missesCharged: false })).toBe("2¢");
-    expect(priceLabel({ unit: "results", micros: 2_000, fromMicros: 2_000, per: 10, missesCharged: false })).toBe("0.2¢ per 10");
-    expect(priceLabel({ unit: "match", micros: 40_000, fromMicros: 40_000, missesCharged: false })).toBe("4¢ per match");
-    expect(priceLabel({ unit: "call", micros: 200_000, fromMicros: 20_000, missesCharged: false })).toBe("from 2¢");
-    expect(priceLabel({ unit: "call", micros: 2_000, fromMicros: 2_000, missesCharged: false, variants: [{ when: { mode: "pages" }, unit: "page", micros: 2_000, fromMicros: 2_000 }] })).toBe(
-      "from 0.2¢",
-    );
-    expect(priceLabel(null)).toBe("—");
+  it("rounds the most a call can cost up, never down", () => {
+    expect(centsLabel(13_500, true)).toBe("1.4¢");
+    expect(centsLabel(10_010, true)).toBe("1.1¢");
+    expect(centsLabel(3_250, true)).toBe("0.33¢");
+    expect(centsLabel(9_990, true)).toBe("1¢");
+    expect(centsLabel(25_000, true)).toBe("2.5¢");
+    expect(centsLabel(1_000, true)).toBe("0.1¢");
+    expect(centsLabel(246_000, true)).toBe("24.6¢");
+    expect(centsLabel(0, true)).toBe("0¢");
+  });
+
+  it("says one price on one line, with its unit when it isn't per call", () => {
+    expect(priceLines({ unit: "call", micros: 20_000, fromMicros: 20_000, missesCharged: false })).toEqual({ price: "2¢", most: null });
+    expect(priceLines({ unit: "results", micros: 2_000, fromMicros: 2_000, per: 10, missesCharged: false })).toEqual({ price: "0.2¢ per 10", most: null });
+    expect(priceLines({ unit: "match", micros: 40_000, fromMicros: 40_000, missesCharged: false })).toEqual({ price: "4¢ per match", most: null });
+    expect(priceLines(null)).toEqual({ price: "—", most: null });
+  });
+
+  it("says a range on two lines, and usually only when the service does", () => {
+    expect(priceLines({ unit: "call", micros: 25_000, fromMicros: 850, usualMicros: 850, missesCharged: false })).toEqual({ price: "usually 0.085¢", most: "up to 2.5¢" });
+    expect(priceLines({ unit: "results", micros: 10_000, fromMicros: 2_000, usualMicros: 2_000, per: 10, missesCharged: false })).toEqual({ price: "usually 0.2¢", most: "up to 1¢ per 10" });
+    expect(priceLines({ unit: "call", micros: 200_000, fromMicros: 20_000, missesCharged: false })).toEqual({ price: "from 2¢", most: "up to 20¢" });
+    // The most is the dearest variant's.
+    expect(
+      priceLines({ unit: "call", micros: 20_000, fromMicros: 20_000, missesCharged: false, variants: [{ when: { depth: "deep" }, unit: "call", micros: 200_000, fromMicros: 200_000 }] }),
+    ).toEqual({ price: "from 2¢", most: "up to 20¢" });
+    // A variant priced by the page has no "up to" a call.
+    expect(
+      priceLines({ unit: "call", micros: 2_000, fromMicros: 2_000, missesCharged: false, variants: [{ when: { mode: "pages" }, unit: "page", micros: 2_000, fromMicros: 2_000 }] }),
+    ).toEqual({ price: "from 0.2¢", most: null });
   });
 
   it("names units", () => {

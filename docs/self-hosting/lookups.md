@@ -25,7 +25,7 @@ A lookup the service can't answer yet shows as "Coming soon" and isn't listed to
 
 - **Plugins › Lookups:** owners and admins turn whole categories and single lookups on and off for the workspace, and categories for each team folder; members see the same pages without switches. A lookup that is off can name a plugin account that answers it instead: agents are told to use that plugin (nothing reroutes calls by itself). "New team folders start on" decides whether a team folder made from now on starts with lookups on. With no setting, everything is on. The guide's page is [Built-in lookups](../guide/lookups.md).
 - **Agent rules:** `web_search` and `web_fetch` are in "Search and read the web"; every other lookup is in "Use built-in lookups". Each only reads, so with no rule it runs; each can be set to Ask or Off. A `webfetch` rule ("Sandbox internet access") set to Off turns `web_search` and `web_fetch` Off too, never the other lookups. A run kept to one folder (Fix with agent, for one) gets none of them.
-- **The monthly cap:** an owner can cap what lookups cost the workspace in a month, the web tools included. A call that would pass it is refused with the cap in words, until the 1st (UTC).
+- **The monthly cap:** lookups cost a workspace at most $20 in a month, the web tools included, until an owner changes the cap or takes it off. A call that would pass it is refused with the cap in words, until the 1st (UTC).
 - **Budgets:** each call is held from the run's own limit and every monthly budget that charges it before it goes out, at its worst case (a search for 50 results holds 5 blocks of 10), and charged what it cost once it answered: never more than the hold. Nothing found, a refusal or a failure costs nothing. Runs on a person's own agent plan still count their lookups: the plan pays for the model, not the web.
 
 ## Addresses
@@ -72,7 +72,7 @@ The API waits 20 seconds for a search and 45 for a page.
 
 ### The other lookups
 
-**`GET /lookups/availability`** (a workspace header when the API has one) answers which lookups this server can use now, each with its price (money in micro-dollars: 1 cent is 10,000; the price's shape is the package's `LookupPrice`):
+**`GET /lookups/availability`** (a workspace header when the API has one) answers which lookups this server can use now, each with its price (money in micro-dollars: 1 cent is 10,000; the price's shape is the package's `LookupPrice`; `micros` is the most a unit can cost, so count your dearest source there, and add `usualMicros` when most calls cost less):
 
 ```json
 {
@@ -98,7 +98,7 @@ The API waits 20 seconds for a search and 45 for a page.
 
 | Status, code | When |
 |---|---|
-| `400 invalid` | The input doesn't fit (`details.issues`: paths and messages), a bad cursor, or the source refused the input (`details.reason: "input_refused"`) |
+| `400 invalid` | The input doesn't fit (`details.issues`: paths and messages), a bad cursor, or the source refused the input (`details.reason: "input_refused"`; `details.needs` may say what it takes, as in "three-letter airport codes, such as JFK and LHR", and the agent reads "It needs ….") |
 | `400 private_address` | An address the lookup reads isn't public |
 | `404 not_found` | No such lookup (`details.reason: "no_such_lookup"`), or the thing asked for doesn't exist (`details.reason: "not_found"`) |
 | `401 unauthorized` | A wrong token |

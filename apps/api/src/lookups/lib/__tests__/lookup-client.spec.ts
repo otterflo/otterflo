@@ -63,8 +63,9 @@ describe("Otterflo Cloud's lookup service, on the fake cloud", () => {
     expect(read.lookups.get('company_lookup')).toEqual({ available: true, reason: null, price: lookupById('company_lookup')!.price });
     expect(read.lookups.get('flight_search')).toEqual({ available: true, reason: null, price: lookupById('flight_search')!.price });
     expect(read.lookups.get('laws_and_regulations')).toEqual({ available: false, reason: 'not_offered', price: null });
-    expect(FAKE_AVAILABLE).toHaveLength(47);
+    expect(FAKE_AVAILABLE).toHaveLength(46);
     expect(FAKE_AVAILABLE).not.toContain('laws_and_regulations');
+    expect(FAKE_AVAILABLE).not.toContain('clinical_trials');
   });
 
   it("takes the seed's available, paused lookups and answers", async () => {
@@ -73,7 +74,7 @@ describe("Otterflo Cloud's lookup service, on the fake cloud", () => {
     expect(read.lookups.get('laws_and_regulations')?.available).toBe(true);
     expect(read.lookups.get('flight_search')?.available).toBe(true);
     expect(read.lookups.get('news_search')).toMatchObject({ available: false, reason: 'paused' });
-    const answer = await backend.call('flight_search', { input: { from: 'AUS', to: 'SFO', departDate: '2027-01-10' }, maxCostMicros: 1000 }, { workspaceId: WORKSPACE }, 30_000);
+    const answer = await backend.call('flight_search', { input: { from: 'AUS', to: 'SFO', departDate: '2027-01-10' }, maxCostMicros: 25_000 }, { workspaceId: WORKSPACE }, 30_000);
     expect(answer).toMatchObject({ answer: { found: true, flights: [{ price: 210 }] } });
     await expect(backend.call('news_search', { input: { query: 'acme' }, maxCostMicros: 2000 }, { workspaceId: WORKSPACE }, 30_000)).rejects.toMatchObject({ status: 503, details: { reason: 'paused' } });
   });

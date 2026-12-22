@@ -128,7 +128,7 @@ export const ENTRIES: Entry[] = [
   e("company_tech", "lead_gen", "Check a company's tech", "The software a company uses", ["company_sites"], 2, call(8_000)),
 
   e("news_search", "news", "Search the news", "Recent articles on a topic", ["news", "google"], 1, per10(C)),
-  e("company_news", "news", "Get a company's news", "News about one company", ["news"], 1, per10(C)),
+  e("company_news", "news", "Get a company's news", "News about one company", ["news"], 1, { ...per10(5 * C), fromMicros: C, usualMicros: C }),
 
   e("product_search", "ecommerce", "Search a store", "Products for a query on a store", STORES7, 2, call(920, 750)),
   e("product_lookup", "ecommerce", "Look up a product", "Price, stock, seller and rating", STORES7, 2, call(920, 750)),
@@ -136,9 +136,9 @@ export const ENTRIES: Entry[] = [
   e("app_lookup", "ecommerce", "Look up an app", "An app store listing with reviews", ["app_store", "google_play"], 2, call(1_000)),
   e("store_catalog", "ecommerce", "List a store's products", "Everything a Shopify store sells", ["shopify"], 2, call(1_000)),
 
-  e("flight_search", "travel", "Search flights", "Flights and prices on given dates", ["google_flights"], 2, call(850)),
+  e("flight_search", "travel", "Search flights", "Flights and prices on given dates", ["google_flights"], 2, { ...call(25_000, 850), usualMicros: 850 }),
   e("hotel_search", "travel", "Search hotels", "Hotels and prices for a place and dates", ["google_hotels", "booking"], 2, call(1_500)),
-  e("place_search", "travel", "Find places", "Businesses near a place", ["google_maps"], 2, call(1_000)),
+  e("place_search", "travel", "Find places", "Businesses near a place", ["google_maps"], 2, call(25_000, 140)),
   e("place_reviews", "travel", "Read place reviews", "Reviews from Google Maps or Tripadvisor", ["google_maps", "tripadvisor"], 2, call(1_000)),
   e("rental_search", "travel", "Search rentals", "Airbnb and Vrbo listings", ["airbnb", "vrbo"], 2, call(2_000)),
 
