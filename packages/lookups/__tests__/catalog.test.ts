@@ -38,7 +38,7 @@ const WAVE_1: Record<string, unknown> = {
 };
 
 /** No supplier answers these yet: "Coming soon". */
-const UNANSWERED = ['laws_and_regulations'];
+const UNANSWERED = ['laws_and_regulations', 'clinical_trials'];
 
 describe('the catalog', () => {
   it('has 9 categories and 50 lookups, counted per category', () => {

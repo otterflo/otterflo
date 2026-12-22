@@ -198,8 +198,8 @@ describe('the built-in lookups (e2e)', () => {
     expect(page.categories.map((category: Json) => category.id)).toEqual(['search_seo', 'social', 'lead_gen', 'news', 'ecommerce', 'travel', 'finance', 'jobs', 'government']);
     expect(page.categories[0]).toMatchObject({ title: 'Search & SEO', icon: 'SearchAreaIcon', lookups: 10, available: 10, fromMicros: 390, status: 'active' });
     expect(page.categories.find((category: Json) => category.id === 'travel')).toMatchObject({ lookups: 5, available: 5, status: 'active' });
-    // No supplier answers laws_and_regulations yet: the fake cloud has no price for it.
-    expect(page.categories.find((category: Json) => category.id === 'government')).toMatchObject({ lookups: 3, available: 2, status: 'active' });
+    // No supplier answers laws_and_regulations or clinical_trials yet: the fake cloud has no price for them.
+    expect(page.categories.find((category: Json) => category.id === 'government')).toMatchObject({ lookups: 3, available: 1, status: 'active' });
     expect(page.lookups.find((one: Json) => one.id === 'laws_and_regulations')).toMatchObject({ available: false });
     expect(page.lookups.find((one: Json) => one.id === 'news_search')).toMatchObject({ summary: 'Recent articles on a topic', on: true, available: true });
     // Members read; they change nothing.

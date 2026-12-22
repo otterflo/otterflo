@@ -3060,18 +3060,10 @@
       ],
       "price": {
         "unit": "call",
-        "micros": 246000,
+        "micros": 3900,
         "fromMicros": 150,
         "missesCharged": false,
         "variants": [
-          {
-            "when": {
-              "platform": "amazon"
-            },
-            "unit": "call",
-            "micros": 246000,
-            "fromMicros": 150
-          },
           {
             "when": {
               "platform": "walmart"
@@ -3103,6 +3095,14 @@
             "unit": "call",
             "micros": 3900,
             "fromMicros": 2030
+          },
+          {
+            "when": {
+              "platform": "amazon"
+            },
+            "unit": "call",
+            "micros": 150,
+            "fromMicros": 150
           }
         ]
       },
@@ -3500,7 +3500,7 @@
       "price": {
         "unit": "call",
         "micros": 3250,
-        "fromMicros": 140,
+        "fromMicros": 120,
         "missesCharged": false,
         "variants": [
           {
@@ -3509,7 +3509,8 @@
             },
             "unit": "call",
             "micros": 25000,
-            "fromMicros": 140
+            "fromMicros": 120,
+            "usualMicros": 150
           }
         ]
       },
@@ -4120,13 +4121,11 @@
       },
       "answer": "jobs[]: title, company, location, remote, postedAt, salary? (min, max, currency, period), url",
       "answerList": "jobs",
-      "platforms": [
-        "indeed"
-      ],
+      "platforms": ["indeed", "linkedin"],
       "price": {
         "unit": "call",
-        "micros": 2520,
-        "fromMicros": 450,
+        "micros": 3200,
+        "fromMicros": 350,
         "missesCharged": false
       },
       "doing": "Searching jobs",
@@ -4467,12 +4466,7 @@
       "platforms": [
         "clinical"
       ],
-      "price": {
-        "unit": "call",
-        "micros": 50000,
-        "fromMicros": 50000,
-        "missesCharged": false
-      },
+      "price": null,
       "doing": "Searching clinical trials",
       "done": "Searched clinical trials",
       "answerProviders": []
