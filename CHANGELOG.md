@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/otterflo/otterflo/compare/v0.29.0...v0.30.0) (2026-12-22)
+
+
+### Features
+
+* **lookups:** a $20 monthly cap by default, and prices that show their range ([#186](https://github.com/otterflo/otterflo/issues/186)) ([9ad23eb](https://github.com/otterflo/otterflo/commit/9ad23eb6c66f1fb35fe84d6997968b920dd5b89a))
+
 ## [0.29.0](https://github.com/otterflo/otterflo/compare/v0.28.0...v0.29.0) (2026-12-22)
 
 
