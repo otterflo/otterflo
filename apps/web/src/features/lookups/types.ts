@@ -13,11 +13,13 @@ export interface LookupPrice {
   micros: number;
   /** The least one unit costs ("from 0.1¢"). Equal to `micros` when there is one price. */
   fromMicros: number;
+  /** What one unit costs most of the time, when a dearer backup source sets `micros`. */
+  usualMicros?: number;
   /** `results`: the block size (10: per 10 results). */
   per?: number;
   unitsFrom?: string;
   missesCharged: boolean;
-  variants?: Array<{ when: Record<string, string | number | boolean>; unit: LookupUnit; micros: number; fromMicros: number; per?: number; unitsFrom?: string }>;
+  variants?: Array<{ when: Record<string, string | number | boolean>; unit: LookupUnit; micros: number; fromMicros: number; usualMicros?: number; per?: number; unitsFrom?: string }>;
 }
 
 export interface LookupPlatform {

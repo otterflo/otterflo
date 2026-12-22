@@ -4,6 +4,7 @@ import type { DataSource } from 'typeorm';
 import { resetsOn } from '../../cloud/lib/plan-limits.js';
 import { ToolError } from '../../mcp/lib/paths.js';
 import { cents, dollars } from '../../spend/lib/budget-math.js';
+import { DEFAULT_MONTHLY_CAP_CENTS } from '../entities/lookup-setting.entity.js';
 
 /** The team id the unique index reads for "no team". */
 const NO_TEAM = '00000000-0000-0000-0000-000000000000';
@@ -44,15 +45,23 @@ export class LookupSpendService {
 
   /**
    * Holds `holdCents` for a call of `lookup` by `teamId` in the workspace's month: refused with
-   * `budget` when the cap is set and this would pass it. Answers the month it held in.
+   * `budget` when this would pass the cap (the default one until an owner changes it; none when
+   * they chose none). Answers the month it held in.
    */
   async hold(input: { workspaceId: string; lookup: string; teamId: string | null; holdCents: number }): Promise<string> {
     const month = usageMonth();
     const hold = cents(input.holdCents);
     await this.db.transaction(async (tx) => {
-      const settings: Array<{ monthly_cap_cents: string | null }> = await tx.query(`SELECT "monthly_cap_cents" FROM "lookup_settings" WHERE "workspace_id" = $1 FOR UPDATE`, [input.workspaceId]);
-      const cap = settings[0]?.monthly_cap_cents;
-      if (cap !== null && cap !== undefined) {
+      const locked = (): Promise<Array<{ monthly_cap_cents: string | null }>> =>
+        tx.query(`SELECT "monthly_cap_cents" FROM "lookup_settings" WHERE "workspace_id" = $1 FOR UPDATE`, [input.workspaceId]);
+      let [settings] = await locked();
+      if (!settings) {
+        // The workspace's first call: its row, with the defaults, for the lock two calls at once share.
+        await tx.query(`INSERT INTO "lookup_settings" ("workspace_id") VALUES ($1) ON CONFLICT ("workspace_id") DO NOTHING`, [input.workspaceId]);
+        [settings] = await locked();
+      }
+      const cap = settings ? settings.monthly_cap_cents : DEFAULT_MONTHLY_CAP_CENTS;
+      if (cap !== null) {
         const capCents = Number(cap);
         const used: Array<{ total: string | null }> = await tx.query(
           `SELECT COALESCE(SUM("spent_cents" + "held_cents"), 0) AS "total" FROM "lookup_usage" WHERE "workspace_id" = $1 AND "month" = $2`,
@@ -60,7 +69,7 @@ export class LookupSpendService {
         );
         if (Number(used[0]?.total ?? 0) + hold > capCents) {
           const resets = resetsOn(monthResetsAt());
-          throw new ToolError(`This workspace's lookups reached their ${dollars(capCents)} monthly cap. They start again on ${resets}.`, 'budget');
+          throw new ToolError(`This workspace's lookups reached their ${dollars(capCents)} monthly cap. They start again on ${resets}. An owner can raise the cap in Plugins › Built-in lookups.`, 'budget');
         }
       }
       await tx.query(UPSERT, [input.workspaceId, month, input.lookup, input.teamId, 0, 0, hold]);

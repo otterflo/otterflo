@@ -13,7 +13,7 @@ import { CAP_MAX_CENTS, CAP_MIN_CENTS } from "./model";
 export function readCap(mode: "cap" | "none", amount: string): { ok: true; cents: number | null } | { ok: false; error: string } {
   if (mode === "none") return { ok: true, cents: null };
   const cents = parseDollars(amount);
-  if (cents === null) return { ok: false, error: "Enter an amount in dollars, like 50." };
+  if (cents === null) return { ok: false, error: "Enter an amount in dollars, like 20." };
   if (cents < CAP_MIN_CENTS) return { ok: false, error: `The smallest cap is ${capLabel(CAP_MIN_CENTS)}.` };
   if (cents > CAP_MAX_CENTS) return { ok: false, error: `The largest cap is ${capLabel(CAP_MAX_CENTS)}.` };
   return { ok: true, cents };
@@ -45,7 +45,7 @@ export function CapDialog({
 
 function CapForm({ monthlyCapCents, saving, onSave }: { monthlyCapCents: number | null; saving: boolean; onSave: (cents: number | null) => void }) {
   const [mode, setMode] = useState<"cap" | "none">(monthlyCapCents === null ? "none" : "cap");
-  const [amount, setAmount] = useState(monthlyCapCents === null ? "50" : String(monthlyCapCents / 100));
+  const [amount, setAmount] = useState(monthlyCapCents === null ? "20" : String(monthlyCapCents / 100));
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
     const read = readCap(mode, amount);

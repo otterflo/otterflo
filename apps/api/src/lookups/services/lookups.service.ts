@@ -29,6 +29,7 @@ import type {
   TeamRowDto,
   TeamTargetClearedDto,
 } from '../dto/lookups.dto.js';
+import { DEFAULT_MONTHLY_CAP_CENTS } from '../entities/lookup-setting.entity.js';
 import { FakeCloudLookups, type FakeCloudLookupsSeed } from '../lib/fake-cloud-lookups.js';
 import type { LookupBackend } from '../lib/lookup-client.js';
 import { answeredLine, categoryCard, categoryCards, type LookupState, lookupList, lookupRow, type NamedSwitch, offLine, type PageInputs, teamRow } from '../lib/lookup-pages.js';
@@ -326,7 +327,8 @@ export class LookupsService {
       [workspaceId],
     );
     const row = rows[0];
-    return { monthlyCapCents: row?.monthly_cap_cents === null || row?.monthly_cap_cents === undefined ? null : Number(row.monthly_cap_cents), newTeamFoldersOn: row?.new_team_folders_on ?? true };
+    if (!row) return { monthlyCapCents: DEFAULT_MONTHLY_CAP_CENTS, newTeamFoldersOn: true };
+    return { monthlyCapCents: row.monthly_cap_cents === null ? null : Number(row.monthly_cap_cents), newTeamFoldersOn: row.new_team_folders_on };
   }
 
   /** `GET /v1/workspaces/:id/lookups` (P9). */

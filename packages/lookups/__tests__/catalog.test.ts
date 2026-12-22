@@ -34,7 +34,7 @@ const WAVE_1: Record<string, unknown> = {
   people_search: { unit: 'results', micros: 20_000, fromMicros: 20_000, per: 10, unitsFrom: 'limit', missesCharged: false },
   company_search: { unit: 'results', micros: 4_000, fromMicros: 4_000, per: 10, unitsFrom: 'limit', missesCharged: false },
   news_search: { unit: 'results', micros: 2_000, fromMicros: 2_000, per: 10, unitsFrom: 'limit', missesCharged: false },
-  company_news: { unit: 'results', micros: 2_000, fromMicros: 2_000, per: 10, unitsFrom: 'limit', missesCharged: false },
+  company_news: { unit: 'results', micros: 10_000, fromMicros: 2_000, usualMicros: 2_000, per: 10, unitsFrom: 'limit', missesCharged: false },
 };
 
 /** No supplier answers these yet: "Coming soon". */
@@ -96,6 +96,11 @@ describe('the catalog', () => {
       for (const p of [e.price, ...(e.price.variants ?? [])]) {
         expect(Number.isInteger(p.fromMicros) && p.fromMicros >= 0, e.id).toBe(true);
         expect(p.micros, e.id).toBeGreaterThanOrEqual(p.fromMicros);
+        // What it usually costs is said only when a dearer backup sets the most.
+        if (p.usualMicros !== undefined) {
+          expect(p.usualMicros, e.id).toBeGreaterThanOrEqual(p.fromMicros);
+          expect(p.usualMicros, e.id).toBeLessThan(p.micros);
+        }
       }
       for (const v of e.price.variants ?? []) {
         for (const [key, value] of Object.entries(v.when)) {

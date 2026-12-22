@@ -162,6 +162,10 @@ describe('the built-in lookups (e2e)', () => {
   });
 
   it('refuses a call past the monthly cap, and counts the web tools toward it', async () => {
+    // $20 a month until an owner changes it, and another setting's change leaves it there.
+    const capNow = async () => ((await admin.agent.get(base()).expect(200)).body as Json).cap.monthlyCapCents as number | null;
+    expect(await capNow()).toBe(2_000);
+    expect((await admin.agent.patch(`${base()}/settings`).send({ newTeamFoldersOn: true }).expect(200)).body).toEqual({ monthlyCapCents: 2_000, newTeamFoldersOn: true });
     // Only owners change the cap; members change nothing.
     await sam.agent.patch(`${base()}/settings`).send({ newTeamFoldersOn: false }).expect(403);
     await admin.agent.patch(`${base()}/settings`).send({ monthlyCapCents: 50 }).expect(400);
@@ -173,14 +177,17 @@ describe('the built-in lookups (e2e)', () => {
     await t.db.query(`INSERT INTO "lookup_usage" ("workspace_id", "month", "lookup", "calls", "spent_cents") VALUES ($1, $2, 'web_answer', 1, $3)`, [ws, month, 99.7 - used]);
     const capped = await call('company_lookup', { company: 'acme.example' });
     expect(capped).toMatchObject({ isError: true, _meta: { otterflo: { error: 'budget' } } });
-    expect(capped.content[0]!.text).toMatch(/^This workspace's lookups reached their \$1\.00 monthly cap\. They start again on [A-Z][a-z]{2} 1\.$/);
+    expect(capped.content[0]!.text).toMatch(/^This workspace's lookups reached their \$1\.00 monthly cap\. They start again on [A-Z][a-z]{2} 1\. An owner can raise the cap in Plugins › Built-in lookups\.$/);
     // web_search (0.2¢ for up to 10 results) still fits, and counts in the month's usage.
     const search = await call('web_search', { query: 'acme' });
     expect(search.isError, search.content[0]?.text).toBeFalsy();
     expect(await usage('web_search')).toEqual({ calls: 1, spent: 0.2, held: 0 });
     // Now the cap is reached for it too.
     expect(await call('web_search', { query: 'acme' })).toMatchObject({ isError: true, _meta: { otterflo: { error: 'budget' } } });
+    // No cap is an owner's choice, and it stays when something else changes.
     await admin.agent.patch(`${base()}/settings`).send({ monthlyCapCents: null }).expect(200);
+    await admin.agent.patch(`${base()}/settings`).send({ newTeamFoldersOn: true }).expect(200);
+    expect(await capNow()).toBeNull();
     expect((await call('company_lookup', { company: 'acme.example' })).isError).toBeFalsy();
   });
 
