@@ -22,6 +22,7 @@ import {
   LOOKUP_COUNT,
   LOOKUPS_CATEGORY,
   lookupsAnsweredBy,
+  lookupTitle,
   MARKETPLACE_CATEGORIES,
   type MarketplaceCategory,
   marketplaceCategoryOf,
@@ -65,7 +66,7 @@ export interface ConnectedRow {
   allTeams: boolean;
   weekCalls: number;
   status: ConnectedStatus;
-  /** Lookups switched to this account; filled once the lookups module lands. */
+  /** Lookups switched to this account (`lookup_switches.answered_by_account_id`). */
   answers: Array<{ lookup: string; title: string }>;
   accountIds: string[];
   /** GitHub and databases have no account page of their own here: the web opens their pages. */
@@ -296,6 +297,22 @@ export class DiscoverService {
         answers: [],
         accountIds: [plugin.id],
       });
+    }
+    // The lookups switched to each account (workspace `lookup:` rows that are off), in catalog-title order.
+    const answering: Array<{ account_id: string; target: string }> = await this.db.query(
+      `SELECT "answered_by_account_id" AS "account_id", "target" FROM "lookup_switches"
+        WHERE "workspace_id" = $1 AND "team_id" IS NULL AND "on" = false AND "answered_by_account_id" IS NOT NULL AND "target" LIKE 'lookup:%'`,
+      [ws],
+    );
+    const answersOf = new Map<string, Array<{ lookup: string; title: string }>>();
+    for (const row of answering) {
+      const lookup = row.target.slice('lookup:'.length);
+      const list = answersOf.get(row.account_id) ?? [];
+      list.push({ lookup, title: lookupTitle(lookup) });
+      answersOf.set(row.account_id, list);
+    }
+    for (const row of rows) {
+      row.answers = row.accountIds.flatMap((id) => answersOf.get(id) ?? []).sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }));
     }
     const order: Record<ConnectedStatus, number> = { needs_attention: 0, connected: 1, unused: 2 };
     rows.sort((a, b) => order[a.status] - order[b.status] || b.weekCalls - a.weekCalls || a.providerName.localeCompare(b.providerName, 'en', { sensitivity: 'base' }));

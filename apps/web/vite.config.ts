@@ -17,6 +17,8 @@ const pcbSrc = fileURLToPath(new URL("../../packages/pcb/src", import.meta.url))
 const cadSrc = fileURLToPath(new URL("../../packages/cad/src", import.meta.url));
 // What agents' steps are called (packages/agent-registry/step-names.js), plain JavaScript the API reads too.
 const stepNames = fileURLToPath(new URL("../../packages/agent-registry/step-names.js", import.meta.url));
+// The built-in lookups' catalog (packages/lookups), plain JavaScript too: the step names read their titles from it.
+const lookups = fileURLToPath(new URL("../../packages/lookups/index.js", import.meta.url));
 // Addresses and host names off the public internet (packages/net-policy), plain JavaScript the API and the runner read too.
 const netPolicy = fileURLToPath(new URL("../../packages/net-policy/index.js", import.meta.url));
 
@@ -77,6 +79,7 @@ export default defineConfig(({ mode, command }) => {
         { find: /^@otterflo\/cad$/, replacement: `${cadSrc}/index.ts` },
         { find: /^@otterflo\/cad\/([\w-]+)(\?.*)?$/, replacement: `${cadSrc}/$1.ts$2` },
         { find: /^@otterflo\/agent-registry\/step-names$/, replacement: stepNames },
+        { find: /^@otterflo\/lookups$/, replacement: lookups },
         { find: /^@otterflo\/net-policy$/, replacement: netPolicy },
       ],
       // One copy of the libraries that hold module state, whichever package imports them.

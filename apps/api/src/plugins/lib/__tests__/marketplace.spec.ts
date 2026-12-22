@@ -61,7 +61,7 @@ describe('lookups a provider answers instead', () => {
 
   it('gives a copy each time', () => {
     lookupsAnsweredBy('shopify').push('x');
-    expect(lookupsAnsweredBy('shopify')).toEqual(['store_catalog', 'product_lookup']);
+    expect(lookupsAnsweredBy('shopify')).toEqual(['product_lookup', 'store_catalog']);
   });
 });
 
