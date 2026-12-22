@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/otterflo/otterflo/compare/v0.28.0...v0.29.0) (2026-12-22)
+
+
+### Features
+
+* **plugins:** built-in lookups, Plugins and Skills pages, custom plugins, workspace policy and sharing ([#184](https://github.com/otterflo/otterflo/issues/184)) ([db4a5f0](https://github.com/otterflo/otterflo/commit/db4a5f0adb4f1c255dc7d486941ce01d346f340d))
+
 ## [0.28.0](https://github.com/otterflo/otterflo/compare/v0.27.1...v0.28.0) (2026-12-18)
 
 
