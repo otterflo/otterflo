@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.2](https://github.com/otterflo/otterflo/compare/v0.30.1...v0.30.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **desktop:** connectors' reads run on their own in your own chats ([#191](https://github.com/otterflo/otterflo/issues/191)) ([64e1a60](https://github.com/otterflo/otterflo/commit/64e1a60c44e943183e99a3b94cd01bb88ecebfda))
+
 ## [0.30.1](https://github.com/otterflo/otterflo/compare/v0.30.0...v0.30.1) (2026-12-23)
 
 
