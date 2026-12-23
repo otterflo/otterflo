@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/otterflo/otterflo/compare/v0.32.0...v0.33.0) (2026-12-23)
+
+
+### Features
+
+* **web:** files and tasks named in pages, task descriptions and comments are links ([#199](https://github.com/otterflo/otterflo/issues/199)) ([0773aa9](https://github.com/otterflo/otterflo/commit/0773aa90dd38e59f3bb98048ec3167ed842a13e6))
+
 ## [0.32.0](https://github.com/otterflo/otterflo/compare/v0.31.0...v0.32.0) (2026-12-23)
 
 
