@@ -245,7 +245,7 @@ function ProjectView({ project }: { project: Project }) {
               maxLength={100}
               disabled={!canEdit || update.isPending}
               onSave={(name) => update.mutate({ projectId: project.id, input: { name } })}
-              className="truncate text-[24px] leading-9 font-semibold tracking-[-0.035em] focus:text-clip @lg/project:text-[28px]"
+              className="text-[24px] leading-9 font-semibold tracking-[-0.035em] @lg/project:text-[28px]"
             />
           </div>
           {project.status ? (

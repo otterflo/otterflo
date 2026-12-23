@@ -1,4 +1,5 @@
-import { MAX_ITEMS, taskKeyOf, taskKeysIn, workspacePathOf } from "./item-links";
+import type { TreeState } from "@/lib/tree/tree-state";
+import { MAX_ITEMS, pathsIn, taskKeyOf, taskKeysIn, workspacePathOf } from "./item-links";
 import { parseTaskRange, RANGE_DASH, type TaskRange } from "./records/range";
 
 /*
@@ -19,6 +20,8 @@ import { parseTaskRange, RANGE_DASH, type TaskRange } from "./records/range";
  * - Any other link to a record, in a sentence or a note: `data-item="mention"`.
  * - Inline code that is a workspace path (`data-item-path`) or one task key (`data-item-key`).
  * - A task key in running text (`MKT-1`, with a team's prefix): a span with `data-item-key`.
+ * - With `tree`, a workspace path in running text: a span with `data-item-path`.
+ * - Without `lists`, only mentions: every list and paragraph stays as it was written (a comment).
  *
  * At most MAX_ITEMS per answer, in reading order (a range counts each of its tasks); the rest stay
  * as they were. A list goes whole or not at all.
@@ -52,6 +55,10 @@ export interface MarkOptions {
   taskKey?: (href: string) => string | null;
   /** The workspace's teams' task prefixes, upper case: `MKT`. */
   prefixes: ReadonlySet<string>;
+  /** Whether lists of record links become record lists. Yes unless told otherwise. */
+  lists?: boolean;
+  /** The workspace's tree, to find paths written in sentences. */
+  tree?: TreeState;
   max?: number;
 }
 
@@ -110,6 +117,26 @@ function noteNodes(inline: HastNode[]): HastNode[] {
     else nodes.shift();
   }
   return nodes.some((node) => !isBlank(node)) ? nodes : [];
+}
+
+/** A task's key or a path that running text names, and where. */
+export interface NamedItem {
+  start: number;
+  end: number;
+  key?: string;
+  path?: string;
+  /** The path's node. */
+  nodeId?: string;
+}
+
+/**
+ * The tasks and, with the tree, the files and folders running text names, in order. A key inside a
+ * path (`/Marketing/Tasks/MKT-1 Launch.md`) is the path's.
+ */
+export function namesIn(text: string, prefixes: ReadonlySet<string>, tree?: TreeState): NamedItem[] {
+  const paths = tree ? pathsIn(text, tree) : [];
+  const keys = taskKeysIn(text, prefixes).filter((key) => !paths.some((path) => key.start < path.end && key.end > path.start));
+  return [...paths.map(({ start, end, path, node }) => ({ start, end, path, nodeId: node.id })), ...keys].sort((a, b) => a.start - b.start);
 }
 
 export function markItems(options: MarkOptions) {
@@ -214,7 +241,7 @@ export function markItems(options: MarkOptions) {
       const out: HastNode[] = [];
       for (const child of parent.children) {
         if (child.type === "text") {
-          out.push(...splitKeys(child as HastText));
+          out.push(...splitNames(child as HastText));
           continue;
         }
         out.push(child);
@@ -251,17 +278,18 @@ export function markItems(options: MarkOptions) {
       parent.children = out;
     };
 
-    /** A text node, its task keys taken out as spans while there is room. */
-    const splitKeys = (text: HastText): HastNode[] => {
+    /** A text node, its task keys and paths taken out as spans while there is room. */
+    const splitNames = (text: HastText): HastNode[] => {
       if (!room()) return [text];
-      const keys = taskKeysIn(text.value, options.prefixes);
-      if (!keys.length) return [text];
+      const names = namesIn(text.value, options.prefixes, options.tree);
+      if (!names.length) return [text];
       const out: HastNode[] = [];
       let at = 0;
-      for (const { start, end, key } of keys) {
+      for (const { start, end, key, path } of names) {
         if (!room()) break;
         if (start > at) out.push({ type: "text", value: text.value.slice(at, start) });
-        out.push({ type: "element", tagName: "span", properties: { dataItemKey: key }, children: [{ type: "text", value: text.value.slice(start, end) }] });
+        const properties = key ? { dataItemKey: key } : { dataItemPath: path };
+        out.push({ type: "element", tagName: "span", properties, children: [{ type: "text", value: text.value.slice(start, end) }] });
         count += 1;
         at = end;
       }
@@ -269,7 +297,7 @@ export function markItems(options: MarkOptions) {
       return out;
     };
 
-    visit(tree, true);
+    visit(tree, options.lists ?? true);
     if (rows === 1) lists[0]!.properties.dataRecordOpen = "";
   };
 }

@@ -185,8 +185,8 @@ describe("a project's page in Tasks", () => {
   it("changes its name and icon in place, and edits project.md in Home's editor on Overview", () => {
     seen.params = { project: "spring-launch-a7f1de22d0d742a9be61be99df2d31a4" };
     const html = render(ProjectPage);
-    const name = /<input aria-label="Project name"[^>]*>/.exec(html)?.[0] ?? "";
-    expect(name).toContain('value="Spring launch"');
+    const name = /<textarea[^>]*aria-label="Project name"[^>]*>[^<]*/.exec(html)?.[0] ?? "";
+    expect(name).toMatch(/>Spring launch$/);
     expect(name).not.toContain("readOnly");
     expect(html).toContain("Add icon");
     expect(html).toContain('data-kind="project"');

@@ -100,6 +100,35 @@
   cursor: pointer;
 }
 
+/*
+ * A smart link (smart-link-plugin.ts): the item's mention, drawn over the text that names it. The
+ * text keeps its place at no size, so a selection that starts in it still has somewhere to point.
+ */
+.otterflo-page .page-prose .page-smart-link-text,
+.otterflo-page .page-prose .page-smart-link-text * {
+  font-size: 0;
+  letter-spacing: 0;
+  line-height: 0;
+}
+
+.otterflo-page .page-prose .page-smart-link-text a {
+  text-decoration: none;
+}
+
+/* A name written as code: its box goes with the text. */
+.otterflo-page .page-prose code:has(> .page-smart-link-text) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.otterflo-page .page-prose .page-smart-link a {
+  text-decoration: none;
+  cursor: pointer;
+  white-space: normal;
+  -webkit-user-drag: none;
+}
+
 /* Inline code is Inter on the gray chip (one font); code blocks below keep the system monospace. */
 .otterflo-page .page-prose code {
   font-size: 13px;

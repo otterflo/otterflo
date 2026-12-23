@@ -144,7 +144,7 @@ function page(props: Partial<TaskFileBodyProps> = {}, task: TaskSummary = TASK) 
   );
 }
 
-const titleInput = (html: string) => /<input aria-label="Title"[^>]*>/.exec(html)?.[0] ?? "";
+const titleInput = (html: string) => /<textarea[^>]*aria-label="Title"[^>]*>[^<]*/.exec(html)?.[0] ?? "";
 const inOrder = (html: string, pieces: string[]) => {
   const at = pieces.map((piece) => html.indexOf(piece));
   return at.every((position) => position >= 0) && at.every((position, index) => index === 0 || position > at[index - 1]!);
@@ -159,7 +159,7 @@ beforeEach(() => {
 describe("a task's page, in Home and in Tasks", () => {
   it("edits in place: the title, the description in the page editor and every property", () => {
     const html = page();
-    expect(titleInput(html)).toContain('value="Draft launch emails"');
+    expect(titleInput(html)).toMatch(/>Draft launch emails$/);
     expect(titleInput(html)).not.toContain("readOnly");
     expect(html).toContain('data-description="Three emails to the waitlist.');
     expect(html).toContain('data-editable="true"');

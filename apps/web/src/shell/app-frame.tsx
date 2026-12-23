@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { SidebarProvider } from "@otterflo/ui/components/sidebar";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { ItemTips } from "@/features/chats/item-cards/item-tip";
 import { rememberWorkspace } from "@/features/workspaces/last-workspace";
 import { SuspendedBanner } from "@/features/workspaces/suspended-banner";
 import { useWorkspaceTab } from "@/features/workspaces/tab-identity";
@@ -145,6 +146,7 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
                     </div>
                   </div>
                   <DevTrafficLights />
+                  <ItemTips />
                   <CommandPalette
                     sources={commandSources}
                     search={paletteSearch}

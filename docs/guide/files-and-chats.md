@@ -107,7 +107,7 @@ When an answer lists the workspace's own things (tasks, projects, designs, files
 - An answer about one record opens it for you. Rows you open stay open when you come back to the chat, on this device.
 - A record you can't open shows **Not shared with you** and its team. One that's gone shows as the agent wrote it.
 
-A record named inside a sentence shows as a link with its icon: click it to open the record, or point at it for its details.
+A record named inside a sentence shows as a link with its icon: click it to open the record, or point at it for its details. Pages and tasks do the same (see "Links in pages and tasks").
 
 ### Records from plugins
 
@@ -174,6 +174,20 @@ The model picker under the message box picks the agent and its model, in one lis
 - **Effort** says how hard the agent thinks: **Low**, **Medium** (the default), **High**, **Extra high**, **Max** or **Ultra**. More effort takes longer and costs more; your run's budget still applies. **Ultra** uses the strongest model at its deepest thinking, and the agent checks its own work before it answers. The button under the message box shows the model and effort, such as "Auto · Medium".
 - A chat keeps the effort you picked for its next messages. Your own default is in Settings › Account, and the workspace's in Settings › Models. Task runs and routines pick an effort next to their model.
 - On Auto, the chat shows a quiet line when the agent moves to another model, such as "Auto → claude-opus-5-5 · high".
+
+## Links in pages and tasks
+
+Name something from your workspace in a page, a task's description or a comment, and it shows as a link with its icon:
+
+- **A task's ID**, such as MKT-4, links to the task. Its icon shows where the task stands.
+- **A path**, such as /Marketing/launch/plan.md, links to the file, folder, design or project, and shows its name.
+- **A link you wrote yourself** keeps your words.
+
+Click a link to open it, or point at it for a task's title, status, person and due date, or a file's full path. What you wrote doesn't change: put the cursor in the link to see it and edit it.
+
+Something that isn't there, or that you can't open, stays plain text.
+
+Type **@** to find a task or a file by name and add it. Tasks come first; a task's ID works too.
 
 ## Closing and resizing
 

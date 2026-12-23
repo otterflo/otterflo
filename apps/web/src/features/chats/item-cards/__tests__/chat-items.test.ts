@@ -212,12 +212,15 @@ describe("states", () => {
 });
 
 describe("mentions", () => {
-  it("shows a task by its status and key, anything else by its name, unboxed, its facts in the tooltip", () => {
+  it("shows a task by its status and key, anything else by its name, unboxed, its facts in the hover card", () => {
     const html = render(`It's [the task](${U.task}) in [Spring launch](${U.project}), see [Launch plan.md](${U.file}).`);
     expect(mentions(html)).toEqual(["task", "project", "file"]);
     expect(html).toMatch(/data-item-mention="task"[^>]*>.*data-status="in_progress".*<span class="truncate[^"]*">MKT-1<\/span>/);
-    expect(decode(html)).toContain('title="MKT-1 Find 10 social media videos for marketing inspiration · In progress · Sam Taylor · Due Dec 4 · High"');
-    expect(decode(html)).toContain('title="Spring launch · Marketing · 3/7 tasks"');
+    expect(decode(html)).toContain('aria-description="MKT-1 Find 10 social media videos for marketing inspiration · In progress · Sam Taylor · Due Dec 4 · High"');
+    expect(decode(html)).toContain('aria-description="Spring launch · Marketing · 3/7 tasks"');
+    // The card says what the link doesn't: a task's title, since only its ID shows.
+    expect(decode(html)).toContain('data-item-tip="Find 10 social media videos for marketing inspiration" data-item-tip-meta="In progress · Sam Taylor · Due Dec 4 · High"');
+    expect(html).toContain('data-item-tip="" data-item-tip-meta="/Marketing/campaigns/Launch plan.md"');
     expect(html).not.toMatch(/data-item-mention="[^"]+"[^>]*class="[^"]*border/);
   });
 

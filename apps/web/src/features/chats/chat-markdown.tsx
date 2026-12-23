@@ -8,6 +8,7 @@ import { Markdown } from "@/lib/markdown";
 import { useOpenItem } from "@/shell/use-open-item";
 import { chatItemParts, itemPlugins } from "./item-cards/chat-items";
 import { type ChatItems, ChatItemsChatContext, ChatItemsContext, useChatItems } from "./item-cards/item-context";
+import { useItems, useTree } from "./item-cards/item-resolve";
 import { recordParts, withRecordParts } from "./plugin-records/record-parts";
 
 /**
@@ -51,12 +52,39 @@ function OwnItems({ workspace, children }: { workspace: WorkspaceSummary; childr
   return <ChatItemsContext value={items}>{children}</ChatItemsContext>;
 }
 
+/** The prefixes of the workspace's task keys (`MKT`), upper case: one per team. */
+export function useTaskPrefixes(workspaceId: string): ReadonlySet<string> {
+  const teams = useQuery(teamsQuery(workspaceId));
+  return useMemo(() => new Set((teams.data ?? []).map((team) => team.key.toUpperCase())), [teams.data]);
+}
+
+/**
+ * Markdown people and agents write outside a chat (a task's comment): the tasks, files and other
+ * items it names are mentions, linked or not, and its lists stay lists.
+ */
+export function MentionMarkdown({ text, className }: { text: string; className?: string }) {
+  const active = useContext(ActiveWorkspaceContext);
+  if (!active) return <Markdown text={text} className={className} />;
+  return (
+    <ChatItemsProvider>
+      <MentionsMarkdown text={text} className={className} workspaceId={active.workspace.id} />
+    </ChatItemsProvider>
+  );
+}
+
+function MentionsMarkdown({ text, className, workspaceId }: { text: string; className?: string; workspaceId: string }) {
+  const { place } = useItems();
+  const tree = useTree();
+  const prefixes = useTaskPrefixes(workspaceId);
+  const plugins = useMemo(() => itemPlugins(place, prefixes, { lists: false, tree }), [place, prefixes, tree]);
+  return <Markdown text={text} className={className} components={chatItemParts} rehypePlugins={plugins} />;
+}
+
 function ItemsMarkdown({ text, className, workspace, reading }: { text: string; className?: string; workspace: WorkspaceSummary; reading: boolean }) {
   const outer = useChatItems();
   const own = useOwnChatItems(workspace);
   const items = outer ?? own;
-  const teams = useQuery(teamsQuery(workspace.id));
-  const prefixes = useMemo(() => new Set((teams.data ?? []).map((team) => team.key.toUpperCase())), [teams.data]);
+  const prefixes = useTaskPrefixes(workspace.id);
   const plugins = useMemo(() => itemPlugins(items.place, prefixes), [items.place, prefixes]);
   const parts = useMemo(() => withRecordParts(chatItemParts, plugins), [plugins]);
   return (

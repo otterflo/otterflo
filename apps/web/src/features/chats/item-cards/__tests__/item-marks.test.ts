@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { markdownComponents, markdownElement } from "@/lib/markdown/renderer";
 import { itemPlugins } from "../chat-items";
+import { IDS, itemsTree } from "../fixtures";
+import { namesIn } from "../item-marks";
 
 /*
  * Where the rehype step says records are (../item-marks.ts), seen through the app's own parts,
@@ -165,5 +167,23 @@ describe("the cap", () => {
     const over = html(list(21));
     expect(over).not.toContain("data-record");
     expect(marks(over, "data-item")).toHaveLength(20);
+  });
+});
+
+describe("mentions only, as in a task's comments", () => {
+  const comment = (text: string) => renderToStaticMarkup(markdownElement(text, parts, itemPlugins(place, new Set(["MKT"]), { lists: false, tree: itemsTree() })));
+
+  it("keeps lists as they were written, their links mentions", () => {
+    const out = comment(`- [MKT-1](${TASK})\n- [Launch plan.md](${FILE})`);
+    expect(out).not.toContain("data-record");
+    expect(marks(out, "data-item")).toEqual(["mention", "mention"]);
+  });
+
+  it("finds paths in sentences, and an ID inside a path is the path's", () => {
+    const out = comment("Done, see /Marketing/campaigns/Launch plan.md and MKT-2.");
+    expect(marks(out, "data-item-path")).toEqual(["/Marketing/campaigns/Launch plan.md"]);
+    expect(marks(out, "data-item-key")).toEqual(["MKT-2"]);
+    const path = "/Marketing/Tasks/MKT-1 Find 10 social media videos for marketing inspiration.md";
+    expect(namesIn(path, new Set(["MKT"]), itemsTree())).toEqual([{ start: 0, end: path.length, path, nodeId: IDS.taskFile }]);
   });
 });

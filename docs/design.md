@@ -404,6 +404,9 @@ The page editor (`apps/web/src/features/files/editor/page/page.css`) uses First 
 - Lists: a 22px column; bullets are 5px ink dots and numbers are ink too, so the markers match.
 - Callouts: tinted (see "Callouts"), radius 8, padding 10 / 14 / 12, a 16px icon and the label (14/20 semibold) in the callout's color, 4px over the text at the body size.
 - Images: radius 8 and a 1px border; the Markdown title (`![alt](photo.png "Caption")`) shows as the caption, 14/20 muted, 8px under the image. The alt text is for screen readers only.
+- Links to the workspace's own items (a task's ID, a path, a Markdown link to one) are drawn as chat's mention: a 14px icon and the name in the link color, underlined on hover, no box. A task shows only its ID. The line keeps its height. With the caret in one, it shows as it was written. Other links keep their underline.
+- A mention's hover card: 400ms after the pointer rests, the name when the link doesn't show it (13px medium) over its facts (12px, muted) (a task's status, person and due date; a file's path).
+- The @ menu: Tasks (at most 4), then Files (at most 8), each under a 12px heading with its count. A row is 40px: a 20px icon, the name with the typed part in the primary color, and a muted 12px line (the task's ID and status; the file's folder).
 - An agent's change waiting for review: see "Agents".
 - The bar over a file, its breadcrumb included: see "File header".
 
