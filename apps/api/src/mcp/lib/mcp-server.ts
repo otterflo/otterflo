@@ -381,7 +381,9 @@ const assignee = z
   .regex(/^(me|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/, 'Use "me", "user:<id>" or "agent:<id>"')
   .describe('"me" (you), "user:<id>" for a person, or "agent:<id>"');
 const title = z.string().trim().min(1).max(200).regex(/^[^\r\n]*$/, 'A title is one line');
-const description = z.string().max(100_000).describe('Markdown');
+/** How to name other items in what people read on a task: the app draws these as links. */
+const NAME_ITEMS = "Link files, folders, designs, projects and chats you name with their url: [plan.md](url). A task's ID (MKT-12) becomes a link by itself.";
+const description = z.string().max(100_000).describe(`Markdown. ${NAME_ITEMS}`);
 const labels = z.array(z.string().trim().min(1).max(50).regex(/^[^,\r\n]+$/, 'No commas in labels')).max(20);
 const date = z.string().refine(isIsoDate, 'Use a date such as 2026-12-04').describe('YYYY-MM-DD');
 const reviewer = z
@@ -470,14 +472,14 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
         assignee: assignee.nullable().optional().describe('"me" (you), "user:<id>" or "agent:<id>"; null unassigns.'),
         priority: taskPriority.optional(),
         title: title.optional(),
-        description: description.optional().describe('The whole new description, in Markdown.'),
+        description: description.optional().describe(`The whole new description, in Markdown. ${NAME_ITEMS}`),
         labels: labels.optional().describe('Replaces the labels.'),
         due: date.nullable().optional().describe('YYYY-MM-DD; null clears it.'),
         reviewer: reviewer.nullable().optional().describe('"user:<id>": who approves; null clears it.'),
         design: design.nullable().optional().describe('The path of a design folder; null clears it.'),
         linkDesigns: designPaths.optional().describe("Designs to link to the task: their folders' paths. A design can be linked to many tasks."),
         unlinkDesigns: designPaths.optional().describe("Linked designs to unlink: their folders' paths."),
-        comment: z.string().trim().min(1).max(20_000).optional().describe('A comment to add, such as what you did.'),
+        comment: z.string().trim().min(1).max(20_000).optional().describe(`A comment to add, such as what you did, in Markdown. ${NAME_ITEMS}`),
         baseVersion: version.optional().describe('The version you based the change on.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

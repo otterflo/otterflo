@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { at, pathIn, urlIn } from "@/lib/links";
-import { itemFromHref, opensHere, pathOfHref, taskKeyOf, taskKeysIn, workspacePathOf } from "../item-links";
+import { IDS, itemsTree } from "../fixtures";
+import { itemFromHref, opensHere, pathOfHref, pathsIn, taskKeyOf, taskKeysIn, workspacePathOf } from "../item-links";
 
 const ORIGIN = "https://app.acme.example";
 const place = { origin: ORIGIN, slug: "acme" };
@@ -126,5 +127,44 @@ describe("clicks", () => {
     expect(opensHere(click({ altKey: true }))).toBe(false);
     expect(opensHere(click({ button: 1 }))).toBe(false);
     expect(opensHere(click({ defaultPrevented: true }))).toBe(false);
+  });
+});
+
+describe("paths in running text", () => {
+  const tree = itemsTree();
+  const paths = (text: string) => pathsIn(text, tree).map(({ start, end, node }) => [text.slice(start, end), node.id]);
+
+  it("ends each name where the tree's name ends, spaces and full stops included", () => {
+    expect(paths("Follow /Marketing/campaigns/Launch plan.md. Then stop.")).toEqual([["/Marketing/campaigns/Launch plan.md", IDS.launchPlan]]);
+    expect(paths("(/Marketing/campaigns), /Marketing/Projects/Spring launch/ holds the rest")).toEqual([
+      ["/Marketing/campaigns", IDS.campaigns],
+      ["/Marketing/Projects/Spring launch/", IDS.springLaunch],
+    ]);
+    // A project whose folder's name starts another one's.
+    expect(paths("/Marketing/Projects/Spring launch/Social posts/design.json")).toEqual([["/Marketing/Projects/Spring launch/Social posts/design.json", IDS.manifest]]);
+  });
+
+  it("reads names in any case, as the tree does", () => {
+    expect(paths("/marketing/campaigns/launch plan.md")).toEqual([["/marketing/campaigns/launch plan.md", IDS.launchPlan]]);
+  });
+
+  it("leaves other slashes alone", () => {
+    for (const text of [
+      "/Marketing",
+      "/pricing",
+      "and/or",
+      "https://acme.example/Marketing/campaigns",
+      "src/Marketing/campaigns",
+      "../Marketing/campaigns",
+      "/Marketing/campaigns/missing.md",
+      "/Marketing/campaigns-old",
+      "/Marketing//campaigns",
+    ]) {
+      expect(paths(text), text).toEqual([]);
+    }
+  });
+
+  it("finds nothing before the tree is read", () => {
+    expect(pathsIn("/Marketing/campaigns", { ...tree, loaded: false })).toEqual([]);
   });
 });

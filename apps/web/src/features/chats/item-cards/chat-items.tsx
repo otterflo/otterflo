@@ -2,7 +2,7 @@ import { Children, type ComponentProps, type ComponentType, type ReactNode } fro
 import type { Components, ExtraProps, Options } from "react-markdown";
 import { useChatItems } from "./item-context";
 import { itemFromHref } from "./item-links";
-import { markItems } from "./item-marks";
+import { markItems, type MarkOptions } from "./item-marks";
 import { LinkedItem, PathItem, TaskItem } from "./item-resolve";
 import { recordListKey } from "./records/open-state";
 import { parseTaskRange } from "./records/range";
@@ -16,7 +16,8 @@ import { TaskRangeRecord } from "./records/kinds/task-range-row";
  * (lib/markdown/renderer.tsx). The rehype step (./item-marks.ts) says where records are; these
  * parts draw a list of them as one card of rows that open in place (./records), a record named in
  * a sentence as a mention, and what was written for anything that isn't a record the person can
- * see. Other Markdown (task descriptions, comments) never gets them.
+ * see. A task's comments get the mentions alone (MentionMarkdown, ../chat-markdown.tsx); pages and
+ * task descriptions draw theirs in the editor (features/files/editor/page/smart-links.tsx).
  */
 
 type Part<Tag extends "a" | "li" | "code" | "ul"> = ComponentType<ComponentProps<Tag> & ExtraProps>;
@@ -37,12 +38,16 @@ function unmarked<T extends object>(props: T): T {
 }
 
 /** The rehype step for a workspace, with its teams' task prefixes. Keep the list stable per answer. */
-export function itemPlugins(place: Parameters<typeof itemFromHref>[1], prefixes: ReadonlySet<string>): Options["rehypePlugins"] {
+export function itemPlugins(
+  place: Parameters<typeof itemFromHref>[1],
+  prefixes: ReadonlySet<string>,
+  options: Pick<MarkOptions, "lists" | "tree"> = {},
+): Options["rehypePlugins"] {
   const taskKey = (href: string) => {
     const item = itemFromHref(href, place);
     return item?.kind === "task" ? item.taskId : null;
   };
-  return [[markItems, { isItem: (href: string) => itemFromHref(href, place) !== null, taskKey, prefixes }]] as Options["rehypePlugins"];
+  return [[markItems, { isItem: (href: string) => itemFromHref(href, place) !== null, taskKey, prefixes, ...options }]] as Options["rehypePlugins"];
 }
 
 /** A link in a sentence: the record's mention, or the link as the app draws links. */
@@ -136,8 +141,9 @@ export function chatItemParts(parts: Components): Components {
     },
     span: (props) => {
       const taskKey = mark(props, "dataItemKey");
+      const path = mark(props, "dataItemPath");
       const { node: _node, ...rest } = unmarked(props);
-      return taskKey ? <FallbackMention taskKey={taskKey} fallback={<>{props.children}</>} /> : <span {...rest} />;
+      return taskKey || path ? <FallbackMention taskKey={taskKey} path={path} fallback={<>{props.children}</>} /> : <span {...rest} />;
     },
   };
 }

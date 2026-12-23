@@ -30,6 +30,8 @@ import { resolvePath } from "./paths";
 import { ChangeRow, ReviewLayer } from "./review-layer";
 import { LinkRequest, prepareLink, SelectionToolbar } from "./selection-toolbar";
 import { SlashMenu, SlashMenuList, slashExtension } from "./slash-menu";
+import { smartLinkExtension, SmartLinkStore } from "./smart-link-plugin";
+import { SmartLinks } from "./smart-links";
 import { ActiveCell, TableControls } from "./table-controls";
 import "./page.css";
 
@@ -68,7 +70,7 @@ export interface PageEditorProps extends FileBodyProps {
 
 function placeholder({ node, pos }: { node: { type: { name: string }; attrs: Record<string, unknown> }; pos: number }): string {
   if (node.type.name === "heading") return pos === 0 ? "Untitled" : `Heading ${String(node.attrs.level ?? "")}`;
-  if (node.type.name === "paragraph") return "Write, or type / for blocks and @ for files";
+  if (node.type.name === "paragraph") return "Write, or type / for blocks and @ for tasks and files";
   return "";
 }
 
@@ -152,7 +154,7 @@ function PageEditorView({
       self: () => latest.current.node.id,
       displayName: (file) => displayName(file, latest.current.tree),
     });
-    return { slash, mention, links: new LinkRequest() };
+    return { slash, mention, links: new LinkRequest(), items: new SmartLinkStore() };
   }, []);
 
   const editor = useEditor(
@@ -178,6 +180,7 @@ function PageEditorView({
         ...(memoryFile ? [memoryFileExtension({ onForget: (facts) => void latest.current.memoryPage.forget(facts, () => latest.current.onSaveNow()) })] : []),
         slashExtension(menus.slash),
         mentionExtension(menus.mention),
+        smartLinkExtension(menus.items),
         AgentReview,
         // While an agent's changes wait, ⌘↵ keeps them, the caret in the text or not (⇧↵ still
         // breaks the line). ⌘⌫ stays the text's: Rewind's key works outside it.
@@ -245,9 +248,10 @@ function PageEditorView({
   );
 
   /**
-   * ⌘-click on a link: a file, a design or a folder of the workspace, or a link to one of its
-   * items (a task, a chat…), opens where it opens from the page (shell/open-item.ts: in Files a
-   * tab, a folder in the tree, a task's page, a chat beside); anything else in a new tab.
+   * ⌘-click on a link: a site opens in a new tab. A file, a task or another item of the workspace
+   * is a smart link (./smart-link-plugin.ts), which a plain click opens; one still showing as it
+   * was written opens from here, where it opens from the page (shell/open-item.ts: in Files a tab,
+   * a folder in the tree, a task's page, a chat beside).
    */
   function openLink(href: string) {
     const { filePath: from, tree: state, actions: files, opener: open, slug } = latest.current;
@@ -401,6 +405,7 @@ function PageEditorView({
             <ChangeRow className="-mt-1 mb-3 -ml-1" review={review} controls={reviewControls} />
           ) : null}
           <EditorContent editor={editor} />
+          {editor ? <SmartLinks editor={editor} store={menus.items} filePath={filePath} /> : null}
           {editor && canEdit ? (
             <>
               <BlockHandle editor={editor} page={surface} />

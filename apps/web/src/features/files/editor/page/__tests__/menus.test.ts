@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry, TreeNode } from "@/lib/tree/tree-state";
 import { MentionMenu } from "../mention-menu";
+import type { TaskSummary } from "@/features/tasks/types";
 import { SlashMenu } from "../slash-menu";
 
 const file = (id: string, name: string): TreeNode => ({ id, name, kind: "file", parentId: "m", rootId: "m" }) as unknown as TreeNode;
@@ -29,6 +30,9 @@ describe("the / menu (W65)", () => {
   });
 });
 
+const task = (id: string | null, title: string, status: TaskSummary["status"], updatedAt: string, path = `/Marketing/Tasks/${id} ${title}.md`) =>
+  ({ id, title, status, updatedAt, path }) as TaskSummary;
+
 describe("@ in a page (W65)", () => {
   const entries: FileEntry[] = [
     { node: file("self", "launch-plan.md"), path: "/Marketing/launch-plan.md" },
@@ -36,16 +40,45 @@ describe("@ in a page (W65)", () => {
     { node: file("p2", "pricing-faq.md"), path: "/Marketing/pricing-faq.md" },
     { node: file("l", "leads.csv"), path: "/Sales/leads.csv" },
   ];
-  const menu = new MentionMenu({
-    files: () => entries,
-    filePath: () => "/Marketing/launch-plan.md",
-    self: () => "self",
-    displayName: (node) => node.name.replace(/\.md$/, ""),
-  });
+  const create = () =>
+    new MentionMenu({
+      files: () => entries,
+      filePath: () => "/Marketing/launch-plan.md",
+      self: () => "self",
+      displayName: (node) => node.name.replace(/\.md$/, ""),
+    });
+  const ids = (menu: MentionMenu, query: string) => menu.items(query).map((entry) => (entry.kind === "task" ? entry.task.id : entry.file.node.id));
 
   it("finds files by their shown name, leaving the page itself out", () => {
-    expect(menu.items("pric").map((entry) => entry.node.id)).toEqual(["p2", "p1"]);
-    expect(menu.items("").map((entry) => entry.node.id)).toEqual(["p1", "p2", "l"]);
-    expect(menu.items("sales").map((entry) => entry.node.id)).toEqual(["l"]);
+    const menu = create();
+    expect(ids(menu, "pric")).toEqual(["p2", "p1"]);
+    expect(ids(menu, "")).toEqual(["p1", "p2", "l"]);
+    expect(ids(menu, "sales")).toEqual(["l"]);
+  });
+
+  it("lists tasks above files, by title or ID, and the open ones before anything is typed", () => {
+    const menu = create();
+    menu.setTasks([
+      task("MKT-1", "Collect pricing examples", "done", "2026-12-20T00:00:00Z"),
+      task("MKT-4", "Write the pricing page", "in_progress", "2026-12-18T00:00:00Z"),
+      task("MKT-7", "Plan the launch", "todo", "2026-12-19T00:00:00Z"),
+      // A file that isn't a task yet has no ID to name it by.
+      task(null, "Pricing notes", null, "2026-12-21T00:00:00Z"),
+    ]);
+    expect(ids(menu, "").slice(0, 2)).toEqual(["MKT-7", "MKT-4"]);
+    expect(ids(menu, "pricing")).toHaveLength(4);
+    expect(ids(menu, "pricing").slice(0, 2).sort()).toEqual(["MKT-1", "MKT-4"]);
+    expect(ids(menu, "pricing").slice(2)).toEqual(["p2", "p1"]);
+    expect(ids(menu, "mkt-7")).toEqual(["MKT-7"]);
+  });
+
+  it("lists a task once, not its file too, and never the task being written", () => {
+    const menu = create();
+    menu.setTasks([
+      task("MKT-8", "Pricing page", "todo", "2026-12-20T00:00:00Z", "/Marketing/launch/pricing-page.md"),
+      task("MKT-9", "Launch plan and pricing", "todo", "2026-12-21T00:00:00Z", "/Marketing/launch-plan.md"),
+    ]);
+    expect(ids(menu, "pric")).toEqual(["MKT-8", "p2"]);
+    expect(ids(menu, "")).toEqual(["MKT-8", "p2", "l"]);
   });
 });

@@ -202,7 +202,7 @@ export function SkillDocument({
         }}
         onSaveNow={() => void saver.flush()}
         onOpenSource={onOpenSource}
-        placeholderText={{ heading: "A heading", paragraph: "Write the steps, or type / for blocks and @ for files" }}
+        placeholderText={{ heading: "A heading", paragraph: "Write the steps, or type / for blocks and @ for tasks and files" }}
         header={<SkillProperties workspaceId={workspaceId} workspaceName={workspaceName} skill={skill} focusTitle={focusTitle} onChange={saver.change} onCommit={() => void saver.flush()} />}
       />
     </Suspense>

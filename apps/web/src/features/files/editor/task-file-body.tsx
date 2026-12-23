@@ -15,6 +15,7 @@ import { Alert02Icon, ArrowDown01Icon, ArrowUp02Icon, HugeiconsIcon } from "@ott
 import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { fitField, onWidthChange } from "@/features/chats/auto-grow";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
 import { DesignReviewFooter } from "@/features/design/review/design-review";
@@ -419,7 +420,8 @@ function TaskPage({
 
 /**
  * A page's title, 28 bold, edited in place: ↵ or leaving saves (a task's title renames its file,
- * a project's name its folder), Esc puts it back. `className` sets another size (a project's header).
+ * a project's name its folder), Esc puts it back. A long title wraps, so all of it shows; it is still
+ * one line of text. `className` sets another size (a project's header).
  */
 export function TitleInput({
   title,
@@ -438,9 +440,17 @@ export function TitleInput({
 }) {
   const [draft, setDraft] = useState(title);
   const editing = useRef(false);
+  const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!editing.current) setDraft(title);
   }, [title]);
+  useLayoutEffect(() => {
+    if (field.current) fitField(field.current, Infinity);
+  }, [draft]);
+  useEffect(() => {
+    const element = field.current;
+    return element ? onWidthChange(element, () => fitField(element, Infinity)) : undefined;
+  }, []);
 
   const commit = () => {
     editing.current = false;
@@ -450,7 +460,9 @@ export function TitleInput({
   };
 
   return (
-    <input
+    <textarea
+      ref={field}
+      rows={1}
       aria-label={label}
       value={draft}
       readOnly={disabled}
@@ -458,21 +470,22 @@ export function TitleInput({
       onFocus={() => {
         editing.current = true;
       }}
-      onChange={(event) => setDraft(event.target.value)}
+      onChange={(event) => setDraft(event.target.value.replace(/\s*\n\s*/g, " "))}
       onBlur={commit}
       onKeyDown={(event) => {
-        if (event.key === "Enter") {
+        // ↵ that picks a word in an input method (Japanese, Chinese) isn't a save.
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           event.currentTarget.blur();
         } else if (event.key === "Escape") {
           event.preventDefault();
           editing.current = false;
           setDraft(title);
-          requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
+          requestAnimationFrame(() => (event.target as HTMLTextAreaElement).blur());
         }
       }}
       className={cn(
-        "w-full min-w-0 rounded-md bg-transparent text-[28px] leading-9 font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground read-only:cursor-default",
+        "block w-full min-w-0 resize-none overflow-hidden rounded-md bg-transparent text-[28px] leading-9 break-words font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground read-only:cursor-default",
         className,
       )}
       placeholder="Untitled"

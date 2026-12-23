@@ -323,6 +323,13 @@ describe("the file tools give each file and folder its page in the app (url)", (
     expect(client.getInstructions()).toBe(MCP_INSTRUCTIONS);
     expect(MCP_INSTRUCTIONS).toContain(LINK_ITEMS);
     expect(LINK_ITEMS).toContain('[MKT-1 Find 10 social media videos](url)');
+    // What people read on a task says so too: its description and its comments.
+    const { tools } = await client.listTools();
+    const about = (tool: string, field: string) =>
+      (tools.find(({ name }) => name === tool)!.inputSchema.properties as Record<string, { description?: string }>)[field]!.description;
+    for (const text of [about('create_task', 'description'), about('update_task', 'description'), about('update_task', 'comment')]) {
+      expect(text).toContain('[plan.md](url)');
+    }
     await client.close();
   });
 });

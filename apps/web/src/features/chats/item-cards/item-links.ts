@@ -1,4 +1,5 @@
 import { idFromSlug } from "@/lib/links";
+import { childrenOf, nodeAtPath, sameName, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 
 /*
  * Which links in an agent's answer are this workspace's items (lib/links.ts has every address).
@@ -147,6 +148,66 @@ export function workspacePathOf(text: string): string | null {
   if (!path.startsWith("/") || path.startsWith("//") || path.length > 1024 || /[\r\n]/.test(path)) return null;
   const parts = path.split("/").slice(1);
   return parts.length && parts.every((part) => part.length > 0 && part !== "." && part !== "..") ? path : null;
+}
+
+/** Where a path may start in running text: a slash that doesn't continue a word, a web address or another path. */
+const PATH_START = /(?<![\p{L}\p{N}\p{M}/:.~_-])\/(?=[^\s/])/gu;
+
+/** What may follow a name in a path: the text's end, a slash, or anything that isn't more of a name (a sentence's full stop too). */
+const NAME_END = /^(?:$|\/|[^\p{L}\p{N}\p{M}_.-]|\.(?![\p{L}\p{N}]))/u;
+
+/** The person's own root answers to both of its names (lib/tree/tree-state.ts, nodeAtPath). */
+const PRIVATE_NAMES = ["Private", "My files"];
+
+/**
+ * Where running text names a file or a folder by its workspace path: `/Marketing/SEO/report.md`.
+ * The tree says where each name ends, so names with spaces work and a path that isn't there stays
+ * text. A path needs two names here: `/pricing` alone is more often a web page than a team folder.
+ */
+export function pathsIn(text: string, tree: TreeState): Array<{ start: number; end: number; node: TreeNode; path: string }> {
+  if (!tree.loaded || !text.includes("/")) return [];
+  const found: Array<{ start: number; end: number; node: TreeNode; path: string }> = [];
+  let after = 0;
+  for (const match of text.matchAll(PATH_START)) {
+    if (match.index < after) continue;
+    let end = match.index;
+    let node: TreeNode | null = null;
+    let depth = 0;
+    while (text[end] === "/") {
+      const next = longestName(text, end + 1, tree, node?.id ?? null);
+      // Nothing by that name: a slash that ends the path ("/Marketing/SEO/ holds…"), or a path that isn't there.
+      if (!next) {
+        if (node && NAME_END.test(text.slice(end + 1)) && text[end + 1] !== "/") end += 1;
+        else node = null;
+        break;
+      }
+      node = next.node;
+      end = next.end;
+      depth += 1;
+    }
+    if (!node || depth < 2) continue;
+    found.push({ start: match.index, end, node, path: text.slice(match.index, end).replace(/\/$/, "") });
+    after = end;
+  }
+  return found;
+}
+
+/** The child of a folder whose name the text has at `at`: the longest one that ends there (`plan.md` before `plan`). */
+function longestName(text: string, at: number, tree: TreeState, parentId: string | null): { node: TreeNode; end: number } | null {
+  const names = childrenOf(tree, parentId).map((node) => ({ name: node.name, node }));
+  if (parentId === null) {
+    for (const name of PRIVATE_NAMES) {
+      const node = nodeAtPath(tree, `/${name}`);
+      if (node) names.push({ name, node });
+    }
+  }
+  let best: { node: TreeNode; end: number } | null = null;
+  for (const { name, node } of names) {
+    const end = at + name.length;
+    if ((best && end <= best.end) || !sameName(text.slice(at, end), name) || !NAME_END.test(text.slice(end))) continue;
+    best = { node, end };
+  }
+  return best;
 }
 
 // Clicks ----------------------------------------------------------------------------------

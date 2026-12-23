@@ -17,7 +17,7 @@ import {
 import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { agentDisplayName } from "@/lib/agents";
-import { Markdown } from "@/lib/markdown";
+import { MentionMarkdown } from "@/features/chats/chat-markdown";
 import { KnowledgeNoteLine, useKnowledgeNotes, type KnowledgeNote } from "@/features/chats/knowledge-notes";
 import { PlanCard } from "@/features/chats/plan-card";
 import { readPlanCard, type PlanApproval } from "@/features/chats/plan-text";
@@ -267,8 +267,8 @@ export function TaskActivity({
                   <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{commentAuthor(item.by)}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(item.at, now)}</span>
                 </div>
-                {/* Markdown, with the line breaks people type (⇧↵) kept. */}
-                <Markdown
+                {/* Markdown, the files and tasks it names as links, with the line breaks people type (⇧↵) kept. */}
+                <MentionMarkdown
                   text={item.comment.content}
                   className="gap-2 rounded-lg border border-border bg-muted px-2.5 py-2 [overflow-wrap:anywhere] [&_p]:whitespace-pre-line"
                 />
