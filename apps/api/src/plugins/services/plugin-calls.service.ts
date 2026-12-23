@@ -23,6 +23,7 @@ import { accountsNamed, quotedNames } from '../lib/account-names.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
+import { refusedText } from '../lib/refused-text.js';
 import { canceledReason, type CanceledCode, notConnectedText, outsideTaskText, teamOfFolder } from '../lib/task-accounts.js';
 import { eachPersonEndedText, eachPersonHint, eachPersonKey, eachPersonMissingText, liveEntries } from '../lib/team-plugins.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
@@ -1193,7 +1194,7 @@ export class PluginCallsService implements OnModuleInit {
         void this.accounts.setStatus(account.id, 'needs_reconnect', 'The provider asks for the account to be connected again.');
         return new ToolError(this.reconnectText(account));
       }
-      if (error.code === 'missing_capability') return new ToolError(`${account?.name ?? 'This account'} doesn't allow this. Reconnect it to give Otterflo full access.`);
+      if (error.code === 'missing_capability') return new ToolError(refusedText(account ? providerName(account.provider) : 'The provider', account?.name ?? null, error.details));
       if (error.code === 'plan_limit') {
         const month = new Date().toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
         return new ToolError(`This server's plan has used its plugin calls for ${month}, so the call did not run. A server admin can change the plan on app.otterflo.com.`);
