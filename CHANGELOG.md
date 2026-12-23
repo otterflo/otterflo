@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.3](https://github.com/otterflo/otterflo/compare/v0.30.2...v0.30.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **runner:** start agents at once instead of installing dependencies first ([#193](https://github.com/otterflo/otterflo/issues/193)) ([8fb083d](https://github.com/otterflo/otterflo/commit/8fb083d02958bd52c7849b2cfe6ee68b50990c87))
+
 ## [0.30.2](https://github.com/otterflo/otterflo/compare/v0.30.1...v0.30.2) (2026-12-23)
 
 
