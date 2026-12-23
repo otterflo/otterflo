@@ -133,7 +133,7 @@ With `e2b`, `SANDBOX_IMAGES` names templates instead of images (`opencode=otterf
 
 ### The registry proxy
 
-**Built 2026-11-28.** `src/registry_proxy.rs`: sandboxes on `internal` (no internet) install packages from npm (`registry.yarnpkg.com` included, for Yarn 1 lockfiles), PyPI, crates.io, the Go module proxy and RubyGems through a `CONNECT` proxy in the runner that opens tunnels to those hosts only, on 443, and never reads inside them ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Registry proxy"). Each run and each dependency cache build gets its own token, in the proxy address's user info; the agent's process and the runner's installs get `HTTPS_PROXY` and the other variables, with the runner's own hosts in `NO_PROXY`. Hosts it refused go in the install step and the run's summary.
+**Built 2026-11-28.** `src/registry_proxy.rs`: sandboxes on `internal` (no internet) install packages from npm (`registry.yarnpkg.com` included, for Yarn 1 lockfiles), PyPI, crates.io, the Go module proxy and RubyGems through a `CONNECT` proxy in the runner that opens tunnels to those hosts only, on 443, and never reads inside them ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Registry proxy"). Each run and each dependency cache build gets its own token, in the proxy address's user info; the agent's process and a build's installs get `HTTPS_PROXY` and the other variables, with the runner's own hosts in `NO_PROXY`. A token opens at most 128 tunnels at once, and pnpm is told to download 16 packages at a time (`pnpm_config_network_concurrency`): from version 12 on, its own default opens over 100 tunnels for one large install. Hosts it refused go in the run's summary.
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -195,13 +195,12 @@ With `e2b`, `SANDBOX_IMAGES` names templates instead of images (`opencode=otterf
 | `SESSION_WARM_POOL` | no (0) | Paused, empty sandboxes kept ready per agent image, 0 to 20, so a new session needn't make one |
 | `SESSION_MAX_PAUSED` | no (20) | Docker only: most paused session sandboxes this runner keeps, 0 (no limit) to 10000. Past it, the least recently used are saved and removed; their sessions start in new sandboxes next time |
 | `SESSION_PAUSED_MEMORY_MB` | no (0: no limit) | Docker only: most memory its paused sandboxes hold together, in MiB, as Docker measures each as it pauses. E2B keeps paused sandboxes on its own machines, so neither limit applies there |
-| `DEP_CACHE` | no (`on`) | `off`: no dependency caches, builds or installs at run start ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Dependency caches") |
+| `DEP_CACHE` | no (`on`) | `off`: no dependency caches and no builds of them ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Dependency caches") |
 | `DEP_CACHE_KEEP` | no (3) | Ready caches kept per workspace and repo, 1 to 50 |
 | `DEP_CACHE_BUILDS` | no (1) | Cache builds at once on this runner, 1 to 8. On E2B each is a running sandbox |
 | `DEP_CACHE_BUILD_TIMEOUT_SECONDS` | no (900) | The longest a build's installs take, 60 to 7200 |
 | `DEP_CACHE_MAX_MB` | no (768 on Docker, 4096 on E2B) | The largest cache kept. On Docker a run copies its cache into the workdir's 1 GiB tmpfs |
 | `DEP_CACHE_RETRY_SECONDS` | no (3600) | How long a failed build waits before its key is built again |
-| `DEP_INSTALL_TIMEOUT_SECONDS` | no (600) | The longest a run's own install takes, before its agent starts |
 | `RUST_LOG` | no (`info,otterflo_runner=debug`) | Log filter |
 
 The sandbox images: `make sandbox-image` (OpenCode), `make sandbox-image-claude-code` and `make sandbox-image-agent` (the built-in agent). The runner offers a coding agent once its image is on the machine; a built-in run without its image fails, saying the image is not on this machine. It reads their versions from `sandbox/versions.ts` when it is built (`build.rs`), so a version bump there is picked up on the next build.
@@ -249,7 +248,7 @@ OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --noc
 OTTERFLO_RUNNER_E2B=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1
 ```
 
-On Docker, a small Node repo in the OpenCode image and a small Rust repo in `otterflo-rust-dev:local` each get a first run that installs and queues a cache build, then a second run that starts from the cache and installs nothing. On E2B it builds one cache template from the Node repo, starts sandboxes from it, then deletes the template and its sandboxes. `DEP_CACHE_MEDIUM=1` and `DEP_CACHE_LARGE=1` use heavier Node repos (the large one's lockfile is resolved when it runs, from versions at least 30 days old). Each prints `DEPCACHE` lines: the time to ready with and without the cache.
+On Docker, a small Node repo in the OpenCode image and a small Rust repo in `otterflo-rust-dev:local` each get a first run that starts at once and queues a cache build, then a second run that starts from the cache. On E2B it builds one cache template from the Node repo, starts sandboxes from it, then deletes the template and its sandboxes. `DEP_CACHE_MEDIUM=1` and `DEP_CACHE_LARGE=1` use heavier Node repos (the large one's lockfile is resolved when it runs, from versions at least 30 days old). Each prints `DEPCACHE` lines: the time to ready with and without the cache.
 
 The first checks real sandboxes: a run's network reaches the gateway by name and nothing else, leftovers are removed with their networks, files and listings come through byte for byte, every writable folder stops at its size while the image stays read only, the agent's processes stop before save-back, and OpenCode, Claude Code and the built-in agent start that way (busybox:1.37.0, plus the sandbox images, each test skipped without its image).
 
@@ -269,7 +268,7 @@ make up
 - `coding.rs`: one run, coding or built-in, from context to the last event, or to its park. `segment.rs`: its budget, approvals, holds and stop reasons. `turns.rs`: a lead's and a helper's turns (`turn-ended`, `yield`, `steer`) and what a woken lead carries on from.
 - `acp.rs`, `agents.rs`, `harness.rs`: the agents over ACP, their config files, and the run in a sandbox.
 - `sessions.rs`: sessions' sandboxes (reuse, pause, sweeps, the warm pool) and refreshing a session's copy of its folder.
-- `dep_cache.rs`: dependency caches for task runs' repos: lockfiles and setup files read from the mirrors, cache builds (Docker volumes, E2B snapshots), and restoring or installing before the agent starts.
+- `dep_cache.rs`: dependency caches for runs' repos: lockfiles and setup files read from the mirrors, cache builds (Docker volumes, E2B snapshots), and restoring a ready one before the agent starts. A run never waits for an install.
 - `docker.rs`, `sandbox.rs`: sandboxes and their networks through the Docker Engine API.
 - `e2b.rs`, `e2b_templates.rs`, `backend.rs`: sandboxes on E2B, the agents' E2B templates, and which provider a server runner uses.
 - `proxy.rs`, `prices.rs`, `endpoints.rs`: the model proxy, its prices and private endpoints. Its request allowlist, routes, header rules, token counting, price table and pricing arithmetic are in `crates/otterflo-model-proxy` (MIT), which Otterflo Cloud's model gateway shares; the table itself is `packages/model-prices/prices.json`.

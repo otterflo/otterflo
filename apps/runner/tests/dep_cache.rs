@@ -8,9 +8,8 @@
 //! - **Docker:** a small Node repo in the OpenCode sandbox image (`make sandbox-image`), whose
 //!   install reaches npm's registry through the egress network, and a small Rust repo in the Rust
 //!   dev image (`otterflo-rust-dev:local`, which `make up` builds; the agent images have no
-//!   Cargo), with no network. Each makes a first run without a cache (it installs and queues a
-//!   build), waits for the build, and makes a second run that starts from the cache and installs
-//!   nothing. Containers are named otterflo-runner-test-*; the caches' volumes are removed.
+//!   Cargo), with no network. Each makes a first run without a cache (it starts at once and queues
+//!   a build), waits for the build, and makes a second run that starts from the cache. Containers are named otterflo-runner-test-*; the caches' volumes are removed.
 //! - **E2B:** builds one cache template from the small Node repo on the E2B team of
 //!   `E2B_API_KEY` (from the environment or the root .env, never printed), starts a sandbox
 //!   from it, then deletes the template and every sandbox it made. It needs the OpenCode
@@ -316,7 +315,8 @@ impl Callbacks for Recorder {
 }
 
 impl Recorder {
-    fn summary(&self) -> (StepStatus, String) {
+    /// The run's dependency step, when it had one.
+    fn summary(&self) -> Option<(StepStatus, String)> {
         self.events
             .lock()
             .unwrap()
@@ -327,7 +327,6 @@ impl Recorder {
                 } => Some((*status, summary.clone())),
                 _ => None,
             })
-            .expect("a finished step")
     }
 }
 
@@ -400,8 +399,19 @@ struct Ready {
     create: Duration,
     checkout: Duration,
     total: Duration,
-    status: StepStatus,
-    summary: String,
+    step: Option<(StepStatus, String)>,
+}
+
+impl Ready {
+    /// Its step says its dependencies came from the cache.
+    fn assert_restored(&self) {
+        let (status, summary) = self.step.as_ref().expect("a step");
+        assert_eq!(*status, StepStatus::Ok, "{summary}");
+        assert!(
+            summary.starts_with("Restored from the dependency cache in "),
+            "{summary}"
+        );
+    }
 }
 
 async fn run_once(
@@ -424,14 +434,12 @@ async fn run_once(
     dep_cache::prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
     let total = started.elapsed();
     dep_cache::forget(&run);
-    let (status, summary) = events.summary();
     Ready {
         sandbox,
         create,
         checkout,
         total,
-        status,
-        summary,
+        step: events.summary(),
     }
 }
 
@@ -480,7 +488,7 @@ fn options(image: &str, network: SandboxNetwork) -> CreateOptions {
     }
 }
 
-/// A first run that installs, the build it queues, and a second run from the cache.
+/// A first run that starts at once, the build it queues, and a second run from the cache.
 async fn docker_case(
     name: &str,
     provider: Arc<DockerProvider>,
@@ -515,14 +523,9 @@ async fn docker_case(
         options(image, network),
     )
     .await;
-    assert_eq!(first.status, StepStatus::Ok, "{}", first.summary);
-    assert!(
-        first.summary.starts_with("Installed in "),
-        "{}",
-        first.summary
-    );
-    let (code, said) = sh(first.sandbox.as_ref(), check).await;
-    assert_eq!((code, said.trim()), (0, expected), "after the install");
+    assert!(first.step.is_none(), "{:?}", first.step);
+    let (code, _) = sh(first.sandbox.as_ref(), check).await;
+    assert_ne!(code, 0, "nothing was installed before the agent");
     first.sandbox.stop().await.unwrap();
 
     let building = Instant::now();
@@ -539,14 +542,7 @@ async fn docker_case(
         options(image, network),
     )
     .await;
-    assert_eq!(second.status, StepStatus::Ok, "{}", second.summary);
-    assert!(
-        second
-            .summary
-            .starts_with("Restored from the dependency cache in "),
-        "{}",
-        second.summary
-    );
+    second.assert_restored();
     let (code, said) = sh(second.sandbox.as_ref(), check).await;
     assert_eq!((code, said.trim()), (0, expected), "from the cache");
     // The checkout's commit would never hold them.
@@ -562,7 +558,7 @@ async fn docker_case(
     second.sandbox.stop().await.unwrap();
 
     report(format!(
-        "docker {name}: without cache {} ms (create {} ms, checkout {} ms, install {} ms); with cache {} ms (create {} ms, checkout {} ms, restore and check {} ms); build {} ms ({} KiB), ready {} ms after the first run",
+        "docker {name}: without cache {} ms (create {} ms, checkout {} ms, the rest {} ms); with cache {} ms (create {} ms, checkout {} ms, restore and check {} ms); build {} ms ({} KiB), ready {} ms after the first run",
         ms(first.total),
         ms(first.create),
         ms(first.checkout),
@@ -580,7 +576,7 @@ async fn docker_case(
 }
 
 #[tokio::test]
-async fn docker_a_node_repos_second_run_starts_from_the_cache_without_installing() {
+async fn docker_a_node_repos_second_run_starts_from_the_cache() {
     if !docker_enabled() {
         return;
     }
@@ -641,7 +637,7 @@ async fn docker_a_node_repos_second_run_starts_from_the_cache_without_installing
 }
 
 #[tokio::test]
-async fn docker_a_rust_repos_second_run_starts_from_the_cache_without_building() {
+async fn docker_a_rust_repos_second_run_starts_from_the_cache() {
     if !docker_enabled() {
         return;
     }
@@ -788,11 +784,7 @@ async fn e2b_builds_a_cache_template_and_starts_a_sandbox_from_it() {
                 options(&template, SandboxNetwork::Egress),
             )
             .await;
-            assert!(
-                first.summary.starts_with("Installed in "),
-                "{}",
-                first.summary
-            );
+            assert!(first.step.is_none(), "{:?}", first.step);
             first.sandbox.stop().await.unwrap();
             // The build the first run queued, waited for.
             caches.wait_builds().await;
@@ -807,12 +799,8 @@ async fn e2b_builds_a_cache_template_and_starts_a_sandbox_from_it() {
             )
             .await;
             let (code, said) = sh(second.sandbox.as_ref(), "node index.js").await;
-            let restored = second.summary.clone();
             second.sandbox.stop().await.unwrap();
-            assert!(
-                restored.starts_with("Restored from the dependency cache in "),
-                "{restored}"
-            );
+            second.assert_restored();
             assert_eq!((code, said.trim()), (0, "true"));
             // Another run from the same snapshot: E2B has it ready by now.
             let third = run_once(
@@ -824,13 +812,9 @@ async fn e2b_builds_a_cache_template_and_starts_a_sandbox_from_it() {
             )
             .await;
             third.sandbox.stop().await.unwrap();
-            assert!(
-                third
-                    .summary
-                    .starts_with("Restored from the dependency cache in ")
-            );
+            third.assert_restored();
             report(format!(
-                "e2b node{}{}: without cache {} ms (create {} ms, checkout {} ms, install {} ms); with cache {} ms (create from the snapshot {} ms, checkout {} ms, check {} ms), and {} ms the next time (create {} ms); build {} ms ({} KiB), snapshot {}",
+                "e2b node{}{}: without cache {} ms (create {} ms, checkout {} ms, the rest {} ms); with cache {} ms (create from the snapshot {} ms, checkout {} ms, check {} ms), and {} ms the next time (create {} ms); build {} ms ({} KiB), snapshot {}",
                 if large() {
                     "-large"
                 } else if medium() {

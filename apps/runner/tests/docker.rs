@@ -1133,7 +1133,11 @@ async fn installs_through_the_registry_proxy_and_reaches_nothing_else() {
         assert!(uv.stdout_text().contains("uv-ok"), "uv: {}", said(&uv));
         let cargo = run("mkdir -p crate/src && cd crate && printf '[package]\\nname = \"probe\"\\nversion = \"0.1.0\"\\nedition = \"2021\"\\n\\n[dependencies]\\nitoa = \"=1.0.15\"\\n' > Cargo.toml && echo 'fn main() { println!(\"{}\", itoa::Buffer::new().format(42)); }' > src/main.rs && cargo fetch -q && cargo run -q --offline", 600).await;
         assert_eq!(cargo.stdout_text().trim(), "42", "cargo: {}", said(&cargo));
-        let pnpm = run("cd npm && pnpm --version", 300).await;
+        let pnpm = run(
+            "mkdir -p pnpm && cd pnpm && echo '{\"private\":true}' > package.json && pnpm add left-pad@1.3.0 && test -f node_modules/left-pad/package.json",
+            300,
+        )
+        .await;
         assert_eq!(pnpm.exit_code, 0, "pnpm through Corepack: {}", said(&pnpm));
         // Yarn 1 fetches each package from the URL its yarn.lock names: registry.yarnpkg.com,
         // Yarn 1's default, which the proxy reaches since 2026-11-28. Corepack fetches Yarn 1
@@ -1513,7 +1517,10 @@ async fn installs_through_tls_in_front_of_the_registry_proxy() {
                 "cargo",
                 "mkdir -p crate/src && cd crate && printf '[package]\\nname = \"probe\"\\nversion = \"0.1.0\"\\nedition = \"2021\"\\n\\n[dependencies]\\nitoa = \"=1.0.15\"\\n' > Cargo.toml && echo 'fn main() {}' > src/main.rs && cargo fetch -q && echo ok",
             ),
-            ("pnpm", "cd npm && pnpm --version >/dev/null && echo ok"),
+            (
+                "pnpm",
+                "mkdir -p pnpm && cd pnpm && echo '{\"private\":true}' > package.json && pnpm add left-pad@1.3.0 >/dev/null 2>&1 && test -f node_modules/left-pad/package.json && echo ok",
+            ),
         ] {
             let out = run(script, 600).await;
             let ok = out.stdout_text().trim_end().ends_with("ok");

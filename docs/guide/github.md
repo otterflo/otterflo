@@ -39,6 +39,17 @@ The tab is part of the page's address, so a link opens it and Back returns to th
 - **A checkout of its own.** Every agent, Otterflo's own agent included, works in a checkout of the repo in its sandbox. A run on your Mac works in a worktree of your own clone and leaves your checkout as you left it.
 - **No GitHub token in the sandbox.** Fetches and pushes go through Otterflo, which adds the credentials on the way out.
 
+## Packages a repo needs
+
+An agent starts on a repo right away: Otterflo doesn't install the repo's packages first. The agent installs them itself when it has to run, build or test the code. When Otterflo has a ready copy of them from earlier, the run starts with it.
+
+**Private npm packages** need a token when a coding agent such as Claude Code works in the cloud:
+
+1. Commit an `.npmrc` that names the token without holding it: `//registry.npmjs.org/:_authToken=${NPM_TOKEN}`. An `.npmrc` that is only on your computer isn't in the agent's checkout.
+2. Add the token in **Settings › Secrets** under the same name, `NPM_TOKEN`, for that repo, and pick the runs that may use it. Owners and admins can.
+
+Chats are off for a secret unless you pick them. Then Otterflo asks you each time the agent starts, even for a message that needs no packages. On your Mac, agents use what your computer has, so there is nothing to add.
+
 ## The push rule
 
 - An agent pushes its conversation's own branch **without asking**. You review the work at the pull request.

@@ -1,14 +1,15 @@
-//! Dependency caches (contracts/agent-runs.md, "Dependency caches"): a task run's repo checkout
-//! starts with its dependencies installed (`node_modules`, `target/`, `.venv` and so on) instead
-//! of installing them in every run.
+//! Dependency caches (contracts/agent-runs.md, "Dependency caches"): a run's repo checkout starts
+//! with its dependencies there (`node_modules`, `target/`, `.venv` and so on) when a cache of them
+//! is ready. A run never waits for an install: without a cache its agent starts at once, and
+//! installs what it needs when it runs the code.
 //!
-//! - **Plans.** As a task run with repos starts, `open` reads each repo's lockfiles and setup file
+//! - **Plans.** As a run with repos starts, `open` reads each repo's lockfiles and setup file
 //!   from the runner's mirror (no sandbox needed) and works out its cache's key.
 //! - **Caches.** A cache per key, built in the background by `DepCaches::queue`: a Docker volume
 //!   that runs copy from, or an E2B snapshot template that runs start from.
 //! - **Runs.** `create` makes the run's sandbox from the cache (E2B) or with it mounted (Docker),
-//!   and `prepare`, after the checkout, restores it, checks the lockfiles and installs what the
-//!   cache doesn't have. It never fails a run: every outcome is one step in the run's events.
+//!   and `prepare`, after the checkout, restores it, as one step in the run's events. Without one,
+//!   `prepare` queues its build for the next runs and says nothing. It never fails a run.
 //!
 //! The plans of a run are registered here by run id (`DepCaches::open_run`), as the checkouts are
 //! in `git_worktree`, so the sandbox code finds them without carrying them in its structs.
@@ -90,26 +91,6 @@ fn seconds(duration: Duration) -> String {
         format!("{} ms", duration.as_millis())
     } else {
         format!("{:.1} s", duration.as_secs_f64())
-    }
-}
-
-/// "1 hour", "15 minutes": how long until a failed build is tried again.
-fn plain_duration(duration: Duration) -> String {
-    let minutes = duration.as_secs().div_ceil(60);
-    match minutes {
-        0..=1 => "a minute".into(),
-        2..=59 => format!("{minutes} minutes"),
-        60..=119 => "an hour".into(),
-        _ => format!("{} hours", minutes.div_ceil(60)),
-    }
-}
-
-/// A reason as a sentence: "the run was stopped" → "The run was stopped". One that starts with a
-/// command ("npm ci failed") keeps the command as it is.
-fn sentence(reason: &str) -> String {
-    match reason.strip_prefix("the ") {
-        Some(rest) => format!("The {rest}"),
-        None => reason.to_string(),
     }
 }
 
@@ -1160,7 +1141,7 @@ impl CacheKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheSettings {
-    /// `DEP_CACHE`: off means no caches, no builds and no installs at run start.
+    /// `DEP_CACHE`: off means no caches and no builds.
     pub enabled: bool,
     /// `DEP_CACHE_KEEP`: ready caches kept per workspace and repo.
     pub keep: usize,
@@ -1172,8 +1153,6 @@ pub struct CacheSettings {
     pub max_bytes: u64,
     /// `DEP_CACHE_RETRY_SECONDS`.
     pub retry: Duration,
-    /// `DEP_INSTALL_TIMEOUT_SECONDS`.
-    pub install_timeout: Duration,
 }
 
 impl CacheSettings {
@@ -1189,7 +1168,6 @@ impl CacheSettings {
             } * 1024
                 * 1024,
             retry: Duration::from_secs(3600),
-            install_timeout: Duration::from_secs(600),
         }
     }
 
@@ -1233,9 +1211,6 @@ impl CacheSettings {
         }
         if let Some(n) = number("DEP_CACHE_RETRY_SECONDS", 60, 604_800) {
             settings.retry = Duration::from_secs(n);
-        }
-        if let Some(n) = number("DEP_INSTALL_TIMEOUT_SECONDS", 30, 3600) {
-            settings.install_timeout = Duration::from_secs(n);
         }
         settings
     }
@@ -1364,43 +1339,23 @@ impl CacheBackend for E2bCaches {
 pub enum Choice {
     /// It starts from this ready cache.
     Ready(Box<CacheRecord>),
-    /// It installs in its own sandbox. `queue`: and queues a build. `note`: why there is no cache.
-    Install { queue: bool, note: Option<String> },
+    /// There is none to start from. `queue`: it queues a build for the next runs.
+    Missing { queue: bool },
 }
 
 /// The choice for a cache's record (contracts/agent-runs.md, "Which cache a run gets").
 pub fn choose(record: Option<&CacheRecord>, now: i64, settings: &CacheSettings) -> Choice {
     let Some(record) = record else {
-        return Choice::Install {
-            queue: true,
-            note: None,
-        };
+        return Choice::Missing { queue: true };
     };
     let age = now - record.updated_at;
     match record.state {
         CacheState::Ready if record.artifact.is_some() => Choice::Ready(Box::new(record.clone())),
-        CacheState::Building if age < millis(settings.build_timeout) + 60_000 => Choice::Install {
-            queue: false,
-            note: Some("A dependency cache is being built for the next runs.".into()),
-        },
-        CacheState::Failed if age < millis(settings.retry) => Choice::Install {
-            queue: false,
-            note: Some(format!(
-                "The dependency cache couldn't be built: {}. It is tried again after {}.",
-                record
-                    .error
-                    .as_deref()
-                    .unwrap_or("no reason was given")
-                    .trim_end_matches('.'),
-                plain_duration(Duration::from_millis(
-                    (millis(settings.retry) - age).max(0) as u64
-                ))
-            )),
-        },
-        _ => Choice::Install {
-            queue: true,
-            note: None,
-        },
+        CacheState::Building if age < millis(settings.build_timeout) + 60_000 => {
+            Choice::Missing { queue: false }
+        }
+        CacheState::Failed if age < millis(settings.retry) => Choice::Missing { queue: false },
+        _ => Choice::Missing { queue: true },
     }
 }
 
@@ -1615,13 +1570,12 @@ fn folder_dir(dir: &str, folder: &str) -> String {
     }
 }
 
-/// Runs a plan's installs in a sandbox, one after another, as the sandbox user. Err: the first
-/// that failed, and why.
+/// Runs a plan's installs in a build's sandbox, one after another, as the sandbox user. Err: the
+/// first that failed, and why.
 async fn run_steps(
     sandbox: &dyn Sandbox,
     plan: &Plan,
     timeout: Duration,
-    stop: Option<&CancellationToken>,
     registry: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     // On `internal`, the registry proxy's variables (contracts/agent-runs.md, "Registry proxy").
@@ -1635,23 +1589,18 @@ async fn run_steps(
         }
         let mut args = command(&["sh", "-c", INSTALL, "install"]);
         args.push(step.command.clone());
-        let exec = sandbox.exec(
-            &args,
-            ExecOptions {
-                cwd: Some(folder_dir(&plan.dir, &step.folder)),
-                env: env.clone(),
-                timeout: Some(left),
-                stdin: None,
-            },
-        );
-        let result = match stop {
-            Some(stop) => tokio::select! {
-                result = exec => result,
-                _ = stop.cancelled() => return Err("the run was stopped".into()),
-            },
-            None => exec.await,
-        };
-        let result = result.map_err(|error| format!("{} failed: {}", step.label, error.message))?;
+        let result = sandbox
+            .exec(
+                &args,
+                ExecOptions {
+                    cwd: Some(folder_dir(&plan.dir, &step.folder)),
+                    env: env.clone(),
+                    timeout: Some(left),
+                    stdin: None,
+                },
+            )
+            .await
+            .map_err(|error| format!("{} failed: {}", step.label, error.message))?;
         match result.exit_code {
             0 => {}
             // `timeout` exits 124 when the command took too long.
@@ -1675,13 +1624,9 @@ async fn run_steps(
     Ok(())
 }
 
-/// What a run's checkout holds, in one command (each command is a round trip on E2B): whether
-/// it has its `.git`, the marker of what was installed in it, and the watched files' SHA-256s.
-pub const INSPECT: &str = r#"cd "$1" 2>/dev/null || { printf 'git no\nmarker -\n'; exit 0; }
+/// The SHA-256s of a checkout's (`$1`) watched files (`$2`…), the missing ones left out.
+pub const HASHES: &str = r#"cd "$1" 2>/dev/null || exit 1
 shift
-if [ -d .git ]; then echo "git yes"; else echo "git no"; fi
-marker=$(head -c 4096 .git/otterflo-deps 2>/dev/null | tr -d '\n')
-printf 'marker %s\n' "${marker:--}"
 [ "$#" -gt 0 ] && printf '%s\0' "$@" | xargs -0 sha256sum -z -- 2>/dev/null
 exit 0
 "#;
@@ -1734,62 +1679,26 @@ async fn present(sandbox: &dyn Sandbox, plan: &Plan) -> bool {
     )
 }
 
-/// Records what is installed in a checkout (`$2`, the marker, or nothing) and keeps the
-/// dependency paths (`$3`…, lines of `.git/info/exclude`) out of git's commits.
-pub const RECORD: &str = r#"set -u
-dir="$1"; marker="$2"; shift 2
-cd "$dir" 2>/dev/null || exit 0
+/// Keeps a checkout's (`$1`) dependency paths (`$2`…, lines of `.git/info/exclude`) out of git's
+/// commits, whoever installs them. A checkout without `.git` is left alone.
+pub const EXCLUDE: &str = r#"set -u
+cd "$1" 2>/dev/null || exit 0
+shift
 [ -d .git ] || exit 0
 mkdir -p .git/info && touch .git/info/exclude
 if [ -s .git/info/exclude ] && [ -n "$(tail -c 1 .git/info/exclude)" ]; then echo >> .git/info/exclude; fi
 for line in "$@"; do
   grep -qxF -- "$line" .git/info/exclude || printf '%s\n' "$line" >> .git/info/exclude
 done
-if [ -n "$marker" ]; then printf '%s\n' "$marker" > .git/otterflo-deps; fi
 "#;
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Marker {
-    lock_hash: String,
-    #[serde(default)]
-    cache: Option<String>,
-    #[serde(default)]
-    at: i64,
-}
-
-/// What `INSPECT` found in a checkout.
-#[derive(Debug, Default)]
-struct Inspection {
-    git: bool,
-    /// The lockfiles' hash the marker says is installed.
-    installed: Option<String>,
-    /// The watched files' hash now, as `lock_hash` makes it. None: they could not be read.
-    current: Option<String>,
-}
-
-/// Parses what `INSPECT` printed: two lines, then sha256sum's NUL-separated records.
-fn parse_inspection(plan: &Plan, out: &[u8]) -> Inspection {
-    let mut inspection = Inspection::default();
-    let mut rest = out;
-    for _ in 0..2 {
-        let Some(end) = rest.iter().position(|b| *b == b'\n') else {
-            return inspection;
-        };
-        let line = String::from_utf8_lossy(&rest[..end]).into_owned();
-        rest = &rest[end + 1..];
-        if let Some(git) = line.strip_prefix("git ") {
-            inspection.git = git == "yes";
-        } else if let Some(marker) = line.strip_prefix("marker ") {
-            inspection.installed = serde_json::from_str::<Marker>(marker)
-                .ok()
-                .map(|marker| marker.lock_hash);
-        }
-    }
+/// The watched files' hash from what `HASHES` printed (sha256sum's NUL-separated records), as
+/// `lock_hash` makes it.
+fn parse_hashes(plan: &Plan, out: &[u8]) -> String {
     let mut found: BTreeMap<String, Option<String>> =
         plan.watch.iter().map(|path| (path.clone(), None)).collect();
     // Each record: 64 hex digits, a space, a mode character, the path.
-    for record in rest.split(|byte| *byte == 0) {
+    for record in out.split(|byte| *byte == 0) {
         if record.len() < 66 || !record[..64].iter().all(u8::is_ascii_hexdigit) {
             continue;
         }
@@ -1801,14 +1710,14 @@ fn parse_inspection(plan: &Plan, out: &[u8]) -> Inspection {
             *slot = Some(sha.to_string());
         }
     }
-    inspection.current = Some(lock_hash(&found));
-    inspection
+    lock_hash(&found)
 }
 
-async fn inspect(sandbox: &dyn Sandbox, plan: &Plan) -> Inspection {
-    let mut args = command(&["sh", "-c", INSPECT, "inspect", &plan.dir]);
+/// The checkout's watched files' hash now. None: they could not be read.
+async fn current_hash(sandbox: &dyn Sandbox, plan: &Plan) -> Option<String> {
+    let mut args = command(&["sh", "-c", HASHES, "hashes", &plan.dir]);
     args.extend(plan.watch.iter().cloned());
-    match sandbox
+    let why = match sandbox
         .exec(
             &args,
             ExecOptions {
@@ -1819,24 +1728,17 @@ async fn inspect(sandbox: &dyn Sandbox, plan: &Plan) -> Inspection {
         )
         .await
     {
-        Ok(out) if out.exit_code == 0 && !out.truncated => parse_inspection(plan, &out.stdout),
-        Ok(out) => {
-            tracing::warn!(
-                "Dependencies for {}: the checkout could not be read: {}",
-                plan.repo,
-                reason_of(&out)
-            );
-            Inspection::default()
+        Ok(out) if out.exit_code == 0 && !out.truncated => {
+            return Some(parse_hashes(plan, &out.stdout));
         }
-        Err(error) => {
-            tracing::warn!(
-                "Dependencies for {}: the checkout could not be read: {}",
-                plan.repo,
-                error.message
-            );
-            Inspection::default()
-        }
-    }
+        Ok(out) => reason_of(&out),
+        Err(error) => error.message,
+    };
+    tracing::warn!(
+        "Dependencies for {}: the checkout could not be read: {why}",
+        plan.repo
+    );
+    None
 }
 
 /// A line of `.git/info/exclude` for a dependency path in the repo.
@@ -1851,28 +1753,9 @@ fn exclude_line(path: &str) -> Option<String> {
     })
 }
 
-/// Records what is installed (the lockfiles' hash, when `installed`), and keeps the dependency
-/// paths out of git's commits. A checkout without `.git` is left alone.
-async fn finish_checkout(
-    sandbox: &dyn Sandbox,
-    plan: &Plan,
-    inspection: &Inspection,
-    installed: Option<&str>,
-) {
-    if !inspection.git {
-        return;
-    }
-    let marker = installed
-        .map(|hash| {
-            serde_json::to_string(&Marker {
-                lock_hash: hash.to_string(),
-                cache: Some(plan.id.clone()),
-                at: now_ms(),
-            })
-            .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    let mut args = command(&["sh", "-c", RECORD, "record", &plan.dir, &marker]);
+/// Keeps the dependency paths out of git's commits, before anything puts them in the checkout.
+async fn exclude(sandbox: &dyn Sandbox, plan: &Plan) {
+    let mut args = command(&["sh", "-c", EXCLUDE, "exclude", &plan.dir]);
     args.extend(plan.keep.iter().filter_map(|path| exclude_line(path)));
     let done = sandbox
         .exec(
@@ -1891,7 +1774,7 @@ async fn finish_checkout(
     };
     if let Some(why) = failed {
         tracing::warn!(
-            "Dependencies for {}: could not record them in the checkout: {why}",
+            "Dependencies for {}: could not keep them out of the checkout's commits: {why}",
             plan.repo
         );
     }
@@ -1923,7 +1806,7 @@ pub struct DepCaches {
     queued: Mutex<HashSet<String>>,
     tasks: TaskTracker,
     /// The registry proxy: builds for `internal` runs reach the registries through it, with a
-    /// token of their own, and installs say which hosts it refused.
+    /// token of their own, and a failed one says which hosts it refused.
     registry: Option<Arc<crate::registry_proxy::RegistryProxy>>,
 }
 
@@ -2029,13 +1912,13 @@ impl DepCaches {
     }
 
     /// Chooses each plan's cache and registers them for the run's sandbox code (`create`,
-    /// `prepare`). `installs`: the run may install (its `shell` rule isn't Off).
+    /// `prepare`). `builds`: the run may queue builds (its `shell` rule isn't Off).
     pub async fn open_run(
         self: &Arc<Self>,
         run_id: &str,
         plans: Vec<Plan>,
         events: Arc<dyn Callbacks>,
-        installs: bool,
+        builds: bool,
     ) {
         if plans.is_empty() || !self.settings.enabled {
             return;
@@ -2067,7 +1950,6 @@ impl DepCaches {
                 choice,
                 mount,
                 used: AtomicBool::new(false),
-                note: Mutex::new(None),
             });
         }
         RUNS.lock().unwrap().insert(
@@ -2075,7 +1957,7 @@ impl DepCaches {
             Arc::new(RunDeps {
                 caches: self.clone(),
                 events,
-                installs,
+                builds,
                 repos,
             }),
         );
@@ -2250,7 +2132,7 @@ impl DepCaches {
                 .map(|registry| registry.open(&owner).env)
                 .unwrap_or_default();
             let installed =
-                run_steps(sandbox.as_ref(), plan, self.settings.build_timeout, None, &env).await;
+                run_steps(sandbox.as_ref(), plan, self.settings.build_timeout, &env).await;
             let refused = registry
                 .map(|registry| {
                     let refused = registry.refused(&owner);
@@ -2432,15 +2314,13 @@ struct RepoDeps {
     mount: Option<String>,
     /// The run's sandbox was made from its cache (or with it mounted).
     used: AtomicBool,
-    /// Why its cache couldn't be used, when making the sandbox from it failed.
-    note: Mutex<Option<String>>,
 }
 
 impl RepoDeps {
     fn ready(&self) -> Option<&CacheRecord> {
         match &self.choice {
             Choice::Ready(record) => Some(record.as_ref()),
-            Choice::Install { .. } => None,
+            Choice::Missing { .. } => None,
         }
     }
 }
@@ -2448,7 +2328,7 @@ impl RepoDeps {
 struct RunDeps {
     caches: Arc<DepCaches>,
     events: Arc<dyn Callbacks>,
-    installs: bool,
+    builds: bool,
     repos: Vec<RepoDeps>,
 }
 
@@ -2533,13 +2413,8 @@ pub async fn create(
                 error.message
             );
             for i in used {
-                let repo = &deps.repos[i];
-                *repo.note.lock().unwrap() = Some(format!(
-                    "The dependency cache could not be used ({}).",
-                    error.message.trim_end_matches('.')
-                ));
                 if error.code == ErrorCode::ImageMissing
-                    && let Some(record) = repo.ready()
+                    && let Some(record) = deps.repos[i].ready()
                 {
                     let _ = deps.caches.store.remove(&record.id).await;
                 }
@@ -2550,30 +2425,70 @@ pub async fn create(
     }
 }
 
-/// After the run's checkouts are made: each repo's dependencies restored from its cache, checked
-/// against the checkout's lockfiles, and installed when needed, each as a step in the run's
-/// events. Never fails the run.
+/// After the run's checkouts are made: each repo whose cache the sandbox was made with has its
+/// dependencies restored, as a step in the run's events. Nothing is installed, so the agent never
+/// waits for one: it installs what it needs when it runs the code, with the run's secrets, which
+/// the runner's own steps never get. A repo without a cache has no step; the build of one is
+/// queued for the next runs. Never fails the run.
 pub async fn prepare(sandbox: &dyn Sandbox, run_id: &str, stop: &CancellationToken) {
     let Some(deps) = of_run(run_id) else { return };
     for repo in &deps.repos {
         if stop.is_cancelled() {
             return;
         }
+        let plan = &repo.plan;
+        exclude(sandbox, plan).await;
+        let Some(record) = repo.ready().filter(|_| repo.used.load(Ordering::SeqCst)) else {
+            let queued = deps.builds && repo.choice == Choice::Missing { queue: true };
+            if queued {
+                deps.caches.queue(plan.clone());
+            }
+            tracing::info!(
+                "Run {run_id}: no dependency cache for {}{}{}",
+                plan.repo,
+                if queued { ", a build is queued" } else { "" },
+                left_out(plan)
+            );
+            continue;
+        };
         let step_id = uuid::Uuid::new_v4().to_string();
         deps.events.event(HarnessEvent::StepStarted {
             step_id: step_id.clone(),
             name: STEP_TOOL.into(),
             server: STEP_SERVER.into(),
-            title: format!("Install dependencies for {}", repo.plan.repo),
+            title: format!("Restore dependencies for {}", plan.repo),
             input: None,
             paths: Vec::new(),
             parent: None,
         });
-        let (status, summary) = prepare_repo(&deps, repo, sandbox, run_id, stop).await;
-        tracing::info!(
-            "Run {run_id}: dependencies for {}: {summary}",
-            repo.plan.repo
-        );
+        let started = Instant::now();
+        let (status, mut summary) = match restore(&deps, repo, record, sandbox).await {
+            Ok(()) => {
+                let mut summary = format!(
+                    "Restored from the dependency cache in {}.",
+                    seconds(started.elapsed())
+                );
+                // The run's branch may have changed them.
+                if current_hash(sandbox, plan)
+                    .await
+                    .is_some_and(|current| current != record.lock_hash)
+                {
+                    summary.push_str(
+                        " The lockfiles have changed since, so some packages may be missing.",
+                    );
+                }
+                (StepStatus::Ok, summary)
+            }
+            Err(reason) => (
+                StepStatus::Error,
+                format!(
+                    "{}. The agent can install them itself.",
+                    reason.trim_end_matches('.')
+                ),
+            ),
+        };
+        summary.push_str(&left_out(plan));
+        tracing::info!("Run {run_id}: dependencies for {}: {summary}", plan.repo);
         deps.events.event(HarnessEvent::StepFinished {
             step_id,
             status,
@@ -2583,199 +2498,77 @@ pub async fn prepare(sandbox: &dyn Sandbox, run_id: &str, stop: &CancellationTok
     }
 }
 
-async fn prepare_repo(
+/// The setup file's lines that were left out, as a sentence, or nothing.
+fn left_out(plan: &Plan) -> String {
+    if plan.warnings.is_empty() {
+        return String::new();
+    }
+    format!(
+        " Left out of {}: {}.",
+        plan.setup_source.as_deref().unwrap_or(SETUP_FILE),
+        plan.warnings.join("; ")
+    )
+}
+
+/// Puts the cache the sandbox was made with into the checkout. Err: why it couldn't.
+async fn restore(
     deps: &RunDeps,
     repo: &RepoDeps,
+    record: &CacheRecord,
     sandbox: &dyn Sandbox,
-    run_id: &str,
-    stop: &CancellationToken,
-) -> (StepStatus, String) {
-    let started = Instant::now();
+) -> Result<(), String> {
     let plan = &repo.plan;
-    let mut notes: Vec<String> = Vec::new();
-    if let Some(note) = repo.note.lock().unwrap().clone() {
-        notes.push(note);
-    }
-    let (queue, choice_note) = match &repo.choice {
-        Choice::Install { queue, note } => (*queue, note.clone()),
-        Choice::Ready(_) => (false, None),
-    };
-    let inspection = inspect(sandbox, plan).await;
-    let current = inspection.current.clone();
-    let with_notes = |summary: String, notes: &[String]| {
-        let mut text = summary;
-        for note in notes {
-            text.push(' ');
-            text.push_str(note);
-        }
-        if !plan.warnings.is_empty() {
-            text.push_str(&format!(
-                " Left out of {}: {}.",
-                plan.setup_source.as_deref().unwrap_or(SETUP_FILE),
-                plan.warnings.join("; ")
-            ));
-        }
-        text
-    };
-    if let (Some(current), Some(installed)) = (&current, &inspection.installed)
-        && installed == current
-    {
-        return (
-            StepStatus::Ok,
-            with_notes("Already installed in this task's session.".into(), &notes),
-        );
-    }
-    // Restored from the cache the sandbox was made with.
-    let mut restored = false;
-    let used = repo.used.load(Ordering::SeqCst);
-    if let (true, Some(record)) = (used, repo.ready()) {
-        match deps.caches.kind() {
-            // The sandbox was made from the snapshot: its files are in place, unless something
-            // covers them (the workspace view moves them into its repo folder first).
-            CacheKind::E2b => {
-                restored = present(sandbox, plan).await;
-                if !restored {
-                    notes.push("The dependency cache's files weren't in the sandbox.".into());
-                }
-            }
-            CacheKind::Docker => {
-                let mount = repo.mount.clone().unwrap_or_default();
-                let relative = plan
-                    .dir
-                    .strip_prefix(plan.workdir.trim_end_matches('/'))
-                    .unwrap_or("")
-                    .trim_start_matches('/')
-                    .to_string();
-                let mut args = command(&["sh", "-c", RESTORE, "restore"]);
-                args.extend([
-                    format!("{mount}/{META_DIR}"),
-                    folder_dir(&mount, &relative),
-                    plan.dir.clone(),
-                ]);
-                let done = sandbox
-                    .exec(
-                        &args,
-                        ExecOptions {
-                            cwd: Some("/".into()),
-                            timeout: Some(Duration::from_secs(600)),
-                            ..Default::default()
-                        },
-                    )
-                    .await;
-                match done {
-                    Ok(out) if out.exit_code == 0 && out.stdout_text().contains("restored") => {
-                        restored = true;
-                    }
-                    Ok(out) if out.stdout_text().contains("missing") => {
-                        // Its volume was removed: Docker made an empty one for this sandbox.
-                        notes.push("The dependency cache was missing.".into());
-                        let _ = deps.caches.store.remove(&record.id).await;
-                    }
-                    Ok(out) => notes.push(format!(
-                        "The dependency cache could not be restored: {}.",
-                        reason_of(&out).trim_end_matches('.')
-                    )),
-                    Err(error) => notes.push(format!(
-                        "The dependency cache could not be restored: {}.",
-                        error.message.trim_end_matches('.')
-                    )),
-                }
-            }
-        }
-    }
-    let cache_hash = repo.ready().map(|record| record.lock_hash.clone());
-    let fresh = restored && current.is_some() && current == cache_hash;
-    if fresh {
-        finish_checkout(sandbox, plan, &inspection, current.as_deref()).await;
-        return (
-            StepStatus::Ok,
-            with_notes(
-                format!(
-                    "Restored from the dependency cache in {}.",
-                    seconds(started.elapsed())
-                ),
-                &notes,
-            ),
-        );
-    }
-    if let Some(note) = choice_note {
-        notes.push(note);
-    }
-    if !deps.installs {
-        finish_checkout(sandbox, plan, &inspection, None).await;
-        let summary = if restored {
-            "Restored from the dependency cache, but the lockfiles differ from the cache's and nothing was installed: the shell rule is Off for this run."
+    if deps.caches.kind() == CacheKind::E2b {
+        // The sandbox was made from the snapshot: its files are in place, unless something
+        // covers them (the workspace view moves them into its repo folder first).
+        return if present(sandbox, plan).await {
+            Ok(())
         } else {
-            "Not installed: the shell rule is Off for this run."
+            Err("The dependency cache's files weren't in the sandbox".into())
         };
-        return (StepStatus::Ok, with_notes(summary.into(), &notes));
     }
-    let labels: Vec<&str> = plan.steps.iter().map(|s| s.label.as_str()).collect();
-    let installing = Instant::now();
-    let registry = deps.caches.registry.as_ref();
-    let refused_before = registry.map(|r| r.refused(run_id)).unwrap_or_default();
-    let installed = run_steps(
-        sandbox,
-        plan,
-        deps.caches.settings.install_timeout,
-        Some(stop),
-        &crate::registry_proxy::env_for(run_id),
-    )
-    .await;
-    // Hosts the registry proxy refused during the install (contracts/agent-runs.md, "How a
-    // person sees a refusal").
-    let refused: Vec<String> = registry
-        .map(|r| r.refused(run_id))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|host| !refused_before.contains(host))
-        .collect();
-    let took = seconds(installing.elapsed());
-    // A cache for the next runs, built from the base branch whatever this run's install did.
-    let queued = queue && !stop.is_cancelled();
-    if queued {
-        deps.caches.queue(plan.clone());
+    let mount = repo.mount.clone().unwrap_or_default();
+    let relative = plan
+        .dir
+        .strip_prefix(plan.workdir.trim_end_matches('/'))
+        .unwrap_or("")
+        .trim_start_matches('/')
+        .to_string();
+    let mut args = command(&["sh", "-c", RESTORE, "restore"]);
+    args.extend([
+        format!("{mount}/{META_DIR}"),
+        folder_dir(&mount, &relative),
+        plan.dir.clone(),
+    ]);
+    let out = sandbox
+        .exec(
+            &args,
+            ExecOptions {
+                cwd: Some("/".into()),
+                timeout: Some(Duration::from_secs(600)),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|error| {
+            format!(
+                "The dependency cache could not be restored: {}",
+                error.message
+            )
+        })?;
+    let said = out.stdout_text();
+    if out.exit_code == 0 && said.contains("restored") {
+        return Ok(());
     }
-    match installed {
-        Ok(()) => {
-            finish_checkout(sandbox, plan, &inspection, current.as_deref()).await;
-            let mut summary = if restored {
-                format!(
-                    "Restored from the dependency cache, then installed again because the lockfiles differ from the cache's ({}, {took}).",
-                    labels.join(", ")
-                )
-            } else {
-                format!("Installed in {took} ({}).", labels.join(", "))
-            };
-            if queued {
-                summary.push_str(" No cache yet: one is being built for the next runs.");
-            }
-            (StepStatus::Ok, with_notes(summary, &notes))
-        }
-        Err(reason) => {
-            finish_checkout(sandbox, plan, &inspection, None).await;
-            let mut summary = match crate::registry_proxy::install_note(&refused) {
-                Some(note) => format!(
-                    "{}. {note} The agent can install them itself.",
-                    sentence(reason.trim_end_matches('.'))
-                ),
-                None => format!(
-                    "{}. {}",
-                    sentence(reason.trim_end_matches('.')),
-                    if plan.network == SandboxNetwork::Egress || crate::registry_proxy::has(run_id)
-                    {
-                        "The agent can install them itself."
-                    } else {
-                        "The sandbox has no internet for this run, so nothing could be downloaded."
-                    }
-                ),
-            };
-            if queued {
-                summary.push_str(" A cache is being built for the next runs.");
-            }
-            (StepStatus::Error, with_notes(summary, &notes))
-        }
+    if said.contains("missing") {
+        // Its volume was removed: Docker made an empty one for this sandbox.
+        let _ = deps.caches.store.remove(&record.id).await;
+        return Err("The dependency cache was missing".into());
     }
+    Err(format!(
+        "The dependency cache could not be restored: {}",
+        reason_of(&out)
+    ))
 }
 
 /// The sandbox a run's agent works in, as far as its dependencies go.
@@ -2791,7 +2584,7 @@ pub struct RunSandbox<'a> {
     pub network: SandboxNetwork,
 }
 
-/// A task run's repos as it starts, with the runner's caches (`manager`). See `open_for`.
+/// A run's repos as it starts, with the runner's caches (`manager`). See `open_for`.
 pub async fn open(
     ctx: &RunContext,
     checkouts: &[Checkout],
@@ -2807,11 +2600,11 @@ pub async fn open(
 }
 
 impl DepCaches {
-    /// A task run's repos as it starts: each repo's plan from its mirror, its cache chosen, all
+    /// A run's repos as it starts: each repo's plan from its mirror, its cache chosen, all
     /// registered for the run's sandbox code. Sparse checkouts get nothing, and a run whose
-    /// `shell` rule is Off installs nothing (a planning run's rule once its plan is approved: the
-    /// installs are the runner's own work, and the agent needs them then). Never fails the run: a
-    /// plan that can't be made is logged and left out.
+    /// `shell` rule is Off queues no build (a planning run's rule once its plan is approved: the
+    /// agent needs its dependencies then). Never fails the run: a plan that can't be made is
+    /// logged and left out.
     pub async fn open_for(
         self: &Arc<Self>,
         ctx: &RunContext,
@@ -2824,7 +2617,7 @@ impl DepCaches {
         if checkouts.is_empty() {
             return;
         }
-        let installs =
+        let builds =
             rule_for(&ToolRef::sandbox("shell", "shell"), ctx.rules_after_plan()) != Rule::Off;
         let mut plans = Vec::new();
         for checkout in checkouts.iter().filter(|checkout| !checkout.sparse) {
@@ -2854,7 +2647,7 @@ impl DepCaches {
                 ),
             }
         }
-        self.open_run(&ctx.run.id, plans, events, installs).await;
+        self.open_run(&ctx.run.id, plans, events, builds).await;
     }
 }
 
@@ -3156,48 +2949,26 @@ mod tests {
         let now = 10_000_000_000;
         assert_eq!(
             choose(None, now, &settings),
-            Choice::Install {
-                queue: true,
-                note: None
-            }
+            Choice::Missing { queue: true }
         );
         let ready = record("a", CacheState::Ready, now - 1);
         assert_eq!(
             choose(Some(&ready), now, &settings),
             Choice::Ready(Box::new(ready.clone()))
         );
-        let building = record("b", CacheState::Building, now - 60_000);
-        assert!(matches!(
-            choose(Some(&building), now, &settings),
-            Choice::Install { queue: false, note: Some(note) } if note.contains("being built")
-        ));
-        let stuck = record("b", CacheState::Building, now - 2 * 3_600_000);
-        assert_eq!(
-            choose(Some(&stuck), now, &settings),
-            Choice::Install {
-                queue: true,
-                note: None
-            }
-        );
-        let failed = record("c", CacheState::Failed, now - 60_000);
-        assert_eq!(
-            choose(Some(&failed), now, &settings),
-            Choice::Install {
-                queue: false,
-                note: Some(
-                    "The dependency cache couldn't be built: npm ci failed (exit 1). It is tried again after 59 minutes."
-                        .into()
-                )
-            }
-        );
-        let old_failure = record("c", CacheState::Failed, now - 3_600_001);
-        assert_eq!(
-            choose(Some(&old_failure), now, &settings),
-            Choice::Install {
-                queue: true,
-                note: None
-            }
-        );
+        for (state, age, queue) in [
+            (CacheState::Building, 60_000, false),
+            // Stuck: whoever built it is gone.
+            (CacheState::Building, 2 * 3_600_000, true),
+            (CacheState::Failed, 60_000, false),
+            (CacheState::Failed, 3_600_001, true),
+        ] {
+            assert_eq!(
+                choose(Some(&record("b", state, now - age)), now, &settings),
+                Choice::Missing { queue },
+                "{state:?} {age}"
+            );
+        }
     }
 
     #[test]
@@ -3256,7 +3027,7 @@ mod tests {
             ("DEP_CACHE_KEEP", "5"),
             ("DEP_CACHE_BUILDS", "100"),
             ("DEP_CACHE_MAX_MB", "2048"),
-            ("DEP_INSTALL_TIMEOUT_SECONDS", "soon"),
+            ("DEP_CACHE_RETRY_SECONDS", "soon"),
         ]);
         let settings = CacheSettings::from_vars(
             &|name| vars.get(name).map(|v| v.to_string()),
@@ -3266,7 +3037,7 @@ mod tests {
         assert_eq!(settings.keep, 5);
         assert_eq!(settings.builds, 1);
         assert_eq!(settings.max_bytes, 2048 * 1024 * 1024);
-        assert_eq!(settings.install_timeout, Duration::from_secs(600));
+        assert_eq!(settings.retry, Duration::from_secs(3600));
         assert_eq!(
             CacheSettings::defaults(CacheKind::Docker).max_bytes,
             768 * 1024 * 1024
@@ -3498,13 +3269,12 @@ mod tests {
         }
     }
 
-    /// A run's checkout in a fake sandbox, as `INSPECT` and `RECORD` see it.
+    /// A run's checkout in a fake sandbox, as `HASHES` and `EXCLUDE` see it.
     #[derive(Clone, Debug, Default)]
     struct FakeCheckout {
         git: bool,
         /// package-lock.json's content.
         lock: Option<String>,
-        marker: Option<String>,
         exclude: Vec<String>,
         /// The cache's dependency paths are hidden (`PRESENT` says `missing`): a mount covers them.
         hidden: bool,
@@ -3564,14 +3334,10 @@ mod tests {
                                 "",
                             )
                         }
-                        INSPECT => {
+                        HASHES => {
                             let checkout =
                                 held.lock().unwrap().get(&id).cloned().unwrap_or_default();
-                            let mut out = format!(
-                                "git {}\nmarker {}\n",
-                                if checkout.git { "yes" } else { "no" },
-                                checkout.marker.as_deref().unwrap_or("-")
-                            );
+                            let mut out = String::new();
                             if let Some(lock) = &checkout.lock
                                 && command[5..].iter().any(|p| p == "package-lock.json")
                             {
@@ -3582,17 +3348,14 @@ mod tests {
                             }
                             result(0, &out, "")
                         }
-                        RECORD => {
+                        EXCLUDE => {
                             let mut held = held.lock().unwrap();
                             let checkout = held.entry(id.clone()).or_default();
                             if checkout.git {
-                                for line in &command[6..] {
+                                for line in &command[5..] {
                                     if !checkout.exclude.contains(line) {
                                         checkout.exclude.push(line.clone());
                                     }
-                                }
-                                if !command[5].is_empty() {
-                                    checkout.marker = Some(command[5].clone());
                                 }
                             }
                             result(0, "", "")
@@ -3708,7 +3471,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_internal_install_goes_through_the_registry_proxy_and_names_what_it_refused() {
+    async fn an_internal_build_goes_through_the_registry_proxy_and_names_what_it_refused() {
         let dir = TempDir::new("deps-registry");
         let mut plan = node_plan(&dir.0).await;
         plan.network = SandboxNetwork::Internal;
@@ -3749,35 +3512,9 @@ mod tests {
             )
             .with_registry(Some(proxy.clone())),
         );
-        let events = Arc::new(Recorder::default());
-        let run = run_id();
-        crate::registry_proxy::register(&run, proxy.open(&run).env);
-        caches
-            .open_run(&run, vec![plan.clone()], events.clone(), true)
-            .await;
-        let sandbox = create(backend.as_ref(), &run, sandbox_options())
-            .await
-            .unwrap();
-        check_out(&backend, &backend.provider.sandbox(), LOCK);
-        prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
-        let (status, summary) = events.finished()[0].clone();
-        assert_eq!(status, StepStatus::Error);
-        assert!(
-            summary
-                .contains("The sandbox reaches package registries only, and github.com isn't one"),
-            "{summary}"
-        );
-        assert!(
-            summary.contains("The agent can install them itself."),
-            "{summary}"
-        );
-        assert_eq!(proxy.refused(&run), ["github.com"]);
-        crate::registry_proxy::forget(&run);
-        proxy.close(&run);
-        forget(&run);
-
-        // The build it queued, for an internal run, reaches the registries with a token of its
-        // own, closed after: the proxy's refusal is in why it failed.
+        // For an internal run, it reaches the registries with a token of its own, closed after: the
+        // proxy's refusal is in why it failed.
+        caches.queue(plan.clone());
         caches.wait_builds().await;
         let record = caches
             .store()
@@ -3792,8 +3529,7 @@ mod tests {
             proxy.refused(&owner).is_empty(),
             "the build's token is closed"
         );
-        let build_env = backend.provider.created.lock().unwrap().len();
-        assert_eq!(build_env, 2, "the run's sandbox and the build's");
+        assert_eq!(backend.provider.created.lock().unwrap().len(), 1);
     }
 
     async fn node_plan(dir: &Path) -> Plan {
@@ -3843,7 +3579,6 @@ mod tests {
             FakeCheckout {
                 git: true,
                 lock: Some(lock.to_string()),
-                marker: None,
                 exclude: vec!["# git ls-files --others".into(), "/AGENTS.md".into()],
                 hidden: false,
             },
@@ -3865,7 +3600,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_first_run_installs_in_its_sandbox_and_queues_a_build_for_the_next() {
+    async fn a_first_run_installs_nothing_and_queues_a_build_for_the_next() {
         let dir = TempDir::new("deps-first");
         let plan = node_plan(&dir.0).await;
         let backend = FakeBackend::new(CacheKind::Docker, Script::default());
@@ -3888,32 +3623,20 @@ mod tests {
         );
         check_out(&backend, &fake, LOCK);
         prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
-        let finished = events.finished();
-        assert_eq!(finished.len(), 1);
-        assert_eq!(finished[0].0, StepStatus::Ok);
-        assert!(
-            finished[0].1.starts_with("Installed in ")
-                && finished[0]
-                    .1
-                    .ends_with("(npm ci). No cache yet: one is being built for the next runs."),
-            "{}",
-            finished[0].1
-        );
-        assert!(matches!(
-            &events.events.lock().unwrap()[0],
-            HarnessEvent::StepStarted { name, server, title, .. }
-                if name == STEP_TOOL && server == STEP_SERVER && title == "Install dependencies for acme/app"
-        ));
+        // The agent starts at once: no step, and nothing installed in the run's sandbox.
+        assert!(events.events.lock().unwrap().is_empty());
+        let installed = |sandbox: &FakeSandbox| {
+            sandbox
+                .execs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.get(2).map(String::as_str) == Some(INSTALL))
+        };
+        assert!(!installed(&fake));
+        // What the agent installs stays out of git's commits.
         assert_eq!(
-            backend.installs.lock().unwrap()[0],
-            "npm ci --no-audit --no-fund"
-        );
-        // What is installed is recorded, and kept out of git's commits.
-        let checkout = checkout_of(&backend, &fake);
-        let marker: Marker = serde_json::from_str(checkout.marker.as_deref().unwrap()).unwrap();
-        assert_eq!(marker.lock_hash, plan.lock_hash);
-        assert_eq!(
-            checkout.exclude,
+            checkout_of(&backend, &fake).exclude,
             ["# git ls-files --others", "/AGENTS.md", "node_modules/"]
         );
         // The build ran in a sandbox of its own, with the cache's volume as its workdir.
@@ -3941,13 +3664,18 @@ mod tests {
             Some(plan.id.as_str())
         );
         assert!(build.is_stopped());
+        assert!(installed(&build));
+        assert_eq!(
+            *backend.installs.lock().unwrap(),
+            ["npm ci --no-audit --no-fund"]
+        );
         // Its environment holds nothing of the run's: no tokens, no secrets.
         assert!(options.env.is_empty());
         forget(&run);
     }
 
     #[tokio::test]
-    async fn a_run_with_a_ready_cache_restores_it_and_installs_nothing_while_the_lockfiles_match() {
+    async fn a_run_with_a_ready_cache_restores_it_and_installs_nothing() {
         let dir = TempDir::new("deps-ready");
         let plan = node_plan(&dir.0).await;
         let backend = FakeBackend::new(CacheKind::Docker, Script::default());
@@ -3973,13 +3701,21 @@ mod tests {
         check_out(&backend, &backend.provider.sandbox(), LOCK);
         prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
         let finished = events.finished();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0].0, StepStatus::Ok);
         assert!(
             finished[0]
                 .1
-                .starts_with("Restored from the dependency cache in "),
+                .starts_with("Restored from the dependency cache in ")
+                && !finished[0].1.contains("lockfiles"),
             "{}",
             finished[0].1
         );
+        assert!(matches!(
+            &events.events.lock().unwrap()[0],
+            HarnessEvent::StepStarted { name, server, title, .. }
+                if name == STEP_TOOL && server == STEP_SERVER && title == "Restore dependencies for acme/app"
+        ));
         assert!(backend.installs.lock().unwrap().is_empty());
         // Its restore copied from the volume to the checkout's own path.
         let execs = backend.provider.sandbox().execs.lock().unwrap().clone();
@@ -4004,7 +3740,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_task_branch_with_other_lockfiles_installs_on_top_of_the_cache() {
+    async fn a_branch_with_other_lockfiles_starts_from_the_cache_and_says_they_changed() {
         let dir = TempDir::new("deps-stale");
         let plan = node_plan(&dir.0).await;
         let backend = FakeBackend::new(CacheKind::Docker, Script::default());
@@ -4028,27 +3764,35 @@ mod tests {
         );
         prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
         let finished = events.finished();
+        assert_eq!(finished[0].0, StepStatus::Ok);
         assert!(
-            finished[0].1.starts_with(
-                "Restored from the dependency cache, then installed again because the lockfiles differ from the cache's (npm ci, "
-            ),
+            finished[0]
+                .1
+                .starts_with("Restored from the dependency cache in ")
+                && finished[0].1.ends_with(
+                    " The lockfiles have changed since, so some packages may be missing."
+                ),
             "{}",
             finished[0].1
         );
-        assert_eq!(backend.installs.lock().unwrap().len(), 1);
+        assert!(backend.installs.lock().unwrap().is_empty());
         forget(&run);
     }
 
     #[tokio::test]
-    async fn a_sessions_later_run_finds_its_dependencies_installed() {
+    async fn a_sessions_later_run_restores_nothing_over_what_is_there() {
         let dir = TempDir::new("deps-session");
         let plan = node_plan(&dir.0).await;
         let backend = FakeBackend::new(CacheKind::Docker, Script::default());
-        let (caches, _) = caches(backend.clone());
+        let (caches, store) = caches(backend.clone());
         let first = run_id();
-        let events = Arc::new(Recorder::default());
         caches
-            .open_run(&first, vec![plan.clone()], events.clone(), true)
+            .open_run(
+                &first,
+                vec![plan.clone()],
+                Arc::new(Recorder::default()),
+                true,
+            )
             .await;
         let sandbox = create(backend.as_ref(), &first, sandbox_options())
             .await
@@ -4056,27 +3800,31 @@ mod tests {
         check_out(&backend, &backend.provider.sandbox(), LOCK);
         prepare(sandbox.as_ref(), &first, &CancellationToken::new()).await;
         forget(&first);
-        // The session's next run reuses the sandbox: nothing is installed again.
+        caches.wait_builds().await;
+        // The cache is ready now, but the session's next run reuses the sandbox: what its agent
+        // installed there stays as it is.
+        assert_eq!(
+            store.get(&plan.id).await.unwrap().unwrap().state,
+            CacheState::Ready
+        );
         let second = run_id();
         let later = Arc::new(Recorder::default());
         caches
             .open_run(&second, vec![plan.clone()], later.clone(), true)
             .await;
         prepare(sandbox.as_ref(), &second, &CancellationToken::new()).await;
-        assert_eq!(
-            later.finished(),
-            [(
-                StepStatus::Ok,
-                "Already installed in this task's session.".to_string()
-            )]
-        );
-        assert_eq!(backend.installs.lock().unwrap().len(), 1);
+        assert!(later.events.lock().unwrap().is_empty());
         caches.wait_builds().await;
+        assert_eq!(
+            backend.provider.created.lock().unwrap().len(),
+            2,
+            "the run's sandbox and the one build's"
+        );
         forget(&second);
     }
 
     #[tokio::test]
-    async fn a_run_whose_shell_rule_is_off_installs_nothing_and_builds_nothing() {
+    async fn a_run_whose_shell_rule_is_off_builds_nothing() {
         let dir = TempDir::new("deps-off-rule");
         let plan = node_plan(&dir.0).await;
         let backend = FakeBackend::new(CacheKind::Docker, Script::default());
@@ -4091,13 +3839,7 @@ mod tests {
             .unwrap();
         check_out(&backend, &backend.provider.sandbox(), LOCK);
         prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
-        assert_eq!(
-            events.finished(),
-            [(
-                StepStatus::Ok,
-                "Not installed: the shell rule is Off for this run.".to_string()
-            )]
-        );
+        assert!(events.events.lock().unwrap().is_empty());
         caches.wait_builds().await;
         assert!(backend.installs.lock().unwrap().is_empty());
         assert!(store.get(&plan.id).await.unwrap().is_none());
@@ -4105,7 +3847,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_install_is_an_error_step_and_never_fails_the_run() {
+    async fn a_failed_build_never_shows_in_a_run_and_is_tried_again_later() {
         let dir = TempDir::new("deps-fail");
         let plan = node_plan(&dir.0).await;
         let backend = FakeBackend::new(
@@ -4117,6 +3859,67 @@ mod tests {
             },
         );
         let (caches, store) = caches(backend.clone());
+        // The second run, soon after, queues no other build.
+        for _ in 0..2 {
+            let events = Arc::new(Recorder::default());
+            let run = run_id();
+            caches
+                .open_run(&run, vec![plan.clone()], events.clone(), true)
+                .await;
+            let sandbox = create(backend.as_ref(), &run, sandbox_options())
+                .await
+                .unwrap();
+            let made = backend
+                .provider
+                .created
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .1
+                .clone();
+            check_out(&backend, &made, LOCK);
+            prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
+            assert!(events.events.lock().unwrap().is_empty());
+            caches.wait_builds().await;
+            forget(&run);
+        }
+        // Its record says why, and its volume went.
+        let failed = store.get(&plan.id).await.unwrap().unwrap();
+        assert_eq!(failed.state, CacheState::Failed);
+        assert_eq!(
+            failed.error.as_deref(),
+            Some(
+                "npm ci failed (exit 1): npm ERR! code ETARGET npm ERR! notarget No matching version found for is-number@99.0.0."
+            )
+        );
+        assert_eq!(
+            *backend.removed.lock().unwrap(),
+            std::slice::from_ref(&failed.name)
+        );
+        assert_eq!(
+            backend.provider.created.lock().unwrap().len(),
+            3,
+            "two runs' sandboxes and one build's"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cache_whose_volume_is_gone_says_so_and_never_fails_the_run() {
+        let dir = TempDir::new("deps-gone");
+        let plan = node_plan(&dir.0).await;
+        let backend = FakeBackend::new(
+            CacheKind::Docker,
+            Script {
+                restore_out: "missing\n".into(),
+                ..Script::default()
+            },
+        );
+        let (caches, store) = caches(backend.clone());
+        store
+            .put(&ready_record(&plan, CacheKind::Docker))
+            .await
+            .unwrap();
         let events = Arc::new(Recorder::default());
         let run = run_id();
         caches
@@ -4127,59 +3930,21 @@ mod tests {
             .unwrap();
         check_out(&backend, &backend.provider.sandbox(), LOCK);
         prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
-        let finished = events.finished();
-        assert_eq!(finished[0].0, StepStatus::Error);
         assert_eq!(
-            finished[0].1,
-            "npm ci failed (exit 1): npm ERR! code ETARGET npm ERR! notarget No matching version found for is-number@99.0.0. The agent can install them itself. A cache is being built for the next runs."
+            events.finished(),
+            [(
+                StepStatus::Error,
+                "The dependency cache was missing. The agent can install them itself.".to_string()
+            )]
         );
-        // Nothing is recorded as installed, so the next run tries again.
-        assert!(
-            checkout_of(&backend, &backend.provider.sandbox())
-                .marker
-                .is_none()
-        );
-        // The build failed the same way: its record says why, and its volume went.
-        caches.wait_builds().await;
-        let failed = store.get(&plan.id).await.unwrap().unwrap();
-        assert_eq!(failed.state, CacheState::Failed);
-        assert!(
-            failed
-                .error
-                .as_deref()
-                .unwrap()
-                .starts_with("npm ci failed (exit 1): ")
-        );
-        assert_eq!(
-            *backend.removed.lock().unwrap(),
-            std::slice::from_ref(&failed.name)
-        );
-        // The next run installs, says why there is no cache, and queues nothing.
-        let next = run_id();
-        let later = Arc::new(Recorder::default());
-        caches
-            .open_run(&next, vec![plan], later.clone(), true)
-            .await;
-        let sandbox = create(backend.as_ref(), &next, sandbox_options())
-            .await
-            .unwrap();
-        let next_sandbox = backend.provider.created.lock().unwrap()[2].1.clone();
-        check_out(&backend, &next_sandbox, LOCK);
-        prepare(sandbox.as_ref(), &next, &CancellationToken::new()).await;
-        let summary = later.finished()[0].1.clone();
-        assert!(
-            summary.contains("The dependency cache couldn't be built: npm ci failed (exit 1): ")
-                && summary.contains("It is tried again after "),
-            "{summary}"
-        );
-        caches.wait_builds().await;
-        assert_eq!(backend.provider.created.lock().unwrap().len(), 3);
+        // The record goes, so the next run queues a build.
+        assert!(store.get(&plan.id).await.unwrap().is_none());
+        assert!(backend.installs.lock().unwrap().is_empty());
         forget(&run);
-        forget(&next);
     }
 
-    #[tokio::test]
-    async fn without_the_internet_an_install_gives_up_at_once_and_says_why() {
+    #[test]
+    fn without_the_internet_a_builds_installs_give_up_at_once() {
         let offline = install_env(SandboxNetwork::None);
         assert_eq!(
             offline.get("npm_config_fetch_retries").map(String::as_str),
@@ -4190,44 +3955,6 @@ mod tests {
             Some("0")
         );
         assert!(!install_env(SandboxNetwork::Egress).contains_key("npm_config_fetch_retries"));
-        let dir = TempDir::new("deps-offline");
-        let mirror = mirror_with(
-            &dir.0,
-            &[("package.json", "{}"), ("package-lock.json", LOCK)],
-            &[],
-        )
-        .await;
-        let plan = plan(&input(&dir.0, &mirror, SandboxNetwork::Internal))
-            .await
-            .unwrap()
-            .unwrap();
-        let backend = FakeBackend::new(
-            CacheKind::Docker,
-            Script {
-                install_exit: 1,
-                install_stderr: "npm error code ENOTFOUND".into(),
-                ..Script::default()
-            },
-        );
-        let (caches, _) = caches(backend.clone());
-        let events = Arc::new(Recorder::default());
-        let run = run_id();
-        caches
-            .open_run(&run, vec![plan], events.clone(), true)
-            .await;
-        let sandbox = create(backend.as_ref(), &run, sandbox_options())
-            .await
-            .unwrap();
-        check_out(&backend, &backend.provider.sandbox(), LOCK);
-        prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
-        let (status, summary) = events.finished()[0].clone();
-        assert_eq!(status, StepStatus::Error);
-        assert!(
-            summary.starts_with("npm ci failed (exit 1): npm error code ENOTFOUND. The sandbox has no internet for this run, so nothing could be downloaded."),
-            "{summary}"
-        );
-        caches.wait_builds().await;
-        forget(&run);
     }
 
     fn task_context(run: &str, rules: Value) -> RunContext {
@@ -4294,12 +4021,12 @@ mod tests {
             )
             .await;
         let deps = of_run(&run).expect("registered");
-        assert!(deps.installs);
+        assert!(deps.builds);
         assert_eq!(deps.repos.len(), 1, "the sparse checkout gets nothing");
         assert_eq!(deps.repos[0].plan.dir, "/workspace/projects/app");
         assert_eq!(deps.repos[0].plan.key.workspace_id, "ws-1");
         forget(&run);
-        // A run whose shell rule is Off restores only.
+        // A run whose shell rule is Off queues no build.
         let off = run_id();
         caches
             .open_for(
@@ -4311,12 +4038,12 @@ mod tests {
             )
             .await;
         let deps = of_run(&off).expect("registered");
-        assert!(!deps.installs);
+        assert!(!deps.builds);
         assert_eq!(deps.repos[0].plan.dir, "/workspace");
         forget(&off);
         // A planning run's shell is Off only until its plan is approved (contracts/agent-runs.md,
-        // "Plan first"): it installs, as the agent will need its dependencies then.
-        for (approved, installs) in [("allowed", true), ("off", false)] {
+        // "Plan first"): it queues builds, as the agent will need its dependencies then.
+        for (approved, builds) in [("allowed", true), ("off", false)] {
             let planning = run_id();
             let mut ctx = task_context(&planning, serde_json::json!({ "shell": "off" }));
             ctx.plan = Some(crate::protocol::PlanContext {
@@ -4332,7 +4059,7 @@ mod tests {
                     Arc::new(Recorder::default()),
                 )
                 .await;
-            assert_eq!(of_run(&planning).expect("registered").installs, installs);
+            assert_eq!(of_run(&planning).expect("registered").builds, builds);
             forget(&planning);
         }
     }
@@ -4397,16 +4124,11 @@ mod tests {
         assert_eq!(fresh.0.image, "otterflo-sandbox:opencode-2.3.2");
         check_out(&backend, &fresh.1, LOCK);
         prepare(sandbox.as_ref(), &next, &CancellationToken::new()).await;
-        let summary = later.finished()[0].1.clone();
-        assert!(summary.starts_with("Installed in "), "{summary}");
-        assert!(
-            summary.contains("The dependency cache could not be used (The E2B template"),
-            "{summary}"
-        );
+        assert!(later.events.lock().unwrap().is_empty());
         assert!(store.get(&plan.id).await.unwrap().is_none());
         forget(&next);
 
-        // A snapshot whose files something covers isn't counted as restored: it installs again.
+        // A snapshot whose files something covers isn't counted as restored.
         backend.missing.lock().unwrap().clear();
         store.put(&record).await.unwrap();
         let covered = run_id();
@@ -4428,12 +4150,15 @@ mod tests {
             .unwrap()
             .hidden = true;
         prepare(sandbox.as_ref(), &covered, &CancellationToken::new()).await;
-        let summary = heard.finished()[0].1.clone();
-        assert!(summary.starts_with("Installed in "), "{summary}");
-        assert!(
-            summary.contains("The dependency cache's files weren't in the sandbox."),
-            "{summary}"
+        assert_eq!(
+            heard.finished(),
+            [(
+                StepStatus::Error,
+                "The dependency cache's files weren't in the sandbox. The agent can install them itself."
+                    .to_string()
+            )]
         );
+        assert!(backend.installs.lock().unwrap().is_empty());
         forget(&covered);
     }
 
