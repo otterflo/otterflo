@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/otterflo/otterflo/compare/v0.30.3...v0.31.0) (2026-12-23)
+
+
+### Features
+
+* **lookups:** SEO without another tool: seven lookups and eight skills ([#195](https://github.com/otterflo/otterflo/issues/195)) ([078f556](https://github.com/otterflo/otterflo/commit/078f5562dbeb96970d964036cd3431b1a914c0fe))
+
 ## [0.30.3](https://github.com/otterflo/otterflo/compare/v0.30.2...v0.30.3) (2026-12-23)
 
 
