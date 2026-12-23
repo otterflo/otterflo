@@ -1136,6 +1136,17 @@ impl View {
                 inode.served = now;
             }
         }
+        let fh = self.new_handle(ino, mode, pinned, local)?;
+        Ok(Opened { fh, keep_cache })
+    }
+
+    fn new_handle(
+        &self,
+        ino: Ino,
+        mode: OpenMode,
+        pinned: Option<FileRef>,
+        local: Option<Arc<std::fs::File>>,
+    ) -> Result<u64> {
         self.tree().get_mut(ino)?.opens += 1;
         let fh = self.next_fh.fetch_add(1, Ordering::Relaxed);
         self.handles().insert(
@@ -1147,7 +1158,15 @@ impl View {
                 local,
             },
         );
-        Ok(Opened { fh, keep_cache })
+        Ok(fh)
+    }
+
+    /// A repo folder's file someone has open to write, if anyone does.
+    fn open_to_write(&self, ino: Ino) -> Option<Arc<std::fs::File>> {
+        self.handles()
+            .values()
+            .find(|handle| handle.ino == ino && handle.mode.writes())
+            .and_then(|handle| handle.local.clone())
     }
 
     pub async fn read(&self, fh: u64, offset: u64, len: u32) -> Result<Bytes> {
@@ -1384,12 +1403,18 @@ impl View {
     pub async fn create(&self, parent: Ino, name: &str, mode: u32) -> Result<(Attr, Opened)> {
         let origin = self.prepare_new(parent, name).await?;
         if matches!(origin, Origin::Hole | Origin::Local) {
-            self.local_new_path(parent, name)?.create_new(mode)?;
+            // The new file itself is what the handle writes to, never the name opened again: a file
+            // made read-only (git's objects and packs, 0444) can be written by whoever made it and
+            // by nobody who opens it after.
+            let file = self.local_new_path(parent, name)?.create_new(mode)?;
             let ino = {
                 let mut tree = self.tree();
                 self.local_child(&mut tree, parent, name)?
             };
-            let opened = self.open_file(ino, OpenMode::ReadWrite).await?;
+            let opened = Opened {
+                fh: self.new_handle(ino, OpenMode::ReadWrite, None, Some(Arc::new(file)))?,
+                keep_cache: false,
+            };
             return Ok((self.getattr(ino)?, opened));
         }
         let ino = {
@@ -1712,7 +1737,12 @@ impl View {
             // Each change is the entry's own: a link's never reaches its target (`local.rs`).
             if let Some(path) = self.tree().local_path(ino)? {
                 if let Some(size) = change.size {
-                    path.set_len(size)?;
+                    // Through the open file where there is one: a read-only file its maker still
+                    // has open can't be opened again to write (as in `create`).
+                    match self.open_to_write(ino) {
+                        Some(file) => file.set_len(size)?,
+                        None => path.set_len(size)?,
+                    }
                 }
                 if let Some(mode) = change.mode {
                     path.set_mode(mode)?;

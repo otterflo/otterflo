@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.1](https://github.com/otterflo/otterflo/compare/v0.30.0...v0.30.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **sandbox:** repos check out in the hosted sandbox's workspace again ([#189](https://github.com/otterflo/otterflo/issues/189)) ([0fea5c9](https://github.com/otterflo/otterflo/commit/0fea5c9be3cbccca751721aedcf5007696b60b8d))
+
 ## [0.30.0](https://github.com/otterflo/otterflo/compare/v0.29.0...v0.30.0) (2026-12-22)
 
 

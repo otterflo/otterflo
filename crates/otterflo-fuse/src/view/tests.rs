@@ -905,6 +905,56 @@ async fn repo_folders_are_holes() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Git makes its objects and packs read-only (0444) and then writes them through the file it made.
+/// A checkout in a repo folder failed on the first one ("Unable to create temporary file"), since
+/// the view opened the new file again by its name.
+#[tokio::test]
+async fn a_file_made_read_only_in_a_repo_folder_is_written_by_its_maker() {
+    let dir = crate::testing::scratch();
+    let worktree = dir.join("worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let local = worktree.clone();
+    let h = Harness::with(
+        |s| {
+            s.team("Engineering");
+        },
+        move |c| {
+            c.holes = vec![Hole {
+                path: "/Engineering/api".into(),
+                local: Some(local),
+            }];
+        },
+    )
+    .await;
+    let api = h.view.resolve("/Engineering/api").await.unwrap();
+    let (attr, opened) = h.view.create(api, "tmp_pack", 0o444).await.unwrap();
+    assert_eq!(attr.perm, 0o444);
+    h.view.write(opened.fh, 0, b"PACK and more").await.unwrap();
+    // `ftruncate`, while it is open.
+    let attr = h
+        .view
+        .setattr(
+            attr.ino,
+            SetAttr {
+                size: Some(4),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((attr.size, attr.perm), (4, 0o444));
+    assert_eq!(&h.view.read(opened.fh, 0, 100).await.unwrap()[..], b"PACK");
+    h.view.release(opened.fh);
+    assert_eq!(std::fs::read(worktree.join("tmp_pack")).unwrap(), b"PACK");
+    // Closed, it is read-only to everyone, as its mode says. (Root writes whatever the mode is.)
+    // SAFETY: geteuid takes nothing and can't fail.
+    if unsafe { libc::geteuid() } != 0 {
+        let refused = h.view.open_file(attr.ino, OpenMode::Write).await;
+        assert_eq!(refused.unwrap_err().errno(), libc::EACCES);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A repo folder in a view with `outside` beside its worktree, for the escape tests below: the
 /// worktree holds `README.md` and `sub/f.txt`, and `outside/secret.txt` is what must stay out of
 /// reach. Returns the harness, the scratch folder, the worktree and the outside folder.
