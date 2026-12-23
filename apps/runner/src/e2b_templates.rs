@@ -44,8 +44,13 @@ const FUSE_CRATES: [&str; 5] = [
 /// `agent_install.rs`), so its tag doesn't follow `CLAUDE_CODE_VERSION`: a new Claude Code needs
 /// no new template. `start-` sets it apart from the tags that did follow it, whose builds held
 /// Claude Code; raise the number only for a new tag beside an old one. `start-2` added
-/// `bubblewrap`, for people's cloud machines' command namespaces (`machine_box.rs`).
-pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-3";
+/// `bubblewrap`, for people's cloud machines' command namespaces (`machine_box.rs`); `start-4`,
+/// an `otterflo-fuse` git can check a repo out in.
+pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-4";
+/// The OpenCode template's tag: its version, then the template's own number, raised when anything
+/// else in the template changes (`otterflo-fuse`, the design CLIs) and back to 1 with a new
+/// OpenCode. `-2`: an `otterflo-fuse` git can check a repo out in.
+pub const OPENCODE_TEMPLATE_TAG: &str = concat!(env!("OTTERFLO_OPENCODE_VERSION"), "-2");
 /// Where the built-in agent's sources are built, inside its template, then removed.
 const BUILD_DIR: &str = "/opt/otterflo-agent-build";
 /// How long a build may take: E2B stops builds after an hour.
@@ -74,8 +79,8 @@ pub struct Definition {
     /// The harness id the runner starts it for.
     pub harness: &'static str,
     pub name: &'static str,
-    /// Its tag: the agent's version, or for Claude Code, which it doesn't hold,
-    /// `CLAUDE_CODE_TEMPLATE_TAG`.
+    /// Its tag: `OPENCODE_TEMPLATE_TAG`, `CLAUDE_CODE_TEMPLATE_TAG`, or the built-in agent's
+    /// version.
     pub version: &'static str,
     /// The Dockerfile stages it mirrors.
     pub mirrors: &'static str,
@@ -215,8 +220,8 @@ pub struct DesignCli {
 /// The design kinds' CLIs in every agent's template. Their lines in sandbox/agent.Dockerfile go
 /// with them: the tests below hold the two together (lesson from 0.23.3: a package a sandbox
 /// build needs goes in the Dockerfile and here). A template is built again only under a new tag:
-/// raise `CLAUDE_CODE_TEMPLATE_TAG`, and release new OpenCode and built-in agent versions (their
-/// tags are their versions).
+/// raise `OPENCODE_TEMPLATE_TAG`'s number, `CLAUDE_CODE_TEMPLATE_TAG` and the built-in agent's
+/// version (sandbox/versions.ts).
 pub const DESIGN_CLIS: &[DesignCli] = &[
     DesignCli { package: "packages/cad", filter: "@otterflo/cad", bin: "otterflo-cad" },
     DesignCli { package: "packages/pcb", filter: "@otterflo/pcb", bin: "otterflo-pcb" },
@@ -384,7 +389,7 @@ pub fn definitions() -> Vec<Definition> {
         Definition {
             harness: "opencode",
             name: "otterflo-opencode",
-            version: OPENCODE_VERSION,
+            version: OPENCODE_TEMPLATE_TAG,
             mirrors: "sandbox/Dockerfile, targets base and opencode, plus the workspace view",
             from_image: NODE_IMAGE,
             steps: opencode,
@@ -1182,7 +1187,7 @@ mod tests {
 
     #[test]
     fn gives_each_templates_environment_for_its_sandboxes() {
-        let opencode = env_of(&format!("otterflo-opencode:{OPENCODE_VERSION}"));
+        let opencode = env_of(&format!("otterflo-opencode:{OPENCODE_TEMPLATE_TAG}"));
         for (name, value) in [
             ("OPENCODE_DISABLE_PROJECT_CONFIG", "1"),
             ("OPENCODE_CONFIG_DIR", "/etc/otterflo/opencode"),
@@ -1210,7 +1215,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                format!("otterflo-opencode:{OPENCODE_VERSION}"),
+                format!("otterflo-opencode:{OPENCODE_TEMPLATE_TAG}"),
                 format!("otterflo-claude-code:{CLAUDE_CODE_TEMPLATE_TAG}"),
                 format!("otterflo-agent:{OTTERFLO_AGENT_VERSION}"),
             ]
@@ -1495,7 +1500,7 @@ mod tests {
         let templates = crate::e2b::default_templates();
         assert_eq!(
             templates.get("opencode").map(String::as_str),
-            Some(format!("otterflo-opencode:{OPENCODE_VERSION}").as_str())
+            Some(format!("otterflo-opencode:{OPENCODE_TEMPLATE_TAG}").as_str())
         );
         assert_eq!(
             templates.get(BUILT_IN_HARNESS).map(String::as_str),
@@ -1761,7 +1766,7 @@ mod tests {
                     json!([
                         { "tag": "1.0.0", "buildID": "b1", "createdAt": "2026-10-01T10:00:00Z" },
                         { "tag": "1.1.0", "buildID": "b2", "createdAt": "2026-11-01T10:00:00Z" },
-                        { "tag": OPENCODE_VERSION, "buildID": "b3", "createdAt": "2026-11-20T10:00:00Z" },
+                        { "tag": OPENCODE_TEMPLATE_TAG, "buildID": "b3", "createdAt": "2026-11-20T10:00:00Z" },
                     ])
                     .to_string()
                 }),

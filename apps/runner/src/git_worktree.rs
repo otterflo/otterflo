@@ -477,18 +477,20 @@ fn dir_of(workdir: &str, checkout: &Checkout) -> String {
 /// run's settings file, the remote at the proxy, a blobless fetch of the base branch and the
 /// conversation's branch, and, the first time, the checkout (sparse when the repo is huge). With
 /// the branch made (`$8`, 1 when missing) or already on GitHub, it is on that branch; otherwise it
-/// is detached at the base branch's tip, with no branch of its own.
+/// is detached at the base branch's tip, with no branch of its own. A first checkout that
+/// failed half way (it has no index yet, which even an agent's empty branch has) is made again,
+/// not kept empty.
 pub const CHECK_OUT: &str = r#"set -eu
 dir="$1"; url="$2"; base="$3"; branch="$4"; conf="$5"; sparse="$6"; ignore="$7"; made="${8:-1}"
 mkdir -p "$dir"
 cd "$dir"
 fresh=""
-if [ ! -e .git ]; then
+if [ ! -e .git/index ]; then
   fresh=1
   git init -q
   git config core.repositoryformatversion 1
   git config extensions.partialClone origin
-  git remote add origin "$url"
+  git remote add origin "$url" 2>/dev/null || true
   git config remote.origin.promisor true
   git config remote.origin.partialCloneFilter blob:none
 fi
@@ -805,6 +807,20 @@ fn runs_git_commit(command: &str) -> bool {
         })
 }
 
+/// Why a checkout failed, in one line for the person: git's first error, which the later ones
+/// follow from, else the last thing it said. A sandbox provider may end what a command wrote with
+/// its exit status in words, which says nothing.
+fn reason_of(stderr: &str) -> &str {
+    let mut said = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("exit status "));
+    said.clone()
+        .find(|line| line.starts_with("fatal: ") || line.starts_with("error: "))
+        .or_else(|| said.next_back())
+        .unwrap_or("git failed")
+}
+
 /// Makes the run's checkouts after the folder was copied in, and tells save-back to leave them
 /// alone. An error fails the run: the agent would work on nothing.
 pub async fn check_out(
@@ -883,6 +899,11 @@ pub async fn check_out(
             })?;
         if done.exit_code != 0 {
             let why = crate::git_mirror::redact(done.stderr.trim());
+            tracing::warn!(
+                "Run {run_id}: {} could not be checked out (exit {}): {why}",
+                checkout.repo,
+                done.exit_code
+            );
             return Err(format!(
                 "{} could not be checked out at {}: {}",
                 checkout.repo,
@@ -891,7 +912,7 @@ pub async fn check_out(
                 } else {
                     &checkout.relative
                 },
-                why.lines().last().unwrap_or("git failed")
+                reason_of(&why)
             ));
         }
         tracing::info!(
@@ -1483,6 +1504,80 @@ pub(crate) mod tests {
             },
             head,
         )
+    }
+
+    #[test]
+    fn says_what_git_said_not_the_exit_status() {
+        // E2B ends a failed command's stderr with "exit status 128".
+        assert_eq!(
+            reason_of(
+                "fatal: Unable to create temporary file: Permission denied\nfatal: fetch-pack: invalid index-pack output\nexit status 128"
+            ),
+            "fatal: Unable to create temporary file: Permission denied"
+        );
+        assert_eq!(reason_of("one\ntwo\nexit status 1"), "two");
+        assert_eq!(
+            reason_of("fatal: couldn't find remote ref\n"),
+            "fatal: couldn't find remote ref"
+        );
+        assert_eq!(reason_of("exit status 128"), "git failed");
+        assert_eq!(reason_of(""), "git failed");
+    }
+
+    /// A first checkout that failed at the fetch left a `.git` with nothing in it: the session's
+    /// next run makes the checkout, instead of keeping an empty one.
+    #[tokio::test]
+    async fn a_checkout_that_failed_half_way_is_made_by_the_next_run() {
+        use crate::git_mirror::tests::sh;
+        let (scratch, _) = checked_out("half-made", false).await;
+        sh(
+            &scratch.repo,
+            &format!(
+                "rm -rf .git a.txt && git init -q && git remote add origin '{}'",
+                scratch.upstream.display()
+            ),
+        )
+        .await;
+        check_out(
+            scratch.sandbox.as_ref(),
+            &scratch.run,
+            &scratch.workdir,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            sh(
+                &scratch.repo,
+                "cat a.txt && git rev-parse --abbrev-ref HEAD"
+            )
+            .await,
+            "one\nHEAD"
+        );
+        // Made, it is kept with its work, on a branch of the agent's with no commit yet too.
+        sh(&scratch.repo, "printf 'two\\n' > a.txt").await;
+        check_out(
+            scratch.sandbox.as_ref(),
+            &scratch.run,
+            &scratch.workdir,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sh(&scratch.repo, "cat a.txt").await, "two");
+        sh(&scratch.repo, "git checkout -q --orphan fresh-start").await;
+        check_out(
+            scratch.sandbox.as_ref(),
+            &scratch.run,
+            &scratch.workdir,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            sh(&scratch.repo, "cat a.txt && git symbolic-ref --short HEAD").await,
+            "two\nfresh-start"
+        );
     }
 
     impl Scratch {

@@ -3672,7 +3672,7 @@ mod tests {
     use crate::sandbox::Limits;
     use tokio::io::AsyncWriteExt;
 
-    const TEMPLATE: &str = "otterflo-opencode:2.3.2";
+    const TEMPLATE: &str = "otterflo-opencode:2.3.2-2";
 
     async fn fake() -> (FakeE2b, E2bProvider) {
         let e2b = FakeE2b::start().await;
