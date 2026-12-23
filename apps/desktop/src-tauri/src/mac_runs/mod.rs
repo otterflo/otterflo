@@ -17,12 +17,15 @@
 //!   the work poll) and its runs, as many at once as are sent (no cap of Otterflo's own).
 //! - [`agents`]: the agents a Mac runs, and what differs between them.
 //! - [`run`]: one run, from its context to its last event.
+//! - [`connectors`]: the person's own connectors: which of their tools only read, and what the app
+//!   remembers of them per conversation.
 //! - [`limits`]: the person's plan limits, as the agents report them.
 //! - [`repos`]: the conversation's worktrees of the repos cloned here, its pushes, and their cleanup.
 
 pub mod acp;
 pub mod agents;
 pub mod client;
+pub mod connectors;
 pub mod events;
 pub mod git_push;
 pub mod limits;
@@ -280,6 +283,8 @@ pub struct MacRuns {
     messages: Mutex<HashMap<String, String>>,
     /// Each agent's plan windows, as it reported them, for D19.
     limits: Mutex<BTreeMap<Harness, Seen>>,
+    /// What each conversation's runs may read from the person's own connectors, and did.
+    connectors: Arc<connectors::Connectors>,
     /// The app's data folder: Install's folders and the account probe's are in it.
     data_dir: PathBuf,
     /// What Install installs, for each agent with an npm adapter.
@@ -318,6 +323,7 @@ impl MacRuns {
             agents: Mutex::new(Harness::ALL.into_iter().map(|harness| (harness, AgentInfo::none(harness))).collect()),
             messages: Mutex::new(HashMap::new()),
             limits: Mutex::new(BTreeMap::new()),
+            connectors: Arc::default(),
             data_dir: data_dir.to_path_buf(),
             pins: Harness::ALL.into_iter().filter_map(|harness| Pinned::of(harness).map(|pinned| (harness, pinned))).collect(),
             installing: Mutex::new(BTreeMap::new()),
@@ -1234,7 +1240,7 @@ impl MacRuns {
             }
         };
         let outbox = Outbox::start(Arc::new(LeasePoster { client: self.client.clone(), lease: lease.clone(), run_id: run_id.clone() }));
-        let handle = RunHandle::new(&run_id, &channel.key);
+        let handle = RunHandle::with_connectors(&run_id, &channel.key, self.connectors.clone());
         self.runs.lock().unwrap().insert(run_id.clone(), handle.clone());
         let stopped = self.stops.lock().unwrap().get(&run_id).copied();
         if let Some(reason) = stopped {

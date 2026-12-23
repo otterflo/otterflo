@@ -5,7 +5,7 @@
 //!
 //! There is no sandbox of Otterflo's: the agent works on the person's own files, as when they run it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +20,7 @@ use tokio::sync::oneshot;
 
 use super::acp::{ANTIGRAVITY_PROTOCOL_VERSION, AUTH_REQUIRED, AcpError, Connection, Handler, METHOD_NOT_FOUND, PROTOCOL_VERSION};
 use super::agents::Harness;
+use super::connectors::{self, Connectors};
 use super::events::Outbox;
 use super::limits::{self, PlanLimit, Usage};
 use super::repos::{self as repo_work, RepoSetup, RunRepo, RunRepos, Verdict};
@@ -187,11 +188,19 @@ pub struct RunHandle {
     approvals: Mutex<HashMap<String, oneshot::Sender<Answer>>>,
     /// People's messages sent while it works: its next prompt.
     inbox: Mutex<Inbox>,
+    /// What the conversation's runs may read from the person's own connectors, and did.
+    connectors: Arc<Connectors>,
     pub done: Signal,
 }
 
 impl RunHandle {
+    #[cfg(test)]
     pub fn new(run_id: &str, key: &str) -> Arc<Self> {
+        Self::with_connectors(run_id, key, Arc::default())
+    }
+
+    /// `connectors`: the app's, shared by every run, so a conversation's next run remembers.
+    pub fn with_connectors(run_id: &str, key: &str, connectors: Arc<Connectors>) -> Arc<Self> {
         Arc::new(Self {
             run_id: run_id.into(),
             key: key.into(),
@@ -200,6 +209,7 @@ impl RunHandle {
             stopped_at: Mutex::new(None),
             approvals: Mutex::new(HashMap::new()),
             inbox: Mutex::new(Inbox::default()),
+            connectors,
             done: Signal::new(),
         })
     }
@@ -401,6 +411,10 @@ pub struct RunSpec {
     /// The context's `driveEdits`: the rule for edits inside the drive or the conversation's
     /// worktree. None from an API before 2026-12-08: `rules.edit` for every edit.
     pub drive_edits: Option<Rule>,
+    /// The context's `connectorReads`: whether what only reads in the person's own connectors runs
+    /// with no card (`allowed`, in a chat only they read) or asks once per connector (`ask`). None
+    /// from an API before 2026-12-22, and for a run in Ask: every call asks.
+    pub connector_reads: Option<Rule>,
     pub approval_seconds: f64,
     pub mcp_url: String,
     pub mcp_token: String,
@@ -630,6 +644,7 @@ impl RunSpec {
             folder: text("/folder").filter(|folder| folder.starts_with('/')),
             rules: Rules::from_context(context.get("rules").unwrap_or(&Value::Null)),
             drive_edits: context.get("driveEdits").and_then(Rule::parse),
+            connector_reads: context.get("connectorReads").and_then(Rule::parse),
             approval_seconds: context
                 .get("approvalTimeoutSeconds")
                 .and_then(Value::as_f64)
@@ -809,7 +824,10 @@ struct Denial {
 #[derive(Default)]
 struct SessionState {
     steps: HashMap<String, Step>,
+    /// What the person always allows in this run (`rules::allow_key`).
     always_allowed: HashSet<String>,
+    /// The connectors whose reads the person let this run show others (`save_shared`).
+    shown: BTreeSet<String>,
     denials: Vec<Denial>,
     session_id: Option<String>,
     message_id: Option<Value>,
@@ -1450,6 +1468,8 @@ impl Session {
                     "tool": tool.rule_key,
                     "title": title,
                     "details": match note {
+                        // Its whole card is why it asks.
+                        Some(note) if tool.rule_key == connectors::SAVE_SHARED => rules::clip(note, 400),
                         Some(note) => format!("{} {}", rules::details(tool, call, &self.spec.device, self.spec.harness.name(), place), rules::clip(note, 400)),
                         None => rules::details(tool, call, &self.spec.device, self.spec.harness.name(), place),
                     },
@@ -1545,6 +1565,47 @@ impl Session {
         ScopeCheck::Rules
     }
 
+    /// The run's conversation, for what the app remembers of its connectors: its chat, its task, or itself.
+    fn conversation(&self) -> String {
+        let of = self.spec.chat_id.as_deref().or(self.spec.task_id.as_deref()).unwrap_or(&self.spec.run_id);
+        format!("{}/{of}", self.handle.key)
+    }
+
+    /// The connectors the conversation read with no card that the person hasn't let this run show others.
+    fn unshown(&self, conversation: &str) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        self.handle.connectors.read_in(conversation).into_iter().filter(|server| !state.shown.contains(server)).collect()
+    }
+
+    /// Whether a call writes where others can read, after the conversation read `servers` with no
+    /// card: the card's title and its words (the API's `sharedWriteOf`), or None.
+    fn shows_others(&self, tool: &ToolRef, call: &Value, servers: &[String]) -> Option<(String, String)> {
+        let path = if rules::changes_files(tool) {
+            if self.edit_place(call) == EditPlace::Elsewhere {
+                return None;
+            }
+            let paths = repo_work::edited_paths(call);
+            let shown = paths.iter().filter_map(|path| self.workspace_path_of(path)).find(|path| !connectors::own_path(path))?;
+            Some(shown)
+        } else if tool.server == rules::OTTERFLO_SERVER && connectors::shows_others(&tool.name, call) {
+            rules::first_path(call).filter(|path| path.starts_with('/'))
+        } else {
+            return None;
+        };
+        let read = format!("This conversation read from {}, your own.", servers.join(", "));
+        Some(match path {
+            Some(path) => {
+                let top = path.split('/').find(|part| !part.is_empty()).unwrap_or(&path).to_string();
+                (rules::clip(&format!("Save {path}"), 80), format!("{read} Saving {path} may show it to everyone who can open {top}. Your OK covers the rest of this run."))
+            }
+            None => {
+                let what = tool.name.replace('_', " ");
+                let what = what.chars().take(1).flat_map(char::to_uppercase).chain(what.chars().skip(1)).collect::<String>();
+                (what, format!("{read} What it writes now, others in the workspace may read. Your OK covers the rest of this run."))
+            }
+        })
+    }
+
     async fn permission(&self, params: Value) -> Value {
         let canceled = json!({ "outcome": { "outcome": "cancelled" } });
         if self.handle.stop.is_set() {
@@ -1630,6 +1691,19 @@ impl Session {
             None if rules::changes_files(&tool) => self.edit_rule(&tool, &step_call),
             None => rules::rule_for(&tool, &self.spec.rules),
         };
+        // One of the person's own connectors, with no rule set for the tool, whose name says it
+        // only reads: it runs in a chat only they read, and asks once per connector elsewhere.
+        let conversation = self.conversation();
+        let connector_read = push_mount.is_none()
+            && rules::is_connector(&tool)
+            && rules::connector_rule(&tool, &self.spec.rules).is_none()
+            && connectors::only_reads(&tool.server, &tool.name, &step_call);
+        let quiet_read = connector_read && self.spec.connector_reads == Some(Rule::Allowed);
+        let shared_read = connector_read && self.spec.connector_reads == Some(Rule::Ask);
+        let rule = if quiet_read || (shared_read && self.handle.connectors.allowed(&conversation, &tool.server)) { Rule::Allowed } else { rule };
+        // What such reads brought in, about to be written where others read.
+        let unshown = self.unshown(&conversation);
+        let shows = if push_mount.is_none() && !unshown.is_empty() { self.shows_others(&tool, &step_call, &unshown) } else { None };
         let allow = |state: &mut SessionState| {
             if let Some((mount_id, _)) = &push_mount {
                 state.push_steps.insert(id.clone(), mount_id.clone());
@@ -1639,7 +1713,10 @@ impl Session {
         {
             let mut state = self.state.lock().unwrap();
             self.start_step(&mut state, &id);
-            if must_ask.is_none() && (rule == Rule::Allowed || (!forced && state.always_allowed.contains(&tool.rule_key))) {
+            if must_ask.is_none() && shows.is_none() && (rule == Rule::Allowed || (!forced && state.always_allowed.contains(&rules::allow_key(&tool)))) {
+                if quiet_read {
+                    self.handle.connectors.read(&conversation, &tool.server);
+                }
                 return allow(&mut state);
             }
             if rule == Rule::Off {
@@ -1649,18 +1726,34 @@ impl Session {
                 return choose("reject_once");
             }
         }
-        let Some((decision, message, expired)) = self.ask_for(&tool, &card_title, &card_call, self.spec.approval_seconds, false, must_ask.as_deref()).await else {
+        // A write its own rule lets go asks only because of what others would see: the card says that
+        // alone, and its OK holds for the run. Any other card says it too.
+        let goes = must_ask.is_none() && (rule == Rule::Allowed || self.state.lock().unwrap().always_allowed.contains(&rules::allow_key(&tool)));
+        let (card_tool, card_title) = match &shows {
+            Some((title, _)) if goes => (ToolRef { rule_key: connectors::SAVE_SHARED.into(), name: connectors::SAVE_SHARED.into(), server: "sandbox".into() }, title.clone()),
+            _ => (tool.clone(), card_title),
+        };
+        let shared_note = shared_read.then(|| {
+            format!("Others can read this {}. Always allow covers everything that only reads in {}, here.", if self.spec.kind == "chat" { "chat" } else { "task" }, tool.server)
+        });
+        let note = must_ask.clone().or(shows.as_ref().map(|(_, why)| why.clone())).or(shared_note);
+        let Some((decision, message, expired)) = self.ask_for(&card_tool, &card_title, &card_call, self.spec.approval_seconds, false, note.as_deref()).await else {
             return canceled;
         };
         if self.handle.stop.is_set() {
             return canceled;
         }
         let mut state = self.state.lock().unwrap();
+        if shows.is_some() && matches!(decision.as_str(), "always_allow" | "allow_once") {
+            state.shown.extend(unshown);
+        }
         match decision.as_str() {
             "always_allow" => {
                 // A call the scope can't check asks every time, and so does a rewrite.
-                if must_ask.is_none() && !forced {
-                    state.always_allowed.insert(tool.rule_key.clone());
+                if must_ask.is_none() && shared_read {
+                    self.handle.connectors.allow(&conversation, &tool.server);
+                } else if must_ask.is_none() && !forced {
+                    state.always_allowed.insert(rules::allow_key(&tool));
                 }
                 allow(&mut state)
             }
@@ -2615,12 +2708,20 @@ pub mod tests {
     }
 
     fn harness_with(spec: RunSpec) -> (Harness, Fake, tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>) {
+        harness_sharing(spec, Arc::default())
+    }
+
+    /// A run that shares what the app remembers of connectors with others.
+    fn harness_sharing(
+        spec: RunSpec,
+        connectors: Arc<Connectors>,
+    ) -> (Harness, Fake, tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>) {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("Development")).unwrap();
         let (folder, real_root) = run_folder(root.path(), Some("/Development"), "Alex’s Mac").unwrap();
         let recorded = Arc::new(Recorded::default());
         let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
-        let handle = RunHandle::new("11111111-1111-4111-8111-111111111111", "u1.w1");
+        let handle = RunHandle::with_connectors("11111111-1111-4111-8111-111111111111", "u1.w1", connectors);
         let io = Arc::new(FakeIo::default());
         let session = Session::new(spec, folder, vec![real_root], outbox, handle.clone(), io.clone());
         let (ours, theirs) = tokio::io::duplex(1 << 20);
@@ -3349,6 +3450,154 @@ pub mod tests {
 
     fn cards(recorded: &Recorded) -> usize {
         events(recorded).iter().filter(|(kind, _)| kind == "approval.requested").count()
+    }
+
+    /// The person's own connectors in a chat only they read: what only reads runs with no card, all
+    /// else asks, and what was read asks once before it is written where others read.
+    #[tokio::test]
+    async fn reads_the_persons_connectors_with_no_card_in_their_own_chat() {
+        let mut own = spec(json!({ "shell": "ask", "edit": "ask" }), 30.0);
+        own.kind = "chat".into();
+        own.chat_id = Some("c1".into());
+        own.drive_edits = Some(Rule::Allowed);
+        own.connector_reads = Some(Rule::Allowed);
+        let (h, mut fake, read, write) = harness_with(own);
+        let root = std::fs::canonicalize(h.root.path()).unwrap();
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+        let ask = |id: u64, call: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } });
+        let edit = |id: &str, path: &str| json!({ "toolCallId": id, "kind": "edit", "locations": [{ "path": root.join(path) }] });
+        let tool = |id: &str, name: &str, input: Value| json!({ "toolCallId": id, "name": name, "rawInput": input });
+
+        // Before any read, a team file saves with no card.
+        fake.send(ask(10, edit("e0", "Development/a.md"))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        for (id, name) in [(11, "mcp__claude_ai_OpenSEO__whoami"), (12, "mcp__claude_ai_OpenSEO__get_domain_overview")] {
+            fake.send(ask(id, tool(&format!("r{id}"), name, json!({})))).await;
+            assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        }
+        // The person's own folder, and a post in their own chat, show it to nobody.
+        fake.send(ask(13, edit("e1", "Private/seo.md"))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(14, tool("p1", "mcp__otterflo__post_message", json!({ "text": "Done" })))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        assert_eq!(cards(&h.recorded), 0);
+
+        // A connector's change asks, and Always allow covers that connector's tool alone.
+        fake.send(ask(15, tool("w1", "mcp__claude_ai_OpenSEO__save_keywords", json!({})))).await;
+        let card = nth_card(&h.recorded, 1).await;
+        assert_eq!(card["approval"]["tool"], "save_keywords");
+        h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "always_allow" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(16, tool("w2", "mcp__claude_ai_OpenSEO__save_keywords", json!({})))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(17, tool("w3", "mcp__other__save_keywords", json!({})))).await;
+        let card = nth_card(&h.recorded, 2).await;
+        h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "deny" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+
+        // A team's file now asks, saying what it would show; the OK holds for the run, Otterflo's own tools included.
+        fake.send(ask(18, edit("e2", "Development/seo.md"))).await;
+        let card = nth_card(&h.recorded, 3).await;
+        assert_eq!(card["approval"]["tool"], "save_shared");
+        assert_eq!(card["approval"]["title"], "Save /Development/seo.md");
+        assert_eq!(
+            card["approval"]["details"],
+            "This conversation read from claude_ai_OpenSEO, your own. Saving /Development/seo.md may show it to everyone who can open Development. Your OK covers the rest of this run."
+        );
+        h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "allow_once" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(19, edit("e3", "Development/more.md"))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(20, tool("t1", "mcp__otterflo__create_task", json!({ "title": "Fix the titles" })))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        assert_eq!(cards(&h.recorded), 3);
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+
+        // The chat's next run still has what was read, in its messages: it asks before a task shows it.
+        let connectors = h.handle.connectors.clone();
+        let mut next = spec(json!({}), 30.0);
+        next.kind = "chat".into();
+        next.chat_id = Some("c1".into());
+        next.connector_reads = Some(Rule::Allowed);
+        let (h, mut fake, read, write) = harness_sharing(next, connectors);
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        fake.send(ask(21, tool("t2", "mcp__otterflo__create_task", json!({ "title": "Fix the titles" })))).await;
+        let card = nth_card(&h.recorded, 1).await;
+        assert_eq!((&card["approval"]["tool"], &card["approval"]["title"]), (&json!("save_shared"), &json!("Create task")));
+        h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "deny" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+    }
+
+    /// Where others read, the first read of a connector asks, and Always allow covers that
+    /// connector's reads in the conversation, its next runs included; nothing else of it.
+    #[tokio::test]
+    async fn asks_once_per_connector_where_others_read() {
+        let shared = |rules: Value, reads: Option<Rule>| {
+            let mut shared = spec(rules, 30.0);
+            shared.kind = "chat".into();
+            shared.chat_id = Some("c2".into());
+            shared.connector_reads = reads;
+            shared
+        };
+        let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+        let ask = |id: u64, name: &str| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": { "toolCallId": format!("t{id}"), "name": name, "rawInput": {} }, "options": options } });
+        let connectors = Arc::<Connectors>::default();
+        // Each run: its rules, its connectorReads, and its calls, each with the answer to its card (None: no card).
+        type Calls<'a> = &'a [(&'a str, Option<&'a str>)];
+        let runs: [(Value, Option<Rule>, Calls); 4] = [
+            (
+                json!({}),
+                Some(Rule::Ask),
+                &[
+                    ("mcp__gmail__search_threads", Some("allow_once")),
+                    ("mcp__gmail__search_threads", Some("always_allow")),
+                    ("mcp__gmail__get_thread", None),
+                    ("mcp__gmail__send_message", Some("deny")),
+                    ("mcp__notion__notion-search", Some("deny")),
+                ],
+            ),
+            // The chat's next message.
+            (json!({}), Some(Rule::Ask), &[("mcp__gmail__get_message", None)]),
+            // In Ask, or from an API that doesn't say, every call asks, whatever was allowed.
+            (json!({}), None, &[("mcp__gmail__get_message", Some("deny"))]),
+            // A rule of its own wins, either way.
+            (json!({ "gmail:*": "ask", "notion:*": "allowed" }), Some(Rule::Ask), &[("mcp__gmail__get_message", Some("deny")), ("mcp__notion__create_page", None)]),
+        ];
+        let mut id = 30;
+        for (rules, reads, calls) in runs {
+            let (h, mut fake, read, write) = harness_sharing(shared(rules, reads), connectors.clone());
+            let session = h.session.clone();
+            let running = tokio::spawn(async move { run_over(&session, read, write).await });
+            fake.open().await;
+            let mut asked = 0;
+            for (name, answer) in calls {
+                id += 1;
+                fake.send(ask(id, name)).await;
+                if let Some(answer) = answer {
+                    asked += 1;
+                    let card = nth_card(&h.recorded, asked).await;
+                    if asked == 1 && reads == Some(Rule::Ask) && *name == "mcp__gmail__search_threads" {
+                        assert_eq!(
+                            card["approval"]["details"],
+                            "It uses search_threads on gmail, one of your Claude Code's MCP servers. Others can read this chat. Always allow covers everything that only reads in gmail, here."
+                        );
+                    }
+                    h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": answer }));
+                }
+                let expected = if *answer == Some("deny") { "no" } else { "ok" };
+                assert_eq!(fake.next().await["result"]["outcome"]["optionId"], expected, "{name} {answer:?}");
+                assert_eq!(cards(&h.recorded), asked, "{name}");
+            }
+            running.abort();
+        }
     }
 
     /// A Mac's defaults (contracts/agent-runs.md, "A person's Mac"): edits in the drive run on

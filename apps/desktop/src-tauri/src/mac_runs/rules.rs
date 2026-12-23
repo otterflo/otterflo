@@ -336,7 +336,7 @@ pub fn is_internal(call: &Value) -> bool {
 /// Claude Code's tools: their own key (or another name for it), then the key they follow (`read`
 /// for glob, grep and skill), then `*`, then the API's default on a Mac. Other MCP servers:
 /// `<server>:<tool>`, `<server>:*`, the bare name, then `*`. With nothing set, a tool the catalog
-/// doesn't list asks.
+/// doesn't list asks (`Session::permission` lets a connector's reads go: `connectors`).
 pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
     if tool.server == OTTERFLO_SERVER {
         return Rule::Allowed;
@@ -353,12 +353,30 @@ pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
             own.or(family).unwrap_or_else(fallback)
         }
         "agent" => rules.get(&tool.name).unwrap_or_else(fallback),
-        server => rules
-            .get(&format!("{server}:{}", tool.name))
-            .or_else(|| rules.get(&format!("{server}:*")))
-            .or_else(|| rules.get(&tool.name))
-            .unwrap_or_else(fallback),
+        _ => connector_rule(tool, rules).unwrap_or_else(default),
     }
+}
+
+/// Whether a tool is one of the person's own connectors' (an MCP server of their agent's, besides Otterflo's).
+pub fn is_connector(tool: &ToolRef) -> bool {
+    !matches!(tool.server.as_str(), OTTERFLO_SERVER | "sandbox" | "agent")
+}
+
+/// The rule the run has for a connector's tool: `<server>:<tool>`, `<server>:*`, the bare name,
+/// then `*`. None: nothing is set for it.
+pub fn connector_rule(tool: &ToolRef, rules: &Rules) -> Option<Rule> {
+    let server = &tool.server;
+    rules
+        .get(&format!("{server}:{}", tool.name))
+        .or_else(|| rules.get(&format!("{server}:*")))
+        .or_else(|| rules.get(&tool.name))
+        .or_else(|| rules.get("*"))
+}
+
+/// What Always allow remembers for the run: the tool, and for a connector's also whose it is, so
+/// one server's `update_page` never lets another's through.
+pub fn allow_key(tool: &ToolRef) -> String {
+    if is_connector(tool) { format!("{}:{}", tool.server, tool.rule_key) } else { tool.rule_key.clone() }
 }
 
 /// Whether a call changes files: what the app records as Claude Code's edits.
