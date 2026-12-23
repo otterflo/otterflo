@@ -161,6 +161,8 @@ describe("a person's Mac (e2e)", () => {
     expect(context).toMatchObject({ spend: null, secrets: [], repos: [], session: null, folder: '/Engineering' });
     expect(context.mcp.url).toMatch(/\/v1\/runner\/mcp$/);
     expect(context.mcp.token).toMatch(/^ofr_/);
+    // Others read a task: what only reads in Casey's own connectors asks once per connector.
+    expect(context.connectorReads).toBe('ask');
 
     // Its usage is the person's plan: tokens as reported, never money. Its agent's thinking, plan
     // and the paths its steps work on come too.
@@ -359,6 +361,12 @@ describe("a person's Mac (e2e)", () => {
     expect(context.run.mode).toBe('auto');
     expect(context.rules).toMatchObject({ shell: 'ask', edit: 'ask', read: 'allowed', git_push: 'allowed', git_force_push: 'ask' });
     expect(context.driveEdits).toBe('allowed');
+    // Nobody else reads this chat, so what only reads in Casey's own connectors runs with no card.
+    expect(context.connectorReads).toBe('allowed');
+    // Once Alex reads it too, they ask once per connector.
+    await casey.agent.put(`/v1/chats/${chat}/members`).send({ people: [{ userId: alex.userId, access: 'view' }] }).expect(200);
+    expect((await call(lease, 'GET', `/v1/runner/runs/${sent.runId}/context`)).body.connectorReads).toBe('ask');
+    await casey.agent.put(`/v1/chats/${chat}/members`).send({ people: [] }).expect(200);
 
     // Its agent's tool call under Ask is held 150 seconds, not 5 minutes: agy gives a call 3 minutes. write_file runs by
     // default (Auto), so Casey's own Ask makes it ask here.

@@ -64,7 +64,7 @@ Still asks you first:
 - In custom plugins: a tool its server says deletes or destroys something.
 - Using a secret in a chat, and sharing a private chat's context with subagents it starts.
 - An agent on your own Claude or ChatGPT plan, and anything that would cost money past a budget.
-- Tools from other MCP servers that Otterflo doesn't know.
+- Tools from other MCP servers that Otterflo doesn't know, except what only reads in your own connectors on [your own computer](#on-your-own-computer).
 - Anything others can read, once the run has read one of your own accounts (your own mail or Notion, for instance, in a team folder that uses each person's own). The card says why: "This run read Sam Taylor's own Notion. Saving /Sales/notes.md would show it to everyone who can open Sales." That covers files and designs in a team folder, tasks and comments, a team folder's or the workspace's Guide, shared skills, posts in a shared chat, routines, starting subagents and GitHub. A coding agent's changes in its sandbox wait for your OK before they are saved. Your Private, your own memories and a chat only you read don't ask. A run that never read one of your own accounts asks for none of this.
 
 ## Custom plugins
@@ -96,6 +96,12 @@ A run on your own computer ("Run my tasks on this computer", see [The desktop ap
 - Commands ask first: they run on your computer, as you.
 - Edits inside the drive or workspace folder, or in the conversation's own copy of a repo, run on their own: Otterflo keeps versions, and a repo's changes go to the conversation's branch for review.
 - Edits anywhere else on your computer ask first: nothing can undo them.
+- Your own connectors, the MCP servers you added to your Claude Code, Codex or Antigravity:
+  - **In a chat only you can read**, tools that only read run on their own: looking up, searching, listing.
+  - **In a chat or task others can read**, the first read asks. **Always allow** on that card covers everything that only reads in that connector, in that chat or task, until you quit the Otterflo app.
+  - Everything else asks first: sending, changing, deleting, buying, starting a job such as a site crawl, and any tool whose name doesn't say what it does. Otterflo goes by the tool's name, such as `search_threads` or `send_message`.
+  - Some services charge their own credits for a lookup. Otterflo can't see that, so such a lookup still counts as reading. To be asked each time, pick **Ask** for the message: then every connector tool asks.
+  - Before the run saves or posts what it read on its own where others can read it, it asks once. Your Private and a chat only you read don't ask, except for changes to a repo kept in Private, which go to GitHub.
 
 Your own Claude Code settings can't let a run skip these: Otterflo's rules decide for its runs, whatever allow rules or hooks your settings have.
 

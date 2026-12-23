@@ -56,6 +56,7 @@ import { ModelPricesService } from '../../spend/services/model-prices.service.js
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import type { SourceUse } from '../../sharing/lib/source-uses.js';
 import { ACCOUNT_USE_ROWS, hiddenAccounts, type PluginReader, taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
+import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
@@ -346,6 +347,12 @@ export interface RunContext {
   plan: { status: 'planning'; rules: Record<string, ToolRuleValue> } | null;
   /** A person's Mac only: the rule for edits inside the drive or the conversation's own worktree (macRules). */
   driveEdits?: ToolRuleValue;
+  /**
+   * A person's Mac only: what only reads in the person's own connectors (their agent's other MCP
+   * servers), with no rule set for it. `allowed` in a chat nobody else reads: it runs with no card.
+   * `ask` where others read: it asks once per connector. Left out of a run in Ask, where each asks.
+   */
+  connectorReads?: 'allowed' | 'ask';
   budget: RunBudget;
   /** The run borrows its money from the workspace's budgets in slices (contracts/spend.md). Null: it spends none, or it predates budgets. */
   spend: { borrow: true; sliceCents: number } | null;
@@ -461,6 +468,8 @@ export class RunsService {
     private readonly modelPrices: ModelPricesService,
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
+    // Whether anyone else reads a run's chat, for its person's own connectors on their Mac.
+    private readonly ownAccounts: OwnAccountUsesService,
     private readonly runnerTargets: RunnerTargetsService,
     private readonly runners: RunnersService,
     private readonly workspaceMaps: WorkspaceMapService,
@@ -1272,6 +1281,7 @@ export class RunsService {
       // a remote runner's sandbox reaches the public relay path through its runner.
       mcp: { url: remote ? this.remoteMcpUrl : this.sandboxMcpUrl, token, expiresAt },
       ...macRules(run, rules),
+      ...(run.sandbox?.kind === 'mac' && run.permissionMode !== 'ask' ? { connectorReads: await this.connectorReads(run) } : {}),
       // Plan first: the rules it gets once its plan is approved, so the runner sets up the agent for both (contracts/agent-runs.md, "Plan first").
       plan: run.planStatus === 'planning' ? { status: 'planning', rules: await this.modeRulesFor(run) } : null,
       budget: run.budget,
@@ -1293,6 +1303,12 @@ export class RunsService {
       focus: focus ? { kind: focus.kind, id: focus.id, name: focus.name, path: focus.path, teamId: focus.teamId } : null,
       messages: await this.queuedMessages(run),
     };
+  }
+
+  /** Whether a Mac's run may read from its person's own connectors with no card: only in a chat nobody else reads. */
+  private async connectorReads(run: Run): Promise<'allowed' | 'ask'> {
+    if (run.kind !== 'chat' || !run.chatId) return 'ask';
+    return (await this.ownAccounts.chatShared(run.chatId, run.startedBy)) ? 'ask' : 'allowed';
   }
 
   /**
