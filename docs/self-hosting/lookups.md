@@ -30,7 +30,7 @@ A lookup the service can't answer yet shows as "Coming soon" and isn't listed to
 
 ## Addresses
 
-`web_fetch` and `site_crawl` read public `http` and `https` pages only, on ports 80 and 443, with no user name or password. The API refuses, before any call:
+`web_fetch`, `site_crawl`, `site_audit` and `page_check` read public `http` and `https` pages only, on ports 80 and 443, with no user name or password. The API refuses, before any call:
 
 - `localhost`, names under `.localhost`, `.local`, `.internal`, `.intranet`, `.lan`, `.home.arpa` and `.corp`, and names of one label (`wiki`, `db`);
 - any address off the public internet (private, shared, loopback, link-local such as cloud metadata at `169.254.169.254`, the documentation networks, multicast, reserved, and the IPv6 forms that carry or stand for them: IPv4-mapped and -translated, NAT64, 6to4, Teredo, anything outside `2000::/3`), as a literal or as any address the name resolves to; and a name that doesn't resolve in time (looked up in DNS with a few seconds' deadline, a few at a time).
@@ -86,7 +86,7 @@ The API waits 20 seconds for a search and 45 for a page.
 
 `reason` is `not_offered` ("Coming soon") or `paused` (turned off for now). A lookup the answer leaves out is `not_offered`. The price here wins over the package's list price. A `404` means the service has no lookups but the web tools.
 
-**`POST /lookups/<lookup>`** `{ "input": { "company": "acme.example" }, "maxCostMicros": 20000 }`: `input` is the tool's input as the package's schema checks it (its defaults filled in); `maxCostMicros` is the most the API held for it. The API waits 30 seconds, 120 for `site_crawl` with `mode: "pages"` and `web_answer` with `depth: "deep"`. It answers `200`:
+**`POST /lookups/<lookup>`** `{ "input": { "company": "acme.example" }, "maxCostMicros": 20000 }`: `input` is the tool's input as the package's schema checks it (its defaults filled in); `maxCostMicros` is the most the API held for it. The API waits 30 seconds, 120 for `site_crawl` with `mode: "pages"`, `web_answer` with `depth: "deep"`, `site_audit`, `page_check`, `rank_check`, `ai_answer` and `local_rankings`. It answers `200`:
 
 ```json
 { "answer": { "company": { "name": "Acme", "domain": "acme.example" }, "found": true, "nextCursor": null }, "costMicros": 20000, "units": 1, "cached": false }

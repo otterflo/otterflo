@@ -74,7 +74,7 @@ describe('the built-in lookups (e2e)', () => {
     const page = (await admin.agent.get(base()).expect(200)).body as Json;
     expect(page.backend).toMatchObject({ kind: 'none', ready: false, reason: 'not_linked', canLink: true });
     expect(page.categories.every((category: Json) => category.status === 'coming_soon')).toBe(true);
-    expect(page.lookups).toHaveLength(50);
+    expect(page.lookups).toHaveLength(57);
   });
 
   it('lists the lookups it answers once the server is linked with models on', async () => {

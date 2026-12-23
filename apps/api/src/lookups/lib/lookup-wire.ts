@@ -58,7 +58,7 @@ export interface LookupCallAnswer {
   cached: boolean;
 }
 
-const UNITS = new Set(['call', 'results', 'page', 'match']);
+const UNITS = new Set(['call', 'results', 'page', 'match', 'keyword']);
 const nonNegative = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 /** What one unit usually costs, when the service says so and it's under the most it can cost. */

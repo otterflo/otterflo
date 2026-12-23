@@ -79,7 +79,7 @@ describe("P9 · Lookups", () => {
     expect(html).toContain("Built-in lookups agents can use without anyone connecting an account.");
     expect(count(html, 'data-slot="lookup-category-card"')).toBe(9);
     expect(html).not.toContain("Generative AI");
-    expect(html).toMatch(/All <span[^>]*>50<\/span>/);
+    expect(html).toMatch(/All <span[^>]*>57<\/span>/);
     expect(html).toMatch(/Off <span[^>]*>6<\/span>/);
     expect(html).toContain("of a $50 cap this month");
     expect(html).toContain("Change cap");
@@ -93,8 +93,8 @@ describe("P9 · Lookups", () => {
     }
     expect(count(html, ">Active<")).toBe(8);
     expect(count(html, ">Inactive<")).toBe(1);
-    expect(html).toContain("10 lookups · from 0.1¢");
-    expect(html).toContain("9 of 10 on");
+    expect(html).toContain("17 lookups · from 0.015¢");
+    expect(html).toContain("16 of 17 on");
     expect(html).toContain("$7.31 this month");
     expect(html).toContain("and the open web");
     expect(html).toContain("Off · by Alex, Dec 10");

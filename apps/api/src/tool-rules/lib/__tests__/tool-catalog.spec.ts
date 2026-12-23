@@ -186,7 +186,7 @@ describe('tool groups for the agent rules page', () => {
   it('lists the built-in lookups in a group of their own, each Allowed with no rule, untouched by webfetch (contracts/lookups.md, "Rules")', () => {
     // Every lookup but the web tools, from the catalog, with its category for the page's subheads.
     expect(LOOKUP_TOOLS.map((tool) => tool.tool)).toEqual(LOOKUPS.filter((entry) => !entry.webTool).map((entry) => entry.id));
-    expect(LOOKUP_TOOLS).toHaveLength(48);
+    expect(LOOKUP_TOOLS).toHaveLength(55);
     const shown = toolsByGroup().find((tool) => tool.tool === 'company_lookup');
     expect(shown).toMatchObject({ title: 'Look up a company', readOnly: true, category: 'Lead gen', group: { id: 'lookups', title: 'Use built-in lookups' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] });
     expect(ruleForTool('news_search', {}, true)).toBe('allowed');

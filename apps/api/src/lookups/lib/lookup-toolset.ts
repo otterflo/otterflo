@@ -44,8 +44,14 @@ export interface LookupToolsetOptions {
   onProblem?: (message: string) => void;
 }
 
-/** How long a call may take: longer for a crawl that reads pages and a deep answer. */
+/** Lookups that read a page the caller names: its address is checked here first. */
+const READS_ADDRESS: ReadonlySet<string> = new Set(['site_crawl', 'site_audit', 'page_check']);
+/** Lookups that wait on a browser, an assistant or many searches. */
+const SLOW: ReadonlySet<string> = new Set(['site_audit', 'page_check', 'rank_check', 'ai_answer', 'local_rankings']);
+
+/** How long a call may take: longer for a crawl that reads pages, a deep answer and the slow lookups. */
 export function timeoutFor(entry: LookupEntry, input: Record<string, unknown>): number {
+  if (SLOW.has(entry.id)) return LOOKUP_LONG_TIMEOUT_MS;
   if (entry.id === 'site_crawl' && input.mode === 'pages') return LOOKUP_LONG_TIMEOUT_MS;
   if (entry.id === 'web_answer' && input.depth === 'deep') return LOOKUP_LONG_TIMEOUT_MS;
   return LOOKUP_TIMEOUT_MS;
@@ -64,7 +70,7 @@ export function createLookupToolset(options: LookupToolsetOptions): LookupToolse
       if ('problem' in checked) throw new ToolError(`That lookup couldn't run with those inputs: ${checked.problem}`, 'invalid');
       const input = checked.input;
       let url: string | undefined;
-      if (entry.id === 'site_crawl' && typeof input.url === 'string') {
+      if (READS_ADDRESS.has(entry.id) && typeof input.url === 'string') {
         const address = await checkWebAddress(input.url, options.resolve, options.lookups);
         if ('problem' in address) {
           throw new ToolError(address.problem.message, address.problem.kind === 'busy' ? 'rate_limited' : address.problem.kind === 'not_found' ? 'not_found' : 'invalid');

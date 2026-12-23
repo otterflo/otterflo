@@ -16,6 +16,21 @@ Lookups come in categories: **Search & SEO**, **Social media**, **Lead gen**, **
 
 Search finds a lookup by its name, what it does, its category or a site. The **Off** tab lists the lookups that are switched off.
 
+## Search & SEO
+
+With these, an agent can do a site's search work with no other tool: research keywords, audit the site, compare it with a competitor, see how AI assistants describe it, and watch where it ranks.
+
+| Ask an agent to | It uses |
+|---|---|
+| Audit our site | **Audit a site** reads up to 500 pages and lists what holds them back, with examples and what to do. It takes a few minutes, so the agent does other work and comes back to it |
+| Check why a page is slow | **Check a page** |
+| Find keywords, or see what people type | **Research keywords** |
+| See what a competitor ranks for and we don't, or who links to them | **Find SEO gaps**, **Check a site's SEO** |
+| Tell me where we rank for these keywords | **Check rankings**, up to 50 keywords in one go. **Check local rankings** does it on Google Maps, from points around a business |
+| Ask ChatGPT who it recommends | **Ask an AI assistant**: ChatGPT, Gemini, Google AI Mode, Perplexity or Claude. It says whether the answer names your brand and cites your site |
+
+To follow rankings over time, ask an agent to check them on a schedule and keep a table in your team folder. Estimates of traffic and difficulty are just that: your own numbers are in your Search Console.
+
 ## Turning lookups on and off
 
 Owners and admins can turn a whole category off from its card, or open the category to turn single lookups off. Members see the same pages without the switches. Turning a category off takes effect at once, with **Undo** in the message that confirms it.

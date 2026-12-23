@@ -21,7 +21,7 @@ const entry = (id: string): LookupEntry => {
   return found;
 };
 
-const COUNTS: Record<string, number> = { search_seo: 10, social: 8, lead_gen: 8, news: 2, ecommerce: 5, travel: 5, finance: 6, jobs: 3, government: 3 };
+const COUNTS: Record<string, number> = { search_seo: 17, social: 8, lead_gen: 8, news: 2, ecommerce: 5, travel: 5, finance: 6, jobs: 3, government: 3 };
 
 /** The lookups the lookup service can answer in its first wave, with their binding list prices (one service credit = 2,000 micros). */
 const WAVE_1: Record<string, unknown> = {
@@ -41,11 +41,11 @@ const WAVE_1: Record<string, unknown> = {
 const UNANSWERED = ['laws_and_regulations', 'clinical_trials'];
 
 describe('the catalog', () => {
-  it('has 9 categories and 50 lookups, counted per category', () => {
+  it('has 9 categories and 57 lookups, counted per category', () => {
     expect(LOOKUPS_VERSION).toBe(1);
     expect(LOOKUP_CATEGORIES.map((c) => c.id)).toEqual(Object.keys(COUNTS));
     expect(LOOKUP_CATEGORIES.map((c) => c.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    expect(LOOKUPS).toHaveLength(50);
+    expect(LOOKUPS).toHaveLength(57);
     for (const [category, count] of Object.entries(COUNTS)) expect(lookupsInCategory(category), category).toHaveLength(count);
   });
 
@@ -120,10 +120,10 @@ describe('the catalog', () => {
     expect(lookupsAnsweredBy('hubspot')).toEqual(['company_lookup', 'person_lookup', 'people_search', 'company_search']);
     expect(lookupsAnsweredBy('salesforce')).toEqual(lookupsAnsweredBy('hubspot'));
     expect(lookupsAnsweredBy('hootsuite')).toEqual(['social_profile', 'social_posts', 'social_search']);
-    expect(lookupsAnsweredBy('search-console')).toEqual(['keyword_research', 'domain_seo']);
+    expect(lookupsAnsweredBy('search-console')).toEqual(['keyword_research', 'domain_seo', 'rank_check']);
     expect(lookupsAnsweredBy('google-analytics')).toEqual(['ai_visibility']);
     expect(lookupsAnsweredBy('shopify')).toEqual(['product_lookup', 'store_catalog']);
-    expect(lookupsAnsweredBy('google-business')).toEqual(['place_reviews']);
+    expect(lookupsAnsweredBy('google-business')).toEqual(['business_listing', 'place_reviews']);
     expect(lookupsAnsweredBy('nobody')).toEqual([]);
   });
 
@@ -210,12 +210,17 @@ describe('input schemas', () => {
     }
   });
 
-  it('bounds every list price unit by an input with a default', () => {
+  it('bounds every list price unit by an input with a default, or by a required list with a most', () => {
     for (const e of LOOKUPS) {
       const prices = e.price ? [e.price, ...(e.price.variants ?? [])] : [];
       for (const p of prices) {
         if (!p.unitsFrom) continue;
         const property = e.input.properties[p.unitsFrom];
+        if (property?.type === 'array') {
+          expect(property.maxItems, `${e.id}: ${p.unitsFrom}`).toBeDefined();
+          expect(e.input.required, `${e.id}: ${p.unitsFrom}`).toContain(p.unitsFrom);
+          continue;
+        }
         expect(property?.type, `${e.id}: ${p.unitsFrom}`).toBe('integer');
         expect(property?.maximum, e.id).toBeDefined();
         expect(property?.default, e.id).toBeDefined();
@@ -258,6 +263,27 @@ describe('prices', () => {
     expect(hold('web_search', { query: 'q' })).toBe(2_000);
     expect(hold('web_search', { query: 'q', limit: 20 })).toBe(4_000);
     expect(hold('web_fetch', { url: 'https://acme.example' })).toBe(2_000);
+  });
+
+  it('counts a list’s items: rank_check is charged per keyword, by how deep it looks', () => {
+    const e = entry('rank_check');
+    const price = e.price as NonNullable<LookupEntry['price']>;
+    const input = { domain: 'acme.example', keywords: ['desk lamp', 'office chair', 'standing desk'] };
+    expect(unitsFor(e, priceFor(e, price, input), input)).toBe(3);
+    expect(holdMicros(e, price, input)).toBe(12_000);
+    expect(holdMicros(e, price, { ...input, depth: 10 })).toBe(6_000);
+    expect(holdMicros(e, price, { ...input, depth: 50 })).toBe(30_000);
+    expect(holdMicros(e, price, { ...input, device: 'mobile' })).toBe(27_600);
+    expect(unitsFor(e, priceFor(e, price, {}), {})).toBe(1);
+  });
+
+  it('charges an audit for the pages it may read, and nothing for reading its results', () => {
+    const e = entry('site_audit');
+    const price = e.price as NonNullable<LookupEntry['price']>;
+    expect(holdMicros(e, price, { url: 'https://acme.example' })).toBe(7_500);
+    expect(holdMicros(e, price, { url: 'https://acme.example', maxPages: 500, javascript: true })).toBe(750_000);
+    expect(holdMicros(e, price, { action: 'issues', auditId: 'la_x', javascript: true })).toBe(0);
+    expect(holdMicros(e, price, { action: 'pages', auditId: 'la_x' })).toBe(0);
   });
 
   it('counts units from an applied price', () => {

@@ -42,7 +42,7 @@ function spending(refuse: 'cap' | 'budget' | null = null) {
   return { spend, log };
 }
 
-const LISTED = new Set(['company_lookup', 'people_search', 'site_crawl', 'web_answer', 'news_search', 'person_lookup']);
+const LISTED = new Set(['site_audit', 'page_check', 'company_lookup', 'people_search', 'site_crawl', 'web_answer', 'news_search', 'person_lookup']);
 
 function toolset(service: LookupBackend, spend: LookupSpend, extra: { hosted?: boolean; onPriceChanged?: () => void; problems?: string[] } = {}) {
   return createLookupToolset({
@@ -114,6 +114,20 @@ describe('a lookup call (contracts/lookups.md, "Spend and the cap")', () => {
     expect(sent[0]).toMatchObject({ body: { input: { url: 'https://acme.example/docs', mode: 'pages', maxPages: 5 }, maxCostMicros: 10_000 }, timeoutMs: LOOKUP_LONG_TIMEOUT_MS });
   });
 
+  it('checks the address of an audit and of a page check too', async () => {
+    const { service, sent } = backend(() => ({ answer: { found: true, nextCursor: null }, costMicros: 150 }));
+    const { spend, log } = spending();
+    const tools = toolset(service, spend);
+    await expect(tools.call('site_audit', { url: 'http://10.0.0.7/' })).rejects.toMatchObject({ code: 'invalid' });
+    await expect(tools.call('page_check', { url: 'https://private.acme.example/' })).rejects.toMatchObject({ code: 'invalid' });
+    expect(log).toEqual([]);
+    await tools.call('site_audit', { url: 'https://ACME.example', maxPages: 10 });
+    expect(sent[0]).toMatchObject({ body: { input: { action: 'start', url: 'https://acme.example/', maxPages: 10 }, maxCostMicros: 1_500 }, timeoutMs: LOOKUP_LONG_TIMEOUT_MS });
+    // Reading an audit names no address.
+    await tools.call('site_audit', { action: 'issues', auditId: 'la_x' });
+    expect(sent[1]).toMatchObject({ body: { input: { action: 'issues', auditId: 'la_x' }, maxCostMicros: 0 } });
+  });
+
   it("passes the cap's and the budgets' refusals on, calling nothing", async () => {
     const { service, sent } = backend();
     await expect(toolset(service, spending('cap').spend).call('company_lookup', { company: 'acme.example' })).rejects.toMatchObject({ code: 'budget', message: expect.stringContaining('monthly cap') });
@@ -150,7 +164,8 @@ describe('a lookup call (contracts/lookups.md, "Spend and the cap")', () => {
     expect(log).toEqual(['hold company_lookup 20000', 'settle company_lookup none']);
   });
 
-  it('gives a crawl that reads pages and a deep answer longer', () => {
+  it('gives a crawl that reads pages, a deep answer and the slow lookups longer', () => {
+    for (const id of ['site_audit', 'page_check', 'rank_check', 'ai_answer', 'local_rankings']) expect(timeoutFor(lookupById(id)!, {}), id).toBe(LOOKUP_LONG_TIMEOUT_MS);
     expect(timeoutFor(lookupById('web_answer')!, { depth: 'deep' })).toBe(LOOKUP_LONG_TIMEOUT_MS);
     expect(timeoutFor(lookupById('web_answer')!, { depth: 'fast' })).toBe(LOOKUP_TIMEOUT_MS);
     expect(timeoutFor(lookupById('site_crawl')!, { mode: 'map' })).toBe(LOOKUP_TIMEOUT_MS);
