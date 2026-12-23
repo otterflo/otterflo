@@ -10,6 +10,7 @@ export const CLAUDE_CODE_VERSION = '0.109.1';
 export const CODEX_VERSION = '2.9.0';
 /**
  * Otterflo's built-in agent (apps/agent), as its own ACP image (contracts/builtin-agent.md):
- * `make sandbox-image-agent`. Raise it when the agent changes.
+ * `make sandbox-image-agent`. Raise it when the agent changes, or crates/otterflo-fuse,
+ * which its template on E2B is built with.
  */
-export const OTTERFLO_AGENT_VERSION = '0.8.1';
+export const OTTERFLO_AGENT_VERSION = '0.8.2';
