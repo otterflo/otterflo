@@ -194,8 +194,6 @@ function fixture(entry: LookupEntry, input: Record<string, unknown>, cursor: str
           engagementRate: 3.4 - index * 0.5,
           avgLikes: 1_600 - index * 400,
           avgViews: 21_000 - index * 5_000,
-          location: 'Austin, United States',
-          language: 'en',
           verified: false,
         })),
         total: 3,
@@ -238,7 +236,16 @@ function fixture(entry: LookupEntry, input: Record<string, unknown>, cursor: str
       };
     case 'recent_funding':
       return {
-        rounds: many((index) => ({ company: ['Acme Robotics', 'Acme Labs', 'Acme Studio'][index], amount: 12_000_000 - index * 4_000_000, currency: 'USD', round: ['Series A', 'Seed', 'Seed'][index], announcedAt: `2026-12-0${3 - index}`, region: 'US' })),
+        rounds: many((index) => ({
+          company: ['Acme Robotics', 'Acme Labs', 'Acme Studio'][index],
+          domain: ['robotics.acme.example', 'labs.acme.example', 'studio.acme.example'][index],
+          amountUsd: 12_000_000 - index * 4_000_000,
+          amount: ['$12 million', '$8 million', '$4 million'][index],
+          round: ['Series A', 'Seed', 'Seed'][index],
+          investors: ['Acme Ventures'],
+          announcedAt: `2026-12-0${3 - index}`,
+          sources: [`https://news.acme.example/${index + 1}`],
+        })),
         read: Math.min(limit, 3),
       };
     case 'hiring_companies':

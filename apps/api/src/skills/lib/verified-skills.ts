@@ -1024,7 +1024,7 @@ A list someone can start on today. Thirty that fit beat three hundred that might
 ## Gather
 Try five first, show them, and only then do the rest.
 1. **Local businesses:** \`local_leads\` with \`query\` and \`near\`, 20 at a time. For more, ask by neighborhood or nearby town, and drop repeats by \`placeId\`. \`website: "without"\` finds those with no site.
-2. **Companies with a reason to buy now:** \`hiring_companies\` with the \`role\` that shows the need, or \`recent_funding\` with \`stage\` and \`since\`.
+2. **Companies with a reason to buy now:** \`hiring_companies\` with the \`role\` that shows the need, or \`recent_funding\` with \`stage\` and \`since\`, ten at a time: it costs more than the others.
 3. **Companies by description:** \`company_search\`.
 4. **The person:** \`people_search\` with \`company\` and \`title\`.
 5. **How to reach them:** the address a business publishes. Otherwise \`email_find\`, then \`email_verify\`, only for leads that made the list. \`phone_find\` only for someone we have a reason to call: it can cost far more.

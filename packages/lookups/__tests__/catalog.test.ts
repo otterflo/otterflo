@@ -286,7 +286,7 @@ describe('prices', () => {
     expect(holdMicros(e, price, { action: 'pages', auditId: 'la_x' })).toBe(0);
   });
 
-  it('charges what is asked for per creator, per company and per announcement read, and holds the limit', () => {
+  it('charges what is asked for per creator, per company and per funding round read, and holds the limit', () => {
     const hold = (id: string, input: Record<string, unknown>) => {
       const e = entry(id);
       return holdMicros(e, e.price as NonNullable<LookupEntry['price']>, input);
@@ -294,7 +294,7 @@ describe('prices', () => {
     expect(hold('creator_search', { platform: 'tiktok', query: 'budget travel' })).toBe(70_000);
     expect(hold('creator_search', { platform: 'tiktok', query: 'budget travel', limit: 3 })).toBe(21_000);
     expect(hold('hiring_companies', { role: 'nurse', limit: 5 })).toBe(5_000);
-    expect(hold('recent_funding', {})).toBe(42_750);
+    expect(hold('recent_funding', {})).toBe(400_000);
     // One phone number, found or free.
     expect(hold('phone_find', { email: 'alex@acme.example' })).toBe(84_000);
   });

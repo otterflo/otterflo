@@ -57,7 +57,6 @@ const SLOW: ReadonlySet<string> = new Set([
   'brand_mentions',
   'phone_find',
   'local_leads',
-  'recent_funding',
   'hiring_companies',
 ]);
 
