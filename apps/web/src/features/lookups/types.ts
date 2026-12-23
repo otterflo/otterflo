@@ -4,7 +4,7 @@
 import type { PluginOwner } from "@/features/plugins/types";
 
 /** What one unit is, as the catalog prices it. */
-export type LookupUnit = "call" | "results" | "page" | "match";
+export type LookupUnit = "call" | "results" | "page" | "match" | "keyword";
 
 /** A lookup's price, at cost. 1 cent = 10,000 micros. */
 export interface LookupPrice {

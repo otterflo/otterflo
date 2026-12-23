@@ -23,7 +23,7 @@ export interface LookupPlatform {
   readonly logo: string;
 }
 
-export type LookupPriceUnit = 'call' | 'results' | 'page' | 'match';
+export type LookupPriceUnit = 'call' | 'results' | 'page' | 'match' | 'keyword';
 
 /** Another price when an input has a value: web_answer's `depth: "deep"`, site_crawl's `mode: "pages"`. */
 export interface LookupPriceVariant {
@@ -48,7 +48,7 @@ export interface LookupPrice {
   readonly usualMicros?: number;
   /** `results`: the block size, charged per block rounded up (10: per 10 results). */
   readonly per?: number;
-  /** The input that sets how many units a call may use: `limit` (results), `maxPages` (page). */
+  /** The input that sets how many units a call may use: `limit` (results), `maxPages` (page), or a list whose items count (`keywords`). */
   readonly unitsFrom?: string;
   /** `found: false` is free unless this is true. */
   readonly missesCharged: boolean;
@@ -123,7 +123,7 @@ export declare function lookupPlatformById(id: string): LookupPlatform | undefin
 export declare function lookupsInCategory(category: string): LookupEntry[];
 /** The price that applies to this input (a variant's, else the base). */
 export declare function priceFor(entry: LookupEntry, price: LookupPrice, input: Record<string, unknown>): LookupPrice;
-/** How many units a call may use at most under an applied price: from `unitsFrom` (its default when left out), blocks rounded up. */
+/** How many units a call may use at most under an applied price: from `unitsFrom` (its default when left out; a list's items), blocks rounded up. */
 export declare function unitsFor(entry: LookupEntry, price: LookupPrice, input: Record<string, unknown>): number;
 /** The most this call may cost, in micros: units from `unitsFrom` (its default when left out), blocks rounded up, times `micros`. */
 export declare function holdMicros(entry: LookupEntry, price: LookupPrice, input: Record<string, unknown>): number;

@@ -96,17 +96,24 @@ const e = (id: string, category: string, title: string, summary: string, platfor
   price,
 });
 
-/** The 50 lookups of contracts/lookups.md, "The 50 lookups", in catalog order. */
+/** The 57 lookups of contracts/lookups.md, "The lookups", in catalog order. */
 export const ENTRIES: Entry[] = [
   e("web_search", "search_seo", "Search the web", "Top web results for a query", ["google", "open_web"], 1, call(10_000)),
   e("web_fetch", "search_seo", "Read a web page", "A page as clean text", ["open_web"], 1, call(5_000)),
-  e("search_results", "search_seo", "Check search results", "Google results with AI Overview and People also ask", ["google"], 2, call(1_000)),
+  e("search_results", "search_seo", "Check search results", "Google results with AI Overview, or Bing and YouTube", ["google", "youtube", "open_web"], 2, call(1_000)),
   e("keyword_research", "search_seo", "Research keywords", "Search volume, difficulty and ideas", ["google"], 2, call(3_000)),
   e("domain_seo", "search_seo", "Check a site's SEO", "Ranked keywords, top pages and backlinks", ["google", "open_web"], 2, call(4_000)),
   e("site_crawl", "search_seo", "Read a whole site", "Every page on a site, or its address map", ["open_web"], 1, { unit: "call", micros: C, fromMicros: C, missesCharged: false, variants: [{ when: { mode: "pages" }, unit: "page", micros: C, fromMicros: C, unitsFrom: "maxPages" }] }),
   e("web_answer", "search_seo", "Answer from the web", "A direct answer with its sources", ["open_web"], 1, { unit: "call", micros: 100 * C, fromMicros: 10 * C, missesCharged: false }),
   e("search_trends", "search_seo", "Check search trends", "Interest over time and by region", ["google_trends"], 2, call(2_000)),
   e("ai_visibility", "search_seo", "Check AI visibility", "Which brands AI answers mention", ["open_web"], 2, call(5_000)),
+  e("site_audit", "search_seo", "Audit a site", "What holds a site back in search, page by page", ["open_web"], 2, { unit: "page", micros: 150, fromMicros: 150, unitsFrom: "maxPages", missesCharged: false }),
+  e("page_check", "search_seo", "Check a page", "Speed, accessibility and SEO scores, and what to fix", ["open_web"], 2, call(5_000)),
+  e("seo_gaps", "search_seo", "Find SEO gaps", "Keywords and links a competitor has and you don't", ["google", "open_web"], 2, call(44_640, 12_000)),
+  e("rank_check", "search_seo", "Check rankings", "Where a site ranks on Google for a list of keywords", ["google"], 2, { unit: "keyword", micros: 4_000, fromMicros: 390, unitsFrom: "keywords", missesCharged: false }),
+  e("ai_answer", "search_seo", "Ask an AI assistant", "What an AI assistant answers, and whom it names and cites", ["open_web"], 2, call(2_000)),
+  e("business_listing", "search_seo", "Check a business listing", "A business on Google Maps: its profile, posts and questions", ["google_maps"], 2, call(5_400)),
+  e("local_rankings", "search_seo", "Check local rankings", "Where a business ranks on Google Maps across an area", ["google_maps"], 2, call(23_400)),
   e("image_search", "search_seo", "Find images", "Images from Google and stock libraries", ["google_images"], 2, call(1_000)),
 
   e("social_profile", "social", "Look up a profile", "Bio, followers and public contact info", SOCIAL8, 2, call(1_000)),

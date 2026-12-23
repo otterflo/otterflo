@@ -32,11 +32,12 @@ function trimZeros(text: string): string {
   return plain.includes(".") ? plain.replace(/0+$/, "").replace(/\.$/, "") : plain;
 }
 
-/** What one unit is, after a price that isn't per call: "per 10", "per page", "per match". */
+/** What one unit is, after a price that isn't per call: "per 10", "per page", "per match", "per keyword". */
 export function unitLabel(unit: LookupUnit, per?: number): string {
   if (unit === "results") return `per ${per && per > 1 ? per : 1}`;
   if (unit === "page") return "per page";
   if (unit === "match") return "per match";
+  if (unit === "keyword") return "per keyword";
   return "per call";
 }
 
@@ -48,7 +49,8 @@ export function unitLabel(unit: LookupUnit, per?: number): string {
  */
 export function priceLines(price: LookupPrice | null): { price: string; most: string | null } {
   if (!price) return { price: "—", most: null };
-  const variants = price.variants ?? [];
+  // Free ones (reading an audit already paid for) say nothing about what a call costs.
+  const variants = (price.variants ?? []).filter((variant) => variant.micros > 0);
   const unit = price.unit === "call" ? "" : ` ${unitLabel(price.unit, price.per)}`;
   const least = Math.min(price.fromMicros, ...variants.map((variant) => variant.fromMicros));
   const most = Math.max(price.micros, ...variants.map((variant) => variant.micros));

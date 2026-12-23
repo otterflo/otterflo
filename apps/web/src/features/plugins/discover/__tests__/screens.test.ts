@@ -62,7 +62,7 @@ describe("the Plugins page (P16; Discover renamed, P12)", () => {
     expect(html).not.toContain(">Custom<");
     for (const title of ["All apps", "Built-in Lookups", "Communication", "Sales/CRM", "Projects/Tasks", "Files/Documents", "Finance/Accounting", "Data/Analytics", "HR/Recruiting"]) expect(html).toContain(title);
     expect(html.match(/data-category-icon=/g)?.length).toBeGreaterThanOrEqual(14);
-    expect(html).toContain("All 50 lookups ›");
+    expect(html).toContain("All 57 lookups ›");
     expect(html).toContain("No account needed · paid per call");
     expect(html).toContain("Search &amp; SEO");
     expect(html).toContain("E-commerce");
@@ -80,7 +80,7 @@ describe("the Plugins page (P16; Discover renamed, P12)", () => {
     search = { category: "sales_crm" };
     const html = render(createElement(DiscoverPage), (client) => client.setQueryData(pluginKeys.catalog("ws-1"), { ...CATALOG, cloud: { ...CATALOG.cloud, mode: "self_hosted" } }));
     expect(html).not.toContain("Request an app");
-    expect(html).not.toContain("All 50 lookups");
+    expect(html).not.toContain("All 57 lookups");
     expect(html).toContain("Salesforce");
     expect(html).not.toContain("Figma");
   });

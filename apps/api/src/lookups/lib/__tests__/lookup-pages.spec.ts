@@ -35,9 +35,9 @@ describe("the Lookups page's categories (P9)", () => {
     const cards = categoryCards(inputs());
     expect(cards.map((card) => card.id)).toEqual(LOOKUP_CATEGORIES.map((c) => c.id));
     const search = cards[0]!;
-    expect(search).toMatchObject({ id: 'search_seo', title: 'Search & SEO', lookups: 10, available: 4, lookupsOn: 4, fromMicros: 2_000, status: 'active', on: true, offBy: null, platformsNote: 'and the open web' });
+    expect(search).toMatchObject({ id: 'search_seo', title: 'Search & SEO', lookups: 17, available: 4, lookupsOn: 4, fromMicros: 2_000, status: 'active', on: true, offBy: null, platformsNote: 'and the open web' });
     // Its platforms are the union of its lookups', in catalog order.
-    expect(search.platforms.map((p) => p.id)).toEqual(['open_web', 'google', 'google_trends', 'google_images']);
+    expect(search.platforms.map((p) => p.id)).toEqual(['open_web', 'google', 'google_trends', 'google_images', 'youtube', 'google_maps']);
     // A category with nothing available is Coming soon, with no price.
     expect(cards.find((card) => card.id === 'travel')).toMatchObject({ status: 'coming_soon', available: 0, lookupsOn: 0, fromMicros: null });
   });
@@ -65,7 +65,7 @@ describe("the Lookups page's categories (P9)", () => {
 
   it('lists every lookup flat, with its workspace switch and availability', () => {
     const list = lookupList(inputs({ switches: [row(null, 'category:social', false)] }));
-    expect(list).toHaveLength(50);
+    expect(list).toHaveLength(57);
     expect(list.find((item) => item.id === 'social_search')).toEqual({ id: 'social_search', category: 'social', title: 'Search social posts', summary: 'Posts by keyword or hashtag', on: false, available: false });
     expect(list.find((item) => item.id === 'company_lookup')).toEqual({ id: 'company_lookup', category: 'lead_gen', title: 'Look up a company', summary: "A company's details, logo and brand colors", on: true, available: true });
   });

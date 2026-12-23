@@ -50,12 +50,12 @@ Money is micro-dollars: 1 cent is 10,000. A `price` is:
 
 | Field | What |
 |---|---|
-| `unit` | `call`, `results`, `page` or `match` |
+| `unit` | `call`, `results`, `page`, `match` or `keyword` |
 | `micros` | The most one unit costs; a call's hold uses it |
 | `fromMicros` | The least one unit costs ("from 0.1¢") |
 | `usualMicros` | Left out unless a dearer backup source sets `micros`: what one unit costs most of the time ("usually 0.09¢, up to 2.5¢") |
 | `per` | `results`: the block size, charged per block rounded up |
-| `unitsFrom` | The input that sets how many units a call may use (`limit`, `maxPages`); its default counts when it's left out |
+| `unitsFrom` | The input that sets how many units a call may use (`limit`, `maxPages`), or a list whose items count (`keywords`); its default counts when it's left out |
 | `missesCharged` | Whether `found: false` costs anything (no lookup charges a miss) |
 | `variants` | Another price when an input has a value (`web_answer`'s `depth: "deep"`) |
 

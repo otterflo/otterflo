@@ -51,9 +51,26 @@ describe("Lookup prices", () => {
     ).toEqual({ price: "from 0.2¢", most: null });
   });
 
+  it("leaves free variants out: starting an audit costs, reading it doesn't", () => {
+    expect(
+      priceLines({
+        unit: "page",
+        micros: 150,
+        fromMicros: 150,
+        unitsFrom: "maxPages",
+        missesCharged: false,
+        variants: [
+          { when: { action: "issues" }, unit: "call", micros: 0, fromMicros: 0 },
+          { when: { javascript: true }, unit: "page", micros: 1_500, fromMicros: 1_500, unitsFrom: "maxPages" },
+        ],
+      }),
+    ).toEqual({ price: "from 0.015¢", most: "up to 0.15¢ per page" });
+  });
+
   it("names units", () => {
     expect(unitLabel("results", 10)).toBe("per 10");
     expect(unitLabel("page")).toBe("per page");
+    expect(unitLabel("keyword")).toBe("per keyword");
     expect(unitLabel("call")).toBe("per call");
   });
 });

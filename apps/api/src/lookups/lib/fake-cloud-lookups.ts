@@ -117,6 +117,53 @@ function fixture(entry: LookupEntry, input: Record<string, unknown>, cursor: str
       return input.mode === 'pages'
         ? { pages: many((index) => ({ url: `https://acme.example/${index ? `page-${index}` : ''}`, title: `Acme page ${index + 1}`, content: `# Acme page ${index + 1}\n\nMade-up text.`, truncated: false }), Number(input.maxPages ?? 20)) }
         : { urls: many((index) => ({ url: `https://acme.example/${index ? `page-${index}` : ''}`, title: `Acme page ${index + 1}` }), Number(input.maxPages ?? 20)) };
+    case 'site_audit': {
+      const audit = { status: 'done', auditId: 'la_fake_audit', pagesRead: 3, score: 86 };
+      if (input.action === 'pages')
+        return { ...audit, pages: many((index) => ({ url: `https://acme.example/${index ? `page-${index}` : ''}`, status: index === 2 ? 404 : 200, title: `Acme page ${index + 1}`, issues: index === 2 ? ['broken_page'] : [], words: 420 - index * 100, linksIn: 3 - index, linksOut: 4, depth: index })) };
+      return {
+        ...audit,
+        issues: [
+          { id: 'broken_page', title: 'Pages that answer an error', severity: 'error', pages: 1, fix: 'Restore the page, or redirect it to the closest one that works.', examples: ['https://acme.example/page-2'] },
+          { id: 'missing_description', title: 'No meta description', severity: 'notice', pages: 2, fix: 'Write one or two sentences saying what the page offers.', examples: ['https://acme.example/', 'https://acme.example/page-1'] },
+        ],
+      };
+    }
+    case 'page_check':
+      return {
+        scores: { performance: 72, accessibility: 94, bestPractices: 96, seo: 90 },
+        vitals: { lcpMs: 3100, cls: 0.04, tbtMs: 280, ttfbMs: 420 },
+        fixes: [{ title: 'Properly size images', savingMs: 900, detail: 'Images are larger than the space they fill.' }],
+      };
+    case 'seo_gaps':
+      return input.kind === 'links'
+        ? { rows: many((index) => ({ domain: ['news.acme.example', 'blog.acme.example', 'guide.acme.example'][index], authority: 60 - index * 10, spamScore: index, linksToCompetitor: 4 - index })) }
+        : { rows: many((index) => ({ keyword: ['desk lamp', 'office chair', 'standing desk'][index], monthlySearches: 5400 - index * 1000, difficulty: 30 + index * 10, cpcUsd: 1.2, intent: 'commercial', competitorPosition: index + 2, competitorUrl: `https://${String(input.competitor)}/${index + 1}` })) };
+    case 'rank_check': {
+      const keywords = Array.isArray(input.keywords) ? (input.keywords as string[]) : [];
+      const domain = String(input.domain);
+      const rows = keywords.map((keyword, index) =>
+        index % 3 === 2 ? { keyword, position: null, url: null, title: null, features: ['ai_overview'] } : { keyword, position: index + 3, url: `https://${domain}/${index + 1}`, title: `Acme: ${keyword}`, features: ['people_also_ask'] },
+      );
+      return { rows, ranked: rows.filter((row) => row.position !== null).length, checked: rows.length };
+    }
+    case 'ai_answer':
+      return {
+        answer: 'For small teams, Acme is often recommended.',
+        sources: [{ title: 'About Acme', url: 'https://acme.example/about' }],
+        askedBy: 'app',
+        ...(input.brand ? { brandMentioned: String(input.brand).toLowerCase() === 'acme' } : {}),
+        ...(input.domain ? { domainCited: input.domain === 'acme.example' } : {}),
+      };
+    case 'business_listing':
+      if (input.report === 'posts') return { posts: [{ title: 'Open late on Fridays', text: 'We now close at 9 PM on Fridays.', publishedAt: '2026-12-01T09:00:00.000Z', url: 'https://maps.acme.example/post/1' }] };
+      if (input.report === 'questions') return { questions: [{ question: 'Is there parking?', askedAt: '2026-11-02T10:00:00.000Z', answers: [{ text: 'Yes, behind the building.', fromOwner: true }] }] };
+      return { profile: { name: 'Acme', placeId: 'fake-place-acme', category: 'Furniture store', categories: ['Furniture store', 'Lighting store'], address: '100 Congress Ave, Austin, TX', rating: 4.6, reviews: 212, phone: '+1 512-555-0100', website: 'https://acme.example/', photos: 48, claimed: true, lat: 30.2637, lng: -97.7437 } };
+    case 'local_rankings': {
+      const size = typeof input.gridSize === 'number' ? input.gridSize : 3;
+      const points = Array.from({ length: size * size }, (_, index) => ({ lat: 30.26 + Math.floor(index / size) * 0.01, lng: -97.74 + (index % size) * 0.01, position: (index % 5) + 1 }));
+      return { points, averagePosition: 2.8, inTopThree: 60, top: [{ name: 'Acme', placeId: 'fake-place-acme', averagePosition: 2.8 }] };
+    }
     case 'web_answer':
       return { answer: 'Acme was founded in 2016 in Austin, Texas.', ...(input.shape ? { data: { founded: 2016 } } : {}), sources: [{ title: 'About Acme', url: 'https://acme.example/about' }] };
     default:

@@ -19,10 +19,10 @@ import {
 import { ALEX, categoryPageFrom, ENTRIES, HOOTSUITE, HUBSPOT, mockState, OVERVIEW, SOCIAL_PAGE, TEAMS, WAVE_ONE } from "./fixtures";
 
 describe("The catalog the fixtures follow", () => {
-  it("has 9 categories and 50 lookups, no generative AI", () => {
-    expect(ENTRIES).toHaveLength(50);
+  it("has 9 categories and 57 lookups, no generative AI", () => {
+    expect(ENTRIES).toHaveLength(57);
     expect(OVERVIEW.categories).toHaveLength(9);
-    expect(new Set(ENTRIES.map((entry) => entry.id)).size).toBe(50);
+    expect(new Set(ENTRIES.map((entry) => entry.id)).size).toBe(57);
     expect(ENTRIES.some((entry) => /image_generate|speech_generate|video_generate|transcribe|image_edit/.test(entry.id))).toBe(false);
   });
 
@@ -32,8 +32,8 @@ describe("The catalog the fixtures follow", () => {
 });
 
 describe("P9's tabs", () => {
-  it("counts a lookup off by its own switch or its category's: All 50, Off 6", () => {
-    expect(tabCounts(OVERVIEW)).toEqual({ all: 50, off: 6 });
+  it("counts a lookup off by its own switch or its category's: All 57, Off 6", () => {
+    expect(tabCounts(OVERVIEW)).toEqual({ all: 57, off: 6 });
     expect(offLookups(OVERVIEW).map((lookup) => lookup.id)).toEqual(["ai_visibility", "social_search", "company_tech", "patent_search", "laws_and_regulations", "clinical_trials"]);
   });
 
@@ -99,7 +99,7 @@ describe("Optimistic switches", () => {
 
   it("keeps P9's counts in step with a lookup's switch", () => {
     const next = overviewWithLookup(OVERVIEW, "web_search", false);
-    expect(next.categories.find((category) => category.id === "search_seo")?.lookupsOn).toBe(8);
+    expect(next.categories.find((category) => category.id === "search_seo")?.lookupsOn).toBe(15);
     expect(tabCounts(next).off).toBe(7);
     expect(overviewWithLookup(OVERVIEW, "web_search", true)).toBe(OVERVIEW);
   });
@@ -129,7 +129,7 @@ describe("P11 and the rest", () => {
   });
 
   it("counts lookups on and available for the side panel", () => {
-    expect(navCount(OVERVIEW)).toBe(44);
+    expect(navCount(OVERVIEW)).toBe(51);
     expect(navCount(WAVE_ONE)).toBe(10);
   });
 

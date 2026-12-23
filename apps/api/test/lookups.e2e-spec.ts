@@ -74,7 +74,7 @@ describe('the built-in lookups (e2e)', () => {
     const page = (await admin.agent.get(base()).expect(200)).body as Json;
     expect(page.backend).toMatchObject({ kind: 'none', ready: false, reason: 'not_linked', canLink: true });
     expect(page.categories.every((category: Json) => category.status === 'coming_soon')).toBe(true);
-    expect(page.lookups).toHaveLength(50);
+    expect(page.lookups).toHaveLength(57);
   });
 
   it('lists the lookups it answers once the server is linked with models on', async () => {
@@ -196,7 +196,7 @@ describe('the built-in lookups (e2e)', () => {
     expect(page).toMatchObject({ backend: { kind: 'cloud', ready: true, reason: null }, month: new Date().toISOString().slice(0, 7), canManage: false, newTeamFoldersOn: true });
     expect(page.cap.calls).toBeGreaterThan(0);
     expect(page.categories.map((category: Json) => category.id)).toEqual(['search_seo', 'social', 'lead_gen', 'news', 'ecommerce', 'travel', 'finance', 'jobs', 'government']);
-    expect(page.categories[0]).toMatchObject({ title: 'Search & SEO', icon: 'SearchAreaIcon', lookups: 10, available: 10, fromMicros: 390, status: 'active' });
+    expect(page.categories[0]).toMatchObject({ title: 'Search & SEO', icon: 'SearchAreaIcon', lookups: 17, available: 17, fromMicros: 150, status: 'active' });
     expect(page.categories.find((category: Json) => category.id === 'travel')).toMatchObject({ lookups: 5, available: 5, status: 'active' });
     // No supplier answers laws_and_regulations or clinical_trials yet: the fake cloud has no price for them.
     expect(page.categories.find((category: Json) => category.id === 'government')).toMatchObject({ lookups: 3, available: 1, status: 'active' });

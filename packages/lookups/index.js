@@ -57,10 +57,11 @@ export function priceFor(entry, price, input) {
   return price;
 }
 
-/** How many units a call may use at most under `price`: from `unitsFrom` (its default when left out), blocks rounded up. */
+/** How many units a call may use at most under `price`: from `unitsFrom` (its default when left out; a list's items), blocks rounded up. */
 export function unitsFor(entry, price, input) {
   if (!price.unitsFrom) return 1;
-  const raw = Number(valueOf(entry, input, price.unitsFrom));
+  const value = valueOf(entry, input, price.unitsFrom);
+  const raw = Array.isArray(value) ? value.length : Number(value);
   const count = Number.isFinite(raw) && raw > 0 ? Math.ceil(raw) : 1;
   if (price.unit === 'results') return Math.ceil(count / (price.per && price.per > 0 ? price.per : 1));
   return count;
