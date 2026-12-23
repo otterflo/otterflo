@@ -1310,8 +1310,8 @@ impl Coding {
                 .and_then(|swarm| swarm.wake.as_ref())
                 .map_or(1, |wake| wake.turn.max(1)),
         );
-        // Their dependencies: a cache to start from, or an install in the sandbox
-        // (contracts/agent-runs.md, "Dependency caches"). With the view, a checkout is at its
+        // Their dependencies: a cache to start from, when one is ready (contracts/agent-runs.md,
+        // "Dependency caches"). With the view, a checkout is at its
         // repo's own path under the mount, below the run's folder there. Never on a machine.
         if !machine {
             let checkouts_in = if view_on {

@@ -746,8 +746,8 @@ pub async fn run_in_sandbox(
             crate::git_worktree::catch_up(sandbox.as_ref(), &run.run_id, &run.workdir, &generated)
                 .await;
         crate::git_changes::add_notes(&run.run_id, moved);
-        // Their dependencies, restored from a cache or installed, before the agent starts. It
-        // never fails the run (contracts/agent-runs.md, "Dependency caches").
+        // Their dependencies, restored when a cache of them is ready. Nothing is installed here,
+        // and it never fails the run (contracts/agent-runs.md, "Dependency caches").
         crate::dep_cache::prepare(sandbox.as_ref(), &run.run_id, stop).await;
         if stop.is_cancelled() {
             return Ok(Outcome {

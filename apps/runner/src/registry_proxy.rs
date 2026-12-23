@@ -7,7 +7,7 @@
 //! - **A token per run and per dependency cache build** (`ofi_…`), in the proxy address's user
 //!   info, so package managers send it as `Proxy-Authorization: Basic`. It stops when its run or
 //!   build ends, and the tunnels it opened close.
-//! - **Refusals are kept** by token, so the run's install step and its summary can say which host
+//! - **Refusals are kept** by token, so the run's summary and a failed cache build can say which host
 //!   the sandbox could not reach, and why.
 //! - **A token may reach a few more names**, on 443 too: a server's run reaches the deployment's
 //!   git proxy this way (contracts/run-locations.md, "Repos on a server").
@@ -16,7 +16,7 @@ use base64::Engine;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -49,8 +49,13 @@ pub const HOSTS: [&str; 11] = [
 ];
 /// The one port a tunnel may go to.
 const PORT: u16 = 443;
-/// Tunnels a token may have open at once.
-pub const MAX_TUNNELS: usize = 64;
+/// Tunnels a token may have open at once. An install must stay well below it: a package manager
+/// that is refused a tunnel waits up to a minute and tries again, or fails. Two of pnpm's at once
+/// fit, with `PNPM_DOWNLOADS`.
+pub const MAX_TUNNELS: usize = 128;
+/// What pnpm downloads at once. From 12 on its own default opens over 100 tunnels for one large
+/// install; with this it opens 30 to 60 and takes no longer (measured 2026-12-22, 874 packages).
+const PNPM_DOWNLOADS: &str = "16";
 /// A tunnel with no bytes either way for this long closes.
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
 /// The most a request's head may hold.
@@ -244,6 +249,8 @@ struct Grant {
     /// Names beyond the registries this token reaches, lowercased.
     hosts: Vec<String>,
     open: AtomicUsize,
+    /// It was refused a tunnel for having too many: said once in the log.
+    crowded: AtomicBool,
     refused: Mutex<BTreeSet<String>>,
     /// Closes the grant's tunnels.
     closed: CancellationToken,
@@ -349,6 +356,7 @@ impl RegistryProxy {
                 .filter(|host| !host.is_empty() && host.parse::<IpAddr>().is_err())
                 .collect(),
             open: AtomicUsize::new(0),
+            crowded: AtomicBool::new(false),
             refused: Mutex::default(),
             closed: CancellationToken::new(),
         });
@@ -429,6 +437,7 @@ pub fn env(proxy_url: &str, no_proxy: &[String]) -> BTreeMap<String, String> {
         ("https_proxy", proxy_url),
         ("npm_config_https_proxy", proxy_url),
         ("YARN_HTTPS_PROXY", proxy_url),
+        ("pnpm_config_network_concurrency", PNPM_DOWNLOADS),
         ("NO_PROXY", skip.as_str()),
         ("no_proxy", skip.as_str()),
         // Node's own fetch and http (Corepack's downloads) follow the variables above only so.
@@ -689,6 +698,12 @@ async fn serve(inner: Arc<Inner>, mut stream: TcpStream, stop: CancellationToken
     }
     if grant.open.fetch_add(1, Ordering::SeqCst) >= MAX_TUNNELS {
         grant.open.fetch_sub(1, Ordering::SeqCst);
+        if !grant.crowded.swap(true, Ordering::SeqCst) {
+            tracing::warn!(
+                "Registry proxy: {} has {MAX_TUNNELS} tunnels open, so one to {host} was refused",
+                grant.owner
+            );
+        }
         answer(
             &mut stream,
             503,
@@ -1092,6 +1107,37 @@ mod tests {
         );
     }
 
+    /// pnpm 12 opened over 100 tunnels for one install and failed at the old limit of 64.
+    #[tokio::test]
+    async fn a_token_opens_tunnels_up_to_its_limit_and_no_more() {
+        let proxy = proxy().await;
+        let opened = proxy.open("run-many");
+        let head = format!(
+            "CONNECT registry.npmjs.org:443 HTTP/1.1\r\nHost: registry.npmjs.org:443\r\n{}\r\n",
+            basic(&opened.token)
+        );
+        let grant = proxy.inner.grants.lock().unwrap().by_token[&opened.token].clone();
+        // As if all but one were open: a real tunnel each would need hundreds of sockets here.
+        grant.open.store(MAX_TUNNELS - 1, Ordering::SeqCst);
+        let (last, status) = ask(&proxy, &head, b"").await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+        let (_, status) = ask(&proxy, &head, b"").await;
+        assert_eq!(
+            status,
+            "HTTP/1.1 503 Otterflo: too many tunnels open at once for this sandbox"
+        );
+        // Another run's are its own.
+        let other = proxy.open("run-other").token;
+        let (_, status) = ask(
+            &proxy,
+            &head.replace(&basic(&opened.token), &basic(&other)),
+            b"",
+        )
+        .await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+        drop(last);
+    }
+
     #[tokio::test]
     async fn a_closed_token_stops_working_and_its_tunnels_close() {
         let proxy = proxy().await;
@@ -1141,6 +1187,7 @@ mod tests {
         );
         assert_eq!(opened.env["no_proxy"], opened.env["NO_PROXY"]);
         assert_eq!(opened.env["NODE_USE_ENV_PROXY"], "1");
+        assert_eq!(opened.env["pnpm_config_network_concurrency"], "16");
         assert!(!opened.env.contains_key("HTTP_PROXY") && !opened.env.contains_key("http_proxy"));
         // On E2B, TLS to the proxy's public address.
         assert_eq!(

@@ -1187,6 +1187,10 @@ impl<'a> RepoRun<'a> {
     }
 }
 
+/// What the agent is told about its repos' dependencies: nothing installs them before it starts
+/// (contracts/agent-runs.md, "Dependency caches").
+const DEPENDENCIES_NOTE: &str = "Their dependencies may not be installed. Reading and editing code doesn't need them: install them only when you have to run, build or test it, the way the repo says (its .otterflo/setup file or README, or its lockfile, such as pnpm install --frozen-lockfile).";
+
 /// What the agent is told about its checkouts, after its instruction.
 pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], run: RepoRun) -> String {
     use crate::rules::Rule;
@@ -1229,6 +1233,7 @@ pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], run: RepoRun
             }
         ));
     }
+    lines.push(DEPENDENCIES_NOTE.to_string());
     let pushes = match run.push {
         Rule::Ask => format!(" (asking {person} first)"),
         _ => String::new(),
@@ -2099,6 +2104,10 @@ pub(crate) mod tests {
         assert!(text.contains("acme/app is checked out at projects/app, on its own branch otterflo/DEV-12-fix-login (from main)"));
         assert!(text.contains("checked out at the folder itself"));
         assert!(text.contains("git sparse-checkout add"));
+        assert!(
+            text.contains("\nTheir dependencies may not be installed."),
+            "{text}"
+        );
         assert!(text.contains("asking Alex Morgan first"));
         assert!(text.contains("and opens a pull request."));
         assert_eq!(
