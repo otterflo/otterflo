@@ -96,7 +96,7 @@ const e = (id: string, category: string, title: string, summary: string, platfor
   price,
 });
 
-/** The 57 lookups of contracts/lookups.md, "The lookups", in catalog order. */
+/** The 64 lookups of contracts/lookups.md, "The lookups", in catalog order. */
 export const ENTRIES: Entry[] = [
   e("web_search", "search_seo", "Search the web", "Top web results for a query", ["google", "open_web"], 1, call(10_000)),
   e("web_fetch", "search_seo", "Read a web page", "A page as clean text", ["open_web"], 1, call(5_000)),
@@ -124,13 +124,20 @@ export const ENTRIES: Entry[] = [
   e("ad_library", "social", "Look up ads", "The ads a brand is running now", ["meta", "tiktok", "linkedin", "google"], 2, call(3_000)),
   e("social_trends", "social", "Check social trends", "Trending hashtags, sounds and topics", ["tiktok", "x", "instagram", "youtube", "reddit"], 2, call(1_000)),
   e("social_followers", "social", "List followers", "Who follows a profile, or whom it follows", ["instagram", "tiktok", "x"], 2, call(2_000)),
+  e("post_engagers", "social", "See who engaged with a post", "The people who liked, reacted to or reposted a post", ["linkedin", "instagram", "x"], 2, { ...call(10_000, 330), usualMicros: 2_500 }),
+  e("creator_search", "social", "Find creators", "Creators by topic, size, place and audience", ["instagram", "tiktok", "youtube"], 2, { unit: "results", micros: 7_000, fromMicros: 7_000, unitsFrom: "limit", missesCharged: false }),
+  e("brand_mentions", "social", "Find brand mentions", "Who is talking about a brand, across networks", ["x", "reddit", "youtube", "tiktok", "instagram", "linkedin", "threads"], 2, { ...call(20_250, 250), usualMicros: 8_400 }),
 
   e("company_lookup", "lead_gen", "Look up a company", "A company's details, logo and brand colors", ["linkedin", "google_maps", "company_sites"], 1, call(10 * C)),
   e("person_lookup", "lead_gen", "Look up a person", "Role, work history and public profiles", ["linkedin", "x", "company_sites"], 1, { unit: "match", micros: 20 * C, fromMicros: 20 * C, missesCharged: false }),
   e("people_search", "lead_gen", "Find people", "People by role, company and location", ["linkedin"], 1, per10(10 * C)),
   e("email_find", "lead_gen", "Find an email", "A person's work email", ["company_sites"], 2, call(7_000)),
   e("email_verify", "lead_gen", "Verify an email", "Whether an address will deliver", ["company_sites"], 2, call(7_000)),
+  e("phone_find", "lead_gen", "Find a phone number", "A person's direct or mobile number", ["linkedin", "company_sites"], 2, { unit: "match", micros: 84_000, fromMicros: 1_000, usualMicros: 37_400, missesCharged: false }),
   e("company_search", "lead_gen", "Find companies", "Companies matching a description or filters", ["linkedin", "company_sites"], 1, per10(2 * C)),
+  e("local_leads", "lead_gen", "Find local businesses", "Businesses in an area, with phones, emails and socials", ["google_maps", "company_sites"], 2, { ...call(109_000, 3_250), usualMicros: 3_250 }),
+  e("recent_funding", "lead_gen", "Find recently funded companies", "Startups that just raised money", ["news"], 2, { unit: "results", micros: 40_000, fromMicros: 40_000, unitsFrom: "limit", missesCharged: false }),
+  e("hiring_companies", "lead_gen", "Find companies that are hiring", "Companies with open jobs for a role", ["linkedin", "careers"], 2, { unit: "results", micros: 1_000, fromMicros: 1_000, unitsFrom: "limit", missesCharged: false }),
   e("company_employees", "lead_gen", "List a company's people", "Who works at a company", ["linkedin"], 2, per10(8_400)),
   e("company_tech", "lead_gen", "Check a company's tech", "The software a company uses", ["company_sites"], 2, call(8_000)),
 

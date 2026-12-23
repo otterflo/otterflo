@@ -29,7 +29,7 @@ export const ALL_APPS = { id: "all" as const, title: "All apps" };
 export const BUILT_IN_LOOKUPS = { id: "lookups" as const, title: "Built-in Lookups" };
 
 /** How many built-in lookups there are, until the catalog says (contracts/lookups.md, "The lookups"). */
-export const LOOKUP_COUNT = 57;
+export const LOOKUP_COUNT = 64;
 
 /** The lookups' categories by id (contracts/lookups.md, "Categories"): P13's "Pick it in Lookups › Lead gen". */
 export const LOOKUP_CATEGORY_TITLES: Record<string, string> = {

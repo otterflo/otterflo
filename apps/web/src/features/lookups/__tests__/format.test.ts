@@ -69,6 +69,7 @@ describe("Lookup prices", () => {
 
   it("names units", () => {
     expect(unitLabel("results", 10)).toBe("per 10");
+    expect(unitLabel("results")).toBe("per result");
     expect(unitLabel("page")).toBe("per page");
     expect(unitLabel("keyword")).toBe("per keyword");
     expect(unitLabel("call")).toBe("per call");

@@ -64,7 +64,7 @@ export const ENTRIES: CatalogEntry[] = [
 export const CATALOG: PluginCatalog = {
   cloud: { mode: "hosted", ready: true, canLink: false },
   entries: ENTRIES,
-  categories: [{ id: "lookups", title: "Built-in Lookups", count: 57 }],
+  categories: [{ id: "lookups", title: "Built-in Lookups", count: 64 }],
   popular: ["imap", "slack", "hubspot", "notion", "linear", "google-drive"],
 };
 

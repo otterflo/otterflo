@@ -46,8 +46,19 @@ export interface LookupToolsetOptions {
 
 /** Lookups that read a page the caller names: its address is checked here first. */
 const READS_ADDRESS: ReadonlySet<string> = new Set(['site_crawl', 'site_audit', 'page_check']);
-/** Lookups that wait on a browser, an assistant or many searches. */
-const SLOW: ReadonlySet<string> = new Set(['site_audit', 'page_check', 'rank_check', 'ai_answer', 'local_rankings']);
+/** Lookups that wait on a browser, an assistant, many searches or several sources in turn. */
+const SLOW: ReadonlySet<string> = new Set([
+  'site_audit',
+  'page_check',
+  'rank_check',
+  'ai_answer',
+  'local_rankings',
+  'creator_search',
+  'brand_mentions',
+  'phone_find',
+  'local_leads',
+  'hiring_companies',
+]);
 
 /** How long a call may take: longer for a crawl that reads pages, a deep answer and the slow lookups. */
 export function timeoutFor(entry: LookupEntry, input: Record<string, unknown>): number {

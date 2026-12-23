@@ -65,7 +65,7 @@ describe("the Lookups page's categories (P9)", () => {
 
   it('lists every lookup flat, with its workspace switch and availability', () => {
     const list = lookupList(inputs({ switches: [row(null, 'category:social', false)] }));
-    expect(list).toHaveLength(57);
+    expect(list).toHaveLength(64);
     expect(list.find((item) => item.id === 'social_search')).toEqual({ id: 'social_search', category: 'social', title: 'Search social posts', summary: 'Posts by keyword or hashtag', on: false, available: false });
     expect(list.find((item) => item.id === 'company_lookup')).toEqual({ id: 'company_lookup', category: 'lead_gen', title: 'Look up a company', summary: "A company's details, logo and brand colors", on: true, available: true });
   });

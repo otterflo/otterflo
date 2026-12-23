@@ -32,9 +32,9 @@ function trimZeros(text: string): string {
   return plain.includes(".") ? plain.replace(/0+$/, "").replace(/\.$/, "") : plain;
 }
 
-/** What one unit is, after a price that isn't per call: "per 10", "per page", "per match", "per keyword". */
+/** What one unit is, after a price that isn't per call: "per 10", "per result", "per page", "per match", "per keyword". */
 export function unitLabel(unit: LookupUnit, per?: number): string {
-  if (unit === "results") return `per ${per && per > 1 ? per : 1}`;
+  if (unit === "results") return per && per > 1 ? `per ${per}` : "per result";
   if (unit === "page") return "per page";
   if (unit === "match") return "per match";
   if (unit === "keyword") return "per keyword";

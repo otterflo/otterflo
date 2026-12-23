@@ -63,7 +63,7 @@ describe("Otterflo Cloud's lookup service, on the fake cloud", () => {
     expect(read.lookups.get('company_lookup')).toEqual({ available: true, reason: null, price: lookupById('company_lookup')!.price });
     expect(read.lookups.get('flight_search')).toEqual({ available: true, reason: null, price: lookupById('flight_search')!.price });
     expect(read.lookups.get('laws_and_regulations')).toEqual({ available: false, reason: 'not_offered', price: null });
-    expect(FAKE_AVAILABLE).toHaveLength(53);
+    expect(FAKE_AVAILABLE).toHaveLength(60);
     expect(FAKE_AVAILABLE).not.toContain('laws_and_regulations');
     expect(FAKE_AVAILABLE).not.toContain('clinical_trials');
   });

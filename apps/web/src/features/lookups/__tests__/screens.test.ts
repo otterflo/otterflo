@@ -79,7 +79,7 @@ describe("P9 · Lookups", () => {
     expect(html).toContain("Built-in lookups agents can use without anyone connecting an account.");
     expect(count(html, 'data-slot="lookup-category-card"')).toBe(9);
     expect(html).not.toContain("Generative AI");
-    expect(html).toMatch(/All <span[^>]*>57<\/span>/);
+    expect(html).toMatch(/All <span[^>]*>64<\/span>/);
     expect(html).toMatch(/Off <span[^>]*>6<\/span>/);
     expect(html).toContain("of a $50 cap this month");
     expect(html).toContain("Change cap");
@@ -168,14 +168,14 @@ describe("P10 · a category opened", () => {
   it("has its header, platform chips, team folders and lookups", () => {
     const html = p10(SOCIAL_PAGE);
     expect(html).toContain(">Social media<");
-    expect(html).toContain("7 of 8 lookups on · $0.38 this month");
+    expect(html).toContain("10 of 11 lookups on · $0.38 this month");
     expect(html).not.toContain("Whole category");
     for (const name of ["Instagram", "TikTok", "Facebook", "X", "LinkedIn", "YouTube", "Reddit", "Threads"]) expect(html).toContain(`>${name}</li>`);
     expect(html).toContain("On for everyone by default");
     expect(html).toContain(">Engineering<");
     expect(html).toContain("18 · $0.07");
     expect(html).toContain("New team folders start on");
-    expect(count(html, "data-lookup=")).toBe(8);
+    expect(count(html, "data-lookup=")).toBe(11);
     expect(html).toContain(">Per call<");
   });
 
@@ -191,16 +191,16 @@ describe("P10 · a category opened", () => {
     expect(html).not.toContain("Change what answers");
     expect(html).toContain("Hootsuite");
     const switches = html.match(/<[^>]*role="switch"[^>]*>/g) ?? [];
-    expect(switches.length).toBe(13);
+    expect(switches.length).toBe(16);
     expect(switches.every((tag) => tag.includes("data-disabled"))).toBe(true);
   });
 
   it("marks lookups without a supplier Coming soon, switch disabled", () => {
     const leadGen = categoryPageFrom(waveOneState(), "lead_gen")!;
     const html = p10(leadGen);
-    expect(count(html, ">Coming soon<")).toBe(4);
-    expect(count(html, 'data-state="unavailable"')).toBe(4);
-    expect(html).toContain("4 of 8 lookups on");
+    expect(count(html, ">Coming soon<")).toBe(8);
+    expect(count(html, 'data-state="unavailable"')).toBe(8);
+    expect(html).toContain("4 of 12 lookups on");
     expect(html).toContain("2¢");
     expect(html).toContain("4¢ per match");
   });
@@ -235,7 +235,7 @@ describe("Discover's compact card (P12)", () => {
     const html = render(createElement(LookupCategoryCard, { category: social, compact: true }));
     expect(html).toContain("Built-in");
     expect(html).toContain(">Active<");
-    expect(html).toContain("· 7 of 8 on");
+    expect(html).toContain("· 10 of 11 on");
     expect(html).not.toContain("this month");
     const government = OVERVIEW.categories.find((category) => category.id === "government")!;
     expect(render(createElement(LookupCategoryCard, { category: government, compact: true }))).toContain("· Turn on");
