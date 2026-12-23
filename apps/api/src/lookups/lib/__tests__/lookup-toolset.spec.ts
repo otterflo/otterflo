@@ -165,8 +165,10 @@ describe('a lookup call (contracts/lookups.md, "Spend and the cap")', () => {
   });
 
   it('gives a crawl that reads pages, a deep answer and the slow lookups longer', () => {
-    for (const id of ['site_audit', 'page_check', 'rank_check', 'ai_answer', 'local_rankings']) expect(timeoutFor(lookupById(id)!, {}), id).toBe(LOOKUP_LONG_TIMEOUT_MS);
+    for (const id of ['site_audit', 'page_check', 'rank_check', 'ai_answer', 'local_rankings', 'creator_search', 'brand_mentions', 'phone_find', 'local_leads', 'recent_funding', 'hiring_companies'])
+      expect(timeoutFor(lookupById(id)!, {}), id).toBe(LOOKUP_LONG_TIMEOUT_MS);
     expect(timeoutFor(lookupById('web_answer')!, { depth: 'deep' })).toBe(LOOKUP_LONG_TIMEOUT_MS);
+    expect(timeoutFor(lookupById('post_engagers')!, {})).toBe(LOOKUP_TIMEOUT_MS);
     expect(timeoutFor(lookupById('web_answer')!, { depth: 'fast' })).toBe(LOOKUP_TIMEOUT_MS);
     expect(timeoutFor(lookupById('site_crawl')!, { mode: 'map' })).toBe(LOOKUP_TIMEOUT_MS);
   });

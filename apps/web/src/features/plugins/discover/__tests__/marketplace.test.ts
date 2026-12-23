@@ -27,7 +27,7 @@ describe("Discover's categories (P12)", () => {
     const rows = categoryRows(CATALOG);
     expect(rows.slice(0, 3).map((row) => [row.id, row.title, row.count])).toEqual([
       ["all", "All apps", ENTRIES.length],
-      ["lookups", "Built-in Lookups", 57],
+      ["lookups", "Built-in Lookups", 64],
       ["communication", "Communication", 3],
     ]);
     expect(rows.map((row) => row.title)).toContain("Sales/CRM");
@@ -36,7 +36,7 @@ describe("Discover's categories (P12)", () => {
   });
 
   it("counts the lookups from the contract while the catalog doesn't say", () => {
-    expect(categoryRows({ entries: [], categories: undefined })[1]!.count).toBe(57);
+    expect(categoryRows({ entries: [], categories: undefined })[1]!.count).toBe(64);
   });
 });
 

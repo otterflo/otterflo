@@ -86,7 +86,7 @@ The API waits 20 seconds for a search and 45 for a page.
 
 `reason` is `not_offered` ("Coming soon") or `paused` (turned off for now). A lookup the answer leaves out is `not_offered`. The price here wins over the package's list price. A `404` means the service has no lookups but the web tools.
 
-**`POST /lookups/<lookup>`** `{ "input": { "company": "acme.example" }, "maxCostMicros": 20000 }`: `input` is the tool's input as the package's schema checks it (its defaults filled in); `maxCostMicros` is the most the API held for it. The API waits 30 seconds, 120 for `site_crawl` with `mode: "pages"`, `web_answer` with `depth: "deep"`, `site_audit`, `page_check`, `rank_check`, `ai_answer` and `local_rankings`. It answers `200`:
+**`POST /lookups/<lookup>`** `{ "input": { "company": "acme.example" }, "maxCostMicros": 20000 }`: `input` is the tool's input as the package's schema checks it (its defaults filled in); `maxCostMicros` is the most the API held for it. The API waits 30 seconds, 120 for `site_crawl` with `mode: "pages"`, `web_answer` with `depth: "deep"`, `site_audit`, `page_check`, `rank_check`, `ai_answer`, `local_rankings`, `creator_search`, `brand_mentions`, `phone_find`, `local_leads`, `recent_funding` and `hiring_companies`. It answers `200`:
 
 ```json
 { "answer": { "company": { "name": "Acme", "domain": "acme.example" }, "found": true, "nextCursor": null }, "costMicros": 20000, "units": 1, "cached": false }

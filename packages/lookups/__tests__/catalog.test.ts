@@ -21,7 +21,7 @@ const entry = (id: string): LookupEntry => {
   return found;
 };
 
-const COUNTS: Record<string, number> = { search_seo: 17, social: 8, lead_gen: 8, news: 2, ecommerce: 5, travel: 5, finance: 6, jobs: 3, government: 3 };
+const COUNTS: Record<string, number> = { search_seo: 17, social: 11, lead_gen: 12, news: 2, ecommerce: 5, travel: 5, finance: 6, jobs: 3, government: 3 };
 
 /** The lookups the lookup service can answer in its first wave, with their binding list prices (one service credit = 2,000 micros). */
 const WAVE_1: Record<string, unknown> = {
@@ -41,11 +41,11 @@ const WAVE_1: Record<string, unknown> = {
 const UNANSWERED = ['laws_and_regulations', 'clinical_trials'];
 
 describe('the catalog', () => {
-  it('has 9 categories and 57 lookups, counted per category', () => {
+  it('has 9 categories and 64 lookups, counted per category', () => {
     expect(LOOKUPS_VERSION).toBe(1);
     expect(LOOKUP_CATEGORIES.map((c) => c.id)).toEqual(Object.keys(COUNTS));
     expect(LOOKUP_CATEGORIES.map((c) => c.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    expect(LOOKUPS).toHaveLength(57);
+    expect(LOOKUPS).toHaveLength(64);
     for (const [category, count] of Object.entries(COUNTS)) expect(lookupsInCategory(category), category).toHaveLength(count);
   });
 
@@ -284,6 +284,30 @@ describe('prices', () => {
     expect(holdMicros(e, price, { url: 'https://acme.example', maxPages: 500, javascript: true })).toBe(750_000);
     expect(holdMicros(e, price, { action: 'issues', auditId: 'la_x', javascript: true })).toBe(0);
     expect(holdMicros(e, price, { action: 'pages', auditId: 'la_x' })).toBe(0);
+  });
+
+  it('charges what is asked for per creator, per company and per announcement read, and holds the limit', () => {
+    const hold = (id: string, input: Record<string, unknown>) => {
+      const e = entry(id);
+      return holdMicros(e, e.price as NonNullable<LookupEntry['price']>, input);
+    };
+    expect(hold('creator_search', { platform: 'tiktok', query: 'budget travel' })).toBe(70_000);
+    expect(hold('creator_search', { platform: 'tiktok', query: 'budget travel', limit: 3 })).toBe(21_000);
+    expect(hold('hiring_companies', { role: 'nurse', limit: 5 })).toBe(5_000);
+    expect(hold('recent_funding', {})).toBe(42_750);
+    // One phone number, found or free.
+    expect(hold('phone_find', { email: 'alex@acme.example' })).toBe(84_000);
+  });
+
+  it('holds more for a profile when its contact is asked for too', () => {
+    const e = entry('social_profile');
+    const price = e.price as NonNullable<LookupEntry['price']>;
+    for (const platform of ['instagram', 'tiktok', 'facebook']) {
+      const plain = holdMicros(e, price, { platform, handle: 'acme' });
+      expect(holdMicros(e, price, { platform, handle: 'acme', contact: true }), platform).toBeGreaterThan(plain);
+      expect(holdMicros(e, price, { platform, handle: 'acme', contact: false }), platform).toBe(plain);
+    }
+    expect(holdMicros(e, price, { platform: 'x', handle: 'acme', contact: true })).toBe(1_200);
   });
 
   it('counts units from an applied price', () => {

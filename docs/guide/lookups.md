@@ -31,6 +31,24 @@ With these, an agent can do a site's search work with no other tool: research ke
 
 To follow rankings over time, ask an agent to check them on a schedule and keep a table in your team folder. Estimates of traffic and difficulty are just that: your own numbers are in your Search Console.
 
+## Social media and lead gen
+
+With these, an agent can build a list of people or companies worth contacting, find creators to work with, and tell you when someone names your brand.
+
+| Ask an agent to | It uses |
+|---|---|
+| Find dentists in Austin, with their emails | **Find local businesses**: up to 20 at a time, with the phone, emails and social pages on their websites |
+| Find companies that just raised money, or are hiring salespeople | **Find recently funded companies**, **Find companies that are hiring** |
+| Find someone's phone number | **Find a phone number**, from their LinkedIn profile, or their name or email at work. It costs nothing when there's none to find |
+| See who liked our post | **See who engaged with a post**: reactions on LinkedIn, likes on Instagram, reposts on X |
+| Find creators who post about sourdough | **Find creators** on Instagram, TikTok or YouTube, by topic, size, place and audience |
+| Get a creator's business email | **Look up a profile**, which can also read the contact details an account publishes |
+| Tell me who is talking about us | **Find brand mentions** across X, Reddit, YouTube, TikTok, Instagram, LinkedIn and Threads |
+
+An agent drafts messages; you send them. Before you call, text or email people on a list, check the rules where they are: do-not-call lists, consent, and a way to opt out. Funding news and headcounts are read from public sources and can be wrong, so check what matters.
+
+Three ready-made skills use these: **Build a lead list**, **Find creators to work with** and **Watch brand mentions**. Find them in **Plugins › Skills**.
+
 ## Turning lookups on and off
 
 Owners and admins can turn a whole category off from its card, or open the category to turn single lookups off. Members see the same pages without the switches. Turning a category off takes effect at once, with **Undo** in the message that confirms it.

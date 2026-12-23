@@ -74,7 +74,7 @@ describe('the built-in lookups (e2e)', () => {
     const page = (await admin.agent.get(base()).expect(200)).body as Json;
     expect(page.backend).toMatchObject({ kind: 'none', ready: false, reason: 'not_linked', canLink: true });
     expect(page.categories.every((category: Json) => category.status === 'coming_soon')).toBe(true);
-    expect(page.lookups).toHaveLength(57);
+    expect(page.lookups).toHaveLength(64);
   });
 
   it('lists the lookups it answers once the server is linked with models on', async () => {
@@ -198,6 +198,7 @@ describe('the built-in lookups (e2e)', () => {
     expect(page.categories.map((category: Json) => category.id)).toEqual(['search_seo', 'social', 'lead_gen', 'news', 'ecommerce', 'travel', 'finance', 'jobs', 'government']);
     expect(page.categories[0]).toMatchObject({ title: 'Search & SEO', icon: 'SearchAreaIcon', lookups: 17, available: 17, fromMicros: 150, status: 'active' });
     expect(page.categories.find((category: Json) => category.id === 'travel')).toMatchObject({ lookups: 5, available: 5, status: 'active' });
+    expect(page.categories.find((category: Json) => category.id === 'social')).toMatchObject({ lookups: 11, available: 11, fromMicros: 120, status: 'active' });
     // No supplier answers laws_and_regulations or clinical_trials yet: the fake cloud has no price for them.
     expect(page.categories.find((category: Json) => category.id === 'government')).toMatchObject({ lookups: 3, available: 1, status: 'active' });
     expect(page.lookups.find((one: Json) => one.id === 'laws_and_regulations')).toMatchObject({ available: false });
@@ -210,7 +211,7 @@ describe('the built-in lookups (e2e)', () => {
     expect(off).toEqual({ teamId: team.id, name: 'Marketing', on: false, monthCalls: 0, monthCents: 0 });
     const category = (await admin.agent.get(`${base()}/categories/lead_gen`).expect(200)).body as Json;
     expect(category.canManage).toBe(true);
-    expect(category.category).toMatchObject({ id: 'lead_gen', lookups: 8, status: 'active' });
+    expect(category.category).toMatchObject({ id: 'lead_gen', lookups: 12, status: 'active' });
     expect(category.teams.find((row: Json) => row.teamId === team.id)).toMatchObject({ on: false });
     expect(category.lookups.find((row: Json) => row.id === 'email_find')).toMatchObject({ available: true, reason: null, price: { unit: 'call', micros: 39600, fromMicros: 22000 } });
     expect(category.lookups.find((row: Json) => row.id === 'company_lookup')).toMatchObject({ available: true, price: { unit: 'call', micros: 20000 }, monthCalls: expect.any(Number) });

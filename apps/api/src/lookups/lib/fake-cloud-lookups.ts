@@ -164,6 +164,98 @@ function fixture(entry: LookupEntry, input: Record<string, unknown>, cursor: str
       const points = Array.from({ length: size * size }, (_, index) => ({ lat: 30.26 + Math.floor(index / size) * 0.01, lng: -97.74 + (index % size) * 0.01, position: (index % 5) + 1 }));
       return { points, averagePosition: 2.8, inTopThree: 60, top: [{ name: 'Acme', placeId: 'fake-place-acme', averagePosition: 2.8 }] };
     }
+    case 'social_profile':
+      return {
+        profile: { name: 'Acme', handle: 'acme', url: 'https://social.acme.example/acme', bio: 'Desks and lamps for small teams.', followers: 24_800, following: 120, posts: 412, verified: true, links: ['https://acme.example/'], email: 'hello@acme.example', avatarUrl: null },
+        ...(input.contact === true ? { contact: { emails: ['hello@acme.example'], phones: ['+1 512-555-0100'] } } : {}),
+      };
+    case 'post_engagers':
+      return {
+        people: many((index) => ({
+          name: ['Alex Morgan', 'Sam Taylor', 'Dana Brooks'][index],
+          handle: ['alex-morgan', 'sam-taylor', 'dana-brooks'][index],
+          url: `https://www.linkedin.example/in/${['alex-morgan', 'sam-taylor', 'dana-brooks'][index]}`,
+          headline: ['Head of marketing at Acme', 'Sales lead at Acme', 'Designer at Acme Studio'][index],
+          reaction: ['like', 'celebrate', 'insightful'][index],
+          followers: null,
+          verified: null,
+        })),
+        engagement: 'reactions',
+        total: 3,
+      };
+    case 'creator_search':
+      return {
+        creators: many((index) => ({
+          name: ['Dana Brooks', 'Jordan Reed', 'Sam Taylor'][index],
+          handle: ['dana.makes', 'jordan.reed', 'sam.at.home'][index],
+          url: `https://social.acme.example/${['dana.makes', 'jordan.reed', 'sam.at.home'][index]}`,
+          bio: 'Home offices on a budget.',
+          followers: 48_000 - index * 12_000,
+          engagementRate: 3.4 - index * 0.5,
+          avgLikes: 1_600 - index * 400,
+          avgViews: 21_000 - index * 5_000,
+          location: 'Austin, United States',
+          language: 'en',
+          verified: false,
+        })),
+        total: 3,
+      };
+    case 'brand_mentions': {
+      const name = String(input.query ?? 'Acme');
+      const networks = Array.isArray(input.networks) ? (input.networks as string[]) : ['x', 'reddit', 'youtube', 'tiktok', 'instagram', 'linkedin', 'threads'];
+      const mentions = many((index) => ({
+        network: networks[index % networks.length],
+        kind: 'post',
+        url: `https://social.acme.example/post/${index + 1}`,
+        author: ['dana', 'jordan', 'sam'][index],
+        authorUrl: `https://social.acme.example/${['dana', 'jordan', 'sam'][index]}`,
+        text: [`My ${name} desk arrived and I love it.`, `Is ${name} worth the price?`, `${name} support sorted it in a day.`][index],
+        postedAt: `2026-12-0${3 - index}T09:00:00.000Z`,
+        likes: 12 - index,
+        comments: 3,
+        views: null,
+      }));
+      return { mentions, networks: networks.map((network) => ({ network, found: mentions.filter((mention) => mention.network === network).length })) };
+    }
+    case 'phone_find':
+      return { phone: '+15125550100', kind: 'mobile', country: 'US' };
+    case 'local_leads':
+      return {
+        businesses: many((index) => ({
+          name: ['Acme Dental', 'Acme Smiles', 'Acme Family Dentistry'][index],
+          category: 'Dentist',
+          address: `${100 + index} Congress Ave, Austin, TX`,
+          phone: `+1 512-555-010${index}`,
+          phones: [`+1 512-555-010${index}`],
+          emails: index === 2 ? [] : [`hello@${['dental', 'smiles'][index]}.acme.example`],
+          website: input.website === 'without' ? null : `https://${['dental', 'smiles', 'family'][index]}.acme.example/`,
+          socials: {},
+          rating: 4.8 - index * 0.2,
+          reviews: 212 - index * 50,
+          placeId: `fake-place-${index + 1}`,
+          mapsUrl: `https://maps.acme.example/${index + 1}`,
+        })),
+      };
+    case 'recent_funding':
+      return {
+        rounds: many((index) => ({ company: ['Acme Robotics', 'Acme Labs', 'Acme Studio'][index], amount: 12_000_000 - index * 4_000_000, currency: 'USD', round: ['Series A', 'Seed', 'Seed'][index], announcedAt: `2026-12-0${3 - index}`, region: 'US' })),
+        read: Math.min(limit, 3),
+      };
+    case 'hiring_companies':
+      return {
+        companies: many((index) => ({
+          name: ['Acme', 'Acme Labs', 'Acme Studio'][index],
+          domain: ['acme.example', 'labs.acme.example', 'studio.acme.example'][index],
+          description: 'A made-up company from the fake lookup service.',
+          industry: 'Software',
+          employees: 120 - index * 40,
+          size: index === 0 ? '51-200' : '11-50',
+          founded: 2016,
+          location: 'Austin, US',
+          linkedinUrl: `https://www.linkedin.example/company/${['acme', 'acme-labs', 'acme-studio'][index]}`,
+          openings: 3 - index,
+        })),
+      };
     case 'web_answer':
       return { answer: 'Acme was founded in 2016 in Austin, Texas.', ...(input.shape ? { data: { founded: 2016 } } : {}), sources: [{ title: 'About Acme', url: 'https://acme.example/about' }] };
     default:
