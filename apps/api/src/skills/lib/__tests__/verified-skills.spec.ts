@@ -7,10 +7,10 @@ import { BUNDLED_SKILLS } from '../verified-skills.js';
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 describe('the bundled verified skills', () => {
-  it('has 12 to 20 skills with unique ids', () => {
+  it('has 12 to 30 skills with unique ids', () => {
     const ids = BUNDLED_SKILLS.skills.map((skill) => skill.id);
     expect(ids.length).toBeGreaterThanOrEqual(12);
-    expect(ids.length).toBeLessThanOrEqual(20);
+    expect(ids.length).toBeLessThanOrEqual(30);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
