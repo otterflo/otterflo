@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/otterflo/otterflo/compare/v0.31.0...v0.32.0) (2026-12-23)
+
+
+### Features
+
+* **lookups:** seven social media and lead gen lookups, and three skills ([#197](https://github.com/otterflo/otterflo/issues/197)) ([1fc7dc1](https://github.com/otterflo/otterflo/commit/1fc7dc10ba0285e071106e4d7043e06ef26c5c9a))
+
 ## [0.31.0](https://github.com/otterflo/otterflo/compare/v0.30.3...v0.31.0) (2026-12-23)
 
 
