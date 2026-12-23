@@ -67,7 +67,7 @@ describe('Discover (e2e)', () => {
     expect(byProvider.get('github')).toMatchObject({ category: 'developer_tools' });
     expect(byProvider.get('postgres')).toMatchObject({ category: 'data_analytics', toolCount: 3 });
     expect(byProvider.get('sample-app')).toMatchObject({ category: 'other' });
-    expect(answer.categories[0]).toEqual({ id: 'lookups', title: 'Built-in Lookups', count: 50 });
+    expect(answer.categories[0]).toEqual({ id: 'lookups', title: 'Built-in Lookups', count: 57 });
     expect(answer.categories).toEqual(expect.arrayContaining([{ id: 'files_documents', title: 'Files/Documents', count: 1 }, { id: 'hr_recruiting', title: 'HR/Recruiting', count: 0 }]));
     expect(answer.popular).toEqual([]);
   });
