@@ -1581,11 +1581,13 @@ impl Session {
     /// card: the card's title and its words (the API's `sharedWriteOf`), or None.
     fn shows_others(&self, tool: &ToolRef, call: &Value, servers: &[String]) -> Option<(String, String)> {
         let path = if rules::changes_files(tool) {
-            if self.edit_place(call) == EditPlace::Elsewhere {
+            let place = self.edit_place(call);
+            if place == EditPlace::Elsewhere {
                 return None;
             }
             let paths = repo_work::edited_paths(call);
-            let shown = paths.iter().filter_map(|path| self.workspace_path_of(path)).find(|path| !connectors::own_path(path))?;
+            // A worktree's changes go to the conversation's branch on GitHub, wherever its repo is in the workspace.
+            let shown = paths.iter().filter_map(|path| self.workspace_path_of(path)).find(|path| place == EditPlace::Worktree || !connectors::own_path(path))?;
             Some(shown)
         } else if tool.server == rules::OTTERFLO_SERVER && connectors::shows_others(&tool.name, call) {
             rules::first_path(call).filter(|path| path.starts_with('/'))
@@ -3534,6 +3536,25 @@ pub mod tests {
         assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
         fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
         tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+    }
+
+    /// A repo in the person's own folder still goes to GitHub: an edit in its worktree shows others
+    /// what was read, and one in the folder itself doesn't.
+    #[tokio::test]
+    async fn an_edit_in_a_private_repos_worktree_shows_others_what_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        // Without Windows' `\\?\` form, which git can't clone into.
+        let dir = crate::platform::canonical(dir.path()).unwrap();
+        let Some((mut repos, _git, _own)) = repos_for_a_task(&dir).await else { return };
+        Arc::get_mut(&mut repos).unwrap().worktrees[0].repo.path = "/Private/app".into();
+        let worktree = repos.worktrees[0].path.clone();
+        let (h, _fake, _read, _write) = harness(json!({}), 30.0);
+        h.session.set_repos(repos);
+        let root = std::fs::canonicalize(h.root.path()).unwrap();
+        let tool = ToolRef { rule_key: "edit".into(), name: "Edit".into(), server: "sandbox".into() };
+        let shows = |path: PathBuf| h.session.shows_others(&tool, &json!({ "kind": "edit", "locations": [{ "path": path }] }), &["gmail".to_string()]);
+        assert_eq!(shows(worktree.join("login.ts")).unwrap().0, "Save /Private/app/login.ts");
+        assert!(shows(root.join("Private/notes.md")).is_none());
     }
 
     /// Where others read, the first read of a connector asks, and Always allow covers that

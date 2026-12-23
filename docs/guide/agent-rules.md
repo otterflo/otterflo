@@ -99,9 +99,9 @@ A run on your own computer ("Run my tasks on this computer", see [The desktop ap
 - Your own connectors, the MCP servers you added to your Claude Code, Codex or Antigravity:
   - **In a chat only you can read**, tools that only read run on their own: looking up, searching, listing.
   - **In a chat or task others can read**, the first read asks. **Always allow** on that card covers everything that only reads in that connector, in that chat or task, until you quit the Otterflo app.
-  - Everything else asks first: sending, changing, deleting, spending, and any tool whose name doesn't say what it does. Otterflo goes by the tool's name, such as `search_threads` or `send_message`.
-  - Before the run saves or posts what it read on its own where others can read it, it asks once. Your Private and a chat only you read don't ask.
-  - A rule you set in Agent rules wins, and with **Ask** picked for a message every connector tool asks.
+  - Everything else asks first: sending, changing, deleting, buying, starting a job such as a site crawl, and any tool whose name doesn't say what it does. Otterflo goes by the tool's name, such as `search_threads` or `send_message`.
+  - Some services charge their own credits for a lookup. Otterflo can't see that, so such a lookup still counts as reading. To be asked each time, pick **Ask** for the message: then every connector tool asks.
+  - Before the run saves or posts what it read on its own where others can read it, it asks once. Your Private and a chat only you read don't ask, except for changes to a repo kept in Private, which go to GitHub.
 
 Your own Claude Code settings can't let a run skip these: Otterflo's rules decide for its runs, whatever allow rules or hooks your settings have.
 

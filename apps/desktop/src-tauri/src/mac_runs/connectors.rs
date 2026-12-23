@@ -22,8 +22,9 @@ use serde_json::Value;
 pub const SAVE_SHARED: &str = "save_shared";
 
 /// What a reading tool's name starts with, after its server's own name (`slack_search_users`).
-const READS: [&str; 21] = [
-    "browse", "compare", "count", "crawl", "describe", "estimate", "explore", "fetch", "find", "get", "inspect", "list", "lookup", "read", "research",
+/// Not `crawl`: it starts a job over a whole site, which its service may charge for.
+const READS: [&str; 20] = [
+    "browse", "compare", "count", "describe", "estimate", "explore", "fetch", "find", "get", "inspect", "list", "lookup", "read", "research",
     "retrieve", "scrape", "search", "summarize", "view", "whoami",
 ];
 
@@ -194,6 +195,7 @@ mod tests {
             ("gmail", "trash_thread"),
             ("gmail", "mark_as_read"),
             ("claude_ai_OpenSEO", "run_site_audit"),
+            ("claude_ai_OpenSEO", "crawl_website"),
             ("claude_ai_OpenSEO", "save_keywords"),
             ("labels", "get_or_create_label"),
             ("editor", "find_and_replace"),
