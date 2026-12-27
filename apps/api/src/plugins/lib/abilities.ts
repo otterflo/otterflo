@@ -41,6 +41,29 @@ export const abilityTakes = (ability: AbilityId): PluginRule[] => (ability === '
  */
 export const settleRule = (rule: PluginRule, strict: boolean): SettledRule => (rule === 'needs_approval' ? (strict ? 'ask' : 'allowed') : rule);
 
+/** An account's own rules, by ability and by API id. */
+export interface AccountRules {
+  rules: Record<string, string>;
+  api_rules: Record<string, string>;
+}
+
+/** An account's rule for an ability: its own, else the default (the strict modes' with `strict`, defaultAbilityRule). */
+export function accountRule(account: Pick<AccountRules, 'rules'>, ability: AbilityId, strict = false): PluginRule {
+  const set = account.rules?.[ability];
+  if (isPluginRule(set) && abilityTakes(ability).includes(set)) return set;
+  return defaultAbilityRule(ability, strict);
+}
+
+/**
+ * A tool's rule on an account: its own, if someone set one its ability takes, else its ability's.
+ * Needs approval is still to be settled by the caller's mode.
+ */
+export function accountApiRule(account: AccountRules, api: string, ability: AbilityId, strict = false): PluginRule {
+  const set = account.api_rules?.[api];
+  if (isPluginRule(set) && abilityTakes(ability).includes(set)) return set;
+  return accountRule(account, ability, strict);
+}
+
 const STRICT: Record<PluginRule, number> = { allowed: 0, needs_approval: 1, ask: 2, off: 3 };
 /** The stricter of two rules. */
 export const stricter = <T extends PluginRule>(a: T, b: T): T => (STRICT[a] >= STRICT[b] ? a : b);

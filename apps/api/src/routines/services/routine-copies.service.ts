@@ -76,6 +76,8 @@ export class RoutineCopiesService {
         folder: { teamId: input.folder.teamId, projectId: input.folder.projectId ?? null },
         agent: { id: source.agent.id, model: { provider: source.agent.model.provider, id: source.agent.model.id }, effort: source.agent.effort ?? null, where: source.agent.where ?? null },
         mode: source.mode,
+        // Copies may differ in this: the combined one plans first if any of them did.
+        planFirst: rows.some((row) => row.planFirst),
         budget: { maxCostCents: source.budget.maxCostCents, maxMinutes: source.budget.maxMinutes },
         instruction: asLaneTemplate(source.instruction.trim(), first.folderName),
         action,
@@ -102,6 +104,8 @@ export class RoutineCopiesService {
       await lockRoutine(tx, copy.id);
       const fresh = await tx.findOneBy(Routine, { id: copy.id });
       if (!fresh || fresh.ownerId !== actor.userId) throw conflict(`${copy.name} changed hands meanwhile, so it wasn't combined. Try again.`);
+      // `into` was made from what the copy was when it was read.
+      if (!fresh.combinedIntoId && fresh.updatedAt.getTime() !== copy.updatedAt.getTime()) throw conflict(`${copy.name} changed meanwhile, so it wasn't combined. Try again.`);
       if (fresh.combinedIntoId) throw conflict(`${copy.name} was combined into another routine meanwhile.`);
     }
     await tx.update(
@@ -130,5 +134,6 @@ function candidateOf(row: Routine, teams: Map<string, TeamFolder>): CopyCandidat
     maxRunsPerDay: row.maxRunsPerDay,
     lanes: row.lanes,
     combinedIntoId: row.combinedIntoId,
+    updatedAt: row.updatedAt,
   };
 }

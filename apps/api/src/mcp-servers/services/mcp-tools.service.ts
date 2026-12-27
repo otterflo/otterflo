@@ -93,12 +93,17 @@ export function parseToolRules(raw: unknown, field: string, allowNull: boolean):
 export class McpToolsService {
   constructor(@InjectDataSource() private readonly db: DataSource) {}
 
-  async rows(serverId: string, manager: EntityManager = this.db.manager): Promise<ToolRow[]> {
+  async rows(serverId: string, manager: EntityManager = this.db.manager, hold = false): Promise<ToolRow[]> {
     return manager.query(
       `SELECT t.*, u."name" AS "reviewed_by_name" FROM "mcp_server_tools" t LEFT JOIN "users" u ON u."id" = t."reviewed_by"
-        WHERE t."server_id" = $1 ORDER BY (t."state" = 'active') DESC, lower(t."name")`,
+        WHERE t."server_id" = $1 ORDER BY (t."state" = 'active') DESC, lower(t."name")${hold ? ' FOR UPDATE OF t' : ''}`,
       [serverId],
     );
+  }
+
+  /** Whoever changes a plugin's tools holds its row first: two changes at once then take turns, and neither waits for a tool the other has. */
+  private async hold(manager: EntityManager, serverId: string): Promise<void> {
+    await manager.query(`SELECT 1 FROM "mcp_servers" WHERE "id" = $1 FOR NO KEY UPDATE`, [serverId]);
   }
 
   async views(serverId: string): Promise<ToolView[]> {
@@ -146,6 +151,7 @@ export class McpToolsService {
     manager: EntityManager,
     input: { serverId: string; connectionId: string | null; tools: readonly ListedTool[]; trusted: boolean; rules?: ReadonlyMap<string, PluginRule | null>; reviewer?: string | null },
   ): Promise<{ added: string[]; changed: string[]; suspicious: string[] }> {
+    await this.hold(manager, input.serverId);
     const kept = new Map((await this.rows(input.serverId, manager)).map((row) => [row.name, { hash: row.hash, state: row.state }]));
     const plan = planListing(kept, input.tools, input.trusted);
     const added: string[] = [];
@@ -227,6 +233,7 @@ export class McpToolsService {
     const known = new Set((await this.rows(serverId)).map((row) => row.name));
     for (const name of rules.keys()) if (!known.has(name)) throw invalid(`This plugin has no tool ${name}.`, { field: 'tools' });
     await this.db.transaction(async (manager) => {
+      await this.hold(manager, serverId);
       for (const [name, rule] of rules) {
         await manager.query(
           `UPDATE "mcp_server_tools" SET "state" = 'active', "rule" = $3, "reviewed_by" = $4, "reviewed_at" = now() WHERE "server_id" = $1 AND "name" = $2`,

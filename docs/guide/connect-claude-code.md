@@ -72,4 +72,4 @@ For an agent that can't sign in through a browser, such as one on a server, make
 claude mcp add --transport http otterflo https://api.otterflo.com/mcp/w/<workspace id> --header "Authorization: Bearer ofk_…"
 ```
 
-A key's calls act as you and follow your rules in Auto. Keep the key out of shared files, and revoke it under **Keys** when you no longer need it.
+A key's calls act as you and follow your rules in Auto. A key can't give agents more than they have: it can make a rule stricter, but to loosen one, share an account with more people or add a secret, sign in to Otterflo. Keep the key out of shared files, and revoke it under **Keys** when you no longer need it.

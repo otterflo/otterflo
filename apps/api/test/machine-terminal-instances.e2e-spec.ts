@@ -221,8 +221,10 @@ describe('sign-in terminals across API instances (e2e)', () => {
     // The runner reports to whichever instance it reaches: green passes it on, and blue ends the
     // terminal now rather than after waiting for the account probe (20 seconds).
     const reported = Date.now();
+    // Well past the days before a sign-in's end when the person may already sign in again.
+    const signInEnds = new Date(reported + 90 * 24 * 60 * 60_000).toISOString();
     expect(
-      (await report(green, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: '2026-12-28T12:00:00Z' } })).status,
+      (await report(green, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: signInEnds } })).status,
     ).toBe(204);
     await eventually(async () => (stream.done() ? true : undefined), 5_000);
     expect(Date.now() - reported).toBeLessThan(5_000);

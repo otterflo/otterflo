@@ -1,5 +1,6 @@
 // A workspace's settings for runs that start runs (contracts/agent-swarms.md, "Limits"): the agent
 // settings' `helpers` field, owners and admins. Framework-free.
+import { higher, switchedOn } from '../../auth/lib/looser.js';
 import type { SwarmLimits } from './swarm-types.js';
 
 export const HELPER_PLANS = ['allowed', 'off'] as const;
@@ -77,6 +78,13 @@ export function resolveHelpersSettings(stored: StoredHelpersSettings | null | un
     },
     plans: value.plans === 'off' || value.plans === 'allowed' ? value.plans : DEFAULT_HELPERS_SETTINGS.plans,
   };
+}
+
+/** Whether new settings let runs start more helpers, on more tries, deeper, or on a person's own plan. */
+export function looserHelpers(before: HelpersSettings, after: HelpersSettings): boolean {
+  const limits = (settings: HelpersSettings) => [settings.maxPerLead, settings.maxAtOnce, settings.maxDepth, settings.retries, settings.routines.maxPerLead, settings.routines.maxAtOnce];
+  const had = limits(before);
+  return switchedOn(before.enabled, after.enabled) || switchedOn(before.plans === 'allowed', after.plans === 'allowed') || limits(after).some((limit, at) => higher(had[at]!, limit));
 }
 
 /** A PATCH's problem, in plain words, or null when it is fine. Values above a column's most answer `400`. */

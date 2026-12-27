@@ -112,11 +112,7 @@ export class AccountsController {
   })
   @ApiOkResponse({ schema: { type: 'object' } })
   async update(@CurrentActor() actor: Actor, @Param('accountId') accountId: string, @Body() body: UpdateAccountDto) {
-    if (body.owner !== undefined) {
-      const moved = await this.sharing.change(actor, accountId, { owner: body.owner, usedBy: body.usedBy });
-      if (body.name === undefined && body.rules === undefined && body.apiRules === undefined) return moved;
-      return this.accounts.update(actor, accountId, { name: body.name, rules: body.rules, apiRules: body.apiRules });
-    }
+    if (body.owner !== undefined) return this.sharing.change(actor, accountId, body);
     if (body.password !== undefined || body.mail !== undefined) await this.flows.updateMailbox(actor, accountId, body);
     if (body.name !== undefined || body.rules !== undefined || body.apiRules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
     return this.accounts.get(actor, accountId);

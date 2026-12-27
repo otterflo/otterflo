@@ -108,14 +108,18 @@ export class MemorySettingsService {
   /** Applies a PATCH; the caller has checked who may change what. */
   async apply(workspaceId: string, userId: string, patch: MemorySettingsPatch): Promise<void> {
     if (patch.enabled !== undefined || patch.learn !== undefined || patch.workspaceMode !== undefined) {
-      const current = await this.workspace(workspaceId);
-      await this.db.query(
-        `INSERT INTO "memory_settings" ("workspace_id", "enabled", "learn", "mode", "updated_at") VALUES ($1, $2, $3, $4, now())
-         ON CONFLICT ("workspace_id") DO UPDATE SET "enabled" = EXCLUDED."enabled", "learn" = EXCLUDED."learn", "mode" = EXCLUDED."mode", "updated_at" = now()`,
-        [workspaceId, patch.enabled ?? current.enabled, patch.learn ?? current.learn, patch.workspaceMode ?? current.mode],
-      );
+      // Only what was sent changes, on the settings as they are at that moment: a value read before could undo somebody else's save.
+      const turned = await this.db.transaction(async (tx) => {
+        await tx.query(`INSERT INTO "memory_settings" ("workspace_id") VALUES ($1) ON CONFLICT DO NOTHING`, [workspaceId]);
+        const [held]: Array<{ enabled: boolean }> = await tx.query(`SELECT "enabled" FROM "memory_settings" WHERE "workspace_id" = $1 FOR UPDATE`, [workspaceId]);
+        await tx.query(
+          `UPDATE "memory_settings" SET "enabled" = COALESCE($2, "enabled"), "learn" = COALESCE($3, "learn"), "mode" = COALESCE($4, "mode"), "updated_at" = now() WHERE "workspace_id" = $1`,
+          [workspaceId, patch.enabled ?? null, patch.learn ?? null, patch.workspaceMode ?? null],
+        );
+        return (patch.enabled ?? held!.enabled) !== held!.enabled;
+      });
       // Memory on or off changes what every AGENTS.md carries.
-      if (patch.enabled !== undefined && patch.enabled !== current.enabled) await this.agentFiles.touch(workspaceId, 'everyone', 'memory').catch(() => undefined);
+      if (turned) await this.agentFiles.touch(workspaceId, 'everyone', 'memory').catch(() => undefined);
     }
     for (const team of patch.teams ?? []) {
       await this.db.query(

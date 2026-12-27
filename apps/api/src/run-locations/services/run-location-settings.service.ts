@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { requireSignedIn, switchedOn } from '../../auth/lib/looser.js';
 import { invalid } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { PatchRunLocationSettingsDto } from '../dto/run-locations.dto.js';
@@ -26,10 +27,10 @@ export class RunLocationSettingsService {
     private readonly access: WorkspaceAccessService,
   ) {}
 
-  /** The workspace's settings, with the defaults filled in. No access check: for the API's own use. */
-  async of(workspaceId: string): Promise<RunLocationSettings> {
-    const rows: SettingsRow[] = await this.dataSource.query(
-      `SELECT "allow", "keys_fallback", "otterflo_starts", "default_order" FROM "workspace_run_locations" WHERE "workspace_id" = $1`,
+  /** The workspace's settings, with the defaults filled in; with `hold`, nobody else changes them until `tx` ends. No access check: for the API's own use. */
+  async of(workspaceId: string, tx: EntityManager = this.dataSource.manager, hold = false): Promise<RunLocationSettings> {
+    const rows: SettingsRow[] = await tx.query(
+      `SELECT "allow", "keys_fallback", "otterflo_starts", "default_order" FROM "workspace_run_locations" WHERE "workspace_id" = $1${hold ? ' FOR UPDATE' : ''}`,
       [workspaceId],
     );
     const row = rows[0];
@@ -41,33 +42,38 @@ export class RunLocationSettingsService {
     return this.of(workspaceId);
   }
 
+  /**
+   * Changes what `body` names and leaves the rest. An API key closes a kind of place, never opens
+   * one. The runs Otterflo starts are everyone's, so a key sends them only to a team server that is
+   * open to members.
+   */
   async patch(actor: Actor, workspaceId: string, body: PatchRunLocationSettingsDto): Promise<RunLocationSettings> {
     await this.access.requireAdmin(actor, workspaceId, 'change where runs may go');
-    const current = await this.of(workspaceId);
-    const next: RunLocationSettings = {
-      allow: { ...current.allow, ...pickBooleans(body.allow) },
-      keysFallback: body.keysFallback ?? current.keysFallback,
-      otterfloStarts: body.otterfloStarts === undefined ? current.otterfloStarts : await this.checkStarts(workspaceId, body.otterfloStarts),
-      defaultOrder: body.defaultOrder === undefined ? current.defaultOrder : await this.checkDefaultOrder(workspaceId, body.defaultOrder),
-    };
-    await this.dataSource.query(
-      `INSERT INTO "workspace_run_locations" ("workspace_id", "allow", "keys_fallback", "otterflo_starts", "default_order", "updated_by", "updated_at")
-       VALUES ($1, $2, $3, $4, $5, $6, now())
-       ON CONFLICT ("workspace_id") DO UPDATE SET "allow" = EXCLUDED."allow", "keys_fallback" = EXCLUDED."keys_fallback",
-         "otterflo_starts" = EXCLUDED."otterflo_starts", "default_order" = EXCLUDED."default_order", "updated_by" = EXCLUDED."updated_by", "updated_at" = now()`,
-      [workspaceId, JSON.stringify(next.allow), next.keysFallback, JSON.stringify(next.otterfloStarts), JSON.stringify(next.defaultOrder), actor.userId],
-    );
-    return next;
+    const { otterfloStarts, closed } = body.otterfloStarts ? await this.checkStarts(workspaceId, body.otterfloStarts) : { otterfloStarts: null, closed: false };
+    const defaultOrder = body.defaultOrder ? await this.checkDefaultOrder(workspaceId, body.defaultOrder) : null;
+    return this.dataSource.transaction(async (tx) => {
+      await tx.query(`INSERT INTO "workspace_run_locations" ("workspace_id") VALUES ($1) ON CONFLICT DO NOTHING`, [workspaceId]);
+      const current = await this.of(workspaceId, tx, true);
+      const allow = { ...current.allow, ...pickBooleans(body.allow) };
+      const toClosed = closed && otterfloStarts?.where !== current.otterfloStarts.where;
+      if (toClosed || PLACES.some((place) => switchedOn(current.allow[place], allow[place]))) requireSignedIn(actor);
+      await tx.query(
+        `UPDATE "workspace_run_locations" SET "allow" = $2, "keys_fallback" = COALESCE($3, "keys_fallback"), "otterflo_starts" = COALESCE($4, "otterflo_starts"),
+           "default_order" = COALESCE($5, "default_order"), "updated_by" = $6, "updated_at" = now()
+         WHERE "workspace_id" = $1`,
+        [workspaceId, JSON.stringify(allow), body.keysFallback ?? null, otterfloStarts && JSON.stringify(otterfloStarts), defaultOrder && JSON.stringify(defaultOrder), actor.userId],
+      );
+      return this.of(workspaceId, tx);
+    });
   }
 
-  /** `cloud`, or a team server of the workspace; `then` only for a team server. */
-  private async checkStarts(workspaceId: string, starts: { where: string; then?: 'cloud' | null }): Promise<OtterfloStarts> {
+  /** `cloud`, or a team server of the workspace; `then` only for a team server. `closed`: members can't send runs to it themselves. */
+  private async checkStarts(workspaceId: string, starts: { where: string; then?: 'cloud' | null }): Promise<{ otterfloStarts: OtterfloStarts; closed: boolean }> {
     const parsed = parseWhere(starts.where);
-    if (parsed?.kind === 'cloud') return { where: 'cloud', then: null };
-    if (parsed?.kind !== 'runner' || !parsed.id || !(await this.teamServer(workspaceId, parsed.id))) {
-      throw invalid("Runs Otterflo starts go to Otterflo cloud or one of the workspace's team servers (runner:<id>).");
-    }
-    return { where: whereOfPlace(parsed), then: starts.then === 'cloud' ? 'cloud' : null };
+    if (parsed?.kind === 'cloud') return { otterfloStarts: { where: 'cloud', then: null }, closed: false };
+    const server = parsed?.kind === 'runner' && parsed.id ? await this.teamServer(workspaceId, parsed.id) : null;
+    if (!parsed || !server) throw invalid("Runs Otterflo starts go to Otterflo cloud or one of the workspace's team servers (runner:<id>).");
+    return { otterfloStarts: { where: whereOfPlace(parsed), then: starts.then === 'cloud' ? 'cloud' : null }, closed: !server.members };
   }
 
   /** Otterflo cloud and team servers open to members: places every member may use. */
@@ -91,8 +97,10 @@ export class RunLocationSettingsService {
   }
 }
 
-function pickBooleans(value: Partial<Record<'mac' | 'server' | 'machine', unknown>> | undefined): Partial<RunLocationSettings['allow']> {
+const PLACES = ['mac', 'server', 'machine'] as const;
+
+function pickBooleans(value: Partial<Record<(typeof PLACES)[number], unknown>> | undefined): Partial<RunLocationSettings['allow']> {
   const out: Partial<RunLocationSettings['allow']> = {};
-  for (const key of ['mac', 'server', 'machine'] as const) if (typeof value?.[key] === 'boolean') out[key] = value[key];
+  for (const key of PLACES) if (typeof value?.[key] === 'boolean') out[key] = value[key];
   return out;
 }

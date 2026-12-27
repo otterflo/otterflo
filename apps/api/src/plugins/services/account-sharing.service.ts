@@ -4,6 +4,7 @@ import { lookupById } from '@otterflo/lookups';
 import type { DataSource } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
+import { requireSignedIn } from '../../auth/lib/looser.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -66,20 +67,23 @@ export class AccountSharingService {
   }
 
   /**
-   * `PATCH /v1/plugins/accounts/:id { owner, usedBy? }`: moves it. → workspace: owners and admins,
-   * for an account of their own (or the workspace's already: its `usedBy` only), `usedBy` required.
-   * → me: who connected it, or an owner or admin taking it as their own; never someone else's own.
+   * `PATCH /v1/plugins/accounts/:id { owner, usedBy?, … }`: moves it, then changes its name and
+   * rules when they are sent too. → workspace: owners and admins, for an account of their own (or
+   * the workspace's already: then nothing moves), `usedBy` required. → me: who connected it, or an
+   * owner or admin taking it as their own; never someone else's own. Either way it reaches runs it
+   * didn't, so not with an API key ("With an API key").
    */
-  async change(actor: Actor, accountId: string, input: { owner?: unknown; usedBy?: unknown }): Promise<AccountView> {
+  async change(actor: Actor, accountId: string, input: { owner?: unknown; usedBy?: unknown; name?: unknown; rules?: unknown; apiRules?: unknown }): Promise<AccountView> {
     const target = parseTarget(input.owner, 'owner');
     const { account, reach } = await this.authorize(actor, accountId, target);
     if (target === 'me' && input.usedBy !== undefined) throw invalid('Your own account has no teams that use it; it is used by runs for you.', { field: 'usedBy' });
     const already = target === 'workspace' ? account.owner_kind === 'workspace' : account.owner_kind === 'person' && account.owner_user_id === actor.userId;
-    if (already) {
-      // The same owner: only who can use it may change (the account's own PATCH does that).
-      if (target === 'workspace' && input.usedBy !== undefined) return this.accounts.update(actor, account.id, { usedBy: input.usedBy });
-      return this.accounts.get(actor, account.id);
-    }
+    const { name, rules, apiRules } = input;
+    const save = (changes: Parameters<PluginAccountsService['update']>[2]) =>
+      Object.values(changes).some((value) => value !== undefined) ? this.accounts.update(actor, account.id, changes) : this.accounts.get(actor, account.id);
+    // The same owner: the rest is one save, so a key's is refused whole.
+    if (already) return save({ name, rules, apiRules, usedBy: input.usedBy });
+    requireSignedIn(actor);
     const usedBy = target === 'workspace' ? await this.accounts.parseUsedBy(account.workspace_id, input.usedBy) : null;
     const plan = await this.plan(account, reach, target, usedBy);
     const ownerKind = plan.target.kind;
@@ -95,25 +99,31 @@ export class AccountSharingService {
         throw refusal(error);
       });
     }
+    let moved: boolean;
     try {
-      await this.db.transaction(async (manager) => {
+      moved = await this.db.transaction(async (manager) => {
+        const now = await this.accounts.row(account.id, manager, true);
+        if (now?.owner_kind !== account.owner_kind || now.owner_user_id !== account.owner_user_id) return false;
         await manager.query(`UPDATE "plugin_accounts" SET "owner_kind" = $2, "owner_user_id" = $3, "updated_by" = $4, "updated_at" = now() WHERE "id" = $1`, [
           account.id,
           ownerKind,
           ownerUserId,
           actor.userId,
         ]);
-        await this.accounts.replaceUsedBy(manager, account.id, usedBy ?? []);
+        await this.accounts.replaceUsedBy(manager, account.id, (await this.accounts.entries([account.id], manager)).get(account.id) ?? [], usedBy ?? []);
         // Only the workspace's accounts answer lookups: Otterflo's own answers them again.
         if (target === 'me') await manager.query(`UPDATE "lookup_switches" SET "answered_by_account_id" = NULL WHERE "answered_by_account_id" = $1`, [account.id]);
+        return true;
       });
     } catch (error) {
-      if (cloud && before) {
-        await this.connect.client.changeOwner(account.workspace_id, account.id, before).catch((undo: unknown) => {
-          this.logger.warn(`Account ${account.id}: its owner tag wasn't put back at the connect service: ${undo instanceof CloudError ? undo.code : String(undo)}`);
-        });
-      }
+      if (before) await this.putTagBack(account, before);
       throw error;
+    }
+    if (!moved) {
+      // In other hands since it was read: the connect service gets whose it is now, and the change is answered as if it was asked for now.
+      const now = cloud ? await this.accounts.row(account.id) : null;
+      if (now) await this.putTagBack(now, await this.connect.ownerTag(now.workspace_id, now.owner_kind, now.owner_user_id));
+      return this.change(actor, accountId, input);
     }
 
     const words = ownerChangeMessages(account.name, target, plan.target.kind === 'person' ? firstNameOf(plan.target.name) : null);
@@ -121,7 +131,14 @@ export class AccountSharingService {
     await this.accounts.cancelWaitingFor(account.id, plan.losingPeople, words.approval);
     // Who sees it changes on both sides: everyone's plugin files are written again.
     await this.agentFiles.touch(account.workspace_id, 'everyone', 'plugin_changed');
-    return this.accounts.get(actor, account.id);
+    return save({ name, rules, apiRules });
+  }
+
+  /** After an owner change that wasn't saved here: the account's own tag again at the connect service. */
+  private async putTagBack(account: AccountRow, tag: string): Promise<void> {
+    await this.connect.client.changeOwner(account.workspace_id, account.id, tag).catch((undo: unknown) => {
+      this.logger.warn(`Account ${account.id}: its owner tag wasn't put back at the connect service: ${undo instanceof CloudError ? undo.code : String(undo)}`);
+    });
   }
 
   /** The account, and whether the caller may move it to `to`. */

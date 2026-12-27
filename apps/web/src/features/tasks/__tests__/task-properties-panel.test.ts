@@ -42,7 +42,8 @@ const TASK: TaskSummary & Record<string, unknown> = {
   priority: "high",
   assignee: { type: "agent", id: "opencode", name: "OpenCode" },
   labels: ["launch"],
-  due: "2026-12-12",
+  // This year's, whatever the year: the panel adds the year to any other.
+  due: `${new Date().getFullYear()}-12-12`,
   rank: null,
   teamId: "t-marketing",
   projectId: SPRING.id,

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, Repository } from 'typeorm';
+import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
+import { isSignedIn, requireSignedIn } from '../../auth/lib/looser.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
@@ -11,6 +12,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { CreateSecretDto, SecretDto, SecretScopeInputDto, SecretUseDto, UpdateSecretDto } from '../dto/secrets.dto.js';
 import { Secret } from '../entities/secret.entity.js';
+import { reachesFurther } from '../lib/secret-reach.js';
 import {
   folderPath,
   nameProblem,
@@ -51,6 +53,8 @@ interface StoredScope {
 }
 
 const UNIQUE_VIOLATION = '23505';
+/** API keys that change one workspace's secrets take turns: what one leaves decides what the next may do (two-key form, "ofsk"). */
+const KEY_LOCK = 0x6f66_736b;
 
 const personOf = (id: unknown, name: unknown, email: unknown): { userId: string; name: string } | null =>
   typeof id === 'string' ? { userId: id, name: (typeof name === 'string' && name.trim()) || (typeof email === 'string' ? email : 'Former member') } : null;
@@ -85,6 +89,8 @@ export class SecretsService {
 
   async create(actor: Actor, workspaceId: string, input: CreateSecretDto): Promise<SecretDto> {
     await this.access.requireAdmin(actor, workspaceId, 'add secrets');
+    // A new one is one more secret that runs get.
+    requireSignedIn(actor);
     const name = this.checkName(input.name);
     const value = this.checkValue(input.value);
     const uses = this.checkUses(input.uses);
@@ -118,39 +124,42 @@ export class SecretsService {
 
   async update(actor: Actor, workspaceId: string, secretId: string, input: UpdateSecretDto): Promise<SecretDto> {
     await this.access.requireAdmin(actor, workspaceId, 'change secrets');
-    const row = await this.find(workspaceId, secretId);
-    const changes: Partial<Secret> = {};
-    const name = input.name !== undefined ? this.checkName(input.name) : row.name;
-    if (name !== row.name) changes.name = name;
-    let scope: StoredScope = { kind: row.scopeKind, teamId: row.teamId, subpath: row.subpath, mountId: row.mountId, repo: row.repo };
+    const found = await this.find(workspaceId, secretId);
+    const sent: Partial<Secret> = {};
+    const name = input.name !== undefined ? this.checkName(input.name) : found.name;
+    if (input.name !== undefined) sent.name = name;
+    let scope: StoredScope = { kind: found.scopeKind, teamId: found.teamId, subpath: found.subpath, mountId: found.mountId, repo: found.repo };
     if (input.scope) {
       scope = await this.scopeFrom(workspaceId, input.scope);
-      Object.assign(changes, { scopeKind: scope.kind, teamId: scope.teamId, subpath: scope.subpath, mountId: scope.mountId, repo: scope.repo });
+      Object.assign(sent, { scopeKind: scope.kind, teamId: scope.teamId, subpath: scope.subpath, mountId: scope.mountId, repo: scope.repo, scopeKey: scopeKey(scope) });
     }
-    changes.scopeKey = scopeKey(scope);
-    const uses = input.uses !== undefined ? this.checkUses(input.uses) : row.uses;
-    if (input.uses !== undefined) changes.uses = uses;
-    if (!uses.includes('routines')) changes.routineIds = null;
-    else if (input.routineIds !== undefined) changes.routineIds = await this.checkRoutines(workspaceId, input.routineIds);
+    if (input.uses !== undefined) sent.uses = this.checkUses(input.uses);
     if (input.value !== undefined) {
-      changes.valueSealed = this.sealer.seal(this.checkValue(input.value), row.id);
-      changes.updatedAt = new Date();
-      changes.updatedBy = actor.userId;
+      sent.valueSealed = this.sealer.seal(this.checkValue(input.value), found.id);
+      sent.updatedAt = new Date();
+      sent.updatedBy = actor.userId;
     }
     try {
-      await this.secrets.update({ id: row.id, workspaceId }, changes);
+      await this.change(actor, workspaceId, found.id, async (tx, row) => {
+        const changes = { ...sent };
+        if (sent.uses && !sent.uses.includes('routines')) changes.routineIds = null;
+        else if (input.routineIds !== undefined && (sent.uses ?? row.uses).includes('routines')) {
+          changes.routineIds = await this.checkRoutines(workspaceId, input.routineIds, tx);
+        }
+        if (Object.keys(changes).length) await tx.update(Secret, { id: row.id }, changes);
+      });
     } catch (error) {
       throw await this.taken(error, name, scope);
     }
-    this.logger.log(`Secret ${row.id} (${name}) changed in workspace ${workspaceId}${input.value !== undefined ? ': new value' : ''}`);
+    this.logger.log(`Secret ${found.id} (${name}) changed in workspace ${workspaceId}${input.value !== undefined ? ': new value' : ''}`);
     await this.agentFiles.touch(workspaceId, 'everyone', 'secret_changed');
-    return this.one(workspaceId, row.id);
+    return this.one(workspaceId, found.id);
   }
 
   async remove(actor: Actor, workspaceId: string, secretId: string): Promise<void> {
     await this.access.requireAdmin(actor, workspaceId, 'delete secrets');
     const row = await this.find(workspaceId, secretId);
-    await this.secrets.delete({ id: row.id, workspaceId });
+    await this.change(actor, workspaceId, row.id, (tx) => tx.delete(Secret, { id: row.id }));
     this.logger.log(`Secret ${row.id} (${row.name}) deleted from workspace ${workspaceId}`);
     await this.agentFiles.touch(workspaceId, 'everyone', 'secret_removed');
   }
@@ -196,9 +205,9 @@ export class SecretsService {
   // --- for runs (SecretRunsService) --------------------------------------------------------------
 
   /** The workspace's secrets with where each works now, by name. Holds sealed values: never log a row. */
-  async rows(workspaceId: string, ids?: readonly string[]): Promise<SecretRow[]> {
+  async rows(workspaceId: string, ids?: readonly string[], manager: Pick<EntityManager, 'query'> = this.db): Promise<SecretRow[]> {
     if (!isUuid(workspaceId)) return [];
-    const rows: Array<Record<string, unknown>> = await this.db.query(
+    const rows: Array<Record<string, unknown>> = await manager.query(
       `SELECT s.*, t."name" AS "team_name", m."id" AS "mount_found", m."team_id" AS "mount_team_id", m."subpath" AS "mount_subpath",
               mt."name" AS "mount_team_name",
               cu."name" AS "created_by_name", cu."email" AS "created_by_email", uu."name" AS "updated_by_name", uu."email" AS "updated_by_email"
@@ -298,6 +307,26 @@ export class SecretsService {
     return row;
   }
 
+  /**
+   * Changes a secret as it is at that moment, held until the change is saved. With an API key no run
+   * gets one by it that it didn't get before (contracts/secrets.md, "With an API key").
+   */
+  private change(actor: Actor, workspaceId: string, secretId: string, save: (tx: EntityManager, row: Secret) => Promise<unknown>): Promise<void> {
+    return this.db.transaction(async (tx) => {
+      const byKey = !isSignedIn(actor);
+      if (byKey) await tx.query('SELECT pg_advisory_xact_lock($1::int, hashtext(lower($2)))', [KEY_LOCK, workspaceId]);
+      const row = await tx.findOne(Secret, { where: { id: secretId, workspaceId }, lock: { mode: 'pessimistic_write' } });
+      if (!row) throw notFound('Secret not found.');
+      const before = byKey ? await this.rows(workspaceId, undefined, tx) : [];
+      await save(tx, row);
+      if (!byKey) return;
+      const [now] = await this.rows(workspaceId, [row.id], tx);
+      const named = before.filter(({ name }) => name === row.name || name === now?.name);
+      const after = [...named.filter(({ id }) => id !== row.id), ...(now ? [now] : [])].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      if (reachesFurther(named, after)) requireSignedIn(actor);
+    });
+  }
+
   private checkName(input: string): string {
     const name = input.trim();
     const problem = nameProblem(name);
@@ -319,11 +348,11 @@ export class SecretsService {
   }
 
   /** The routines, all in this workspace; null for every routine. */
-  private async checkRoutines(workspaceId: string, ids: readonly string[] | null): Promise<string[] | null> {
+  private async checkRoutines(workspaceId: string, ids: readonly string[] | null, manager: Pick<EntityManager, 'query'> = this.db): Promise<string[] | null> {
     if (ids === null) return null;
     const unique = [...new Set(ids)];
     if (!unique.length) throw invalid('Pick at least one routine, or every routine.', { field: 'routineIds' });
-    const found: Array<{ id: string }> = await this.db.query(`SELECT "id" FROM "routines" WHERE "workspace_id" = $1 AND "id" = ANY($2::uuid[])`, [
+    const found: Array<{ id: string }> = await manager.query(`SELECT "id" FROM "routines" WHERE "workspace_id" = $1 AND "id" = ANY($2::uuid[])`, [
       workspaceId,
       unique,
     ]);

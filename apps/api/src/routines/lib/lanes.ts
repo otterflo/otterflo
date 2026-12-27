@@ -292,6 +292,7 @@ export interface CopyCandidate {
   maxRunsPerDay: number;
   lanes: readonly Lane[];
   combinedIntoId: string | null;
+  updatedAt: Date;
 }
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

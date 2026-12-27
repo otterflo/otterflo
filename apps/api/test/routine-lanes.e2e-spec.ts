@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { savedMeanwhile } from './setup/two-saves.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
@@ -398,6 +399,42 @@ describe('routines with lanes (e2e)', () => {
     expect((await get(coppervaleOther.id)).combinedInto).toBeNull();
     expect((await alex.agent.get(`/v1/workspaces/${ws}/routines/combinable`).expect(200)).body).toEqual([]);
     await alex.agent.post(`/v1/routines/${combined.id}/pause`).expect(200);
+  });
+
+  it('keeps Plan first when copies are combined, also when only one of them had it', async () => {
+    const copy = (folderTeam: Json, planFirst: boolean) =>
+      made(alex, { name: `Invoices: ${folderTeam.name}`, folder: { teamId: folderTeam.id }, instruction: `Check ${folderTeam.name}'s invoices.`, planFirst, triggers: weekly('0 7 * * 2') });
+    const combine = async (...copies: Json[]) =>
+      (await alex.agent.post(`/v1/workspaces/${ws}/routines/combine`).send({ routineIds: copies.map((one) => one.id), folder: { teamId: studio.id } }).expect(201)).body as Json;
+    const cases: Array<[fernway: boolean, hearth: boolean, combined: boolean]> = [
+      [true, true, true],
+      [false, true, true],
+      [false, false, false],
+    ];
+    for (const [first, second, planFirst] of cases) {
+      const combined = await combine(await copy(fernway, first), await copy(hearth, second));
+      expect(combined, JSON.stringify([first, second])).toMatchObject({ planFirst, state: 'active', lanes: [{ name: 'Fernway' }, { name: 'Hearth' }] });
+      await alex.agent.delete(`/v1/routines/${combined.id}`).expect(204);
+    }
+  });
+
+  it('combines nothing when a copy is changed at the same time', async () => {
+    const copies: Json[] = [];
+    for (const folderTeam of [fernway, hearth]) {
+      copies.push(await made(alex, { name: `Stock: ${folderTeam.name}`, folder: { teamId: folderTeam.id }, instruction: `Count ${folderTeam.name}'s stock.`, mode: 'auto', triggers: weekly('0 7 * * 3') }));
+    }
+    const before = (await alex.agent.get(`/v1/workspaces/${ws}/routines`).expect(200)).body.length;
+    // The combined routine is saved in this folder once the copies were read, and waits for its row.
+    const answer = await savedMeanwhile(
+      t,
+      `SELECT 1 FROM teams WHERE id = '${studio.id}' FOR UPDATE`,
+      (db) => db.query(`UPDATE routines SET mode = 'ask_before_changes', updated_at = now() WHERE id = $1`, [copies[1]!.id]),
+      () => alex.agent.post(`/v1/workspaces/${ws}/routines/combine`).send({ routineIds: copies.map((one) => one.id), folder: { teamId: studio.id } }),
+    );
+    expect({ status: answer.status, message: answer.body.error?.message }).toEqual({ status: 409, message: "Stock: Hearth changed meanwhile, so it wasn't combined. Try again." });
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/routines`).expect(200)).body).toHaveLength(before);
+    expect(await get(copies[0]!.id)).toMatchObject({ mode: 'auto', state: 'active', combinedInto: null });
+    expect(await get(copies[1]!.id)).toMatchObject({ mode: 'ask_before_changes', state: 'active', combinedInto: null });
   });
 });
 

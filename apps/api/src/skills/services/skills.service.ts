@@ -559,19 +559,13 @@ export class SkillsService {
     this.peopleOnly(actor);
     const { reader } = await this.open(actor, workspaceId);
     if (!(await this.reader.isAdmin(reader))) throw forbidden('Only owners and admins change Settings › Skills.');
-    const now = await this.settingsOf(reader.workspaceId);
+    // Only what was sent changes, on the settings as they are when it is saved: a value read before could undo somebody else's save.
     await this.db.query(
-      `INSERT INTO "skill_settings" ("workspace_id", "agents_save", "offer_to_save", "import_github", "import_upload", "mode", "updated_at") VALUES ($1, $2, $3, $4, $5, $6, now())
-       ON CONFLICT ("workspace_id") DO UPDATE SET "agents_save" = EXCLUDED."agents_save", "offer_to_save" = EXCLUDED."offer_to_save", "import_github" = EXCLUDED."import_github",
-         "import_upload" = EXCLUDED."import_upload", "mode" = EXCLUDED."mode", "updated_at" = now()`,
-      [
-        reader.workspaceId,
-        input.agentsSave ?? now.agentsSave,
-        input.offerToSave ?? now.offerToSave,
-        input.imports?.github ?? now.imports.github,
-        input.imports?.upload ?? now.imports.upload,
-        input.workspaceMode ?? now.workspaceMode,
-      ],
+      `INSERT INTO "skill_settings" AS s ("workspace_id", "agents_save", "offer_to_save", "import_github", "import_upload", "mode", "updated_at")
+       VALUES ($1, COALESCE($2::boolean, true), COALESCE($3::boolean, true), COALESCE($4::boolean, true), COALESCE($5::boolean, true), COALESCE($6::text, 'auto'), now())
+       ON CONFLICT ("workspace_id") DO UPDATE SET "agents_save" = COALESCE($2, s."agents_save"), "offer_to_save" = COALESCE($3, s."offer_to_save"),
+         "import_github" = COALESCE($4, s."import_github"), "import_upload" = COALESCE($5, s."import_upload"), "mode" = COALESCE($6, s."mode"), "updated_at" = now()`,
+      [reader.workspaceId, input.agentsSave ?? null, input.offerToSave ?? null, input.imports?.github ?? null, input.imports?.upload ?? null, input.workspaceMode ?? null],
     );
     for (const team of input.teams ?? []) {
       const found: unknown[] = await this.db.query(`SELECT 1 FROM "teams" WHERE "workspace_id" = $1 AND "id" = $2`, [reader.workspaceId, team.teamId]);

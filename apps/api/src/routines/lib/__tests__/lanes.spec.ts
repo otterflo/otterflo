@@ -235,6 +235,7 @@ describe('copies', () => {
     maxRunsPerDay: 24,
     lanes: [],
     combinedIntoId: null,
+    updatedAt: new Date(0),
     ...extra,
   });
 

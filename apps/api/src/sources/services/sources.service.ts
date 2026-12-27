@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { isSignedIn, KEY_CANT_LOOSEN, requireSignedIn } from '../../auth/lib/looser.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
@@ -23,6 +25,7 @@ import type {
   UpdateSourceDto,
 } from '../dto/sources.dto.js';
 import { Source } from '../entities/source.entity.js';
+import { looserRules, looserSettings } from '../lib/looser-rules.js';
 import { nameRule } from '../lib/name-rules.js';
 import { merged, newColumns, recommendedRule, withRule } from '../lib/recommended.js';
 import { audienceFor, columnAccess, strictestTables, type TableRules, tableRulesFor, withNewAudience, withoutAudience } from '../lib/rules.js';
@@ -75,6 +78,11 @@ export interface SourceScope {
   rootId: string;
   name: string;
 }
+
+/** The settings a connection test has nothing to say about: changing one needs no new test. */
+const UNTESTED_SETTINGS: ReadonlySet<string> = new Set(['name', 'teamId', 'newColumns']);
+/** The settings a connection test is about. */
+const testedSettings = (source: Source) => [source.connection, source.passwordSealed, source.runnerId, source.schemas, source.enforcement, source.defaultDbRole];
 
 const canRead = (viewer: Viewer, teamId: string) => viewer.role !== 'member' || viewer.teamIds.has(teamId);
 const DEFAULT_AUDIENCE = { id: null, name: 'Default' } as const;
@@ -221,78 +229,71 @@ export class SourcesService {
 
   async update(actor: Actor, sourceId: string, input: UpdateSourceDto): Promise<SourceDto> {
     const { source, viewer } = await this.managed(actor, sourceId);
-    const teamBefore = source.teamId;
-    let retest = false;
     if (input.name !== undefined && input.name.toLowerCase() !== source.name.toLowerCase()) {
       await this.assertNameFree(source.workspaceId, input.name, source.id);
     }
-    if (input.name !== undefined) source.name = input.name;
-    if (input.teamId !== undefined) {
+    const runner = input.runnerId ? await this.runners.inWorkspace(source.workspaceId, input.runnerId) : null;
+    await this.changeSource(source.id, 'source_changed', (row) => {
+      const change = this.settingsChange(row, input, viewer, runner);
+      if (looserSettings(change)) requireSignedIn(actor);
+      // Nothing is queried until a test passes again.
+      const retest = Object.keys(change).some((setting) => !UNTESTED_SETTINGS.has(setting));
+      return retest ? { ...change, status: 'untested', lastCheck: null, checkedAt: null } : change;
+    });
+    return this.get(actor, source.id);
+  }
+
+  /** What an update changes of a source as it is now: only the settings that get another value. */
+  private settingsChange(row: Source, input: UpdateSourceDto, viewer: Viewer, runner: Runner | null): Partial<Source> {
+    const change: Partial<Source> = {};
+    if (input.name !== undefined && input.name !== row.name) change.name = input.name;
+    if (input.teamId !== undefined && input.teamId !== row.teamId) {
       if (!viewer.teams.has(input.teamId)) throw invalid('That team folder is not in this workspace.');
-      source.teamId = input.teamId;
+      change.teamId = input.teamId;
     }
-    if (input.runnerId !== undefined && input.runnerId !== source.runnerId) {
+    if (input.runnerId !== undefined && input.runnerId !== row.runnerId) {
       if (input.runnerId === null) {
         // Back to a connection of the deployment's: it comes whole, in the same change.
         const given = input.connection;
         if (!given?.host || !given.database || !given.user) {
           throw invalid('Give the source a connection (host, database and user) when it no longer has a runner.');
         }
-        source.connection = { host: given.host, port: given.port ?? 5432, database: given.database, user: given.user, sslMode: given.sslMode ?? 'prefer' };
-        source.passwordSealed = null;
-        source.runnerId = null;
-        source.runner = undefined;
+        change.connection = { host: given.host, port: given.port ?? 5432, database: given.database, user: given.user, sslMode: given.sslMode ?? 'prefer' };
+        change.passwordSealed = null;
+        change.runnerId = null;
       } else {
         if (input.connection) throw invalid('A source a runner serves has no connection here: its settings live on that runner.');
-        const runner = await this.servingRunner(source.workspaceId, input.runnerId, false);
+        if (!runner) throw invalid(`There is no runner ${input.runnerId} in this workspace.`);
         // The runner has the settings now: nothing of the connection stays here.
-        source.connection = null;
-        source.passwordSealed = null;
-        source.runnerId = runner!.id;
-        source.runner = runner!;
+        change.connection = null;
+        change.passwordSealed = null;
+        change.runnerId = runner.id;
       }
-      retest = true;
-    } else if (input.connection && source.runnerId) {
+    } else if (input.connection && row.runnerId) {
       throw invalid('A source a runner serves has no connection here: its settings live on that runner.');
     }
-    if (input.connection && source.connection) {
+    const connection = change.connection ?? row.connection;
+    if (input.connection && connection) {
       const { password, ...rest } = input.connection;
-      const next = { ...source.connection, ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)) };
-      if (JSON.stringify(next) !== JSON.stringify(source.connection)) retest = true;
-      source.connection = next;
-      if (password !== undefined) {
-        source.passwordSealed = password === null ? null : this.sealer.seal(password, source.id);
-        retest = true;
-      }
+      const next = { ...connection, ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)) };
+      if (JSON.stringify(next) !== JSON.stringify(connection)) change.connection = next;
+      if (password !== undefined) change.passwordSealed = password === null ? null : this.sealer.seal(password, row.id);
     }
     if (input.schemas !== undefined) {
       const schemas = [...new Set(input.schemas)];
-      if (JSON.stringify(schemas) !== JSON.stringify(source.schemas)) retest = true;
-      source.schemas = schemas;
+      if (JSON.stringify(schemas) !== JSON.stringify(row.schemas)) change.schemas = schemas;
     }
-    if (input.enforcement !== undefined && input.enforcement !== source.enforcement) {
-      source.enforcement = input.enforcement;
-      retest = true;
+    if (input.enforcement !== undefined && input.enforcement !== row.enforcement) change.enforcement = input.enforcement;
+    if (input.defaultDbRole !== undefined && input.defaultDbRole !== row.defaultDbRole) {
+      if (row.audiences.some((audience) => audience.dbRole === input.defaultDbRole)) throw invalid(`${input.defaultDbRole} is an audience's role already.`);
+      change.defaultDbRole = input.defaultDbRole;
     }
-    if (input.defaultDbRole !== undefined && input.defaultDbRole !== source.defaultDbRole) {
-      if (source.audiences.some((audience) => audience.dbRole === input.defaultDbRole)) throw invalid(`${input.defaultDbRole} is an audience's role already.`);
-      source.defaultDbRole = input.defaultDbRole;
-      retest = true;
-    }
-    // What later columns get. Changes no rule already set, and needs no new test.
-    if (input.newColumns !== undefined) source.newColumns = input.newColumns;
-    if (source.enforcement === 'database' && source.schemas.length !== 1) {
+    // What later columns get. Changes no rule already set.
+    if (input.newColumns !== undefined && input.newColumns !== row.newColumns) change.newColumns = input.newColumns;
+    if ((change.enforcement ?? row.enforcement) === 'database' && (change.schemas ?? row.schemas).length !== 1) {
       throw invalid('Under database roles a source reads one schema: the audiences’ views are made from it.');
     }
-    if (retest) {
-      // Nothing is queried until a test passes again.
-      source.status = 'untested';
-      source.lastCheck = null;
-      source.checkedAt = null;
-    }
-    const saved = await this.sources.save(source);
-    await this.agentFiles.touch(source.workspaceId, { teams: [teamBefore, saved.teamId] }, 'source_changed');
-    return this.toDto(saved, viewer);
+    return change;
   }
 
   async remove(actor: Actor, sourceId: string): Promise<void> {
@@ -303,9 +304,9 @@ export class SourcesService {
 
   /** Tests the connection and introspects the schemas through a runner. */
   async test(actor: Actor, sourceId: string): Promise<{ source: SourceDto; check: SourceCheckDto }> {
-    const { source, viewer } = await this.managed(actor, sourceId);
+    const { source } = await this.managed(actor, sourceId);
     const check = await this.runTest(source);
-    return { source: this.toDto(source, viewer), check };
+    return { source: await this.get(actor, sourceId), check };
   }
 
   private async runTest(source: Source): Promise<SourceCheck> {
@@ -337,7 +338,8 @@ export class SourcesService {
     const checkedAt = source.checkedAt;
     await this.dataSource.transaction(async (manager) => {
       const row = await this.lockedSource(manager, source.id);
-      if (!row) return;
+      // Changed meanwhile, it stays untested: this tested the settings it had before.
+      if (!row || !isDeepStrictEqual(testedSettings(row), testedSettings(source))) return;
       const change: Partial<Source> = { status: check.status, lastCheck: check, checkedAt };
       if (catalog) {
         change.catalog = catalog;
@@ -371,25 +373,40 @@ export class SourcesService {
     return { rules, columns };
   }
 
-  /** The source's row, locked for this transaction: rule changes don't overwrite each other. */
+  /** The source's row, locked for this transaction: changes don't overwrite each other. */
   private lockedSource(manager: EntityManager, sourceId: string): Promise<Source | null> {
     return manager.findOne(Source, { where: { id: sourceId }, lock: { mode: 'pessimistic_write' } });
   }
 
   /**
-   * Changes a source's rules under its row's lock, from what they are now: `change` gets the
-   * locked row and returns the new rules (or throws). Returns the row with them.
+   * Changes a source under its row's lock: `change` gets the row as it is now and returns what to
+   * save (or throws). Only that is written, so what another save changed meanwhile stays: a rename
+   * never brings back a column's old level. Returns the row as saved.
    */
-  async changeRules(sourceId: string, change: (row: Source) => SourceRules): Promise<Source> {
-    const saved = await this.dataSource.transaction(async (manager) => {
+  private async changeSource(sourceId: string, reason: 'source_changed' | 'source_rules', change: (row: Source) => Partial<Source>): Promise<Source> {
+    const { saved, teamBefore } = await this.dataSource.transaction(async (manager) => {
       const row = await this.lockedSource(manager, sourceId);
       if (!row) throw notFound('Source not found.');
-      row.rules = change(row);
-      await manager.update(Source, { id: sourceId }, { rules: row.rules });
-      return row;
+      const teamBefore = row.teamId;
+      const changed = change(row);
+      if (Object.keys(changed).length) await manager.update(Source, { id: sourceId }, changed);
+      return { saved: Object.assign(row, changed), teamBefore };
     });
-    await this.agentFiles.touch(saved.workspaceId, { teams: [saved.teamId] }, 'source_rules');
+    await this.agentFiles.touch(saved.workspaceId, { teams: [teamBefore, saved.teamId] }, reason);
     return saved;
+  }
+
+  /**
+   * Changes a source's rules under its row's lock, from what they are now: `change` gets the
+   * locked row and returns the new rules (or throws). Rules that show anyone more need a person
+   * signed in. Returns the row with them.
+   */
+  changeRules(actor: Actor, sourceId: string, change: (row: Source) => SourceRules): Promise<Source> {
+    return this.changeSource(sourceId, 'source_rules', (row) => {
+      const rules = change(row);
+      if (!isSignedIn(actor) && looserRules(row.rules, rules, row.audiences)) throw forbidden(KEY_CANT_LOOSEN);
+      return { rules };
+    });
   }
 
   /**
@@ -501,45 +518,46 @@ export class SourcesService {
 
   async putAudiences(actor: Actor, sourceId: string, input: PutAudiencesDto): Promise<AudienceDto[]> {
     const { source, viewer } = await this.managed(actor, sourceId);
-    const known = new Map(source.audiences.map((audience) => [audience.id, audience]));
-    const names = new Set<string>();
-    const roles = new Set<string>([source.defaultDbRole]);
-    const next: Audience[] = [];
-    let rules = source.rules;
-    for (const item of input.audiences) {
-      const key = item.name.toLowerCase();
-      if (names.has(key)) throw invalid(`Two audiences are named ${item.name}.`);
-      names.add(key);
-      if (item.id !== undefined && !known.has(item.id)) throw invalid(`No audience ${item.id} on this source. Leave out id for a new one.`);
-      const unknownTeam = item.teamIds.find((teamId) => !viewer.teams.has(teamId));
-      if (unknownTeam) throw invalid(`The team ${unknownTeam} is not in this workspace.`);
-      let dbRole = item.dbRole ?? known.get(item.id ?? '')?.dbRole ?? dbRoleFor(item.name);
-      if (roles.has(dbRole)) {
-        if (item.dbRole) throw invalid(`${item.dbRole} is another audience's role.`);
-        let n = 2;
-        while (roles.has(`${dbRole}_${n}`)) n += 1;
-        dbRole = `${dbRole}_${n}`;
+    // The list, its order and its teams say which levels a person gets: any change of them can show someone more.
+    requireSignedIn(actor);
+    const saved = await this.changeSource(source.id, 'source_rules', (row) => {
+      const known = new Map(row.audiences.map((audience) => [audience.id, audience]));
+      const names = new Set<string>();
+      const roles = new Set<string>([row.defaultDbRole]);
+      const next: Audience[] = [];
+      let rules = row.rules;
+      for (const item of input.audiences) {
+        const key = item.name.toLowerCase();
+        if (names.has(key)) throw invalid(`Two audiences are named ${item.name}.`);
+        names.add(key);
+        if (item.id !== undefined && !known.has(item.id)) throw invalid(`No audience ${item.id} on this source. Leave out id for a new one.`);
+        const unknownTeam = item.teamIds.find((teamId) => !viewer.teams.has(teamId));
+        if (unknownTeam) throw invalid(`The team ${unknownTeam} is not in this workspace.`);
+        let dbRole = item.dbRole ?? known.get(item.id ?? '')?.dbRole ?? dbRoleFor(item.name);
+        if (roles.has(dbRole)) {
+          if (item.dbRole) throw invalid(`${item.dbRole} is another audience's role.`);
+          let n = 2;
+          while (roles.has(`${dbRole}_${n}`)) n += 1;
+          dbRole = `${dbRole}_${n}`;
+        }
+        roles.add(dbRole);
+        const id = item.id ?? randomUUID();
+        if (!item.id) rules = withNewAudience(rules, id, row.newColumns === 'recommended');
+        next.push({ id, name: item.name, teamIds: [...new Set(item.teamIds)], dbRole });
       }
-      roles.add(dbRole);
-      const id = item.id ?? randomUUID();
-      if (!item.id) rules = withNewAudience(rules, id, source.newColumns === 'recommended');
-      next.push({ id, name: item.name, teamIds: [...new Set(item.teamIds)], dbRole });
-    }
-    for (const old of source.audiences) {
-      if (!next.some((audience) => audience.id === old.id)) rules = withoutAudience(rules, old.id);
-    }
-    source.audiences = next;
-    source.rules = rules;
-    await this.sources.save(source);
-    await this.agentFiles.touch(source.workspaceId, { teams: [source.teamId] }, 'source_rules');
-    return next.map(toAudienceDto);
+      for (const old of row.audiences) {
+        if (!next.some((audience) => audience.id === old.id)) rules = withoutAudience(rules, old.id);
+      }
+      return { audiences: next, rules };
+    });
+    return saved.audiences.map(toAudienceDto);
   }
 
   async patchRules(actor: Actor, sourceId: string, input: PatchRulesDto) {
     await this.managed(actor, sourceId);
     // From the rules as they are now, under the source's lock: a new-column policy or another
     // admin's change in between isn't lost.
-    const saved = await this.changeRules(sourceId, (row) => {
+    const saved = await this.changeRules(actor, sourceId, (row) => {
       const rules = structuredClone(row.rules);
       for (const entry of input.columns) {
         const problem = this.entryProblem(row, entry);

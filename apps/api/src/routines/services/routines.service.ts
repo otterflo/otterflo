@@ -6,6 +6,7 @@ import { AgentAvailabilityService } from '../../agent-settings/services/agent-av
 import { AUTO_MODEL, autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
 import { AgentSettingsService, type ResolvedAgentSettings } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { higher, looserMode, requireSignedIn, switchedOn } from '../../auth/lib/looser.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -76,6 +77,12 @@ interface Saved {
   webhookSecret?: string;
   newChat?: string;
 }
+
+type RunLimits = Pick<Routine, 'mode' | 'planFirst' | 'maxHelpers'>;
+
+/** Whether a routine's runs do more without asking after a change: a higher mode, no plan first, more agents they may start. */
+const goesFurther = (before: RunLimits, after: RunLimits): boolean =>
+  looserMode(before.mode, after.mode) || switchedOn(!before.planFirst, !after.planFirst) || higher(before.maxHelpers, after.maxHelpers);
 
 /** The person a routine acts for, as runs and tasks need them. */
 export function actorFor(user: Pick<User, 'id' | 'name' | 'email' | 'image'>, workspaceId: string): Actor {
@@ -347,7 +354,6 @@ export class RoutinesService implements OnModuleInit {
     if (input.agent) patch.agent = await this.agentFor(workspaceId, input.agent, settings, current.agent, view.reach.role);
     if (input.mode !== undefined) patch.mode = this.modeFor(input.mode, settings);
     if (input.planFirst !== undefined) patch.planFirst = input.planFirst;
-    if (input.budget !== undefined) patch.budget = this.budgetFor(input.budget, view.reach, settings, current.budget);
     if (input.instruction !== undefined) patch.instruction = input.instruction;
     if (input.action !== undefined) patch.action = this.actionFor(input.action, current.action);
     if (input.limits?.maxRunsPerDay !== undefined) patch.maxRunsPerDay = input.limits.maxRunsPerDay;
@@ -393,6 +399,9 @@ export class RoutinesService implements OnModuleInit {
       await lockRoutine(tx, current.id);
       const fresh = await tx.findOneByOrFail(Routine, { id: current.id });
       if (fresh.ownerId !== actor.userId) throw forbidden('This routine was taken over meanwhile, so only its new owner can change it.');
+      // An agent changes a routine as its own mode lets it (routine-tools.service.ts).
+      if (!actor.run && !actor.connection && goesFurther(fresh, { ...fresh, ...patch })) requireSignedIn(actor);
+      if (input.budget !== undefined) patch.budget = this.budgetFor(input.budget, view.reach, settings, fresh.budget);
       const action = patch.action ?? fresh.action;
       // A chat action needs a chat of its owner's.
       if (action.kind === 'chat' && !(await this.ownChat(tx, fresh.chatId, fresh.ownerId))) {
