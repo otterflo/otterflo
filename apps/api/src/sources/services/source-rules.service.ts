@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
+import { requireSignedIn } from '../../auth/lib/looser.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import type { BulkRulesDto, RecommendedRulesDto, SearchColumnsQueryDto } from '../dto/sources.dto.js';
 import type { Source } from '../entities/source.entity.js';
@@ -33,6 +34,8 @@ export class SourceRulesService {
 
   async recommended(actor: Actor, sourceId: string, input: RecommendedRulesDto) {
     const { source } = await this.sources.managed(actor, sourceId);
+    // They show columns that had no rule, or that someone hid.
+    if (!input.dryRun) requireSignedIn(actor);
     this.checkScope(source, input.schema, input.table);
     const overrides = new Map<string, RuleEntry>();
     for (const entry of input.overrides ?? []) {
@@ -56,7 +59,7 @@ export class SourceRulesService {
       return { dryRun: true, ...summarize(planned, source.audiences), rules: null };
     }
     let summary: ReturnType<typeof summarize> | null = null;
-    const saved = await this.sources.changeRules(source.id, (row) => {
+    const saved = await this.sources.changeRules(actor, source.id, (row) => {
       const planned = plan(row);
       summary = summarize(planned, row.audiences);
       const rules: SourceRules = structuredClone(row.rules);
@@ -82,7 +85,7 @@ export class SourceRulesService {
     });
     if (input.dryRun) return { dryRun: true, ...answer(planBulk(source.catalog, source.rules, scope, change)), rules: null };
     let result: ReturnType<typeof planBulk> | null = null;
-    const saved = await this.sources.changeRules(source.id, (row) => {
+    const saved = await this.sources.changeRules(actor, source.id, (row) => {
       // The levels again, against the audiences as they are now.
       const late = this.sources.levelsProblem(row, input);
       if (late) throw invalid(late);

@@ -893,6 +893,18 @@ describe('onboarding (e2e)', () => {
         .post(`/v1/workspaces/${ws}/onboarding/database/${sourceId}/rules`)
         .send({ columns: [{ schema: 'public', table: 'patients', column: 'nope', level: 'visible' }] })
         .expect(400);
+
+      // What people see of a database is set by a person: an owner's API key doesn't show the hidden column.
+      const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Scripts' }).expect(201)).body.key as string;
+      const before = (await alex.agent.get(`/v1/plugins/databases/${sourceId}/rules`).expect(200)).body as Json;
+      const refused = await t
+        .browser()
+        .post(`/v1/workspaces/${ws}/onboarding/database/${sourceId}/rules`)
+        .set('authorization', `Bearer ${key}`)
+        .send({ columns: [{ schema: 'public', table: 'patients', column: 'date_of_birth', level: 'visible' }] })
+        .expect(403);
+      expect(refused.body.error).toEqual({ code: 'forbidden', message: "An API key can't give agents more. Sign in and change it in Otterflo." });
+      expect((await alex.agent.get(`/v1/plugins/databases/${sourceId}/rules`).expect(200)).body).toEqual(before);
     });
 
     it('makes a folder for uploads, which the storage flow then fills', async () => {

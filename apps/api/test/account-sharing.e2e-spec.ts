@@ -7,6 +7,7 @@ import { lookupById } from '@otterflo/lookups';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLOUD_KEY, cloudOf, linkWithKey, resetCloud, serverAdminEmail, signUpWith } from './setup/cloud.js';
 import { startTestApp, type TestApp } from './setup/test-app.js';
+import { savedMeanwhile } from './setup/two-saves.js';
 
 const ADMIN_EMAIL = serverAdminEmail();
 type Json = Record<string, any>;
@@ -194,5 +195,42 @@ describe('sharing an account: shared with the team ↔ only me (e2e)', () => {
 
     await t.db.query(`UPDATE plugin_accounts SET status = 'disconnected' WHERE id = $1`, [id]);
     expect((await dana.agent.patch(`/v1/plugins/accounts/${id}`).send({ owner: 'me' }).expect(409)).body.error).toMatchObject({ reason: 'disconnected' });
+  });
+
+  it('moves nothing with an API key, either way (contracts/plugins.md, "With an API key")', async () => {
+    const key = (await dana.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Scripts' }).expect(201)).body.key as string;
+    const change = (id: string, body: Json) => dana.agent.patch(`/v1/plugins/accounts/${id}`).set('authorization', `Bearer ${key}`).send(body);
+    const refused = { error: { code: 'forbidden', message: "An API key can't give agents more. Sign in and change it in Otterflo." } };
+    const shared = await connect(dana, { provider: 'notion', owner: 'workspace', usedBy: [{ teamId: sales.id }] }, 'launch@acme.example');
+    const own = await connect(dana, { provider: 'notion', owner: 'me' }, 'dana.notes@acme.example');
+    const moves = fake.ownerChanges.length;
+
+    expect((await change(shared, { owner: 'me' }).expect(403)).body).toEqual(refused);
+    expect((await change(own, { owner: 'workspace', usedBy: [{ teamId: sales.id }] }).expect(403)).body).toEqual(refused);
+    // Nothing moved, here or at the connect service.
+    expect(fake.ownerChanges).toHaveLength(moves);
+    expect((await t.db.query(`SELECT owner_kind FROM plugin_accounts WHERE id = ANY($1::uuid[]) ORDER BY owner_kind`, [[shared, own]])).rows).toEqual([{ owner_kind: 'person' }, { owner_kind: 'workspace' }]);
+    // Whose it is already changes nothing.
+    expect((await change(shared, { owner: 'workspace', usedBy: [{ teamId: sales.id }] }).expect(200)).body).toMatchObject({ owner: { kind: 'workspace' } });
+    expect((await change(own, { owner: 'me', name: 'Dana notes' }).expect(200)).body).toMatchObject({ name: 'Dana notes', owner: { kind: 'person' } });
+    // Signed in, one request moves it and changes the rest.
+    const moved = (await dana.agent.patch(`/v1/plugins/accounts/${shared}`).send({ owner: 'me', name: 'Dana launch', rules: { change: 'off' } }).expect(200)).body;
+    expect(moved).toMatchObject({ name: 'Dana launch', owner: { kind: 'person', userId: dana.userId } });
+    expect(moved.abilities.find((ability: Json) => ability.id === 'change').rule).toBe('off');
+  });
+
+  it("doesn't take an account that became someone else's own at the same moment", async () => {
+    const id = await connect(dana, { provider: 'notion', owner: 'workspace', usedBy: [{ teamId: sales.id }] }, 'events@acme.example');
+    const { connect: service } = await cloudOf(t);
+    const answer = await savedMeanwhile(
+      t,
+      `SELECT 1 FROM plugin_accounts WHERE id = '${id}' FOR UPDATE`,
+      (db) => db.query(`UPDATE plugin_accounts SET owner_kind = 'person', owner_user_id = $2 WHERE id = $1`, [id, alex.userId]),
+      () => dana.agent.patch(`/v1/plugins/accounts/${id}`).send({ owner: 'me' }),
+    );
+    expect(answer.status).toBe(403);
+    expect((await t.db.query(`SELECT owner_user_id FROM plugin_accounts WHERE id = $1`, [id])).rows[0].owner_user_id).toBe(alex.userId);
+    // The connect service has whose it is now, not whose it nearly was.
+    expect(fake.accounts.get(id)!.owner).toBe(await service.ownerTag(ws, 'person', alex.userId));
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson, listedTool, listedTools, planListing, startingRule, toolHash, toolKind, toolRule } from '../tools.js';
+import { canonicalJson, listedTool, listedTools, looserTool, planListing, startingRule, toolHash, toolKind, toolRule } from '../tools.js';
 
 const tool = (name: string, extra: Record<string, unknown> = {}) => listedTool({ name, description: `Does ${name}.`, inputSchema: { type: 'object' }, ...extra })!;
 
@@ -41,6 +41,22 @@ describe('custom plugins: tools', () => {
     expect(toolRule({ state: 'active', rule: null, annotations: { destructiveHint: true } })).toBe('ask');
     expect(toolRule({ state: 'active', rule: 'off', annotations: { readOnlyHint: true } })).toBe('off');
     for (const state of ['pending_new', 'pending_changed', 'suspicious'] as const) expect(toolRule({ state, rule: 'allowed', annotations: {} })).toBe('off');
+  });
+
+  it('gives agents more with a looser rule, by what a call gets and by what waits behind a review', () => {
+    // From the strictest: what a tool that deletes starts on is Ask, what any other starts on is Allowed.
+    const deletes = { state: 'active' as const, annotations: { destructiveHint: true } };
+    const order = ['off', 'ask', 'needs_approval', 'allowed'] as const;
+    for (const before of order) {
+      for (const after of order) expect([before, after, looserTool({ ...deletes, rule: before }, { ...deletes, rule: after })]).toEqual([before, after, order.indexOf(after) > order.indexOf(before)]);
+      expect([before, looserTool({ ...deletes, rule: before }, { ...deletes, rule: null })]).toEqual([before, before === 'off']);
+      expect([before, looserTool({ state: 'active', annotations: {}, rule: before }, { state: 'active', annotations: {}, rule: null })]).toEqual([before, before !== 'allowed']);
+    }
+    const waits = { state: 'pending_new' as const, annotations: {}, rule: 'ask' as const };
+    expect(looserTool(waits, { ...waits, rule: 'off' })).toBe(false);
+    expect(looserTool(waits, { ...waits, state: 'active' })).toBe(true);
+    // Off now either way, but reviewed later it would run.
+    expect(looserTool(waits, { ...waits, rule: null })).toBe(true);
   });
 
   it('plans a listing: new tools active when trusted, pending otherwise; changed ones pending; poisoned ones suspicious', () => {

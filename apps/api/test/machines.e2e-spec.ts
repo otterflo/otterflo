@@ -22,6 +22,8 @@ describe('cloud machines (e2e)', () => {
   let workspaceId: string;
   let alexCookie: string;
   let machineId: string;
+  // Well past the days before a sign-in's end when the person may already sign in again.
+  const signInEnds = new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString();
   const aborts: Array<() => void> = [];
 
   const internal = (path: string, init: RequestInit = {}, token = AGENTS_TOKEN) =>
@@ -230,7 +232,7 @@ describe('cloud machines (e2e)', () => {
     runner.push('Login successful.');
     expect(await runner.finish()).toBe(204);
     expect(
-      (await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: '2026-12-28T12:00:00Z' }, claudeCodeVersion: '2.1.330' })).status,
+      (await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: signInEnds }, claudeCodeVersion: '2.1.330' })).status,
     ).toBe(204);
     await eventually(async () => (stream.done() ? true : undefined));
     expect(stream.frames.at(-1)).toEqual({ event: 'ended', data: { reason: 'exited', signIn: 'signed_in' } });
@@ -242,7 +244,7 @@ describe('cloud machines (e2e)', () => {
     expect(await mine()).toMatchObject({
       state: 'ready',
       signIn: 'signed_in',
-      account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: '2026-12-28T12:00:00.000Z' },
+      account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: signInEnds },
     });
     // Signed in, far from the sign-in's end: sign out first.
     const signedIn = await alex.agent.post(`/v1/machines/${machineId}/sign-in`).expect(409);

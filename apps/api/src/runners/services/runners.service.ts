@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, IsNull, type Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { requireSignedIn, switchedOn } from '../../auth/lib/looser.js';
 import { conflict, forbidden, invalid, notFound, rateLimited, unauthorized } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
@@ -193,7 +194,12 @@ export class RunnersService {
       changes.name = body.name;
     }
     if (body.whenAway !== undefined) changes.whenAway = body.whenAway;
-    await this.runners.update({ id: runner.id }, changes);
+    await this.dataSource.transaction(async (tx) => {
+      const held = await tx.findOne(Runner, { where: { id: runner.id, revokedAt: IsNull() }, lock: { mode: 'pessimistic_write' } });
+      if (!held) throw notFound('Runner not found.');
+      if (switchedOn(held.members, body.members ?? held.members)) requireSignedIn(actor);
+      await tx.update(Runner, { id: runner.id }, changes);
+    });
     Object.assign(runner, changes);
     const [dto] = await this.toDtos([runner]);
     return dto!;

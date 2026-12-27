@@ -4,6 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
+import { requireSignedIn } from '../../auth/lib/looser.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { AppError, conflict, forbidden, invalid, notFound, rateLimited, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
@@ -18,6 +19,7 @@ import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService, mailOf, parseMailForm } from './mail-client.service.js';
 import { type AccountView, isNameClash, nameTaken, PluginAccountsService, providerName } from './plugin-accounts.service.js';
 import { nameKey, parseAccountName } from '../lib/account-names.js';
+import { namesOtherServers } from '../lib/rule-changes.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 
@@ -600,7 +602,7 @@ export class ConnectFlowsService {
         name,
       ],
     );
-    if (input.ownerKind === 'workspace') await this.accounts.replaceUsedBy(manager, input.id, input.usedBy);
+    if (input.ownerKind === 'workspace') await this.accounts.replaceUsedBy(manager, input.id, [], input.usedBy);
     await this.agentFiles.touch(input.workspaceId, input.ownerUserId ? [input.ownerUserId] : 'everyone', 'plugin_connected');
   }
 
@@ -772,13 +774,27 @@ export class ConnectFlowsService {
       imap: change.imap ?? current.imap,
       smtp: change.smtp === undefined ? current.smtp : change.smtp,
     });
+    // Checking it signs in to the servers it names with the saved password.
+    if (namesOtherServers(account.mail!, mailOf(form))) requireSignedIn(actor);
     await this.mailLimit(actor.userId);
     const check = await this.mail.client!.check(form);
     if (!check.ok) throw invalid(check.checks.find((step) => step.problem)?.problem ?? 'The mailbox check failed.', { reason: check.reason, checks: check.checks });
-    await this.db.query(
-      `UPDATE "plugin_accounts" SET "mail" = $2, "password_sealed" = $3, "smtp_password_sealed" = $4, "status" = 'connected', "status_message" = NULL, "updated_by" = $5, "updated_at" = now() WHERE "id" = $1`,
-      [account.id, JSON.stringify(mailOf(form)), this.mail.seal(account.id, 'mail-password', form.password), form.smtp?.password ? this.mail.seal(account.id, 'smtp-password', form.smtp.password) : null, actor.userId],
+    // Saved over the login it was checked against: one that changed meanwhile stays. An UPDATE answers [rows, count].
+    const [, count]: [unknown, number] = await this.db.query(
+      `UPDATE "plugin_accounts" SET "mail" = $2, "password_sealed" = $3, "smtp_password_sealed" = $4, "status" = 'connected', "status_message" = NULL, "updated_by" = $5, "updated_at" = now()
+       WHERE "id" = $1 AND ("mail", "password_sealed", "smtp_password_sealed") IS NOT DISTINCT FROM ($6::jsonb, $7::text, $8::text)`,
+      [
+        account.id,
+        JSON.stringify(mailOf(form)),
+        this.mail.seal(account.id, 'mail-password', form.password),
+        form.smtp?.password ? this.mail.seal(account.id, 'smtp-password', form.smtp.password) : null,
+        actor.userId,
+        JSON.stringify(account.mail),
+        account.password_sealed,
+        account.smtp_password_sealed,
+      ],
     );
+    if (!count) throw conflict('This mailbox was changed at the same moment, so nothing was saved. Try again.');
   }
 
   /** Test again on a saved direct mailbox (W123). */

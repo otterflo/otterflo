@@ -2,39 +2,49 @@
 // audiences, column rules and database roles (demo-source.json), and tests it. Run again, it
 // brings the source back to those settings. Development only; docs/development.md, "Demo database".
 //
-//   OTTERFLO_API_KEY=ofk_… node .docker/demo-db/add-demo-source.mjs
+//   OTTERFLO_EMAIL=alex@acme.example OTTERFLO_PASSWORD=… node .docker/demo-db/add-demo-source.mjs
 //
-// The key is an owner's or admin's workspace API key (Settings · API keys). OTTERFLO_API_URL
-// defaults to http://api.otterflo.localhost:4300. It makes the team folders the demo uses when the
-// workspace has none by those names: Customer data (where the source is), Customer success
-// (the Support audience) and Finance (the Finance audience). Add people to those teams to see
-// the same query visible, masked or refused.
+// It signs in as that owner or admin: what people see of a database is a person's to set, not an
+// API key's. The workspace is the one they made or joined last; OTTERFLO_WORKSPACE names another by
+// its address. OTTERFLO_API_URL defaults to http://api.otterflo.localhost:4300, and OTTERFLO_WEB_URL
+// to http://app.otterflo.localhost:4300. It makes the team folders the demo uses when the workspace
+// has none by those names: Customer data (where the source is), Customer success (the Support
+// audience) and Finance (the Finance audience). Add people to those teams to see the same query
+// visible, masked or refused.
 import { demo, demoRules } from './demo-source.mjs';
 
-const api = (process.env.OTTERFLO_API_URL ?? 'http://api.otterflo.localhost:4300').replace(/\/+$/, '');
-const key = process.env.OTTERFLO_API_KEY;
-if (!key) {
-  console.error('Set OTTERFLO_API_KEY to an owner’s or admin’s workspace API key (ofk_…).');
+const address = (value, fallback) => (value ?? fallback).replace(/\/+$/, '');
+const api = address(process.env.OTTERFLO_API_URL, 'http://api.otterflo.localhost:4300');
+const web = address(process.env.OTTERFLO_WEB_URL, 'http://app.otterflo.localhost:4300');
+const { OTTERFLO_EMAIL: email, OTTERFLO_PASSWORD: password, OTTERFLO_WORKSPACE: slug } = process.env;
+if (!email || !password) {
+  console.error('Set OTTERFLO_EMAIL and OTTERFLO_PASSWORD to an owner’s or admin’s sign-in. An API key can’t set what people see of a database.');
   process.exit(1);
 }
+
+/** The session's cookie, once signed in. */
+let cookie = '';
 
 async function call(method, path, body) {
   const response = await fetch(`${api}${path}`, {
     method,
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    headers: { origin: web, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   const parsed = text ? JSON.parse(text) : null;
-  if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${parsed?.error?.message ?? text}`);
+  if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${parsed?.error?.message ?? parsed?.message ?? text}`);
+  const set = response.headers.getSetCookie().map((value) => value.split(';')[0]);
+  if (!cookie && set.length) cookie = set.join('; ');
   return parsed;
 }
 
+await call('POST', '/api/auth/sign-in/email', { email, password });
 const me = await call('GET', '/v1/me');
-const ws = me.activeWorkspaceId;
-if (!ws) throw new Error('This key has no workspace.');
-const workspace = me.workspaces.find((w) => w.id === ws);
-console.log(`Workspace: ${workspace?.name ?? ws}`);
+const workspace = me.workspaces.find((w) => (slug ? w.slug === slug : w.id === me.activeWorkspaceId));
+if (!workspace) throw new Error(slug ? `You’re in no workspace with the address ${slug}.` : 'Set OTTERFLO_WORKSPACE to the address of one of your workspaces.');
+const ws = workspace.id;
+console.log(`Workspace: ${workspace.name}`);
 
 const teams = await call('GET', `/v1/workspaces/${ws}/teams`);
 const teamNamed = async (name, color) => {
@@ -69,6 +79,6 @@ const { check } = await call('POST', `/v1/plugins/databases/${source.id}/test`);
 console.log(`Connection test: ${check.status}. ${check.message}`);
 for (const line of [...check.problems, ...check.warnings]) console.log(`  ${line}`);
 console.log('');
-console.log('Try it, as yourself (your audience is the first whose team you are in):');
+console.log('Try it, as yourself (your audience is the first whose team you are in), with an API key of yours (Settings › API keys and agents):');
 console.log(`  curl -s ${api}/v1/plugins/databases/${source.id}/query -H "Authorization: Bearer $OTTERFLO_API_KEY" \\`);
 console.log(`    -H 'content-type: application/json' -d '{"sql": "SELECT id, first_name, email FROM contacts ORDER BY id LIMIT 3"}'`);

@@ -12,8 +12,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error: plain JavaScript shared with the dev helper.
 import { demo, demoRules } from '../../../.docker/demo-db/demo-source.mjs';
-import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
-import { E2E_REDIS_URL } from './setup/test-env.js';
+import { eventually, PASSWORD, startTestApp, type TestApp } from './setup/test-app.js';
+import { E2E_REDIS_URL, WEB_ORIGIN } from './setup/test-env.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
@@ -311,12 +311,11 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
   it('adds the demo source to a workspace with the dev helper', async () => {
     const owner = await t.signUp('Ivy Ivers');
     const other = (await t.createWorkspace(owner.agent, 'Helper')).id;
-    const key = (await owner.agent.post(`/v1/workspaces/${other}/api-keys`).send({ name: 'Helper' }).expect(201)).body.key as string;
     // Not spawnSync: the API under test answers from this process.
     const runHelper = () =>
       promisify(execFile)('node', [new URL('../../../.docker/demo-db/add-demo-source.mjs', import.meta.url).pathname], {
         encoding: 'utf8',
-        env: { ...process.env, OTTERFLO_API_URL: t.url, OTTERFLO_API_KEY: key },
+        env: { ...process.env, OTTERFLO_API_URL: t.url, OTTERFLO_WEB_URL: WEB_ORIGIN, OTTERFLO_EMAIL: owner.email, OTTERFLO_PASSWORD: PASSWORD },
         timeout: 120_000,
       });
     const first = await runHelper();

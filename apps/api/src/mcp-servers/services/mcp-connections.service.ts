@@ -95,9 +95,10 @@ export class McpConnectionsService {
 
   // --- rows -------------------------------------------------------------------------------------
 
-  async server(serverId: string, manager: EntityManager = this.db.manager): Promise<ServerRow | null> {
+  /** A server's row; with `hold`, nobody else changes it or its tools until `manager`'s transaction ends (agents' calls don't wait for it). */
+  async server(serverId: string, manager: EntityManager = this.db.manager, hold = false): Promise<ServerRow | null> {
     if (!isUuid(serverId)) return null;
-    const rows: ServerRow[] = await manager.query(`SELECT ${SERVER_COLUMNS} FROM ${SERVER_FROM} WHERE s."id" = $1`, [serverId]);
+    const rows: ServerRow[] = await manager.query(`SELECT ${SERVER_COLUMNS} FROM ${SERVER_FROM} WHERE s."id" = $1${hold ? ' FOR NO KEY UPDATE OF s' : ''}`, [serverId]);
     return rows[0] ?? null;
   }
 
@@ -323,6 +324,8 @@ export class McpConnectionsService {
     const connection = await this.connectionFor(server, userId);
     if (!connection) return false;
     await this.db.transaction(async (manager) => {
+      // The server's row first, as every change of its tools takes it: two at once take turns, and never each wait for the other.
+      await this.server(server.id, manager, true);
       await manager.query(`DELETE FROM "mcp_server_connections" WHERE "id" = $1`, [connection.id]);
       await this.tools.settleSeenBy(manager, server.id);
     });

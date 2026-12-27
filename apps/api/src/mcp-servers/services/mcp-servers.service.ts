@@ -2,10 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { isSignedIn, requireSignedIn } from '../../auth/lib/looser.js';
 import { slugWithId } from '../../common/lib/app-links.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { PluginRule } from '../../plugins/lib/abilities.js';
+import { widerUse } from '../../plugins/lib/rule-changes.js';
 import { type AccessEntry, entryPath, PluginAccountsService, type Reach } from '../../plugins/services/plugin-accounts.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { type McpPolicyGate, MCP_POLICY_GATE, policyKey, type ToolPolicy } from '../lib/policy-gate.js';
@@ -25,7 +27,7 @@ import {
   type ServerSharing,
 } from '../lib/servers.js';
 import { checkTool } from '../lib/poisoning.js';
-import { startingRule, toolKind, type ListedTool, type ToolAnnotations, type ToolKind } from '../lib/tools.js';
+import { looserTool, startingRule, toolKind, type ListedTool, type ToolAnnotations, type ToolKind } from '../lib/tools.js';
 import { ConnectionProblem, McpConnectionsService, SERVER_COLUMNS, SERVER_FROM } from './mcp-connections.service.js';
 import { McpToolsService, parseToolRules, type ToolView } from './mcp-tools.service.js';
 
@@ -177,10 +179,10 @@ export class McpServersService {
     return this.db.query(`SELECT ${SERVER_COLUMNS} FROM ${SERVER_FROM} WHERE s."workspace_id" = $1 ORDER BY lower(s."name"), s."id"`, [workspaceId]);
   }
 
-  async entries(serverIds: readonly string[]): Promise<Map<string, AccessEntry[]>> {
+  async entries(serverIds: readonly string[], manager: EntityManager = this.db.manager): Promise<Map<string, AccessEntry[]>> {
     const map = new Map<string, AccessEntry[]>();
     if (!serverIds.length) return map;
-    const rows: Array<{ server_id: string; team_id: string; name: string; root_id: string; is_general: boolean; subpath: string | null }> = await this.db.query(
+    const rows: Array<{ server_id: string; team_id: string; name: string; root_id: string; is_general: boolean; subpath: string | null }> = await manager.query(
       `SELECT x."server_id", x."team_id", t."name", t."root_id", t."is_general", x."subpath"
          FROM "mcp_server_access" x JOIN "teams" t ON t."id" = x."team_id" WHERE x."server_id" = ANY($1::uuid[])
         ORDER BY t."is_general" DESC, lower(t."name"), x."subpath" NULLS FIRST`,
@@ -402,6 +404,8 @@ export class McpServersService {
     input: { url?: unknown; name?: unknown; auth?: unknown; key?: unknown; keyHeader?: unknown; sharing?: unknown; usedBy?: unknown; tools?: unknown },
   ): Promise<ServerListItem> {
     const membership = await this.access.membership(actor, workspaceId);
+    // It gives agents tools they didn't have, from any server: a person adds it.
+    requireSignedIn(actor);
     const ws = membership.workspace.id;
     const role = membership.role as Role;
     const reach = await this.accounts.personReach(ws, actor.userId, role);
@@ -502,6 +506,8 @@ export class McpServersService {
       sharing = input.sharing as ServerSharing;
     }
     const sharingChanged = sharing !== server.sharing;
+    // Whose plugin it is, and with whose sign-in agents use it, is for a person to change.
+    if (sharingChanged) requireSignedIn(actor);
     let usedBy: Array<{ teamId: string; subpath: string | null }> | null = null;
     if (sharing === 'only_me') {
       if (input.usedBy !== undefined && !(Array.isArray(input.usedBy) && input.usedBy.length === 0)) throw invalid('Only one person uses it: leave usedBy out.', { field: 'usedBy' });
@@ -510,12 +516,17 @@ export class McpServersService {
       usedBy = await this.usedByOf(server.workspace_id, input.usedBy, reach);
     }
     const rules = parseToolRules(input.toolRules, 'toolRules', true);
-    const reviews = this.reviews({ ...server, sharing, owner_user_id: sharing === 'only_me' ? (server.owner_user_id ?? actor.userId) : null }, reach);
+    const owner = sharing === 'only_me' ? (server.owner_user_id ?? actor.userId) : null;
+    const reviews = this.reviews({ ...server, sharing, owner_user_id: owner }, reach);
+    let current: boolean;
     try {
-      await this.db.transaction(async (manager) => {
+      current = await this.db.transaction(async (manager) => {
+        const now = await this.connections.server(server.id, manager, true);
+        if (now?.sharing !== server.sharing || now.owner_user_id !== server.owner_user_id) return false;
+        if (!isSignedIn(actor) && (await this.givesMore(manager, server.id, usedBy, rules, reviews))) requireSignedIn(actor);
         await manager.query(
           `UPDATE "mcp_servers" SET "name" = COALESCE($2, "name"), "sharing" = $3, "owner_user_id" = $4, "updated_by" = $5, "updated_at" = now() WHERE "id" = $1`,
-          [server.id, name, sharing, sharing === 'only_me' ? (server.owner_user_id ?? actor.userId) : null, actor.userId],
+          [server.id, name, sharing, owner, actor.userId],
         );
         if (usedBy) await this.replaceUsedBy(manager, server.id, usedBy);
         if (sharingChanged) {
@@ -540,18 +551,40 @@ export class McpServersService {
             }
           }
         }
+        return true;
       });
     } catch (error) {
       if (this.isNameClash(error)) throw this.nameTaken(name ?? server.name);
       throw error;
     }
-    return this.get(actor, server.id);
+    // It became someone else's, or the team's, meanwhile: answered as if it was asked now.
+    return current ? this.get(actor, server.id) : this.update(actor, serverId, input);
+  }
+
+  /** Whether new teams or rules let agents do more with a plugin than they may now, its row held (contracts/plugins.md, "With an API key"). */
+  private async givesMore(
+    manager: EntityManager,
+    serverId: string,
+    usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }> | null,
+    rules: ReadonlyMap<string, PluginRule | null>,
+    reviews: boolean,
+  ): Promise<boolean> {
+    if (usedBy && widerUse((await this.entries([serverId], manager)).get(serverId) ?? [], usedBy)) return true;
+    const tools = rules.size ? await this.tools.rows(serverId, manager, true) : [];
+    return tools.some((tool) => {
+      const rule = rules.get(tool.name);
+      if (rule === undefined) return false;
+      // Turning on a tool that waits for a review reviews it.
+      return looserTool(tool, { ...tool, rule, state: reviews && rule && rule !== 'off' ? 'active' : tool.state });
+    });
   }
 
   /** `DELETE /v1/mcp-servers/:id`: removes it, its sign-ins and its tools; cards waiting on it are canceled. */
   async remove(actor: Actor, serverId: string): Promise<{ deleted: true }> {
     const { server } = await this.requireManager(actor, serverId);
     await this.db.transaction(async (manager) => {
+      // Its row before its cards, as a change takes them: the two never block each other.
+      await this.connections.server(server.id, manager, true);
       await this.cancelWaiting(manager, server.id, 'The plugin was removed, so this no longer applies.');
       await manager.query(`DELETE FROM "mcp_servers" WHERE "id" = $1`, [server.id]);
     });
@@ -572,6 +605,8 @@ export class McpServersService {
   async review(actor: Actor, serverId: string, input: { tools?: unknown }): Promise<ServerPage> {
     const { server, reach } = await this.readable(actor, serverId);
     if (!this.reviews(server, reach)) throw forbidden('Only owners and admins review a plugin’s tools.');
+    // Reading what a tool says it does is what a review is for, so a person does it.
+    requireSignedIn(actor);
     const rules = parseToolRules(input.tools, 'tools', false);
     if (!rules.size) throw invalid('Name the tools to review, each with its rule.', { field: 'tools' });
     await this.tools.review(server.id, rules, actor.userId);
@@ -585,6 +620,7 @@ export class McpServersService {
   async decide(actor: Actor, serverId: string, decision: unknown): Promise<ServerPage> {
     const { server, reach } = await this.readable(actor, serverId);
     if (reach.role === 'member') throw forbidden('Only owners and admins approve plugins.');
+    requireSignedIn(actor);
     if (decision !== 'approve' && decision !== 'decline') throw invalid('decision is approve or decline.', { field: 'decision' });
     await this.setApproval(server.id, decision === 'approve' ? 'active' : 'declined', actor.userId);
     // Approving it allows it in the workspace's policy too, so it isn't paused there.
@@ -606,6 +642,8 @@ export class McpServersService {
   async connect(actor: Actor, serverId: string, input: { key?: unknown }): Promise<{ url: string | null; signInId: string | null; connection: ConnectionJson | null }> {
     const { server, reach } = await this.readable(actor, serverId);
     this.connections.assertMayConnect(server, reach.role, actor.userId);
+    // A sign-in is what agents call its tools with: a person gives it.
+    requireSignedIn(actor);
     if (server.status !== 'active') throw conflict(server.status === 'pending_approval' ? 'This plugin waits for an owner or admin to approve it.' : 'This plugin was declined.', { reason: server.status });
     if (!(await this.gate.isAllowed(server.workspace_id, policyKey(server.id)))) throw conflict('Your workspace’s policy doesn’t allow this plugin now.', { reason: 'policy' });
     if (server.auth === 'none') {

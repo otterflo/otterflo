@@ -86,7 +86,7 @@ export class AgentsService {
     const agent = findAgent(agentId);
     if (!agent) throw notFound(`There is no agent "${agentId}".`);
     if (agent.builtIn && !enabled) throw invalid(`${agent.name} is the built-in agent, so it can't be turned off.`);
-    if (!agent.builtIn && !(await this.settings.setDisabled(workspaceId, agent.id, !enabled))) {
+    if (!agent.builtIn && !(await this.settings.setDisabled(actor, workspaceId, agent.id, !enabled))) {
       throw conflict(`${agent.name} is the default agent. Choose another default agent first.`);
     }
     const entry = (await this.entries(workspaceId)).find((item) => item.id === agent.id);

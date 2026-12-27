@@ -2,6 +2,7 @@
 // its fingerprint, the rule it starts with, what kind of change it is, and how a listing from a
 // connection changes what is kept. Framework-free.
 import { createHash } from 'node:crypto';
+import { looserRule } from '../../auth/lib/looser.js';
 import { isPluginRule, type PluginRule } from '../../plugins/lib/abilities.js';
 import { checkTool } from './poisoning.js';
 
@@ -127,6 +128,12 @@ export function toolRule(tool: Pick<KeptTool, 'state' | 'rule' | 'annotations'>)
   if (tool.state !== 'active') return 'off';
   return tool.rule && isPluginRule(tool.rule) ? tool.rule : startingRule(tool.annotations);
 }
+
+type Ruled = Parameters<typeof toolRule>[0];
+
+/** Whether a change lets agents do more with a tool: by the rule a call meets, and by the rule waiting behind a review. */
+export const looserTool = (before: Ruled, after: Ruled): boolean =>
+  looserRule(toolRule(before), toolRule(after)) || looserRule(toolRule({ ...before, state: 'active' }), toolRule({ ...after, state: 'active' }));
 
 /** Whether a tool is held for a review: new, changed or suspicious. */
 export const awaitsReview = (state: ToolState): boolean => state !== 'active';

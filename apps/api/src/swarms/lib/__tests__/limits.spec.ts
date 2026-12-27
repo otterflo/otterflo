@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_HELPERS_SETTINGS, helpersPatchProblem, limitsFor, mergeHelpersSettings, resolveHelpersSettings } from '../limits.js';
+import { DEFAULT_HELPERS_SETTINGS, type HelpersSettings, helpersPatchProblem, limitsFor, looserHelpers, mergeHelpersSettings, resolveHelpersSettings } from '../limits.js';
 import { helperError, isHelperToolError, notBuilt } from '../helper-errors.js';
 import { AppError } from '../../../common/lib/errors.js';
 
@@ -37,6 +37,25 @@ describe('helpers settings', () => {
     expect(mergeHelpersSettings(stored, { maxPerLead: null, routines: { maxAtOnce: null } })).toEqual({ plans: 'off' });
     expect(mergeHelpersSettings(stored, { plans: null, maxPerLead: null, routines: null })).toBeNull();
     expect(mergeHelpersSettings(stored, null)).toBeNull();
+  });
+
+  it('let runs start more with any one limit higher, helpers on, or their plans allowed; never with one lower', () => {
+    const settings = DEFAULT_HELPERS_SETTINGS;
+    const more: HelpersSettings[] = [
+      { ...settings, maxPerLead: 9 },
+      { ...settings, maxAtOnce: 5 },
+      { ...settings, maxDepth: 2 },
+      { ...settings, retries: 3 },
+      { ...settings, routines: { ...settings.routines, maxPerLead: 5 } },
+      { ...settings, routines: { ...settings.routines, maxAtOnce: 3 } },
+    ];
+    for (const one of more) {
+      expect([one, looserHelpers(settings, one), looserHelpers(one, settings)]).toEqual([one, true, false]);
+      // One higher counts, whatever is lower beside it.
+      expect(looserHelpers(settings, { ...one, enabled: false, plans: 'off' })).toBe(true);
+    }
+    for (const less of [{ ...settings, enabled: false }, { ...settings, plans: 'off' as const }]) expect([less, looserHelpers(settings, less), looserHelpers(less, settings)]).toEqual([less, false, true]);
+    expect(looserHelpers(settings, settings)).toBe(false);
   });
 
   it("give a routine-led tree the routines' limits, never above the workspace's, and its routine's maxHelpers", () => {
