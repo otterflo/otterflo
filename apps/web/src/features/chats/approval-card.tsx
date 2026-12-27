@@ -27,7 +27,7 @@ import { FileIcon } from "@/features/files/file-icon";
 import { PluginApprovalCard } from "@/features/plugins/approval-card";
 import { DecisionCard, DecisionOutcomeRow, isReadableDecision } from "@/features/swarms/decision-card";
 import { ApprovalInput } from "./approval-input";
-import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, offersAlwaysAllow, toolName } from "./approval-text";
+import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, goesOut, isSandboxTool, offersAlwaysAllow, toolName } from "./approval-text";
 import { baseName, clockTime, firstName, timeLeft } from "./format";
 import { PlaceList, PlaceMark } from "./hidden-line";
 import { hiddenPlaces } from "./hidden-text";
@@ -116,7 +116,6 @@ export function ApprovalCard({
         agentName={agentName}
         viewerId={viewerId}
         deciding={deciding}
-        denying={denying}
         onDecide={(decision, inputs) => onDecide(decision, undefined, inputs)}
       />
     );
@@ -164,10 +163,12 @@ function ToolApprovalCard({
   const busy = deciding !== undefined;
   const allowable = canAllow(approval);
   const place = approvalPlace(approval);
+  // Then only keys inside it answer it, so a click on it puts the focus there.
+  const out = goesOut(approval);
 
   return (
     // It stands on its own while it waits, in amber, the color for "needs you" (the chat flow).
-    <Card data-approval-card={approval.id} aria-label={approvalQuestion(approval.title)} className="gap-0 border-warning/55 bg-background">
+    <Card tabIndex={out ? -1 : undefined} data-approval-card={approval.id} data-goes-out={out || undefined} aria-label={approvalQuestion(approval.title)} className="gap-0 border-warning/55 bg-background">
       <div className="flex flex-col gap-3 p-3.5">
         <div className="flex items-start gap-3">
           <ToolMark approval={approval} agent={agent} />
@@ -275,7 +276,8 @@ function DenyForm({
     onDeny(reason);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!reason && matchesShortcut(event.nativeEvent, APPROVAL_SHORTCUTS.deny, platform)) {
+    // Held down, the ⌘⌫ that opened this field would deny before a word is typed.
+    if (!reason && !event.repeat && matchesShortcut(event.nativeEvent, APPROVAL_SHORTCUTS.deny, platform)) {
       event.preventDefault();
       onDeny();
     }

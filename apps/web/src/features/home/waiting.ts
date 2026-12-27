@@ -1,4 +1,4 @@
-import { approvalLabel } from "@/features/chats/approval-text";
+import { approvalLabel, canAllow, goesOut } from "@/features/chats/approval-text";
 import type { InboxItem } from "@/features/inbox/use-inbox";
 import type { InstructionsRequest } from "@/features/instructions/types";
 import { suggestionHeading } from "@/features/memory/rows";
@@ -49,8 +49,8 @@ export function inboxCard(item: InboxItem): WaitingCard | null {
       from: { kind: "agent", name: item.agentName },
       title: approvalLabel(approval),
       body: approval.hidden ? "It used something you can't open. Look first to see where it ran." : approval.details || (where ? `In ${where}.` : ""),
-      // A card the API cut short, or hidden from the reader, can't be allowed from here.
-      actions: approval.hidden || approval.inputTruncated ? [{ id: "look", label: "Look first" }] : [{ id: "approve", label: "Approve" }, { id: "look", label: "Look first" }],
+      // A card the API cut short, or hidden from the reader, can't be allowed from here. Nor can an email or a post: what goes out doesn't show here.
+      actions: !canAllow(approval) || goesOut(approval) ? [{ id: "look", label: "Look first" }] : [{ id: "approve", label: "Approve" }, { id: "look", label: "Look first" }],
       teamKey: taskKey(approval.run?.taskId),
       item: { kind: "inbox", item },
     };

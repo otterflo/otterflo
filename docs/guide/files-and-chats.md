@@ -70,9 +70,11 @@ In the box, under your message:
 - **The model picker** shows the agent or model for your next message. The otter on a blue tile marks Otterflo’s own agent.
 - **Mode**, at the right, says how the run goes about changes. **Auto** (the default) works on its own and asks before anything destructive. **Ask** asks before each change: its cards offer **Allow once** and **Deny**, never **Always allow**, and the run's steps say **Ask** beside the model. **Plan first** plans and waits for your approval before it changes anything. The chat keeps its mode on this device. Plan first runs on Otterflo's runners and your team's servers, not yet on your own computer, server or cloud machine: there the menu says so, and the message goes in Auto.
 - **The mic** turns what you say into text, where your browser or workspace can.
-- **Send** is the round up arrow. Click it or press Enter to send. Shift + Enter adds a line. While an agent works, **Stop** and the queue button sit beside Send.
+- **Send** is the round up arrow. Click it or press Enter to send; ⌘↵ (Ctrl ↵ on Windows and Linux) sends too. Shift + Enter adds a line. While an agent works, **Stop** and the queue button sit beside Send.
 
 Every menu works from the keyboard, and the focus goes back to your message after a pick.
+
+When an agent asks for your OK in the chat, ⌘↵ in an empty message box allows it once, and ⌘⌫ opens **Deny**. With a message in the box, those keys are for the message. An email, a post or a change in a connected app is answered on its card only: click the card first to use its keys.
 
 ## When an agent finishes
 

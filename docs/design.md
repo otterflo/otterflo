@@ -256,13 +256,17 @@ On web and desktop, action buttons show their shortcut as a key chip inside the 
 | Cancel, close, dismiss | Esc | Esc |
 | Deny, reject, Rewind, discard | ⌘⌫ | Ctrl ⌫ |
 | Always allow (deliberately harder to press) | ⌥⌘↵ | Ctrl Alt ↵ |
-| Send a message | ↵ (⇧↵ adds a line) | ↵ |
+| Send a message | ↵ or ⌘↵ (⇧↵ adds a line) | ↵ or Ctrl ↵ |
 | Stop a running agent | ⌘. | Ctrl . |
 | Command palette (search) | ⌘K | Ctrl K |
 | Search, with the preview on | ⌘⇧F | Ctrl Shift F |
 | Ask (in the palette) | ⇧↵ | Shift ↵ |
 
 - Shortcuts act on whatever has focus: an open dialog first, then the focused card, bar or form. So ⌘↵ in an approval card and ⌘↵ in the Keep / Rewind bar never collide.
+- In a chat, an empty message box passes ⌘↵, ⌥⌘↵ and ⌘⌫ on to the card that waits. With a message in it, or on its way, none of them answers a card: ⌘↵ sends the message. A card for something that goes out through an app (an email, a post) takes its keys only inside the card, and while its text is edited ⌘⌫ deletes text and never says Not now.
+- A key that wasn't pressed for the card answers nothing: one held down, one an input method took, one from another field, a dialog, a menu or a link, and one within a second of a card showing up or being answered, or of a message leaving the box.
+- A click in a chat, a task or a lead's group in the Inbox answers the card it was meant for. The second half of a double click answers nothing, since its first half may have put another card there, and a card for something that goes out through an app takes no click within a second of a card showing up or being answered.
+- In the Inbox the next row opens by itself once one is answered. Its buttons and their keys answer it after a second, so a double click, or ⌘↵ pressed twice, never answers a row nobody has read. A row picked with J, K or a click answers at once.
 - Shortcuts never bind page-wide implicitly. A button's shortcut works only inside a scope: dialogs, alert dialogs, sheets and cards are scopes, and any other panel, bar or form opts in with `ShortcutScope`. A page opts in by wrapping its main content in `<ShortcutScope page>`, which also takes keys while nothing has focus. Use one page scope per page.
 - Cancel in an alert dialog shows Esc on its chip by default.
 - The chip sits after the label with a 6px gap. It is 16px tall in 28px buttons and 14px in 24px buttons, with 4px side padding, 4px radius and Inter 11px medium.

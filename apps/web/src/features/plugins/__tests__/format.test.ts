@@ -6,15 +6,16 @@ import {
   addableEntries,
   canOpen,
   cantSeeLine,
-  cardCalls,
   connectAction,
   disconnectLine,
   editedInputs,
   editLabel,
+  editReach,
   folderLine,
   groupCount,
+  goingOut,
   hasEdits,
-  personalize,
+  notNowKey,
   pluginSections,
   reconnectBlock,
   rowSubtitle,
@@ -22,12 +23,18 @@ import {
   ruleHint,
   ruleLabel,
   ruleSummary,
+  sameText,
   sendLabel,
   statusNote,
+  stillIn,
   teamList,
+  titleFor,
   usedByLine,
+  withoutAddress,
+  withText,
 } from "../format";
-import { ACTIONS, ALEX_MAIL, CATALOG, EMAIL_CARD, EMAIL_INPUT, GITHUB, HELLO_ACCOUNT, HELLO_MAIL, NOTION, ME, PLUGINS, POST_CARD, POSTGRES } from "./fixtures";
+import { readPluginApproval } from "../approval";
+import { ACTIONS, ALEX_MAIL, CATALOG, EMAIL_CARD, FORWARD_CARD, GITHUB, HELLO_ACCOUNT, HELLO_MAIL, NOTION, ME, PLUGINS, POST_CARD, POSTGRES, REPLY_CARD } from "./fixtures";
 
 describe("W120's groups", () => {
   it("lists the groups in the contract's order, each with its rows, then its Connect chips", () => {
@@ -191,47 +198,171 @@ describe("W125, a write card", () => {
     expect(sendLabel({ ...EMAIL_CARD, items: 1, preview: { ...EMAIL_CARD.preview, to: ["riley@globex.example"] } as never })).toBe("Send");
     expect(sendLabel({ ...EMAIL_CARD, ability: { id: "draft", label: "Write drafts" } })).toBe("Save 3 drafts");
     expect(sendLabel(EMAIL_CARD, 2, 2)).toBe("Send to 2");
+    // Several emails to one person.
+    expect(sendLabel(EMAIL_CARD, 3, 1)).toBe("Send 3");
     expect(sendLabel(POST_CARD)).toBe("Post now");
+    expect(sendLabel({ ...POST_CARD, items: 3 })).toBe("Post 3 now");
+    const message = { ...POST_CARD, preview: { kind: "message" as const, to: "#support", text: "On it.", media: [] } };
+    expect(sendLabel(message)).toBe("Send");
+    expect(sendLabel({ ...message, items: 2 })).toBe("Send 2");
     expect(sendLabel({ ...POST_CARD, preview: { kind: "fields", rows: [] } })).toBe("Allow");
     expect(editLabel(EMAIL_CARD)).toBe("Edit the draft");
     expect(editLabel(POST_CARD)).toBe("Edit the post");
     expect(editLabel({ ...POST_CARD, editable: false })).toBeNull();
+    // ⌘⌫ deletes to the start of the line in the fields it opens (Ctrl ⌫ a word), so it can't say Not now there.
+    expect(notNowKey(false)).toBe("mod+backspace");
+    expect(notNowKey(true)).toBeUndefined();
   });
 
-  it("reads a batch's calls, one call's input, or run_plugin_api's own input", () => {
-    expect(cardCalls(EMAIL_INPUT, 3)).toHaveLength(3);
-    expect(cardCalls({ api: "sample-app.create_post", input: { text: "Hi" } }, 1)).toEqual([{ text: "Hi" }]);
-    expect(cardCalls({ text: "Hi" }, 1)).toEqual([{ text: "Hi" }]);
+  it("doesn't count a reply's copies as who it goes to", () => {
+    const copied = { ...REPLY_CARD, inputs: [{ ...REPLY_CARD.inputs![0], cc: ["dana@acme.example", "sam@acme.example"] }] };
+    expect(sendLabel(copied, 1, goingOut(copied, []).people.length)).toBe("Send");
+    expect(sendLabel({ ...REPLY_CARD, items: 2 })).toBe("Send 2");
+    // Both copies taken out, it still goes to the person it answers.
+    const alone = withoutAddress(copied, withoutAddress(copied, [], [0], "dana@acme.example"), [0], "sam@acme.example");
+    expect(editedInputs(copied, alone)).toEqual([{ ...REPLY_CARD.inputs![0], cc: [] }]);
+    expect(goingOut(copied, alone).calls).toBe(1);
+    expect(sendLabel({ ...FORWARD_CARD, preview: { ...FORWARD_CARD.preview, cc: ["dana@acme.example"] } as never })).toBe("Send to 2");
   });
 
-  it("keeps each person's name when the first email's text is edited", () => {
-    const first = "Hi Riley, thanks for trying Acme.";
-    expect(personalize("Hi Riley, thanks for trying Acme this week!", first, "Hi Jamie, thanks for trying Acme.")).toBe("Hi Jamie, thanks for trying Acme this week!");
-    expect(personalize("Hello there, thanks.", first, "Hi Jamie, thanks for trying Acme.")).toBe("Hello there, thanks.");
-    expect(personalize("Same for all", "Same", "Same")).toBe("Same for all");
-    expect(personalize("Hi Sam, see you.", "Hi Sam, hello.", "Hi Sara, hello.")).toBe("Hi Sara, see you.");
+  it("names what is left once someone is taken out", () => {
+    expect(titleFor(EMAIL_CARD, { calls: 2, people: ["riley@globex.example", "jamie@brightside.example"] }, false)).toBe("Send 2 emails to 2 people?");
+    expect(titleFor(EMAIL_CARD, { calls: 2, people: ["riley@globex.example", "jamie@brightside.example"] }, true)).toBe("Send this email to 2 people?");
+    expect(titleFor(EMAIL_CARD, { calls: 1, people: ["riley@globex.example"] }, false)).toBe("Send this email to riley@globex.example?");
+    expect(titleFor({ ...EMAIL_CARD, ability: { id: "draft", label: "Write drafts" } }, { calls: 2, people: [] }, false)).toBe("Save 2 drafts?");
+    expect(titleFor(REPLY_CARD, { calls: 1, people: [] }, false)).toBe("Send this reply?");
+    expect(titleFor(REPLY_CARD, { calls: 2, people: ["sam@acme.example"] }, false)).toBe("Send 2 replies?");
+    expect(titleFor(FORWARD_CARD, { calls: 1, people: ["sam@acme.example"] }, false)).toBe("Forward this to sam@acme.example?");
+    expect(titleFor(FORWARD_CARD, { calls: 2, people: ["sam@acme.example", "dana@acme.example"] }, false)).toBe("Forward 2 emails to 2 people?");
+  });
+
+  it("edits the calls themselves, so a file and a value the shown copy hides go out as they are", () => {
+    const file = "JVBERi0xLjcKJcOkw7zDtsOf".repeat(2000);
+    const call = { to: ["riley@globex.example"], subject: "Your invoice", text: "Hi Riley, attached.", replyToken: "acme-4821", attachments: [{ filename: "invoice.pdf", mimeType: "application/pdf", contentBase64: file }] };
+    const plugin = readPluginApproval({ ...EMAIL_CARD, items: 1, inputs: [call], preview: { ...EMAIL_CARD.preview, to: call.to, subject: call.subject, body: call.text, messages: 1 } })!;
+    expect(editedInputs(plugin, [{ body: "Hi Riley, here it is." }])).toEqual([{ ...call, text: "Hi Riley, here it is." }]);
+    expect(editedInputs(plugin, [{ subject: "Your November invoice" }])).toEqual([{ ...call, subject: "Your November invoice" }]);
+  });
+
+  it("offers no edit when the calls didn't all come with the card", () => {
+    expect(readPluginApproval({ ...EMAIL_CARD, inputs: undefined })).not.toHaveProperty("inputs");
+    expect(readPluginApproval({ ...EMAIL_CARD, inputs: EMAIL_CARD.inputs!.slice(1) })).not.toHaveProperty("inputs");
+    expect(readPluginApproval({ ...EMAIL_CARD, inputs: [null, "x", {}] })).not.toHaveProperty("inputs");
+    expect(editLabel(readPluginApproval({ ...EMAIL_CARD, inputs: undefined })!)).toBeNull();
+  });
+
+  it("changes only the email it was edited in, so no one gets what was written to someone else", () => {
+    const invoice = (name: string, at: string, amount: string) => ({ to: [`${name.toLowerCase()}@${at}.example`], subject: `${name}, your invoice`, text: `Hi ${name}, your invoice is ${amount}.` });
+    const calls = [invoice("Riley", "globex", "$4,200"), invoice("Jamie", "brightside", "$310"), invoice("Morgan", "harbor", "$95")];
+    const plugin = { ...EMAIL_CARD, inputs: calls };
+    const first = withText(plugin, [], 0, { body: "Hello Riley, you owe Acme $4,200 by Friday." });
+    expect(editedInputs(plugin, first)).toEqual([{ ...calls[0], text: "Hello Riley, you owe Acme $4,200 by Friday." }, calls[1], calls[2]]);
+    // Then the second one's subject, and back to the first: each keeps its own.
+    const second = withText(plugin, first, 1, { subject: "Jamie, your invoice is late" });
+    expect(editedInputs(plugin, withText(plugin, second, 0, { subject: "Riley, one more thing" }))).toEqual([
+      { ...calls[0], subject: "Riley, one more thing", text: "Hello Riley, you owe Acme $4,200 by Friday." },
+      { ...calls[1], subject: "Jamie, your invoice is late" },
+      calls[2],
+    ]);
+    // The name in the greeting alone makes them different emails too.
+    expect(editedInputs(EMAIL_CARD, withText(EMAIL_CARD, [], 0, { body: "Hi Riley, see you Thursday." })).slice(1)).toEqual(EMAIL_CARD.inputs!.slice(1));
+  });
+
+  it("changes every call when all of them say the same", () => {
+    const calls = ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"].map((address, n) => ({ to: [address], ...(n === 2 ? { cc: ["sam@acme.example"] } : {}), subject: "We moved", text: "New address: 1 Main St." }));
+    const plugin = { ...EMAIL_CARD, inputs: calls };
+    expect(sameText(plugin)).toBe(true);
+    expect(editedInputs(plugin, withText(plugin, [], 0, { body: "New address: 2 Main St." }))).toEqual(calls.map((call) => ({ ...call, text: "New address: 2 Main St." })));
+    // One of them has an HTML part of its own, which says something else.
+    expect(sameText({ ...plugin, inputs: [...calls.slice(1), { ...calls[0]!, html: "<p>Old address</p>" }] })).toBe(false);
+    const posts = { ...POST_CARD, items: 2, inputs: [{ text: "One" }, { text: "Two" }] };
+    expect(editedInputs(posts, withText(posts, [], 0, { text: "One!" }))).toEqual([{ text: "One!" }, { text: "Two" }]);
+  });
+
+  it("says which emails a change goes into, and counts only those still going out", () => {
+    const calls = ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"].map((address) => ({ to: [address], subject: "We moved", text: "New address: 1 Main St." }));
+    const same = { ...EMAIL_CARD, inputs: calls };
+    expect(editReach(same)).toBe("Your change goes into all 3 emails.");
+    const two = goingOut(same, withoutAddress(same, [], [0, 1, 2], "jamie@brightside.example"));
+    expect(editReach(same, two.calls)).toBe("Your change goes into all 2 emails.");
+    expect(editReach(EMAIL_CARD, 2)).toBe("Your change goes into this email only.");
+    expect(editReach({ ...POST_CARD, items: 2, inputs: [{ text: "One" }, { text: "Two" }] })).toBe("Your change goes into this post only.");
+    // One email, or one left: nothing to tell apart.
+    expect(editReach({ ...EMAIL_CARD, items: 1, inputs: [calls[0]!] })).toBeNull();
+    expect(editReach(same, 1)).toBeNull();
+  });
+
+  it("leaves the text of an email with an HTML version alone, since the change would miss what most people read", () => {
+    const call = { to: ["riley@globex.example", "jamie@brightside.example"], subject: "Your invoice", text: "You owe $310.", html: "<p>You owe $310.</p>" };
+    const plugin = { ...EMAIL_CARD, items: 1, inputs: [call] };
+    expect(editedInputs(plugin, withText(plugin, [], 0, { body: "You owe $95." }))[0]).toBe(call);
+    expect(hasEdits(plugin, [{ body: "You owe $95." }])).toBe(false);
+    // Its subject and who it goes to are the same for both.
+    expect(editLabel(plugin)).toBe("Edit the draft");
+    expect(editedInputs(plugin, [{ subject: "Your November invoice", removed: ["jamie@brightside.example"] }])).toEqual([{ ...call, subject: "Your November invoice", to: ["riley@globex.example"] }]);
+    // An email of the same batch without one is edited as ever.
+    const batch = { ...EMAIL_CARD, items: 2, inputs: [call, { to: ["morgan@harbor.example"], subject: "Your invoice", text: "You owe $310." }] };
+    expect(editedInputs(batch, withText(batch, [], 1, { body: "You owe $95." }))).toEqual([call, { ...batch.inputs[1], text: "You owe $95." }]);
   });
 
   it("sends the edited calls in order, with null for a person taken out", () => {
-    const edits = { subject: "Your Acme trial: a 15-minute call?", body: EMAIL_CARD.preview.kind === "email" ? EMAIL_CARD.preview.body.replace("Want 15", "Want 20") : "", removed: ["morgan@harbor.example"] };
-    const inputs = editedInputs(EMAIL_CARD, EMAIL_INPUT, edits);
-    expect(inputs).toHaveLength(3);
-    expect(inputs[0]).toEqual({ to: ["riley@globex.example"], subject: "Your Acme trial: a 15-minute call?", text: expect.stringMatching(/^Hi Riley, .*Want 20 minutes/) });
-    expect(inputs[1]).toEqual({ to: ["jamie@brightside.example"], subject: "Your Acme trial: a 15-minute call?", text: expect.stringMatching(/^Hi Jamie, .*Want 20 minutes/) });
-    expect(inputs[2]).toBeNull();
+    const edits = withoutAddress(EMAIL_CARD, withText(EMAIL_CARD, [], 0, { subject: "Your Acme trial: a 15-minute call?" }), [2], "morgan@harbor.example");
+    const inputs = editedInputs(EMAIL_CARD, edits);
+    expect(inputs).toEqual([{ ...EMAIL_CARD.inputs![0], subject: "Your Acme trial: a 15-minute call?" }, EMAIL_CARD.inputs![1], null]);
     expect(hasEdits(EMAIL_CARD, edits)).toBe(true);
-    expect(hasEdits(EMAIL_CARD, { subject: EMAIL_CARD.preview.kind === "email" ? EMAIL_CARD.preview.subject : "" })).toBe(false);
+    expect(goingOut(EMAIL_CARD, edits)).toEqual({ calls: 2, people: ["riley@globex.example", "jamie@brightside.example"] });
+  });
+
+  it("counts a text typed back to what it was as no edit", () => {
+    const typed = withText(EMAIL_CARD, [], 0, { subject: "Your Acme trial" });
+    expect(hasEdits(EMAIL_CARD, typed)).toBe(true);
+    expect(hasEdits(EMAIL_CARD, withText(EMAIL_CARD, typed, 0, { subject: "Your Acme trial: a quick setup call?" }))).toBe(false);
+    expect(hasEdits(EMAIL_CARD, withText(EMAIL_CARD, [], 0, { body: String(EMAIL_CARD.inputs![0]!.text) }))).toBe(false);
+  });
+
+  it("doesn't count who was copied in an email that won't go out any more", () => {
+    const calls = [{ to: ["riley@globex.example"], cc: ["sam@acme.example"], subject: "Hi", text: "One" }, { to: ["jamie@brightside.example"], subject: "Hi", text: "Two" }];
+    const plugin = { ...EMAIL_CARD, items: 2, inputs: calls };
+    expect(goingOut(plugin, [])).toEqual({ calls: 2, people: ["riley@globex.example", "sam@acme.example", "jamie@brightside.example"] });
+    expect(goingOut(plugin, withoutAddress(plugin, [], [0], "riley@globex.example"))).toEqual({ calls: 1, people: ["jamie@brightside.example"] });
+  });
+
+  it("takes an address out of the email it was taken out of, and of no other", () => {
+    const call = (name: string) => ({ to: [`${name}@globex.example`], cc: ["sam@acme.example"], subject: "Hi", text: name });
+    const calls = [call("riley"), call("jamie")];
+    const plugin = { ...EMAIL_CARD, items: 2, inputs: calls };
+    expect(editedInputs(plugin, withoutAddress(plugin, [], [1], "sam@acme.example"))).toEqual([calls[0], { ...calls[1], cc: [] }]);
+    // An edit in one, then a person taken out of the other, then of the first: each keeps its own.
+    const edits = withoutAddress(plugin, withoutAddress(plugin, withText(plugin, [], 0, { body: "Riley!" }), [1], "sam@acme.example"), [0], "sam@acme.example");
+    expect(editedInputs(plugin, edits)).toEqual([{ ...calls[0], cc: [], text: "Riley!" }, { ...calls[1], cc: [] }]);
+  });
+
+  it("shows nobody who was taken out, however their address is written in another row", () => {
+    const call = { to: ["Riley@Globex.example", "jamie@brightside.example"], cc: ["riley@globex.example", "sam@acme.example"], subject: "Hi", text: "Hello" };
+    const plugin = { ...EMAIL_CARD, items: 1, inputs: [call] };
+    const edits = withoutAddress(plugin, [], [0], "Riley@Globex.example");
+    const kept = { to: ["jamie@brightside.example"], cc: ["sam@acme.example"] };
+    expect(editedInputs(plugin, edits)).toEqual([{ ...call, ...kept }]);
+    expect({ to: call.to.filter(stillIn(edits[0]!)), cc: call.cc.filter(stillIn(edits[0]!)) }).toEqual(kept);
+  });
+
+  it("offers no edit of a text that isn't plain text", () => {
+    expect(editLabel({ ...POST_CARD, inputs: [{ text: [{ type: "text", text: "Hi" }] }] })).toBeNull();
+    expect(editLabel({ ...POST_CARD, inputs: [{}] })).toBe("Edit the post");
   });
 
   it("takes one address out of a single email's list, and edits a post's text", () => {
-    const single = { ...EMAIL_CARD, items: 1, preview: { ...EMAIL_CARD.preview, paths: { to: "message.to", subject: "message.subject" } } } as typeof EMAIL_CARD;
+    const single = (input: Record<string, unknown>) =>
+      ({ ...EMAIL_CARD, items: 1, inputs: [input], preview: { ...EMAIL_CARD.preview, paths: { to: "message.to", subject: "message.subject" } } }) as typeof EMAIL_CARD;
     const input = { message: { to: ["riley@globex.example", "jamie@brightside.example"], subject: "Hello" } };
-    expect(editedInputs(single, input, { removed: ["jamie@brightside.example"] })).toEqual([{ message: { to: ["riley@globex.example"], subject: "Hello" } }]);
-    expect(editedInputs(single, { message: { to: "riley@globex.example, jamie@brightside.example" } }, { removed: ["jamie@brightside.example"] })).toEqual([
+    expect(editedInputs(single(input), [{ removed: ["jamie@brightside.example"] }])).toEqual([{ message: { to: ["riley@globex.example"], subject: "Hello" } }]);
+    expect(editedInputs(single({ message: { to: "riley@globex.example, jamie@brightside.example" } }), [{ removed: ["jamie@brightside.example"] }])).toEqual([
       { message: { to: "riley@globex.example" } },
     ]);
-    expect(editedInputs(POST_CARD, { api: "sample-app.create_post", input: { text: "Old" } }, { text: "New" })).toEqual([{ text: "New" }]);
-    expect(hasEdits(POST_CARD, { text: "New" })).toBe(true);
+    const copied = { to: "riley@globex.example", cc: { email: "sam@acme.example" }, subject: "Hi", text: "Hello" };
+    expect(editedInputs({ ...EMAIL_CARD, items: 1, inputs: [copied] }, [{ removed: ["sam@acme.example"] }])).toEqual([{ ...copied, cc: undefined }]);
+    expect(editedInputs(POST_CARD, [{ text: "New" }])).toEqual([{ ...POST_CARD.inputs![0], text: "New" }]);
+    expect(hasEdits(POST_CARD, [{ text: "New" }])).toBe(true);
   });
 });
 

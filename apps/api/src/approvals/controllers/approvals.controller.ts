@@ -61,7 +61,7 @@ export class ApprovalsController {
   @ApiOkResponse({ type: ApprovalDto })
   @ApiForbiddenResponse({ type: ErrorResponse, description: 'Sent with an API key.' })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  @ApiConflictResponse({ type: ErrorResponse, description: 'Already answered, the run ended, or the card expired (past `expiresAt`).' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'Already answered, the run ended, the card expired (past `expiresAt`), or its write was too big to keep.' })
   decide(@CurrentActor() actor: Actor, @Param('approvalId') approvalId: string, @Body() body: DecideApprovalDto): Promise<ApprovalDto> {
     return this.approvals.decide(actor, approvalId, body);
   }

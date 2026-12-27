@@ -1,7 +1,8 @@
 import type { Approval } from "./run-types";
-import { baseName } from "./format";
+import { baseName, timeLeft, untilTime } from "./format";
 import { hiddenNames } from "./hidden-text";
 import { planLabel, planOutcome } from "./plan";
+import { shownWhole } from "@/features/plugins/card-calls";
 import { startAlwaysAsks } from "@/features/swarms/start-rules";
 
 /*
@@ -37,10 +38,12 @@ export function inputWasCut(approval: Pick<Approval, "inputTruncated">): boolean
 
 /**
  * Allow is off when the person can't check what the agent would really send: the API cut the
- * input short, or the card is hidden from them (a shared chat). Deny always works.
+ * input short, or the card is hidden from them (a shared chat). A write card shows its calls, not
+ * that input, so there it is the calls that must have come whole. Deny always works.
  */
-export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
-  return !inputWasCut(approval) && (approval as { hidden?: unknown }).hidden !== true;
+export function canAllow(approval: Pick<Approval, "inputTruncated"> & { plugin?: Approval["plugin"] }): boolean {
+  const whole = approval.plugin ? shownWhole(approval.plugin) : !inputWasCut(approval);
+  return whole && (approval as { hidden?: unknown }).hidden !== true;
 }
 
 /**
@@ -70,6 +73,57 @@ export function offersAlwaysAllow(
   return !ASK_EVERY_TIME.has(toolName(approval.tool)) && !startAlwaysAsks(approval);
 }
 
+/**
+ * The card would send, post or change something in an app account (contracts/plugins.md, "Write
+ * cards"). `run_plugin_api` counts even where the API sent nothing of it to show.
+ */
+export function writesToAnApp(approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "plugin">>): boolean {
+  return Boolean(approval.plugin) || toolName(approval.tool) === "run_plugin_api";
+}
+
+/**
+ * How the desktop app says that a tool is from an app the person gave their own agent, such as
+ * Gmail or Linear (`details` in mac_runs/rules.rs). Its card is a plain one with nothing else to
+ * tell it by: a tool of such an app can be called what one of Otterflo's is.
+ */
+const OWN_APP = /^It uses \S+ on \S+, one of your .+'s MCP servers\./;
+/** What follows it on such an app's first read where others read along (mac_runs/run.rs). */
+const OWN_APP_READ = / Always allow covers everything that only reads in \S+, here\.$/;
+
+/**
+ * A yes sends, posts or changes something in an app, a workspace's or the person's own, and nobody
+ * gets that back. Only keys inside the card answer it (./keys.ts), no click does right after it
+ * came (./card-clicks.ts), and Home offers no yes, since it doesn't show what goes out.
+ */
+export function goesOut(approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "plugin" | "details">>): boolean {
+  const details = approval.details ?? "";
+  return writesToAnApp(approval) || (OWN_APP.test(details) && !OWN_APP_READ.test(details));
+}
+
+/**
+ * How long an open card waits. An agent waits some minutes for the answer, then carries on
+ * without it. A write to an app account stays open after that, for a day, and a yes still sends
+ * it (contracts/plugins.md, "Waiting actions"); one too big to keep ends with its agent's wait.
+ */
+export function waitLine(approval: Pick<Approval, "tool" | "expiresAt" | "plugin">, agentName: string, now: number): string {
+  if (!approval.expiresAt) return `${agentName} waits until you answer`;
+  const left = timeLeft(approval.expiresAt, now);
+  if (!left) return "Nobody answered in time";
+  if (writesToAnApp(approval) && !approval.plugin?.tooBig) return `Waits until ${untilTime(approval.expiresAt, new Date(now))}`;
+  const minutes = Math.ceil(left.ms / 60_000);
+  return `${agentName} waits ${minutes === 1 ? "1 more minute" : `${minutes} more minutes`}, then carries on without it`;
+}
+
+/**
+ * Someone still hears why the person says no. A run's agent does while it holds the call; once its
+ * write to an app account waits by itself, a reason would be kept and read by nobody, and the chat
+ * is the place to say it. An agent on someone's own computer asks for the answer again
+ * (`check_approval`), and hears it then too.
+ */
+export function hearsWhy(approval: Partial<Pick<Approval, "plugin" | "agent">>): boolean {
+  return !approval.plugin?.waiting || Boolean(approval.agent);
+}
+
 /** The tool's rule key without a server prefix: `otterflo:write_file` → `write_file`. */
 export function toolName(tool: string): string {
   const colon = tool.lastIndexOf(":");
@@ -82,11 +136,14 @@ export function isSandboxTool(tool: string): boolean {
 
 /**
  * The whole request in plain text for the mono box, or null when there is nothing worth showing.
- * The box shows its first lines (`previewLines`) until the person opens it all.
+ * The box shows its first lines (`previewLines`) until the person opens it all. What goes out
+ * through an app shows every field (`whole`): the short forms are for Otterflo's tools and the
+ * agent's own, and an app's tool or field can be called the same.
  */
-export function approvalInputText(approval: Pick<Approval, "tool" | "input">): string | null {
+export function approvalInputText(approval: Pick<Approval, "tool" | "input"> & Partial<Pick<Approval, "plugin" | "details">>, whole = goesOut(approval)): string | null {
   // The cut mark is the card's to say (`canAllow`), not part of the request.
   const { inputTruncated: _cut, ...input } = approval.input ?? {};
+  if (whole) return everyField(input);
   const name = toolName(approval.tool);
   // A secret a chat run asks for: its name, and where it is set (contracts/secrets.md, "Chats").
   const secret = name === "use_secret" ? str(input.name) : null;
@@ -107,8 +164,11 @@ export function approvalInputText(approval: Pick<Approval, "tool" | "input">): s
   if (path && Object.keys(input).length === 1) return path;
   const url = str(input.url);
   if (url && Object.keys(input).length <= 2) return url;
-  const keys = Object.keys(input);
-  if (keys.length === 0) return null;
+  return everyField(input);
+}
+
+function everyField(input: Record<string, unknown>): string | null {
+  if (Object.keys(input).length === 0) return null;
   try {
     return JSON.stringify(input, null, 2);
   } catch {
@@ -118,9 +178,10 @@ export function approvalInputText(approval: Pick<Approval, "tool" | "input">): s
 
 /**
  * Where the call would act, after "<agent> › your access ›": the team folder of a workspace path
- * ("Marketing"), or the agent's sandbox for its own tools.
+ * ("Marketing"), or the agent's sandbox for its own tools. A call to an app acts in neither.
  */
-export function approvalPlace(approval: Pick<Approval, "tool" | "input">): string | null {
+export function approvalPlace(approval: Pick<Approval, "tool" | "input"> & Partial<Pick<Approval, "plugin" | "details">>): string | null {
+  if (goesOut(approval)) return null;
   if (isSandboxTool(approval.tool)) return "in its sandbox";
   const path = str(approval.input?.path);
   if (!path?.startsWith("/")) return null;

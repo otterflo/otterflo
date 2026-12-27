@@ -21,7 +21,7 @@ Up to three things from the Inbox that need you, newest first, each with its own
 
 | What | Buttons |
 |---|---|
-| An agent asks before doing something | **Approve** (once), or **Look first** to open the chat or task it's in |
+| An agent asks before doing something | **Approve** (once), or **Look first** to open the chat or task it's in. An email, a post or another change in an app has only **Look first**: what would go out shows there |
 | An agent changed files for you | **Review** opens the changes to keep or rewind |
 | Someone asks to open a chat of yours | **Open** |
 | A suggested change to the Guide | **Add** or **Not now** |

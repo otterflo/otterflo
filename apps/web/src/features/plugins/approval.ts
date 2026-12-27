@@ -10,11 +10,15 @@ export function readPluginApproval(value: unknown): PluginApproval | null {
   const data = value as Partial<PluginApproval>;
   const preview = data.preview as { kind?: unknown } | undefined;
   if (!data.account || typeof data.account !== "object" || !preview || !["email", "post", "message", "fields"].includes(String(preview.kind))) return null;
+  const items = typeof data.items === "number" && data.items > 0 ? data.items : 1;
+  const inputs = readCalls(data.inputs, items);
   return {
     account: data.account,
     api: data.api ?? { sku: "", title: "" },
     ability: data.ability ?? { id: "change", label: "" },
-    items: typeof data.items === "number" && data.items > 0 ? data.items : 1,
+    items,
+    ...(inputs ? { inputs } : {}),
+    ...(data.tooBig === true ? { tooBig: true } : {}),
     preview: normalizePreview(data.preview!),
     rule: data.rule ?? { label: "changes ask a person", source: "account" },
     notes: Array.isArray(data.notes) ? data.notes.filter((note): note is string => typeof note === "string") : [],
@@ -22,6 +26,12 @@ export function readPluginApproval(value: unknown): PluginApproval | null {
     waitsUntil: typeof data.waitsUntil === "string" ? data.waitsUntil : null,
     ...(data.waiting === true ? { waiting: true } : {}),
   };
+}
+
+/** The card's calls when all of them came: one object per item. */
+function readCalls(value: unknown, items: number): PluginApproval["inputs"] | null {
+  const whole = Array.isArray(value) && value.length === items && value.every((call) => call && typeof call === "object" && !Array.isArray(call));
+  return whole ? (value as PluginApproval["inputs"]) : null;
 }
 
 function normalizePreview(preview: PluginApproval["preview"]): PluginApproval["preview"] {

@@ -15,8 +15,8 @@ import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
-import { approvalLabel, canAllow, offersAlwaysAllow } from "@/features/chats/approval-text";
-import { timeAgo, timeLeft } from "@/features/chats/format";
+import { approvalLabel, canAllow, hearsWhy, offersAlwaysAllow, waitLine } from "@/features/chats/approval-text";
+import { timeAgo } from "@/features/chats/format";
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import { parseApproval, type Approval, type ApprovalDecision } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
@@ -116,9 +116,8 @@ function Card({ approval, workspaceId }: { approval: Approval; workspaceId: stri
     },
   });
   const busy = decide.isPending;
-  const left = timeLeft(approval.expiresAt, now);
-  const minutes = left ? Math.max(1, Math.ceil(left.ms / 60_000)) : null;
   const allowable = canAllow(approval);
+  const asksWhy = hearsWhy(approval);
 
   const deny = (event?: FormEvent) => {
     event?.preventDefault();
@@ -143,9 +142,7 @@ function Card({ approval, workspaceId }: { approval: Approval; workspaceId: stri
           {state === "pending" ? (
             <span className="flex items-center gap-1.25 text-xs text-muted-foreground">
               <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-              {minutes !== null
-                ? `${agent} waits ${minutes === 1 ? "1 more minute" : `${minutes} more minutes`}, then carries on without it`
-                : `${agent} waits until you answer`}
+              {waitLine(approval, agent, now)}
             </span>
           ) : null}
         </div>
@@ -171,8 +168,14 @@ function Card({ approval, workspaceId }: { approval: Approval; workspaceId: stri
             </form>
           ) : (
             <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3.5">
-              <Button variant="ghost" shortcut={APPROVAL_SHORTCUTS.deny} disabled={busy} onClick={() => setDenying(true)}>
-                Deny
+              <Button
+                variant="ghost"
+                shortcut={APPROVAL_SHORTCUTS.deny}
+                disabled={busy}
+                loading={busy && decide.variables?.decision === "deny"}
+                onClick={() => (asksWhy ? setDenying(true) : decide.mutate({ decision: "deny" }))}
+              >
+                {asksWhy ? "Deny" : "Not now"}
               </Button>
               {offersAlwaysAllow(approval) && !approval.plugin ? (
                 <Button

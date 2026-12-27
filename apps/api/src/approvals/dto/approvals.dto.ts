@@ -7,7 +7,7 @@ import { PLAN_ANSWERS, type PlanAnswer } from '../lib/plan-cards.js';
 import { PERMISSION_MODES, type PermissionMode, RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
 
 export class DecideApprovalDto {
-  @ApiProperty({ enum: APPROVAL_DECISIONS, description: '`always_allow` also allows this tool for the caller from now on, in this workspace.' })
+  @ApiProperty({ enum: APPROVAL_DECISIONS, description: '`always_allow` also allows this tool for the caller from now on, in this workspace. On a write to an app account it counts as `allow_once`.' })
   @IsIn(APPROVAL_DECISIONS)
   decision: ApprovalDecision;
 
@@ -22,7 +22,7 @@ export class DecideApprovalDto {
     items: { type: 'object', nullable: true, additionalProperties: true },
     description:
       'A write to an app account only (contracts/plugins.md, "Approval cards for writes"): the edited calls, in order, one per item of the card; ' +
-      '`null` drops one. Checked against the API before anything runs.',
+      '`null` drops one. A file the card left out goes back as it is (`{ leftOut }`). Checked against the API before anything runs.',
   })
   @IsOptional()
   @IsArray()
@@ -173,8 +173,10 @@ export class ApprovalDto {
     additionalProperties: true,
     nullable: true,
     description:
-      'A write to an app account (contracts/plugins.md, "Approval cards for writes"): `{ account, api, ability, items, preview, rule, notes, editable, waitsUntil }`, ' +
-      'and `waiting: true` once its call stopped being held. Null on every other card.',
+      'A write to an app account (contracts/plugins.md, "Approval cards for writes"): `{ account, api, ability, items, inputs, preview, rule, notes, editable, waitsUntil }`, ' +
+      'and `waiting: true` once its call stopped being held. `inputs` are its calls as they go out, one per item: `preview` shows the first one, cut to a length. ' +
+      'Too big to keep with its files, it has `tooBig: true` and `{ leftOut: <bytes> }` in the place of each: it ends when its call stops being held. ' +
+      'Null on every other card.',
   })
   plugin: Record<string, unknown> | null;
 

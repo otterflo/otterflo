@@ -24,7 +24,7 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { ApprovalInput } from "@/features/chats/approval-input";
-import { canAllow, isAskRun } from "@/features/chats/approval-text";
+import { canAllow, goesOut, offersAlwaysAllow } from "@/features/chats/approval-text";
 import { agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useRunners } from "@/features/runners/api";
@@ -454,7 +454,7 @@ export function approvalRequest(approval: Pick<Approval, "tool" | "details" | "i
 /**
  * An approval card (W17): what the agent wants to do, for the person it works for, with the
  * request itself (the command, or the path and the content it would save). Deny ⌘⌫, Always allow
- * ⌥⌘↵ (never in a run in Ask), Allow once ⌘↵, while focus is in the card. When the API cut the
+ * ⌥⌘↵ (where a chat's card offers it), Allow once ⌘↵, while focus is in the card. When the API cut the
  * input short, nobody can check all of it, so Allow is off and only Deny works.
  */
 export function ApprovalCard({
@@ -483,7 +483,7 @@ export function ApprovalCard({
   };
   const minutesLeft = approval.expiresAt ? Math.max(0, Math.round((new Date(approval.expiresAt).getTime() - now.getTime()) / 60_000)) : null;
   return (
-    <Card tabIndex={-1} className="w-full border-border">
+    <Card tabIndex={-1} data-approval-card={approval.id} data-goes-out={goesOut(approval) || undefined} className="w-full border-border">
       <div className="flex items-start gap-3 p-3.5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-foreground">
           <HugeiconsIcon icon={toolIcon(approval.tool)} strokeWidth={1.5} aria-hidden className="size-4" />
@@ -500,14 +500,14 @@ export function ApprovalCard({
       </div>
       <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-3">
         {/* The header already says what it wants: the box shows the request, or nothing. */}
-        <ApprovalInput approval={{ ...request, details: "" }} agentName={agentName} mine />
+        <ApprovalInput approval={{ ...request, details: "" }} whole={goesOut(approval)} agentName={agentName} mine />
       </div>
       <div className="flex items-center gap-2 px-3.5 pb-3.5">
         <Button variant="ghost" shortcut="mod+backspace" loading={sent === "deny"} disabled={sent !== null} onClick={() => decide("deny")}>
           Deny
         </Button>
         <span className="flex-1" />
-        {isAskRun(run) ? null : (
+        {offersAlwaysAllow({ ...approval, input: request.input }, run) ? (
           <Button
             variant="outline"
             shortcut="alt+mod+enter"
@@ -517,7 +517,7 @@ export function ApprovalCard({
           >
             Always allow
           </Button>
-        )}
+        ) : null}
         <Button shortcut="mod+enter" loading={sent === "allow_once"} disabled={!allowable || sent !== null} onClick={() => decide("allow_once")}>
           Allow once
         </Button>

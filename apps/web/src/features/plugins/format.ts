@@ -336,6 +336,14 @@ export function actionPlace(action: Pick<PluginAction, "agent" | "person" | "whe
 
 // Write cards (W125) ----------------------------------------------------------------------------
 
+/** An email that replies to another or forwards one. A card made before the API said so has it in the name of what runs. */
+export function answersOf(plugin: PluginApproval): "reply" | "forward" | null {
+  if (plugin.preview.kind !== "email") return null;
+  if (plugin.preview.answers) return plugin.preview.answers;
+  const [, what] = /(?:^|[._-])(reply|forward)/i.exec(plugin.api.sku) ?? [];
+  return what ? (what.toLowerCase() as "reply" | "forward") : null;
+}
+
 /** Every address on an email card, once each. */
 export function recipients(plugin: PluginApproval): string[] {
   const preview = plugin.preview;
@@ -344,28 +352,45 @@ export function recipients(plugin: PluginApproval): string[] {
 }
 
 /**
- * The card's main button: "Send to 3", "Send", "Post now", "Save 3 drafts", otherwise "Allow".
- * `count` and `people` are what is left after the person took addresses out.
+ * The card's main button: "Send to 3", "Send", "Post now", "Post 3 now", "Save 3 drafts", otherwise
+ * "Allow". `count` and `people` are what is left after the person took addresses out. A reply's are
+ * its copies only, so it counts nobody.
  */
 export function sendLabel(plugin: PluginApproval, count = plugin.items, people = recipients(plugin).length): string {
   const preview = plugin.preview;
   if (preview.kind === "email") {
     if (plugin.ability.id === "draft") return count > 1 ? `Save ${count} drafts` : "Save the draft";
-    return people > 1 ? `Send to ${people}` : "Send";
+    return people > 1 && answersOf(plugin) !== "reply" ? `Send to ${people}` : count > 1 ? `Send ${count}` : "Send";
   }
-  if (preview.kind === "post") return "Post now";
-  if (preview.kind === "message") return "Send";
+  if (preview.kind === "post") return count > 1 ? `Post ${count} now` : "Post now";
+  if (preview.kind === "message") return count > 1 ? `Send ${count}` : "Send";
   return "Allow";
+}
+
+/**
+ * An email card's title once someone is taken out, in the API's words: "Send this email to 2
+ * people?", "Send 2 emails to 2 people?" when they aren't one and the same, "Send this reply?".
+ */
+export function titleFor(plugin: PluginApproval, { calls, people }: ReturnType<typeof goingOut>, same: boolean): string {
+  if (plugin.ability.id === "draft") return calls === 1 ? "Save this draft?" : `Save ${calls} drafts?`;
+  const answers = answersOf(plugin);
+  if (answers === "reply") return calls === 1 ? "Send this reply?" : `Send ${calls} replies?`;
+  const one = calls === 1 || same;
+  const what = answers === "forward" ? `Forward ${one ? "this" : `${calls} emails`}` : `Send ${one ? "this email" : `${calls} emails`}`;
+  return `${what} to ${people.length === 1 ? people[0] : `${people.length} people`}?`;
 }
 
 /** The edit button: "Edit the draft", "Edit the post", "Edit the message"; null when it can't be edited here. */
 export function editLabel(plugin: PluginApproval): string | null {
-  if (!plugin.editable) return null;
+  if (!plugin.editable || !plugin.inputs?.every((call) => TEXTS.every((field) => isText(textAt(plugin, call, field))))) return null;
   if (plugin.preview.kind === "email") return "Edit the draft";
   if (plugin.preview.kind === "post") return "Edit the post";
   if (plugin.preview.kind === "message") return "Edit the message";
   return null;
 }
+
+/** The key of "Not now". None while the card's text is edited: in a field ⌘⌫ deletes, and a no takes the card and the edits away. */
+export const notNowKey = (editing: boolean): string | undefined => (editing ? undefined : "mod+backspace");
 
 /**
  * "Acme support inbox · hello@acme.example": the account a card writes through, by its own name.
@@ -381,7 +406,7 @@ export function cardAccount(plugin: PluginApproval): string {
 
 type Input = Record<string, unknown>;
 
-function getPath(input: unknown, path: string): unknown {
+export function getPath(input: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>((value, key) => (value && typeof value === "object" ? (value as Input)[key] : undefined), input);
 }
 
@@ -393,91 +418,127 @@ function setPath(input: Input, path: string, value: unknown): Input {
   return { ...input, [head]: setPath(inner, rest.join("."), value) };
 }
 
-/**
- * The calls a card covers, in order. The card's `input` is the call's input, or the batch's: read
- * as `run_plugin_api`'s own (`{ api, input }` or `{ api, inputs }`) when it has that shape, else as
- * the one call's input itself.
- */
-export function cardCalls(input: Record<string, unknown>, items: number): Input[] {
-  const batch = Array.isArray(input.inputs) ? (input.inputs as unknown[]) : null;
-  if (batch && (items > 1 || batch.length > 0)) return batch.map((item) => (item && typeof item === "object" ? (item as Input) : {}));
-  if (input.input && typeof input.input === "object" && !Array.isArray(input.input)) return [input.input as Input];
-  return [input];
+const TEXTS = ["subject", "body", "text"] as const;
+/** What a person can type over: text, or nothing yet. */
+const isText = (value: unknown): boolean => value === undefined || value === null || typeof value === "string";
+const textAt = (plugin: PluginApproval, call: Input | undefined, field: string): unknown => {
+  const path = plugin.preview.paths?.[field];
+  return path ? getPath(call, path) : undefined;
+};
+
+/** What the person changed in one call: the texts as they typed them, and the addresses they took out. */
+export type CallEdits = { [field in (typeof TEXTS)[number]]?: string } & { removed?: string[] };
+export type CallTexts = Omit<CallEdits, "removed">;
+/** The changes to a card, call by call, in the calls' order. */
+export type CardEdits = CallEdits[];
+
+/** Where an email's HTML version is in its call. A card made before the API said so has it as the mail client does. */
+export const htmlPath = (plugin: PluginApproval): string => plugin.preview.paths?.html ?? "html";
+
+/** An email's HTML version, which most mail apps show in place of its text; null when it has none. */
+export function htmlOf(plugin: PluginApproval, call: Record<string, unknown>): string | null {
+  const html = plugin.preview.kind === "email" ? getPath(call, htmlPath(plugin)) : null;
+  return typeof html === "string" && html.trim() ? html : null;
+}
+
+/** Every call of the card says the same: its text stands for all of them. */
+export function sameText(plugin: PluginApproval): boolean {
+  return new Set((plugin.inputs ?? []).map((call) => JSON.stringify([...TEXTS.map((field) => textAt(plugin, call, field)), htmlOf(plugin, call)]))).size <= 1;
 }
 
 /**
- * A batch's body for one more person, after the first one's was edited: where the first and this
- * one differed (the name in "Hi Riley,"), the edited text gets this one's part back. When the
- * edit removed the first one's part, the edited text goes as it is.
+ * The edits with a text changed in call `at`, and in no other: what was written to one person never
+ * goes to the next. Only when all the calls say the same does it change in all of them.
  */
-export function personalize(edited: string, first: string, other: string): string {
-  if (first === other) return edited;
-  let start = 0;
-  while (start < first.length && start < other.length && first[start] === other[start]) start += 1;
-  let end = 0;
-  while (end < first.length - start && end < other.length - start && first[first.length - 1 - end] === other[other.length - 1 - end]) end += 1;
-  // Grow the difference to whole words, so "Riley" and "Jamie" swap whole.
-  while (start > 0 && /\w/.test(first[start - 1]!)) start -= 1;
-  while (end > 0 && /\w/.test(first[first.length - end]!)) end -= 1;
-  const mine = first.slice(start, first.length - end);
-  const theirs = other.slice(start, other.length - end);
-  if (!mine) return edited;
-  const at = edited.indexOf(mine);
-  return at === -1 ? edited : `${edited.slice(0, at)}${theirs}${edited.slice(at + mine.length)}`;
+export function withText(plugin: PluginApproval, edits: CardEdits, at: number, texts: CallTexts): CardEdits {
+  const all = sameText(plugin);
+  return (plugin.inputs ?? []).map((_, n) => (all || n === at ? { ...edits[n], ...texts } : (edits[n] ?? {})));
 }
 
-export interface CardEdits {
-  subject?: string;
-  body?: string;
-  text?: string;
-  /** Addresses taken out. */
-  removed?: string[];
+/**
+ * Which of a batch's calls a change to the text goes into, in words: "Your change goes into all 3
+ * emails.", or into the one it is made in and no other. `calls` are those still going out; with one
+ * there is nothing to tell apart.
+ */
+export function editReach(plugin: PluginApproval, calls = plugin.items): string | null {
+  if (calls <= 1) return null;
+  const what = plugin.preview.kind === "fields" ? "call" : plugin.preview.kind;
+  return sameText(plugin) ? `Your change goes into all ${calls} ${what}s.` : `Your change goes into this ${what} only.`;
 }
 
-function addressesOf(value: unknown): string[] {
+/** The edits with an address taken out of these calls: the one whose page is open, or all that share it. */
+export function withoutAddress(plugin: PluginApproval, edits: CardEdits, calls: readonly number[], address: string): CardEdits {
+  return (plugin.inputs ?? []).map((_, n) => (calls.includes(n) ? { ...edits[n], removed: [...(edits[n]?.removed ?? []), address] } : (edits[n] ?? {})));
+}
+
+/** Whether an address stays in a call. One taken out goes from every row, in capitals or not: the card shows who gets it by the same rule. */
+export function stillIn(edits: CallEdits): (address: string) => boolean {
+  const removed = new Set((edits.removed ?? []).map((address) => address.toLowerCase()));
+  return (address) => !removed.has(address.toLowerCase());
+}
+
+const addressOf = (item: unknown): string => {
+  if (typeof item === "string") return item;
+  const { email, name = "", ...more } = (item && typeof item === "object" ? item : {}) as Input;
+  if (typeof email !== "string" || typeof name !== "string" || Object.keys(more).length) return JSON.stringify(item);
+  // The name goes out beside it.
+  return name.trim() ? `${name} <${email}>` : email;
+};
+
+/** The addresses in a field: a list, or a string with commas. One this page can't read shows as it came, never left out. */
+export function addressesOf(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
   if (typeof value === "string") return value.split(",").map((part) => part.trim()).filter(Boolean);
-  if (Array.isArray(value)) return value.flatMap((item) => (typeof item === "string" ? [item] : item && typeof item === "object" && typeof (item as Input).email === "string" ? [(item as Input).email as string] : []));
-  return [];
+  return (Array.isArray(value) ? value : [value]).map(addressOf).filter(Boolean);
 }
 
 /**
  * The edited calls for `POST /v1/approvals/:id` `{ decision: "allow_once", inputs }`: one per
- * item, in order, null for one dropped (its only address taken out). The preview's `paths` say
- * where each field is in a call; a field with no path isn't changed.
+ * item, in order, null for one dropped (its only address taken out). Each starts from the call
+ * itself (`plugin.inputs`), never from the card's `input`, whose files and secrets were cleaned
+ * for showing: only what was edited changes, and a call nobody changed is the very same one. The
+ * preview's `paths` say where each field is in a call; a field with no path isn't changed. Nor is
+ * the text of an email with an HTML version: the change would miss what most people read.
  */
-export function editedInputs(plugin: PluginApproval, input: Record<string, unknown>, edits: CardEdits): Array<Input | null> {
+export function editedInputs(plugin: PluginApproval, edits: CardEdits): Array<Input | null> {
+  return (plugin.inputs ?? []).map((call, n) => editedCall(plugin, call, edits[n] ?? {}));
+}
+
+function editedCall(plugin: PluginApproval, call: Input, edits: CallEdits): Input | null {
   const paths = plugin.preview.paths ?? {};
-  const calls = cardCalls(input, plugin.items);
-  const removed = new Set((edits.removed ?? []).map((address) => address.toLowerCase()));
-  const firstBody = paths.body ? String(getPath(calls[0], paths.body) ?? "") : "";
-  return calls.map((call) => {
-    let next: Input = { ...call };
-    if (edits.subject !== undefined && paths.subject) next = setPath(next, paths.subject, edits.subject);
-    if (edits.body !== undefined && paths.body) {
-      const own = String(getPath(call, paths.body) ?? "");
-      next = setPath(next, paths.body, personalize(edits.body, firstBody, own));
-    }
-    if (edits.text !== undefined && paths.text) next = setPath(next, paths.text, edits.text);
-    if (removed.size) {
-      for (const field of ["to", "cc", "bcc"] as const) {
-        const path = paths[field];
-        if (!path) continue;
-        const value = getPath(next, path);
-        const kept = addressesOf(value).filter((address) => !removed.has(address.toLowerCase()));
-        if (addressesOf(value).length === kept.length) continue;
-        if (field === "to" && kept.length === 0) return null;
-        next = setPath(next, path, typeof value === "string" ? kept.join(", ") : Array.isArray(value) ? (value as unknown[]).filter((item) => !removed.has((typeof item === "string" ? item : String((item as Input)?.email ?? "")).toLowerCase())) : value);
-      }
-    }
-    return next;
-  });
+  let next = call;
+  for (const field of TEXTS) {
+    const typed = edits[field];
+    if (field === "body" && htmlOf(plugin, call)) continue;
+    // Typed back to what it was is no change.
+    if (typed !== undefined && paths[field] && typed !== (textAt(plugin, call, field) ?? "")) next = setPath(next, paths[field], typed);
+  }
+  if (!edits.removed?.length) return next;
+  const stays = stillIn(edits);
+  for (const field of ["to", "cc", "bcc"] as const) {
+    const path = paths[field];
+    if (!path) continue;
+    const value = getPath(next, path);
+    const kept = addressesOf(value).filter(stays);
+    if (addressesOf(value).length === kept.length) continue;
+    if (field === "to" && kept.length === 0) return null;
+    next = setPath(next, path, typeof value === "string" ? kept.join(", ") : Array.isArray(value) ? value.filter((item) => stays(addressOf(item))) : undefined);
+  }
+  return next;
 }
 
 /** Whether the edits change anything the card would send. */
 export function hasEdits(plugin: PluginApproval, edits: CardEdits): boolean {
-  const preview = plugin.preview;
-  if (edits.removed?.length) return true;
-  if (preview.kind === "email") return (edits.subject !== undefined && edits.subject !== preview.subject) || (edits.body !== undefined && edits.body !== preview.body);
-  if (preview.kind === "post" || preview.kind === "message") return edits.text !== undefined && edits.text !== preview.text;
-  return false;
+  return editedInputs(plugin, edits).some((call, n) => call !== plugin.inputs?.[n]);
+}
+
+/** What still goes out after the edits: how many calls, and everyone they go to, once each. */
+export function goingOut(plugin: PluginApproval, edits: CardEdits): { calls: number; people: string[] } {
+  if (!plugin.inputs) return { calls: plugin.items, people: recipients(plugin) };
+  const calls = editedInputs(plugin, edits).filter((call) => call !== null);
+  const people = new Map<string, string>();
+  for (const call of calls) {
+    for (const field of ["to", "cc", "bcc"]) for (const address of addressesOf(textAt(plugin, call, field))) people.set(address.toLowerCase(), people.get(address.toLowerCase()) ?? address);
+  }
+  return { calls: calls.length, people: [...people.values()] };
 }

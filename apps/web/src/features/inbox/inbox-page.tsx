@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Input } from "@otterflo/ui/components/input";
@@ -26,8 +26,8 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useOpenItem } from "@/shell/use-open-item";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
-import { approvalLabel, approvalOutcome, approvalPlace, canAllow, offersAlwaysAllow } from "@/features/chats/approval-text";
-import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/format";
+import { approvalLabel, approvalOutcome, approvalPlace, canAllow, hearsWhy, offersAlwaysAllow, waitLine } from "@/features/chats/approval-text";
+import { clockTime, isToday, plural, timeAgo } from "@/features/chats/format";
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import { InboxPlanItem } from "@/features/chats/plan-card";
 import { isPlanCard } from "@/features/chats/plan-text";
@@ -37,7 +37,7 @@ import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { AccessListItem, isAccessItem, type AccessItem } from "./access-rows";
 import { reviewOutcomeParts, type InboxReview } from "./api";
 import { useRegisteredRows, type RegisteredRow } from "./row-registry";
-import { inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter } from "./rows";
+import { answersUnread, clickedUnread, inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter } from "./rows";
 import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
 import { JUST_YOU, matchesTeam, useInboxTeamContext } from "./teams";
 import { useInboxItems, type InboxItem } from "./use-inbox";
@@ -109,6 +109,35 @@ export function InboxPage() {
   const selected = rows.find((row) => row.key === selectedKey) ?? needsYou[0] ?? null;
   const listRef = useRef<HTMLDivElement>(null);
 
+  // The next row opens by itself once one is answered, or leaves on a refresh: its keys and buttons
+  // wait until there was time to read it. A row the person picked (`picked`) answers at once.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const picked = useRef<string | null>(null);
+  const openedAt = useRef<number | null>(0);
+  const openKey = selected?.key ?? null;
+  useLayoutEffect(() => {
+    openedAt.current = openKey === picked.current ? null : performance.now();
+    picked.current = null;
+  }, [openKey]);
+  useEffect(() => {
+    // Ahead of the row's own buttons, which listen on the page and on the document.
+    const guard = (event: KeyboardEvent) => {
+      const target = event.target as Node | null;
+      const here = target === document.body || target === document.documentElement || pageRef.current?.contains(target);
+      if (!here || !answersUnread(event, openedAt.current, platform)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener("keydown", guard, true);
+    return () => document.removeEventListener("keydown", guard, true);
+  }, [platform]);
+  const onClickCapture = (event: ReactMouseEvent<HTMLElement>) => {
+    const row = (event.target as Element).closest('[data-slot="button"]')?.closest<HTMLElement>("[data-inbox-key]");
+    if (!row || !clickedUnread(event.nativeEvent, row.dataset.inboxKey === openKey ? openedAt.current : null)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   useEffect(() => {
     if (!selected) return;
     listRef.current?.querySelector(`[data-inbox-key="${CSS.escape(selected.key)}"]`)?.scrollIntoView({ block: "nearest" });
@@ -117,6 +146,7 @@ export function InboxPage() {
   const move = (delta: number) => {
     const next = moveSelection(rows, selected?.key ?? null, delta);
     if (next) {
+      picked.current = next;
       setSelectedKey(next);
       setDenying(null);
     }
@@ -198,7 +228,10 @@ export function InboxPage() {
   /** One row, of whatever kind, as the list draws it: the selected waiting one opens up. */
   const renderRow = (row: Listed, isHandled: boolean) => {
     const isSelected = selected?.key === row.key;
-    const select = () => setSelectedKey(row.key);
+    const select = () => {
+      picked.current = row.key;
+      setSelectedKey(row.key);
+    };
     if (row.registered) {
       const { Row } = row.registered.kind;
       return (
@@ -279,7 +312,7 @@ export function InboxPage() {
   };
 
   return (
-    <ShortcutScope page onKeyDown={onKeyDown} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <ShortcutScope page ref={pageRef} onKeyDown={onKeyDown} onClickCapture={onClickCapture} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3" style={{ paddingLeft: leadingPadding }}>
         <LeadingPanelToggle />
         <h1 className="text-sm font-semibold">Inbox</h1>
@@ -540,11 +573,10 @@ function ExpandedApproval({
   const { approval } = item;
   const [reason, setReason] = useState("");
   const now = useNow(1_000, Boolean(approval.expiresAt));
-  const left = timeLeft(approval.expiresAt, now);
   const busy = deciding !== undefined;
   const mine = approval.requestedFor.userId === viewerId;
   const allowable = canAllow(approval);
-  const minutes = left ? Math.max(1, Math.ceil(left.ms / 60_000)) : null;
+  const asksWhy = hearsWhy(approval);
 
   const deny = (event?: FormEvent) => {
     event?.preventDefault();
@@ -577,7 +609,8 @@ function ExpandedApproval({
               disabled={busy}
               onChange={(event) => setReason(event.target.value)}
               onKeyDown={(event) => {
-                if (!reason && matchesShortcut(event.nativeEvent, APPROVAL_SHORTCUTS.deny, platform)) {
+                // Held down, the ⌘⌫ that opened this field would deny before a word is typed.
+                if (!reason && !event.repeat && matchesShortcut(event.nativeEvent, APPROVAL_SHORTCUTS.deny, platform)) {
                   event.preventDefault();
                   onDecide("deny");
                 }
@@ -597,17 +630,19 @@ function ExpandedApproval({
           <div className="flex items-center gap-2">
             <span className="flex min-w-0 items-center gap-1.25 text-xs text-muted-foreground">
               <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-              <span className="truncate">
-                {minutes !== null
-                  ? `${item.agentName} waits ${minutes === 1 ? "1 more minute" : `${minutes} more minutes`}, then carries on without it`
-                  : `${item.agentName} waits until you answer`}
-              </span>
+              <span className="truncate">{waitLine(approval, item.agentName, now)}</span>
             </span>
             <span className="flex-1" />
             {mine ? (
               <>
-                <Button variant="ghost" shortcut={APPROVAL_SHORTCUTS.deny} disabled={busy} onClick={() => onDenyingChange(true)}>
-                  Deny
+                <Button
+                  variant="ghost"
+                  shortcut={APPROVAL_SHORTCUTS.deny}
+                  loading={deciding === "deny"}
+                  disabled={busy && deciding !== "deny"}
+                  onClick={() => (asksWhy ? onDenyingChange(true) : onDecide("deny"))}
+                >
+                  {asksWhy ? "Deny" : "Not now"}
                 </Button>
                 {offersAlwaysAllow(approval, approval.run) ? (
                   <Button

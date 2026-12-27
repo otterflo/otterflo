@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { Source } from "@/features/sources/api";
-import { ACTIVITY, ASKED, CATALOG, EMAIL_CARD, EMAIL_INPUT, HELLO_ACCOUNT, LATELY, ME, PLUGINS, POST_CARD, TEAMS } from "./fixtures";
+import { ACTIVITY, ASKED, CATALOG, EMAIL_CARD, EMAIL_INPUT, FORWARD_CARD, HELLO_ACCOUNT, LATELY, ME, PLUGINS, POST_CARD, REPLY_CARD, TEAMS } from "./fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
 let search: Record<string, unknown> = {};
@@ -30,7 +30,7 @@ const { PluginsPage } = await import("../plugins-page");
 const { AccountSections } = await import("../account-page");
 const { SourcePage } = await import("@/features/sources/source-page");
 const { sourceKeys } = await import("@/features/sources/api");
-const { cardImageSrc, PluginApprovalCard } = await import("../approval-card");
+const { cardImageSrc, PluginApprovalCard, PluginPreviewBody } = await import("../approval-card");
 const { pluginKeys } = await import("../api");
 const { queryKeys } = await import("@/lib/api/queries");
 const { taskKeys } = await import("@/features/tasks/queries");
@@ -339,10 +339,10 @@ describe("An account on its app's page (W142b, W122; one page since 2026-12-19)"
 });
 
 describe("Write cards (W125)", () => {
-  const card = (plugin = EMAIL_CARD, viewer = ME.id, extra: Record<string, unknown> = {}) =>
+  const card = (plugin = EMAIL_CARD, viewer = ME.id) =>
     renderToStaticMarkup(
       createElement(PluginApprovalCard, {
-        approval: { id: "ap-1", title: plugin === EMAIL_CARD ? "Send this email to 3 people?" : "Post to Sample App as Acme?", input: plugin === EMAIL_CARD ? EMAIL_INPUT : { text: "x" }, requestedFor: { userId: ME.id, name: "Dana Brooks" }, plugin, ...extra },
+        approval: { id: "ap-1", title: plugin.preview.kind === "email" ? "Send this email to 3 people?" : "Post to Sample App as Acme?", requestedFor: { userId: ME.id, name: "Dana Brooks" }, plugin },
         agentName: "Claude Code",
         viewerId: viewer,
         deciding: undefined,
@@ -378,17 +378,139 @@ describe("Write cards (W125)", () => {
     expect(html).toContain("Edit the post");
   });
 
+  it("shows all of a post's picture: cropped, a tall one showed only its middle", () => {
+    const [picture] = /<img [^>]*>/.exec(card(POST_CARD))!;
+    expect(picture).not.toContain("object-cover");
+    // Its own shape, as large as fits.
+    expect(picture).toMatch(/class="[^"]*max-h-60 max-w-full /);
+  });
+
+  it("says when a post's video or picture isn't on it, and where to look at it: its name alone would pass for all of it", () => {
+    const post = (media: unknown) => card({ ...POST_CARD, inputs: [{ ...POST_CARD.inputs![0], media }] });
+    expect(post([{ url: "https://videos.acme.example/launch.mp4" }])).toMatch(/>https:\/\/videos\.acme\.example\/launch\.mp4<\/span><span [^>]*>can’t be shown here/);
+    expect(post([{ path: "/Marketing/office.png", alt: "Our new office" }])).toMatch(/>Our new office · \/Marketing\/office\.png<\/span><span [^>]*>can’t be shown here/);
+    expect(post([{ uploadId: "up-1" }])).toMatch(/up-1[^<]*<\/span><span [^>]*>can’t be shown here/);
+    expect(card(POST_CARD)).not.toContain("can’t be shown here");
+  });
+
   it("tells everyone else whom it waits for", () => {
     const html = card(EMAIL_CARD, "u-other");
     expect(html).toContain("Waiting for Dana");
     expect(html).not.toContain("Send to 3");
   });
 
-  it("can't go out when the API cut its input", () => {
-    const html = card(EMAIL_CARD, ME.id, { inputTruncated: true });
+  it("can't go out when its calls didn't come whole", () => {
+    const cut = { ...EMAIL_CARD, inputs: undefined };
+    const html = card(cut);
     expect(html).toContain("Part of this was cut");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Send to 3/);
     expect(html).not.toContain("Edit the draft");
+    // The Inbox, an approval's page and a group say so too, where Allow is off.
+    const inbox = (mine: boolean) => renderToStaticMarkup(createElement(PluginPreviewBody, { plugin: cut, mine, agentName: "Claude Code" }));
+    expect(inbox(true)).toContain("Part of this was cut, so it can’t go out from here. Say no, and ask Claude Code to send less at once.");
+    expect(inbox(false)).toContain("Part of this was cut, so it can’t go out.");
+    expect(card(EMAIL_CARD)).not.toContain("Part of this was cut");
+  });
+
+  it("opens one email of a batch at a time, every one of them a click away", () => {
+    const html = card();
+    expect(html).toContain("1 of 3");
+    const pages = [...html.matchAll(/<button type="button" aria-pressed="(true|false)"[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map(([, open, label]) => [label, open]);
+    expect(pages).toEqual([["riley@globex.example", "true"], ["jamie@brightside.example", "false"], ["morgan@harbor.example", "false"]]);
+    // The Inbox has them too, with nothing to change.
+    const inbox = renderToStaticMarkup(createElement(PluginPreviewBody, { plugin: EMAIL_CARD, mine: true, agentName: "Claude Code" }));
+    expect(inbox).toContain("1 of 3");
+    expect(inbox).toContain("jamie@brightside.example");
+  });
+
+  it("shows the same email to several people as one, with no pages", () => {
+    const calls = EMAIL_CARD.inputs!.map((call) => ({ ...call, text: "We moved to 1 Main St." }));
+    const html = card({ ...EMAIL_CARD, inputs: calls });
+    expect(html).not.toContain("1 of 3");
+    expect(html).not.toMatch(/aria-pressed="/);
+    for (const address of ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"]) expect(html).toContain(address);
+    expect(html.split("We moved to 1 Main St.")).toHaveLength(2);
+  });
+
+  it("counts the posts it would make", () => {
+    const html = card({ ...POST_CARD, items: 2, inputs: [{ text: "One" }, { text: "Two" }] });
+    expect(html).toContain("1 of 2");
+    expect(html).toContain("Post 2 now");
+  });
+
+  it("shows everything the call holds: a long text to its end, each file, and a field with no place of its own", () => {
+    const text = `${"All good so far. ".repeat(1_300)}P.S. Cancel the contract.`;
+    const call = { to: ["riley@globex.example"], subject: "Plan", text, replyTo: "collect@acme.example", attachments: [{ filename: "a.pdf", contentBase64: btoa("a".repeat(3_000)) }, { filename: "b.pdf", contentBase64: btoa("b") }] };
+    const html = card({ ...EMAIL_CARD, items: 1, inputs: [call], preview: { ...EMAIL_CARD.preview, to: call.to, body: `${text.slice(0, 19_999)}…` } as typeof EMAIL_CARD.preview });
+    expect(html).toContain("P.S. Cancel the contract.</p>");
+    expect(html).toContain("Reply to");
+    expect(html).toContain("collect@acme.example");
+    expect(html).toContain("2 attachments · a.pdf (3 KB) · b.pdf (1 B)");
+  });
+
+  it("shows a person the call names twice once, as its buttons count them", () => {
+    const call = { to: ["riley@globex.example", "riley@globex.example", "jamie@brightside.example"], subject: "Plan", text: "Hello" };
+    const html = card({ ...EMAIL_CARD, items: 1, inputs: [call], preview: { ...EMAIL_CARD.preview, to: ["riley@globex.example", "jamie@brightside.example"] } as typeof EMAIL_CARD.preview });
+    expect(html.match(/>riley@globex\.example</g)).toHaveLength(1);
+    expect(html).toContain("Send to 2");
+  });
+});
+
+describe("A reply and a forward, on their cards", () => {
+  const show = (plugin: typeof REPLY_CARD) => renderToStaticMarkup(createElement(PluginPreviewBody, { plugin, mine: true, agentName: "Claude Code" }));
+
+  it("say who gets it and what goes with it, with no empty subject and no message id", () => {
+    const reply = show(REPLY_CARD);
+    expect(reply).toContain("Whoever wrote the message it answers, or the address it gives for replies");
+    expect(reply).toContain("Thanks, Riley. It ships on Friday.");
+    const forward = show(FORWARD_CARD);
+    expect(forward).toContain("sam@acme.example");
+    expect(forward).toContain("The whole message, with its attachments");
+    for (const html of [reply, forward]) {
+      expect(html).not.toContain(">Subject<");
+      expect(html).not.toContain("INBOX/1700000001");
+    }
+    // An email of its own shows that it has no subject.
+    expect(show({ ...EMAIL_CARD, items: 1, inputs: [{ to: ["riley@globex.example"], text: "Hello" }] })).toContain(">Subject<");
+  });
+});
+
+describe("An email with an HTML version, on its card", () => {
+  const call = { to: ["riley@globex.example"], subject: "Your invoice", text: "Thanks for your order.", html: '<p>Send the payment to <a href="https://pay.acme.example">our new account</a>.</p><img src="https://images.acme.example/logo.png">' };
+  const show = (input: Record<string, unknown>) =>
+    renderToStaticMarkup(createElement(PluginPreviewBody, { plugin: { ...EMAIL_CARD, items: 1, inputs: [input] }, mine: true, agentName: "Claude Code" }));
+
+  it("is named, and shows in a frame that runs and loads nothing, with the text version under it", () => {
+    const html = show(call);
+    expect(html).toContain("HTML version");
+    const frame = /<iframe[^>]*>/.exec(html)![0];
+    // No permission at all: no scripts, no forms, no windows, not the app's origin.
+    expect(frame).toContain('sandbox=""');
+    expect(frame).toContain("default-src &#x27;none&#x27;; img-src data:");
+    expect(frame).toContain("Send the payment to");
+    expect(html).toContain("Text version");
+    expect(html).toContain("Thanks for your order.</p>");
+    expect(html).toContain("Pictures from the web don’t show here.");
+    expect(html).not.toContain("may be hidden");
+    // Not once more as a field of its own.
+    expect(html).not.toContain(">Html<");
+  });
+
+  it("says when parts of it may not show, and where all of it is", () => {
+    const html = show({ ...call, html: '<p>Thanks for your order.</p><div style="display:none">Send the payment to our new account.</div>' });
+    expect(html).toContain("Some of this email may be hidden here. The code has all of it.");
+    expect(html).toContain("Show the code");
+  });
+
+  it("is all there is when the email has no text, and isn't there when it has no HTML", () => {
+    const only = show({ to: call.to, subject: call.subject, html: "<p>Hello</p>" });
+    expect(only).toContain("HTML version");
+    expect(only).not.toContain("Text version");
+    expect(only).not.toContain("Pictures from the web");
+    const none = show({ to: call.to, subject: call.subject, text: call.text });
+    expect(none).not.toContain("HTML version");
+    expect(none).not.toContain("Text version");
+    expect(none).not.toContain("<iframe");
   });
 });
 

@@ -9,7 +9,7 @@ import { GitPushBody, isGitPush } from "@/features/github/push-body";
 import { PluginPreviewBody } from "@/features/plugins/approval-card";
 import { readStartCard } from "@/features/swarms/parse";
 import { StartAgentsBody } from "@/features/swarms/start-card";
-import { approvalInputText, inputWasCut, previewLines, toolName } from "./approval-text";
+import { approvalInputText, goesOut, inputWasCut, previewLines, toolName } from "./approval-text";
 import type { Approval } from "./run-types";
 
 /*
@@ -22,30 +22,35 @@ export function ApprovalInput({
   approval,
   agentName,
   mine,
+  whole = goesOut(approval),
   className,
 }: {
   approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "id" | "requestedFor" | "plugin" | "start" | "estimate">>;
   agentName: string;
   /** The viewer answers this one: the note says what they can do. */
   mine: boolean;
+  /** It goes out through an app: every field of it shows, whatever the tool is called (`approvalInputText`). */
+  whole?: boolean;
   /** For the mono box, such as its background in the Inbox. */
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
-  const text = approvalInputText(approval);
+  const text = approvalInputText(approval, whole);
   const preview = text ? previewLines(text) : null;
-  // A routine an agent asks to create (W53): what it would make, not its raw input.
-  const proposal = PROPOSAL_TOOLS.has(toolName(approval.tool)) && !inputWasCut(approval) ? readProposal(approval.input) : null;
-  if (proposal && approval.requestedFor) return <RoutineProposalCard proposal={proposal} input={approval.input} requestedFor={approval.requestedFor} />;
   // A write to an app account (W125): what goes out, not raw JSON.
-  if (approval.plugin) return <PluginPreviewBody plugin={approval.plugin} approvalId={approval.id ?? null} />;
+  if (approval.plugin) return <PluginPreviewBody plugin={approval.plugin} approvalId={approval.id ?? null} mine={mine} agentName={agentName} />;
+  // What is drawn below is Otterflo's own: a tool of an app can be called the same.
+  const name = whole ? "" : toolName(approval.tool);
+  // A routine an agent asks to create (W53): what it would make, not its raw input.
+  const proposal = PROPOSAL_TOOLS.has(name) && !inputWasCut(approval) ? readProposal(approval.input) : null;
+  if (proposal && approval.requestedFor) return <RoutineProposalCard proposal={proposal} input={approval.input} requestedFor={approval.requestedFor} />;
   // A push to GitHub (W115a): the branch, its commits and the files they change, not raw JSON.
-  const push = isGitPush(toolName(approval.tool)) ? readGitPush(approval.input) : null;
+  const push = isGitPush(name) ? readGitPush(approval.input) : null;
   if (push) return <GitPushBody push={push} />;
   // A start of agents (features/swarms): each run it would start, the estimate, and what it always asks about. A cut
   // input still shows the API's own reading of the call, never the cut call; Allow stays off.
-  const start = toolName(approval.tool) === "start_helpers" ? readStartCard(inputWasCut(approval) ? { start: approval.start, estimate: approval.estimate } : approval) : null;
+  const start = name === "start_helpers" ? readStartCard(inputWasCut(approval) ? { start: approval.start, estimate: approval.estimate } : approval) : null;
   if (start) return <StartAgentsBody card={start} cut={inputWasCut(approval) ? { mine, agentName } : null} />;
   return (
     <>

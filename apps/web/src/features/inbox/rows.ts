@@ -1,6 +1,7 @@
 import type { useNavigate } from "@tanstack/react-router";
 import type { ComponentType } from "react";
 import type { IconSvgElement } from "@otterflo/ui/lib/icons";
+import { matchesShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
 import type { OpenItem } from "@/shell/open-item";
 
 /*
@@ -108,6 +109,35 @@ export function inboxKeyAction(event: Pick<KeyboardEvent, "key" | "metaKey" | "c
   if (event.key === "k" || event.key === "ArrowUp") return "previous";
   if (event.key === "Enter") return "open";
   return null;
+}
+
+/** How long a row that opened by itself shows before its keys answer it. */
+export const READ_FIRST_MS = 1_000;
+
+/** The keys that answer the selected row, whatever its kind. */
+const ANSWER_KEYS = ["mod+enter", "alt+mod+enter", "mod+backspace"] as const;
+
+/**
+ * Whether a key would answer a row nobody can have read yet. When a row is answered or leaves,
+ * the next one opens by itself (`openedAt`, null for one the person picked): a second press of
+ * ⌘↵, or one meant for the row that just left, would send that one's email unread.
+ */
+export function answersUnread(
+  event: Parameters<typeof matchesShortcut>[0] & Pick<KeyboardEvent, "timeStamp">,
+  openedAt: number | null,
+  platform: ShortcutPlatform,
+): boolean {
+  if (openedAt === null || event.timeStamp - openedAt >= READ_FIRST_MS) return false;
+  return ANSWER_KEYS.some((keys) => matchesShortcut(event, keys, platform));
+}
+
+/**
+ * The same for a click on one of a row's buttons, which stand where the last row's stood. The
+ * second half of a double click is never an answer: its first half answered the row that was
+ * there, or opened this one. (`detail` counts the clicks; a key that presses a button has none.)
+ */
+export function clickedUnread(click: Pick<MouseEvent, "detail" | "timeStamp">, openedAt: number | null): boolean {
+  return click.detail > 1 || (click.detail === 1 && openedAt !== null && click.timeStamp - openedAt < READ_FIRST_MS);
 }
 
 /**

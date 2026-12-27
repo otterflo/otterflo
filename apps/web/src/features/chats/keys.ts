@@ -1,21 +1,31 @@
-import { matchesShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
+import { isEditableTarget, matchesShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
 import type { ApprovalDecision } from "./run-types";
 
 /*
  * Keys in the chat panel (docs/design.md, "Keyboard shortcuts on buttons"):
  * - The composer: ↵ sends, ⇧↵ adds a line, ⌘U uploads files from the computer. While the @ list
- *   is open, ↑ ↓ move, ↵ or ⇥ add the file, Esc closes the list.
+ *   is open, ↑ ↓ move, ↵ or ⇥ add the file, Esc closes the list. With words in it, ⌘↵ sends too.
  * - An approval card answers ⌘↵ (Allow once), ⌥⌘↵ (Always allow) and ⌘⌫ (Deny) while focus is
  *   inside it (the card is a shortcut scope). The person usually has the composer focused when
- *   a card arrives, so the panel passes those keys on to the card that waits for them, except
- *   ⌘⌫ while there is text to delete. A card whose input was cut short takes no Allow key.
+ *   a card arrives, so the panel passes those keys on to the card that waits for them, but only
+ *   while the composer is empty: with a message in it, or on its way, they are about the message.
+ *   Nor is a key held down, taken by an input method, pressed in a dialog or another field, or
+ *   pressed as a card arrives or right after one was answered. A card whose input was cut short
+ *   takes no Allow key.
+ * - A card for something that goes out through an app (an email, a post) takes keys only inside
+ *   it: nobody gets that back, so the person's eyes and focus have to be on it.
  * - Stop (⌘.) is the Stop button's own shortcut, scoped to the page: the whole files workbench
  *   (editor and chat), or the Chats page.
  */
 
 type KeyEventLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
   isComposing?: boolean;
+  repeat?: boolean;
+  keyCode?: number;
 };
+
+/** The key is an input method's own (Japanese, Chinese…). Safari says so only by its key code, for the one that ends a word. */
+const composing = (event: KeyEventLike): boolean => event.isComposing === true || event.keyCode === 229;
 
 export const APPROVAL_SHORTCUTS: Readonly<Record<ApprovalDecision, string>> = {
   allow_once: "mod+enter",
@@ -28,6 +38,21 @@ export const STOP_SHORTCUT = "mod+.";
 /** Upload files from the computer, from the composer's text field (the "+" menu shows it). */
 export const UPLOAD_SHORTCUT = "mod+u";
 
+/** How long the same cards wait, and the composer is empty, before a key from outside a card answers one. */
+export const READ_FIRST_MS = 1_000;
+
+/** The cards that wait, by their ids, and since when they are these. */
+export interface CardsStanding {
+  ids: string;
+  since: number;
+}
+
+/**
+ * The time to read starts again whenever a card comes or goes: once one is answered the keys are
+ * for the next, however long that one has been on screen, and a second ⌘↵ would answer it too.
+ */
+export const cardsStanding = (before: CardsStanding, ids: string, now: number): CardsStanding => (ids === before.ids ? before : { ids, since: now });
+
 export interface ApprovalKeyContext {
   /** The key came from inside an approval card, whose own buttons answer it. */
   inApprovalCard: boolean;
@@ -38,18 +63,35 @@ export interface ApprovalKeyContext {
   allowable?: boolean;
   /** False when the card offers no Always allow (`offersAlwaysAllow`: a run in Ask, a card that asks every time). */
   alwaysAllow?: boolean;
+  /** The composer holds a message, or one is on its way from it (./composer.tsx), wherever the focus is. */
+  writing?: boolean;
+  /** The card would send, post or change something in an app (`goesOut`): only keys inside it answer it. */
+  ownKeysOnly?: boolean;
+  /** How long the same cards have waited (`cardsStanding`) and the composer was empty: less than READ_FIRST_MS, and the key was for something else. */
+  waitedMs?: number;
+}
+
+/**
+ * Whether a key pressed on `target` may be for the card that waits. React passes on keys from the
+ * dialogs and menus a chat opens, though they are drawn outside it; a field other than the
+ * composer's (the chat's name) has its own use for them; and ⌘↵ on a link opens it in a new tab.
+ */
+export function mayAnswerCard(target: Element, chat: Element): boolean {
+  if (!chat.contains(target) || target.closest("a[href]")) return false;
+  return !isEditableTarget(target) || target.hasAttribute("data-message-box");
 }
 
 /** The answer a key gives the waiting approval from elsewhere in the chat panel, if any. */
 export function approvalKeyDecision(event: KeyEventLike, context: ApprovalKeyContext): ApprovalDecision | null {
-  if (context.inApprovalCard || event.isComposing) return null;
+  if (context.inApprovalCard || context.ownKeysOnly || composing(event)) return null;
+  // Held down, or pressed before anyone could read the card: it was for what came before.
+  if (event.repeat || (context.waitedMs ?? READ_FIRST_MS) < READ_FIRST_MS) return null;
+  // With words in the field ⌘↵ sends them and ⌘⌫ deletes to the start of the line: neither is an answer.
+  if (context.writing || context.fieldText) return null;
   const allowable = context.allowable ?? true;
   if (matchesShortcut(event, APPROVAL_SHORTCUTS.always_allow, context.platform)) return allowable && context.alwaysAllow !== false ? "always_allow" : null;
   if (matchesShortcut(event, APPROVAL_SHORTCUTS.allow_once, context.platform)) return allowable ? "allow_once" : null;
-  if (matchesShortcut(event, APPROVAL_SHORTCUTS.deny, context.platform)) {
-    // ⌘⌫ deletes to the start of the line while typing; it denies only from an empty field.
-    return context.fieldText === null || context.fieldText === "" ? "deny" : null;
-  }
+  if (matchesShortcut(event, APPROVAL_SHORTCUTS.deny, context.platform)) return "deny";
   return null;
 }
 
@@ -58,22 +100,24 @@ export type ComposerKeyAction = "send" | "queue" | "upload" | "mention-next" | "
 
 /**
  * What a key in the composer's text field does; null leaves it to the field. `running`: an agent
- * works in the chat, so ⌥↵ queues; otherwise the field keeps ⌥↵ as it always had it.
+ * works in the chat, so ⌥↵ queues; otherwise the field keeps ⌥↵ as it always had it. `hasText`:
+ * ⌘↵ does what ↵ does, so words meant for the agent never answer a card; an empty field lets it by.
  */
 export function composerKeyAction(
   event: KeyEventLike,
-  context: { mentionOpen: boolean; running?: boolean; platform?: ShortcutPlatform },
+  context: { mentionOpen: boolean; running?: boolean; platform?: ShortcutPlatform; hasText?: boolean },
 ): ComposerKeyAction | null {
-  if (event.isComposing) return null;
+  if (composing(event)) return null;
   if (matchesShortcut(event, UPLOAD_SHORTCUT, context.platform)) return "upload";
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+  const enter = (event.key === "Enter" && plain) || (Boolean(context.hasText) && matchesShortcut(event, APPROVAL_SHORTCUTS.allow_once, context.platform));
   if (context.mentionOpen) {
     if (event.key === "ArrowDown" && plain) return "mention-next";
     if (event.key === "ArrowUp" && plain) return "mention-previous";
-    if ((event.key === "Enter" || event.key === "Tab") && plain) return "mention-pick";
+    if (enter || (event.key === "Tab" && plain)) return "mention-pick";
     if (event.key === "Escape") return "mention-close";
   }
-  if (event.key === "Enter" && plain) return "send";
+  if (enter) return "send";
   if (context.running && event.key === "Enter" && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) return "queue";
   return null;
 }

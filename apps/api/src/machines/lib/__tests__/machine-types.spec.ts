@@ -20,6 +20,8 @@ describe('the account a probe reports', () => {
     expect(
       cleanAccount({ method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: '2026-12-20T17:04:11.000Z', accessToken: 'never-kept', orgName: 'Acme' }),
     ).toEqual({ method: 'claude.ai', email: 'alex@acme.example', plan: 'Max', loginExpiresAt: '2026-12-20T17:04:11.000Z' });
+    // The runner sends the time without milliseconds; it's kept the way every other time is.
+    expect(cleanAccount({ loginExpiresAt: '2026-12-20T17:04:11Z' })).toMatchObject({ loginExpiresAt: '2026-12-20T17:04:11.000Z' });
   });
 
   it('drops what isn\'t what it should be', () => {

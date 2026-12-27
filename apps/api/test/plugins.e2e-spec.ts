@@ -507,6 +507,18 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(actions[2]).toMatchObject({ summary: 'Create a page', outcome: 'ran', writes: true, person: { userId: sam.userId, name: 'Sam Taylor' }, agent: { id: 'claude-code' } });
       expect(actions.some((action) => action.summary === 'Search Notion' && action.outcome === 'ran')).toBe(true);
     });
+
+    it('tells an agent over a key why its person said no, also after it stopped waiting', async () => {
+      const page = { parent: { page_id: 'page_1' }, properties: { title: 'Trial notes' } };
+      const asked = (await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'sam@acme.example', input: page })).body!;
+      expect(asked).toMatchObject({ status: 'waiting', approvalId: expect.any(String) });
+      const before = fake.calls.length;
+      await sam.agent.post(`/v1/approvals/${asked.approvalId}`).send({ decision: 'deny', message: 'Add it to the launch page.' }).expect(200);
+      const checked = await tool(client, 'check_approval', { approvalId: asked.approvalId });
+      expect(checked.result.isError).toBe(true);
+      expect(checked.result.content[0]!.text).toBe("The person you work for said no to run_plugin_api: Add it to the launch page. Don't try it again; carry on without it.");
+      expect(fake.calls.length).toBe(before);
+    });
   });
 
   describe('account names (contracts/plugins.md, "Account names")', () => {
@@ -665,6 +677,18 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(rules).toBe(0);
     });
 
+    it('counts Always allow as Allow once whatever its card holds', async () => {
+      const held = tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'alex@acme.example', input: batch[0] });
+      const pending = await card();
+      // As a card too big to store was kept before: without what it writes.
+      await t.db.query(`UPDATE approvals SET plugin = NULL WHERE id = $1`, [pending.id]);
+      const answered = (await alex.agent.post(`/v1/approvals/${pending.id}`).send({ decision: 'always_allow' }).expect(200)).body;
+      expect(answered).toMatchObject({ status: 'allowed', decision: 'allow_once' });
+      expect((await held).body).toMatchObject({ status: 'done' });
+      const rules = (await t.db.query(`SELECT tool, rule FROM tool_rules WHERE workspace_id = $1 AND tool = 'run_plugin_api'`, [ws])).rows;
+      expect(rules).toEqual([]);
+    });
+
     it('keeps a waiting card past the end of its run', async () => {
       const { body } = await tool(client, 'run_plugin_api', { api: 'notion.pages.create', plugin: 'alex@acme.example', input: batch[0] });
       expect(body).toMatchObject({ status: 'waiting' });
@@ -725,6 +749,133 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       const read = (await tool(client, 'run_plugin_api', { api: 'imap.search', plugin: 'sales@acme.example', input: {} })).body!;
       expect(read).toMatchObject({ status: 'done', results: [{ output: { found: true } }] });
       expect(mail.calls.some((call: Json) => call.sku === 'imap.search')).toBe(true);
+    });
+  });
+
+  describe('a write too big to keep on its card', () => {
+    const file = (bytes: number) => Buffer.alloc(bytes, 'The plans, floor by floor. ').toString('base64');
+    const email = (bytes: number, more: Json = {}) => ({
+      to: ['riley@globex.example', 'casey@globex.example'],
+      subject: 'The plans',
+      text: 'The plans are attached.',
+      attachments: [{ filename: 'plans.pdf', mimeType: 'application/pdf', contentBase64: file(bytes) }],
+      ...more,
+    });
+    let runId: string;
+    let client: Client;
+    let mailbox: string;
+
+    beforeAll(async () => {
+      const form = { owner: 'me', email: 'alex@acme.example', password: 'correct-app-password', imap: { host: 'imap.acme.example', port: 993, security: 'tls' }, smtp: { host: 'smtp.acme.example', port: 465, security: 'tls' } };
+      mailbox = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send(form).expect(201)).body.id;
+      const team = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Studio', color: 'indigo' }).expect(201)).body;
+      const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: team.id, title: 'Send the plans' }).expect(201)).body.id;
+      const run = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+      runId = run.id;
+      await emit(run.id, 'run.started', { run });
+      await eventually(async () => ((await alex.agent.get(`/v1/runs/${run.id}`).expect(200)).body.status === 'running' ? true : undefined));
+      client = new Client({ name: 'otterflo-agent', version: '1' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${(await contextOf(run.id)).mcp.token}` } } }));
+      clients.push(client);
+    });
+    const send = (input: Json) => tool(client, 'run_plugin_api', { api: 'imap.send', plugin: 'alex@acme.example', input });
+    const card = () => eventually(async () => ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId));
+    const action = async () => ((await alex.agent.get(`/v1/plugins/accounts/${mailbox}/actions`).expect(200)).body as Json[])[0];
+    /** The bytes of the file in the copy filed in Sent, as they went out. */
+    const lastFile = () => mail.mailbox('alex@acme.example').folders.find((folder: Json) => folder.path === 'Sent')!.messages.at(-1)!.attachments[0]!;
+
+    it.each([
+      ['over what a card keeps', 150_000],
+      ['over what an event holds', 600_000],
+    ])('shows the whole email but its file’s bytes, and sends them once allowed while its agent waits (%s)', async (_, bytes) => {
+      const held = send(email(bytes));
+      const pending = await card();
+      expect(pending).toMatchObject({
+        title: 'Send this email to 2 people?',
+        plugin: {
+          account: { id: mailbox },
+          tooBig: true,
+          inputs: [{ subject: 'The plans', text: 'The plans are attached.', attachments: [{ filename: 'plans.pdf', mimeType: 'application/pdf', contentBase64: { leftOut: bytes } }] }],
+          preview: { kind: 'email', attachments: [{ name: 'plans.pdf', size: bytes }] },
+        },
+      });
+      expect(JSON.stringify(pending).length).toBeLessThan(10_000);
+      // It lasts as long as its agent's call does.
+      expect(new Date(pending.expiresAt).getTime() - Date.now()).toBeLessThan(4_000);
+      expect(pending.plugin.waitsUntil).toBe(pending.expiresAt);
+      await alex.agent.post(`/v1/approvals/${pending.id}`).send({ decision: 'allow_once' }).expect(200);
+      expect((await held).body).toMatchObject({ status: 'done' });
+      expect(mail.sent.at(-1)).toMatchObject({ to: ['riley@globex.example', 'casey@globex.example'], attachments: [{ filename: 'plans.pdf', size: bytes }] });
+      expect(lastFile().content.equals(Buffer.from(file(bytes), 'base64'))).toBe(true);
+      expect(await action()).toMatchObject({ outcome: 'allowed', approvalId: pending.id });
+    });
+
+    it('takes an edit too, and puts the file back in it', async () => {
+      const held = send(email(150_000));
+      const pending = await card();
+      const shown = pending.plugin.inputs[0] as Json;
+      const answer = (inputs: Json[]) => alex.agent.post(`/v1/approvals/${pending.id}`).send({ decision: 'allow_once', inputs });
+      // Its file as another, as words, or moved to a place of another: refused before anything goes out.
+      const { filename, mimeType, contentBase64 } = shown.attachments[0];
+      for (const attachments of [
+        [{ filename, mimeType, contentBase64: { leftOut: 1 } }],
+        [{ filename: 'other.pdf', mimeType, contentBase64 }],
+        [{ filename, mimeType, contentBase64: '[a binary file of 146 KB]' }],
+        [{ filename: 'terms.txt', mimeType: 'text/plain', contentBase64: 'SGk=' }, shown.attachments[0]],
+      ]) {
+        await answer([{ ...shown, attachments }]).expect(400);
+      }
+      await answer([{ ...shown, subject: 'x\ny' }]).expect(400);
+      await answer([{ ...shown, subject: 'The final plans', to: ['riley@globex.example'] }]).expect(200);
+      expect((await held).body).toMatchObject({ status: 'done', edited: 'Alex Morgan edited it before it went out.' });
+      expect(mail.sent.at(-1)).toMatchObject({ to: ['riley@globex.example'], subject: 'The final plans', text: 'The plans are attached.', attachments: [{ filename: 'plans.pdf', mimeType: 'application/pdf', size: 150_000 }] });
+      expect(lastFile().content.equals(Buffer.from(file(150_000), 'base64'))).toBe(true);
+    });
+
+    it('ends with its agent’s call when nobody answers, and says so', async () => {
+      const sent = mail.sent.length;
+      const { result } = await send(email(150_000));
+      expect(result).toMatchObject({ isError: true, _meta: { otterflo: { approval: 'expired' } } });
+      expect(result.content[0]!.text).toBe("Alex Morgan didn't answer in time, and this is too big to keep, so it did not go out. Send less, or save it as a draft.");
+      const approvalId = (await action())!.approvalId as string;
+      expect(await action()).toMatchObject({ outcome: 'expired' });
+      expect((await alex.agent.get(`/v1/approvals/${approvalId}`).expect(200)).body).toMatchObject({ status: 'expired', plugin: { tooBig: true } });
+      expect((await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(409)).body.error.message).toContain('timed out');
+      await eventually(async () => ((await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body.status === 'running' ? true : undefined));
+      expect(mail.sent).toHaveLength(sent);
+    });
+
+    it('asks nobody about more than one card can show, and says so at once', async () => {
+      const { result } = await send(email(1, { text: 'A long story. '.repeat(35_000) }));
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toBe('This is too much for one approval card, so it did not go out. Send less, or save it as a draft.');
+      expect(((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).some((one) => one.runId === runId)).toBe(false);
+    });
+
+    it('tells its person when nothing is left that could send it', async () => {
+      const sent = mail.sent.length;
+      // As a card over the limit was stored before, and one whose agent's call went away without closing it.
+      for (const stored of ['{"waiting": true}', null]) {
+        const { body } = await send(email(1));
+        expect(body).toMatchObject({ status: 'waiting' });
+        await t.db.query(`UPDATE approvals SET plugin = COALESCE($2::jsonb, plugin || '{"tooBig": true}') WHERE id = $1`, [body!.approvalId, stored]);
+        const answer = (decision: string) => alex.agent.post(`/v1/approvals/${body!.approvalId}`).send({ decision });
+        expect((await answer('allow_once').expect(409)).body.error.message).toBe('This was too big to keep once its agent stopped waiting, so it can’t go out any more. Ask for it again.');
+        expect((await answer('deny').expect(200)).body).toMatchObject({ status: 'denied' });
+        await eventually(async () => ((await action())!.outcome === 'denied' ? true : undefined));
+      }
+      expect(mail.sent).toHaveLength(sent);
+    });
+
+    it('keeps a long text whole, which can wait for its person as any other does', async () => {
+      const text = 'A long story. '.repeat(20_000);
+      const { body } = await send(email(1, { text }));
+      expect(body).toMatchObject({ status: 'waiting' });
+      const waiting = (await alex.agent.get(`/v1/approvals/${body!.approvalId}`).expect(200)).body;
+      expect(waiting.plugin.inputs[0].text).toBe(text);
+      expect(waiting.plugin).not.toHaveProperty('tooBig');
+      await alex.agent.post(`/v1/approvals/${body!.approvalId}`).send({ decision: 'allow_once' }).expect(200);
+      await eventually(async () => (mail.sent.at(-1)?.text === text ? true : undefined));
     });
   });
 

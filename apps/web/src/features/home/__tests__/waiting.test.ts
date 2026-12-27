@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Approval } from "@/features/chats/run-types";
 import type { InboxItem } from "@/features/inbox/use-inbox";
 import type { InstructionsRequest } from "@/features/instructions/types";
+import { EMAIL_CARD } from "@/features/plugins/__tests__/fixtures";
 import { inboxCard, taskKey, waitingCards } from "../waiting";
 
 const approval = (patch: Partial<Approval> = {}): Approval => ({
@@ -65,6 +66,19 @@ describe("Waiting on you", () => {
   it("never approves from Home what the person can't see in full", () => {
     expect(inboxCard(approvalItem({ hidden: true }))!.actions.map((action) => action.id)).toEqual(["look"]);
     expect(inboxCard(approvalItem({ inputTruncated: true }))!.actions.map((action) => action.id)).toEqual(["look"]);
+  });
+
+  it("sends no email and posts nothing from Home, where only its title shows", () => {
+    for (const plugin of [EMAIL_CARD, { ...EMAIL_CARD, inputs: undefined }, null]) {
+      const card = inboxCard(approvalItem({ tool: "run_plugin_api", title: "Send this email to 3 people?", plugin }))!;
+      expect(card.title).toBe("Send this email to 3 people?");
+      expect(card.actions.map((action) => action.label)).toEqual(["Look first"]);
+    }
+  });
+
+  it("nor through an app of the person's own, on their own computer", () => {
+    const details = "It uses send_email on gmail, one of your Claude Code's MCP servers.";
+    expect(inboxCard(approvalItem({ tool: "send_email", title: "send_email", details }))!.actions.map((action) => action.label)).toEqual(["Look first"]);
   });
 
   it("puts a review's files in a plain sentence with Review", () => {

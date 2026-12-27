@@ -67,6 +67,24 @@ Still asks you first:
 - Tools from other MCP servers that Otterflo doesn't know, except what only reads in your own connectors on [your own computer](#on-your-own-computer).
 - Anything others can read, once the run has read one of your own accounts (your own mail or Notion, for instance, in a team folder that uses each person's own). The card says why: "This run read Sam Taylor's own Notion. Saving /Sales/notes.md would show it to everyone who can open Sales." That covers files and designs in a team folder, tasks and comments, a team folder's or the workspace's Guide, shared skills, posts in a shared chat, routines, starting subagents and GitHub. A coding agent's changes in its sandbox wait for your OK before they are saved. Your Private, your own memories and a chat only you read don't ask. A run that never read one of your own accounts asks for none of this.
 
+### Before something goes out
+
+The card for an email, a post or another change in a connected app shows all of it: every address, the subject, the text to its end, each file by its name and size, and any other field the agent filled in, such as **Reply to**. When a card can't show all of it, it says so, and it can't be sent from there: ask the agent to send less at once.
+
+A post's picture shows whole. A video never plays on the card, and a picture that Otterflo can't fetch, or one from your workspace, doesn't show either. The card then says where it is and **can't be shown here**. You can still post it, so look at it there first.
+
+Several at once come on one card. When they differ, each has its own page on it, under who it goes to: click a name to read that one. The same email to several people shows once, with every address.
+
+**Edit the draft** (or the post, or the message) lets you change the text and take people out before it goes. When an agent sends several emails at once, a change goes into the one you made it in and no other, so nobody gets what you wrote to someone else. Only when all of them say the same does it go into every one. The card says which.
+
+Some emails have an HTML version too, and most mail apps show that one in place of the text. The card shows it first, in a frame where pictures from the web don't load and no link opens, with the text version under it. **Show the code** has all of it, letter for letter, and the card says when some of the email may be hidden in that frame. The text of such an email can't be changed on the card, since the change would miss the version most people read: say **Not now** and ask the agent for it. You can still change its subject and take people out.
+
+A reply's card says who gets it in words, since the agent only names the message it answers: whoever wrote that message, or the address it gives for replies, and with a reply to all, everyone on it. (A reply to an email of your own goes to the people you sent it to.) A forward's card says that the whole message goes along, with or without its attachments.
+
+An agent can also send a draft that is already in your mailbox. It only says which one, so the card says that the email itself isn't shown there: read it in your mail app first, or say **Not now** and ask for a new email with the same words, whose card shows all of it.
+
+You don't have to answer at once. The agent waits a few minutes, then carries on with the rest of its work, and the card stays in your Inbox for a day: say yes in that time and it goes out, or **Not now** and it doesn't. The agent has moved on by then, so if you want something else from it, tell it in the chat or on the task. Files of more than about 90 KB in all are too big to keep that long, so a card with such files ends when the agent stops waiting. The agent then hears that nothing went out, and can ask you again.
+
 ## Custom plugins
 
 Agents use a [custom plugin](teamspace-plugins.md#custom-plugins) through the same plugin tools as any app: it is listed with the other plugins, its tools turn up when an agent looks for what it needs, and a call follows the tool's rule, the same four rules as an account's, with the same approval card (it names the plugin and the tool) and the same line in its actions.
