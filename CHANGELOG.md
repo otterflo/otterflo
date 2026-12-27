@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.33.1](https://github.com/otterflo/otterflo/compare/v0.33.0...v0.33.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **api:** an API key can't loosen what agents may do ([#201](https://github.com/otterflo/otterflo/issues/201)) ([bfa11dd](https://github.com/otterflo/otterflo/commit/bfa11dd7147c6735103e2f65afc20269970b60a1))
+* approval cards show all that goes out, and no stray key answers one ([#202](https://github.com/otterflo/otterflo/issues/202)) ([80935b9](https://github.com/otterflo/otterflo/commit/80935b965840606477d0e15c111e2ca6216f5994))
+
 ## [0.33.0](https://github.com/otterflo/otterflo/compare/v0.32.0...v0.33.0) (2026-12-23)
 
 
