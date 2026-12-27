@@ -6,6 +6,7 @@
 // never a private address, every redirect checked again, no cookies and no credentials sent.
 // Framework-free.
 import { DEFAULT_FETCH_POLICY, type FetchPolicy } from '../../onboarding/lib/safe-fetch.js';
+import { mediaOf } from './cards.js';
 
 /** The largest image a card shows: a post's photo, not a file transfer. */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -44,20 +45,24 @@ export function imageTypeOf(bytes: Uint8Array): CardImageType | null {
 }
 
 /**
- * The images a write card's preview shows from other sites: `plugin.preview.media` items of kind
- * `image` with a `url`, each once. Workspace files (`path`) aren't here: the web app reads those
- * from storage.
+ * The images a write card shows from other sites, each once: `plugin.preview.media` items of kind
+ * `image` with a `url`, and those of the batch's other posts (`plugin.inputs`, in the field the
+ * preview names). Workspace files (`path`) aren't here: the web app reads those from storage.
  */
 export function cardImageUrls(plugin: unknown): string[] {
-  const preview = plugin && typeof plugin === 'object' ? (plugin as Record<string, unknown>).preview : null;
-  const media = preview && typeof preview === 'object' ? (preview as Record<string, unknown>).media : null;
-  if (!Array.isArray(media)) return [];
-  const urls = media
-    .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object' && (item as Record<string, unknown>).kind === 'image')
+  const card = objectOf(plugin);
+  const preview = objectOf(card.preview);
+  const field = objectOf(preview.paths).media;
+  const calls = preview.kind === 'post' && typeof field === 'string' && Array.isArray(card.inputs) ? card.inputs.flatMap((call) => mediaOf(objectOf(call)[field])) : [];
+  const urls = [...(Array.isArray(preview.media) ? preview.media : []), ...calls]
+    .map(objectOf)
+    .filter((item) => item.kind === 'image')
     .map((item) => item.url)
     .filter((url): url is string => typeof url === 'string' && url.length > 0);
   return [...new Set(urls)];
 }
+
+const objectOf = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {});
 
 /** A fetched image, as served. */
 export interface CardImage {

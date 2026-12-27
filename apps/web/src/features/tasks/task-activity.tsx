@@ -17,6 +17,7 @@ import {
 import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { agentDisplayName } from "@/lib/agents";
+import { useWaitingCards } from "@/features/chats/card-clicks";
 import { MentionMarkdown } from "@/features/chats/chat-markdown";
 import { KnowledgeNoteLine, useKnowledgeNotes, type KnowledgeNote } from "@/features/chats/knowledge-notes";
 import { PlanCard } from "@/features/chats/plan-card";
@@ -243,9 +244,11 @@ export function TaskActivity({
 
   // New activity lands at the end, above the comment box: the page stays there if the person is.
   useFollowEnd(scroller, `${count}:${live?.approvals.length ?? 0}:${live?.steps.length ?? 0}`);
+  // A click meant for one card never answers the one that takes its place.
+  const { onClickCapture } = useWaitingCards((live?.approvals ?? []).filter((approval) => !approval.resolved));
 
   return (
-    <section aria-label="Activity" className={cn("flex flex-col gap-4", className)}>
+    <section aria-label="Activity" onClickCapture={onClickCapture} className={cn("flex flex-col gap-4", className)}>
       <h2 className="text-sm font-semibold text-foreground">Activity</h2>
       {loading ? (
         <>

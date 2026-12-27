@@ -79,6 +79,13 @@ describe("a task's approval card", () => {
     expect(buttons(html).get("Allow once")).toBe(true);
     expect(html).toContain("Part of this input was cut");
   });
+
+  it("offers no Always allow where the tool asks every time, as in a chat", () => {
+    for (const tool of ["run_plugin_api", "use_secret", "save_shared"]) {
+      const html = card({ ...approval({ api: "notion.pages.create", input: { title: "Riley Moore: setup call" } }), tool });
+      expect([...buttons(html).keys()], tool).toEqual(["Deny", "Allow once"]);
+    }
+  });
 });
 
 describe("approvalRequest", () => {

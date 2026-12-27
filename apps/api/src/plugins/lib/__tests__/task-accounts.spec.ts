@@ -28,6 +28,7 @@ describe('what a task run hears about accounts outside its set (contracts/plugin
   it("gives a canceled action's reason in plain words, and none for other codes", () => {
     expect(canceledReason('task_team', 'alex@acme.example')).toBe("It didn't run: by the time it was approved, not everyone on its task's team could use alex@acme.example.");
     expect(canceledReason('no_longer_allowed', 'alex@acme.example')).toBe("It didn't run: by the time it was approved, the account or its rule no longer let it.");
+    expect(canceledReason('too_big', 'alex@acme.example')).toBe("It didn't run: it was too big to keep once its agent had stopped waiting.");
     expect(canceledReason(null, 'alex@acme.example')).toBeNull();
     expect(canceledReason('rate_limited', 'alex@acme.example')).toBeNull();
   });

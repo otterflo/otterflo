@@ -192,15 +192,13 @@ export class ApprovalsService {
 
     const message = input.message?.trim() || null;
     const status: ApprovalStatus = input.decision === 'deny' ? 'denied' : 'allowed';
-    // A write to an app account (contracts/plugins.md, "Approval cards for writes"): no Always allow (an
-    // account's rules change in its rules), and edits are checked before the answer is saved.
+    // A write to an app account (contracts/plugins.md, "Approval cards for writes"): no Always allow, whatever its
+    // card holds (an account's rules change in its rules), and edits are checked before the answer is saved.
     const plugin = approval.plugin;
     if (input.inputs !== undefined && (!plugin || input.decision === 'deny')) throw invalid('Only an allowed write to an app account takes edited inputs.');
-    if (plugin && input.decision === 'always_allow') input = { ...input, decision: 'allow_once' };
-    if (plugin && input.inputs) {
-      if (!this.pluginDecisions.check) throw invalid('Edits can’t be checked on this server.');
-      await this.pluginDecisions.check(approval.id, plugin, input.inputs);
-    }
+    if ((plugin || approval.tool === 'run_plugin_api') && input.decision === 'always_allow') input = { ...input, decision: 'allow_once' };
+    if (plugin && input.inputs && !this.pluginDecisions.check) throw invalid('Edits can’t be checked on this server.');
+    if (plugin && status === 'allowed') await this.pluginDecisions.check?.(approval.id, plugin, input.inputs ?? null);
     // Only one decision counts, even when two arrive at once, and none once the card expired.
     const decided = await this.approvals
       .createQueryBuilder()

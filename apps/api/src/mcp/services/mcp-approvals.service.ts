@@ -356,7 +356,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
    * held for MCP_APPROVAL_TIMEOUT_SECONDS only (less for some agents: `holdSeconds`). Unanswered
    * by then, the card stays pending as a waiting action (`plugin.waiting`), the run goes on, and
    * the call answers `waiting`. A Redis key says the card is held, so a decision made meanwhile
-   * is left to the holder.
+   * is left to the holder. A card too big to keep (`plugin.tooBig`: its files are in this call
+   * alone) ends with the hold instead, and the call answers `expired`.
    */
   async holdPluginCard(input: {
     run: HeldRun;
@@ -365,11 +366,13 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     card: { title: string; details: string; plugin: Record<string, unknown> };
     expiresAt: Date;
     onCard: (approvalId: string) => Promise<void>;
-  }): Promise<{ status: 'allowed' | 'waiting'; approvalId: string } | { status: 'refused'; approvalId: string | null; result: CallToolResult }> {
+  }): Promise<{ status: 'allowed' | 'waiting' | 'expired'; approvalId: string } | { status: 'refused'; approvalId: string | null; result: CallToolResult }> {
     const { run } = input;
     const approvalId = randomUUID();
     const seconds = this.holdSeconds(run);
     const deadline = new Date(Date.now() + seconds * 1000);
+    const tooBig = input.card.plugin.tooBig === true;
+    const expiresAt = (tooBig ? deadline : input.expiresAt).toISOString();
     let wake: () => void = () => {};
     const woken = new Promise<void>((resolve) => (wake = resolve));
     this.waiters.set(approvalId, () => wake());
@@ -392,8 +395,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
           createdAt: new Date().toISOString(),
           status: 'pending',
           source: 'mcp',
-          expiresAt: input.expiresAt.toISOString(),
-          plugin: input.card.plugin,
+          expiresAt,
+          plugin: { ...input.card.plugin, waitsUntil: expiresAt },
         },
       });
       await this.streams.hold(run.id, approvalId, 'hold').then(
@@ -401,7 +404,11 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
         (error: unknown) => this.logger.warn(`Run ${run.id}: could not pause its clock for approval ${approvalId}: ${String(error)}`),
       );
       let outcome = await this.wait(approvalId, deadline, woken, input.signal);
-      if (outcome.status === 'expired' || outcome.status === 'gone') {
+      if (tooBig && (outcome.status === 'expired' || outcome.status === 'gone')) {
+        // Closed while it is still held: a yes that lands now either counts here, or its person hears it came too late.
+        outcome = await this.expire(approvalId, run.id);
+        if (outcome.status === 'expired') return { status: 'expired', approvalId };
+      } else if (outcome.status === 'expired' || outcome.status === 'gone') {
         // The hold is over: a decision from now on is the decision hook's. Read once more, in case one just landed.
         await this.redis.client.del(heldKey).catch(() => undefined);
         outcome = (await this.read(approvalId)) ?? { status: 'expired' };

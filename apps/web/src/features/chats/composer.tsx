@@ -129,6 +129,7 @@ export function Composer({
   shared = false,
   restore,
   release,
+  onWriting,
 }: {
   workspaceId: string;
   activeFile: ChatPanelFile | null;
@@ -184,6 +185,8 @@ export function Composer({
    * the files picked for it, if it still holds that message. A new `key` does it again.
    */
   release?: { key: number; content: string } | null;
+  /** Whether a message is in the field or on its way from it: words, files, dictation (./keys.ts). */
+  onWriting?: (writing: boolean) => void;
 }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -398,6 +401,13 @@ export function Composer({
   // While the mic listens or its words are on their way, Send waits for them.
   const dictating = dictation !== "idle";
 
+  // The chat's keys for a waiting card ask this: over a message they are never an answer.
+  const writing = text !== "" || picked.length > 0 || uploads.length > 0 || sending || dictating;
+  useLayoutEffect(() => {
+    onWriting?.(writing);
+    return () => onWriting?.(false);
+  }, [writing, onWriting]);
+
   const send = async (delivery?: DeliveryMode) => {
     const content = text.trim();
     if (!content || sending || disabled || uploading || dictating) return;
@@ -423,7 +433,7 @@ export function Composer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention), running, platform });
+    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention), running, platform, hasText: text.trim() !== "" });
     if (!action) return;
     event.preventDefault();
     switch (action) {
@@ -599,6 +609,7 @@ export function Composer({
         ) : null}
         <textarea
           ref={textarea}
+          data-message-box
           aria-label="Message"
           rows={1}
           value={text}

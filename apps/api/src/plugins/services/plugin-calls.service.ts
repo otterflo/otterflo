@@ -20,6 +20,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, isPluginRule, type PluginRule, type SettledRule, settleRule, stricter } from '../lib/abilities.js';
 import { accountsNamed, quotedNames } from '../lib/account-names.js';
+import { keptCard, withFiles, withStandIns } from '../lib/card-size.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
@@ -831,13 +832,16 @@ export class PluginCallsService implements OnModuleInit {
       );
     }
     if (local) return this.askLocal(local, caller, input, parts);
+    const plugin = keptCard(parts.plugin);
+    const instead = (parts.plugin.ability as Json).id === 'send' ? 'Send less, or save it as a draft.' : 'Send less at once.';
+    if (!plugin) throw new ToolError(`This is too much for one approval card, so it did not go out. ${instead}`);
     let callId: string | null = null;
     const heldRun = caller.held!;
     const held = await this.approvals.holdPluginCard({
       run: await heldRun(),
       args: input as unknown as Json,
       signal: caller.signal,
-      card: { title: parts.card.title, details: parts.card.details, plugin: parts.plugin },
+      card: { title: parts.card.title, details: parts.card.details, plugin },
       expiresAt: parts.expiresAt,
       onCard: async (approvalId) => {
         callId = await parts.record(approvalId);
@@ -856,6 +860,15 @@ export class PluginCallsService implements OnModuleInit {
       }
       return held.result;
     }
+    if (held.status === 'expired') {
+      await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'expired', "finished_at" = now() WHERE "id" = $1 AND "outcome" = 'waiting'`, [callId]);
+      const name = await this.nameOf((await heldRun()).startedBy);
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `${name} didn't answer in time, and this is too big to keep, so it did not go out. ${instead}` }],
+        _meta: { otterflo: { approval: 'expired' } },
+      };
+    }
     if (held.status === 'waiting') {
       const person = (await heldRun()).startedBy;
       const name = await this.nameOf(person);
@@ -873,7 +886,7 @@ export class PluginCallsService implements OnModuleInit {
     // Allowed while held: claim it, so a decision handled elsewhere doesn't run it twice.
     const claimed = await this.claim(approvalId);
     if (!claimed) return json({ status: 'waiting', approvalId, message: 'It was approved and goes out now. Carry on without waiting for it.' });
-    const edited = await this.editedInputs(approvalId);
+    const edited = await this.editedInputs(approvalId, parts.inputs);
     const outcome = await parts.run(edited ?? parts.inputs, { approvalId, callId: claimed.callId, decidedBy: claimed.decidedBy });
     if (edited) (outcome as Json).edited = `${await this.nameOf(claimed.decidedBy)} edited it before it went out.`;
     return json(outcome);
@@ -1228,10 +1241,15 @@ export class PluginCallsService implements OnModuleInit {
     return raw[0] ? { callId: raw[0].id, decidedBy: raw[0].decided_by } : null;
   }
 
-  private async editedInputs(approvalId: string): Promise<Json[] | null> {
+  private async editedInputs(approvalId: string, calls: readonly Json[]): Promise<Json[] | null> {
     const rows: Array<{ edited: Array<Json | null> | null }> = await this.db.query(`SELECT "plugin"->'edited' AS "edited" FROM "approvals" WHERE "id" = $1`, [approvalId]);
     const edited = rows[0]?.edited;
-    return Array.isArray(edited) ? edited.filter((one): one is Json => !!one && typeof one === 'object') : null;
+    return Array.isArray(edited) ? this.asEdited(edited, calls) : null;
+  }
+
+  /** The calls as the person left them: without those taken out, and with the files their card only named. */
+  private asEdited(edited: ReadonlyArray<Json | null>, calls: readonly Json[]): Json[] {
+    return edited.flatMap((one, i) => (one && typeof one === 'object' ? [withFiles(one, calls[i]) as Json] : []));
   }
 
   /**
@@ -1260,11 +1278,22 @@ export class PluginCallsService implements OnModuleInit {
     return { run, workspaceId: row.workspace_id, personId: run?.startedBy ?? row.requested_for, agent, account, entries, plugin: row.plugin };
   }
 
-  /** Before an answer is saved: edits fit the API, and a call nobody holds can still run now (409 otherwise). */
-  private async checkDecision(approvalId: string, plugin: Json, inputs: Array<Json | null>): Promise<void> {
+  /** Before a yes is saved: edits fit the API, and a call nobody holds can still run now (409 otherwise). */
+  private async checkDecision(approvalId: string, plugin: Json, inputs: Array<Json | null> | null): Promise<void> {
+    // A card without its files goes out through the agent's call alone; one stored without anything, as big ones once were, too.
+    if ((plugin.tooBig === true || !plugin.account) && !(await this.approvals.pluginCardHeld(approvalId))) {
+      throw conflict('This was too big to keep once its agent stopped waiting, so it can’t go out any more. Ask for it again.');
+    }
+    if (!inputs) return;
     const items = typeof plugin.items === 'number' ? plugin.items : 1;
     if (inputs.length !== items) throw invalid(`Send ${items} input${items === 1 ? '' : 's'}, in order: null for one taken out.`);
     if (!inputs.some((one) => one)) throw invalid('Nothing is left to send. Say Not now instead.');
+    const shown = Array.isArray(plugin.inputs) ? (plugin.inputs as Json[]) : [];
+    try {
+      inputs = inputs.map((one, i) => withFiles(one, shown[i]) as Json | null);
+    } catch (error) {
+      throw invalid((error as Error).message);
+    }
     if (typeof (plugin.mcp as Json | undefined)?.serverId === 'string') {
       // A custom plugin's card: its server checks the input when it runs.
       for (const one of inputs) {
@@ -1281,7 +1310,7 @@ export class PluginCallsService implements OnModuleInit {
       if (!one) continue;
       if (typeof one !== 'object' || Array.isArray(one) || 'connection' in one || 'accountId' in one) throw invalid('Each input is an object of the API’s fields.');
       try {
-        await this.validate(parts.account.workspace_id, parts.account, api, [one]);
+        await this.validate(parts.account.workspace_id, parts.account, api, [withStandIns(one) as Json]);
       } catch (error) {
         throw invalid(error instanceof Error ? error.message : 'The edit does not fit the API.');
       }
@@ -1305,11 +1334,13 @@ export class PluginCallsService implements OnModuleInit {
     const custom = await this.mcpCardOf(decision.approvalId);
     if (custom) return this.mcpDecided(decision, custom);
     const parts = await this.cardParts(decision.approvalId);
-    if (!parts) return;
+    if (!parts) return this.cancelCall(decision.approvalId, 'no_longer_allowed');
     const { run, workspaceId, personId, account, entries, plugin } = parts;
+    // Its files were in the agent's call alone, which is over.
+    if (plugin.tooBig === true) return this.cancelCall(decision.approvalId, 'too_big');
     const membership = await this.db.query(`SELECT "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [workspaceId, personId]);
     const role = String((membership[0] as Json | undefined)?.role ?? '');
-    if (!role) return;
+    if (!role) return this.cancelCall(decision.approvalId, 'no_longer_allowed');
     const reach = await this.accounts.personReach(workspaceId, personId, role.includes('owner') ? 'owner' : role.includes('admin') ? 'admin' : 'member');
     if (run?.kind === 'task' && run.taskId) {
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
@@ -1329,17 +1360,11 @@ export class PluginCallsService implements OnModuleInit {
       const [kept, now] = await Promise.all([this.runStorage.pluginScopeFor(run), this.runStorage.pluginAccountsNow(run)]);
       if (!kept?.accounts.includes(account.id) || !now?.includes(account.id)) canceled = 'task_team';
     }
-    if (canceled || !api) {
-      await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "error_code" = $2, "finished_at" = now() WHERE "approval_id" = $1 AND "outcome" = 'waiting'`, [
-        decision.approvalId,
-        canceled ?? 'no_longer_allowed',
-      ]);
-      return;
-    }
+    if (canceled || !api) return this.cancelCall(decision.approvalId, canceled ?? 'no_longer_allowed');
     const claimed = await this.claim(decision.approvalId);
     if (!claimed) return;
     const original = Array.isArray(plugin.inputs) ? (plugin.inputs as Json[]) : [];
-    const inputs = decision.inputs ? decision.inputs.filter((one): one is Json => !!one) : original;
+    const inputs = decision.inputs ? this.asEdited(decision.inputs, original) : original;
     const folder = reach.folder;
     const ctx: CallContext = {
       workspaceId,
@@ -1357,6 +1382,11 @@ export class PluginCallsService implements OnModuleInit {
       callId: claimed.callId,
       decidedBy: decision.by.userId,
     }).catch((error: unknown) => this.logger.warn(`Approval ${decision.approvalId}: the approved call failed: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  /** An approved call that can't run any more, with why, for the account's actions. */
+  private async cancelCall(approvalId: string, code: CanceledCode): Promise<void> {
+    await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "error_code" = $2, "finished_at" = now() WHERE "approval_id" = $1 AND "outcome" = 'waiting'`, [approvalId, code]);
   }
 
   // --- custom plugins (remote MCP servers) ------------------------------------------------------
@@ -1596,9 +1626,9 @@ export class PluginCallsService implements OnModuleInit {
    * person, if they can still use the server and its tool's rule still lets it run.
    */
   private async mcpDecided(decision: PluginDecision, row: NonNullable<Awaited<ReturnType<PluginCallsService['mcpCardOf']>>>): Promise<void> {
-    const cancel = (code: string) =>
-      this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "error_code" = $2, "finished_at" = now() WHERE "approval_id" = $1 AND "outcome" = 'waiting'`, [decision.approvalId, code]);
+    const cancel = (code: CanceledCode) => this.cancelCall(decision.approvalId, code);
     if (!this.mcp) return void (await cancel('no_longer_allowed'));
+    if (row.plugin.tooBig === true) return void (await cancel('too_big'));
     const mcp = row.plugin.mcp as { serverId: string; tool: string };
     const run = row.run_id ? ((await this.db.getRepository(Run).find({ where: { id: row.run_id } }))[0] ?? null) : null;
     const personId = run?.startedBy ?? row.requested_for;
@@ -1620,7 +1650,7 @@ export class PluginCallsService implements OnModuleInit {
     const claimed = await this.claim(decision.approvalId);
     if (!claimed) return;
     const original = Array.isArray(row.plugin.inputs) ? (row.plugin.inputs as Json[]) : [];
-    const inputs = decision.inputs ? decision.inputs.filter((one): one is Json => !!one) : original;
+    const inputs = decision.inputs ? this.asEdited(decision.inputs, original) : original;
     const folder = reach.folder;
     const agent = run ? { id: run.agent.id, name: run.agent.name } : { id: row.agent?.id ?? 'mcp-client', name: row.agent?.name ?? 'An agent' };
     const ctx: CallContext = { workspaceId: row.workspace_id, userId: personId, agent, run, teamId: folder ? await this.ledger.teamOfRoot(row.workspace_id, folder.rootId) : null };

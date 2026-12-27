@@ -41,6 +41,21 @@ describe("a card's images from other sites", () => {
     expect(cardImageUrls({ preview: { kind: 'email' } })).toEqual([]);
     expect(cardImageUrls(null)).toEqual([]);
   });
+
+  it('are those of every post of a batch, and of no other field', () => {
+    const image = (name: string) => `https://images.acme.example/${name}.png`;
+    const plugin = {
+      inputs: [
+        { text: 'One', photos: [{ url: image('one') }], link: { url: image('link') } },
+        { text: 'Two', photos: { url: image('two') } },
+        { text: 'Three', photos: [image('three'), { url: 'https://images.acme.example/demo.mp4' }] },
+        null,
+      ],
+      preview: { kind: 'post', media: [{ kind: 'image', name: 'one.png', url: image('one'), path: null }], paths: { text: 'text', media: 'photos' } },
+    };
+    expect(cardImageUrls(plugin)).toEqual([image('one'), image('two'), image('three')]);
+    expect(cardImageUrls({ ...plugin, preview: { kind: 'fields', paths: { media: 'photos' } } })).toEqual([]);
+  });
 });
 
 describe('the image cache', () => {

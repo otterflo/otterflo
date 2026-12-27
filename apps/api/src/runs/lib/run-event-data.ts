@@ -5,6 +5,7 @@ import { MAX_INPUT_BYTES, redactInput } from '@otterflo/policy';
 import type { ApprovalCard } from '../../approvals/entities/approval.entity.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { keptCard } from '../../plugins/lib/card-size.js';
 import type { PersonRef, RunUsage } from './run-types.js';
 
 const text = (value: unknown, max: number): string | null => (typeof value === 'string' ? clipText(value, max) : null);
@@ -302,11 +303,10 @@ function cleanCard(value: unknown): ApprovalCard | null {
   return JSON.stringify(card).length > 2 * MAX_INPUT_BYTES ? null : (card as unknown as ApprovalCard);
 }
 
-/** A plugin card's data: an object, as JSON, at most 128 KiB (its preview holds the text that goes out). */
+/** A plugin card's data: an object, as JSON, no bigger than a card may be (plugins/lib/card-size.ts). */
 function cleanPlugin(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const plugin = safeJson(value as Record<string, unknown>);
-  return JSON.stringify(plugin).length > 2 * MAX_INPUT_BYTES ? null : plugin;
+  return keptCard(safeJson(value as Record<string, unknown>));
 }
 
 /**

@@ -13,7 +13,7 @@ export type CardImageRefusal = 'private_address' | 'not_image' | 'too_large' | '
 
 /**
  * Images on write cards, fetched by the API for the people who can see the card (contracts/plugins.md,
- * "Images on a card"). The card must be pending, the URL one of the images its preview shows, and
+ * "Images on a card"). The card must be pending, the URL one of the images its posts show, and
  * the caller someone who sees the card: the person it waits for, or a reader of its run it isn't
  * hidden from. Then the image comes through the fetch guard, as a PNG, JPEG, GIF or WebP by its
  * first bytes, at most 5 MB.
@@ -41,7 +41,7 @@ export class CardMediaService {
       [approvalId],
     );
     const card = rows[0];
-    // Only a URL the card's own preview shows: never one from another card, or one made up.
+    // Only a URL the card's own posts show: never one from another card, or one made up.
     if (!card || !cardImageUrls(card.plugin).includes(url)) throw missing;
     if (!(await this.runs.approvalShownTo(actor, { id: card.id, runId: card.run_id, requestedFor: card.requested_for }))) throw missing;
     const kept = this.cache.get(url);

@@ -127,6 +127,15 @@ describe('run event data', () => {
     });
   });
 
+  it("keeps a write card that is too big, without its files' bytes, which it once stored with nothing on it", () => {
+    const email = (contentBase64: unknown) => ({ to: ['riley@globex.example'], subject: 'Plans', text: 'Attached.', attachments: [{ filename: 'plans.pdf', contentBase64 }] });
+    const plugin = (contentBase64: unknown) => ({ account: { id: 'a1', name: 'Acme Email' }, preview: { kind: 'email', subject: 'Plans' }, items: 1, inputs: [email(contentBase64)] });
+    const card = (given: unknown) => cleanApproval({ id, tool: 'run_plugin_api', source: 'mcp', input: {}, plugin: given })!.plugin;
+    const small = plugin(Buffer.alloc(48_000, 'a').toString('base64'));
+    expect(card(small)).toEqual(small);
+    expect(card(plugin(Buffer.alloc(150_000, 'a').toString('base64')))).toEqual({ ...plugin({ leftOut: 150_000 }), tooBig: true });
+  });
+
   it("removes secrets from a runner's or the Mac app's card on its way in, which it once stored as they came", () => {
     // A card for one of the person's own MCP tools, as the Mac app sent it before it removed any key.
     const approval = cleanApproval({

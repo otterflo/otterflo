@@ -482,7 +482,11 @@ export interface EmailPreview {
   bcc: string[];
   subject: string;
   body: string;
-  attachments: Array<{ name: string; size: number }>;
+  /** One of the emails has an HTML version, which most mail apps show in place of the text (`paths.html`). */
+  html?: boolean;
+  /** It replies to another email or forwards one, which only the call's `paths.thread` field names. */
+  answers?: "reply" | "forward";
+  attachments: Array<{ name: string; size: number | null }>;
   /** How many emails go out. */
   messages: number;
 }
@@ -492,6 +496,8 @@ export interface PreviewMedia {
   name: string;
   url?: string | null;
   path?: string | null;
+  /** What it says to people who can't see it, which goes out too. */
+  alt?: string;
 }
 
 export interface PostPreview {
@@ -527,6 +533,14 @@ export interface PluginApproval {
   ability: { id: string; label: string };
   /** How many calls the card covers (a batch). */
   items: number;
+  /**
+   * The calls as they go out, one per item, files and all: an edit starts from these. The card's
+   * `input` is a copy cleaned for showing, with secrets removed and files summed up. On a `tooBig`
+   * card each file is `{ leftOut: <bytes> }`, which an edit sends back as it is.
+   */
+  inputs?: Array<Record<string, unknown>>;
+  /** Too big to keep: only its agent's call has the files, so the card ends when that stops waiting (`expiresAt`). */
+  tooBig?: boolean;
   preview: WritePreview;
   rule: { label: string; source: "account" | "tool" };
   /** Short facts for the chips: "3 separate emails", "first names filled in". */

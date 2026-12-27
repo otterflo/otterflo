@@ -17,8 +17,8 @@ export interface PluginDecision {
  */
 @Injectable()
 export class PluginDecisions {
-  /** Throws (400) when the edited inputs don't fit the card's API. */
-  check: ((approvalId: string, plugin: Record<string, unknown>, inputs: Array<Record<string, unknown> | null>) => Promise<void>) | null = null;
+  /** Before a yes is saved: throws (400) when the edited inputs don't fit the card's API, and (409) when nothing is left that could send it. */
+  check: ((approvalId: string, plugin: Record<string, unknown>, inputs: Array<Record<string, unknown> | null> | null) => Promise<void>) | null = null;
   /** After a decision is saved: runs (or records) the call when no MCP server instance holds it any more. */
   decided: ((decision: PluginDecision) => Promise<void>) | null = null;
 }

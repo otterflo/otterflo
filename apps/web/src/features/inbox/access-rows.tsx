@@ -265,7 +265,8 @@ export function ExpandedAccessRequest({
               disabled={busy !== null}
               onChange={(event) => setNote(event.target.value)}
               onKeyDown={(event) => {
-                if (!note && matchesShortcut(event.nativeEvent, ACCESS_SHORTCUTS.deny, platform)) {
+                // Held down, the ⌘⌫ that opened this field would deny before a word is typed.
+                if (!note && !event.repeat && matchesShortcut(event.nativeEvent, ACCESS_SHORTCUTS.deny, platform)) {
                   event.preventDefault();
                   deny();
                 }

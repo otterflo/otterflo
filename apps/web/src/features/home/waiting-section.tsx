@@ -153,7 +153,10 @@ export function WaitingSection({ cards, total, now }: { cards: readonly WaitingC
                     variant={index === 0 ? "default" : "outline"}
                     loading={busy[card.key] === action.id}
                     disabled={Boolean(busy[card.key])}
-                    onClick={() => void run(card, action.id)}
+                    onClick={(event) => {
+                      // A double click's second half lands on the card that took this one's place.
+                      if (event.detail <= 1) void run(card, action.id);
+                    }}
                   >
                     {action.label}
                   </Button>

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Approval } from "@/features/chats/run-types";
 import { ApprovalInput } from "@/features/chats/approval-input";
+import { EMAIL_CARD } from "@/features/plugins/__tests__/fixtures";
 import { AgentsCardView, poolNumbers, stillReserved, type AgentsCardViewProps } from "../agents-card";
 import { AgentsTreeView } from "../agents-tree";
 import { DecisionCard, DecisionOutcomeRow, decisionOutcome, decisionSettled } from "../decision-card";
@@ -260,6 +261,15 @@ describe("the Inbox", () => {
     expect(open.filter((label) => label === "Allow once")).toHaveLength(2);
     // A teammate sees the cards, not the buttons.
     expect(buttons(view(true, SAM.userId))).toEqual(["Claude Code for Alex Morgan · 3 subagents it started"]);
+  });
+
+  it("tells a stray click which of a group's cards go out through an app", () => {
+    const [push, ...others] = group.cards;
+    const email = { ...push!, id: "ap-email", tool: "run_plugin_api", plugin: EMAIL_CARD };
+    const html = render(AgentsGroupView, { group: { ...group, cards: [email, push!, ...others] }, selected: true, viewerId: ALEX.userId, logoFor, deciding: {}, onSelect: noop, onOpen: noop, onDecide: noop, onAllowAll: noop });
+    expect(html).toContain('data-approval-card="ap-email" data-goes-out="true"');
+    expect(html).toContain(`data-approval-card="${push!.id}"`);
+    expect(html.match(/data-goes-out/g)).toHaveLength(1);
   });
 
   it("offers Merge all when several merge cards are open", () => {

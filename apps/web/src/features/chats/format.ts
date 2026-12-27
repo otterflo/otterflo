@@ -89,6 +89,18 @@ export function timeLeft(iso: string | null | undefined, now: number = Date.now(
   return { ms, label: `${minutes}:${String(seconds).padStart(2, "0")}` };
 }
 
+/** "8:51 AM" today, "tomorrow, 8:51 AM", "Nov 28, 8:51 AM": until when something waits. */
+export function untilTime(iso: string, now: Date = new Date()): string {
+  const ends = new Date(iso);
+  // ICU puts a narrow no-break space before AM and PM; text reads with a plain one.
+  const time = ends.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ");
+  if (ends.toDateString() === now.toDateString()) return time;
+  const tomorrow = new Date(now);
+  tomorrow.setDate(now.getDate() + 1);
+  const day = ends.toDateString() === tomorrow.toDateString() ? "tomorrow" : ends.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `${day}, ${time}`;
+}
+
 /** "/Marketing/Launch/plan.md" → "plan.md". */
 export function baseName(path: string): string {
   return path.split("/").filter(Boolean).at(-1) ?? path;

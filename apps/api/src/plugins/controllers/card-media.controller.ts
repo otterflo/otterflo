@@ -30,12 +30,12 @@ export class CardMediaController {
   @ApiOperation({
     summary: "An image a write card's post shows, fetched by Otterflo",
     description:
-      "For a pending write card (W125) whose preview shows an image linked from another site: the API fetches it, so the web app's " +
-      'Content-Security-Policy stays strict. Only a URL in that card\'s preview, only for people who see the card, only PNG, JPEG, GIF or WebP ' +
+      "For a pending write card (W125) with a post that shows an image linked from another site: the API fetches it, so the web app's " +
+      'Content-Security-Policy stays strict. Only a URL in that card\'s own posts, only for people who see the card, only PNG, JPEG, GIF or WebP ' +
       '(by their first bytes), at most 5 MB, never from a private address; no cookies or credentials are sent. Kept 5 minutes ' +
       '(contracts/plugins.md, "Images on a card").',
   })
-  @ApiQuery({ name: 'url', required: true, type: String, description: "The image's address, exactly as the card's `plugin.preview.media[].url` has it." })
+  @ApiQuery({ name: 'url', required: true, type: String, description: "The image's address, exactly as the card's post has it (`plugin.preview.media[].url`, or the same field of `plugin.inputs[]`)." })
   @ApiProduces('image/png', 'image/jpeg', 'image/gif', 'image/webp')
   @ApiOkResponse({ description: 'The image.' })
   @ApiBadRequestResponse({ type: ErrorResponse, description: '`reason`: `private_address`, `not_image`, `too_large` or `refused`. The card shows the file name instead.' })

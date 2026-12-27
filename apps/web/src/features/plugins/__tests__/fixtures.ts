@@ -1,7 +1,7 @@
 // Sample plugins for the tests (contracts/plugins.md), with Acme's sample people and teams. IMAP
 // mailboxes and Notion are real providers; `sample-*` ones are made up, standing in for any
 // provider the connect service adds (as the fake connect service's are).
-import type { Account, AskedProvider, CatalogEntry, LatelyItem, Plugin, PluginAction, PluginActivity, PluginApproval, PluginCatalog } from "../types";
+import type { Account, AskedProvider, CatalogEntry, EmailPreview, LatelyItem, Plugin, PluginAction, PluginActivity, PluginApproval, PluginCatalog } from "../types";
 
 export const ME = { id: "u-alex", name: "Alex Morgan" };
 
@@ -204,28 +204,7 @@ export const ACTIONS: PluginAction[] = [
 
 const BODY = (name: string) => `Hi ${name}, thanks for trying Acme this week. Want 15 minutes on Thursday?\n\nDana Brooks, Acme`;
 
-export const EMAIL_CARD: PluginApproval = {
-  account: { id: "acc-hello", provider: "imap", providerName: "Email (IMAP)", name: "Acme support inbox", handle: "hello@acme.example", owner: { kind: "workspace" } },
-  api: { sku: "imap.send", title: "Send email" },
-  ability: { id: "send", label: "Send email and replies" },
-  items: 3,
-  preview: {
-    kind: "email",
-    to: ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"],
-    cc: [],
-    bcc: [],
-    subject: "Your Acme trial: a quick setup call?",
-    body: BODY("Riley"),
-    attachments: [],
-    messages: 3,
-    paths: { to: "to", subject: "subject", body: "text" },
-  },
-  rule: { label: "sending email asks a person", source: "account" },
-  notes: ["3 separate emails", "first names filled in"],
-  editable: true,
-  waitsUntil: "2026-11-29T12:00:00Z",
-};
-
+/** The card's `input`: a copy of the call for showing (the same here: it has no secrets and no files). */
 export const EMAIL_INPUT = {
   api: "imap.send",
   inputs: [
@@ -235,18 +214,70 @@ export const EMAIL_INPUT = {
   ],
 };
 
+export const EMAIL_CARD: PluginApproval = {
+  account: { id: "acc-hello", provider: "imap", providerName: "Email (IMAP)", name: "Acme support inbox", handle: "hello@acme.example", owner: { kind: "workspace" } },
+  api: { sku: "imap.send", title: "Send email" },
+  ability: { id: "send", label: "Send email and replies" },
+  items: 3,
+  inputs: EMAIL_INPUT.inputs,
+  preview: {
+    kind: "email",
+    to: ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"],
+    cc: [],
+    bcc: [],
+    subject: "Your Acme trial: a quick setup call?",
+    body: BODY("Riley"),
+    attachments: [],
+    messages: 3,
+    paths: { to: "to", cc: "cc", bcc: "bcc", subject: "subject", body: "text" },
+  },
+  rule: { label: "sending email asks a person", source: "account" },
+  notes: ["3 separate emails", "first names filled in"],
+  editable: true,
+  waitsUntil: "2026-11-29T12:00:00Z",
+};
+
+/** A reply: its call names the message it answers, and nobody it goes to. */
+export const REPLY_CARD: PluginApproval = {
+  ...EMAIL_CARD,
+  api: { sku: "imap.reply", title: "Reply" },
+  items: 1,
+  inputs: [{ id: "INBOX/1700000001/2", text: "Thanks, Riley. It ships on Friday." }],
+  preview: {
+    kind: "email",
+    to: [],
+    cc: [],
+    bcc: [],
+    subject: "",
+    body: "Thanks, Riley. It ships on Friday.",
+    answers: "reply",
+    attachments: [],
+    messages: 1,
+    paths: { to: "to", cc: "cc", bcc: "bcc", subject: "subject", body: "text", html: "html", attachments: "attachments", thread: "id" },
+  },
+  notes: [],
+};
+
+export const FORWARD_CARD: PluginApproval = {
+  ...REPLY_CARD,
+  api: { sku: "imap.forward", title: "Forward" },
+  inputs: [{ id: "INBOX/1700000001/3", to: ["sam@acme.example"], note: "Can you take this one?" }],
+  preview: { ...(REPLY_CARD.preview as EmailPreview), to: ["sam@acme.example"], body: "Can you take this one?", answers: "forward", paths: { to: "to", cc: "cc", bcc: "bcc", subject: "subject", body: "note", thread: "id" } },
+};
+
 export const POST_CARD: PluginApproval = {
   account: { id: "acc-sample", provider: "sample-app", providerName: "Sample App", name: "Acme", owner: { kind: "workspace" } },
   api: { sku: "sample-app.create_post", title: "Post" },
   ability: { id: "post", label: "Post and reply" },
   items: 1,
+  inputs: [{ text: "Checkout is twice as fast this month.", media: [{ url: "https://api.otterflo.example/media/1", alt: "november-release.png" }], visibility: "public" }],
   preview: {
     kind: "post",
     as: "Acme",
     text: "Checkout is twice as fast this month.",
     media: [{ kind: "image", name: "november-release.png", url: "https://api.otterflo.example/media/1" }],
     visibility: "public",
-    paths: { text: "text" },
+    paths: { text: "text", media: "media", visibility: "visibility" },
   },
   rule: { label: "posting asks a person", source: "account" },
   notes: ["Text and 1 image", "public"],

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { spendInboxItems, type BudgetNotice } from "@/features/spend/inbox-data";
 import { parseSpendRequest, type SpendRequest } from "@/features/spend/requests";
-import { inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter, type InboxRow } from "../rows";
+import { answersUnread, clickedUnread, inboxKeyAction, mergeNewestFirst, moveSelection, READ_FIRST_MS, selectionAfter, type InboxRow } from "../rows";
 
 /*
  * The Inbox's one list (W24): its own rows and the rows other features register, by time, with
@@ -125,5 +125,51 @@ describe("the Inbox's keys", () => {
     // The last one: the one before it.
     expect(selectionAfter(waiting, "budget_notice:n-1")).toBe("review:run-9");
     expect(selectionAfter([spend[0]!], "spend_request:r-1")).toBeNull();
+  });
+});
+
+describe("a row that opened by itself", () => {
+  const press = (key: string, timeStamp: number, modifiers: Partial<Record<"metaKey" | "ctrlKey" | "altKey", boolean>>) => ({
+    key,
+    code: key,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    timeStamp,
+    ...modifiers,
+  });
+  const openedAt = 5_000;
+
+  it("takes no answer until there was time to read it: the key was for the row before it", () => {
+    for (const after of [-20, 0, 250, READ_FIRST_MS - 1]) {
+      const at = openedAt + after;
+      expect(answersUnread(press("Enter", at, { metaKey: true }), openedAt, "mac")).toBe(true);
+      expect(answersUnread(press("Enter", at, { metaKey: true, altKey: true }), openedAt, "mac")).toBe(true);
+      expect(answersUnread(press("Backspace", at, { metaKey: true }), openedAt, "mac")).toBe(true);
+      expect(answersUnread(press("Enter", at, { ctrlKey: true }), openedAt, "other")).toBe(true);
+    }
+    expect(answersUnread(press("Enter", openedAt + READ_FIRST_MS, { metaKey: true }), openedAt, "mac")).toBe(false);
+  });
+
+  it("still moves and opens at once, and one the person picked is theirs to answer", () => {
+    expect(answersUnread(press("j", openedAt, {}), openedAt, "mac")).toBe(false);
+    expect(answersUnread(press("Enter", openedAt, {}), openedAt, "mac")).toBe(false);
+    expect(answersUnread(press("Enter", openedAt, { metaKey: true }), null, "mac")).toBe(false);
+  });
+
+  it("takes no click on its buttons before that either: the pointer still stands where it answered the row before", () => {
+    expect(clickedUnread({ detail: 1, timeStamp: openedAt + 250 }, openedAt)).toBe(true);
+    expect(clickedUnread({ detail: 1, timeStamp: openedAt + READ_FIRST_MS }, openedAt)).toBe(false);
+    // A key that presses a button has its own rule, above.
+    expect(clickedUnread({ detail: 0, timeStamp: openedAt + 250 }, openedAt)).toBe(false);
+  });
+});
+
+describe("a double click in the list", () => {
+  it("presses nothing with its second half, also in a row its first half opened", () => {
+    expect(clickedUnread({ detail: 1, timeStamp: 5_000 }, null)).toBe(false);
+    expect(clickedUnread({ detail: 2, timeStamp: 5_200 }, null)).toBe(true);
+    expect(clickedUnread({ detail: 2, timeStamp: 9_000 }, 5_000)).toBe(true);
   });
 });

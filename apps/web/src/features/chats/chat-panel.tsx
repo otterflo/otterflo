@@ -47,7 +47,7 @@ import { toastIncludedSpent } from "@/features/spend/included";
 import { budgetNotes } from "@/features/spend/budget-notes";
 import { chatHistory, chatKeys, chatQuery, chatsApi, chatsListQuery, messagePagesQuery, updateNewestMessages } from "./api";
 import { ChatFileChip } from "./chat-file-chip";
-import { canAllow, offersAlwaysAllow } from "./approval-text";
+import { canAllow, goesOut, offersAlwaysAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
 import { RoutineMessage } from "@/features/routines/chat-message";
 import { isRoutineMessage } from "@/features/routines/messages";
@@ -61,7 +61,8 @@ import { shownRefusal } from "./no-access-view";
 import { PeopleDialog } from "./people-dialog";
 import { Composer, type ComposerSubmit, type PickerChoice } from "./composer";
 import { takeNewChatSend, takeNewChatText, type NewChatSend } from "./new-chat-text";
-import { approvalKeyDecision } from "./keys";
+import { useWaitingCards } from "./card-clicks";
+import { approvalKeyDecision, mayAnswerCard } from "./keys";
 import { useModelFavorites } from "./favorites";
 import { modeBlocked, modeInput, offeredModes, takesAsk, useChatMode, type ChatMode, type ModeContext } from "./mode";
 import { pickedRowKey, pickerRows, triggerLabel } from "./model-list";
@@ -72,7 +73,7 @@ import type { FocusChoice } from "./focus-chip";
 import type { AccessChoice } from "./tools-menu";
 import type { ModeChoice } from "./mode-chip";
 import { whereShown, type WhereChoice } from "./where-chip";
-import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
+import { canStopRun, isRunActive, pendingApprovalFor, pendingApprovals, stopBlock, whoCanStop } from "./run-state";
 import { useRunStopConfirm } from "@/features/swarms/stop-confirm";
 import { isReadableDecision } from "@/features/swarms/decision-card";
 import { ChatRun } from "./session/chat-run";
@@ -275,6 +276,13 @@ export function ChatPanel({
   const waitingOnMe = pendingApprovalFor(run, me.user.id);
   const myApproval = waitingOnMe && !isReadableDecision(waitingOnMe) ? waitingOnMe : null;
   const [denyingId, setDenyingId] = useState<string | null>(null);
+  // Whether the composer holds a message, and until when it did: then the card's keys below aren't for the card.
+  const writing = useRef({ now: false, until: 0 });
+  const onWriting = useCallback((value: boolean) => {
+    writing.current = { now: value, until: performance.now() };
+  }, []);
+  // Since when the same cards wait: a key pressed as one arrives, or again once one is answered, isn't an answer to the next. Nor is a click.
+  const { standing, onClickCapture } = useWaitingCards(pendingApprovals(run));
   const [sharing, setSharing] = useState(false);
 
   useSyncExternalStore(queue.subscribe, queue.getVersion);
@@ -534,11 +542,14 @@ export function ChatPanel({
     [tree, openFile],
   );
 
-  // ⌘↵, ⌥⌘↵ and ⌘⌫ reach the waiting card from anywhere in the chat, such as the composer.
+  // ⌘↵, ⌥⌘↵ and ⌘⌫ reach the waiting card from anywhere in the chat, such as an empty composer.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // The composer took it: ⌘↵ sent the message.
+    if (event.defaultPrevented) return;
     // A card hidden from the person takes Deny (⌘⌫) only: `canAllow` keeps Allow off.
     if (!myApproval || run.deciding[myApproval.id]) return;
     const target = event.target as HTMLElement;
+    if (!mayAnswerCard(target, event.currentTarget)) return;
     const decision = approvalKeyDecision(event.nativeEvent, {
       inApprovalCard: Boolean(target.closest?.("[data-approval-card]")),
       fieldText: isEditableTarget(target) ? ((target as HTMLInputElement | HTMLTextAreaElement).value ?? "") : null,
@@ -547,6 +558,10 @@ export function ChatPanel({
       allowable: canAllow(myApproval),
       // Nor always allowed where the card doesn't offer it: a run in Ask, a card that asks every time.
       alwaysAllow: offersAlwaysAllow(myApproval, run.run),
+      writing: writing.current.now,
+      waitedMs: event.nativeEvent.timeStamp - Math.max(standing.current.since, writing.current.until),
+      // An email or a post goes out for good, and its edits live in its card: only the card answers it.
+      ownKeysOnly: goesOut(myApproval),
     });
     if (!decision) return;
     event.preventDefault();
@@ -796,6 +811,7 @@ export function ChatPanel({
                   stopBlockedBy={stoppable ? null : stopBlock(run.run?.startedBy, chatMembers.data?.creator)}
                   restore={restore}
                   release={release}
+                  onWriting={onWriting}
                   onSend={send}
                   disabled={readOnly}
                   disabledReason="You can read this chat, not reply"
@@ -852,11 +868,11 @@ export function ChatPanel({
     </ChatItemsChatContext>
   );
   return wide ? (
-    <ShortcutScope page render={<section aria-label="Chat" />} onKeyDown={onKeyDown} className={className}>
+    <ShortcutScope page render={<section aria-label="Chat" />} onKeyDown={onKeyDown} onClickCapture={onClickCapture} className={className}>
       {split}
     </ShortcutScope>
   ) : (
-    <section aria-label="Chat" data-pane="chat" tabIndex={-1} onKeyDown={onKeyDown} className={className}>
+    <section aria-label="Chat" data-pane="chat" tabIndex={-1} onKeyDown={onKeyDown} onClickCapture={onClickCapture} className={className}>
       {split}
     </section>
   );

@@ -8,7 +8,8 @@ import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
-import { approvalLabel, canAllow, toolName } from "@/features/chats/approval-text";
+import { approvalLabel, canAllow, goesOut, toolName } from "@/features/chats/approval-text";
+import { useWaitingCards } from "@/features/chats/card-clicks";
 import { timeAgo } from "@/features/chats/format";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { defineInboxRows, type InboxNavigate, type InboxOpenItem, type InboxRow, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
@@ -76,7 +77,7 @@ function GroupCard({ card, viewerId, logoFor, deciding, onDecide }: Pick<AgentsG
   const mine = card.requestedFor.userId === viewerId;
   const busy = deciding[card.id] !== undefined;
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3" data-approval-card={card.id}>
+    <li className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3" data-approval-card={card.id} data-goes-out={goesOut(card) || undefined}>
       <div className="flex min-w-0 items-center gap-2">
         <AgentLogo agent={logoFor(agentId)} size={18} builtInMark="sparkle" />
         {card.run?.taskId ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{card.run.taskId}</span> : null}
@@ -104,12 +105,15 @@ export function AgentsGroupView({ group, selected, viewerId, logoFor, deciding, 
   const pushes = allowAllCards(group, viewerId);
   const merges = mergeAllCards(group.cards, viewerId);
   const busy = Object.keys(deciding).length > 0;
+  // Once a card is answered the next one stands where it stood: a click already on its way isn't an answer to it.
+  const { onClickCapture } = useWaitingCards(group.cards);
   return (
     <div
       role="listitem"
       data-inbox-key={group.key}
       aria-selected={selected}
       tabIndex={-1}
+      onClickCapture={onClickCapture}
       onClick={selected ? undefined : onSelect}
       onDoubleClick={onOpen}
       className={cn("flex shrink-0 cursor-default flex-col border-b border-border px-4 outline-none", selected ? "gap-3 bg-muted pt-3 pb-3.5" : "h-13.5 justify-center hover:bg-muted/60")}

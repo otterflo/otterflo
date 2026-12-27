@@ -2,10 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApprovalCard } from "../approval-card";
-import { approvalInputText, canAllow, isAskRun, offersAlwaysAllow, previewLines } from "../approval-text";
+import { approvalInputText, canAllow, goesOut, isAskRun, offersAlwaysAllow, previewLines, writesToAnApp } from "../approval-text";
 import { approvalKeyDecision } from "../keys";
 import { applyRunEvent, emptyRunState } from "../run-state";
 import { parseApproval, parseRunEvent, type Approval } from "../run-types";
+import { EMAIL_CARD } from "@/features/plugins/__tests__/fixtures";
 
 const lines = Array.from({ length: 30 }, (_, index) => `echo step ${index + 1}`).join("\n");
 
@@ -188,5 +189,54 @@ describe("a card in a run in Ask", () => {
     expect(approvalKeyDecision(altCommandEnter, { ...context, alwaysAllow: false })).toBeNull();
     expect(approvalKeyDecision(commandEnter, { ...context, alwaysAllow: false })).toBe("allow_once");
     expect(approvalKeyDecision(altCommandEnter, context)).toBe("always_allow");
+  });
+});
+
+describe("a card for something that goes out through an app", () => {
+  it("can be allowed when its calls came whole, whatever was cut from the copy of its input", () => {
+    const shown = { inputTruncated: true, input: { inputs: [], inputTruncated: true } };
+    expect(canAllow({ ...shown, plugin: EMAIL_CARD })).toBe(true);
+    expect(canAllow({ plugin: { ...EMAIL_CARD, inputs: undefined } })).toBe(false);
+    expect(canAllow({ ...shown, hidden: true, plugin: EMAIL_CARD } as never)).toBe(false);
+  });
+
+  it("is told by what it carries, or by its tool alone when the API sent nothing to show", () => {
+    expect(writesToAnApp({ tool: "run_plugin_api", plugin: null })).toBe(true);
+    expect(writesToAnApp({ tool: "otterflo:run_plugin_api" })).toBe(true);
+    expect(writesToAnApp({ tool: "linear:create_issue", plugin: EMAIL_CARD })).toBe(true);
+    expect(writesToAnApp(approval())).toBe(false);
+    expect(writesToAnApp({ tool: "git_push", plugin: null })).toBe(false);
+  });
+
+  it("may be for an app of the person's own, which only the desktop app's sentence says", () => {
+    const own = (tool: string, server: string, more = "") => goesOut({ tool, plugin: null, details: `It uses ${tool} on ${server}, one of your Claude Code's MCP servers.${more}` });
+    expect(own("send_email", "gmail")).toBe(true);
+    // Whatever the tool is called: Otterflo has a create_task of its own.
+    expect(own("create_task", "clickup")).toBe(true);
+    // An agent held to some folders says why it asks after it.
+    expect(own("send_email", "gmail", " This agent may change only /Marketing, and Otterflo can't check what this does, so it asks.")).toBe(true);
+    // Its first read where others read along asks too, and sends nothing.
+    expect(own("search_threads", "gmail", " Others can read this chat. Always allow covers everything that only reads in gmail, here.")).toBe(false);
+
+    expect(goesOut({ tool: "run_plugin_api", plugin: null, details: "" })).toBe(true);
+    expect(goesOut({ tool: "run_plugin_api", plugin: EMAIL_CARD })).toBe(true);
+    expect(goesOut(approval())).toBe(false);
+    expect(goesOut({ tool: "shell", details: "It runs on Alex’s Mac, in the run's folder, as you." })).toBe(false);
+    expect(goesOut({ tool: "Monitor", details: "Claude Code on Alex’s Mac asks before it uses Monitor." })).toBe(false);
+  });
+
+  it("knows that sentence as the desktop app writes it", async () => {
+    // Read from disk: the two apps share no code.
+    const fs = "node:fs";
+    const { readFileSync } = (await import(/* @vite-ignore */ fs)) as { readFileSync: (path: URL, encoding: "utf8") => string };
+    const mac = new URL("../../../../../desktop/src-tauri/src/mac_runs/", import.meta.url);
+    const written = (file: string, words: RegExp) => words.exec(readFileSync(new URL(file, mac), "utf8"))?.[1] ?? "";
+    const filled = (sentence: string) => sentence.replace("{}", "send_email").replace("{server}", "gmail").replace("{agent}", "Claude Code");
+    const sentence = filled(written("rules.rs", /format!\("(It uses [^"]+)", tool\.name\)/));
+    const read = filled(written("run.rs", /format!\("(Others can read this [^"]+)"/).replace("{}", "chat"));
+    expect(sentence).toContain("send_email on gmail");
+    expect(read).toContain("Others can read this chat");
+    expect(goesOut({ tool: "send_email", details: sentence })).toBe(true);
+    expect(goesOut({ tool: "search_threads", details: `${sentence} ${read}` })).toBe(false);
   });
 });
