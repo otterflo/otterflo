@@ -68,6 +68,8 @@ export interface ChangeEvent {
   workspaceId: string;
   nodeId: string;
   rootId: string;
+  /** On a move into another share root: the root the node left; null on every other event. */
+  fromRootId: string | null;
   parentId: string | null;
   kind: 'create' | 'update' | 'rename' | 'move' | 'delete' | 'restore';
   nodeKind: 'folder' | 'file';
@@ -650,12 +652,13 @@ export class MockStorage {
     node.parentId = parent.id;
     node.updatedAt = now();
     node.updatedBy = access.author;
-    if (parent.rootId !== node.rootId) {
+    const leftRoot = parent.rootId === node.rootId ? null : node.rootId;
+    if (leftRoot) {
       // Everything inside moves to the new root too.
       const inside = (id: string): MockNode[] => [...this.nodes.values()].filter((n) => n.parentId === id).flatMap((n) => [n, ...inside(n.id)]);
       for (const moved of [node, ...inside(node.id)]) moved.rootId = parent.rootId;
     }
-    await this.emit(node, moving ? 'move' : 'rename', access.author);
+    await this.emit(node, moving ? 'move' : 'rename', access.author, leftRoot);
     return [200, this.viewFor(access, node)];
   }
 
@@ -764,7 +767,7 @@ export class MockStorage {
     };
   }
 
-  private async emit(node: MockNode, kind: ChangeEvent['kind'], by: Author): Promise<void> {
+  private async emit(node: MockNode, kind: ChangeEvent['kind'], by: Author, fromRootId: string | null = null): Promise<void> {
     const ws = this.workspaces.get(node.workspaceId);
     if (!ws) return;
     ws.seq += 1;
@@ -774,6 +777,7 @@ export class MockStorage {
       workspaceId: node.workspaceId,
       nodeId: node.id,
       rootId: node.rootId,
+      fromRootId,
       parentId: node.parentId,
       kind,
       nodeKind: node.kind,

@@ -448,6 +448,23 @@ export class MemoryViewsService {
 
   // --- notes ---------------------------------------------------------------------------------
 
+  /**
+   * What was suggested or saved for a project goes with it: each row's team folder is the one its
+   * project is in now, and none once that is someone's Private. A row from the reader's own work
+   * stays theirs, as it was.
+   */
+  async placed<T extends { scope: MemoryScope; team_id: string | null; project_id: string | null; asker_id?: string; user_id?: string }>(ctx: ReaderContext, rows: readonly T[]): Promise<T[]> {
+    const follows = (row: T) => row.scope === 'project' && (row.asker_id ?? row.user_id) !== ctx.userId;
+    const ids = [...new Set(rows.filter(follows).map((row) => row.project_id))];
+    if (!ids.length) return [...rows];
+    const found: Array<{ id: string; team_id: string }> = await this.db.query(
+      `SELECT p."id", t."id" AS "team_id" FROM "project_index" p JOIN "teams" t ON t."root_id" = p."root_id" WHERE p."id" = ANY($1::uuid[])`,
+      [ids],
+    );
+    const teams = new Map(found.map((project) => [project.id, project.team_id]));
+    return rows.map((row) => (follows(row) ? { ...row, team_id: teams.get(row.project_id ?? '') ?? null } : row));
+  }
+
   /** Whether the reader sees a note: personal ones (and hidden ones) their person only; shared ones who can open the file. */
   seesNote(ctx: ReaderContext, note: NoteRow): boolean {
     if (note.scope === 'personal' || note.action === 'kept_personal' || note.hidden) return note.user_id === ctx.userId;
@@ -455,7 +472,7 @@ export class MemoryViewsService {
   }
 
   async notes(ctx: ReaderContext, rows: readonly NoteRow[]): Promise<MemoryNoteView[]> {
-    const seen = rows.filter((row) => this.seesNote(ctx, row));
+    const seen = (await this.placed(ctx, rows)).filter((row) => this.seesNote(ctx, row));
     if (!seen.length) return [];
     const memoryIds = [...new Set(seen.map((row) => row.memory_id).filter((id): id is string => !!id))];
     const suggestionIds = [...new Set(seen.map((row) => row.suggestion_id).filter((id): id is string => !!id))];

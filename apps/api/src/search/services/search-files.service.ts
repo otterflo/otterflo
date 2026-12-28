@@ -49,7 +49,12 @@ export class SearchFilesService {
         // A folder's files move, go or come back with it, without events of their own.
         if (!isUuid(event.rootId)) return;
         if (event.kind === 'rename' || event.kind === 'move' || event.kind === 'restore') {
-          await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq);
+          try {
+            await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq);
+          } finally {
+            // Also when it had gone on from there: the change that took it on is read next.
+            await this.forgetLeft(event.workspaceId, event.fromRootId, seq);
+          }
         } else if (event.kind === 'delete' && typeof event.path === 'string') {
           await this.folderDeleted(event.workspaceId, event.rootId, event.path, seq);
         }
@@ -72,20 +77,34 @@ export class SearchFilesService {
   /**
    * Indexes one live file. When its version is indexed already as the same kind, only a new name,
    * path or folder is written (a task file's title can come from its name, so it is read again).
+   * `listedAt`: the file is from a backfill's list of the workspace, made at this change.
    */
-  async indexNode(session: StorageSession, workspaceId: string, node: StorageNode, options: { force?: boolean; seq?: number | null } = {}): Promise<void> {
+  async indexNode(
+    session: StorageSession,
+    workspaceId: string,
+    given: StorageNode,
+    options: { force?: boolean; seq?: number | null; listedAt?: number } = {},
+  ): Promise<void> {
+    const known = await this.index.known(given.id);
+    let node: StorageNode | null = given;
+    if (options.listedAt !== undefined) {
+      // The list gets old while the backfill works through it. What a change event wrote since is
+      // right, and a file without rows may have left since.
+      if (known?.eventSeq && known.eventSeq > options.listedAt) return;
+      if (!known) node = await session.node(given.id);
+      if (!node) return;
+    }
     const kind = isTaskPath(node.path) ? 'task' : 'file';
-    const known = await this.index.known(node.id);
     // Rows from before grep's columns (contracts/search.md, "grep_files and the index") are read again.
     const current =
       known && known.kind === kind && known.version !== null && known.grepState !== null && node.version != null && known.version >= node.version;
     if (current && !options.force) {
       const moved = known.path !== node.path || known.rootId !== node.rootId;
-      if (!moved) return;
-      if (kind === 'file') {
-        await this.index.repath({ nodeId: node.id, rootId: node.rootId, path: node.path, title: node.name, eventSeq: options.seq });
-        return;
-      }
+      // A backfill keeps every file it found. An event says that this one is there: whatever takes out
+      // files it didn't find (`removeLeft`, `removeFilesNotIn`) then leaves it. When that came first,
+      // the file has no rows left, and is read again.
+      if (!moved && (options.seq === undefined || (await this.index.seen(node.id, options.seq)))) return;
+      if (moved && kind === 'file' && (await this.index.repath({ nodeId: node.id, rootId: node.rootId, path: node.path, title: node.name, eventSeq: options.seq }))) return;
     }
     const { text, version, grep } = await this.readText(session, node);
     const file = indexedFile(node.path, text);
@@ -170,6 +189,26 @@ export class SearchFilesService {
   }
 
   /**
+   * A folder that moved out of a team folder into another share root took its files along. They can't
+   * always be listed where they went: not in a private root, nor where the folder has gone on from
+   * since. So what the team folder holds no more goes: nobody who opens the team folder finds them by
+   * a name or a word.
+   */
+  private async forgetLeft(workspaceId: string, fromRootId: string | null | undefined, seq: number | null): Promise<void> {
+    if (!isUuid(fromRootId) || isPrivateRootId(fromRootId)) return;
+    const session = await this.storage.forIndex(workspaceId, fromRootId);
+    const since = await this.index.now();
+    const { nodes } = await session.list({ under: fromRootId });
+    await this.index.removeLeft(
+      workspaceId,
+      fromRootId,
+      nodes.filter((node) => node.kind === 'file').map((node) => node.id),
+      seq,
+      since,
+    );
+  }
+
+  /**
    * A folder's delete, checked against storage now: when a folder is at that path again (it came
    * back, or another took its place first) its files stay, and only the other rows under the
    * path go.
@@ -204,7 +243,7 @@ export class SearchFilesService {
       try {
         // An index older than documents' text (format 2) has their versions by name only: read them again.
         const force = options.force || (options.rereadDocuments === true && indexedDocumentFormat(node) !== null);
-        await this.indexNode(session, workspaceId, node, { force });
+        await this.indexNode(session, workspaceId, node, { force, listedAt: Number(cursor) });
       } catch (error) {
         if (isGone(error)) return;
         failed++;

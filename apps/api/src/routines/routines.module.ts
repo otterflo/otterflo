@@ -10,6 +10,7 @@ import { RunsModule } from '../runs/runs.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
 import { SwarmsModule } from '../swarms/swarms.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
+import { TokensModule } from '../tokens/tokens.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { RoutineInboxController } from './controllers/routine-inbox.controller.js';
@@ -24,6 +25,7 @@ import { RoutinePending } from './entities/routine-pending.entity.js';
 import { RoutinePluginPending } from './entities/routine-plugin-pending.entity.js';
 import { RoutineResult } from './entities/routine-result.entity.js';
 import { Routine } from './entities/routine.entity.js';
+import { RoutineChangesService } from './services/routine-changes.service.js';
 import { RoutineEventsConsumer } from './services/routine-events.consumer.js';
 import { RoutineEventsService } from './services/routine-events.service.js';
 import { RoutineFiringService } from './services/routine-firing.service.js';
@@ -59,6 +61,7 @@ import { RoutinesService } from './services/routines.service.js';
     // `auto`: the workspace's otterfloStarts (contracts/run-locations.md).
     RunLocationsModule,
     TasksModule,
+    TokensModule,
     SearchIndexModule,
     // Plugin triggers: Otterflo Cloud's events reader. App accounts and the connect service come
     // from PluginsModule through the module ref (RoutinePluginsService): importing it here would
@@ -75,6 +78,7 @@ import { RoutinesService } from './services/routines.service.js';
     RoutineFiringService,
     RoutineEventsService,
     RoutineEventsConsumer,
+    RoutineChangesService,
     RoutineSchedulerService,
     RoutineHooksService,
     RoutineToolsService,

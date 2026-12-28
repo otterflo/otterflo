@@ -12,6 +12,8 @@ export interface ChangeEventRef {
   workspaceId: string;
   nodeId: string;
   rootId: string;
+  /** On a move into another share root, the root the node left; null on every other event. */
+  fromRootId?: string | null;
   kind: 'create' | 'update' | 'rename' | 'move' | 'delete' | 'restore';
   nodeKind: 'folder' | 'file';
   path: string;

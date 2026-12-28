@@ -1,6 +1,7 @@
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
+import { BackgroundPass } from '../../common/lib/background-pass.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { SearchFilesService } from './search-files.service.js';
@@ -8,9 +9,11 @@ import { SearchIndexService } from './search-index.service.js';
 
 /**
  * The index format. A workspace backfilled with an older one is backfilled again when the API
- * starts: bump it when what is indexed, or how, changes.
+ * starts: bump it when what is indexed, or how, changes. Format 5 reads no file anew: until it, the
+ * files of a folder that went into someone's Private stayed in the index, and its backfill takes
+ * those out.
  */
-export const INDEX_VERSION = 4;
+export const INDEX_VERSION = 5;
 /** The first format with the text of PDFs and Office files (contracts/documents.md, "Search"). */
 const DOCUMENTS_FROM = 2;
 /**
@@ -44,15 +47,21 @@ export interface BackfillResult {
  * Backfills the search index (contracts/search.md, "Backfill"): every workspace the index hasn't
  * seen with INDEX_VERSION, once, when the API starts, and any workspace on demand (reindex). A
  * workspace's backfill takes a lease in `search_state`, so API instances never run it twice at
- * once. It is idempotent: everything is written as it is now, and rows nothing wrote since the
- * backfill started are the only ones it removes. Also indexes agents' messages as their runs end.
+ * once. One that failed or is held is looked at again later. It is idempotent: everything is
+ * written as it is now, and rows nothing wrote since the backfill started are the only ones it
+ * removes. Also indexes agents' messages as their runs end.
  */
 @Injectable()
 export class SearchBackfillService implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger(SearchBackfillService.name);
   private running = true;
-  private pass: Promise<void> | null = null;
-  private timer: NodeJS.Timeout | null = null;
+  private readonly pass = new BackgroundPass(
+    async () => {
+      await this.backfillPending();
+      return !(await this.isPending());
+    },
+    (error) => this.logger.warn(`Search backfill: ${error instanceof Error ? error.message : String(error)}`),
+  );
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -87,18 +96,12 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
 
   onApplicationBootstrap(): void {
     if (process.env.NODE_ENV === 'test' && process.env.SEARCH_BACKFILL_ON_BOOT !== 'true') return;
-    this.timer = setTimeout(() => {
-      this.pass = this.backfillPending().then(
-        () => undefined,
-        (error: unknown) => this.logger.warn(`Search backfill: ${error instanceof Error ? error.message : String(error)}`),
-      );
-    }, START_DELAY_MS);
+    this.pass.start(START_DELAY_MS);
   }
 
   async beforeApplicationShutdown(): Promise<void> {
     this.running = false;
-    if (this.timer) clearTimeout(this.timer);
-    await this.pass;
+    await this.pass.stop();
   }
 
   /** Backfills every workspace not indexed with INDEX_VERSION yet, one at a time. */
@@ -112,6 +115,15 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
       if (await this.runClaimed(workspaceId, false)) done++;
     }
     return done;
+  }
+
+  /** Whether a workspace still needs its backfill: it failed, or another API instance is at it. */
+  private async isPending(): Promise<boolean> {
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM workspaces w LEFT JOIN search_state s ON s.workspace_id = w.id WHERE s.workspace_id IS NULL OR s.index_version < $1 LIMIT 1`,
+      [INDEX_VERSION],
+    );
+    return rows.length > 0;
   }
 
   /**

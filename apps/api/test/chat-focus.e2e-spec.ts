@@ -33,6 +33,14 @@ describe("a chat's focus (e2e)", () => {
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
   const newChat = async (person: Person, body: Json = {}) => (await person.agent.post(`/v1/workspaces/${ws}/chats`).send(body).expect(201)).body as Json;
+  /** Deletes a project's project.md, so it is a plain folder again, and waits until the index has heard. */
+  const noProjectAnymore = async (project: Json) => {
+    const { rows } = await t.db.query(`SELECT "file_node_id" FROM "project_index" WHERE "id" = $1`, [project.id]);
+    const token = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+    const gone = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/nodes/${rows[0].file_node_id}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+    expect(gone.status, await gone.text()).toBeLessThan(300);
+    await eventually(async () => ((await t.db.query(`SELECT 1 FROM "project_index" WHERE "id" = $1`, [project.id])).rows.length === 0 ? true : undefined));
+  };
   const runIn = async (person: Person, chatId: string, content: string) =>
     (await person.agent.post(`/v1/chats/${chatId}/messages`).send({ content, agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
   /** Ends a run as its runner would, so the chat takes its next message. */
@@ -101,7 +109,7 @@ describe("a chat's focus (e2e)", () => {
   it("refuses what isn't a team the person is in or a project they can open, in the same words, and lets only the chat's creator change it", async () => {
     // A team they're not in (an owner opens it, but isn't in it), a folder that is neither, an id nothing has.
     const plainFolder = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: general.id, name: 'Becomes plain' }).expect(201)).body as Json;
-    await t.db.query(`DELETE FROM "project_index" WHERE "id" = $1`, [plainFolder.id]);
+    await noProjectAnymore(plainFolder);
     for (const focusId of [design.rootId, plainFolder.nodeId, randomUUID()]) {
       const refused = (await alex.agent.patch(`/v1/chats/${(await newChat(alex)).id}`).send({ focusId }).expect(400)).body.error;
       expect(refused).toEqual({ code: 'invalid', message: NOT_A_FOCUS, reason: 'not_a_focus' });
@@ -178,7 +186,7 @@ describe("a chat's focus (e2e)", () => {
     await end(runId);
 
     // Its project.md is gone: the index forgets it, and the chat shows no focus, its runs none.
-    await t.db.query(`DELETE FROM "project_index" WHERE "id" = $1`, [moving.id]);
+    await noProjectAnymore(moving);
     expect((await alex.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.focus).toBeNull();
     const after = await runIn(alex, chat.id, 'Go on.');
     expect((await contextOf(after)).focus).toBeNull();

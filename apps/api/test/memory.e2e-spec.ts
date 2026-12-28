@@ -441,6 +441,73 @@ describe('memory (e2e)', () => {
     });
   });
 
+  describe('a project that moves', () => {
+    it("takes along what was suggested and saved for it: into someone's Private, and to the next team folder", async () => {
+      const project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: teams.Fernway!.id, name: 'Reorg' }).expect(201)).body as Json;
+      // Alex's chat, which Jordan reads: Jordan is in Fernway, Casey in Coppervale.
+      const chat = (await t.db.query(`INSERT INTO chats (workspace_id, created_by, title) VALUES ($1, $2, 'The reorg') RETURNING id`, [ws, alex.userId])).rows[0].id as string;
+      await t.db.query(`INSERT INTO chat_members (chat_id, user_id, workspace_id, access, added_by) VALUES ($1, $2, $3, 'reply', $4)`, [chat, jordan.userId, ws, alex.userId]);
+      const [fact, hunch] = ['The night shift closes in March.', 'Quinn Foster leads the day shift from April.'];
+      expect(await save(alex, { text: fact, scope: 'project', projectId: project.id }, task('Fernway'), { chatId: chat })).toMatchObject({ status: 'saved' });
+      const modes = (mode: string) => sam.agent.patch(memoryPath('/settings')).send({ teams: ['Fernway', 'Coppervale'].map((name) => ({ teamId: teams[name]!.id, mode })) }).expect(200);
+      await modes('ask');
+      const asked = (await save(alex, { text: hunch, scope: 'project', projectId: project.id }, task('Fernway'), { chatId: chat })) as Json;
+      expect(asked.status).toBe('suggested');
+
+      const told = async (person: Person) => {
+        const say = async (path: string) => {
+          const body = JSON.stringify((await person.agent.get(path).expect(200)).body);
+          return [fact, hunch].filter((text) => body.includes(text!));
+        };
+        return { inbox: await say(`/v1/workspaces/${ws}/inbox/memory`), suggestions: await say(memoryPath('/suggestions')), recent: await say(memoryPath('/recent')) };
+      };
+      const lines = async (person: Person) => ((await person.agent.get(`/v1/chats/${chat}/memory-notes`).expect(200)).body as Json[]).map((note) => note.text as string);
+      const moveTo = async (parentId: string) => {
+        const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId: project.nodeId, parentId }).expect(201)).body as Json;
+        const { token } = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
+        const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/nodes/${project.nodeId}`, {
+          method: 'PATCH',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ parentId, moveTicket: ticket }),
+        });
+        expect(res.status, await res.text()).toBe(200);
+        const team = Object.values(teams).find((each) => each.rootId === parentId);
+        await eventually(async () => {
+          const at = (await t.db.query(`SELECT root_id FROM project_index WHERE workspace_id = $1 AND name = 'Reorg'`, [ws])).rows[0]?.root_id as string | undefined;
+          return at === team?.rootId ? true : undefined;
+        });
+      };
+      const all = { inbox: [hunch], suggestions: [hunch], recent: [fact, hunch] };
+      const nothing = { inbox: [], suggestions: [], recent: [] };
+      expect(await told(jordan)).toEqual(all);
+      expect(await lines(jordan)).toEqual([fact, hunch]);
+      expect(await told(casey)).toEqual(nothing);
+
+      await moveTo((await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId);
+      for (const person of [jordan, sam]) expect(await told(person)).toEqual(nothing);
+      expect(await lines(jordan)).toEqual([]);
+      await jordan.agent.post(memoryPath(`/suggestions/${asked.suggestionId}/add`)).send({}).expect(403);
+      await jordan.agent.post(memoryPath(`/suggestions/${asked.suggestionId}/dismiss`)).expect(403);
+      // It came from Alex's work: Alex's own lines stay.
+      expect(await lines(alex)).toEqual([fact, hunch]);
+      expect((await told(alex)).suggestions).toEqual([hunch]);
+
+      await moveTo(teams.Fernway!.rootId);
+      expect((await told(jordan)).suggestions).toEqual([hunch]);
+      expect(await lines(jordan)).toEqual([fact, hunch]);
+
+      // In the next team folder it is that team's to answer.
+      await moveTo(teams.Coppervale!.rootId);
+      expect(await told(jordan)).toEqual(nothing);
+      expect(await lines(jordan)).toEqual([]);
+      const suggested = ((await casey.agent.get(`/v1/workspaces/${ws}/inbox/memory`).expect(200)).body as Json[]).find((each) => each.id === asked.suggestionId);
+      expect(suggested).toMatchObject({ text: hunch, canAnswer: true, team: { name: 'Coppervale' }, project: { name: 'Reorg' } });
+      const added = (await casey.agent.post(memoryPath(`/suggestions/${asked.suggestionId}/add`)).send({}).expect(200)).body;
+      expect(added).toMatchObject({ text: hunch, scope: 'project', team: { name: 'Coppervale' }, path: '/Coppervale/Reorg/MEMORY.md' });
+      await modes('auto');
+    });
+  });
+
   describe("the workspace's file", () => {
     it('is read by members, changed by owners and admins with its version, and restored', async () => {
       const before = (await jordan.agent.get(memoryPath('/workspace/file')).expect(200)).body;

@@ -8,6 +8,7 @@ import { jitterSeconds, jitterSql } from '../lib/jitter.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { nextRunOf } from '../lib/triggers.js';
+import { nodeOf, RoutineChangesService } from './routine-changes.service.js';
 import { RoutineFiringService } from './routine-firing.service.js';
 import { RoutinePluginEventsService } from './routine-plugin-events.service.js';
 import { RoutineLaneRunsService } from './routine-lane-runs.service.js';
@@ -57,6 +58,7 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     @InjectEnv() env: Env,
     private readonly pluginEvents: RoutinePluginEventsService,
     private readonly laneRuns: RoutineLaneRunsService,
+    private readonly changes: RoutineChangesService,
   ) {
     this.jitterWindow = env.ROUTINE_JITTER_SECONDS;
   }
@@ -151,8 +153,12 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     return id ? [id] : [];
   }
 
-  /** Closes the debounce windows that are due: each becomes one firing that lists its changes. */
+  /**
+   * Closes the debounce windows that are due: each becomes one firing that lists its changes, without
+   * those of files that have left the team folder since. With none left, nothing fires.
+   */
   private async closeWindows(now: Date): Promise<string[]> {
+    const gone = await this.goneSince(now);
     return this.dataSource.transaction(async (tx) => {
       const closed: Array<{ routine_id: string; trigger_id: string; opened_at: Date; changes: FiringChange[]; total: number }> = await tx
         .query(
@@ -164,22 +170,26 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
         .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as never) : (result as never)));
       const firings: string[] = [];
       for (const window of closed) {
-        const rows: Array<{ id: string; workspace_id: string; name: string; team_name: string; project_path: string | null }> = await tx.query(
-          `SELECT a."id", a."workspace_id", a."name", t."name" AS "team_name", p."path" AS "project_path"
-           FROM "routines" a JOIN "teams" t ON t."id" = a."team_id" LEFT JOIN "project_index" p ON p."id" = a."project_id"
+        const rows: Array<{ id: string; workspace_id: string; name: string; project_id: string | null; team_name: string; project_path: string | null }> = await tx.query(
+          `SELECT a."id", a."workspace_id", a."name", a."project_id", t."name" AS "team_name", p."path" AS "project_path"
+           FROM "routines" a JOIN "teams" t ON t."id" = a."team_id" LEFT JOIN "project_index" p ON p."id" = a."project_id" AND p."root_id" = t."root_id"
            WHERE a."id" = $1`,
           [window.routine_id],
         );
         const routine = rows[0];
         if (!routine) continue;
+        const changes = window.changes.filter((change) => !gone.get(routine.id)?.has(nodeOf(change)));
+        const total = window.total - (window.changes.length - changes.length);
+        // When its own project went, it still fires: that pauses it, and tells its owner.
+        if (!total && !(routine.project_id && !routine.project_path)) continue;
         const id = await this.firing.record(
           {
             routine: { id: routine.id, workspaceId: routine.workspace_id, name: routine.name },
             kind: 'event',
             triggerId: window.trigger_id,
             receivedAt: window.opened_at,
-            changes: window.changes,
-            total: window.total,
+            changes,
+            total,
             folderPath: routine.project_path ?? `/${routine.team_name}`,
           },
           tx,
@@ -188,6 +198,18 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
       }
       return firings;
     });
+  }
+
+  /** Of each routine whose window is due, the files that have left its team folder since they changed. */
+  private async goneSince(now: Date): Promise<Map<string, Set<string>>> {
+    const due: Array<{ id: string; workspaceId: string; teamId: string; changes: FiringChange[] }> = await this.dataSource.query(
+      `SELECT a."id", a."workspace_id" AS "workspaceId", a."team_id" AS "teamId", w."changes"
+       FROM "routine_pending" w JOIN "routines" a ON a."id" = w."routine_id" WHERE w."fire_at" <= $1`,
+      [now],
+    );
+    const gone = new Map<string, Set<string>>();
+    for (const { id, changes, ...routine } of due) gone.set(id, await this.changes.goneFrom(routine, changes));
+    return gone;
   }
 
   /**

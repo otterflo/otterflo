@@ -40,10 +40,10 @@ export class MemorySuggestionsService {
     await this.db.query(`UPDATE "memory_suggestions" SET "status" = 'expired', "handled_at" = now() WHERE "workspace_id" = $1 AND "status" = 'pending' AND "expires_at" <= now()`, [workspaceId]);
   }
 
-  async row(workspaceId: string, suggestionId: string): Promise<SuggestionRow | null> {
+  async row(ctx: ReaderContext, suggestionId: string): Promise<SuggestionRow | null> {
     if (!isUuid(suggestionId)) return null;
-    const rows: SuggestionRow[] = await this.db.query(`SELECT ${COLUMNS} FROM "memory_suggestions" WHERE "workspace_id" = $1 AND "id" = $2`, [workspaceId, suggestionId]);
-    return rows[0] ?? null;
+    const rows: SuggestionRow[] = await this.db.query(`SELECT ${COLUMNS} FROM "memory_suggestions" WHERE "workspace_id" = $1 AND "id" = $2`, [ctx.workspaceId, suggestionId]);
+    return (await this.views.placed(ctx, rows))[0] ?? null;
   }
 
   /** Those the caller may answer, and those they asked (`GET …/memory/suggestions`). */
@@ -53,7 +53,7 @@ export class MemorySuggestionsService {
       `SELECT ${COLUMNS} FROM "memory_suggestions" WHERE "workspace_id" = $1 AND ($2::text IS NULL OR "status" = $2) ORDER BY "created_at" DESC LIMIT 500`,
       [ctx.workspaceId, status],
     );
-    const mine = rows.filter((row) => row.asker_id === ctx.userId || this.views.canEditFile(ctx, { scope: row.scope, team_id: row.team_id }));
+    const mine = (await this.views.placed(ctx, rows)).filter((row) => row.asker_id === ctx.userId || this.views.canEditFile(ctx, { scope: row.scope, team_id: row.team_id }));
     return this.views.suggestions(ctx, mine.slice(0, 200));
   }
 
@@ -65,7 +65,7 @@ export class MemorySuggestionsService {
     ]);
     return this.views.suggestions(
       ctx,
-      rows.filter((row) => this.views.canEditFile(ctx, { scope: row.scope, team_id: row.team_id })).slice(0, 200),
+      (await this.views.placed(ctx, rows)).filter((row) => this.views.canEditFile(ctx, { scope: row.scope, team_id: row.team_id })).slice(0, 200),
     );
   }
 
@@ -81,7 +81,7 @@ export class MemorySuggestionsService {
       { text: input.text, kind: isFactKind(input.kind) ? input.kind : 'fact', since: new Date().toISOString().slice(0, 10), replaces: replaces?.memory_id ?? null },
       { workspaceId: ctx.workspaceId, person, agent: null, source: `person:${person.userId}`, reason: input.reason ?? null, from: 'person' },
     );
-    const row = await this.row(ctx.workspaceId, id);
+    const row = await this.row(ctx, id);
     return (await this.views.suggestions(ctx, [row!]))[0]!;
   }
 
@@ -93,7 +93,7 @@ export class MemorySuggestionsService {
    */
   async add(ctx: ReaderContext, person: { userId: string; name: string }, suggestionId: string, input: { text?: string; kind?: FactKind; since?: string }): Promise<string> {
     await this.expire(ctx.workspaceId);
-    const row = await this.row(ctx.workspaceId, suggestionId);
+    const row = await this.row(ctx, suggestionId);
     if (!row) throw notFound('That suggestion was not found.');
     if (!this.views.canEditFile(ctx, { scope: row.scope, team_id: row.team_id })) throw forbidden(`Only people who can change ${row.scope === 'workspace' ? "the workspace's memory" : 'that memory'} answer this.`);
     const claimed = returned(await this.db.query(`UPDATE "memory_suggestions" SET "status" = 'deciding' WHERE "id" = $1 AND "status" = 'pending' RETURNING "id"`, [row.id]));
@@ -135,7 +135,7 @@ export class MemorySuggestionsService {
   /** Not now: dismissed, and the fact's fingerprint kept 90 days for that scope so it isn't suggested again. */
   async dismiss(ctx: ReaderContext, person: { userId: string }, suggestionId: string): Promise<void> {
     await this.expire(ctx.workspaceId);
-    const row = await this.row(ctx.workspaceId, suggestionId);
+    const row = await this.row(ctx, suggestionId);
     if (!row) throw notFound('That suggestion was not found.');
     if (!this.views.canEditFile(ctx, { scope: row.scope, team_id: row.team_id })) throw forbidden('Only people who can change that memory answer this.');
     const done = returned(

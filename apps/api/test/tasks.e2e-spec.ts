@@ -531,6 +531,33 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(t.storage.treeQueries.slice(mark)).toEqual([]);
     });
 
+    it("forgets the project and the tasks of a folder that goes into someone's Private, until it comes back", async () => {
+      const token = await storageToken(owner.agent, workspaceId);
+      const folder = await storageCallJson(token, 'POST', '/v1/nodes', { parentId: general.rootId, name: 'Raises', kind: 'folder' });
+      await writeFile(token, folder.id, 'project.md', '---\nstatus: active\n---\n');
+      const tasks = await storageCallJson(token, 'POST', '/v1/nodes', { parentId: folder.id, name: 'tasks', kind: 'folder' });
+      await writeFile(token, tasks.id, 'GEN-94 Raise for Quinn.md', '---\nid: GEN-94\ntitle: Raise for Quinn\n---\n');
+      // Everyone in the workspace opens General.
+      const reader = await t.signUp('Drew Ellis');
+      await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, reader.userId]);
+      const listed = async (what: 'tasks' | 'projects') => JSON.stringify((await reader.agent.get(`/v1/workspaces/${workspaceId}/${what}`).expect(200)).body);
+      const listsIt = async () => [(await listed('tasks')).includes('Raise for Quinn'), (await listed('projects')).includes('Raises')];
+      const lists = (there: boolean) => eventually(async () => ((await listsIt()).every((one) => one === there) ? true : undefined));
+      await lists(true);
+      const others = (await idsOf()).filter((id) => id !== 'GEN-94');
+
+      const { myFilesRootId } = (await owner.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(200)).body as { myFilesRootId: string };
+      const move = async (parentId: string) => {
+        const { ticket } = (await owner.agent.post(`/v1/workspaces/${workspaceId}/move-tickets`).send({ nodeId: folder.id, parentId }).expect(201)).body as { ticket: string };
+        await storageCall(token, 'PATCH', `/v1/nodes/${folder.id}`, { parentId, moveTicket: ticket });
+      };
+      await move(myFilesRootId);
+      await lists(false);
+      expect(await idsOf()).toEqual(others);
+      await move(general.rootId);
+      await lists(true);
+    });
+
     it('makes its consumer groups again when Redis loses the change stream', async () => {
       await t.redis.del('otterflo:changes');
       const token = await storageToken(owner.agent, workspaceId);

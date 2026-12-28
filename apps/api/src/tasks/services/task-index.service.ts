@@ -1,10 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { type DataSource, QueryFailedError } from 'typeorm';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { safeJson, safeText } from '../../common/lib/safe-text.js';
 import { decodeText } from '../../mcp/lib/paths.js';
 import { type ParsedProjectFile, parseProjectFile } from '../lib/project-file.js';
+import { RedisService } from '../../redis/services/redis.service.js';
 import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { Author, StorageNode } from '../../storage/lib/storage.types.js';
@@ -34,6 +36,8 @@ export interface StorageChangeEvent {
   workspaceId: string;
   nodeId: string;
   rootId: string;
+  /** On a move into another share root, the root the node left; null on every other event. */
+  fromRootId?: string | null;
   parentId: string | null;
   kind: 'create' | 'update' | 'rename' | 'move' | 'delete' | 'restore';
   nodeKind: 'folder' | 'file';
@@ -257,6 +261,10 @@ const TASK_JOINS = `LEFT JOIN teams tm ON tm.root_id = t.root_id AND tm.workspac
 /** Runs a task's activity shows at most: the newest ones. */
 const ACTIVITY_RUNS = 200;
 
+/** The ID a project had when its row went (`forgetLeft`), by its project.md: `otterflo:task-index:project-id:<file>`, for a year. */
+const projectIdKey = (nodeId: string) => `otterflo:task-index:project-id:${nodeId}`;
+const PROJECT_ID_SECONDS = 365 * 24 * 60 * 60;
+
 const toAuthor = (author: Author | null | undefined): IndexedAuthor | null =>
   author ? { userId: author.userId, name: author.name, agent: author.agent ?? null } : null;
 
@@ -307,6 +315,7 @@ export class TaskIndexService {
     private readonly teams: TeamsService,
     private readonly changeHooks: TaskChangeHooks,
     private readonly removals: TaskRemovals,
+    private readonly redis: RedisService,
   ) {}
 
   // --- writes --------------------------------------------------------------------------------
@@ -319,7 +328,7 @@ export class TaskIndexService {
    * file's own), and the file becomes its owner when it is there and the ID has none. Unless
    * `notify` is false (a reindex), a row that is new, or a newer version with another status
    * that the file gives (not one shown from the last good read), is reported to the task change
-   * listeners (TaskChangeHooks).
+   * listeners (TaskChangeHooks). A row that was away isn't new: the ID is the file's already.
    */
   async writeTask(
     file: FileRef & { version: number },
@@ -334,6 +343,7 @@ export class TaskIndexService {
       const prev = before[0];
       const { view, lastGood } = showTask(parsed, file.version, prev ? lastGoodFrom(prev.last_good, prev.last_good_version) : null);
       const id = view.id ? parseTaskId(view.id) : null;
+      const wasAway = notify && !prev && id !== null && (await this.ownsId(file, id.id));
       // The last good read used here must still be the row's when it is stored: another write
       // may have changed it meanwhile. The last attempt stores regardless.
       const checked = attempt < WRITE_ATTEMPTS;
@@ -415,9 +425,22 @@ export class TaskIndexService {
       }
       // A file numbered past the counter (written without the API) moves the counter on.
       if (id) await this.teams.noteTaskNumber(file.rootId, id.key, id.number);
-      if (notify) this.reportChange(file, view, prev);
+      if (notify && !wasAway) this.reportChange(file, view, prev);
       return { ...view, recovered: parsed.recovered };
     }
+  }
+
+  /**
+   * Whether the ID was bound to this very file before: the index had the task once, and forgot it
+   * while its folder was in someone's Private, or as another folder left (`forgetLeft`).
+   */
+  private async ownsId(file: FileRef, taskId: string): Promise<boolean> {
+    const rows: unknown[] = await this.dataSource.query(`SELECT 1 FROM task_ids WHERE workspace_id = $1 AND task_id = $2 AND node_id = $3`, [
+      file.workspaceId,
+      taskId,
+      file.nodeId,
+    ]);
+    return rows.length > 0;
   }
 
   /**
@@ -446,13 +469,14 @@ export class TaskIndexService {
     });
   }
 
-  /** Stores a parsed project.md and returns the project's id. */
+  /** Stores a parsed project.md and returns the project's id: a new one, or the one it had before its row went. */
   async writeProject(file: FileRef & { version: number }, parsed: ParsedProjectFile, seq: number | null = null): Promise<string | null> {
     const folder = dirname(file.path);
+    const before = await this.redis.client.get(projectIdKey(file.nodeId)).catch(() => null);
     const rows: Array<{ id: string }> = await this.dataSource.query(
       `INSERT INTO project_index (workspace_id, root_id, file_node_id, folder_node_id, path, folder_key, version, name,
-         status, lead, target_date, error, updated_at, updated_by, indexed_at, event_seq, icon)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), $15::bigint, $16::text)
+         status, lead, target_date, error, updated_at, updated_by, indexed_at, event_seq, icon, id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), $15::bigint, $16::text, COALESCE($17::uuid, gen_random_uuid()))
        ON CONFLICT (file_node_id) DO UPDATE SET
          root_id = EXCLUDED.root_id, folder_node_id = EXCLUDED.folder_node_id, path = EXCLUDED.path,
          folder_key = EXCLUDED.folder_key, version = EXCLUDED.version, name = EXCLUDED.name, status = EXCLUDED.status,
@@ -478,6 +502,7 @@ export class TaskIndexService {
         authorJson(file.updatedBy),
         seq,
         parsed.icon,
+        before,
       ],
     );
     if (rows[0]) return rows[0].id;
@@ -511,14 +536,24 @@ export class TaskIndexService {
   }
 
   /**
-   * Files someone deleted: the tasks whose IDs no other file holds are gone, and the runs going on
-   * them stop first (TaskRemovals; contracts/agent-swarms.md, "Stopping"), then the files' rows go.
-   * Stopping before forgetting the rows means a stop that fails fails the event, which is applied again.
+   * A file someone deleted: the task whose ID no other file holds is gone, and the runs going on
+   * it stop first (TaskRemovals; contracts/agent-swarms.md, "Stopping"), then the file's row goes.
+   * Stopping before forgetting the row means a stop that fails fails the event, which is applied again.
+   * The row can be gone before: `forgetLeft` takes what a team folder no longer holds. Then the ID
+   * bound to the file says which task it was.
    */
-  private async filesDeleted(workspaceId: string, nodeIds: string[], by: Author | null): Promise<void> {
-    if (!nodeIds.length) return;
-    await this.removals.removed({ workspaceId, taskIds: await this.goneWith(workspaceId, nodeIds), by });
-    await this.removeFiles(nodeIds);
+  private async fileDeleted(workspaceId: string, nodeId: string, path: string, by: Author | null): Promise<void> {
+    const taskIds = await this.goneWith(workspaceId, [nodeId]);
+    if (!taskIds.length && isTaskPath(path)) {
+      const bound: Array<{ task_id: string }> = await this.dataSource.query(
+        `SELECT i.task_id FROM task_ids i WHERE i.workspace_id = $1 AND i.node_id = $2
+           AND NOT EXISTS (SELECT 1 FROM task_index o WHERE o.workspace_id = i.workspace_id AND o.task_id = i.task_id)`,
+        [workspaceId, nodeId],
+      );
+      taskIds.push(...bound.map((row) => row.task_id));
+    }
+    await this.removals.removed({ workspaceId, taskIds, by });
+    await this.removeFile(nodeId);
   }
 
   /** The task IDs these files' rows hold that no other file's row does: their tasks go with the files. */
@@ -534,20 +569,20 @@ export class TaskIndexService {
     return rows.map((row) => row.task_id);
   }
 
-  /** Records a new path for a file whose content didn't change (a rename or a move). */
-  private async movePath(node: Pick<FileRef, 'nodeId' | 'path' | 'parentId' | 'rootId'>, seq: number | null): Promise<void> {
-    if (isTaskPath(node.path)) await this.moveTaskRows([node], seq);
-    else await this.moveProjectRows([node], seq);
+  /** Records a new path for a file whose content didn't change (a rename or a move). False when it has no row any more. */
+  private async movePath(node: Pick<FileRef, 'nodeId' | 'path' | 'parentId' | 'rootId'>, seq: number | null): Promise<boolean> {
+    const moved = isTaskPath(node.path) ? await this.moveTaskRows([node], seq) : await this.moveProjectRows([node], seq);
+    return moved.length > 0;
   }
 
-  /** New paths for task rows, in one statement. */
-  private async moveTaskRows(nodes: Array<Pick<FileRef, 'nodeId' | 'path' | 'parentId' | 'rootId'>>, seq: number | null): Promise<void> {
-    if (!nodes.length) return;
-    await this.dataSource.query(
+  /** New paths for task rows, in one statement. Returns the files that have a row. */
+  private async moveTaskRows(nodes: Array<Pick<FileRef, 'nodeId' | 'path' | 'parentId' | 'rootId'>>, seq: number | null): Promise<string[]> {
+    if (!nodes.length) return [];
+    const [rows]: [Array<{ node_id: string }>, number] = await this.dataSource.query(
       `UPDATE task_index t SET path = v.path, parent_id = v.parent_id, root_id = v.root_id, project_key = v.project_key,
          indexed_at = now(), event_seq = GREATEST(t.event_seq, $6::bigint)
        FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::uuid[], $5::text[]) AS v(node_id, path, parent_id, root_id, project_key)
-       WHERE t.node_id = v.node_id`,
+       WHERE t.node_id = v.node_id RETURNING t.node_id`,
       [
         nodes.map((node) => node.nodeId),
         nodes.map((node) => node.path),
@@ -557,17 +592,18 @@ export class TaskIndexService {
         seq,
       ],
     );
+    return rows.map((row) => row.node_id);
   }
 
-  /** New folders for project rows (a project.md that moved), in one statement. */
-  private async moveProjectRows(nodes: Array<Pick<FileRef, 'nodeId' | 'path' | 'parentId' | 'rootId'>>, seq: number | null): Promise<void> {
-    if (!nodes.length) return;
+  /** New folders for project rows (a project.md that moved), in one statement. Returns the files that have a row. */
+  private async moveProjectRows(nodes: Array<Pick<FileRef, 'nodeId' | 'path' | 'parentId' | 'rootId'>>, seq: number | null): Promise<string[]> {
+    if (!nodes.length) return [];
     const folders = nodes.map((node) => dirname(node.path));
-    await this.dataSource.query(
+    const [rows]: [Array<{ file_node_id: string }>, number] = await this.dataSource.query(
       `UPDATE project_index p SET path = v.path, folder_key = v.folder_key, name = v.name, folder_node_id = v.folder_node_id,
          root_id = v.root_id, indexed_at = now(), event_seq = GREATEST(p.event_seq, $7::bigint)
        FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::uuid[], $6::uuid[]) AS v(file_node_id, path, folder_key, name, folder_node_id, root_id)
-       WHERE p.file_node_id = v.file_node_id`,
+       WHERE p.file_node_id = v.file_node_id RETURNING p.file_node_id`,
       [
         nodes.map((node) => node.nodeId),
         folders,
@@ -578,6 +614,21 @@ export class TaskIndexService {
         seq,
       ],
     );
+    return rows.map((row) => row.file_node_id);
+  }
+
+  /** Rows that are right as they are count as written now, so `forgetLeft` leaves them. Returns the files that have one. */
+  private async seen(nodeIds: string[]): Promise<string[]> {
+    if (!nodeIds.length) return [];
+    const [tasks]: [Array<{ node_id: string }>, number] = await this.dataSource.query(
+      `UPDATE task_index SET indexed_at = now() WHERE node_id = ANY($1::uuid[]) RETURNING node_id`,
+      [nodeIds],
+    );
+    const [projects]: [Array<{ node_id: string }>, number] = await this.dataSource.query(
+      `UPDATE project_index SET indexed_at = now() WHERE file_node_id = ANY($1::uuid[]) RETURNING file_node_id AS node_id`,
+      [nodeIds],
+    );
+    return [...tasks, ...projects].map((row) => row.node_id);
   }
 
   /**
@@ -593,10 +644,10 @@ export class TaskIndexService {
       await this.removeFile(file.nodeId);
       return;
     }
-    const known = await this.knownVersion(file.nodeId, task);
+    let known = await this.knownVersion(file.nodeId, task);
     if (!options.force && known !== null && file.version !== null && known >= file.version) {
-      await this.movePath(file, seq);
-      return;
+      if (await this.movePath(file, seq)) return;
+      known = null;
     }
     // A file that changed from a task to a project.md (or back) loses its row of the other kind.
     // Never its own kind's: the API may have written that row since `known` was read (a task it
@@ -690,14 +741,19 @@ export class TaskIndexService {
       if (event.nodeKind === 'folder') {
         // A folder's files move, go or come back with it, without events of their own.
         if (event.kind === 'rename' || event.kind === 'move' || event.kind === 'restore') {
-          await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq);
+          try {
+            await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq);
+          } finally {
+            // Also when it had gone on from there: the change that took it on is read next.
+            await this.forgetLeft(event.workspaceId, event.fromRootId, seq);
+          }
         }
         if (event.kind === 'delete') await this.folderDeleted(event.workspaceId, event.rootId, event.path, seq, event.by ?? null);
         return;
       }
       if (seq !== null && (await this.appliedSince(event.nodeId, seq))) return;
       if (event.kind === 'delete') {
-        await this.filesDeleted(event.workspaceId, [event.nodeId], event.by ?? null);
+        await this.fileDeleted(event.workspaceId, event.nodeId, event.path, event.by ?? null);
         return;
       }
       if (!isIndexedPath(event.path)) {
@@ -732,6 +788,8 @@ export class TaskIndexService {
    * statement.
    */
   async reconcile(workspaceId: string, rootId: string, folderId: string, seq: number | null = null): Promise<string[]> {
+    // The index can't list a private root, and its tasks aren't the workspace's (contracts/access-token.md, "Private roots").
+    if (isPrivateRootId(rootId)) return [];
     const storage = await this.storage.forIndex(workspaceId, rootId);
     const { nodes } = await storage.files.list({ under: folderId });
     const files = nodes.filter((node) => node.kind === 'file');
@@ -742,30 +800,32 @@ export class TaskIndexService {
       [files.map((node) => node.id)],
     );
     const byId = new Map(files.map((node) => [node.id, node]));
-    const indexed = new Set<string>();
     const gone: string[] = [];
-    const reread: StorageNode[] = [];
+    const right: string[] = [];
     const movedTasks: FileRef[] = [];
     const movedProjects: FileRef[] = [];
     for (const row of rows) {
       const node = byId.get(row.node_id)!;
-      indexed.add(node.id);
       if (!isIndexedPath(node.path) || isTaskPath(node.path) !== row.task) {
         gone.push(row.node_id);
-        if (isIndexedPath(node.path)) reread.push(node);
         continue;
       }
       const current = row.task ? node.path : dirname(node.path);
       // A path names its team folder, so a move to another one changes it too.
       if (current !== row.path) (row.task ? movedTasks : movedProjects).push(fileRefOf(workspaceId, node));
+      else right.push(row.node_id);
     }
     await this.removeFiles(gone);
     // A moved row keeps its last event: its content wasn't read here, so an earlier change to it
     // that comes late still applies. Files read here are as new as this event.
-    await this.moveTaskRows(movedTasks, null);
-    await this.moveProjectRows(movedProjects, null);
-    const found = files.filter((node) => !indexed.has(node.id) && isIndexedPath(node.path));
-    await inBatches([...reread, ...found], READ_CONCURRENCY, (node) => this.indexFile(storage, fileRefOf(workspaceId, node), { seq }));
+    const kept = new Set([
+      ...(await this.moveTaskRows(movedTasks, null)),
+      ...(await this.moveProjectRows(movedProjects, null)),
+      ...(await this.seen(right)),
+    ]);
+    // The others have no row: not yet, or not any more, when `forgetLeft` took it meanwhile.
+    const unread = files.filter((node) => isIndexedPath(node.path) && !kept.has(node.id));
+    await inBatches(unread, READ_CONCURRENCY, (node) => this.indexFile(storage, fileRefOf(workspaceId, node), { seq }));
     return files.map((node) => node.id);
   }
 
@@ -807,6 +867,53 @@ export class TaskIndexService {
          AND NOT (file_node_id = ANY($5::uuid[]))`,
       params,
     );
+  }
+
+  /**
+   * A folder that moved out of a team folder into another share root took its tasks and projects
+   * along. They can't always be listed where they went: not in a private root, nor where the folder
+   * has gone on from since. So what the team folder holds no more goes: nobody who opens the team
+   * folder still finds them on its board.
+   */
+  private async forgetLeft(workspaceId: string, fromRootId: string | null | undefined, seq: number | null): Promise<void> {
+    if (!isUuid(fromRootId) || isPrivateRootId(fromRootId)) return;
+    const storage = await this.storage.forIndex(workspaceId, fromRootId);
+    // The database's clock, as the rows' `indexed_at`: as text, since a Date would lose its microseconds.
+    const [{ now: since }] = (await this.dataSource.query(`SELECT now()::text AS now`)) as [{ now: string }];
+    const { nodes } = await storage.files.list({ under: fromRootId });
+    const live = nodes.filter((node) => node.kind === 'file').map((node) => node.id);
+    // Not what a later event wrote, nor anything since the list was asked for: files that came back
+    // meanwhile, or a task that was just made there.
+    const older = '($4::bigint IS NULL OR event_seq IS NULL OR event_seq < $4::bigint) AND indexed_at < $5';
+    const params = [workspaceId, fromRootId, live, seq, since];
+    await this.dataSource.query(`DELETE FROM task_index WHERE workspace_id = $1 AND root_id = $2 AND NOT (node_id = ANY($3::uuid[])) AND ${older}`, params);
+    // A project that comes back is the one it was: links, favorites and routines know it by its ID.
+    const projects = `project_index WHERE workspace_id = $1 AND root_id = $2 AND NOT (file_node_id = ANY($3::uuid[])) AND ${older}`;
+    const leaving: Array<{ id: string; file_node_id: string }> = await this.dataSource.query(`SELECT id, file_node_id FROM ${projects}`, params);
+    for (const project of leaving) await this.redis.client.set(projectIdKey(project.file_node_id), project.id, 'EX', PROJECT_ID_SECONDS);
+    await this.dataSource.query(`DELETE FROM ${projects}`, params);
+  }
+
+  /**
+   * The same for every team folder of a workspace, whenever something left it. One that can't be read
+   * now keeps its rows, and the others go on: false then.
+   */
+  async forgetAllLeft(workspaceId: string): Promise<boolean> {
+    const roots: Array<{ root_id: string }> = await this.dataSource.query(
+      `SELECT root_id FROM task_index WHERE workspace_id = $1 UNION SELECT root_id FROM project_index WHERE workspace_id = $1`,
+      [workspaceId],
+    );
+    let all = true;
+    for (const { root_id: rootId } of roots) {
+      try {
+        await this.forgetLeft(workspaceId, rootId, null);
+      } catch (error) {
+        if (isGone(error)) continue;
+        all = false;
+        this.logger.warn(`Workspace ${workspaceId}: the team folder ${rootId} was not cleaned up: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return all;
   }
 
   /**

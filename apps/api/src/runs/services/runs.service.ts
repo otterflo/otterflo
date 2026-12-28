@@ -13,7 +13,7 @@ import { sentSignedIn } from '../../chats/lib/queued-messages.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { conflict, emailUnverified, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
+import { AppError, conflict, emailUnverified, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { oneLine, quoted } from '../../common/lib/quoted-text.js';
 import { readMountEntries } from '../../github/lib/mount-entries.js';
@@ -985,6 +985,14 @@ export class RunsService {
     if (!(await this.tasks.canSeeRuns(actor, run.workspaceId, run.taskId))) throw missing;
     if (access === 'stop') throw forbidden('Only the person this run works for, or an owner or admin, can stop it.');
     return { run, contentHidden: false, sharedChat: false, taskRun: true };
+  }
+
+  /** Whether the caller may still read a run's events. Only a no counts: when it can't be found out just now, they may. */
+  async canFollow(actor: Actor, runId: string): Promise<boolean> {
+    return this.findForActor(actor, runId, 'events').then(
+      () => true,
+      (error: unknown) => !(error instanceof AppError && error.getStatus() < 500),
+    );
   }
 
   /**

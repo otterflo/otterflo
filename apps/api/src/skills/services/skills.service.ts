@@ -508,7 +508,17 @@ export class SkillsService {
     return { changes: out };
   }
 
-  private async canDecide(reader: SkillReader, row: { scope: SkillScope; team_id: string | null }): Promise<boolean> {
+  /**
+   * Who decides a card: who can edit the place it was made for, and can open what it is about where
+   * that is now. The skill it changes, or the project it makes one for, may have gone into someone's
+   * Private since, and the card says what is in it.
+   */
+  private async canDecide(reader: SkillReader, row: { scope: SkillScope; team_id: string | null; skill_id: string | null; project_id: string | null }): Promise<boolean> {
+    if (row.skill_id && !(await this.reader.one(reader, row.skill_id))) return false;
+    if (!row.skill_id && row.project_id) {
+      const projects: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "project_index" WHERE "id" = $1`, [row.project_id]);
+      if (!projects[0] || !(await this.reader.canEdit(reader, { scope: 'team', rootId: projects[0].root_id, userId: null }))) return false;
+    }
     if (row.scope === 'workspace') return this.reader.isAdmin(reader);
     if (!row.team_id) return false;
     const rows: Array<{ root_id: string }> = await this.db.query(`SELECT "root_id" FROM "teams" WHERE "id" = $1`, [row.team_id]);
@@ -519,7 +529,10 @@ export class SkillsService {
   async dismiss(actor: Actor, workspaceId: string, changeId: string): Promise<void> {
     this.peopleOnly(actor);
     const { reader } = await this.open(actor, workspaceId);
-    const rows: Array<{ scope: SkillScope; team_id: string | null }> = await this.db.query(`SELECT "scope", "team_id" FROM "skill_changes" WHERE "id" = $1 AND "workspace_id" = $2 AND "status" = 'pending'`, [changeId, reader.workspaceId]);
+    const rows: Array<{ scope: SkillScope; team_id: string | null; skill_id: string | null; project_id: string | null }> = await this.db.query(
+      `SELECT "scope", "team_id", "skill_id", "project_id" FROM "skill_changes" WHERE "id" = $1 AND "workspace_id" = $2 AND "status" = 'pending'`,
+      [changeId, reader.workspaceId],
+    );
     if (!rows[0]) throw notFound("That suggestion isn't waiting any more.");
     if (!(await this.canDecide(reader, rows[0]))) throw forbidden("You can't decide that suggestion.");
     await this.db.query(`UPDATE "skill_changes" SET "status" = 'dismissed', "decided_by" = $2, "decided_at" = now() WHERE "id" = $1`, [changeId, JSON.stringify({ userId: actor.userId, name: displayName(actor) })]);
