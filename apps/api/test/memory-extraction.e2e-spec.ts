@@ -261,6 +261,32 @@ describe('memory extraction (e2e)', () => {
     expect(line).toMatchObject({ scope: 'team', team_id: fernway.id, was: 'Launch day is December 15, 2026.' });
   });
 
+  it("takes where the work was from what it touched, not from what a card's answer in the chat is about, and keeps to who may read that", async () => {
+    const general = (await t.db.query(`SELECT root_id FROM teams WHERE workspace_id = $1 AND is_general`, [ws])).rows[0].root_id as string;
+    /** Work in Fernway, then Alex's answer to a card, which counts as every folder the run that asked could reach. */
+    const learns = async (title: string, said: string, reached: string[]) => {
+      const chatId = await newChat(alex, title, [
+        [sam, 'reply'],
+        [dana, 'reply'],
+        [jordan, 'reply'],
+      ]);
+      const { runId } = await say(alex, chatId, said);
+      await finishRun(runId, { paths: ['/Fernway/docs/Launch plan.md'], answer: 'Noted.' });
+      await t.db.query(
+        `INSERT INTO chat_messages (chat_id, role, content, attachments, author_user_id, author_name, source_roots) VALUES ($1, 'user', 'Go ahead (on the caterer)', '[]', $2, 'Alex Morgan', $3)`,
+        [chatId, alex.userId, reached],
+      );
+      model.set(() => [candidate(said, 'team', { team: 'Fernway' })]);
+      await fire(`chat:${chatId}`);
+      const kept = async (where: Promise<Json[]>) => (await where).filter((fact) => fact.text === said).map((fact) => fact.share_to);
+      return { team: await kept(teamFacts(fernway)), own: await kept(personal(alex)) };
+    };
+    // Everyone in Fernway opens General too.
+    expect(await learns('Launch party', 'The launch party is at the pier.', [general, fernway.rootId])).toEqual({ team: [null], own: [] });
+    // Dana and Jordan can't open Hearth: the answer is hidden from them, so what was learned around it is Alex's to share.
+    expect(await learns('Launch dinner', 'The launch dinner is at the mill.', [general, fernway.rootId, hearth.rootId])).toEqual({ team: [], own: [`team:${fernway.id}`] });
+  });
+
   it("keeps a teamspace fact personal for the poster when the chat isn't read by the whole teamspace (leak case 9)", async () => {
     // Shared with Jordan and Sam, not Dana, who is in Fernway.
     const chatId = await newChat(alex, 'App Store slot', [
@@ -408,6 +434,51 @@ describe('memory extraction (e2e)', () => {
     await fire(`task:${task.id}`);
     expect((await teamFacts(fernway)).some((fact) => fact.text.includes('Globex vendor'))).toBe(false);
     expect(await personal(dana)).toEqual(expect.arrayContaining([expect.objectContaining({ text: 'The Globex vendor contact is reachable on Tuesdays only.', hidden: true, share_to: null })]));
+  });
+
+  it("never learns for someone else, or for their teamspace, from what the chat hides from them", async () => {
+    // Coppervale's audience reads the chat: Alex and Sam (owner, admin), Dana and Casey.
+    const chatId = await newChat(alex, 'Holiday stock', [
+      [sam, 'reply'],
+      [dana, 'reply'],
+      [casey, 'reply'],
+    ]);
+    const { runId } = await say(alex, chatId, 'What did we order for the holidays?');
+    await finishRun(runId, { paths: ['/Coppervale/docs/stock.md'], answer: 'Hearth ordered candles from Globex.' });
+    // An answer from before what it drew on was kept with it: in the chat, it counts as every folder Alex can open.
+    await t.db.query(`UPDATE chat_messages SET source_roots = NULL, source_uses = NULL WHERE chat_id = $1 AND role = 'assistant'`, [chatId]);
+    // A routine's message about an email to Alex's own account.
+    const accountId = randomUUID();
+    await t.db.query(`INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, owner_user_id, handle, name) VALUES ($1, $2, 'gmail', 'direct', 'person', $3, 'alex@acme.example', 'Alex''s Gmail')`, [
+      accountId,
+      ws,
+      alex.userId,
+    ]);
+    const news = (agent: string, content: string, { accounts = [], roots = null }: { accounts?: string[]; roots?: string[] | null }) =>
+      t.db.query(
+        `INSERT INTO chat_messages (chat_id, role, content, attachments, author_user_id, author_name, author_agent, plugin_uses, source_roots) VALUES ($1, 'user', $2, '[]', $3, 'Alex Morgan', $4, $5, $6)`,
+        [chatId, content, alex.userId, JSON.stringify({ id: agent, name: agent }), accounts, roots],
+      );
+    const next = await say(casey, chatId, 'I count the stock on Mondays.');
+    await finishRun(next.runId, { answer: 'Noted.' });
+    model.set((prompt) => (prompt.includes('candles from Globex') ? [candidate('Hearth orders candles from Globex.', 'team', { team: 'Coppervale', evidence: ['m2'] })] : []));
+    await fire(`chat:${chatId}`);
+    const read = (person: string) => model.calls.map((call) => call.prompt).filter((prompt) => prompt.includes('count the stock on Mondays') && prompt.includes(`<person>${person}`));
+    expect(read('Alex Morgan')).toEqual([expect.stringContaining('candles from Globex')]);
+    expect(read('Casey Foster')).toEqual([expect.not.stringContaining('candles from Globex')]);
+    expect(await teamFacts(coppervale)).toEqual([]);
+    expect(await personal(alex)).toEqual(expect.arrayContaining([expect.objectContaining({ text: 'Hearth orders candles from Globex.', share_to: `team:${coppervale.id}` })]));
+
+    await news('routine', 'Reply to the order.\n\nFrom: Jordan Hayes, about the Initech invoice.', { accounts: [accountId] });
+    // GitHub's about a repo in Hearth's folder, one of them from before the folder was kept with it.
+    await news('github', 'Otterflo is watching pull request #4 of hearth/shop.', { roots: [hearth.rootId] });
+    await news('github', 'Otterflo is watching pull request #5 of hearth/till.', {});
+    const last = await say(casey, chatId, 'We label the boxes, too.');
+    await finishRun(last.runId, { answer: 'Noted.' });
+    await fire(`chat:${chatId}`);
+    const now = model.calls.map((call) => call.prompt).filter((prompt) => prompt.includes('We label the boxes, too.'));
+    const told = now.map((prompt) => [/<person>([^·]+) ·/.exec(prompt)?.[1], ...['Initech invoice', 'hearth/shop', 'hearth/till'].map((words) => prompt.includes(words))]);
+    expect(told.sort()).toEqual([['Alex Morgan', true, true, true], ['Casey Foster', false, false, false]]);
   });
 
   it("shows the model a person's own memories only in a chat nobody else reads", async () => {

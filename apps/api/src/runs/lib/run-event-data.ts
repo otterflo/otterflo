@@ -6,6 +6,7 @@ import type { ApprovalCard } from '../../approvals/entities/approval.entity.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { keptCard } from '../../plugins/lib/card-size.js';
+import { distinctUses, parseUseKey, type SourceUse } from '../../sharing/lib/source-uses.js';
 import type { PersonRef, RunUsage } from './run-types.js';
 
 const text = (value: unknown, max: number): string | null => (typeof value === 'string' ? clipText(value, max) : null);
@@ -90,6 +91,33 @@ export function cleanViewRoots(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const roots = [...new Set(value.filter((root): root is string => isUuid(root)).map((root) => root.toLowerCase()))];
   return roots.length ? roots.slice(0, MAX_VIEW_ROOTS) : null;
+}
+
+/** At most this many accounts in one `plugin.used`, and chats or looks at data sources in one `recall.used`. */
+export const MAX_USED_AT_ONCE = 50;
+
+/**
+ * `recall.used`'s `sources` (contracts/agent-runs.md, "Events"): distinct looks at data sources, as
+ * `run_roots.sources` keeps them, each with its levels, at most MAX_USED_AT_ONCE. They only ever hide more.
+ */
+export function cleanUsedSources(value: unknown): SourceUse[] {
+  if (!Array.isArray(value)) return [];
+  const uses = value.map((key) => (typeof key === 'string' ? parseUseKey(key) : null));
+  return distinctUses(uses.filter((use): use is SourceUse => !!use && isUuid(use.sourceId) && /^[0-9a-f]{32}$/.test(use.levelsId))).slice(0, MAX_USED_AT_ONCE);
+}
+
+const inParts = <T>(list: readonly T[], most: number): T[][] => Array.from({ length: Math.ceil(list.length / most) }, (_, part) => list.slice(part * most, (part + 1) * most));
+
+/**
+ * The events that count what a message tells a run of as used (RunsService.tellOf). None holds more
+ * than is kept of one, so nothing it tells of goes uncounted.
+ */
+export function toldEvents(roots: readonly string[], sources: readonly string[], accounts: readonly string[]): Array<{ type: 'recall.used' | 'plugin.used'; data: Record<string, unknown> }> {
+  return [
+    ...inParts(roots, MAX_VIEW_ROOTS).map((part) => ({ type: 'recall.used' as const, data: { roots: part, chats: [] } })),
+    ...inParts(sources, MAX_USED_AT_ONCE).map((part) => ({ type: 'recall.used' as const, data: { roots: [], sources: part, chats: [] } })),
+    ...inParts(accounts, MAX_USED_AT_ONCE).map((part) => ({ type: 'plugin.used' as const, data: { accounts: part } })),
+  ];
 }
 
 export function cleanSummary(value: unknown): string | null {

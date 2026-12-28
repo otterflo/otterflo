@@ -83,7 +83,7 @@ export class RunsController {
       hub: this.hub,
       // A chat run's parts are hidden from each reader as their access says (contracts/chat-sharing.md);
       // a task run's drawn from someone's own account, from everyone but that person (contracts/plugins.md, "Task runs").
-      transform: sharedChat || taskRun ? await this.runs.eventsFor(run, actor.userId, from) : undefined,
+      transform: sharedChat || taskRun ? await this.runs.eventsFor(run, actor.userId, from, () => this.runs.findForActor(actor, run.id, 'events')) : undefined,
     });
   }
 

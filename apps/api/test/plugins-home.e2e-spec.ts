@@ -213,6 +213,8 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
           [ws, sales.id],
         )
       ).rows[0].id as string;
+      // SAL-7 is Sales' task: its ID is bound to that team's folder, as every task's is.
+      await t.db.query(`INSERT INTO task_ids (workspace_id, task_id, root_id) SELECT $1, 'SAL-7', root_id FROM teams WHERE id = $2`, [ws, sales.id]);
       await t.db.query(
         `INSERT INTO github_task_branches (workspace_id, mount_id, task_id, branch, base_branch, started_by, pushed_sha, pushed_at, pr_number, pr_title)
          VALUES ($1, $2, 'SAL-7', 'otterflo/sal-7', 'main', $3, 'abc123', now(), 7, 'Fix the login')`,
@@ -233,6 +235,97 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
       expect(other.plugins.map((plugin: Json) => plugin.id)).not.toContain(database);
       expect(other.plugins.find((plugin: Json) => plugin.kind === 'github')).toMatchObject({ total: 0, latest: null });
       await activity(casey, `?plugin=${database}`).expect(404);
+    });
+
+    it('says where an agent did it only to who can open that chat, task or routine', async () => {
+      // Everyone sees what these three did: an account the whole workspace uses, and a database and a repo in General.
+      const crew = await connect(alex, { provider: 'notion', owner: 'workspace', usedBy: [{ teamId: general.id, folder: null }] }, 'crew@acme.example');
+      const run = await chatRun(sam, samChat, 'Look up the crew list');
+      expect((await tool(run.client, 'run_plugin_api', { api: 'notion.search', plugin: 'crew@acme.example', input: { query: 'crew' } })).body).toMatchObject({ status: 'done' });
+      await finish(sam, run.runId);
+      // The same account in a task and a routine of Sales, which Casey isn't in.
+      const task = (await sam.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Renew the reseller list' }).expect(201)).body as Json;
+      const routine = (
+        await sam.agent
+          .post(`/v1/workspaces/${ws}/routines`)
+          .send({ name: 'Weekly deal review', folder: { teamId: sales.id }, instruction: 'Review the deals.', triggers: [{ kind: 'webhook' }] })
+          .expect(201)
+      ).body as Json;
+      const called = async (summary: string, place: { task?: string; routine?: string; chat?: string }) =>
+        (
+          await t.db.query(
+            `INSERT INTO plugin_calls (workspace_id, account_id, account_handle, provider, task_id, routine_id, chat_id, user_id, agent, api, ability, writes, summary, outcome)
+             VALUES ($1, $2, 'crew@acme.example', 'notion', $3, $4, $5, $6, '{"id":"otterflo","name":"Otterflo"}', 'notion.search', 'read', false, $7, 'ran') RETURNING id`,
+            [ws, crew, place.task ?? null, place.routine ?? null, place.chat ?? null, sam.userId, summary],
+          )
+        ).rows[0].id as string;
+      const taskCall = await called('Read a page', { task: task.id });
+      const routineCall = await called('Read two pages', { routine: routine.id, chat: samChat });
+      const orders = (await t.db.query(`INSERT INTO sources (workspace_id, team_id, kind, name, connection) VALUES ($1, $2, 'postgres', 'Orders', '{}') RETURNING id`, [ws, general.id])).rows[0].id as string;
+      await t.db.query(`INSERT INTO run_source_calls (run_id, source_id, audience_key, levels_id) VALUES ($1, $2, 'default', 'levels-1')`, [run.runId, orders]);
+      await t.db.query(
+        `INSERT INTO github_installations (workspace_id, provider, installation_id, account_login, account_type, repository_selection)
+         SELECT $1, 'direct', '9301', 'acme', 'Organization', 'selected' WHERE NOT EXISTS (SELECT 1 FROM github_installations WHERE workspace_id = $1)`,
+        [ws],
+      );
+      const mount = (
+        await t.db.query(
+          `INSERT INTO repo_mounts (workspace_id, team_id, subpath, repo, repo_id, default_branch, installation_id) VALUES ($1, $2, 'site', 'acme/site', '3002', 'main', '9301') RETURNING id`,
+          [ws, general.id],
+        )
+      ).rows[0].id as string;
+      const pushed = async (branch: string, place: { task?: string; chat?: string }) =>
+        (
+          await t.db.query(
+            `INSERT INTO github_task_branches (workspace_id, mount_id, task_id, chat_id, branch, base_branch, started_by, pushed_sha, pushed_at)
+             VALUES ($1, $2, $3, $4, $5, 'main', $6, 'abc123', now()) RETURNING id`,
+            [ws, mount, place.task ?? null, place.chat ?? null, branch, sam.userId],
+          )
+        ).rows[0].id as string;
+      const chatBranch = await pushed('otterflo/footer', { chat: samChat });
+      const taskBranch = await pushed('otterflo/resellers', { task: task.id });
+
+      const chatCall = ((await sam.agent.get(`/v1/plugins/accounts/${crew}/actions`).expect(200)).body as Json[]).find((action) => action.runId === run.runId)!.id as string;
+      const mine = {
+        [`call:${chatCall}`]: { kind: 'chat', chatId: samChat },
+        [`call:${taskCall}`]: { kind: 'task', taskId: task.id, title: null },
+        [`call:${routineCall}`]: { kind: 'routine', routineId: routine.id, name: 'Weekly deal review' },
+        [`query:${run.runId}:${orders}`]: { kind: 'chat', chatId: samChat },
+        [`branch:${chatBranch}`]: { kind: 'chat', chatId: samChat },
+        [`branch:${taskBranch}`]: { kind: 'task', taskId: task.id, title: null },
+      } as Record<string, Json | null>;
+      /** What a person hears about these: from Lately (its page and each plugin's newest item), and from the account's own list. */
+      const heard = async (person: Person) => {
+        const lately = (await activity(person, '?limit=100').expect(200)).body as Json;
+        const items = [...(lately.items as Json[]), ...(lately.plugins as Json[]).flatMap((plugin) => (plugin.latest ? [plugin.latest as Json] : []))].filter((item) => item.id in mine);
+        const actions = ((await person.agent.get(`/v1/plugins/accounts/${crew}/actions`).expect(200)).body as Json[]).map((action) => ({ ...action, id: `call:${action.id}` }) as Json);
+        // Everyone sees all of them, and an item says the same wherever it stands.
+        expect(new Set(items.map((item) => item.id))).toEqual(new Set(Object.keys(mine)));
+        expect(actions).toHaveLength(3);
+        const places: Record<string, Json | null> = {};
+        for (const item of [...items, ...actions]) {
+          if (item.id in places) expect(item.where).toEqual(places[item.id as string]);
+          places[item.id as string] = item.where as Json | null;
+        }
+        return { places, text: JSON.stringify([items, actions]) };
+      };
+      const without = (...hidden: string[]) => Object.fromEntries(Object.entries(mine).map(([id, place]) => [id, place && hidden.includes(place.kind as string) ? null : place]));
+
+      expect((await heard(sam)).places).toEqual(mine);
+      // An admin opens every task and routine, but not Sam's chat.
+      const admin = await heard(dana);
+      expect(admin.places).toEqual(without('chat'));
+      expect(admin.text).not.toContain(samChat);
+      // Casey is in neither: what was done and by whom, and no word on where.
+      const other = await heard(casey);
+      expect(other.places).toEqual(without('chat', 'task', 'routine'));
+      for (const word of [samChat, task.id as string, routine.id as string, 'Weekly deal review']) expect(other.text).not.toContain(word);
+      expect(other.text).toContain('Sam Taylor');
+      // Once Sam shares the chat, its place shows; the task's and the routine's still don't.
+      await sam.agent.put(`/v1/chats/${samChat}/members`).send({ people: [{ userId: casey.userId, access: 'view' }] }).expect(200);
+      expect((await heard(casey)).places).toEqual(without('task', 'routine'));
+      await sam.agent.delete(`/v1/chats/${samChat}/members/${casey.userId}`).expect(204);
+      expect((await heard(casey)).places).toEqual(without('chat', 'task', 'routine'));
     });
   });
 

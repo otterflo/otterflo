@@ -987,9 +987,15 @@ export class McpController {
     // A chat run reads and writes its standing-lead plan file in its person's My files, that one file only (contracts/agent-swarms.md, "A lead that stays").
     if (run && plan && record?.kind === 'chat') this.withPlanFile(files, plan, actor, run);
     // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and
-    // reads go to the repo, read only ("Agents' file tools in a repo folder").
-    const guarded = guardRepoFolders(files, async (path) => this.repoMounts.refusalFor(actor.apiKey!.workspaceId, normalizePath(path), run ? await run() : null));
-    return withRepoReads(guarded, this.repoFiles, this.repoContext(actor, team, run));
+    // reads go to the repo, read only ("Agents' file tools in a repo folder"). Who can't open the folder gets
+    // storage's answers, as for any path there.
+    const context = this.repoContext(actor, team, run);
+    const guarded = guardRepoFolders(files, async (path) => {
+      const asked = normalizePath(path);
+      if (!(await this.repoFiles.reached(context, asked))) return null;
+      return this.repoMounts.refusalFor(actor.apiKey!.workspaceId, asked, run ? await run() : null);
+    });
+    return withRepoReads(guarded, this.repoFiles, context);
   }
 
   /**

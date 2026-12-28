@@ -198,7 +198,7 @@ export class CommentsService {
 
     if (asked) {
       const thread = root ? await this.threadBefore(root, saved) : [];
-      const chatId = await this.runs.start(access.actor, access.workspaceId, asked.id, {
+      const prompt = {
         personName: displayName(access.actor),
         path: node.path,
         design,
@@ -206,7 +206,8 @@ export class CommentsService {
         body: renderMentions(body, mentions),
         thread,
         threadId: root?.id ?? saved.id,
-      });
+      };
+      const chatId = await this.runs.start(access.actor, access.workspaceId, asked.id, prompt, node.rootId);
       if (chatId) {
         // The comment links to its chat, and the thread to its latest one.
         await this.comments.update({ id: In([saved.id, ...(root ? [root.id] : [])]) }, { chatId });

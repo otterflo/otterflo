@@ -223,6 +223,44 @@ describe('app accounts in shared chats (e2e)', () => {
     await waitForStatus(runId, 'finished');
   });
 
+  it("hides what a run was told by the answer to a card that an earlier one asked after reading someone's own account", async () => {
+    /** The run asks Sam with a card, and waits for the answer at its turn's end. */
+    const asks = async (client: Client, id: string, title: string, label: string) => {
+      const options = [{ label, primary: true }, { label: 'Not yet' }];
+      const asked = (await client.callTool({ name: 'ask_person', arguments: { id, title, options } })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(asked.isError).toBeFalsy();
+      return JSON.parse(asked.content[0]!.text).card.approvalId as string;
+    };
+    const earlier = await ask(sam, 'Who is next?');
+    const client = await started(earlier);
+    await call(client, earlier, 'n1', { api: 'notion.search', plugin: 'sam.taylor@acme.example', input: { query: 'next' } });
+    const card = await asks(client, 'next-call', 'Who gets the next call?', 'Globex');
+    await finish(earlier, 'It waits for you.', 'Asked.');
+    // The chat's next run used no account, and waits for an answer of its own: the earlier one's wakes it.
+    const runId = await ask(sam, 'Plan the week');
+    await asks(await started(runId), 'which-day', 'Which day?', 'Monday');
+    const parked = await fetch(`${t.url}/internal/runs/${runId}/turn-ended`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${AGENTS_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ turn: 1, stopReason: 'end_turn', usage: { ...ZERO, workingSeconds: 60 }, spentCents: 0, summary: null }),
+    });
+    expect(await parked.json()).toEqual({ next: 'park' });
+    await waitForStatus(runId, 'waiting_helpers');
+    await sam.agent.post(`/v1/approvals/${card}`).send({ decision: 'allow_once', message: 'Globex' }).expect(200);
+    await waitForStatus(runId, 'queued');
+    await emit(runId, 'run.started', { turn: 2 });
+    await finish(runId, 'Globex is first on Monday.', 'Planned for Globex.');
+
+    // Dana opens every folder: the account alone hides it from her.
+    for (const reader of [riley, dana]) {
+      expect(await messagesOf(reader, runId)).toEqual([expect.objectContaining({ content: '', hidden: true, plugins: ["Sam's Notion"] })]);
+      expect((await run(runId, reader)).summary).toBeNull();
+      expect(JSON.stringify(await events(reader, runId))).not.toContain('Globex');
+    }
+    expect((await messagesOf(sam, runId)).map((message) => message.content)).toEqual(['Globex is first on Monday.']);
+    expect((await run(runId)).summary).toBe('Planned for Globex.');
+  });
+
   it("follows the account's who-can-use-it as it is now, and a removed account hides from everyone", async () => {
     // Taken off General and given to Sales: Riley can't use the account any more, so the run that read it hides from her now.
     await alex.agent.patch(`/v1/plugins/accounts/${shared.id}`).send({ usedBy: [{ teamId: sales.id }] }).expect(200);

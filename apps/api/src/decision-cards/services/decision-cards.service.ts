@@ -460,7 +460,7 @@ export class DecisionCardsService implements OnModuleInit {
     try {
       if (run.kind === 'chat' && run.chatId) {
         try {
-          await this.chats.postMessage(person, run.chatId, { content: text, ...(keeps ? { agent: { id: run.agent.id, ...kept } } : {}) }, { cardAnswer: true });
+          await this.chats.postMessage(person, run.chatId, { content: text, ...(keeps ? { agent: { id: run.agent.id, ...kept } } : {}) }, { cardAnswer: run.id });
         } catch (error) {
           // A run at work in the chat: the answer goes at its turn's end, or its end.
           if (error instanceof AppError && error.getStatus() === 409) return await wait();
@@ -481,6 +481,7 @@ export class DecisionCardsService implements OnModuleInit {
         try {
           await this.taskRuns.start(person, run.taskId, { agent: run.agent.id, mode: run.mode, ...kept }, run.workspaceId, {
             extraInstruction: `${displayName(person)} answered your card "${claimed.title}": ${text}`,
+            tellsOf: run.id,
           });
         } catch (error) {
           // Another run works on the task: the answer goes when it ends.

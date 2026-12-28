@@ -303,6 +303,12 @@ describe('secrets (e2e)', () => {
     });
     const uses = (await alex.agent.get(`${path()}/${slack.id}/uses`).expect(200)).body as Json[];
     expect(uses[0]).toMatchObject({ runId, kind: 'chat', use: 'chats', chatId, approvalId: slackCard });
+    // Another admin sees that a chat run of Alex's got it, and not which chat: only a chat's readers open it.
+    const trail = async () => ((await dana.agent.get(`${path()}/${slack.id}/uses`).expect(200)).body as Json[])[0];
+    expect(await trail()).toEqual({ ...uses[0], chatId: null });
+    await alex.agent.put(`/v1/chats/${chatId}/members`).send({ people: [{ userId: dana.userId, access: 'view' }] }).expect(200);
+    expect(await trail()).toEqual(uses[0]);
+    await alex.agent.delete(`/v1/chats/${chatId}/members/${dana.userId}`).expect(204);
     const rules = (await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body;
     expect(rules.personal.some((rule: Json) => rule.tool === 'use_secret')).toBe(false);
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Posted.', usage: ZERO, changedFiles: [] });

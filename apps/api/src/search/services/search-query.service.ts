@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
+import { unplacedNewsSql } from '../../sharing/lib/hidden-parts.js';
 import { ACCOUNT_USE_ROWS } from '../../sharing/lib/plugin-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
@@ -70,6 +71,27 @@ interface BestRow {
 }
 
 /**
+ * In the query below: every folder a message drew on is one the reader opens now. Opening every
+ * team folder (owners and admins) never opens a private root (someone's Private, an item shared
+ * with someone, another chat's files), as in the chat itself (sharing/lib/hidden-parts.ts); their
+ * own Private and this chat's files they do. With no folders on record: owners and admins, and its
+ * own person.
+ */
+const OPENS_ITS_FOLDERS = `(
+               (cm.source_roots IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM unnest(cm.source_roots) AS sr("root")
+                 -- IS NOT TRUE: a root the check can't settle (a null) counts as one they don't open.
+                 WHERE (
+                   ($4::boolean AND sr."root"::text !~* '^[0-9a-f]{8}-[0-9a-f]{4}-8')
+                   OR sr."root" = ANY($5::uuid[])
+                   OR (c.files_root_id IS NOT NULL AND sr."root" = c.files_root_id)
+                   OR EXISTS (SELECT 1 FROM person_roots pr WHERE pr.workspace_id = $1::uuid AND pr.user_id = $8::uuid AND pr.root_id = sr."root")
+                 ) IS NOT TRUE
+               ))
+               OR (cm.source_roots IS NULL AND ($4::boolean OR cm.author_user_id = $8::uuid))
+             )`;
+
+/**
  * The search itself (contracts/search.md). Permissions are applied in the query, row by row,
  * before anything is grouped, ranked or counted, so what a reader can't open never shapes what
  * they get:
@@ -77,7 +99,8 @@ interface BestRow {
  * - comments and task runs' summaries: the team folder their task's ID is bound to (`task_ids`),
  *   and only while a task file there holds that ID; the result is that task file;
  * - chat titles and messages: chats the reader created or that are shared with them. A message
- *   counts only when the reader would see it: a person's message, or an agent's message whose
+ *   counts only when the reader would see it: a person's message, GitHub's news about a repo in a
+ *   folder the reader can open, or an agent's message whose
  *   run used only folders the reader can open (one from before sharing, with no folders on
  *   record: owners and admins, and its own person), and whose looks at data sources were all as
  *   an audience the reader may see as (contracts/chat-sharing.md; one from before those were
@@ -163,24 +186,9 @@ export class SearchQueryService {
          WHERE m.kind IN ('chat', 'message') AND $6::boolean AND ($7::uuid IS NULL OR m.chat_id = $7::uuid)
            AND (c.created_by = $8::uuid OR EXISTS (SELECT 1 FROM chat_members mem WHERE mem.chat_id = c.id AND mem.user_id = $8::uuid))
            AND (m.kind = 'chat' OR (cm.id IS NOT NULL AND cm.delivery_state IS DISTINCT FROM 'removed' AND (
-             (cm.role = 'user' AND cm.plugin_uses <@ $14::uuid[])
-             OR (cm.role = 'assistant' AND (
-               -- Every folder the answer drew on is one the reader opens now: opening every team
-               -- folder (owners and admins) never opens a private root (someone's Private, an
-               -- item shared with someone, another chat's files), as in the chat itself
-               -- (sharing/lib/hidden-parts.ts); their own Private and this chat's files they do.
-               (cm.source_roots IS NOT NULL AND NOT EXISTS (
-                 SELECT 1 FROM unnest(cm.source_roots) AS sr("root")
-                 -- IS NOT TRUE: a root the check can't settle (a null) counts as one they don't open.
-                 WHERE (
-                   ($4::boolean AND sr."root"::text !~* '^[0-9a-f]{8}-[0-9a-f]{4}-8')
-                   OR sr."root" = ANY($5::uuid[])
-                   OR (c.files_root_id IS NOT NULL AND sr."root" = c.files_root_id)
-                   OR EXISTS (SELECT 1 FROM person_roots pr WHERE pr.workspace_id = $1::uuid AND pr.user_id = $8::uuid AND pr.root_id = sr."root")
-                 ) IS NOT TRUE
-               ))
-               OR (cm.source_roots IS NULL AND ($4::boolean OR cm.author_user_id = $8::uuid))
-             ) AND (
+             (cm.role = 'user' AND cm.plugin_uses <@ $14::uuid[] AND (cm.source_uses IS NULL OR cm.source_uses <@ $13::text[])
+               AND ((cm.source_roots IS NULL AND NOT ${unplacedNewsSql('cm')}) OR ${OPENS_ITS_FOLDERS}))
+             OR (cm.role = 'assistant' AND ${OPENS_ITS_FOLDERS} AND (
                (cm.source_uses IS NOT NULL AND cm.source_uses <@ $13::text[])
                OR (cm.source_uses IS NULL AND cm.author_user_id = $8::uuid)
              ) AND cm.plugin_uses <@ $14::uuid[]

@@ -30,13 +30,15 @@ export class CommentRunsService {
   /**
    * Starts the run in a new chat, and returns the chat's id. A start that fails after the check
    * (Redis down: the run fails at once and says so in the chat) still returns the chat; the
-   * comment is saved already, so it isn't taken back.
+   * comment is saved already, so it isn't taken back. The message quotes the file's comments, so
+   * it is kept with the folder the file is in (`rootId`): once the chat is shared, who can't open
+   * that folder doesn't read it (contracts/chat-sharing.md, "Hidden parts").
    */
-  async start(actor: Actor, workspaceId: string, agentId: string, prompt: CommentPromptInput): Promise<string | null> {
+  async start(actor: Actor, workspaceId: string, agentId: string, prompt: CommentPromptInput, rootId: string): Promise<string | null> {
     let chatId: string | null = null;
     try {
       chatId = (await this.chats.create(actor, workspaceId, { title: commentChatTitle(prompt.path) })).id;
-      await this.chats.postMessage(actor, chatId, { content: commentPrompt(prompt), agent: { id: agentId } });
+      await this.chats.postMessage(actor, chatId, { content: commentPrompt(prompt), agent: { id: agentId } }, { tellsOfRoots: [rootId] });
     } catch (error) {
       this.logger.warn(`The run asked for in a comment on ${prompt.path} didn't start: ${error instanceof Error ? error.message : String(error)}`);
     }

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, Not, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, Not, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
@@ -15,10 +15,13 @@ import { RunEventListeners } from '../../runs/services/run-event-listeners.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
 import { ChatLeads } from './chat-leads.js';
 import { ChatAnswers } from './chat-answers.js';
-import { attachmentFor, hiddenBy, hiddenChats, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { GITHUB_AGENT } from '../../github/lib/github-types.js';
+import { attachmentFor, canOpenPath, HIDDEN_WORDS, hiddenBy, hiddenChats, messageRoots, messageUses, newsHiddenBy, type Reader, type TeamRoot, unplacedNews } from '../../sharing/lib/hidden-parts.js';
+import { chatOfPath } from '../lib/chat-files.js';
 import { readableChats } from '../lib/readable-chats.js';
 import type { PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
+import { ROUTINE_AGENT_ID } from '../../routines/lib/routine-types.js';
 import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse } from '../../sharing/lib/source-uses.js';
 import { AccessRequestsService } from '../../sharing/services/access-requests.service.js';
 import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
@@ -112,6 +115,17 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   createdAt: message.createdAt,
 });
 
+/**
+ * What words Otterflo wrote in a person's name tell of. A shared chat hides them, and what their run says after them,
+ * from readers who can't see that (contracts/chat-sharing.md, "Hidden parts").
+ */
+export interface ToldOf {
+  /** The run whose decision card they answer: all it had used. */
+  cardAnswer?: string;
+  /** The folders they tell of: a repo's, for an ask to fix something in it; a file's, for a comment on it that asks an agent. */
+  tellsOfRoots?: string[] | null;
+}
+
 /** A person signed in (a session), not an API key, a run or a connected agent: only they reach their own My files. */
 const isSignedIn = (actor: Actor): boolean => !actor.apiKey && !actor.run && !actor.connection;
 
@@ -202,7 +216,7 @@ export class ChatsService {
     // At most LIST_LIMIT besides the pinned ones (a person has at most PIN_LIMIT of those).
     const pinnedCount = entities.filter((chat) => marks.get(chat.id)?.pinned).length;
     const chats = options.archived ? entities : entities.slice(0, pinnedCount + LIST_LIMIT);
-    const used = options.file ? await this.chatsUsingFile(chats.map((chat) => chat.id), options.file) : null;
+    const used = options.file ? await this.chatsUsingFile(workspaceId, actor.userId, chats.map((chat) => chat.id), options.file) : null;
     const listed = used ? chats.filter((chat) => used.has(chat.id)) : chats;
     const ids = listed.map((chat) => chat.id);
     const [active, counts, leads, focuses] = await Promise.all([
@@ -224,19 +238,29 @@ export class ChatsService {
     });
   }
 
-  /** Of these chats, the ones that attached the file in a message or changed it in a run. */
-  private async chatsUsingFile(chatIds: string[], file: { nodeId: string; path?: string }): Promise<Set<string>> {
+  /**
+   * Of these chats, the ones that attached the file in a message or changed it in a run, as this
+   * reader sees them: an attachment or a changed file that is hidden from them there doesn't count
+   * (contracts/chat-sharing.md, "Hidden parts"). What they attached, or their own run changed, does.
+   */
+  private async chatsUsingFile(workspaceId: string, userId: string, chatIds: string[], file: { nodeId: string; path?: string }): Promise<Set<string>> {
     if (chatIds.length === 0) return new Set();
-    const rows: Array<{ chat_id: string }> = await this.dataSource.query(
-      `SELECT DISTINCT "chat_id" FROM "chat_messages"
-        WHERE "chat_id" = ANY($1::uuid[]) AND "attachments" @> jsonb_build_array(jsonb_build_object('nodeId', $2::text))
-          AND "delivery_state" IS DISTINCT FROM 'removed'
+    const reader = await this.shareRoots.reader(workspaceId, userId);
+    const rows: Array<{ chat_id: string; attachment: MessageAttachment | null; own: boolean }> = await this.dataSource.query(
+      `SELECT DISTINCT m."chat_id", a."value" AS "attachment", m."role" = 'user' AND m."author_user_id" = $4 AS "own"
+        FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
+        WHERE m."chat_id" = ANY($1::uuid[]) AND m."attachments" @> jsonb_build_array(jsonb_build_object('nodeId', $2::text))
+          AND a."value"->>'nodeId' = $2::text AND m."delivery_state" IS DISTINCT FROM 'removed'
        UNION
-       SELECT DISTINCT "chat_id" FROM "runs"
+       SELECT DISTINCT "chat_id", NULL::jsonb, "started_by" = $4 FROM "runs"
         WHERE "chat_id" = ANY($1::uuid[]) AND $3::text IS NOT NULL AND "changed_files" ? $3::text`,
-      [chatIds, file.nodeId, file.path ?? null],
+      [chatIds, file.nodeId, file.path ?? null, userId],
     );
-    return new Set(rows.map((row) => row.chat_id));
+    const opensPath = !!file.path && canOpenPath(file.path, reader);
+    // A chat's own files are open to all its readers.
+    const inChat = file.path ? chatOfPath(file.path) : null;
+    const shown = rows.filter(({ chat_id, attachment, own }) => own || (attachment ? !('hidden' in attachmentFor(attachment, reader, false)) : opensPath || chat_id === inChat));
+    return new Set(shown.map((row) => row.chat_id));
   }
 
   /** Starts a chat, with a focus when one is named: a team the caller is in, or a project they can open (400 otherwise). */
@@ -510,8 +534,9 @@ export class ChatsService {
    * chat's agent, or the workspace's default), it also starts a run that acts for the caller;
    * the message's `runId` names it. One run at a time per chat: a lead waiting for the agents it
    * started wakes with its own person's message, sent signed in; anyone else's answers `409`.
+   * `options`: for words Otterflo wrote in the caller's name, what they tell of.
    */
-  async postMessage(actor: Actor, chatId: string, input: CreateMessageDto, options: { cardAnswer?: boolean } = {}): Promise<MessageDto> {
+  async postMessage(actor: Actor, chatId: string, input: CreateMessageDto, options: ToldOf = {}): Promise<MessageDto> {
     const { chat, access } = await this.find(actor, chatId);
     // 403 with whom to ask for reply access, and their request (contracts/chat-sharing.md, "Requesting access").
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
@@ -535,6 +560,7 @@ export class ChatsService {
       if (agentId && going && !waiting) {
         throw conflict('The agent is still working on the last message. Wait for it to finish, or stop it.');
       }
+      const asked = options.cardAnswer ? await this.runs.usedBy(options.cardAnswer, tx) : null;
       const saved = await tx.save(
         tx.create(ChatMessage, {
           chatId: chat.id,
@@ -544,6 +570,7 @@ export class ChatsService {
           authorUserId: actor.userId,
           authorName: displayName(actor),
           authorAgent: actorAgent(actor),
+          ...(asked ? { sourceRoots: asked.roots, sourceUses: asked.sources, pluginUses: asked.plugins } : { sourceRoots: options.tellsOfRoots ?? null }),
         }),
       );
       if (waiting) {
@@ -569,6 +596,8 @@ export class ChatsService {
             planFirst: input.agent?.planFirst === true,
             // Ask, for this message's run (contracts/agent-runs.md, "Ask").
             permissionMode: input.agent?.permissionMode ?? null,
+            tellsOf: options.cardAnswer ?? null,
+            tellsOfRoots: options.tellsOfRoots ?? null,
           },
           tx,
         );
@@ -587,6 +616,8 @@ export class ChatsService {
     // A person's message opens or moves on the chat's memory window (contracts/memory.md, "Extraction").
     memoryActivity.happened({ kind: 'message', workspaceId: chat.workspaceId, chatId: chat.id });
     if (run) await this.runs.enqueue(run);
+    // It is told what the message tells of as it wakes; the answer to its own card tells it nothing new.
+    if (waiting && message.sourceRoots && options.cardAnswer !== waiting.id) await this.runs.tellOf(waiting.id, message.sourceRoots, { sources: message.sourceUses, accounts: message.pluginUses });
     if (waiting) await this.waitingRuns.wake(waiting.id, { messageId: message.id, from: displayName(actor), text: input.content });
     // A message naming an open decision card answers it (contracts/agent-swarms.md, "Asking the person"); a card's own answer is one already.
     if (!options.cardAnswer) await this.chatAnswers
@@ -605,8 +636,9 @@ export class ChatsService {
    * API key's, is held, and starts the chat's next run, for its sender as they sent it, when this
    * one ends. A run that has ended takes none: the message goes as the chat's next message, so it
    * isn't lost. A decision card the message names is answered when the agent gets it, not before.
+   * `options`: as in `postMessage`.
    */
-  async sendToRun(actor: Actor, runId: string, input: SendRunMessageDto): Promise<MessageDto> {
+  async sendToRun(actor: Actor, runId: string, input: SendRunMessageDto, options: ToldOf = {}): Promise<MessageDto> {
     const { run: named } = await this.runs.findForActor(actor, runId);
     if (named.kind !== 'chat' || !named.chatId) throw invalid('Only a chat run takes messages while it works. Comment on its task instead.');
     const { chat, access } = await this.find(actor, named.chatId);
@@ -658,6 +690,7 @@ export class ChatsService {
           delivery,
           deliveryState: 'queued',
           sentWith,
+          sourceRoots: options.tellsOfRoots ?? null,
           runId: into?.id ?? null,
         }),
       );
@@ -666,7 +699,7 @@ export class ChatsService {
       await tx.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1 AND "user_id" = $2 AND "pinned_at" IS NULL AND "archived_at" IS NULL`, [chat.id, actor.userId]);
       return { message: saved, into };
     });
-    if (!taken) return this.postMessage(actor, chat.id, plain);
+    if (!taken) return this.postMessage(actor, chat.id, plain, options);
     const { message, into } = taken;
     this.searchIndex.messagePosted(message.id);
     memoryActivity.happened({ kind: 'message', workspaceId: chat.workspaceId, chatId: chat.id });
@@ -840,6 +873,7 @@ export class ChatsService {
           myFiles: choice.myFiles,
           planFirst: choice.planFirst,
           permissionMode: choice.permissionMode,
+          tellsOfRoots: [...new Set(batch.flatMap((message) => message.sourceRoots ?? []))],
         },
         tx,
       );
@@ -1105,6 +1139,13 @@ export class ChatsService {
     }
   }
 
+  /** Of these messages of a chat, by id, the ones no agent wrote (a routine's, GitHub's, Otterflo's in a person's name) that are hidden from a reader of it. */
+  async hiddenNews(userId: string, workspaceId: string, messageIds: readonly string[]): Promise<Set<string>> {
+    const asked = { id: In([...messageIds]), role: 'user' as const };
+    const news = await this.messages.findBy([{ ...asked, authorAgent: Not(IsNull()) }, { ...asked, sourceRoots: Not(IsNull()) }]);
+    return new Set((await this.shownTo(userId, workspaceId, news)).filter((message) => message.hidden).map((message) => message.id));
+  }
+
   /** Messages as one reader sees them: hidden parts per their access now. */
   private async shownTo(userId: string, workspaceId: string, messages: ChatMessage[]): Promise<MessageDto[]> {
     if (!messages.length) return [];
@@ -1134,12 +1175,13 @@ export class ChatsService {
   }
 
   /**
-   * Agents' messages saved before chats could be shared have no roots on record: they count as
-   * using every folder the person they were written for can open now.
+   * Agents' messages saved before chats could be shared have no roots on record, nor has GitHub's
+   * news from before they were kept with it: they count as using every folder the person they were
+   * written for can open now.
    */
   private async legacyRoots(workspaceId: string, messages: ChatMessage[], teams: readonly TeamRoot[]): Promise<Map<string, string[]>> {
     const people = [
-      ...new Set(messages.filter((m) => m.role === 'assistant' && m.sourceRoots === null && m.authorUserId).map((m) => m.authorUserId!)),
+      ...new Set(messages.filter((m) => ((m.role === 'assistant' && m.sourceRoots === null) || unplacedNews(m)) && m.authorUserId).map((m) => m.authorUserId!)),
     ];
     const roots = await Promise.all(people.map((person) => this.shareRoots.rootsOf(workspaceId, person, teams)));
     return new Map(people.map((person, index) => [person, roots[index]!]));
@@ -1185,8 +1227,9 @@ function shownMessage(
   chats: ReadonlySet<string>,
 ): MessageDto {
   const dto = toMessageDto(message);
+  const personRoots = (message.authorUserId && legacy.get(message.authorUserId)) || [];
   if (message.role === 'assistant') {
-    const roots = messageRoots(message.sourceRoots, (message.authorUserId && legacy.get(message.authorUserId)) || []);
+    const roots = messageRoots(message.sourceRoots, personRoots);
     const uses = messageUses(message.sourceUses, (message.authorUserId && legacySources.get(message.authorUserId)) || []);
     const quoted = hiddenChats(message.sourceChats, chats);
     const byPlaces = hiddenBy(roots, uses, reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
@@ -1196,10 +1239,16 @@ function shownMessage(
     return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };
   }
   // A routine's message about a plugin event: the account's, as what followed it (contracts/routines.md, "Plugin").
-  const unusable = message.authorAgent?.id === 'routine' ? (message.pluginUses ?? []).filter((accountId) => !plugins.canUse(accountId)) : [];
-  if (unusable.length) {
-    const line = startedByOf(message.content) ?? 'Started by a plugin event';
-    return { ...dto, content: line, attachments: [], hidden: true, sources: [], dataSources: [], plugins: [...new Set(unusable.map((accountId) => plugins.nameOf(accountId)))] };
-  }
+  // GitHub's about a pull request: its repo's folder's (contracts/github.md, "Watching a pull request").
+  // One Otterflo wrote in a person's name: what it tells of (`ToldOf`).
+  const news = newsHiddenBy(message, personRoots, reader, sources, plugins);
+  if (news) return { ...dto, content: newsLine(message), attachments: [], hidden: true, ...news };
   return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, message.authorUserId === readerId)) };
+}
+
+/** What a reader gets in place of a message no agent wrote that is hidden from them: what it was, in one line. */
+function newsLine(message: ChatMessage): string {
+  const agent = message.authorAgent?.id;
+  if (agent === GITHUB_AGENT.id) return 'News from GitHub about a pull request, hidden from you';
+  return agent === ROUTINE_AGENT_ID ? (startedByOf(message.content) ?? 'Started by a plugin event') : HIDDEN_WORDS;
 }

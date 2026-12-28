@@ -98,7 +98,7 @@ export class ConversationAskService {
         // A task's run takes no messages while it works (contracts/agent-runs.md, "Messages while a run works").
         throw new AppError('run_active', `${going.agent_name ?? 'An agent'} is working on this task for you now. Ask again when it's done.`, 409);
       }
-      await this.chats.sendToRun(person, going.id, { content: instruction, delivery: 'follow_up' } as Parameters<ChatsService['sendToRun']>[2]);
+      await this.chats.sendToRun(person, going.id, { content: instruction, delivery: 'follow_up' } as Parameters<ChatsService['sendToRun']>[2], { tellsOfRoots: await this.watch.folderOf(row) });
       return { runId: going.id, delivered: 'message', ...where };
     }
     const runId = await this.watch.startIn(row, person, { message: input.text, instruction, fix: input.fixesCheck ?? null, fromGithub: false });

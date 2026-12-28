@@ -2,6 +2,7 @@ import type { Run } from '../entities/run.entity.js';
 import { DEFAULT_RUN_MODE } from './run-types.js';
 import { DEFAULT_EFFORT } from './effort.js';
 import type { RunDto } from '../dto/runs.dto.js';
+import type { RunLocationFields } from '../../run-locations/services/run-locations.service.js';
 
 /**
  * The run as clients see it. `startedByName` is the person's display name. With `contentHidden`
@@ -57,6 +58,14 @@ export function toRunDto(run: Run, startedByName: string, options: { contentHidd
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
   };
+}
+
+/**
+ * What placing adds to a run whose content is hidden (`contentHidden`): where it is, why it moved
+ * and who pays. The repos a move left changes in are what it worked on, so they are left out.
+ */
+export function withoutWork(placed: RunLocationFields | undefined): RunLocationFields | undefined {
+  return placed?.fallback?.notPushed?.length ? { ...placed, fallback: { ...placed.fallback, notPushed: [] } } : placed;
 }
 
 /** A `runs` row read with plain SQL (`SELECT * FROM runs`), as the entity. */

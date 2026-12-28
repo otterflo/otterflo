@@ -4,7 +4,7 @@ Every time an agent works in a repo, Otterflo keeps what it changed, turn by tur
 
 ## In a chat
 
-Under an agent's answer, a card shows what that turn changed in each repo: the repo and its branch, how many files, and the lines added and removed, with a row per file. Under it, the branch strip says whether the branch is on GitHub, how its checks went, and opens or links its pull request.
+Under an agent's answer, a card shows what that turn changed in each repo: the repo and its branch, how many files, and the lines added and removed, with a row per file. Under it, the branch strip says whether the branch is on GitHub, how its checks went, and opens or links its pull request. In a shared chat, you see them for the repos whose folder you can open.
 
 Click a file to open the changes panel beside the chat, at that file:
 

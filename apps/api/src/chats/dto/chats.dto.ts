@@ -511,7 +511,12 @@ export class MessageDto {
   @ApiProperty({ enum: MESSAGE_ROLES })
   role: MessageRole;
 
-  @ApiProperty({ description: "Empty when the message is hidden from the caller (`hidden`)." })
+  @ApiProperty({
+    description:
+      "Empty when an agent's message is hidden from the caller (`hidden`). For a message no agent wrote, one line that says what it was: " +
+      "GitHub's news about a pull request, an event that started a routine, or something hidden, for the answer to an agent's card, " +
+      'for what Otterflo is asked to fix in a repo and for what a comment asks an agent.',
+  })
   content: string;
 
   @ApiPropertyOptional({
@@ -519,7 +524,9 @@ export class MessageDto {
     description:
       "An agent's message whose run used a folder the caller can't open, looked at a data source as an audience the caller may not see as, " +
       "or used an app account the caller couldn't use: `content` is empty, `sources` names the folders and `dataSources` the data sources " +
-      '(both present; either may be empty), and `plugins` the accounts when one hides it.',
+      '(both present; either may be empty), and `plugins` the accounts when one hides it. ' +
+      "Also a message no agent wrote about a repo, a file or changes in a folder the caller can't open, an event of an app account they couldn't use, " +
+      'or the answer to a card that is hidden from them.',
   })
   hidden?: true;
 

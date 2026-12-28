@@ -15,6 +15,7 @@ import { GITHUB_PROVIDER, type GithubProvider, type PullInfo } from '../lib/gith
 import { checksState, watchView } from '../lib/watch.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import type { PullOpenerService } from './pull-opener.service.js';
+import { RepoMountsService } from './repo-mounts.service.js';
 import { RepoReadsService } from './repo-reads.service.js';
 
 /** A branch row as `github.branch.updated` names it. */
@@ -36,6 +37,7 @@ export class GithubBranchesService {
     @InjectRepository(Chat) private readonly chats: Repository<Chat>,
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
     private readonly installations: GithubInstallationsService,
+    private readonly mounts: RepoMountsService,
     private readonly reads: RepoReadsService,
     private readonly chatsService: ChatsService,
     private readonly tasks: TasksService,
@@ -47,12 +49,12 @@ export class GithubBranchesService {
 
   /**
    * `github.branch.updated { workspaceId, mountId, taskId?, chatId?, branch }` (contracts/github.md,
-   * "REST for repo work"), on each person's event stream: for a chat's branch its person and the
-   * people it is shared with; for a task's, whoever reads the repo's team folder. Never throws.
+   * "REST for repo work"), on each person's event stream: for a task's branch whoever reads the
+   * repo's team folder; for a chat's, those of them who read the chat. Never throws.
    */
   async updated(row: BranchRef): Promise<void> {
     try {
-      const people = row.chatId ? await this.chatPeople(row.chatId) : await this.folderPeople(row.workspaceId, row.mountId);
+      const people = await this.peopleOf(row);
       const data = { workspaceId: row.workspaceId, mountId: row.mountId, ...(row.taskId ? { taskId: row.taskId } : {}), ...(row.chatId ? { chatId: row.chatId } : {}), branch: row.branch };
       await this.hub.publish(
         'github.branch.updated',
@@ -70,7 +72,7 @@ export class GithubBranchesService {
    */
   async changesUpdated(row: BranchRef, change: { what: 'turn' | 'undo' | 'push'; runId?: string; turn?: number }): Promise<void> {
     try {
-      const people = row.chatId ? await this.chatPeople(row.chatId) : await this.folderPeople(row.workspaceId, row.mountId);
+      const people = await this.peopleOf(row);
       const data = {
         workspaceId: row.workspaceId,
         mountId: row.mountId,
@@ -94,6 +96,14 @@ export class GithubBranchesService {
   async updatedById(id: string): Promise<void> {
     const row = await this.branches.findOne({ where: { id }, select: { id: true, workspaceId: true, mountId: true, taskId: true, chatId: true, branch: true } });
     if (row) await this.updated(row);
+  }
+
+  /** Whoever hears of a branch. A chat may be shared with people who can't open the repo's folder: they don't. */
+  private async peopleOf(row: BranchRef): Promise<string[]> {
+    const readers = await this.folderPeople(row.workspaceId, row.mountId);
+    if (!row.chatId) return readers;
+    const chat = new Set(await this.chatPeople(row.chatId));
+    return readers.filter((userId) => chat.has(userId));
   }
 
   private async chatPeople(chatId: string): Promise<string[]> {
@@ -146,12 +156,15 @@ export class GithubBranchesService {
 
   // --- a chat's branches -----------------------------------------------------------------------
 
-  /** `GET /v1/chats/:chatId/branches`: whoever can read the chat, by path. */
+  /** `GET /v1/chats/:chatId/branches`: whoever can read the chat, by path; of its repos, those whose folder they read. */
   async chatBranches(actor: Actor, chatId: string): Promise<ChatBranchDto[]> {
     await this.chatsService.get(actor, chatId);
-    const rows = await this.branches.find({ where: { chatId }, relations: { mount: true } });
+    const all = await this.branches.find({ where: { chatId }, relations: { mount: true } });
+    if (!all.length) return [];
+    const workspaceId = all[0]!.workspaceId;
+    const open = new Set((await this.mounts.list(actor, workspaceId)).map((mount) => mount.id));
+    const rows = all.filter((row) => open.has(row.mountId));
     if (!rows.length) return [];
-    const workspaceId = rows[0]!.workspaceId;
     const paths = await this.mountPaths(workspaceId);
     const configured = await this.provider.isConfigured();
     const installation = configured ? await this.installations.forWorkspace(workspaceId) : null;

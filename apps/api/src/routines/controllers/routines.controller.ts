@@ -101,7 +101,7 @@ export class RoutinesController {
       byName: displayName(actor),
     });
     if (!firing) throw unavailable('The run could not be recorded. Try again.');
-    const [dto] = await this.routines.firingDtos([firing], true);
+    const [dto] = await this.routines.firingDtos([firing], view);
     if (firing.status === 'skipped' && firing.reason === 'daily_limit') {
       const retryAfter = secondsToUtcMidnight();
       res.setHeader('Retry-After', String(retryAfter));

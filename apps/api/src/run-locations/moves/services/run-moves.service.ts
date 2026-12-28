@@ -144,6 +144,7 @@ export class RunMovesService {
         };
         created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, {
           extraInstruction: note,
+          tellsOf: run.id,
           ...(carried.routine ? { routine: carried.routine } : {}),
           ...(carried.ownFolderOnly ? { ownFolderOnly: true } : {}),
           ...(carried.tree ? { helper: carried.tree } : {}),
@@ -155,6 +156,7 @@ export class RunMovesService {
           kind: 'chat',
           startedBy: actor,
           instruction: `${run.instruction}\n\n${note}`,
+          tellsOf: run.id,
           agent: run.agent.id,
           model,
           budget: carried.budget,

@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
 import { MAP_ROOTS_REF, MAP_ROOTS_SEQ } from '../../workspace-map/lib/chat-scope.js';
-import type { TeamRoot } from '../lib/hidden-parts.js';
+import { type TeamRoot, unplacedNewsSql } from '../lib/hidden-parts.js';
 import { PLUGIN_USE_REF } from '../lib/plugin-uses.js';
 import { type SourceFacts, type SourceUse, usesOfKeys } from '../lib/source-uses.js';
 import { OTTERFLO_SERVER } from '../lib/step-places.js';
@@ -19,10 +19,13 @@ export interface ChatRef {
 /** The MCP tool that lists the workspace map on demand, as its steps name it (src/workspace-map/lib/mcp-tools.ts). */
 const MAP_TOOL = 'workspace_map';
 
+/** Messages from before their folders were kept with them (agents' from before sharing): every folder their person can open now. */
+const UNPLACED = `((m."role" = 'assistant' AND m."source_roots" IS NULL) OR ${unplacedNewsSql('m')})`;
+
 /**
  * What a chat used so far (contracts/chat-sharing.md, "Hidden parts"), for the share-check before
  * it is shared ("Endpoints") and before a chat run starts agents in a team (HelperShareCheckService):
- * the folders, data sources and app accounts its attachments, steps and agents' messages used,
+ * the folders, data sources and app accounts its attachments, steps, agents' messages and news used,
  * each with how many of those parts used it.
  */
 @Injectable()
@@ -51,19 +54,18 @@ export class ChatUsesService {
       this.dataSource.query(
         `SELECT u."root"::text AS "root", count(*)::int AS "items"
          FROM "chat_messages" m, unnest(m."source_roots") AS u("root")
-         WHERE m."chat_id" = $1 AND m."role" = 'assistant' GROUP BY 1`,
+         WHERE m."chat_id" = $1 GROUP BY 1`,
         [chat.id],
       ),
       this.dataSource.query(
-        `SELECT "author_user_id" AS "person", count(*)::int AS "items" FROM "chat_messages"
-         WHERE "chat_id" = $1 AND "role" = 'assistant' AND "source_roots" IS NULL AND "author_user_id" IS NOT NULL GROUP BY 1`,
+        `SELECT m."author_user_id" AS "person", count(*)::int AS "items" FROM "chat_messages" m
+         WHERE m."chat_id" = $1 AND ${UNPLACED} AND m."author_user_id" IS NOT NULL GROUP BY 1`,
         [chat.id],
       ),
     ])) as [Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ person: string; items: number }>];
     const used = new Map<string, number>();
     const add = (root: string, items: number) => used.set(root, (used.get(root) ?? 0) + items);
     for (const row of [...attachments, ...steps, ...messages]) if (isUuid(row.root)) add(row.root, row.items);
-    // Agents' messages saved before chats could be shared have no roots on record: every folder their person can open now.
     for (const row of legacy) for (const root of await this.shareRoots.rootsOf(chat.workspaceId, row.person, teams)) add(root, row.items);
     return used;
   }
@@ -97,16 +99,16 @@ export class ChatUsesService {
            WHERE m."chat_id" = $1 AND a."value" ? 'rootId' AND m."delivery_state" IS DISTINCT FROM 'removed'
            UNION
            SELECT u."root"::text FROM "chat_messages" m, unnest(m."source_roots") AS u("root")
-           WHERE m."chat_id" = $1 AND m."role" = 'assistant'
-             AND NOT EXISTS (SELECT 1 FROM "runs" r WHERE r."id" = m."run_id" AND r."chat_id" = $1)
+           WHERE m."chat_id" = $1
+             AND (m."role" <> 'assistant' OR NOT EXISTS (SELECT 1 FROM "runs" r WHERE r."id" = m."run_id" AND r."chat_id" = $1))
          )
          SELECT rec."root" FROM "recorded" rec
          WHERE rec."listed" AND NOT EXISTS (SELECT 1 FROM "elsewhere" el WHERE el."root" = rec."root")`,
         [chat.id, MAP_ROOTS_SEQ, MAP_ROOTS_REF, OTTERFLO_SERVER, MAP_TOOL],
       ),
       this.dataSource.query(
-        `SELECT DISTINCT "author_user_id" AS "person" FROM "chat_messages"
-         WHERE "chat_id" = $1 AND "role" = 'assistant' AND "source_roots" IS NULL AND "author_user_id" IS NOT NULL`,
+        `SELECT DISTINCT m."author_user_id" AS "person" FROM "chat_messages" m
+         WHERE m."chat_id" = $1 AND ${UNPLACED} AND m."author_user_id" IS NOT NULL`,
         [chat.id],
       ),
     ])) as [Array<{ root: string }>, Array<{ person: string }>];

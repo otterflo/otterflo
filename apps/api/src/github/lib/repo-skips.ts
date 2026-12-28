@@ -10,6 +10,8 @@ export interface RepoSkip {
   reason: RepoSkipReason;
   /** The repos left out (`owner/name`), in the order the run would have had them. */
   repos: string[];
+  /** The share roots of the folders they are in. */
+  roots?: string[];
   /** `repos_removed`: the run got its other repos. For the record only: the words are the same. */
   partial?: boolean;
   /** `github_suspended`: the GitHub account the App is suspended on. */
@@ -27,9 +29,9 @@ export interface RepoSkipNotice {
   link: 'plugins_github';
 }
 
-/** "acme/app", "acme/app and acme/web", "acme/app, acme/web and 2 more". */
+/** "acme/app", "acme/app and acme/web", "acme/app, acme/web and 2 more"; "some repos" when none is named. */
 export function repoList(repos: readonly string[]): string {
-  if (repos.length <= 1) return repos[0] ?? 'its repos';
+  if (repos.length <= 1) return repos[0] ?? 'some repos';
   if (repos.length === 2) return `${repos[0]} and ${repos[1]}`;
   if (repos.length === 3) return `${repos[0]}, ${repos[1]} and ${repos[2]}`;
   return `${repos[0]}, ${repos[1]} and ${repos.length - 2} more`;
@@ -45,7 +47,9 @@ function why(skip: RepoSkip): string {
     case 'github_not_connected':
       return "GitHub isn't connected to this workspace. An owner or admin installs the GitHub app in Plugins › GitHub.";
     case 'github_suspended':
-      return `the GitHub app is suspended${skip.account ? ` on ${skip.account}` : ''}. An owner of that account can unsuspend it on GitHub.`;
+      return skip.account
+        ? `the GitHub app is suspended on ${skip.account}. An owner of that account can unsuspend it on GitHub.`
+        : 'the GitHub app is suspended. An owner of the account it is installed on can unsuspend it on GitHub.';
     case 'git_proxy_no_public_address':
       return `${skip.runner ?? 'this runner'} can't reach this Otterflo server's git proxy, which has no public address. Its operator sets GIT_PROXY_PUBLIC_URL.`;
     case 'repos_removed':
@@ -57,6 +61,16 @@ function why(skip: RepoSkip): string {
 export function repoSkipNotice(skip: RepoSkip): RepoSkipNotice {
   const what = skip.reason === 'repos_removed' ? `No checkout of ${repoList(skip.repos)} in this run` : 'No repo checkouts in this run';
   return { kind: 'repos', reason: skip.reason, text: `${what}: ${why(skip)}`, link: 'plugins_github' };
+}
+
+/**
+ * A run's notice for a reader of its chat who can't open the repos it is about
+ * (contracts/chat-sharing.md, "Hidden parts"): the same reason and link, in words that name no
+ * repo, account or runner and count none. Null for a notice that isn't about repos.
+ */
+export function unnamedRepoNotice(notice: Record<string, unknown>): RepoSkipNotice | null {
+  const reason = notice.kind === 'repos' ? REPO_SKIP_REASONS.find((known) => known === notice.reason) : undefined;
+  return reason ? repoSkipNotice({ reason, repos: [] }) : null;
 }
 
 /** The line the run's agent is told, so it can say why it can't change the code. */

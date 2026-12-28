@@ -6,6 +6,7 @@
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { accountsNamed as namedAccounts } from '../../plugins/lib/account-names.js';
 import { type EachPerson, eachPersonAllows } from '../../plugins/lib/team-plugins.js';
+import { MAP_ROOTS_REF } from '../../workspace-map/lib/chat-scope.js';
 import { OTTERFLO_SERVER } from './step-places.js';
 
 /**
@@ -27,10 +28,11 @@ export const HELPER_USE_REF = 'helpers';
 
 /**
  * The `run_roots` rows (as `rr`) whose accounts hide what follows them: a call's own record
- * (`plugin.used`), a write card's account, and what a run read of the agents it started. A plugin
- * step's own guess (every account, when its input didn't say) hides only that step.
+ * (`plugin.used`), a write card's account, what a run read of the agents it started, and what the
+ * run it carries on had used. A plugin step's own guess (every account, when its input didn't say)
+ * hides only that step.
  */
-export const ACCOUNT_USE_ROWS = `(rr."kind" = 'approval' OR rr."ref" IN ('${PLUGIN_USE_REF}', '${HELPER_USE_REF}'))`;
+export const ACCOUNT_USE_ROWS = `(rr."kind" = 'approval' OR rr."ref" IN ('${PLUGIN_USE_REF}', '${HELPER_USE_REF}', '${MAP_ROOTS_REF}'))`;
 
 /** The name shown for an account that no longer exists. */
 export const GONE_ACCOUNT = 'a removed account';

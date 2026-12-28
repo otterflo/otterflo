@@ -80,6 +80,9 @@ const summary = (file: KeptFile) => ({
   generated: file.generated,
 });
 
+/** What a run was asked, as a title: the first line of its instruction. */
+const askedTitle = (run: Pick<Run, 'instruction'>) => turnTitle(run.instruction.split('\n').find((line) => line.trim()) ?? run.instruction);
+
 const STATUS_OF_COMPARE: Record<string, DiffFileStatus> = { added: 'added', modified: 'modified', removed: 'deleted', renamed: 'renamed' };
 
 /**
@@ -252,7 +255,7 @@ export class GitChangesService implements OnModuleInit {
       );
       if (rows[0]?.title?.trim()) return turnTitle(rows[0].title);
     }
-    return turnTitle(run.instruction.split('\n').find((line) => line.trim()) ?? run.instruction);
+    return askedTitle(run);
   }
 
   private async conversationRow(run: Pick<Run, 'workspaceId' | 'chatId' | 'taskId'>, mountId: string): Promise<GithubTaskBranch | null> {
@@ -469,7 +472,8 @@ export class GitChangesService implements OnModuleInit {
     if (!kept) throw notFound('This branch has no such turn.');
     const run = await this.runs.findOneByOrFail({ id: kept.runId });
     const undo = (await this.undos.current([{ runId, turn, mountId: kept.mountId }])).get(`${runId}:${turn}:${kept.mountId}`) ?? null;
-    const info = await this.turnInfo(opened.actor, run, kept, undo);
+    const titles = await this.titlesFor(opened.actor, [kept], new Map([[run.id, run]]));
+    const info = await this.turnInfo(opened.actor, run, kept, undo, titles.get(kept.id)!);
     let files: DiffFile[];
     let source: ChangeSource = 'turn';
     if (path) {
@@ -522,14 +526,14 @@ export class GitChangesService implements OnModuleInit {
     return { ...found, omitted: found.hunks.length ? null : found.omitted, generated: file.generated };
   }
 
-  private async turnInfo(actor: Actor | null, run: Run, kept: GitTurnChange, undo: GitTurnUndo | null): Promise<TurnInfoView> {
+  private async turnInfo(actor: Actor | null, run: Run, kept: GitTurnChange, undo: GitTurnUndo | null, title: string): Promise<TurnInfoView> {
     return {
       runId: run.id,
       turn: kept.turn,
       at: kept.createdAt.toISOString(),
       agent: { id: run.agent.id, name: run.agent.name },
       person: { userId: run.startedBy, name: await this.runsService.personName(run) },
-      title: kept.title,
+      title,
       startSha: kept.startSha,
       endSha: kept.endSha,
       pushed: !!kept.pushedAt,
@@ -540,16 +544,38 @@ export class GitChangesService implements OnModuleInit {
     };
   }
 
+  /**
+   * Turns' titles as the caller may have them, by turn id. A later turn's is the prompt that started
+   * it, which may tell of the agents its run started: '' for a reader who can't open their tasks, or
+   * from whom the run's own words are hidden (contracts/chat-sharing.md, "Hidden parts"). So is a
+   * title from a message no agent wrote that the chat hides from them.
+   */
+  private async titlesFor(actor: Actor | null, turns: readonly GitTurnChange[], runs: ReadonlyMap<string, Run>): Promise<Map<string, string>> {
+    const asked = [...runs.values()].filter((run) => run.messageId);
+    const hidden = actor && asked[0] ? await this.chats.hiddenNews(actor.userId, asked[0].workspaceId, asked.map((run) => run.messageId!)) : new Set<string>();
+    const reads = new Map<string, boolean>();
+    const titles = new Map<string, string>();
+    for (const turn of turns) {
+      const run = runs.get(turn.runId);
+      if (!run) continue;
+      const own = !actor || run.startedBy === actor.userId || turn.turn === 1 || turn.title === askedTitle(run);
+      if (!own && !reads.has(run.id)) reads.set(run.id, await this.runsService.readsPrompts(run, actor.userId));
+      titles.set(turn.id, (own || reads.get(run.id)) && !hidden.has(run.messageId ?? '') ? turn.title : '');
+    }
+    return titles;
+  }
+
   // --- scope=turns ---------------------------------------------------------------------------------
 
   private async turnList(opened: Opened): Promise<TurnInfoView[]> {
     const rows = await this.turns.find({ where: { branchId: opened.row.id }, order: { createdAt: 'DESC' }, take: MAX_TURNS });
     const runs = new Map((await this.runs.findBy({ id: In([...new Set(rows.map((row) => row.runId))]) })).map((run) => [run.id, run]));
     const undos = await this.undos.current(rows.map((row) => ({ runId: row.runId, turn: row.turn, mountId: row.mountId })));
+    const titles = await this.titlesFor(opened.actor, rows, runs);
     const out: TurnInfoView[] = [];
     for (const row of rows) {
       const run = runs.get(row.runId);
-      if (run) out.push(await this.turnInfo(opened.actor, run, row, undos.get(`${row.runId}:${row.turn}:${row.mountId}`) ?? null));
+      if (run) out.push(await this.turnInfo(opened.actor, run, row, undos.get(`${row.runId}:${row.turn}:${row.mountId}`) ?? null, titles.get(row.id)!));
     }
     return out;
   }

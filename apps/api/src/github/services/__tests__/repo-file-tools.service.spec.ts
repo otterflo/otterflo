@@ -97,6 +97,34 @@ describe('RepoFileToolsService', () => {
     expect(await files.readBase64({ path: '/Engineering/notes.md' })).toEqual({ path: '/Engineering/notes.md', contentBase64: 'eA==' });
   });
 
+  it("answers as storage does in a folder the person can't read, or outside a task run's, so nothing says a repo is there", async () => {
+    for (const [options, where] of [
+      [{ canRead: false }, {}],
+      [{}, { task: 'MKT-1', teamRootId: 'root-marketing' }],
+    ] as const) {
+      const { tools, reads } = service(options);
+      const nothing = (name: string) => async (input: { path?: string }) => {
+        throw new ToolError(`${name}: nothing at ${input.path}`);
+      };
+      const storage = { listFiles: nothing('list'), readFile: nothing('read'), readBase64: nothing('base64') };
+      const files = withRepoReads(storage as unknown as WorkspaceFiles, tools, context(where));
+      const { grep } = withRepoGrep({ grep: nothing('grep') as (input: { pattern: string; path?: string }) => Promise<unknown> }, tools, context(where));
+      for (const path of ['/Engineering/web', '/Engineering/web/README.md']) {
+        await expect(files.listFiles({ path })).rejects.toThrow(`list: nothing at ${path}`);
+        await expect(files.readFile({ path })).rejects.toThrow(`read: nothing at ${path}`);
+        await expect(files.readFile({ path, version: 2 })).rejects.toThrow(`read: nothing at ${path}`);
+        await expect(files.readBase64({ path })).rejects.toThrow(`base64: nothing at ${path}`);
+        await expect(files.readBase64({ path, version: 2 })).rejects.toThrow(`base64: nothing at ${path}`);
+        await expect(grep({ pattern: 'x', path })).rejects.toThrow(`grep: nothing at ${path}`);
+        expect(await tools.reached(context(where), path)).toBeNull();
+      }
+      expect(reads.tree).not.toHaveBeenCalled();
+      expect(reads.file).not.toHaveBeenCalled();
+    }
+    // Who reads the folder reaches the repo.
+    expect(await service().tools.reached(context(), '/engineering/web/src')).toMatchObject({ mount: { id: MOUNT.id }, inner: 'src' });
+  });
+
   it("names the repos a grep on a folder around them didn't search, only those the person reads", async () => {
     const { tools } = service();
     const grep = vi.fn(async (_input: { pattern: string; path?: string }) => ({ matches: [], truncated: false }));

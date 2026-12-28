@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, IsNull, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, IsNull, type Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
@@ -275,6 +275,7 @@ export class GithubWatchService implements OnModuleInit {
       // Deleted since it was read (contracts/product-api.md, "Pin, archive and delete").
       if (!locked || locked.deletedAt) throw new AppError('not_found', 'the chat is gone.', 404);
       if (await this.runsService.activeInChat(chatId, tx)) throw new AppError('conflict', 'the chat is busy.', 409);
+      const tellsOfRoots = await this.folderOf(row, tx);
       const saved = await tx.save(
         tx.create(ChatMessage, {
           chatId,
@@ -284,6 +285,7 @@ export class GithubWatchService implements OnModuleInit {
           authorUserId: person.userId,
           authorName: person.name || person.email,
           authorAgent: input.fromGithub ? { ...GITHUB_AGENT } : null,
+          sourceRoots: tellsOfRoots,
         }),
       );
       const run = await this.runsService.create(
@@ -299,6 +301,7 @@ export class GithubWatchService implements OnModuleInit {
           chatId,
           messageId: saved.id,
           fixesCheck: fix,
+          tellsOfRoots,
         },
         tx,
       );
@@ -308,6 +311,12 @@ export class GithubWatchService implements OnModuleInit {
     });
     await this.runsService.enqueue(created);
     return created.id;
+  }
+
+  /** The folder of a branch's repo: a shared chat hides what it is told of the repo, and what its run says after, from readers who can't open it. */
+  async folderOf(row: GithubTaskBranch, db: Pick<EntityManager, 'query'> = this.dataSource): Promise<string[] | null> {
+    const folder: Array<{ root_id: string }> = await db.query(`SELECT t."root_id" FROM "repo_mounts" m JOIN "teams" t ON t."id" = m."team_id" WHERE m."id" = $1`, [row.mountId]);
+    return folder[0] ? [folder[0].root_id] : null;
   }
 
   /** The conversation's newest run: where a wake runs, as whom, in which mode. */

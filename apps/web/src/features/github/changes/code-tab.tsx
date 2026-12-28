@@ -506,7 +506,7 @@ function TurnBar({ info, set, viewerId }: { info: TurnInfo; set: ChangeSet; view
   const target = { runId: info.runId, turn: info.turn, mountId: set.mountId, repo: set.repo, branch: set.branch, files: set.stats.files };
   return (
     <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-1.5">
-      <span className="min-w-0 flex-1 truncate text-xs text-foreground">{info.title}</span>
+      <span className="min-w-0 flex-1 truncate text-xs text-foreground">{info.title || "A turn"}</span>
       {info.undo ? (
         <UndoStateLine undo={info.undo} target={target} canAct={info.person.userId === viewerId} />
       ) : (

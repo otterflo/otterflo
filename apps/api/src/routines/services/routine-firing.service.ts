@@ -12,6 +12,7 @@ import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
+import { readerFor } from '../../sharing/lib/hidden-parts.js';
 import type { TaskStatus } from '../../tasks/lib/task-file.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { User } from '../../users/entities/user.entity.js';
@@ -308,7 +309,7 @@ export class RoutineFiringService implements OnModuleInit {
     // A GitHub trigger follows up on its pull request's task, whatever the action (contracts/routines.md, "GitHub").
     if (firing.triggerKind === 'github') return this.startFollowUp(routine, actor, folder, firing, ctx, { mode, budget, origin });
     return routine.action.kind === 'chat'
-      ? this.startChat(tx, routine, actor, ctx, { mode, budget, origin })
+      ? this.startChat(tx, routine, actor, folder, ctx, { mode, budget, origin })
       : this.startTask(routine, actor, folder, ctx, { mode, budget, origin });
   }
 
@@ -367,6 +368,7 @@ export class RoutineFiringService implements OnModuleInit {
     tx: EntityManager,
     routine: Routine,
     owner: Actor,
+    folder: FolderRef,
     ctx: FiringContext,
     options: { mode: Routine['mode']; budget: Partial<RunBudget>; origin: { routineId: string; firingId: string } },
   ): Promise<string> {
@@ -380,6 +382,8 @@ export class RoutineFiringService implements OnModuleInit {
     };
     let chatId = (await this.routines.ownChat(tx, routine.chatId, owner.userId)) ? routine.chatId! : await newChat();
     const content = routineInstruction(routine.instruction, ctx);
+    // Readers of a shared chat who can't open the folder see neither what changed there nor what the run says of it (contracts/routines.md, "Event").
+    const tellsOfRoots = ctx.kind === 'event' ? await this.rootsOfChanges(routine.workspaceId, folder, ctx.changes ?? []) : null;
     const post = () => this.dataSource.transaction(async (chatTx) => {
       // Messages in one chat take turns, as people's do: one run at a time per chat; a deletion too.
       const locked = await chatTx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
@@ -395,6 +399,7 @@ export class RoutineFiringService implements OnModuleInit {
           authorUserId: owner.userId,
           authorName: displayName(owner),
           authorAgent: { id: ROUTINE_AGENT_ID, name: routine.name },
+          sourceRoots: tellsOfRoots,
           // Readers of a shared chat who couldn't use these accounts don't see what started it (contracts/routines.md, "Plugin").
           pluginUses: pluginAccounts(ctx),
         }),
@@ -414,6 +419,7 @@ export class RoutineFiringService implements OnModuleInit {
           planFirst: routine.planFirst === true,
           chatId,
           messageId: saved.id,
+          tellsOfRoots,
           routine: options.origin,
         },
         chatTx,
@@ -438,6 +444,16 @@ export class RoutineFiringService implements OnModuleInit {
     // When Redis is down the run fails at once and this throws: the firing fails to start, naming the run.
     await this.runs.enqueue(run);
     return run.id;
+  }
+
+  /**
+   * The share roots a firing's changes are in: its folder's, and that of the folder the routine
+   * was moved from while they were on their way.
+   */
+  private async rootsOfChanges(workspaceId: string, folder: FolderRef, changes: readonly FiringChange[]): Promise<string[]> {
+    const teams = await this.folders.teams(workspaceId);
+    const { rootsOfPath } = readerFor([...teams.values()], { all: true, roots: new Set() });
+    return [...new Set([folder.rootId, ...changes.flatMap((change) => rootsOfPath(change.path))])];
   }
 
   /**
